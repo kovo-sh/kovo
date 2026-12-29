@@ -77,6 +77,21 @@ export interface RecordBase {
   readonly redSha: string
   readonly tests: readonly string[]
   readonly at: string
+  /** `<base>`'s head the attempt ran on ('' when it could not be read). */
+  readonly head: string
+  /** Every red set (`redSetOf`) this attempt searched on `head`: `tests`, then those its own gates turned up. */
+  readonly searched: readonly string[]
+  /** Red sets earlier attempts on `head` settled: none is searched there again, whichever the lock names now. */
+  readonly settled: readonly string[]
+}
+/** A red set as the ledger compares it. */
+export const redSetOf = (tests: readonly string[]): string => [...tests].sort().join(',')
+
+/** One culprit under the landed branch's last revert, reverted by the same gated landing. */
+export interface JoinedRevert {
+  readonly culprit: string
+  readonly revertSha: string
+  readonly ticket: RevertedTicket
 }
 interface Failure<R extends RedRevertFailReason> {
   readonly reason: R
@@ -104,6 +119,8 @@ export type RedRevertRecord =
       readonly revertSha: string
       readonly landedSha: string
       readonly ticket: RevertedTicket
+      /** The other culprits that landing reverted (two independent reds: neither revert passes its gate alone). */
+      readonly joined: readonly JoinedRevert[]
     })
   | (RecordBase & { readonly outcome: 'FAIL_CLOSED' } & Failure<RedRevertFailReason>)
   /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
@@ -131,7 +148,11 @@ export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
   const text = readFileTextOrNull(join(stateDir, RED_REVERT_RECORD_FILE))
   if (text === null) return null
   const rec = JSON.parse(text) as RedRevertRecord | null
-  return rec?.schema === RED_REVERT_RECORD_SCHEMA ? rec : null
+  if (rec?.schema !== RED_REVERT_RECORD_SCHEMA) return null
+  // A record written before these fields searched one set, on a head it did not name, and reverted one culprit.
+  const { head = '', searched = [], settled = [] } = rec
+  const facts = { ...rec, head, searched, settled }
+  return facts.outcome === 'REVERTED' ? { ...facts, joined: facts.joined ?? [] } : facts
 }
 
 /** `--status` line for the last red-revert attempt (null when none was ever made). */
@@ -139,11 +160,16 @@ export function redRevertStatusLine(rec: RedRevertRecord | null): string | null 
   if (!rec) return null
   const lock = `lock=${rec.source}@${short(rec.redSha)} tests=${rec.tests.join(',')} at=${rec.at}`
   switch (rec.outcome) {
-    case 'REVERTED':
+    case 'REVERTED': {
+      const joined = rec.joined.map(
+        j => `joined=${short(j.culprit)} ticket=${j.ticket.kind}:${j.ticket.branch} `,
+      )
       return (
         `  RED_REVERT_REVERTED culprit=${short(rec.culprit)} ticket=${rec.ticket.kind}:${rec.ticket.branch} ` +
+        joined.join('') +
         `revert=${rec.revertBranch}@${short(rec.revertSha)} landed=${short(rec.landedSha)} ${lock}`
       )
+    }
     case 'FAIL_CLOSED':
     case 'INTERRUPTED':
     case 'INFRA_RETRY': {
@@ -178,18 +204,32 @@ export function recordState(rec: RedRevertRecord): MergeOutcomeState {
   }
 }
 
-/** True while `prev` is this lock's infra retry still inside its backoff (`now` before `retryAt`). */
-export function inInfraBackoff(prev: RedRevertRecord | null, lockKey: string, now: string) {
-  return (
-    prev?.lockKey === lockKey &&
-    prev.outcome === 'INFRA_RETRY' &&
-    Date.parse(now) < Date.parse(prev.retryAt)
-  )
+type Search = Pick<RecordBase, 'lockKey' | 'head' | 'tests'>
+
+/** Did attempt `prev` cover this search: the same lock content, or the same red set on the same head? */
+const covers = (prev: RedRevertRecord, s: Search): boolean =>
+  prev.lockKey === s.lockKey ||
+  (s.head !== '' && prev.head === s.head && prev.searched.includes(redSetOf(s.tests)))
+
+/** The red sets already settled on `head`, as `prev` remembers them. */
+export function settledOn(prev: RedRevertRecord | null, head: string): readonly string[] {
+  if (!prev || head === '' || prev.head !== head) return []
+  return recordState(prev).kind === 'transient'
+    ? prev.settled
+    : [...new Set([...prev.settled, ...prev.searched])]
+}
+
+/** Whether the lane may search now: not a settled lock or red set, nor an infra retry still inside its backoff. */
+export function searchDue(prev: RedRevertRecord | null, s: Search, now: string): boolean {
+  if (settledOn(prev, s.head).includes(redSetOf(s.tests))) return false
+  if (!prev || !covers(prev, s)) return true
+  if (recordState(prev).kind !== 'transient') return false
+  return !(prev.outcome === 'INFRA_RETRY' && Date.parse(now) < Date.parse(prev.retryAt))
 }
 
 /**
  * The record of an attempt that threw `fail` at `failedAt`: `INTERRUPTED` when the stop signal killed it,
- * `INFRA_RETRY` on an infra fault (the next backoff after `prev`'s consecutive infra retries of the same lock, counted
+ * `INFRA_RETRY` on an infra fault (the next backoff after `prev`'s consecutive infra retries of the same search, counted
  * from `failedAt`, not from the attempt's start: a long bisect never eats its own backoff), else `FAIL_CLOSED`.
  */
 export function failedRecord(
@@ -203,8 +243,7 @@ export function failedRecord(
   if (aborted) return { ...base, outcome: 'INTERRUPTED', reason, detail, culprit }
   if (!isInfraRetryReason(reason))
     return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
-  const attempt =
-    prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev.attempt + 1 : 1
+  const attempt = prev?.outcome === 'INFRA_RETRY' && covers(prev, base) ? prev.attempt + 1 : 1
   const retryAt = new Date(Date.parse(failedAt) + infraBackoffMs(attempt)).toISOString()
   return { ...base, outcome: 'INFRA_RETRY', reason, detail, culprit, attempt, retryAt }
 }

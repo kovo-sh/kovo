@@ -127,6 +127,7 @@ const BASE: RecordBase = {
   redSha: 'a'.repeat(40),
   tests: ['tests/x.test.ts'],
   at: '2026-01-01T00:00:00.000Z',
+  ...{ head: '', searched: [], settled: [] },
 }
 
 test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdicts stay FAIL_CLOSED', () => {
