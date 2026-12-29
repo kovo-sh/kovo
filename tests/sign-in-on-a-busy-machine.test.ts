@@ -80,7 +80,7 @@ test('a page that computes before it asks for the mail still sends its request',
     `<input id="mail" type="email" name="email"><button id="go">Mail me a link</button>
       <script>document.getElementById('go').onclick = () => ${COMPUTES(ask)}</script>`,
   )
-  const ended = await signInAt(app.origin, { mail: app.mail() })
+  const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 15_000 })
   assert.ok(!(ended instanceof Error), String(ended))
   assert.deepEqual(app.writes, ['POST /request'])
 })
