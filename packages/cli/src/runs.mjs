@@ -237,6 +237,7 @@ function printSummary(ctx, s) {
   ctx.out('')
   ctx.out(`${live.level}: ${live.count ?? 'this Kovo server did not say how many'}. ${live.meaning}`)
   if (live.kind === 'given') ctx.out(table(live.findings.map(f => [f.endpoint, f.title]), ['ROUTE', 'TITLE']))
+  else ctx.out(`Kovo could not read the list: ${live.reason}`)
 }
 
 function writeOutput(ctx, path, content) {

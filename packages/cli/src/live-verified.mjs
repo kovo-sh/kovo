@@ -14,8 +14,9 @@ import { CliError } from './util.mjs'
  *   reproduction: import('./report-steps.mjs').ReproductionSteps | null, replayable: false }} LiveVerifiedFinding
  *   `reason`, `remediation`, `reproduction`: null when the server gave none (an older one)
  * @typedef {{ kind: 'given', findings: LiveVerifiedFinding[], sourceOnly: number }
- *   | { kind: 'not_given', reason: string, count: number | null }} LiveVerifiedRead
+ *   | { kind: 'not_given', reason: string, hint: string | null, count: number | null }} LiveVerifiedRead
  *   `sourceOnly`: how many findings rest on the source alone. `count`: how many there are, null when the server does not say.
+ *   `hint`: what the failed request itself says to do about it.
  */
 
 const whole = value => redactText(value, { max: Number.POSITIVE_INFINITY })
@@ -56,8 +57,8 @@ function findingOf(row, writeUp, runId) {
  */
 export async function readLiveVerified(ctx, conn, runId, runData) {
   const counted = runData?.reviewedLeads?.judged
-  const notGiven = reason => ({
-    kind: /** @type {const} */ ('not_given'), reason, count: Number.isSafeInteger(counted) && counted >= 0 ? counted : null,
+  const notGiven = (reason, hint = null) => ({
+    kind: /** @type {const} */ ('not_given'), reason, hint, count: Number.isSafeInteger(counted) && counted >= 0 ? counted : null,
   })
   try {
     const got = await rpcCall(ctx, conn, 'listVerificationLeadsAction', { runId, includeWriteUps: true })
@@ -68,7 +69,7 @@ export async function readLiveVerified(ctx, conn, runId, runData) {
     return { kind: 'given', findings, sourceOnly }
   } catch (error) {
     if (!(error instanceof CliError)) throw error
-    return notGiven(redactText(error.message))
+    return notGiven(redactText(error.message), error.hint ?? null)
   }
 }
 
