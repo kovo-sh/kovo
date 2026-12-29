@@ -8,7 +8,7 @@ import { dirname, isAbsolute, relative } from 'node:path'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { clearCopies, findLostGate, forgetGate, settleCopies } from './lab-copy-gate.mjs'
+import { clearCopies, findLostGate, forgetGate, leaveGate, settleCopies } from './lab-copy-gate.mjs'
 import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
@@ -312,7 +312,10 @@ export async function compose(ctx, config, args, options = {}) {
     // The image that started the gate: a later command may not have the setting that named it.
     image: args[0] === 'up' ? config.kovoImage : (readState(home).kovoImage ?? config.kovoImage),
     docker: (command, more) => runStackDocker(ctx, config, command, more) }
-  await findLostGate(copies)
+  // Kovo may have left the machine with its gate for a Docker of the user's: nothing of the gate's may start there.
+  const ownMachine = OWN_MACHINES.has(runtime.engine)
+  if (ownMachine) await findLostGate(copies)
+  else leaveGate(home)
   if (args[0] !== 'up') {
     const cleared = await clearCopies(copies)
     // Before the networks go: a piece of a copy would hold one.
@@ -339,7 +342,7 @@ export async function compose(ctx, config, args, options = {}) {
   // First what is the user's or another Kovo's: the gate's settings lie on a volume with the stack's name.
   const leftAlone = await prepareUp(port)
   const wanted = ctx.env.KOVO_LAB_COPIES === '1'
-  const on = await settleCopies(copies, { wanted, ownMachine: OWN_MACHINES.has(runtime.engine), turnOff })
+  const on = await settleCopies(copies, { wanted, ownMachine, turnOff })
   if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
   const up = await run()
   // The old gate has stopped, and no new one may have started.

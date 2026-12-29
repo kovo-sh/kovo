@@ -386,13 +386,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (ready.kind === 'failed')
       return fail('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
-  // The time the lab has to start, as in a boot: a long download uses up none of it.
-  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (downloaded) input.onProgress(starting)
   // From here on containers change: until the lab is ready again nobody copies it.
   const uncopied = await takeLabOut(engine, input.home, project)
+  if (uncopied.kind === 'held') return fail('start', 'kovo', [], uncopied.reason)
+  // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
+  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))

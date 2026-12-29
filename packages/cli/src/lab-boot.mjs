@@ -398,7 +398,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return failed('start', seeded.fixBy, [], seeded.reason)
   // From here on containers change: until the lab is ready again nobody copies it.
+  const outAt = ctx.now()
   const uncopied = await takeLabOut(engine, input.home, project)
+  if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
+  // Waiting for a private copy to end uses up none of the lab's time.
+  deadline += ctx.now() - outAt
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })

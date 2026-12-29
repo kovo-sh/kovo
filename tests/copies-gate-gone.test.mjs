@@ -33,6 +33,10 @@ const UP = ['up', '-d', '--no-build']
 const LAB = 'kovo-lab-app-a-0123abcd'
 const LABEL = 'com.docker.compose'
 const COPY_LABEL = 'sh.kovo.lab-copy'
+const RECORD_LABELS = {
+  [`${LABEL}.project`]: 'kovo',
+  [`${LABEL}.volume`]: 'lab_copies_record',
+}
 const piece = (digit, what) => `kovo-copy-${digit.repeat(32)}-${what}`
 
 /** An engine. A thing is `{ name, labels }`; a container has `state`, `volumes` and `networks` too. */
@@ -149,8 +153,12 @@ const copiesLeft = ({ has }) =>
     all.map(({ name }) => name).filter(name => name.startsWith('kovo-copy-')),
   )
 
-/** A Kovo home on `engine`. `copies`: it has the file of a gate; `hadGate`: it started one; `labs`: those it has a record of. */
-function kovo(t, engine, { copies = false, hadGate = copies, labs = [] } = {}) {
+/** A Kovo home on `engine`, in Kovo's own machine unless `runtime` names another Docker. `copies`: it has the file of a gate; `hadGate`: it started one; `labs`: those it has a record of. */
+function kovo(
+  t,
+  engine,
+  { copies = false, hadGate = copies, labs = [], runtime = () => 'wsl-kovo' } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-gone-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const calls = []
@@ -180,7 +188,7 @@ function kovo(t, engine, { copies = false, hadGate = copies, labs = [] } = {}) {
     },
     ...{ runner, err: line => said.push(line), now: () => 0 },
     stackRuntime: {
-      engine: 'wsl-kovo',
+      engine: runtime(),
       dockerArgv: args => ['docker', ...args],
       composeArgv: args => ['docker', 'compose', ...args],
     },
@@ -240,12 +248,15 @@ test('a stop while Kovo writes the record of a lab stops the gate; the writer of
       return ok()
     }
     const from = whose === 'ours' ? own.home : '/elsewhere'
+    // The volume with the record, as the start of the gate made it.
+    engine.has.volume.push({ name: 'kovo_lab_copies_record', labels: RECORD_LABELS })
     await takeLabOut({ docker, kovoProject: 'kovo' }, own.home, LAB)
     assert.deepEqual(writer.volumes, ['kovo_lab_copies_record'])
     const labels = Object.entries(writer.labels)
     writer.labels = Object.fromEntries(
       labels.map(([key, value]) => [key, value.replace(own.home, from)]),
     )
+    engine.has.volume = []
     addStack(engine, own.home)
     engine.has.container.push(writer)
     await own.run(['stop'])
@@ -301,6 +312,54 @@ for (const command of [['down'], ['stop'], UP])
       if (command !== UP) continue
       assert.equal(own.hasGateFile(), false)
       assert.equal(own.calls.at(-1), `compose ${UP.join(' ')}`)
+    }
+  })
+
+/** The ports of a lab command on `engine`. */
+const labPorts = (own, docker) => ({
+  ...{ docker, compose: async () => ok(), kovoProject: 'kovo' },
+  sandbox: idleSandbox(own.home),
+})
+
+// On Windows and a Mac it is enough that the user starts Docker Desktop: Kovo then uses that. On Linux: `kovo setup --runtime native`.
+for (const command of [['stop'], ['down'], ['down', '--volumes'], UP])
+  test(`\`compose ${command.join(' ')}\` in the user's Docker starts nothing of the gate that is in Kovo's machine, and Kovo finds that gate again`, async t => {
+    for (const elsewhere of ['docker-desktop', 'docker', 'DOCKER_HOST']) {
+      const [machine, users] = [fakeEngine(), fakeEngine()]
+      const at = { name: 'wsl-kovo', engine: machine }
+      const engine = {
+        ...{ has: machine.has, seen: {}, docker: args => at.engine.docker(args) },
+      }
+      const own = kovo(t, engine, { copies: true, labs: [LAB], runtime: () => at.name })
+      addStack(machine, own.home)
+      addStack(users, own.home, { gate: false })
+      addLab(machine, LAB, 'paused')
+      addPieces(machine, LAB, 'a')
+      Object.assign(at, { name: elsewhere, engine: users })
+      for (const env of [{}, { KOVO_LAB_COPIES: '1' }]) {
+        await own.run(command, env)
+        assert.deepEqual(
+          own.calls.filter(call => /^run |^compose (run|stop lab)|volume create/.test(call)),
+          [],
+          elsewhere,
+        )
+        assert.equal(own.hasGateFile(), false)
+      }
+      // A lab command there writes no record either.
+      const calls = []
+      const docker = async args => {
+        calls.push(args[0])
+        return users.docker(args)
+      }
+      const other = 'kovo-lab-app-b-0123abcd'
+      assert.equal((await labDown(labPorts(own, docker), own.home, other, 'keep')).kind, 'down')
+      assert.equal(calls.includes('run'), false)
+
+      Object.assign(at, { name: 'wsl-kovo', engine: machine })
+      await own.run(['down'])
+      assert.ok(own.calls.includes('compose stop lab-copy-gate'))
+      assert.deepEqual([copiesLeft(machine), own.hasGateFile()], [[], false])
+      assert.equal(machine.state(`${LAB}-web-1`), 'running')
     }
   })
 
@@ -365,14 +424,7 @@ test('what could not be let go on or removed is said, and the stack stops all th
 test('a lab that is taken out or down while its gate is gone goes on, and loses the pieces of its copies', async t => {
   const engine = fakeEngine()
   const own = kovo(t, engine, { copies: true, labs: [LAB] })
-  const lab = {
-    ...{
-      docker: async args => engine.docker(args),
-      compose: async () => ok(),
-      kovoProject: 'kovo',
-    },
-    sandbox: idleSandbox(own.home),
-  }
+  const lab = labPorts(own, async args => engine.docker(args))
   addLab(engine, LAB, 'paused')
   addPieces(engine, LAB, 'a')
   addPieces(engine, 'kovo-lab-app-b-0123abcd', 'b')
