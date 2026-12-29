@@ -58,7 +58,9 @@ interface DeathCorroborationStores {
 /**
  * Structural death corroboration before a permanent death: the dead liveness verdict stands only when the persona's
  * newest OTHER anonymously-gated `2xx` GET (when one exists; never a superseded liveness template or public route)
- * answers dead too. Any other answer keeps the session (one restricted endpoint never bricks the persona). Carrier
+ * answers dead too. Any other answer keeps the session (one restricted endpoint never bricks the persona). Another
+ * query of the refused endpoint is asked only when no other endpoint is gated: it may share the refusal, yet it is
+ * the only witness of an app that serves every page from one script. Carrier
  * parity: the witness's `2xx` rode the SAME wire credential carrier as the failed exchange, so a revoked API
  * bearer is never kept alive by an HTML route a jar cookie session authenticates.
  */
@@ -70,15 +72,24 @@ export async function corroborateDeath(
 ): Promise<boolean> {
   const pk = x.personaKey
   const carrier = carrierOf(x)
-  const candidates = [...s.okGets].filter(
-    ([key, t]) =>
-      key.startsWith(`${pk}\0`) &&
-      !sameLivenessRequest(t, liveness) &&
-      !sameLivenessRequest(t, x) &&
-      t.carrier === carrier &&
-      !s.demotedLiveness.has(key),
-  )
-  const witness = await s.gate.firstGated(x, candidates.map(([, t]) => t).reverse(), host)
+  const newestFirst = [...s.okGets]
+    .filter(
+      ([key, t]) =>
+        key.startsWith(`${pk}\0`) &&
+        !sameLivenessRequest(t, liveness) &&
+        !sameLivenessRequest(t, x) &&
+        t.carrier === carrier &&
+        !s.demotedLiveness.has(key),
+    )
+    .map(([, t]) => t)
+    .reverse()
+  const refusedEndpoint = (t: LivenessTemplate) =>
+    t.template === liveness.template || t.template === x.template
+  const candidates = [
+    ...newestFirst.filter(t => !refusedEndpoint(t)),
+    ...newestFirst.filter(refusedEndpoint),
+  ]
+  const witness = await s.gate.firstGated(x, candidates, host)
   if (!witness) return (s.attribution.noteWitnessMissing(x, liveness, host), true)
   const verdict = await s.gate.probe(x, witness, null, host)
   if (verdict === 'dead') return true
