@@ -99,9 +99,19 @@ const vendorHost = z.object({
   label: z.string().trim().min(1).max(64),
 })
 
+/**
+ * What `labDatabase` (`packages/cli/src/lab-database.mjs`) calls a place where a lab keeps its data: `db (postgres:16)`, or
+ * `a SQLite file in web`. The names come from a file in the user's repository and end up in a prompt, so nothing but a
+ * service name (at most one DNS label long) and an image reference (a name of 255 and a tag of 128 characters) fits.
+ */
+// @syntactic-regex: compose service name and OCI image reference characters (structural syntax only)
+const LAB_DATA_STORE = /^(?:[\w.-]{1,63} \([\w./:-]{1,384}\)|a SQLite file in [\w.-]{1,63})$/
+
+export const isLabDataStore = (place: string): boolean => LAB_DATA_STORE.test(place)
+
 const PEM_CERT = '-----BEGIN CERTIFICATE-----'
 
-/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes and its listed hosts. */
+/** `registerLabVendorRoutes` (called by `kovo lab boot`): replace the project's routes, listed hosts and data stores. */
 export const registerLabVendorRoutesSchema = z.object({
   requestId: id,
   projectId: id,
@@ -135,4 +145,9 @@ export const registerLabVendorRoutesSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * Where the lab keeps its data. Not checked here: the server leaves out what is not {@link isLabDataStore}, so an odd name
+   * never fails a boot. An older CLI sends none.
+   */
+  dataStores: z.array(z.string()).default([]),
 })

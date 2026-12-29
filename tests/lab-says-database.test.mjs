@@ -12,6 +12,7 @@ import { runCli } from '../packages/cli/src/cli.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { exportRunToRepo } from '../packages/cli/src/run-export.mjs'
+import { registerLabVendorRoutesSchema } from '../src/domain.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { personasRpc } from '../src/server/app/rpc/personas.ts'
 import { projectsRpc } from '../src/server/app/rpc/projects.ts'
@@ -41,7 +42,9 @@ function server(t, answer = detail => detail) {
   const ctx = createActionContext({ store: () => store, execution })
   const handlers = { ...projectsRpc, ...personasRpc }
   const rpc = async (name, data) => {
-    const result = await handlers[name](ctx, data)
+    // This request passes its schema, as it does over the wire.
+    const sent = name === 'registerLabVendorRoutes' ? registerLabVendorRoutesSchema.parse(data) : data
+    const result = await handlers[name](ctx, sent)
     return name === 'projectData' ? answer(result) : result
   }
   return { rpc, store }
@@ -168,6 +171,17 @@ for (const [name, [services, where, more]] of Object.entries(LABS))
     assert.deepEqual(record.database, data.database)
     assert.deepEqual(data.warnings, [], 'it is no warning')
   })
+
+test('a boot tells the server the places it names itself, for the facts of a scan', async t => {
+  for (const [name, [services, , more]] of Object.entries(LABS)) {
+    const { data, store } = await bootOf(t, services, more)
+    const kept = store.boundaryRows.projectLabDataStores(data.projectId)
+    assert.ok(kept.length > 0, name)
+    assert.deepEqual(kept, data.database.places, name)
+  }
+  const { data, store } = await bootOf(t, { web: web(['/uploads']) })
+  assert.deepEqual(store.boundaryRows.projectLabDataStores(data.projectId), [])
+})
 
 test('an app without a database gets no such sentence, also when it keeps other files', async t => {
   const { said, report, data } = await bootOf(t, { web: web(['/uploads']) })

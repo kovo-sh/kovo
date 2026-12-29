@@ -8,7 +8,11 @@
  */
 import { X509Certificate } from 'node:crypto'
 import type { z } from 'zod'
-import type { LabVendorRoutes, registerLabVendorRoutesSchema } from '../../../domain.ts'
+import {
+  isLabDataStore,
+  type LabVendorRoutes,
+  type registerLabVendorRoutesSchema,
+} from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { forgetUndecidedChecks } from './persona-sign-in-check.ts'
 
@@ -26,8 +30,8 @@ function assertLabCa(caPem: string): void {
 }
 
 /**
- * `kovo lab boot`: replace the project's faked vendor routes and the outside hosts its lab lists. Returns the routed host names. Every boot registers them, so
- * this is also where the server learns of a new boot ({@link forgetUndecidedChecks}).
+ * `kovo lab boot`: replace the project's faked vendor routes, the outside hosts its lab lists and the places where it keeps its
+ * data (only those of the expected form). Returns the routed host names. Every boot registers them, so this is also where the server learns of a new boot ({@link forgetUndecidedChecks}).
  */
 export function registerLabVendorRoutes(
   storage: Store,
@@ -44,6 +48,8 @@ export function registerLabVendorRoutes(
     if (routes.kind === 'gate' && routes.caPem !== null) assertLabCa(routes.caPem)
     storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
     storage.boundaryRows.setProjectLabListedHosts(project.id, input.listedHosts)
+    const dataStores = input.dataStores.filter(isLabDataStore)
+    storage.boundaryRows.setProjectLabDataStores(project.id, dataStores)
     forgetUndecidedChecks(storage, project.id)
     const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
     storage.event(
@@ -54,6 +60,8 @@ export function registerLabVendorRoutes(
         projectId: project.id,
         hosts,
         listedHosts: input.listedHosts,
+        dataStores,
+        dataStoresLeftOut: input.dataStores.length - dataStores.length,
       },
     )
     return { id: project.id, hosts }
@@ -67,4 +75,13 @@ export function projectLabVendorRoutes(
 ): LabVendorRoutes {
   if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
   return storage.boundaryRows.projectLabVendorRoutes(projectId)
+}
+
+/** Where the project's lab keeps its data, as its last boot said; none for a project that is not local-lab. */
+export function projectLabDataStores(
+  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  projectId: string,
+): readonly string[] {
+  if (storage.project(projectId).environment !== 'local-lab') return []
+  return storage.boundaryRows.projectLabDataStores(projectId)
 }

@@ -47,6 +47,7 @@ const CORE_SCHEMA_DDL = `
           lab_sign_in_providers TEXT NOT NULL DEFAULT '[]',
           lab_vendor_routes TEXT NOT NULL DEFAULT '{"kind":"none"}',
           lab_listed_hosts TEXT NOT NULL DEFAULT '[]',
+          lab_data_stores TEXT NOT NULL DEFAULT '[]',
           lab_gateway TEXT NOT NULL DEFAULT '{"kind":"none"}',
           created_at INTEGER NOT NULL
         );
