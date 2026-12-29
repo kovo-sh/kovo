@@ -380,7 +380,8 @@ function hasOwnedRuntime(ctx) {
     case 'linux':
       return ownSandboxes(ctx).length > 0
     case 'darwin':
-      return existsSync(macPaths({ homedir: () => ctx.homedir }).colima)
+      // The VM is outside `~/.kovo`, so it can outlive Kovo's own Colima.
+      return existsSync(macPaths({ homedir: () => ctx.homedir }).colima) || ownSandboxes(ctx).length > 0
     case 'win32':
       return existsSync(join(ctx.homedir, '.kovo', 'wsl'))
     default:
