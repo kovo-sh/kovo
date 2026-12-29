@@ -274,8 +274,7 @@ test('TP twin: the superior ends the role by another request before the later re
       ...{ method: 'PUT', body: hop('assigned').body },
     },
   }
-  for (const [why, over] of Object.entries(ends))
-    assert.equal(refusedAfter(over), 'confirmed', why)
+  for (const [why, over] of Object.entries(ends)) assert.equal(refusedAfter(over), 'confirmed', why)
 })
 
 test('FP: a later write that leaves the role in place does not explain the refusal', () => {
