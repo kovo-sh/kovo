@@ -5,28 +5,36 @@ import { resolve } from 'node:path'
 import { appFolders, knownFolder } from './app-folder.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
+import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { clearStoppedByDown } from './lab-folders.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { outsideRequest } from './outside-request.mjs'
+import { outsideRequest, proxyUse } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
 import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isLoopbackHostname } from './util.mjs'
 
 const PROBE_TIMEOUT_MS = 10_000
 
 /**
- * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there.
+ * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there. Over https a
+ * proxy only passes on a connection, and the answer in it is the app's. An http request it would answer itself when the app is
+ * down, and nothing in that answer says for certain whose it is: so an http app is asked directly.
  * @param {{ request?: typeof outsideRequest }} ctx @param {string} origin
  * @returns {Promise<{ kind: 'reachable', status: number } | { kind: 'unreachable', reason: string }>}
  */
 export async function probeRunningApp(ctx, origin) {
-  const request = ctx.request ?? outsideRequest
+  const { protocol, hostname } = new URL(origin)
+  const plain = protocol === 'http:'
+  const request = ctx.request ?? (plain ? httpRequest : outsideRequest)
   try {
     const res = await request(origin, { method: 'GET', headers: { accept: 'text/html,*/*' }, timeoutMs: PROBE_TIMEOUT_MS })
     return { kind: 'reachable', status: res.status }
   } catch (error) {
-    return { kind: 'unreachable', reason: redactText(error?.message ?? error, { max: 300 }) }
+    const reason = redactText(error?.message ?? error, { max: 300 })
+    const pastProxy = plain && !isLoopbackHostname(hostname) && proxyUse(process.env).kind === 'used'
+    const how = '; Kovo asked it directly, because a proxy can answer an http address in place of the app'
+    return { kind: 'unreachable', reason: pastProxy ? `${reason}${how}` : reason }
   }
 }
 
