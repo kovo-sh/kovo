@@ -59,8 +59,8 @@ export const protocolOpOf = (ex: DecodableRequest): string | null =>
 /** The request facts the hop tap keys an operation by beyond its route (`request-dispatch-identity.ts`). */
 export type DispatchRequest = Pick<
   RecordedProveExchange,
-  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders' | 'requestBody'
->
+  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders'
+> & { readonly requestBody?: string | null | undefined }
 
 /**
  * The effective method (the sent `POST`'s override verb) and dispatch query of a recorded exchange, exactly as the hop
