@@ -19,7 +19,11 @@ function sentRequestOf(
   outcome: ProofScriptOutcome,
   probeExchangeId: string | null,
   factLog: Pick<HostFactLog, 'getExchange'>,
-): { readonly origin: string; readonly pathAndQuery: string; readonly actor: string | null } | null {
+): {
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly actor: string | null
+} | null {
   const navigated = outcome.confirmed ? navigatedTargetOf(outcome) : null
   if (navigated !== null)
     return {

@@ -202,7 +202,15 @@ async function prove(t: TestContext, twin: Twin, script: string, oracle = 'brows
   )
   const out = await kernel.runProofScript({ oracle, script })
   assert.ok(factLog.orderedExchanges().every(f => f.pathAndQuery === READBACK))
-  return { out, origin, rows, taps, recorded, factLog, dump: JSON.stringify({ out, rows }, null, 2) }
+  return {
+    out,
+    origin,
+    rows,
+    taps,
+    recorded,
+    factLog,
+    dump: JSON.stringify({ out, rows }, null, 2),
+  }
 }
 
 /** Every verdict row of `run` names the forged write; none carries a readback's route or exchange id. */
@@ -254,7 +262,11 @@ describe('a live browser_csrf verdict names the navigated write (real Chromium)'
       assert.deepEqual(bumps, ['surface.prove_outcome.confirmed'])
       const proved = ledger.snapshot().operations.filter(o => o.proofs.length > 0)
       assert.deepEqual(
-        proved.map(o => [o.identity.operation.method, o.identity.operation.template, o.proofs[0]?.persona]),
+        proved.map(o => [
+          o.identity.operation.method,
+          o.identity.operation.template,
+          o.proofs[0]?.persona,
+        ]),
         [['POST', WRITE, PRINCIPAL_A]],
       )
     })
