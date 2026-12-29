@@ -451,26 +451,22 @@ describe('the lab copy gate on a real engine', { skip }, () => {
     mkdirSync(join(root, 'state'))
     const { uid, gid } = statSync(root)
     const settings = {
-      ...{ LISTEN: '0.0.0.0:7070', SOCKET: '/engine.sock', LABS: '/record/labs.json' },
-      ...{ STATE: '/state', HELPER_IMAGE: NODE, EGRESS_PROGRAM: '/egress.mjs' },
-      REACH_NETWORK: reachNetwork,
+      ...{ host: '0.0.0.0', port: '7070', socketPath: '/engine.sock', reachNetwork },
+      ...{ recordFile: '/record/labs.json', stateDir: '/state', helperImage: NODE },
+      egressFile: '/egress.mjs',
     }
-    const env = Object.entries(settings).flatMap(([k, v]) => ['--env', `KOVO_COPY_GATE_${k}=${v}`])
+    writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
     const src = join(import.meta.dirname, '../src')
     await container(gateName, [
       ...['--network', gateNetwork, '--network-alias', 'gate', ...HARD, '--read-only', '--init'],
-      ...[
-        '--volume',
-        `${SOCKET}:/engine.sock`,
-        '--volume',
-        `${join(root, 'state')}:/state`,
-        ...env,
-      ],
+      ...['--volume', `${SOCKET}:/engine.sock`, '--volume', `${join(root, 'state')}:/state`],
       // Unprivileged: the gate needs the engine's socket and nothing else of the computer.
       ...['--user', `${uid}:${gid}`, '--group-add', String(statSync(SOCKET).gid)],
       ...['--volume', `${join(root, 'record')}:/record:ro`, '--volume', `${src}:/kovo/src:ro`],
-      ...['--volume', `${EGRESS_PROGRAM}:/egress.mjs:ro`, '--restart', 'unless-stopped', NODE],
-      ...['node', '/kovo/src/server/runtime/lab-copy-gate/main.ts'],
+      ...['--volume', `${EGRESS_PROGRAM}:/egress.mjs:ro`],
+      ...['--volume', `${join(root, 'settings.json')}:/settings.json:ro`],
+      ...['--restart', 'unless-stopped', NODE],
+      ...['node', '/kovo/src/server/runtime/lab-copy-gate/main.ts', '/settings.json'],
     ])
     const idle = `require('node:net').createServer().listen(9999)`
     await container(server, [

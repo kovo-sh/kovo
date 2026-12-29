@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import type { RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -17,8 +17,10 @@ import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { recordedLab } from '../src/server/runtime/lab-copy-gate/lab-record.ts'
 import { originalOf } from '../src/server/runtime/lab-copy-gate/original.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const ID = 'ab'.repeat(16)
 const [APP, DB, EXT] = ['a', 'b', 'c'].map(char => char.repeat(64)) as [string, string, string]
@@ -206,7 +208,7 @@ async function fakeEngine(
 ): Promise<{ readonly paused: Set<string>; readonly shop: Workshop; readonly journal: Journal }> {
   const dir = scratch(t)
   const paused = new Set<string>()
-  const engine = createServer((request, response) => {
+  const decide: RequestListener = (request, response) => {
     const [, , , container = '', verb = ''] = (request.url ?? '').split('/')
     if (verb === 'json')
       return response.end(
@@ -217,10 +219,9 @@ async function fakeEngine(
       if (status === 204 && verb === 'unpause') paused.delete(container)
       response.writeHead(status).end()
     })
-  })
+  }
   const socket = join(dir, 'engine.sock')
-  await new Promise<void>(resolve => engine.listen(socket, resolve))
-  t.after(() => engine.close())
+  await listenDisposable(fromTest(t), decide, { socketPath: socket })
   const journal = new Journal(dir)
   return { paused, journal, shop: new Workshop(new Engine(socket), journal, 'helper', () => {}) }
 }

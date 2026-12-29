@@ -1,14 +1,14 @@
 /**
- * The lab copy gate as a program of its own (`layer: runtime`): `node main.ts`, with nothing installed beside it. It is
- * not part of any installation yet. Its settings come from its own environment, each of them required:
+ * The lab copy gate as a program of its own (`layer: runtime`): `node main.ts <settings file>`, with nothing installed
+ * beside it. It is not part of any installation yet. The settings file is one JSON object with exactly these texts:
  *
- *   KOVO_COPY_GATE_LISTEN          `address:port` it takes requests on, on the network it shares with the server alone
- *   KOVO_COPY_GATE_SOCKET          the engine's socket
- *   KOVO_COPY_GATE_LABS            the record of the labs Kovo booted, mounted read-only (`lab-record.ts`)
- *   KOVO_COPY_GATE_STATE           a folder on a volume of its own, for its journal
- *   KOVO_COPY_GATE_HELPER_IMAGE    the pinned Node image its own containers run
- *   KOVO_COPY_GATE_EGRESS_PROGRAM  the file `lab-egress/gate.mjs`
- *   KOVO_COPY_GATE_REACH_NETWORK   the internal network the server reaches copies on
+ *   host, port      where it takes requests, on the network it shares with the server alone
+ *   socketPath      the engine's socket
+ *   recordFile      the record of the labs Kovo booted, mounted read-only (`lab-record.ts`)
+ *   stateDir        a folder on a volume of its own, for its journal
+ *   helperImage     the pinned Node image its own containers run
+ *   egressFile      the file `lab-egress/gate.mjs`
+ *   reachNetwork    the internal network the server reaches copies on
  *
  * It must run with a restart policy: only a gate that starts again lets a lab go on that a killed one left paused.
  */
@@ -18,11 +18,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { freemem } from 'node:os'
 import type { LabCopyAnswer } from '../../../domain/lab-copies.ts'
 import { LabCopyGate } from './gate.ts'
+import { asRecord, asText } from './refusal.ts'
 
+const [settingsFile = ''] = process.argv.slice(2)
+const settings = asRecord(JSON.parse(readFileSync(settingsFile, 'utf8')))
 const setting = (name: string): string => {
-  const value = process.env[`KOVO_COPY_GATE_${name}`]
-  if (value) return value
-  throw new Error(`the lab copy gate needs KOVO_COPY_GATE_${name}`)
+  const value = asText(settings[name])
+  if (value !== '') return value
+  throw new Error(`the settings of the lab copy gate name no ${name}`)
 }
 
 /** One JSON line. It may quote the engine or a lab's database, so it goes to the gate's own log and nowhere else. */
@@ -31,14 +34,13 @@ const log = (event: string, err: unknown): void => {
   process.stderr.write(`${JSON.stringify({ kovoCopyGate: event, error: String(err), causes })}\n`)
 }
 
-const listen = new URL(`tcp://${setting('LISTEN')}`)
 const gate = new LabCopyGate({
-  socketPath: setting('SOCKET'),
-  recordFile: setting('LABS'),
-  stateDir: setting('STATE'),
-  helperImage: setting('HELPER_IMAGE'),
-  egressProgram: readFileSync(setting('EGRESS_PROGRAM'), 'utf8'),
-  reachNetwork: setting('REACH_NETWORK'),
+  socketPath: setting('socketPath'),
+  recordFile: setting('recordFile'),
+  stateDir: setting('stateDir'),
+  helperImage: setting('helperImage'),
+  egressProgram: readFileSync(setting('egressFile'), 'utf8'),
+  reachNetwork: setting('reachNetwork'),
   // What the machine could still give (`MemAvailable`): a container sees the memory of its engine's machine here.
   freeMemory: freemem,
   log,
@@ -75,8 +77,11 @@ for (const name of ['SIGTERM', 'SIGINT'] as const)
   process.once(name, () => {
     stopping.abort(new Error('the gate is stopping'))
     server.close()
-    void gate.idle().then(() => process.exit(0))
+    void gate.idle().then(() => {
+      server.closeAllConnections()
+      process.exit(0)
+    })
   })
-server.listen(Number(listen.port), listen.hostname, () => {
+server.listen(Number(setting('port')), setting('host'), () => {
   process.stdout.write(`${JSON.stringify({ kovoCopyGate: 'listening' })}\n`)
 })

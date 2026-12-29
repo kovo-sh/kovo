@@ -4,7 +4,7 @@
  *   1. Look at the lab and refuse what cannot be copied whole. Nothing is paused yet.
  *   2. Pause the app and Kovo's own containers. Nobody writes to the database now, so its rows can be counted (one hash
  *      over all of them) and it can write down what it still holds in memory. Then pause the database as well.
- *   3. Copy every mount through the engine, and the files of a container that changed, as an image. Let everything go on.
+ *   3. Copy every mount through the engine, and the containers' own files as images. Let everything go on.
  *   4. Read the copies back: each must be byte for byte what step 3 read. A copy whose database then answers with
  *      other rows than step 2 counted never counts as one (`copy.ts`).
  */
@@ -22,7 +22,7 @@ import type { ServerLogin } from './databases.ts'
 import { measuring } from './engine.ts'
 import type { RecordedLab } from './lab-record.ts'
 import { originalOf, runOf, stateOf } from './original.ts'
-import type { Original, OriginalMount, Part } from './original.ts'
+import type { Original, OriginalMount } from './original.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
 import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
@@ -115,15 +115,6 @@ async function memoryOf({ engine }: Workshop, container: string): Promise<number
   return usage - (typeof spare === 'number' ? spare : 0)
 }
 
-/** Whether anything but the places its mounts sit in changed in a container's own files since it was made. */
-async function filesChanged({ engine }: Workshop, { id, mounts, inMemory }: Original) {
-  const places = [...mounts.map(mount => mount.target), ...inMemory]
-  const changes = asList(await engine.get(['containers', id, 'changes'])).map(asRecord)
-  return changes.some(
-    ({ Path, Kind }) => Kind === 2 || !places.some(place => isUnder(place, asText(Path))),
-  )
-}
-
 async function answering<T>(ask: () => Promise<T>, shop: Workshop, signal: AbortSignal) {
   try {
     return await ask()
@@ -212,14 +203,11 @@ export async function freeze(
     const copying = [...trees.values()].map(({ from }, at) =>
       engine.copyTree(from, { container: keeper, dir: keptFolder(at) }, signal),
     )
-    const imaging = originals.map(async original => {
-      const { part, id: container, image } = original
-      const changed = await filesChanged(shop, original)
-      return [part, changed ? await shop.imageOf(owner, part, container) : image] as const
-    })
+    // A database's lock files or an app's cache: something in a container's own files always changed.
+    const imaging = originals.map(({ part, id: container }) => shop.imageOf(owner, part, container))
     await Promise.allSettled([...copying, ...imaging])
     const copied = await Promise.all(copying)
-    const images = new Map<Part, string>(await Promise.all(imaging))
+    const images = await Promise.all(imaging)
     for (const original of originals) {
       const doc = await engine.get(['containers', original.id, 'json'])
       if (!stateOf(doc).paused || runOf(doc) !== original.run)
@@ -230,16 +218,16 @@ export async function freeze(
   const pausedMs = Math.round(performance.now() - before)
 
   const keys = [...trees.keys()]
-  const partOf = (original: Original): FrozenPart => ({
-    original,
-    image: cut.images.get(original.part) ?? original.image,
+  const partOf = (original: Original, image = ''): FrozenPart => ({
+    ...{ original, image },
     mounts: original.mounts.map(mount => ({
       tree: keys.indexOf(treeKey(original, mount)),
       target: mount.target,
       readOnly: mount.kind === 'host_file' || mount.readOnly,
     })),
   })
-  const appPart = partOf(app)
+  const [appImage, serverImage] = cut.images
+  const appPart = partOf(app, appImage)
 
   /** Reads one tree back whole: it must be what was read off the lab. Answers the SQLite files in it. */
   const verified = async (at: number, base: string): Promise<string[]> => {
@@ -255,7 +243,12 @@ export async function freeze(
 
   let database: FrozenDatabase
   if (login !== null)
-    database = { kind: 'server', part: partOf(login.server), login: login.as, digest: cut.digest }
+    database = {
+      kind: 'server',
+      part: partOf(login.server, serverImage),
+      login: login.as,
+      digest: cut.digest,
+    }
   else {
     const mounted = appPart.mounts.flatMap(({ tree, target }) => {
       const base = trees.get(keys[tree] ?? '')?.base ?? ''

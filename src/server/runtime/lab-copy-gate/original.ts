@@ -27,7 +27,6 @@ export interface Original {
   readonly id: string
   /** One run of its processes: a restart, unlike a pause, changes it. */
   readonly run: string
-  readonly image: string
   /** The engine's `Config`, cut to what a copy keeps. */
   readonly config: Readonly<Record<string, unknown>>
   /** The engine's `HostConfig`, cut to the same rights and limits. */
@@ -101,6 +100,10 @@ const HOST_IGNORED = [
   ...['Isolation', 'Annotations'],
 ]
 
+/** The engine's `IpcMode`s under which a container shares no memory with another. */
+type OwnMemory = '' | 'private' | 'shareable' | 'none'
+const OWN_MEMORY: ReadonlySet<string> = new Set<OwnMemory>(['', 'private', 'shareable', 'none'])
+
 const isUnset = (value: unknown): boolean =>
   value === null ||
   value === undefined ||
@@ -113,15 +116,15 @@ const isUnset = (value: unknown): boolean =>
 const pick = (from: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
   Object.fromEntries(keys.filter(key => !isUnset(from[key])).map(key => [key, from[key]]))
 
-const named: Readonly<Record<Part, string>> = { app: 'The app', database: 'The database' }
+const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
 
 function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string, unknown> {
   const notCopied = (what: string): Refused =>
-    new Refused('setting_not_copied', `${named[part]} has ${what}, which Kovo gives to no copy.`)
+    new Refused('setting_not_copied', `${named(part)} has ${what}, which Kovo gives to no copy.`)
   const known = new Set([...HOST_KEPT, ...HOST_IGNORED])
   if (Object.keys(host).some(key => !known.has(key) && !isUnset(host[key])))
     throw notCopied('an extra right or a setting Kovo does not know')
-  if (!['', 'private', 'shareable', 'none'].includes(asText(host.IpcMode)))
+  if (!OWN_MEMORY.has(asText(host.IpcMode)))
     throw notCopied('the memory of another container or of the computer')
   const turnsOff = (opt: string): boolean => opt.endsWith('unconfined') || opt.endsWith('disable')
   if (asList(host.SecurityOpt).some(opt => turnsOff(String(opt))))
@@ -131,7 +134,7 @@ function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string,
     throw notCopied('no network of its own')
   const dropped = asList(host.CapDrop).map(String)
   // Without raw frames an app cannot address the bridge itself, as in the lab (`closeToHost`, `lab-network.mjs`).
-  const CapDrop = dropped.includes('ALL') ? dropped : [...new Set([...dropped, 'NET_RAW'])]
+  const CapDrop = dropped.includes('ALL') ? dropped : [...dropped, 'NET_RAW']
   return { ...pick(host, HOST_KEPT), CapDrop }
 }
 
@@ -172,11 +175,11 @@ function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
       return [{ kind: 'volume', ...volume, target, readOnly: RW === false }]
     }
     if (Type !== 'bind')
-      throw new Refused('setting_not_copied', `${named[part]} has a mount Kovo does not copy.`)
+      throw new Refused('setting_not_copied', `${named(part)} has a mount Kovo does not copy.`)
     if (RW !== false)
       throw new Refused(
         'data_on_host_path',
-        `${named[part]} writes to a folder of the computer. Use a named volume in the lab file instead.`,
+        `${named(part)} writes to a folder of the computer. Use a named volume in the lab file instead.`,
       )
     return [{ kind: 'host_file', target }]
   })
@@ -196,7 +199,7 @@ export function originalOf(raw: unknown, part: Part): Original {
     return eq < 0 ? ([text, ''] as const) : ([text.slice(0, eq), text.slice(eq + 1)] as const)
   })
   return {
-    ...{ part, id: asText(doc.Id), run: runOf(doc), image: asText(doc.Image) },
+    ...{ part, id: asText(doc.Id), run: runOf(doc) },
     // The labels of the lab stay behind, or compose would take the copy for a part of the lab. An image made from the
     // original's files carries them too, so each is emptied by name.
     config: {
