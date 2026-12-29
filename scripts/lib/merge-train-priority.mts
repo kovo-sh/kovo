@@ -180,7 +180,7 @@ export interface LaneAging {
   readonly nowMs: number
 }
 
-type QueuedTicket = QueueAged & { readonly priority?: unknown }
+export type QueuedTicket = QueueAged & { readonly priority?: unknown }
 
 /**
  * Queue logical clock: the newest `enqueuedAt` of any entry (ms; NaN when none parses). A ticket can only starve

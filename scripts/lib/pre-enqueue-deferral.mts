@@ -11,7 +11,8 @@
  *     (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`), whichever producer enqueues it (remerge, orphan repair, discovery,
  *     `--skip-check`); a new head re-checks, and a main move re-arms the same head (`PRE_ENQUEUE_FAIL_REARMED`);
  *   - otherwise the ticket carries the typed `PreEnqueueFact` of its head's latest check (`preEnqueue` on the queue
- *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo, and a
+ *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo unless its check
+ *     never ran for want of a node (`checkNeverRan`: one such ticket may share a batch), and a
  *     speculative candidate stacks on it like on any head (merge-train-speculative.mts);
  *   - a torn / malformed row (read, then failed to parse) is logged once (`PRE_ENQUEUE_VERDICT_UNREADABLE`, ledgered
  *     for `--status`) and replaced by an `inconclusive` row: that key re-checks (gates solo), never a pass, and no
@@ -466,6 +467,17 @@ function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
 export function isUnverifiedTicket(entry: { readonly preEnqueue?: unknown }): boolean {
   const fact = entry.preEnqueue as { kind?: unknown } | null | undefined
   return fact?.kind === 'unverified'
+}
+
+/**
+ * Is this `unverified` ticket's check one that never ran, because no node took it (fault `unplaced`)? Such a fact says
+ * nothing against the branch; a check that ran and reached no verdict may have hung on it. The diagnostic leads with
+ * its `InfraFault` (`deferredResult`), and this is the one reader of that tag.
+ */
+export function checkNeverRan(entry: { readonly preEnqueue?: unknown }): boolean {
+  const fact = entry.preEnqueue as { diagnostic?: unknown } | null | undefined
+  const tag: InfraFault = 'unplaced'
+  return isUnverifiedTicket(entry) && String(fact?.diagnostic).split(' ', 1)[0] === tag
 }
 
 /** The `recheck_pending` fact of this queue entry (a re-check of its head is under way), else null. */

@@ -178,7 +178,7 @@ export function dequeueReadyBatch({
     // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
     const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
     const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-    const solo = size.isolateUnverified(claim.tickets) // an unverified ticket is never grouped
+    const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
     const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joins.length))
     if (ready.length && joins.length) {
       // No batch of its own: the lane rotation and the starvation guards count claimed batches only.
@@ -216,7 +216,8 @@ export function dequeueReadyBatch({
       recordClaimStopsOnSignal(file, record, log)
     }
     // `drumLead`: a drum / non-P0 batch's lead (merge-batch-piggyback.mts ejects its piggybacked riders first).
-    return ready.map(e => ({ ...e, drumLead: lane.isPiggybackLead(sel, e) }))
+    const leads = size.batchLeads(ready, sel)
+    return ready.map(e => ({ ...e, drumLead: leads.has(e) }))
   })
 }
 
