@@ -19,7 +19,7 @@
  * (`movedHeadBinding`, merge-train-moved-head-binding.mts), which `enqueueBranch` verifies under the queue lock, so an
  * operator drop racing the hand-off is never revived. The re-enqueue carries no priority of its own, so
  * `enqueueBranch` keeps the ticket's recorded priority, operator critical reason and lease; its lane facts
- * (`nonKernel`, `trainTooling`) are the moved head's own, computed from its real diff by the queue's one classifier
+ * (`nonKernel`, `trainTooling`, `needsDocker`) are the moved head's own, computed from its real diff by the queue's one classifier
  * (`branchLaneFacts`), so a critical `train_tooling` admission is re-earned, never silently capped.
  *
  * A head that cannot be handed off is a `--status` ledger row (`<state>/dispatch-rejections.jsonl`), never silent.
@@ -64,6 +64,7 @@ const queueLib = {
       stream: string
       nonKernel: boolean
       trainTooling: boolean
+      needsDocker: boolean | null
       claimedP0s: readonly string[]
       repairBinding?: RepairBinding
       movedHeadBinding?: MovedHeadBinding
@@ -78,6 +79,7 @@ const queueLib = {
   ): {
     readonly nonKernel: boolean
     readonly trainTooling: boolean
+    readonly needsDocker: boolean | null
     readonly claimedP0s: readonly string[]
   }
   queuePath(env: Env): string
