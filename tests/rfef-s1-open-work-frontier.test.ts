@@ -226,7 +226,10 @@ describe('open_work', () => {
   })
 
   it('counts a directory nobody opened until one of its files is read', async t => {
-    const { adapter, read } = await rootOver(t, { 'lib/a.php': CLASS('A'), 'lib/b.php': CLASS('B') })
+    const { adapter, read } = await rootOver(t, {
+      'lib/a.php': CLASS('A'),
+      'lib/b.php': CLASS('B'),
+    })
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), 'unread_dirs=1')
     read('lib/b.php')
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), null)

@@ -602,10 +602,7 @@ export class RootOrchestrator {
     const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
-    await this.spillFinishFacts(
-      disposition,
-      held === null ? 'accepted' : 'held_children_in_flight',
-    )
+    await this.spillFinishFacts(disposition, held === null ? 'accepted' : 'held_children_in_flight')
     if (held !== null) return output(held)
     const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
     finishScanDrained({ runwaySpent: spent, active, uncollected })
