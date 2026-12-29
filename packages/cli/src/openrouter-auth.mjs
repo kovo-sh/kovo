@@ -16,7 +16,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { redactText } from './fix-prompt.mjs'
-import { httpRequest } from './http.mjs'
+import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
@@ -208,7 +208,7 @@ export function waitForOAuthCode({ publishUrl, timeoutMs, authOrigin }) {
 
 /** POST /api/v1/auth/keys -> the user-owned key. @returns {Promise<Exclude<KeyResult, {answer: AnswerPage}> | {kind:'key', key:string, source:'oauth'}>} */
 export async function exchangeCode(ctx, { code, verifier, apiOrigin }) {
-  const request = ctx.request ?? httpRequest
+  const request = ctx.request ?? outsideRequest
   const body = JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' })
   let res
   try {
@@ -235,7 +235,7 @@ export async function exchangeCode(ctx, { code, verifier, apiOrigin }) {
 }
 
 async function getJson(ctx, url, key) {
-  const request = ctx.request ?? httpRequest
+  const request = ctx.request ?? outsideRequest
   const res = await request(url, { method: 'GET', headers: { authorization: `Bearer ${key}`, accept: 'application/json' }, timeoutMs: 15_000 })
   let body = null
   try {

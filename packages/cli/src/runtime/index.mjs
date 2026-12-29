@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
+import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
 import { recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { CliError } from '../util.mjs'
@@ -43,7 +44,7 @@ export function runWindowsPowerShell(ctx, script, options = {}) {
 function hostFor(ctx, interactive) {
   return {
     ...runtimeCommandContext(ctx),
-    fetch: (...args) => globalThis.fetch(...args),
+    fetch: outsideFetch,
     fs,
     env: ctx.env,
     sleep: ctx.sleep,

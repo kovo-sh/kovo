@@ -5,6 +5,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { HANDLE_RE, PRIVILEGES } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { usage } from './persona-context.mjs'
 import { checkPrintable, checkVerifyPath } from './persona-verify-request.mjs'
 import { kovoCommand, userKovoCommand, userShellQuote } from './user-command.mjs'
@@ -40,7 +41,7 @@ export const PROCESS_IO = {
     process.stdin.isTTY && typeof process.stdin.setRawMode === 'function'
       ? readHiddenLine({ input: process.stdin, output: process.stderr, prompt: label, maxBytes: SECRET_PROMPT_BYTES })
       : Promise.resolve({ kind: 'no_tty' }),
-  fetch: (url, init) => fetch(url, init),
+  fetch: outsideFetch,
 }
 
 /** The arguments of the same `persona add`, without a secret source. @returns {string[]} */
