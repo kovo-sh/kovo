@@ -8,8 +8,8 @@
 // On Kovo's own Colima VM, Kovo also installs the scoped AppArmor profile Chromium's sandbox needs
 // (`chromium-userns.mjs`); an engine the user runs is never changed.
 // The parts are siblings: `macos-host.mjs` (types, paths, running a command), `macos-programs.mjs` (the pinned programs),
-// `macos-engine.mjs` (finding an engine), `macos-client-repair.mjs` (a client without a program), `macos-vm.mjs` (the VM start) and
-// `macos-vm-files.mjs` (the VM's files, when Kovo's Colima is gone).
+// `macos-engine.mjs` (finding an engine), `macos-client-repair.mjs` (a client without a program), `macos-vm.mjs` (the VM start),
+// `macos-folders.mjs` (the VM shares no folders with the Mac) and `macos-vm-files.mjs` (the VM's files, when Kovo's Colima is gone).
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
@@ -20,6 +20,7 @@ import { availableClis, cliArgv, FRESH, probeEngine, readyFor, reusedVm } from '
 import {
   blocked, COLIMA_PROFILE, exists, firstLine, hardwareArch, kovoEnv, KOVO_ENGINE_SOURCE, log, macPaths, RESUME_COMMAND, run,
 } from './macos-host.mjs'
+import { closeVm, foldersOfVm, NO_FOLDERS, setToShare } from './macos-folders.mjs'
 import {
   BUILDX_VERSION, CLIENT_PROGRAMS, COLIMA_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installAssets, LIMA_VERSION, PINNED_ASSETS,
   replaceBroken, verifyBinaries,
@@ -33,9 +34,11 @@ export { PINNED_ASSETS } from './macos-programs.mjs'
 
 /** Oldest macOS major with Colima's `vz` (Apple Virtualization.framework) VM type. */
 export const MIN_VZ_MACOS_MAJOR = 13
-export const COLIMA_START_ARGS = Object.freeze([
+const VM_ARGS = Object.freeze([
   'start', '--profile', COLIMA_PROFILE, '--vm-type', 'vz', '--cpu', '2', '--memory', '4', '--disk', '30',
 ])
+/** The first start of a VM. */
+export const COLIMA_START_ARGS = Object.freeze([...VM_ARGS, ...NO_FOLDERS])
 
 const COLIMA_DELETE_TIMEOUT_MS = 5 * 60_000
 
@@ -139,10 +142,7 @@ async function ensureEngine(ctx) {
   // A new start of the VM brings no program back.
   if (found.kind === 'needs_program') return repairClient(ctx, paths, PINNED_ASSETS, found)
   log(ctx, `ensureRunning: starting the Kovo Colima profile "${COLIMA_PROFILE}"`)
-  const started = await startVm(ctx, paths, ['start', '--profile', COLIMA_PROFILE], async () => {
-    const probed = await probeEngine(ctx, paths, await availableClis(ctx, paths))
-    return probed.kind === 'none' ? { kind: 'silent', reason: '`docker info` fails' } : probed
-  })
+  const started = await startVm(ctx, paths, ['start', '--profile', COLIMA_PROFILE], () => askEngine(ctx, paths))
   switch (started.kind) {
     case 'blocked':
       return started
@@ -155,6 +155,28 @@ async function ensureEngine(ctx) {
     default:
       throw new Error(`unknown VM start ${JSON.stringify(started)}`)
   }
+}
+
+/** One check of Docker in the VM. @param {RuntimeCtx} ctx @param {MacPaths} paths */
+async function askEngine(ctx, paths) {
+  const probed = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  return probed.kind === 'none' ? { kind: /** @type {const} */ ('silent'), reason: '`docker info` fails' } : probed
+}
+
+/** The folders of this Mac that Kovo's running VM sees. @param {RuntimeCtx} ctx */
+export const sharedFolders = ctx => foldersOfVm(ctx, macPaths(ctx))
+
+/** Whether Kovo's VM is one that an older Kovo set up to share folders; starts and asks nothing. @param {RuntimeCtx} ctx */
+export const setToShareFolders = ctx => setToShare(ctx, macPaths(ctx))
+
+/**
+ * Start Kovo's running VM anew so that it shares no folders with this Mac. Whether it may stop now is the caller's to know
+ * (`../sandbox-folders.mjs`).
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'up' } | Blocked>}
+ */
+export async function closeFolders(ctx) {
+  const paths = macPaths(ctx)
+  return closeVm(ctx, paths, () => askEngine(ctx, paths))
 }
 
 /**
@@ -240,7 +262,8 @@ async function installWith(ctx, assets) {
   const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig }
   const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
-  const started = await startVm(ctx, paths, COLIMA_START_ARGS, async () => {
+  // The folders of an earlier VM go once its labs have stopped (`../sandbox-folders.mjs`): they may still read the app there.
+  const started = await startVm(ctx, paths, reuse.kind === 'reused' ? VM_ARGS : COLIMA_START_ARGS, async () => {
     const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env: kovoEnv(ctx, paths) })
     if (info.code !== 0) return { kind: 'silent', reason: firstLine(info.stderr) || `exit ${info.code}` }
     return { kind: 'answers', version: info.stdout.trim() }
