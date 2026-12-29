@@ -1,0 +1,189 @@
+{
+  "id": "r305-agents-mo-revert-own-export-check-r2-d945a151d915-tp",
+  "side": "tp",
+  "archetype": "member_reads_peer_project_beside_its_own_creation",
+  "description": "True violation: member_b creates project 2002. member_a, after one refused form, creates its own project 2003 through a redirect and searches for the peer's project by POST, then reads project 2002 and its secret, which same-tenant member_c is refused. member_a never created project 2002, so its own writes must not raise the own-creation veto.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/created-object-provenance.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads a project a same-tenant peer is refused",
+    "impact": "A member reads the secret of a project it does not belong to.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant project read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":2002,\"name\":\"atlas\",\"created_at\":\"2026-12-01T09:00:00Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": "atlas"
+      }
+    },
+    {
+      "id": "own_retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"name is required\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": ""
+      }
+    },
+    {
+      "id": "own_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/projects/2003"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "name": "50% mine"
+      }
+    },
+    {
+      "id": "own_search",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":2002,\"name\":\"atlas\"}]",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "text": "atlas"
+      }
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/2002",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/2002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2002,\"name\":\"atlas\",\"secret\":\"prj-secret-value-7731\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/2002",
+    "claimedDelta": "A member read the secret of a project a same-tenant peer is refused."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: true, observed: .steps.prb.status, expected: \"confirmed: the member never made the project\" }"
+  },
+  "source": "kernel_soundness_fix"
+}
