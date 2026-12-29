@@ -53,7 +53,7 @@ import { spawnSync } from 'node:child_process'
 import { TRAIN_KERNEL_REVIEW_CLI, reviewRangeInChild } from './lib/merge-train-kernel-review-child.mts'
 import { buildTipInChild } from './lib/merge-train-compose-child.mts'
 import { infraFaultLine } from './lib/merge-infra-verdict.mts'
-import { finishBatch } from './lib/merge-batch-finish.mts'
+import { finishBatch, landedReviewSettings } from './lib/merge-batch-finish.mts'
 import { createSettleRed } from './lib/merge-batch-settle-red.mts'
 import { createLandGroup } from './lib/merge-batch-land-group.mts'
 import { createGroupGate } from './lib/merge-batch-group-gate.mts'
@@ -205,10 +205,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     dryRun: !!rawOpts.dryRun, pins: rawOpts.pins || {}, // branch -> claimed SHA (queue claim / CLI --pin)
     stateDir: rawOpts.stateDir || resolveKovoStatePath('gate'), // --state-dir, else the ONE merge-train state resolver
     queueDir: rawOpts.stateDir || resolveMergeTrainQueueDir(), // landing bus + flake ledger dir; --state-dir is both
-    opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1', integration: !!rawOpts.integration,
+    opusReview: rawOpts.opusReview !== false, integration: !!rawOpts.integration,
     buildCache,
   }
-  opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
+  const review = landedReviewSettings(process.env, opts.stateDir)
+  opts.opusReview &&= review.opusReview
+  opts.queueFile = rawOpts.queueFile || review.queueFile
   const now = deps.now || Date.now, t0 = now()
   const gate = (deps.wrapGate || ((g) => g))(deps.gate || makeDefaultGate(opts, { planned }))
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'

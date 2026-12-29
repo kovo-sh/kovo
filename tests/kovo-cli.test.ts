@@ -379,6 +379,7 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.equal(envelope.command, 'up')
   assert.equal(envelope.status, 'ok')
   assert.equal(envelope.exitCode, 0)
+  assert.deepEqual(envelope.warnings.map((w: { code: string }) => w.code), ['chromium_sandbox_unchecked'])
   const out = envelope.data
   assert.equal(out.tag, version.DEFAULT_IMAGE_TAG)
   assert.deepEqual(out.pulled, [version.DEFAULT_KOVO_IMAGE, version.DEFAULT_WORKER_IMAGE])

@@ -16,6 +16,7 @@ import { inspectGate } from './lab-copy-gate.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
+import { checkBuildx, checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
 import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keeperState, keepWslUp } from './runtime/wsl-guest.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -334,7 +335,7 @@ async function copyGateChecks(home, config, probes) {
       return row(false, PASS, 'the lab copy gate runs, closed off from everything but the Kovo server')
     case 'not_running':
       return row(false, WARN, `the lab copy gate does not run: ${gate.why}. Scans run without copies`,
-        'Look for `lab-copy-gate` in `kovo logs`, then run `kovo up`.')
+        'See `kovo logs --service lab-copy-gate`, then run `kovo up`.')
     case 'open':
       return row(true, FAIL, `the lab copy gate is not closed off: ${gate.problems.join('; ')}`,
         'Remove what changes it from compose.override.yml, then run `kovo up`.')
@@ -505,9 +506,12 @@ function stackFilesCheck(home, paths) {
  * plugin fails here rather than only at the first lab boot. On macOS setup installs Kovo's pinned buildx for any
  * engine's client (`runtime/macos.mjs`); elsewhere only for Kovo's own engine.
  * @param {{ code: number, stdout?: string, stderr?: string }} res @param {string} platform `process.platform`
+ * @param {string} composeSaid what `docker compose version --short` printed: a new Compose needs a new buildx
  */
-function buildxCheck(res, platform) {
+function buildxCheck(res, platform, composeSaid) {
   const ok = res.code === 0
+  const fit = ok ? checkBuildx(String(res.stdout ?? ''), composeSaid) : null
+  if (fit?.kind === 'too_old') return check('buildx', TITLES.buildx, true, FAIL, fit.reason, updateDockerTool('buildx', platform))
   // The first error line: docker ends a missing-plugin error with its `Run 'docker --help'` pointer.
   const firstError = String(res.stderr ?? '').trim().split('\n')[0]?.slice(0, 200)
   const detail = ok
@@ -685,6 +689,8 @@ export async function runDoctor(ctx, flags) {
     timed(ctx, async () => {
       const cv = await composeVersion
       const version = firstLine(cv.stdout).replace(/^v/, '')
+      const fit = (await composeOkP) ? checkCompose(version) : null
+      if (fit?.kind === 'too_old') return check('compose', TITLES.compose, true, FAIL, fit.reason, updateDockerTool('Compose', ctx.platform))
       const row = check('compose', TITLES.compose, true, (await composeOkP) ? PASS : FAIL,
         cv.code === 0 ? `v${version}` : firstLine(cv.stderr) || 'docker compose unavailable',
         'Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/).')
@@ -692,7 +698,10 @@ export async function runDoctor(ctx, flags) {
     }),
 
     // 3b. docker buildx through the same client lab boot drives (`lab-build.mjs` builds lab images only with buildx)
-    timed(ctx, async () => behindDocker(buildxCheck(await probes.docker(['buildx', 'version']), ctx.platform), await hostNeedsP)),
+    timed(ctx, async () => {
+      const [buildx, cv] = await Promise.all([probes.docker(['buildx', 'version']), composeVersion])
+      return behindDocker(buildxCheck(buildx, ctx.platform, String(cv.stdout ?? '')), await hostNeedsP)
+    }),
 
     // 4. Materialized stack files (compose + seccomp)
     timed(ctx, async () => stackFilesCheck(home, paths)),

@@ -31,6 +31,7 @@ import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
+import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
@@ -279,6 +280,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
+  const volumes = await judgeKeptVolumes(engine, { project, model, root: spec.root, hostRoot })
+  if (volumes.kind === 'refused') return { ...fail('validate', 'kovo', [], volumes.reason), fixes: volumes.fixes }
   const { probes } = policy.emulate
   const total = 3 + (probes.length > 0 ? 1 : 0) + (supabase.kind === 'on' ? 1 : 0)
   const starting = { label: 'restarting the lab', step: 1, total }

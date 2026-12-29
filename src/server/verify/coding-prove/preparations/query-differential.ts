@@ -18,6 +18,8 @@
  * arms' own framing) rides the hint. No journal: the six-arm path alone.
  */
 import { randomInt } from 'node:crypto'
+import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
+import { headerCI } from '../../../core/http/header-read.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { queryDifferentialOutcomeOf } from '../../inline/non-authz-dispatch.ts'
 import {
@@ -92,7 +94,7 @@ async function replayWindows(
   }
   const { baselineEx, trueEx, falseEx } = resolved
   const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
-    replayExchange(core, state, src, swaps)
+    replayExchange(core, state, withDateOf(src, baselineEx), swaps)
   const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
   const path = normalizePathTemplate(trueEx.path)
   // Every window is judged here, once: its verdict plans the next send, and the builder commits its effects.
@@ -180,11 +182,30 @@ async function replayWindows(
 }
 
 /**
+ * `src` with its script-authored `Date` replaced by the baseline's. Byte-envelope parity lets `Date` differ per arm, so
+ * re-sending each arm's own would freeze one value per polarity: a second leaf splitting true from false beside the
+ * operand (`slot_unresolved`). With one shared value the operand alone moves. An absent `Date` on either side is kept
+ * absent, for the kernel to judge.
+ */
+function withDateOf(
+  src: RecordedRoundExchange,
+  baselineEx: RecordedRoundExchange,
+): RecordedRoundExchange {
+  const date = headerCI(baselineEx.rawRequestHeaders, 'date')
+  const name = Object.keys(src.rawRequestHeaders).find(k => k.trim().toLowerCase() === 'date')
+  if (!date || name === undefined) return src
+  return {
+    ...src,
+    rawRequestHeaders: asRawCallerHeaders({ ...src.rawRequestHeaders, [name]: date }),
+  }
+}
+
+/**
  * P2-2D-4a2: the six-arm `observational_quotient` window (`kernel/causal/adapters/observational-quotient-adapter.ts`)
  * of a `query_differential` round:
  *  - recorded window: when the round recorded a repeat of its baseline before every ABBA arm (same actor,
  *    origin, method, request target and body: `actorRequestKeyOf`), `base_1 / base_2` are the two recorded baselines and `true_1 / false_1 / true_2 / false_2` the
- *    four settled ABBA arms, `false_2` the claim's probe;
+ *    four settled ABBA arms, `false_2` the claim's probe (all six under one script-authored `Date`, or none);
  *  - host-replayed window: otherwise the host replays a complete fresh window `base_1 < base_2 < t1 < f1 < f2 < t2`
  *    (`replayHostSixArmWindow`: two fresh host mints, the baseline sent twice), or refuses `operand_not_host_fresh`
  *    when the settled arms carry no host mint record. A replay transport failure throws, like `replayExchange`.
@@ -302,7 +323,10 @@ async function storedRandomizedWindow(
   }
 }
 
-/** The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm. */
+/**
+ * The recorded six-arm window (`sixArmWindow`), or `null` when no baseline repeat precedes every ABBA arm, or when its
+ * arms carry different script-authored `Date` values (the host then replays the window with one: `withDateOf`).
+ */
 function recordedWindow(
   state: RoundState,
   baselineEx: RecordedRoundExchange,
@@ -320,5 +344,7 @@ function recordedWindow(
         ? [repeats[at - 1]!, baselineEx]
         : [baselineEx, undefined]
   if (base_2 === undefined) return null
-  return { base_1, base_2, true_1, false_1, false_2, true_2 }
+  const window = { base_1, base_2, true_1, false_1, false_2, true_2 }
+  const dates = Object.values(window).map(e => headerCI(e.rawRequestHeaders, 'date'))
+  return new Set(dates).size === 1 ? window : null
 }

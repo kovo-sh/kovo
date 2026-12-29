@@ -41,6 +41,7 @@ import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import { keepGivenKey, keptKeyOutcome, mayUseKeptKey } from './setup-kept-key.mjs'
+import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   chatIsBack,
@@ -510,6 +511,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       case 'preflight': {
         const checked = await deps.preflight(ctx, home)
         const { facts, checks, warnings } = checked
+        if (checked.kind === 'ready') tell(proxyNote(checked))
         outcome =
           checked.kind === 'ready'
             ? completed({ facts, checks, warnings })

@@ -48,6 +48,9 @@ function fakeCtx(existing: string[]) {
       rm: async () => {},
       chmod: async () => {},
       rename: async () => {},
+      readFile: async (path: string) => {
+        throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+      },
       access: async (path: string) => {
         if (present.has(path)) return
         throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })

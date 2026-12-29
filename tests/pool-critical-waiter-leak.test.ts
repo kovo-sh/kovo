@@ -10,6 +10,7 @@ import { describe, it } from 'node:test'
 
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { memoryBoard, type WaiterBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import {
   placePreEnqueuePeers,
   withCriticalWaitScope,
@@ -64,6 +65,9 @@ const quiet = async <T>(fn: () => Promise<T> | T): Promise<T> => {
   }
 }
 
+/** A shard line no other check stands in. */
+const ownLine = () => joinShardLine(memoryBoard(), {}, () => {})
+
 /**
  * A critical pre-enqueue lane: the headroom pass is the real scheduler pick (a RAM-starved node, so it waits and posts
  * its waiter); the floor pick (`transactPlacement`) records how many waiters it saw, then places or throws.
@@ -93,7 +97,7 @@ function criticalLib(floor: 'place' | 'throw') {
       verdict: 'unknown',
     }),
     withContainerReservations: (nodes: Row[]) => nodes,
-    selectShardFloorNode: (nodes: { name: string; host: string }[]) => ({
+    selectCheckFloorNode: (nodes: { name: string; host: string }[]) => ({
       action: 'place',
       node: nodes[0].name,
       host: nodes[0].host,
@@ -131,7 +135,9 @@ function criticalLib(floor: 'place' | 'throw') {
 describe('a critical pre-enqueue pick never leaves a stale board waiter', () => {
   it('falling through to a floor pick drops the waiter: a later normal pick places, never priority_yield', async () => {
     const { lib, board, seenAtFloor, normalPick } = criticalLib('place')
-    const { picks } = await quiet(() => placePreEnqueuePeers(lib, [node()], [], 1, () => {}))
+    const { picks } = await quiet(() =>
+      placePreEnqueuePeers(lib, [node()], [], 1, ownLine(), () => {}),
+    )
     assert.deepEqual(
       picks.map(p => p.node),
       [W1],
@@ -150,7 +156,7 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
   it('a throw after the headroom wait still drops the waiter and propagates', async () => {
     const { lib, board, normalPick } = criticalLib('throw')
     await assert.rejects(
-      quiet(() => placePreEnqueuePeers(lib, [node()], [], 1, () => {})),
+      quiet(() => placePreEnqueuePeers(lib, [node()], [], 1, ownLine(), () => {})),
       /floor pick bug/,
     )
     assert.equal(board.list().length, 0)

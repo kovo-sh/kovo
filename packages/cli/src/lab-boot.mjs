@@ -26,7 +26,7 @@
 //   emulate   send every Emulate service a random credential Kovo never seeded, from inside the Kovo server; any 2xx
 //             fails the boot (`lab-emulate.mjs`: an Emulate that accepts bogus credentials fabricates findings)
 //   register  create/update the local-lab Kovo project (origin approved as its seed) and copy the code read-only
-//             into `/data/repos/<projectId>/local/<repo>` (`lab-server-copy.mjs`) with `docker cp -a -`
+//             into `/data/repos/<projectId>/local/<repo>` (`lab-server-copy.mjs`) with `docker cp -`
 //
 // Lab compose runs with a minimal process env (what the engine CLI needs) plus the repo's own `.env.example` / `.env`
 // and the lab's `.kovo/.env` (secrets, never copied or committed) as `--env-file`s, so `${VAR}` in the lab file can
@@ -60,6 +60,7 @@ import {
   withAskers,
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
+import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
 import { planLabBaseImages } from './lab-base-images.mjs'
@@ -120,6 +121,7 @@ import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
+import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
 
@@ -234,6 +236,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
+  const composeVersion = (await lab(['version', '--short'])).stdout
+  const composeFit = checkCompose(composeVersion)
+  if (composeFit.kind === 'too_old') {
+    const hint = `${composeFit.reason} ${updateDockerTool('Compose', ctx.platform)} Then retry \`kovo lab boot --json\`.`
+    return failed('validate', 'this_computer', [], hint)
+  }
   const normalized = await lab(['config', '--format', 'json'])
   const text = readFileSync(composePath, 'utf8')
   const read = readLabModel(normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
@@ -241,6 +249,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
+  const keptVolumes = await judgeKeptVolumes(engine, { project, model, root: labRoot, hostRoot: repoDir })
+  if (keptVolumes.kind === 'refused') return failed('validate', 'kovo', [], keptVolumes.reason, keptVolumes.fixes)
   const seedProblem = onceSeedProblem(project, model, supabase)
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy
@@ -303,7 +313,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', plan.fixBy, [], plan.reason)
   const toBuild = {
     files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts,
-    net: plan.subnets.build, stage, onDownload, outOfMemory,
+    net: plan.subnets.build, composeVersion, stage, onDownload, outOfMemory,
   }
   const built = await buildLab(ctx, input, toBuild, secrets, egress)
   if (built.kind === 'failed') return built

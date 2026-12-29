@@ -59,8 +59,8 @@ export const protocolOpOf = (ex: DecodableRequest): string | null =>
 /** The request facts the hop tap keys an operation by beyond its route (`request-dispatch-identity.ts`). */
 export type DispatchRequest = Pick<
   RecordedProveExchange,
-  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders' | 'requestBody'
->
+  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders'
+> & { readonly requestBody?: string | null | undefined }
 
 /**
  * The effective method (the sent `POST`'s override verb) and dispatch query of a recorded exchange, exactly as the hop
@@ -68,7 +68,8 @@ export type DispatchRequest = Pick<
  * disagree) is dropped (`''`), as the hop tap drops one carrying a round mint: a handle or plaintext never leaves.
  */
 export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
-  const url = new URL(ex.pathAndQuery, ex.origin)
+  // Appended, not resolved: as a relative reference, a leading `//` would name another host (or throw).
+  const url = new URL(`${ex.origin}${ex.pathAndQuery}`)
   const body = ex.requestBody ?? null
   const method = effectiveMethodOf({
     method: ex.method,

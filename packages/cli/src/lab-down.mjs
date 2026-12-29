@@ -3,7 +3,8 @@ import { rmSync } from 'node:fs'
 import { buildCacheProjects, removeLabBuilder } from './lab-build.mjs'
 import { removeLabCa } from './lab-ca.mjs'
 import { endLabCopy } from './lab-copy.mjs'
-import { takeLabOut } from './lab-copy-gate.mjs'
+import { mayHaveGate, takeLabOut } from './lab-copy-gate.mjs'
+import { letLabsGoOn } from './lab-copy-leftovers.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
@@ -30,6 +31,8 @@ export async function labDown(engine, home, project, buildCache) {
   const removed = []
   // Kovo's Docker may just be starting this lab again. A container that is removed never starts, so a failure here holds up nothing.
   await takeOffStartList(engine, project)
+  // Should a later step fail, the lab stays, and must not stand still. When this fails, the removal says what is wrong.
+  if (mayHaveGate(home)) await letLabsGoOn(engine.docker, [project])
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'found') {
     const left = await leaveLabNetworks(engine, kovo.id, project)

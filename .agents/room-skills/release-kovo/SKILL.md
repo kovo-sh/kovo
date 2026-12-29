@@ -52,15 +52,11 @@ Constants:
      gh api "repos/kovo-sh/kovo/actions/workflows/verify.yml/runs?head_sha=${TARGET_SHA}&per_page=20" \
        --jq '[.workflow_runs[] | select(.status == "completed")] | .[0] | {conclusion, html_url}'
      ```
-   - **Mandatory R3-05 blockers (fail closed):** zero open kernel post-reviews and zero open post-merge P0s at `TARGET_SHA`:
+   - **Review blockers (fail closed):** no open post-merge P0s at `TARGET_SHA`. `release.yml` `prepare` also refuses a commit that holds a kernel change without an accepted review.
      ```bash
-     KR_WT="$(mktemp -d)" && git worktree add --detach "$KR_WT" "$TARGET_SHA" >/dev/null
-     KR_RC=0; node scripts/check-kernel-review.ts --fail-on-pending --root "$KR_WT" || KR_RC=$?
-     git worktree remove --force "$KR_WT"
-     [ "$KR_RC" -eq 0 ] || echo "BLOCKED: open kernel post-review(s) at ${TARGET_SHA}"
      node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to the last command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. A release from `main` is still blocked by any open P0, with or without the flag.
+     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to this command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. A release from `main` is still blocked by any open P0, with or without the flag.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.

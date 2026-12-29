@@ -175,7 +175,7 @@ test('what was saved at the stop stays: neither a read just before it nor a writ
   }
 })
 
-test('another seed, a damaged file and a failed save each start the service anew and are reported, never with old data', async t => {
+test('another seed and a damaged file each start the service anew and are reported; a failed save leaves what was saved before', async t => {
   const lab = await smallLab(t)
   const store = async (...seed) => {
     const layer = await lab.start(...seed)
@@ -209,15 +209,15 @@ test('another seed, a damaged file and a failed save each start the service anew
   }
   assert.match(
     lab.logs.join('\n'),
-    /service=github not saved, so a restart will not have it: .*no snapshot today/,
+    /service=github last changes not saved, so a restart will not have them: .*no snapshot today/,
   )
   const layer = await lab.start({ notes: ['another'] })
-  assert.deepEqual(
-    lab.report(),
-    [{ service: 'github', data: 'new' }],
-    'a restart reports it as not restored',
-  )
+  assert.deepEqual(lab.report(), [{ service: 'github', data: 'older' }])
+  const { notes } = (await lab.call('GET', '/notes')).json
+  assert.deepEqual([notes.includes('old'), notes.includes('unsaved')], [true, false])
   await layer.stop()
+  await (await lab.start({ notes: ['another'] })).stop()
+  assert.deepEqual(lab.report(), [{ service: 'github', data: 'restored' }], 'saves work again')
 })
 
 test('a folder the layer cannot write to: the lab runs without keeping data, and says so', async t => {
@@ -332,6 +332,20 @@ test('after a restart each stand-in without its data is named, with why and the 
       ['GitHub', 'Stripe'],
       String(report),
     )
+  }
+})
+
+test('a boot and a restart both name a stand-in that could not save the last changes', async t => {
+  const lab = await standInLab(t, { report: rows(RESTORED, { data: 'older' }) })
+  const booted = await lab.boot()
+  assert.equal(booted.kind, 'ready', JSON.stringify(booted))
+  lab.state.stoppedAt = '2026-01-02T00:00:00Z'
+  for (const result of [booted, await lab.restore()]) {
+    const [stripe, ...more] = lostWarnings(result)
+    assert.deepEqual(more, [])
+    assert.match(stripe, /Kovo's Stripe stand-in could not save the last changes before it stopped/)
+    assert.match(stripe, /stored there last may be gone.*Pages that may fail: checkout, billing/)
+    assert.doesNotMatch(stripe, /started empty/)
   }
 })
 

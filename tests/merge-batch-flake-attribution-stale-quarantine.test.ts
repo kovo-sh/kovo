@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import {
   type FlakeAttributionIo,
   attributeGateFailure,
+  mayLandRedGate,
   unnamedGateFailures,
 } from '../scripts/lib/merge-batch-flake-attribution.mts'
 import { checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
@@ -76,6 +77,73 @@ test('a planned file that never reached a verdict keeps the blame: the failed ru
     /1 planned test file\(s\) never reached a verdict/,
   )
   assert.equal(attributeGateFailure(log('pass'), M, io).kind, 'attributed', 'positive control')
+})
+
+const shard = (spec: string, note: string, run: string) =>
+  `\n==== shard ${spec} @ kovo-worker-1 (exit ${note})\n[sharded-gate] shard ${spec}: head=2 batches=- deliver_ms=-\n${run}\n`
+const retry = (spec: string, rc: number, run: string) =>
+  `\n==== shard ${spec} @ kovo-worker-2 (exit ${rc}, cross-host retry of kovo-worker-1)\n` +
+  `[sharded-gate] GATE_CROSS_HOST_RETRY shard=${spec} from=kovo-worker-1 to=kovo-worker-2 exit=${rc}\n${run}\n`
+const RED = gate(`${summary(1)}${FAIL_LINES}`)
+const GREEN = `${START}${summary(0)}\nworker-gate: PASS (9s)\n`
+const HEAD = `[sharded-gate] FAIL: shard 1/2 @ kovo-worker-1 exited 1; siblings cancelled\n  FAIL ${X} (1 unlisted / 3 cases, 12ms) — boom\n`
+
+test('a file that fails on both hosts of a sharded gate is one named failure, not an unnamed one', t => {
+  const log = `${HEAD}${shard('1/2', '1', RED)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, RED)}`
+  assert.deepEqual(unnamedGateFailures(log), [])
+  const landed = { kind: 'attributed', tests: [{ test: X, cases: [CASE] }] }
+  assert.deepEqual(attributeGateFailure(log, M, io), landed)
+
+  // The gate went on after another shard's timeout was cleared on a second host: two more runs in the log.
+  const SLOW = 'tests/slow.test.ts'
+  const timedOut = gate(
+    `${summary(1)}\n  FAIL ${SLOW} (1 unlisted / 3 cases, 60025ms) — <timeout> — TIMEOUT (>55s)\n`,
+  )
+  const cleared = `[sharded-gate] HOST_TIMEOUT_CLEARED shard=2/2 from=kovo-worker-1 to=kovo-worker-2 files=${SLOW}\n`
+  const long =
+    `${HEAD}${cleared}${shard('2/2', '1', timedOut)}${shard('1/2', '1', RED)}${shard('3/3', '0', GREEN)}` +
+    `${retry('2/2', 0, GREEN)}${retry('1/2', 1, RED)}`
+  assert.deepEqual(unnamedGateFailures(long), [])
+  assert.deepEqual(attributeGateFailure(long, M, io), landed)
+
+  const s = forceLandFixture(t)
+  const sha = s.head('agents/tool', { 'scripts/tool.mts': 'export const a = 2\n' })
+  const ticket = {
+    ...{ branch: 'agents/tool', sha, state: 'failed', status: 'GATE_FAILED', logPath: s.redLog },
+    failure: { logPath: s.redLog, failedTests: [X] },
+  }
+  const env = { repo: s.repo, queueDir: s.queueDir, stateDir: s.stateDir, tickets: [ticket] }
+  const mayLand = (body: string) => {
+    writeFileSync(s.redLog, body)
+    return mayLandRedGate(s.redLog, { stateDir: s.stateDir, isKernelTest: () => false })
+  }
+  assert.ok(mayLand(long))
+  assert.ok(mayLand(log))
+  const c = checkForceLand(env, 'agents/tool')
+  assert.deepEqual(c.kind === 'eligible' && c.attribution, [{ test: X, kind: 'flaky_unreachable' }])
+})
+
+test('a failed file one run counts and does not name keeps the blame, whatever the other runs name', () => {
+  const short = gate(`${summary(2)}${FAIL_LINES}`)
+  const other = gate(`${summary(1)}${FAIL_LINES.replaceAll(X, 'tests/other.test.ts')}`)
+  const twoRuns = gate(`${summary(1)}${START}${summary(1)}${FAIL_LINES}`)
+  const logs = [
+    `${HEAD}${shard('1/2', '1', short)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, RED)}`,
+    `${HEAD}${shard('1/2', '1', RED)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, short)}`,
+    `${HEAD}${shard('1/2', '1', short)}${shard('2/2', '1', other)}`,
+    twoRuns,
+  ]
+  for (const log of logs) {
+    assert.match(unnamedGateFailures(log).join(), /^fast-test summaries count \d failed file/)
+    assert.equal(attributeGateFailure(log, M, io).kind, 'keep')
+  }
+})
+
+test("a cut-off shard keeps the blame: its retry's final line is not the shard's", () => {
+  const cut = RED.replace(/\nworker-gate: FAIL \(42s\)\n/, '')
+  const log = `${HEAD}${shard('2/2', '0', GREEN)}${shard('1/2', '1', cut)}${retry('1/2', 1, RED)}`
+  const v = attributeGateFailure(log, M, io)
+  assert.match(v.kind === 'keep' ? v.reason : '', /shard 1\/2: no final `worker-gate/)
 })
 
 test('force-land refuses a flaky-unreachable failure beside a stale quarantine entry', t => {

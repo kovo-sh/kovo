@@ -1,7 +1,7 @@
 // Read-only code snapshot for the Kovo server: the repo's files (git-tracked plus untracked-but-not-ignored, so
 // `.gitignore` drops node_modules and build output; `.git` internals and the lab's `.kovo/.env` secrets never included)
 // packed as a tar stream that
-// `docker cp -a -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
+// `docker cp -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
 // POSIX ustar writer with PAX records for long or non-ASCII paths.
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'

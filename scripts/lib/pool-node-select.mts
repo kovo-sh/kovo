@@ -47,6 +47,8 @@ interface SelectNodeOpts {
   readonly profile?: JobProfile
   readonly lastPlacedAt?: Readonly<Record<string, number>>
   readonly lightweight?: boolean
+  /** This one job takes the `cpuFloor` rule its kind does not have (run-batch: a session resumed on its pinned node). */
+  readonly cpuFloor?: boolean
 }
 type DecisionHeadroom = { readonly freeCores: number; readonly effectiveFreeRatio: number }
 type PlacementDecision = {
@@ -154,7 +156,7 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * `opts.priority` (fleet lane, default `normal`): a `critical` coding-worker / pre-enqueue-check / worker-gate pick
  * takes the P0 preemption path (lib/pool-scheduler-priority.mts `criticalPlacement`).
  * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
- * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting.
+ * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting; `opts.cpuFloor` gives one job the same rule.
  */
 export function selectNode(
   poolState:
@@ -166,14 +168,15 @@ export function selectNode(
   inflightByNode: Record<string, NodeInflight> = {},
   opts: SelectNodeOpts = {},
 ) {
-  const { requiredCap, priority = 'normal', gateDemand = null, ...p0Rest } = opts
+  const { requiredCap, priority = 'normal', gateDemand = null, cpuFloor, ...p0Rest } = opts
   // P0 preemption (lib/pool-scheduler-priority.mts): live gate cores fold as plain load, gate tier floor.
   const p0 = criticalPlacement(jobKind, priority)
   const {
     minHeadroom: floor = admissionFloor(jobKind),
-    profile: baseProfile = resolveProfile(jobKind),
+    profile: kindProfile = resolveProfile(jobKind),
     ...rest
   } = p0Rest
+  const baseProfile = cpuFloor ? { ...kindProfile, cpuFloor: true } : kindProfile
   const minHeadroom = p0 ? Math.min(floor, GATE_PRIORITY_ADMISSION_RATIO) : floor
   const profile = p0 ? { ...baseProfile, yieldsGateNodes: false } : baseProfile
   if (p0) inflightByNode = withoutGateCoreFold(inflightByNode)

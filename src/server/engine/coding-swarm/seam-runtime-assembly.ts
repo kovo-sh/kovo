@@ -52,6 +52,7 @@ import {
 } from '../live-transcript-writer.ts'
 import type { LoopTimeline } from '../../observability/loop-timeline.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
+import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
@@ -266,6 +267,17 @@ function resolveSendPersona(
 }
 
 /**
+ * The transport path of `url`. A synthetic operation-key fragment (`#next-action:<id>`, `#gql:<opId>`, ...) stays on it:
+ * the egress (`translateSyntheticWireTarget`) turns it into the header / mount it names, or refuses a malformed one. Any
+ * other fragment (`/docs#section`) is dropped, as standard `fetch` does; the broker would refuse the whole request.
+ */
+function transportPathOf(url: URL): string {
+  const target = `${url.pathname}${url.search}`
+  const split = stripSyntheticOperationFragment(`${target}${url.hash}`)
+  return split.ok && split.suffix === null ? target : `${target}${url.hash}`
+}
+
+/**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
@@ -314,7 +326,7 @@ export function createSeamSend(
     const wire: V9EngineHttpRequest = {
       origin: url.origin,
       method: req.method.toUpperCase(),
-      path: `${url.pathname}${url.search}`,
+      path: transportPathOf(url),
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
       // In-memory bytes ride the broker byte staging verbatim; `live-egress` rejects conflicting body shapes.

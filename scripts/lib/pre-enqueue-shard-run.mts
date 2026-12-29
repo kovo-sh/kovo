@@ -3,9 +3,11 @@
  *
  * Coordinator side (`pre-enqueue-sharded.mts` drives it):
  *   - placement (`placePreEnqueuePeers`): headroom picks (pool-scheduler `pickWithLeases`, job `pre-enqueue-check`,
- *     pool-headroom SHARD_GATE_MIN_HEADROOM), then floor picks (pool-headroom `selectShardFloorNode` plus the straggler
- *     guard, the sharded merge gate's floor rule) of the online peers the headroom pass left, so a busy but eligible
- *     node still takes a shard. Zero merge-gate interference: every pick is a `pre-enqueue-check` placement
+ *     pool-headroom SHARD_GATE_MIN_HEADROOM), then floor picks (pool-headroom `selectCheckFloorNode` plus the straggler
+ *     guard) of the online peers the headroom pass left: the node running the fewest checks, never one that a further
+ *     shard would put over one runnable task per core. When every peer is over (`checks_over_capacity`) nothing is
+ *     placed: the check runs on the nodes it holds and the late-join probe polls again, oldest waiting check first
+ *     (`pre-enqueue-shard-line.mts`), until its queued tests run out. Zero merge-gate interference: every pick is a `pre-enqueue-check` placement
  *     transaction with `trackGateDemand: false` (pool-gate-demand `nextGateDemand` neither records nor clears a demand
  *     for it); a floor pick waits (`gate_priority`) while a merge-gate demand is fresh and never lands on a node holding
  *     a merge-gate lease; headroom picks keep the scheduler's merge-gate reservation (`admitByPriorityReservation`).
@@ -55,15 +57,12 @@ import {
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
-import {
-  countFitHeldShards,
-  logForeignLoadChecks,
-  shardPickCapacity,
-} from './pool-shard-floor-foreign.mts'
+import { countChecks, logCheckFloorLoads, shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
+import type { ShardLine } from './pre-enqueue-shard-line.mts'
 import { faultLine, INCONCLUSIVE_TAG, runStreamShard } from './pre-enqueue-shard-stream.mts'
 import { RESULT_MARKER, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
 import { countCleanHeldShards, logFloorStragglerChecks } from './sharded-gate-floor-straggler.mts'
@@ -72,12 +71,23 @@ type Env = NodeJS.ProcessEnv
 type GateLibs = Awaited<ReturnType<typeof import('./remote-sharded-gate.mts').poolLibs>>
 type PoolRow = Parameters<GateLibs['selectShardFloorNode']>[0][number]
 type Decision = object
+type CheckLease = Parameters<typeof countChecks>[0][number]
 /** The merge gate's lazily loaded pool libs plus the scheduler's leased pick. */
 type PreEnqueuePoolLibs = GateLibs & {
   pickWithLeases(
     nodes: PoolRow[],
     o: { job: string; minHeadroom: number; leasePid: number },
   ): { decision: Decision; lease: { id: string } | null }
+  /** pool-headroom: the check floor pick (fewest running checks that fits, else a `checks_over_capacity` wait). */
+  selectCheckFloorNode(
+    nodes: PoolRow[],
+    inflight: unknown,
+    o: {
+      lastPlacedAt: unknown
+      cleanHeldShards: number
+      checksByNode: ReturnType<typeof countChecks>
+    },
+  ): Decision
   /** pool-scheduler: drop the critical board waiter `ownerPid`'s picks of `job` posted (a no-op when none). */
   dropCriticalWait(job: string, ownerPid: number): void
   /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job` under the live leases (`{}`: could ever admit). */
@@ -216,7 +226,6 @@ function floorPick(
 ): PeerPick | null {
   const now = Date.now()
   const clean = countCleanHeldShards(rows, holding, n => lib.shardFloorStragglerCheck(n))
-  const fitHeld = countFitHeldShards(rows, holding, n => lib.shardForeignLoadCheck(n))
   const prof = lib.JOB_PROFILES[JOB]
   const { decision, lease } = lib.transactPlacement({
     jobKind: JOB,
@@ -225,17 +234,19 @@ function floorPick(
     select: state => {
       const { gateDemand } = state as typeof state & { readonly gateDemand: unknown }
       if (gateDemand) return { action: 'wait', reason: GATE_PRIORITY_REASON, gateDemand }
-      const leases = state.leases as readonly {
-        readonly node?: unknown
-        readonly jobKind?: unknown
-      }[]
+      const leases = state.leases as readonly CheckLease[]
       const gated = new Set(leases.filter(l => l.jobKind === 'merge-gate').map(l => l.node))
       const open = candidates.filter(n => !gated.has(n.name))
       const free = lib.roleAdmittedNodes(open, JOB, state.inflightByNode)
-      return lib.selectShardFloorNode(
+      // The ledger is locked here: a check that placed a moment ago is counted before its load shows.
+      return lib.selectCheckFloorNode(
         lib.withContainerReservations(free, state.leases, now),
         state.inflightByNode,
-        { lastPlacedAt: state.lastPlacedAt, cleanHeldShards: clean, fitHeldShards: fitHeld },
+        {
+          lastPlacedAt: state.lastPlacedAt,
+          cleanHeldShards: clean,
+          checksByNode: countChecks(leases, JOB),
+        },
       )
     },
     lease: () => ({
@@ -250,7 +261,7 @@ function floorPick(
   })
   if (lease) leased.push(lease.id)
   logFloorStragglerChecks(decision, clean, say)
-  logForeignLoadChecks(decision, fitHeld, say)
+  logCheckFloorLoads(decision, say)
   const d = lib.parsePickDecision(
     JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
   )
@@ -266,13 +277,15 @@ function floorPick(
 
 /**
  * Leased picks of distinct online `pool` nodes not `held`, up to `limit`: headroom picks best first, then floor picks.
- * `unplaced`: online eligible peers left without a pick (the late-join slots). A throw drops every lease taken.
+ * `unplaced`: online eligible peers left without a pick (the late-join slots); the check stays posted on them in `line`
+ * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
  */
 export async function placePreEnqueuePeers(
   lib: PreEnqueuePoolLibs,
   pool: readonly PoolRow[],
   held: readonly string[],
   limit: number,
+  line: ShardLine,
   say: (line: string) => void,
 ): Promise<{ readonly picks: PeerPick[]; readonly unplaced: number }> {
   // Peers are the nodes whose role could ever admit the check: one held back only by a running gate (merge_checks_first)
@@ -288,21 +301,27 @@ export async function placePreEnqueuePeers(
   const leased: string[] = []
   const left = () =>
     online.filter(n => !picks.some(p => p.node === n.name || p.host === (n.host ?? n.name)))
+  const open = () => (picks.length < limit ? line.open(left()) : [])
   try {
     await withCriticalWaitScope(lib, async () => {
-      while (picks.length < limit && left().length) {
-        const next = headroomPick(lib, left())
+      for (let free = open(); free.length; free = open()) {
+        const next = headroomPick(lib, free)
         if (!next.lease) break
         leased.push(next.lease.id)
         picks.push(peerPick(next.decision, next.lease.id, 0))
       }
     })
-    while (picks.length < limit && left().length) {
+    for (let free = open(); free.length; free = open()) {
       const holding = [...held, ...picks.map(p => p.node)]
-      const pick = floorPick(lib, online, left(), holding, leased, say)
+      const pick = floorPick(lib, online, free, holding, leased, say)
       if (!pick) break
       picks.push(pick)
     }
+    const passed = picks.length < limit ? left().length - open().length : 0
+    if (passed) say(`pre-enqueue shard pick: ${passed} node(s) left to an older waiting check`)
+    // A node this check skips as a straggler (it may hold enough shards already) is never kept from a younger one.
+    const wanted = left().filter(n => lib.shardFloorStragglerCheck(n).verdict !== 'skip')
+    line.wait(wanted.map(n => n.name))
   } catch (err) {
     await Promise.all(leased.map(id => holdShardLease(id, async () => undefined, say)))
     throw err
@@ -366,6 +385,8 @@ export interface LateJoin {
     held: readonly string[],
   ): Promise<{ readonly node: ShardNodeRef; readonly leaseId: string } | null>
   release(leaseId: string): void
+  /** No further probe will run: the check stops waiting for nodes. */
+  done(): void
 }
 interface StreamRun {
   /** Per-fanout id in every shard token (`streamToken`). */
@@ -480,10 +501,12 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     return joined
   }
   const attaching = run.late
-    ? attach(run.late).catch((err: unknown) => {
-        run.say(`pre-enqueue late-join probe failed: ${String(err)}`)
-        return 0
-      })
+    ? attach(run.late)
+        .catch((err: unknown) => {
+          run.say(`pre-enqueue late-join probe failed: ${String(err)}`)
+          return 0
+        })
+        .finally(run.late.done)
     : Promise.resolve(0)
   try {
     while (settled.some(s => s === null)) {

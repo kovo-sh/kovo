@@ -1,7 +1,7 @@
 // `kovo uninstall [--purge]`: undo install/install.sh + install/install.ps1. The uninstall sequence accepts injected
 // stack, runtime and file operations. uninstallLocal binds those operations to the installed CLI.
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
@@ -16,6 +16,7 @@ import { linuxPaths } from './runtime/linux.mjs'
 import { isKeptData } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
+import { isKovosMachine } from './runtime/macos-vm-files.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
 import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
@@ -285,7 +286,7 @@ export function removePosixPathBlocks(userHome) {
 export async function defaultRemoveTree(path) {
   if (!existsSync(path)) return { kind: 'skipped', reason: `${path} does not exist` }
   // Never the synchronous one: nothing could tell the user that it is still at work.
-  await rm(path, { recursive: true, force: true, maxRetries: 3 })
+  await fsp.rm(path, { recursive: true, force: true, maxRetries: 3 })
   return { kind: 'done', detail: `removed ${path}` }
 }
 
@@ -299,7 +300,7 @@ async function removeData(home, platform) {
   if (platform === 'win32') return { kind: 'skipped', reason: 'Windows deletes the whole folder when Kovo exits.' }
   if (lstatSync(home).isSymbolicLink()) return { kind: 'skipped', reason: `${home} is a link; only the link is removed` }
   const entries = readdirSync(home).filter(name => !REMOVED_LAST.includes(name))
-  for (const name of entries) await rm(join(home, name), { recursive: true, force: true, maxRetries: 3 })
+  for (const name of entries) await fsp.rm(join(home, name), { recursive: true, force: true, maxRetries: 3 })
   return entries.length
     ? { kind: 'done', detail: `removed ${entries.join(', ')} from ${home}` }
     : { kind: 'skipped', reason: 'no data files' }
@@ -355,13 +356,16 @@ function linuxSandboxes(homedir) {
   ]
 }
 
-/** Kovo's own sandboxes on this computer whose data is there. @param {object} ctx @returns {KeptSandbox[]} */
-function ownSandboxes(ctx) {
+/** Kovo's own sandboxes on this computer whose data is there. @param {object} ctx @returns {Promise<KeptSandbox[]>} */
+async function ownSandboxes(ctx) {
   switch (ctx.platform) {
     case 'linux':
       return linuxSandboxes(ctx.homedir)
     case 'darwin': {
-      const { dataDisk, colimaLogDir } = macPaths({ homedir: () => ctx.homedir })
+      const paths = macPaths({ homedir: () => ctx.homedir })
+      const { colima, dataDisk, colimaLogDir } = paths
+      // The user can have a VM of that name; one that Kovo's own Colima runs is Kovo's sandbox, whoever made it.
+      if (!existsSync(colima) && !(await isKovosMachine({ fs: fsp }, paths))) return []
       // Docker's data is on a disk of its own; without one it is in the VM's folder.
       const data = [dataDisk, colimaLogDir].find(path => existsSync(path))
       return data === undefined ? [] : [{ name: 'the Kovo VM', data }]
@@ -375,12 +379,13 @@ function ownSandboxes(ctx) {
   }
 }
 
-function hasOwnedRuntime(ctx) {
+async function hasOwnedRuntime(ctx) {
   switch (ctx.platform) {
     case 'linux':
-      return ownSandboxes(ctx).length > 0
+      return (await ownSandboxes(ctx)).length > 0
     case 'darwin':
-      return existsSync(macPaths({ homedir: () => ctx.homedir }).colima)
+      // The VM is outside `~/.kovo`, so it can outlive Kovo's own Colima.
+      return existsSync(macPaths({ homedir: () => ctx.homedir }).colima) || (await ownSandboxes(ctx)).length > 0
     case 'win32':
       return existsSync(join(ctx.homedir, '.kovo', 'wsl'))
     default:
@@ -479,7 +484,7 @@ export async function uninstallLocal(ctx, home, purge) {
   }
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
-  const ownedRuntime = hasOwnedRuntime(ctx)
+  const ownedRuntime = await hasOwnedRuntime(ctx)
   const preserveRuntime = !purge && (ownedRuntime || hasKeptEngineData(ctx))
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
@@ -537,7 +542,7 @@ export async function uninstallLocal(ctx, home, purge) {
               const stopped = await retireSandbox({ ...ctx, onRuntimeNotice })
               if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
               if ('packages' in stopped) keptPackages = stopped.packages
-              keptSandboxes = ownSandboxes(ctx)
+              keptSandboxes = await ownSandboxes(ctx)
               const kept = keptSandboxes.map(({ name, data }) => `${name} (data: ${data})`).join(', ')
               return { kind: 'done', detail: `Stopped and turned off, and kept with its data: ${kept || "Kovo's sandbox"}.` }
             }
@@ -554,6 +559,7 @@ export async function uninstallLocal(ctx, home, purge) {
             if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
             if ('kvmGroup' in result) kvmGroup = result.kvmGroup
             if ('wsl' in result) wsl = result.wsl
+            if ('foreignVm' in result && result.foreignVm !== null) docker.report.notes.push(result.foreignVm)
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
               const { leftovers, command, how, note, adminLine } = result.rootFollowUp
               return {

@@ -80,6 +80,7 @@ test('jobs file: every field is kept, with cwd and repoDir made absolute', () =>
     remoteExtraRefs: ['agents/y'],
     remoteRepoDir: '~/r',
     lightweight: true,
+    cpuFloor: true,
     nodes: ['w1'],
     spill,
   }
@@ -106,6 +107,7 @@ test('every bad job field or option value is a usage error naming it', () => {
     [{ remoteExtraRefs: ['a..b'] }, /^job "j": /],
     [{ remoteRepoDir: 'rel' }, /^job "j": invalid remote repo dir/],
     [{ lightweight: 1 }, /non-boolean lightweight$/],
+    [{ cpuFloor: 1 }, /non-boolean cpuFloor$/],
     [{ repoDir: '' }, /invalid repoDir$/],
     [{ priority: 'soon' }, /invalid priority "soon"/],
     [{ nodes: [] }, /invalid nodes/],

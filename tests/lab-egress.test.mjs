@@ -788,7 +788,7 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
   assert.equal(flag(buildx, '--name'), builder)
   assert.equal(flag(buildx, '--driver'), 'docker-container')
   assert.ok(opts.includes(`network=${buildNet}`))
-  assert.ok(opts.includes('default-load=true'))
+  assert.ok(!opts.some(o => o.startsWith('default-load')), 'buildx before 0.14 refuses it')
   assert.ok(
     opts.some(o => /^image=moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/.test(o)),
     'BuildKit pinned by digest',
