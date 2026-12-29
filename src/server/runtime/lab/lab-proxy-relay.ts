@@ -139,7 +139,7 @@ export function createLoopbackSocketForwarder(
   socketPath: string,
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
-  return bindLoopbackForwarder(socketPath, { kind: 'live' }, '127.0.0.1', signal)
+  return bindLoopbackForwarder({ kind: 'live', socketPath }, '127.0.0.1', signal)
 }
 
 /**
@@ -166,9 +166,16 @@ export function createForkLoopbackForwarder(
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
   labForkTargetFile(forkId)
-  const route = { kind: 'fork', forkId } as const
-  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), route, bind, signal)
+  const route = { kind: 'fork', socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE), forkId } as const
+  return bindLoopbackForwarder(route, bind, signal)
 }
+
+/** Loopback forwarder to one copy of an installed lab: to the relay its gate named, and nowhere else. */
+export const createLabCopyForwarder = (
+  { host, port }: { readonly host: string; readonly port: number },
+  signal: AbortSignal,
+): Promise<BoundForwarder> =>
+  bindLoopbackForwarder({ kind: 'lab_copy', host, port }, '127.0.0.1', signal)
 
 /** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
 export function writeLabForkTarget(dir: string, forkId: string, host: string, port: number): void {
@@ -201,7 +208,28 @@ function relayHalfOpen(a: Socket, b: Socket): void {
   b.pipe(a)
 }
 
-type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readonly forkId: string }
+/** Where a forwarder's connections go. */
+type LoopbackRoute =
+  | { readonly kind: 'live'; readonly socketPath: string }
+  | { readonly kind: 'fork'; readonly socketPath: string; readonly forkId: string }
+  | { readonly kind: 'lab_copy'; readonly host: string; readonly port: number }
+
+/** One connection of `route`, with what the other end must read first already queued. */
+function connectRoute(route: LoopbackRoute): Socket {
+  switch (route.kind) {
+    case 'live':
+      return connectTcp({ path: route.socketPath, allowHalfOpen: true })
+    case 'fork': {
+      const upstream = connectTcp({ path: route.socketPath, allowHalfOpen: true })
+      upstream.write(`FORK ${route.forkId}\n`)
+      return upstream
+    }
+    case 'lab_copy':
+      return connectTcp({ host: route.host, port: route.port, allowHalfOpen: true })
+    default:
+      return assertNever(route)
+  }
+}
 
 /** A listening forwarder; its owner ends it, and every socket it holds, with `closeForwarderBounded`. */
 interface BoundForwarder {
@@ -215,12 +243,11 @@ interface BoundForwarder {
  * waits, never a forwarder already handed over. Whatever rejects leaves no listener behind.
  */
 async function bindLoopbackForwarder(
-  socketPath: string,
   route: LoopbackRoute,
   bind: LoopbackBind,
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
-  return bindWithLoopbackRetry(() => listenForwarder(socketPath, route, bind, signal), {
+  return bindWithLoopbackRetry(() => listenForwarder(route, bind, signal), {
     tag: 'lab',
     subject: 'lab loopback forwarder',
     transient: ['EADDRINUSE'],
@@ -233,16 +260,14 @@ async function bindLoopbackForwarder(
 }
 
 async function listenForwarder(
-  socketPath: string,
   route: LoopbackRoute,
   bind: LoopbackBind,
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
   signal.throwIfAborted()
   const server = createTcpServer({ allowHalfOpen: true }, clientSocket => {
-    const upstream = connectTcp({ path: socketPath, allowHalfOpen: true })
+    const upstream = connectRoute(route)
     trackForwarderSocket(server, upstream)
-    if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
     relayHalfOpen(clientSocket, upstream)
   })
   trackForwarderSockets(server)

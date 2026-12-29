@@ -21,7 +21,12 @@ import {
   makeClosedNetwork,
 } from '../src/server/runtime/lab-copy-gate/closed-network.ts'
 import { startCopy } from '../src/server/runtime/lab-copy-gate/copy.ts'
-import { sqliteFilesIn, sqliteRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
+import {
+  seesEveryDatabase,
+  serverLoginsOf,
+  sqliteFilesIn,
+  sqliteRows,
+} from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Frozen, FrozenPart } from '../src/server/runtime/lab-copy-gate/freeze.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
@@ -214,6 +219,26 @@ test('a block another network took meanwhile is no failure, and any other error 
   refuse = () => (calls++, 500)
   await assert.rejects(makeClosedNetwork(engine, 'two'), /500/)
   assert.equal(calls, 1)
+})
+
+test('of the logins a lab names, the one that is shown every database is tried first', async () => {
+  const logins = async (kind: 'postgres' | 'mysql' | 'mariadb', env: Record<string, string>) => {
+    const database = { id: 'db', env: new Map(Object.entries(env)) }
+    const found = await serverLoginsOf(new Engine('/none'), database, kind, never)
+    return found.map(login => [login.user, login.password, seesEveryDatabase(login)])
+  }
+  const app = { MYSQL_DATABASE: 'shop', MYSQL_USER: 'app', MYSQL_PASSWORD: 'a' }
+  assert.deepEqual(await logins('mysql', { ...app, MYSQL_ROOT_PASSWORD: 'r' }), [
+    ['root', 'r', true],
+    ['app', 'a', false],
+  ])
+  assert.deepEqual(await logins('mariadb', { ...app, MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1' }), [
+    ['root', '', true],
+    ['app', 'a', false],
+  ])
+  assert.deepEqual(await logins('mysql', app), [['app', 'a', false]])
+  const postgres = { POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'a', POSTGRES_ROOT_PASSWORD: 'r' }
+  assert.deepEqual(await logins('postgres', postgres), [['app', 'a', true]])
 })
 
 test('a SQLite copy with rows in its write-ahead log is read whole, and no reader can lock out another', async t => {

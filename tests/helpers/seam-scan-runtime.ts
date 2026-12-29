@@ -88,6 +88,8 @@ export interface SeamScanRuntimeOptions {
   readonly canaryBroker?: CanaryBroker
   /** Bind a real `ScopedBrowser` over the cell's broker (`kovo.browser`, live pages); absent => browser unbound. */
   readonly browser?: boolean
+  /** Where the broker finds a host; absent => every host is 127.0.0.1. */
+  readonly resolve?: BrokerOptions['resolve']
   /** The broker's upstream-login mint (session-ending rounds re-mint a persona per round); absent => none. */
   readonly mintIsolatedSession?: BrokerOptions['mintIsolatedSession']
 }
@@ -239,7 +241,7 @@ async function bindSeamScanRuntime(
     const broker = new RequestBroker({
       storage,
       canaryBroker,
-      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      resolve: opts.resolve ?? (async () => [{ address: '127.0.0.1', family: 4 }]),
       ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     })
     cell = await createInProcessExecutionSeam({

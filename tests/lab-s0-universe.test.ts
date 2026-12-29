@@ -76,12 +76,13 @@ test('a SQL state without a connection does not type-check', () => {
     cloned_server: true,
     opaque_s0: true,
     hybrid_sql_opaque: true,
+    gate_copy: true,
   } satisfies Record<LabForkBackend, true>
   assert.deepEqual(
     [none.kind, sql.kind, empty.kind, unminted.kind],
     ['none', 'sql', 'sql', 'sql_only'],
   )
-  assert.equal(Object.keys(backends).length, 4)
+  assert.equal(Object.keys(backends).length, 5)
 })
 
 test('an env value anchors the outside container it names, and one that is not understood is a gap', async () => {

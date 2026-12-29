@@ -6,8 +6,12 @@
  * The freeze of the run's `S_0` adds one event with the live siblings it copied, and each clone of one that serves its fork
  * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
  * run falls back to cold Docker boots, each under its channel's own name.
+ *
+ * Each reason an installed lab got no private copy is one `coverage.precondition_unmet` event: the coverage gaps of the
+ * report repeat its words (`coverage-gaps.ts`).
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { LAB_COPIES_REFUSED } from '../runtime/lab/lab-fork-adapter-installed.ts'
 import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
@@ -53,6 +57,7 @@ type VmCloneFailed = {
   readonly templateId: string
   readonly reason: string
 }
+type LabCopiesRefused = { readonly runId: string; readonly reason: string }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
 /** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
@@ -60,6 +65,15 @@ export function recordRunForkLaunches(
   runId: string,
   event: (kind: string, message: string, detail: Record<string, unknown>) => void,
 ): () => void {
+  const write = (kind: string, text: string, detail: () => Record<string, unknown>): void => {
+    try {
+      event(kind, text, detail())
+    } catch (err) {
+      // A throwing subscriber would end the process; the store may already be closed.
+      const why = err instanceof Error ? err.message : String(err)
+      console.warn(`[run-fork-launch-log] ${kind} event dropped: ${why}`)
+    }
+  }
   /** Write each of the run's messages on `channel` as one `kind` event; answers its unsubscribe. */
   const record = <M extends { readonly runId: string }>(
     channel: string,
@@ -69,19 +83,29 @@ export function recordRunForkLaunches(
   ): (() => void) => {
     const onMessage = (raw: unknown): void => {
       const message = raw as M // the channel's one publisher
-      if (message.runId !== runId) return
-      try {
-        event(kind, text, detailOf(message))
-      } catch (err) {
-        // A throwing subscriber would end the process; the store may already be closed.
-        const why = err instanceof Error ? err.message : String(err)
-        console.warn(`[run-fork-launch-log] ${kind} event dropped: ${why}`)
-      }
+      if (message.runId === runId) write(kind, text, () => detailOf(message))
     }
     subscribe(channel, onMessage)
     return () => void unsubscribe(channel, onMessage)
   }
+  const reported = new Set<string>()
+  const onCopiesRefused = (raw: unknown): void => {
+    const { runId: of, reason } = raw as LabCopiesRefused // the channel's one publisher
+    if (of !== runId || reported.has(reason)) return
+    reported.add(reason)
+    const sentence = reason.endsWith('.') ? reason.slice(0, -1) : reason // the report ends it
+    write(
+      'coverage.precondition_unmet',
+      `Kovo could not make a private copy of the lab: ${sentence}`,
+      () => ({
+        precondition: 'a private copy of the lab',
+        classes: ['proofs of races and of changes only the database shows'],
+      }),
+    )
+  }
+  subscribe(LAB_COPIES_REFUSED, onCopiesRefused)
   const stops = [
+    () => void unsubscribe(LAB_COPIES_REFUSED, onCopiesRefused),
     record<ForkLaunchSettled>(
       FORK_LAUNCH_SETTLED,
       'fork_launch.settled',

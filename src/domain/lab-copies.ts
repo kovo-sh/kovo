@@ -30,7 +30,7 @@ export type LabCopyRequest =
   | { readonly kind: 'freeze'; readonly lab: LabName }
   /** Start one closed copy of the lab from data frozen earlier. */
   | { readonly kind: 'copy'; readonly frozen: FrozenId }
-  /** Every row a copy holds now. There is no way to ask for a row of the live lab. */
+  /** Every row a copy holds at one moment, its app standing still. There is no way to ask for a row of the live lab. */
   | { readonly kind: 'read'; readonly copy: CopyId }
   | { readonly kind: 'remove'; readonly what: LabCopyRemoval }
 
@@ -42,9 +42,25 @@ export interface LabCopyTable {
   readonly rows: readonly (readonly (string | null)[])[]
 }
 
+/** The rows of one question to a database's own catalog, each cell under the name the reader gave it. */
+export type LabCopyCatalogRows = readonly Readonly<Record<string, string | null>>[]
+
+/**
+ * What a database says about its tables: without their keys no row has a name, and without their types no cell a meaning.
+ * As raw as the rows are: the four catalog reads of `src/server/runtime/lab/db-engine/`, which both sides know.
+ */
+export interface LabCopyCatalog {
+  readonly columns: LabCopyCatalogRows
+  readonly primaryKeys: LabCopyCatalogRows
+  readonly foreignKeys: LabCopyCatalogRows
+  readonly uniqueKeys: LabCopyCatalogRows
+}
+
 export interface LabCopyDatabase {
+  readonly engine: 'postgres' | 'mysql' | 'mariadb' | 'sqlite'
   /** The database's name; for SQLite the path of its file in the app's container. */
   readonly name: string
+  readonly catalog: LabCopyCatalog
   readonly tables: readonly LabCopyTable[]
   /** Tables the database names but does not let the lab's own login read. */
   readonly unreadable: readonly string[]
@@ -97,7 +113,12 @@ export type LabCopyAnswer =
       /** Where the server reaches the copy's app: a plain TCP relay on the network the copies share with the server. */
       readonly reach: { readonly host: string; readonly port: number }
     }
-  | { readonly kind: 'rows'; readonly databases: readonly LabCopyDatabase[] }
+  | {
+      readonly kind: 'rows'
+      readonly databases: readonly LabCopyDatabase[]
+      /** False: the server shows its login only some databases, so there may be others that `databases` does not name. */
+      readonly everyDatabase: boolean
+    }
   | { readonly kind: 'removed' }
   | LabCopyRefusal
 
