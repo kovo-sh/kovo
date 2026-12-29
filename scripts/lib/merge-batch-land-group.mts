@@ -124,7 +124,9 @@ export function createLandGroup(
         external = true
       } // someone else pushed while we gated
     }
-    if (res.baseSha !== state.base) {
+    // A refused tip lands on no base: its failed check settles it below on the base it was built on, like a red gate's
+    // log. Another gate on the moved base would only run into the same check again.
+    if (res.baseSha !== state.base && !res.refused) {
       // base moved since this tip was built: re-merge + re-gate (never land an ungated tree)
       await res.checks?.stop()
       if (!external) return solve(res.group, externalRetries, regateOf(res, 'own_sibling')) // our own sibling landing

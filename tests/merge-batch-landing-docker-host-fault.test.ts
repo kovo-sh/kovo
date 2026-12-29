@@ -10,7 +10,8 @@
  * beside it, and the batch returns at once; a passing gate's checks, and those of a red gate that lands anyway
  * (FLAKY_UNREACHABLE), are awaited. A stopped check is no verdict: no process, worktree or log of it is left.
  * A gate ends with its tip too: a suite that fails beside it ends the gate, and the batch settles on that suite as it
- * would have after a passing gate (blame, split, base re-run). A lane without a verdict leaves the gate alone.
+ * would have after a passing gate (blame, split, base re-run), once: a base that moved meanwhile or a split around it
+ * never gates that tip again. A lane without a verdict leaves the gate alone.
  * Real processes: a real git repo and a `docker` shim on PATH (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
@@ -197,6 +198,7 @@ const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).
   ) => Promise<{ results: { branch: string; status: string; outcome: string; note: string }[] }>
 }
 const UNREACHED = 'tests/unreached.test.ts'
+const BAD_TEST = 'tests/bad.test.ts'
 const FAST_PHASE = 'fast behavioral suites / quarantine / orphan check'
 /** A complete worker-gate log whose one failing test is `UNREACHED`. */
 const FLAKY_LOG = `== gate scope
@@ -223,7 +225,7 @@ const TIMEOUT_LOG = FLAKY_LOG.replace(
 
 /**
  * One batch of `agents/vm`, whose diff runs `VM_SUITE`: it waits for `release()` with a child of its own, and fails
- * once released when `fails`. `agents/ok` (not in the batch by default) runs no suite.
+ * once released when `fails`. Not in the batch by default: `agents/ok` runs no suite, `agents/bad` adds `BAD_TEST`.
  */
 function landingBatch(t: TestContext, fails = false) {
   const dir = mkdtempSync(join(tmp, 'batch-'))
@@ -252,6 +254,11 @@ const poll = setInterval(() => {
   sh(`git checkout -qb agents/vm && ${g} commit -qam vm && git checkout -q main`, own)
   writeFileSync(join(own, 'docs.md'), 'y\n')
   sh(`git checkout -qb agents/ok && ${g} commit -qam ok && git checkout -q main`, own)
+  writeFileSync(join(own, BAD_TEST), 'process.exit(1)\n')
+  sh(
+    `git checkout -qb agents/bad && ${g} add -A && ${g} commit -qm bad && git checkout -q main`,
+    own,
+  )
   const saved = process.env.KOVO_STATE_DIR
   process.env.KOVO_STATE_DIR = state
   t.after(() => {
@@ -264,6 +271,8 @@ const poll = setInterval(() => {
       .flatMap(f => [f.slice('pid-'.length), readFileSync(join(live, f), 'utf8')])
       .filter(pid => existsSync(`/proc/${pid}`))
   const release = () => writeFileSync(join(live, 'release'), '')
+  const hold = () => rmSync(join(live, 'release'), { force: true })
+  const main = () => sh('git rev-parse main', own)
   t.after(release)
   /** Run the batch: `end` is the gate's, reached once the suite runs beside it (a tip that runs one). */
   async function run(end: (req: GateRequest) => Promise<object>, branches = ['agents/vm']) {
@@ -305,7 +314,7 @@ const poll = setInterval(() => {
     writeFileSync(path, log)
     return path
   }
-  return { state, run, runs, release, left, redLog }
+  return { state, run, runs, release, hold, main, left, redLog }
 }
 
 for (const [name, reply, status, outcome] of [
@@ -357,28 +366,68 @@ test('a suite that fails beside a running gate ends the gate, and the batch fail
   assert.equal(b.runs().length, 1, 'the landing ran no second check')
 })
 
-test('a shared batch whose suite fails beside its gate still lands the member that did not break it', async t => {
+for (const [when, siblingFirst] of [
+  ['before', false],
+  ['after', true],
+] as const)
+  test(`a shared batch whose suite fails lands the other member, and gates the broken one once more (it fails ${when} the other landed)`, async t => {
+    const b = landingBatch(t, true)
+    const from = b.main()
+    const gated: string[] = []
+    let refused = () => {}
+    const vmRefused = new Promise<void>(res => (refused = res))
+    const { rows, stderr } = await b.run(
+      async req => {
+        const group = req.branches.join()
+        gated.push(group)
+        if (group === 'agents/ok') {
+          if (!siblingFirst) await vmRefused
+          return { ok: true }
+        }
+        if (group === 'agents/vm' && siblingFirst) {
+          b.hold() // its suite has only just been started
+          while (b.main() === from) await delay(10)
+        }
+        b.release()
+        const reply = await untilDropped(req)
+        if (group === 'agents/vm') refused()
+        return reply
+      },
+      ['agents/vm', 'agents/ok'],
+    )
+    assert.deepEqual(
+      rows.map(r => [r.branch, r.status]),
+      [
+        ['agents/vm', 'GATE_FAILED'],
+        ['agents/ok', 'MERGED'],
+      ],
+      stderr,
+    )
+    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/vm', 'agents/vm,agents/ok'], stderr)
+    assert.doesNotMatch(stderr, /^REGATE /m)
+    assert.match(rows[0]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
+  })
+
+test('the rest of a red batch that its own suite refuses is settled on that, not gated a second time', async t => {
   const b = landingBatch(t, true)
   const gated: string[] = []
+  const red = { ok: false, logPath: b.redLog(FLAKY_LOG.replaceAll(UNREACHED, BAD_TEST)) }
   const { rows, stderr } = await b.run(
     async req => {
       gated.push(req.branches.join())
-      if (!req.branches.includes('agents/vm')) return { ok: true }
+      if (req.branches.includes('agents/bad')) return red
       b.release()
       return untilDropped(req)
     },
-    ['agents/vm', 'agents/ok'],
+    ['agents/bad', 'agents/vm'],
   )
+  assert.deepEqual(gated, ['agents/bad,agents/vm', 'agents/vm', 'agents/bad'], stderr)
   assert.deepEqual(
-    rows.map(r => [r.branch, r.status]),
-    [
-      ['agents/vm', 'GATE_FAILED'],
-      ['agents/ok', 'MERGED'],
-    ],
-    stderr,
+    rows.map(r => r.status),
+    ['GATE_FAILED', 'GATE_FAILED'],
   )
-  assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/vm', 'agents/vm,agents/ok'])
-  assert.match(rows[0]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
+  assert.match(rows[0]!.note, /^gate failed/, 'its own gate, with no proof from the refused one')
+  assert.match(rows[1]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
 })
 
 test('a passing gate waits for its checks', async t => {
