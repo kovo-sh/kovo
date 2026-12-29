@@ -279,7 +279,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
     'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
-    'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
+    'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
@@ -293,7 +293,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
     assert.equal(wire.SERVER_FN_MODULES[name], module, 'SERVER_FN_MODULES is a view of SERVER_FNS')
     assert.equal(wire.SERVER_FN_METHODS[name], method, 'SERVER_FN_METHODS is a view of SERVER_FNS')
   }
-  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'registerBrowserSessionPersona'])
+  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'listVerificationLeadsAction', 'registerBrowserSessionPersona'])
   assert.equal(rpc.resolveServerFn('__proto__'), null)
   assert.throws(() => wire.serverFnId('notAServerFn'), /Unknown Kovo server function/)
 })

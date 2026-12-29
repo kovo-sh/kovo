@@ -315,11 +315,11 @@ dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 ## Scan results on disk
 
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
-(gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce),
-`findings.json`, `findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the full
-evidence stays in the dashboard. To (re)write any run, use `kovo runs export <run-id> --json` (its
-`data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the
-repo.
+(gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce; the findings
+Kovo saw live and judged, but did not prove, have a part of their own), `findings.json` (`level` tells the two apart),
+`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the full evidence stays in the
+dashboard. To (re)write any run, use `kovo runs export <run-id> --json` (its `data.export.report` is the path); add
+`--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
 
 ## Uninstall details
 

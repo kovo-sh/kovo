@@ -86,6 +86,7 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
   writeLabRecord(home, labProjectName(repo), record)
   const copies = runLabCopies(store, store.run(run.id))
   const written = await exportRunToRepo({
+    live: { kind: 'given', findings: [], sourceOnly: 0 },
     ...{ home, cwd: repo, nowMs: 0, endedAt: null, reportable: [], sarifContent: '{}' },
     ...{ repo: { kind: 'flag', repo }, dashboardUrl: 'http://127.0.0.1:8000' },
     runData: {
