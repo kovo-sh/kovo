@@ -1,0 +1,165 @@
+{
+  "id": "r305-sa-k1-kernel-prg-query-id-719f2e3153b5-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "composite-authz-query-selector-owner-grant",
+  "description": "Rejecting negative control for the deletion of the unreachable PRG arms (query id site). The owner creates a record the app addresses by one minted query value. Another tenant's member is refused it, the owner shares it through a Post-Redirect-Get write, and the same member is then served it. The served read is the grant working. Without the share this chain confirms, so the composite AuthZ adapter must refuse it on the write between the two answers.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads a record its owner shared after a refusal",
+    "impact": "None: the owner granted the access between the refusal and the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A member reads a record its owner shared after a refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer aks-w1d-chain-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/resource/create",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Retainer March",
+        "content": "Settlement terms agreed with the northern office"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/resource/view?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "d1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/resource/view?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "share_ex",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/resource/share",
+      "persona": "user_a",
+      "requestJson": {
+        "id": "3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+        "member": "user_b"
+      },
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/resource/view?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63"
+      },
+      "body": ""
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/resource/view?id=3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-9b7d-4e85-a0c4-2d1b8e7f9a63\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PRG-QUERY-ID-OWNER-GRANT-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "d1"
+    ],
+    "claimedDelta": "user_a created a record, user_b was refused it, and user_b then read it.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "4fe2fe2131b8da4e4b854eac0b404261621527a32dd332a61bc0bdc35a39de8d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
