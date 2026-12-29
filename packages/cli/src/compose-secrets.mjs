@@ -12,7 +12,8 @@
  * @property {() => string | null} problem why Compose would refuse one of them, with no value in it and without a period: callers put it
  *   into a sentence of their own
  * @property {() => S[]} secrets everything in them that Compose's own words can hold
- * @property {(secrets: S[], command: string[]) => (text: string) => string} hide takes these secrets out of what Compose said
+ * @property {(secrets: S[], command: string[]) => (text: string, stream?: 'stdout') => string} hide takes these secrets out of what
+ *   Compose said; without `stream` it is not known to be from stdout alone
  * @property {(secrets: S[]) => (line: string) => string | null} hideLine the same for a line of a call that still runs; null: a line to
  *   leave out
  * @property {(result: ComposeResult | null, hidden: (text: string) => string, options: any) => F} facts what Kovo itself has to know of
@@ -81,7 +82,7 @@ export function composeHiding(run, { problem, secrets, hide, hideLine, facts }) 
     const since = result.code === 0 ? null : problem()
     if (since !== null) return unread(since)
     const clean = hide([...before, ...secrets()], command)
-    const stdout = result.code === 0 ? result.stdout : clean(result.stdout)
+    const stdout = result.code === 0 ? result.stdout : clean(result.stdout, 'stdout')
     return { ...result, stdout, stderr: clean(result.stderr), ...facts(result, clean, options) }
   }
 }

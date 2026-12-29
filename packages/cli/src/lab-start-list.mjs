@@ -5,7 +5,7 @@ import * as fsp from 'node:fs/promises'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { linuxPaths, readOrNull } from './runtime/linux-host.mjs'
 import { endEngineCommand } from './runtime/linux-engine-state.mjs'
-import { launchScript, readLaunch, takeOffScript } from './runtime/linux-lab-shutdown.mjs'
+import { launchScript, readLaunch, TAKE_OFF_TALK, takeOffScript } from './runtime/linux-lab-shutdown.mjs'
 import { livePid, vmPaths } from './runtime/linux-vm.mjs'
 import { guestStartList } from './runtime/linux-vm-shutdown.mjs'
 import { launchLine, sayChanges } from './runtime/stop-wait.mjs'
@@ -24,14 +24,14 @@ const LAUNCH_POLL_MS = 1_000
 
 /** @param {Engine} engine @returns {Promise<StartList[]>} */
 async function startLists({ sandbox: { homedir, runner, env } }) {
-  /** @param {string} cmd @param {string[]} args @param {{ timeoutMs?: number }} [options] */
+  /** @param {string} cmd @param {string[]} args @param {import('./lab-network.mjs').RunOptions} [options] */
   const exec = (cmd, args, options) => runner(cmd, args, { ...options, env })
   const { labsToStart } = linuxPaths(homedir, env)
   const host = /** @type {any} */ ({ fs: fsp, exec, env, homedir })
   /** @type {StartList[]} */
   const lists = [{
     read: async () => ({ code: 0, stdout: (await readOrNull(host, labsToStart)) ?? '', stderr: '' }),
-    takeOff: ids => exec('sh', ['-c', takeOffScript(labsToStart, ids)]),
+    takeOff: ids => exec('sh', ['-c', takeOffScript(labsToStart, ids)], TAKE_OFF_TALK),
     launching: () => exec('sh', ['-c', launchScript(labsToStart)]),
     force: () => endEngineCommand(host),
   }]
@@ -87,21 +87,26 @@ async function takeOffInTurn({ now, sleep, err }, list, ids, names) {
   const taking = list.takeOff(ids).then(result => ({ kind: /** @type {const} */ ('done'), result }))
   const orPoll = () => Promise.race([taking, sleep(LAUNCH_POLL_MS).then(() => ({ kind: /** @type {const} */ ('waits') }))])
   const say = sayChanges({ notice: event => event.kind === 'progress' && err(`[kovo] ${event.label}`) })
-  // A start that names no container is one of an older Kovo.
-  let launch = { id: '', since: now() }
-  for (let waited = false; ; waited = true) {
+  const began = now()
+  /** The last launch Kovo saw. @type {ReturnType<typeof readLaunch>} */
+  let launch = null
+  for (let told = false; ;) {
     const turn = await orPoll()
     if (turn.kind === 'done') {
-      if (waited && turn.result.code === 0) say("Kovo's Docker is done with that container; going on")
+      if (told && turn.result.code === 0) say("Kovo's Docker is done with that container; going on")
       return turn.result
     }
     const looked = await Promise.race([taking, list.launching().then(result => ({ kind: /** @type {const} */ ('looked'), result }))])
     if (looked.kind === 'done') continue
+    const answers = looked.result.code === 0
     const seen = readLaunch(looked.result.stdout, now())
+    // Nothing is launched: the turn is about to come, or another stop has it. There is no launch to end by force.
+    if (answers && seen === null) continue
     // The two clocks give another second at each look: the first one stands for this container.
-    if (seen !== null && seen.id !== launch.id) launch = seen
-    const container = names.get(launch.id) ?? 'a container'
-    say(await launchLine({ container, since: launch.since, answers: looked.result.code === 0, force: list.force }, now()))
+    if (seen !== null && seen.id !== launch?.id) launch = seen
+    const container = names.get(launch?.id ?? '') ?? 'a container'
+    say(await launchLine({ container, since: launch?.since ?? began, answers, force: list.force }, now()))
+    told = true
   }
 }
 
