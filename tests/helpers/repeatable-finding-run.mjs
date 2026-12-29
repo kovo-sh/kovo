@@ -15,6 +15,7 @@ import { leadsRpc } from '../../src/server/app/rpc/leads.ts'
 import { reportsRpc } from '../../src/server/app/rpc/reports.ts'
 import { runProjectionRpc } from '../../src/server/app/rpc/run-projection.ts'
 import { bindHostReceiptPersistence } from '../../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import { recordWireExchange } from '../../src/server/verify/exchange-recorder.ts'
 import { TIER2_JUDGED_EVENT } from '../../src/server/orchestration/run-session-judged.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { createRecordingFindingSink } from './finding-sink-fake.ts'
@@ -41,12 +42,12 @@ const multipartOf = parts =>
     )
     .join('')}--XX--\r\n`
 
-export async function repeatableRun(t) {
+export async function repeatableRun(t, origin = APP) {
   const store = openPrimedStore(tempDir(t, 'repeatable-store'))
   t.after(() => store.close())
   const persona = { handle: 'writer', roleLabel: 'writer role', authKind: 'cookie' }
   const { run } = await setupApprovedRun(store, {
-    seeds: [APP],
+    seeds: [origin],
     personas: [{ ...persona, headerName: 'cookie', secret: `sid=${SESSION}` }],
   })
   const secrets = [{ value: SESSION, placeholder: '[persona:writer:secret]' }]
@@ -78,6 +79,23 @@ export async function repeatableRun(t) {
     })
     factLog.recordExchange({
       ...{ exchangeId: id, origin: APP, method, pathAndQuery, status, actor: 'writer' },
+    })
+    return id
+  }
+  /** Records what the broker got from an app that runs, as a scan does. */
+  const record = exchange => {
+    const { id } = recordWireExchange(store, {
+      ...{ run, assignmentId: assignment.id, exchange, secrets, requestedPersona: 'writer' },
+      attribution: { forkId: 'fork-1' },
+    })
+    const { method, pathAndQuery, status } = exchange
+    factLog.recordExchange({
+      exchangeId: id,
+      origin,
+      method,
+      pathAndQuery,
+      status,
+      actor: 'writer',
     })
     return id
   }
@@ -119,7 +137,7 @@ export async function repeatableRun(t) {
   })
   const reproductionOf = findingId =>
     reportsRpc.findingReproductions(context, { runId: run.id, findingId })[0].reproduction
-  return { store, run, send, confirm, judge, context, reproductionOf }
+  return { store, run, send, record, confirm, judge, context, reproductionOf }
 }
 
 /** Every text about the findings `ids` that leaves the server, by the way it takes. */

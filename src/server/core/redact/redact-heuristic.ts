@@ -53,9 +53,10 @@ function replacePatternOnView(
 export const MAX_REDACT_INPUT_BYTES = 4_194_304
 
 /** Renders one matched run: its first `keep` characters stay, the rest is the secret. */
-type RenderHit = (match: string, keep: number, placeholder: string) => string
+export type RenderHit = (match: string, keep: number, placeholder: string) => string
 
-const withPlaceholder: RenderHit = (match, keep, placeholder) => match.slice(0, keep) + placeholder
+export const withPlaceholder: RenderHit = (match, keep, placeholder) =>
+  match.slice(0, keep) + placeholder
 const atEqualLength: RenderHit = (match, keep) =>
   match.slice(0, keep) + '*'.repeat(match.length - keep)
 
@@ -150,6 +151,10 @@ function applyHeuristicRedaction(
   return out as RedactedWireBody
 }
 
+/** The credential shapes alone, without the exact secrets, each hit written by `render`. */
+export const redactCredentialShapes = (text: string, render: RenderHit): string =>
+  applyHeuristicRedaction(text, render)
+
 /**
  * Export-only scrub of signed-URL / secret query parameters (`X-Amz-Signature`, `X-Goog-Credential`, `sig`, `key`, …)
  * to `name=[redacted]`, keeping redaction placeholders, opaque v9 capability handles and the anon probe sentinel.
@@ -158,12 +163,17 @@ function applyHeuristicRedaction(
  * `redact()`, and the `signed_url_mint` confirmation oracle must read the minted signature there to prove a real
  * cryptographic grant. Every user-facing / external surface goes through `redactForExport*` instead.
  */
-export function redactSignedUrlQueryParams(text: string): string {
+export function redactSignedUrlQueryParams(
+  text: string,
+  render: RenderHit = withPlaceholder,
+): string {
   if (!text || !text.includes('=')) return text
   return text.replace(
     SECRET_QUERY_PARAM_RE,
     (m: string, lead: string, name: string, value: string) =>
-      value.startsWith('[') || isOpaqueHandleOrSentinel(value) ? m : `${lead}${name}=[redacted]`,
+      value.startsWith('[') || isOpaqueHandleOrSentinel(value)
+        ? m
+        : render(m, `${lead}${name}=`.length, PLACEHOLDER),
   )
 }
 
