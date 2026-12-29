@@ -1,10 +1,9 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { rbPair, refundOn } from './econ-binding.ts'
+import { ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
-import { windowRefunds } from './refund-mint.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
@@ -94,9 +93,6 @@ import {
   holdsPaid,
   paidCeilingInCents,
   refundTotalReader,
-  refundAmountsInCents,
-  requestedRefund,
-  responseRefundTotal,
   extractBalanceMap,
   chargedAndSettled,
   isMayMut,
@@ -363,14 +359,6 @@ export function hydrateV8OracleInput(
   return out
 }
 
-/** Every token a request sent, its path segments included; `null` when it has no complete reading. */
-const sentTokensOf = (e: HEntry | undefined): ReadonlySet<string> | null => {
-  const rr = e && reflectedRequestTokensOf(e)
-  return e && rr?.kind === 'complete'
-    ? new Set([...rr.tokens, ...stripQHash(entryUrl(e).trim()).split('/').map(cleanPathSeg)])
-    : null
-}
-
 /**
  * R3-05 review of pmr-9801cf717d1d: both reads show the same values under every paid key, in any order. the ceiling folds
  * them to one amount, so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved,
@@ -442,9 +430,7 @@ function hydrateEconomicOperands(
         basePaid && finPaid && (basePaid.holdsPaid || finPaid.holdsPaid)
           ? Math.max(basePaid.amount, finPaid.amount)
           : undefined,
-      refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
       totals = refundTotalReader(baseJson, finJson)
-    // QA-55351BC6B n2: an unread baseline refund is unknown (never 0), so a cumulative final total is no window delta;
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
     const repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
     if (!totals || repeated || (totals.baseline ?? 0) < 0) return
@@ -457,42 +443,24 @@ function hydrateEconomicOperands(
         basePaid?.amount === hostPaid &&
         finPaid?.amount === hostPaid &&
         samePaidShown(baseJson, finJson),
-      hostFinRef = totals.final,
-      baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
-      // A total within the ceiling is conserved whether or not an amount moved (a wallet `balance`); it never confirms.
-      withinPaid = hostPaid !== undefined && hostFinRef !== undefined && hostFinRef <= hostPaid,
-      finTotal = baseRef.kind === 'observed' && (paidSteady || withinPaid) ? hostFinRef : undefined
-    // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
-    const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
-    const answers = refActs.map(parseRecJson),
-      requested = refActs.map(a => requestedRefund(c.idx.entriesById.get(a.id))),
-      amounts = refundAmountsInCents(answers, requested, totals, finTotal, finJson)
-    const responses = refActs.map((a, i) => ({
-      amount: refundOn(c, a, amounts[i]),
-      runningTotal: responseRefundTotal(answers[i]),
-      response: answers[i],
-      sent: sentTokensOf(c.idx.entriesById.get(a.id)),
-    }))
-    // c60-6d2c7e45e1: without an observed refund total, several responses sum only as distinct server-minted refunds
-    const derived = windowRefunds(responses, { hostFinRef, finTotal }, baseJson, K)
+      refActs = c.actRecs.filter(
+        a => is2xx(a.status) && !isReadMethod(a.method) && ranBetweenReads(c, a),
+      ),
+      baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved')
     if (hostPaid !== undefined) out.paidAmount = harder('paidAmount', hostPaid, false)
-    if (baseRef.kind === 'observed')
-      out.baselineRefunded = harder('baselineRefunded', baseRef.value, false)
+    if (baseRef.kind !== 'observed') return
+    out.baselineRefunded = harder('baselineRefunded', baseRef.value, false)
+    // c60-7638b12f54: only the order's own total in both reads proves a refund. What a refund response echoes may be the
+    // amount that was asked for, or the gross amount of an order or payment, so it is never read.
+    const growth = (totals.final ?? 0) - baseRef.value
+    if (!paidSteady || totals.final === undefined || growth <= 0 || refActs.length === 0) return
+    // A claim that itself names less than that growth is held to what it names: it never confirms more easily.
     const rr = rawProp('refundedAmounts')
-    const rawRefs =
+    const claimed =
       Array.isArray(rr) && rr.length > 0 && rr.every(n => pickFiniteNonNeg(n) !== undefined)
         ? (rr as number[])
         : undefined
-    // c60-23d9a73d48: when the window's refunds are exactly the growth of the order's own total in cents, that total also
-    // counts what was refunded before the window.
-    const explained =
-      derived !== undefined &&
-      baseRef.kind === 'observed' &&
-      finTotal !== undefined &&
-      sumNums(derived) === finTotal - baseRef.value
-    if (derived?.length && actsSealed)
-      out.refundedAmounts =
-        rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : explained ? [finTotal] : derived
+    out.refundedAmounts = claimed && sumNums(claimed) < growth ? claimed : [totals.final]
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return

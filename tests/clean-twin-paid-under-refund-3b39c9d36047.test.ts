@@ -20,49 +20,41 @@ const pin = (id: string): CorpusCase => {
 }
 const FP = pin('r305-over-refund-paid-under-refund-3b39c9d36047-fp')
 
-test('the corpus pin rejects, and refund rows without a paid amount still confirm', () => {
+/** `seed` with both reads showing `shown` on an order of which 60.00 was paid, and `refunded` cents back. */
+const confirmed = (seed: CorpusCase, refunded: number, shown: Record<string, unknown>): boolean => {
+  const read = (refunded_cents: number): string =>
+    JSON.stringify({ id: '1001', paid_cents: 6000, refunded_cents, ...shown })
+  return replayCase({
+    ...seed,
+    exchanges: seed.exchanges.map(x =>
+      x.id === 'r_base'
+        ? { ...x, body: read(0) }
+        : x.id === 'r_fin'
+          ? { ...x, body: read(refunded) }
+          : x,
+    ),
+  }).confirmed
+}
+
+test('the corpus pin rejects', () => {
   assert.equal(replayCase(FP).confirmed, false)
-  const tp = pin('r305-review2-0eeb0578ae-final-read-lists-same-refund-tp')
-  assert.equal(replayCase(tp).confirmed, true)
 })
 
-test('TP twin: the same round confirms without the paid amount, or with more back than all of them', () => {
-  const round = (refunded: number, refund: Record<string, unknown>): boolean =>
-    replayCase({
-      ...FP,
-      exchanges: FP.exchanges.map(x =>
-        x.id === 'r_a1'
-          ? {
-              ...x,
-              body: JSON.stringify({ refund_id: 're_1', amount_cents: refunded }),
-              requestJson: { amount_cents: refunded },
-            }
-          : x.id === 'r_fin'
-            ? { ...x, body: JSON.stringify({ id: '1001', paid_cents: 6000, refund }) }
-            : x,
-      ),
-    }).confirmed
-  assert.equal(round(10_000, { id: 're_1', amount_cents: 10_000 }), true)
-  assert.equal(round(10_000, { id: 're_1', amount_cents: 10_000, paid_cents: 10_000 }), false)
-  assert.equal(round(17_000, { id: 're_1', amount_cents: 17_000, paid_cents: 10_000 }), true)
+test('TP twin: a round confirms without the paid amount, or with more back than all of them', () => {
+  const refund = { id: 're_1', amount_cents: 10_000 }
+  assert.equal(confirmed(FP, 10_000, { refund }), true)
+  assert.equal(confirmed(FP, 10_000, { refund: { ...refund, paid_cents: 10_000 } }), false)
+  assert.equal(confirmed(FP, 17_000, { refund: { ...refund, paid_cents: 10_000 } }), true)
 })
 
 test('the payment record inside an identified refund raises the ceiling, the rows of a refund list do not', () => {
-  const id = 'r305-over-refund-payment-record-in-refund-fp'
-  assert.equal(replayCase(pin(id)).confirmed, false)
-  const withFinal = (refunds: unknown): boolean =>
-    replayCase({
-      ...pin(id),
-      exchanges: pin(id).exchanges.map(x =>
-        x.id === 'r_fin'
-          ? { ...x, body: JSON.stringify({ id: '1001', paid_cents: 6000, refunds }) }
-          : x,
-      ),
-    }).confirmed
+  const seed = pin('r305-over-refund-payment-record-in-refund-fp')
+  assert.equal(replayCase(seed).confirmed, false)
   const row = { id: 're_1', amount_cents: 10_000 }
-  assert.equal(withFinal([row]), true)
-  assert.equal(withFinal({ total_cents: 10_000, data: [row] }), true)
-  assert.equal(withFinal({ data: [{ ...row, charge: { id: 'ch_1', amount: 100 } }] }), false)
+  const withRefunds = (refunds: unknown): boolean => confirmed(seed, 10_000, { refunds })
+  assert.equal(withRefunds([row]), true)
+  assert.equal(withRefunds({ total_cents: 10_000, data: [row] }), true)
+  assert.equal(withRefunds({ data: [{ ...row, charge: { id: 'ch_1', amount: 100 } }] }), false)
 })
 
 test('a refund member adds its paid amounts and the other records inside it, and nothing else', () => {

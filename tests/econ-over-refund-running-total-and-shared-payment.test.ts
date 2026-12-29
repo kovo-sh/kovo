@@ -1,8 +1,7 @@
 // @kernel
 /**
- * c60-808531afcc: a response's running total (`refunded`, `refunded_amount`) is never summed; it only caps the sum.
- * recall-e628bbc3e7: refunds named by `refund_id` or `refund: { id, amount }` count beside a shared payment id.
- * pmr-c270760cacf0: a repeated, sent or known explicit refund id refuses whatever fresh envelope id surrounds it.
+ * c60-808531afcc: a response's running total (`refunded`, `refunded_amount`) is never summed.
+ * c60-7638b12f54: no response amount, id or running total is read; only the order's own total in both reads confirms.
  * Every case runs the whole terminal oracle (hydration and verdict) over host-signed exchanges.
  */
 import assert from 'node:assert/strict'
@@ -178,40 +177,41 @@ rejects(
   pair({ id: 're_1', amount_cents: 60, ...PAY }, { id: 're_2', amount_cents: 60, ...PAY }),
 )
 
-confirms(
+// c60-7638b12f54: only the order's own refund total in both reads proves a refund, so an echoed amount never confirms.
+rejects(
   'distinct refund_id values beside a shared payment',
   pair(
     { refund_id: 're_1', amount_cents: 60, ...PAY },
     { refund_id: 're_2', amount_cents: 60, ...PAY },
   ),
 )
-confirms(
+rejects(
   'distinct refund_id values with refund_amount beside a shared payment',
   pair(
     { refund_id: 're_1', refund_amount_cents: 60, ...PAY },
     { refund_id: 're_2', refund_amount_cents: 60, ...PAY },
   ),
 )
-confirms(
+rejects(
   'distinct refund_id values beside a shared payment_id',
   pair(
     { refund_id: 're_1', amount_cents: 60, payment_id: 'pay_9' },
     { refund_id: 're_2', amount_cents: 60, payment_id: 'pay_9' },
   ),
 )
-confirms(
+rejects(
   'distinct nested refund records beside a shared payment',
   pair(
     { refund: { id: 're_1', amount_cents: 60 }, ...PAY },
     { refund: { id: 're_2', amount_cents: 60 }, ...PAY },
   ),
 )
-confirms(
+rejects(
   'a bare id beside a shared payment the baseline showed',
   pair({ id: 're_1', amount_cents: 60, ...PAY }, { id: 're_2', amount_cents: 60, ...PAY }),
   { base: PAY },
 )
-confirms(
+rejects(
   'distinct refunds whose running total passes the paid amount',
   pair(
     { id: 're_1', amount_cents: 60, refunded_cents: 60 },
@@ -223,7 +223,7 @@ confirms(
   pair({ refunded_cents: 60 }, { refunded_cents: 120 }),
   { base: { refunded_total_cents: 0 }, fin: { refunded_total_cents: 120 } },
 )
-confirms(
+rejects(
   'distinct bare ids beside a repeated PAID amount, which is no id',
   pair({ id: 're_1', amount_cents: 60, PAID: 100 }, { id: 're_2', amount_cents: 60, PAID: 100 }),
 )

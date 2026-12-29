@@ -1,8 +1,8 @@
 // @kernel @fixes kernel-r305-qa-recall-60c5d5-1e7443ca1592-p0-79900e4d57
 /**
  * R3-05 closed loop: a refund total meets the paid ceiling of an order only when it belongs to that order. Family
- * `r305_dd_other_record_refund_total` moves a conserved round's totals into another record; orders with their own total,
- * and refund amounts beside another record's total, still confirm.
+ * `r305_dd_other_record_refund_total` moves a conserved round's totals into another record; orders with their own total
+ * still confirm.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -153,12 +153,13 @@ test('TP twin: the order total confirms beside, before and below a customer tota
   }
 })
 
-test('distinct refund amounts above the paid amount confirm without a customer total, and refuse beside one', () => {
+test('refund amounts above the paid amount confirm only beside the total of the order in both reads', () => {
   const refunds = ['re_1', 're_2'].map(refund_id => ({ refund_id, amount_cents: 6000 }))
   const after = { ...order, state: 'refunded' }
-  assert.equal(confirmed(order, after, refunds), true)
-  assert.equal(confirmed(order, after, refunds.slice(0, 1)), false)
-  // Stated limit (c60-23d9a73d48, fail closed): a total of another record only never bounds the order's refunds.
+  assert.equal(confirmed(order, after, refunds), false)
+  const own = (refunded_cents: number): Json => ({ ...order, refunded_cents })
+  assert.equal(confirmed(own(0), own(12_000), refunds), true)
+  assert.equal(confirmed(own(0), own(6000), refunds), false)
   const [base, fin] = [
     { ...order, ...lifetime(50) },
     { ...order, ...lifetime(170) },

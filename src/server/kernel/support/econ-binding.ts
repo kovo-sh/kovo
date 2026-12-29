@@ -1,5 +1,5 @@
 /**
- * BH61: economic_conservation readback object binding. A refund amount or a conserving benign control counts only when
+ * BH61: economic_conservation readback object binding. A refund window or a conserving benign control counts only when
  * the host readbacks the equation reads (paidAmount, baseline / final balances) observe the concrete object the action
  * addresses: the readback reads the action's exact REST target on every sealed request plane (`restReadbackOnTarget`,
  * c60-96d53360f6 G4: never a route family) or cites one of its concrete entity ids, AND the readback's path is the
@@ -75,29 +75,14 @@ export function rbPair(c: RefundReadbacks): boolean {
 }
 
 /**
- * over_refund: refund `action` counts `amount` (its echoed refund) only when every present readback (baseline and
- * final, the records paidAmount and the refund totals come from) reads the concrete object the action addresses, the
- * action's body carries no number but `amount` itself, once (a numeric id may select another payment or order, even
- * one equal to the amount), and the
- * window from the earliest to the latest of them and the refund is bound (`windowBound`). A refund on another order
- * never sums against this order's paid amount; no readback, or a readback without a host entry, fails closed
- * (`undefined`).
+ * over_refund: whether `action` ran between the two reads of `rbPair`, in strict host order. `rbPair` already binds every
+ * exchange of that window to the order the reads show, so one outside it (or an untimed one) proves no refund there.
  */
-export function refundOn(
-  c: RefundReadbacks,
-  action: Ref,
-  amount: number | undefined,
-): number | undefined {
-  const target = c.idx.entriesById.get(action.id),
-    rbs = readbacksOf(c)
-  return target !== undefined &&
-    amount !== undefined &&
-    rbs !== null &&
-    atMostOneNumber(target) &&
-    rbs.every(rb => readsActionObject(rb, target, v => v === amount)) &&
-    windowBound(rbs, [...rbs, target], c.idx.entriesById.values())
-    ? amount
-    : undefined
+export function ranBetweenReads(c: RefundReadbacks, action: Ref): boolean {
+  const [base, fin, act] = [c.baseRec, c.finRec, action].map(r => r && c.idx.entriesById.get(r.id))
+  if (!base || !fin || !act) return false
+  const strictlyBefore = orderOf([...c.idx.entriesById.values()])
+  return strictlyBefore(base, act) && strictlyBefore(act, fin)
 }
 
 /**
@@ -109,24 +94,6 @@ function requestBodyOf(e: Entry): { readonly body: unknown } | null {
   const p = reqPlane(e)
   if (!p.recorded || p.text === '') return { body: undefined }
   return p.readings.length === 1 ? { body: p.readings[0] } : null
-}
-
-/**
- * At most one numeric value in a flat request body (JSON number leaves, or urlencoded values spelled as numbers; an
- * unreadable body fails closed): a refund body
- * carries the counted amount once, so a numeric id that equals the amount never passes as the amount.
- */
-function atMostOneNumber(e: Entry): boolean {
-  const r = requestBodyOf(e)
-  if (r === null) return false
-  const b = r.body
-  const n =
-    typeof b === 'string'
-      ? [...new URLSearchParams(b)].filter(([, v]) => /^-?\d+(\.\d+)?$/.test(v)).length
-      : b !== null && typeof b === 'object'
-        ? Object.values(b).filter(v => typeof v === 'number').length
-        : 0
-  return n <= 1
 }
 
 /**

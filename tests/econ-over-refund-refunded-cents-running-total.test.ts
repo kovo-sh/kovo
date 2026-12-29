@@ -1,7 +1,7 @@
 // @kernel
 /**
- * c60-286dc4e112: a cumulative `refundedCents` / `refunded_cents` total is never summed as separate refunds; it only
- * caps the sum, and an observed total above the paid amount still confirms.
+ * c60-286dc4e112: a cumulative `refundedCents` / `refunded_cents` total in a response is never summed as separate
+ * refunds. An observed total above the paid amount, in both order reads, confirms.
  * Every case runs the whole terminal oracle (hydration and verdict) over host-signed exchanges.
  */
 import assert from 'node:assert/strict'
@@ -134,13 +134,21 @@ for (const key of ['refundedCents', 'refunded_cents']) {
       cents(4000, { refund_id: 're_1', amount: 4000, [key]: 4000 }),
       cents(10000, { refund_id: 're_2', amount: 10000, [key]: 14000 }),
     ],
-    { fin: { [key]: 14000 } },
+    { base: { [key]: 0 }, fin: { [key]: 14000 } },
   )
   confirms(
     `distinct refunds whose ${key} repeats each own amount, with a final total of 14000`,
     [
       cents(4000, { refund_id: 're_1', amount: 4000, [key]: 4000 }),
       cents(10000, { refund_id: 're_2', amount: 10000, [key]: 10000 }),
+    ],
+    { base: { [key]: 0 }, fin: { [key]: 14000 } },
+  )
+  rejects(
+    `refund amounts beside a cumulative ${key} of 14000 the baseline never showed`,
+    [
+      cents(4000, { refund_id: 're_1', amount: 4000, [key]: 4000 }),
+      cents(10000, { refund_id: 're_2', amount: 10000, [key]: 14000 }),
     ],
     { fin: { [key]: 14000 } },
   )

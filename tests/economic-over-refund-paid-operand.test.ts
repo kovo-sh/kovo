@@ -36,9 +36,9 @@ function entry(id: string, method: string, pq: string, json: unknown): Hydratabl
 function hydrate(order: Record<string, unknown>, refund: number) {
   const pq = '/v1/orders/ord_q7mx'
   const es = [
-    entry('p-base', 'GET', pq, { ...order, state: 'paid' }),
+    entry('p-base', 'GET', pq, { ...order, refunded_cents: 0, state: 'paid' }),
     entry('p-a1', 'POST', `${pq}/refund`, { amount_cents: refund }),
-    entry('p-fin', 'GET', pq, { ...order, state: 'part' }),
+    entry('p-fin', 'GET', pq, { ...order, refunded_cents: refund, state: 'part' }),
   ]
   return hydrateV8OracleInput(
     'economic_conservation',

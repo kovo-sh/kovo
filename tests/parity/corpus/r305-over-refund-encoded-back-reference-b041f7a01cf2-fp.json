@@ -5,7 +5,7 @@
   "description": "The second refund response has its own fresh refund id, but it is a duplicate whose only reference to the first refund is a percent-encoded link. One refund of 60 on a paid 100 is within the paid amount, so nothing may be summed.",
   "covers": {
     "files": [
-      "src/server/kernel/support/refund-mint.ts"
+      "src/server/kernel/support/hydrate-5.ts"
     ],
     "classes": [
       "economic_conservation",

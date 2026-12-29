@@ -157,7 +157,7 @@ test('FP: an unlabelled gross amount equal to a total that counts earlier refund
   const steady = { refunded_cents: 15_000 }
   assert.equal(confirmed([gross], steady, {}, { refunded_cents: 0 }), true, 'TP: baseline total 0')
   const refund = { refund_id: 're_1', order_id: '1001', amount: 15_000 }
-  assert.equal(confirmed([refund], steady, { amount: 15_000 }), true, 'TP: the refund itself')
+  assert.equal(confirmed([refund], steady, { amount: 15_000 }), false, 'baseline total unread')
 })
 
 test('FP: an order whose counted id equals the id of its refund is no refund', () => {
@@ -172,7 +172,7 @@ test('FP: a gross amount is no refund where the response or the final read shows
   const keyed = { payment_id: 'pay_9', ...GROSS, refund_id: 're_1' }
   const own = { id: 're_1', amount_cents: 10_000 }
   const asked = { amount: 15_000 }
-  assert.equal(confirmed([keyed], {}, asked), true, 'stated limit: no read shows another amount')
+  assert.equal(confirmed([keyed], {}, asked), false, 'no read shows another amount')
   assert.equal(confirmed([{ ...keyed, refund: own }], {}, asked), false, 'refund in the answer')
   assert.equal(confirmed([{ ...keyed, refunds: [own] }], {}, asked), false, 'list in the answer')
   assert.equal(confirmed([keyed], { refunds: [own] }, asked), false, 'list in the final read')
@@ -189,16 +189,16 @@ test('FP: a gross amount is no refund where the response or the final read shows
     false,
     'a refund record that the final read contradicts',
   )
-  assert.equal(replayCase(LISTED_TP).confirmed, true, 'TP pin: listed with the same amount')
+  assert.equal(replayCase(LISTED_TP).confirmed, false, 'listed with the same amount')
   const nested = { refund: { id: 1, ...GROSS, payment: { id: 1, amount_cents: 20_000 } } }
-  assert.equal(confirmed([nested]), true, 'TP: another object with the same counted id')
+  assert.equal(confirmed([nested]), false, 'another object with the same counted id')
   const re = (id: string, amount_cents: number): Json => ({ id, amount_cents })
   assert.equal(
     confirmed([{ refund: re('re_1', 9000) }, { refund: re('re_2', 3000) }], {
       refunds: [re('re_1', 9000), re('re_2', 3000)],
     }),
-    true,
-    'TP: two refunds of different amounts, both listed',
+    false,
+    'two refunds of different amounts, both listed',
   )
 })
 
@@ -210,26 +210,29 @@ test('a refund total beside a paid amount net of refunds never caps a gross paym
   assert.equal(confirmed([paid], { refunded_cents: 14_000 }, {}, before), true, 'TP: it is steady')
 })
 
-test('TP twin: the refund itself, or the order total, above the paid amount confirms', () => {
+test('TP twin: only the order total of both reads confirms, whatever the refund is answered with', () => {
   const REFUND = { amount_cents: 15_000 }
-  const receipt = { refund_id: 're_1', order_id: '1001', ...REFUND }
-  assert.equal(confirmed([receipt], {}, REFUND), true, 'refund_id, as requested')
-  assert.equal(confirmed([{ refund_id: 're_1', ...REFUND }]), true, 'only a refund_id')
-  const twice = { id: 're_1', refund_id: 're_1', ...REFUND }
-  assert.equal(confirmed([twice], {}, REFUND), true, 'the same id twice, as requested')
-  // Stated limit (fail closed): with counted ids, it is the same as order 1 pointing at refund 1.
-  assert.equal(confirmed([twice]), false, 'the same id twice')
-  assert.equal(confirmed([{ ...order, refund: { id: 're_1', ...REFUND } }]), true, 'refund record')
-  assert.equal(confirmed([REFUND]), true, 'nothing but the amount')
+  const answers: readonly Json[] = [
+    { refund_id: 're_1', order_id: '1001', ...REFUND },
+    { refund_id: 're_1', ...REFUND },
+    { id: 're_1', refund_id: 're_1', ...REFUND },
+    { ...order, refund: { id: 're_1', ...REFUND } },
+    REFUND,
+    order,
+  ]
   const total = { refunded_cents: 15_000 }
-  assert.equal(confirmed([order], total, {}, { refunded_cents: 0 }), true, 'final total')
-  // Stated limit (fail closed): without a refund total in the baseline, the final one may count earlier refunds.
-  assert.equal(confirmed([order], total), false, 'final total, baseline total unread')
+  for (const answer of answers) {
+    const label = JSON.stringify(answer)
+    assert.equal(confirmed([answer], total, REFUND, { refunded_cents: 0 }), true, label)
+    assert.equal(confirmed([answer], {}, REFUND), false, `no total ${label}`)
+    // Stated limit (fail closed): without a refund total in the baseline, the final one may count earlier refunds.
+    assert.equal(confirmed([answer], total, REFUND), false, `baseline total unread ${label}`)
+  }
   const minted = (id: string): Json => ({ id, order_id: '1001', amount_cents: 6000, state: 'done' })
-  const asked = { amount: 6000 }
-  assert.equal(confirmed([minted('re_1'), minted('re_2')], {}, asked), true, 'as requested')
-  const echoed = (refund_id: string): Json => ({ id: '1001', refund_id, amount_cents: 6000 })
-  assert.equal(confirmed([echoed('re_1'), echoed('re_2')], {}, asked), true, 'beside the order id')
+  const two = [minted('re_1'), minted('re_2')],
+    asked = { amount: 6000 }
+  assert.equal(confirmed(two, {}, asked), false, 'two refunds, no total')
+  assert.equal(confirmed(two, { refunded_cents: 12_000 }, asked, { refunded_cents: 0 }), true)
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

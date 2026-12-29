@@ -135,10 +135,18 @@ test('TP twin: two refunds of 70.00 in cents confirm beside read labels that agr
       { refunded_cents: 0, customer: { refunded_cents: 900000 } },
       { refunded_cents: 14000, customer: { refunded_cents: 914000 } },
     ],
-    'no total on any read': [{}, { refunds: both(7000, 7000) }],
   }
   assert.deepEqual(verdicts(7000, rounds, true, PAID_CENTS, 'amount_cents'), [])
   assert.deepEqual(verdicts(7000, rounds, false, UNLABELLED, 'amount_cents'), [], 'unlabelled paid')
+})
+
+test('FP: refunds of 70.00 in cents that only the responses and refund rows show reject', () => {
+  // c60-7638b12f54: without the order's own refund total in both reads, no echoed or listed amount proves a refund.
+  const rounds: Rounds = {
+    'no total on any read': [{}, { refunds: both(7000, 7000) }],
+    'total on the final read only': [{}, { refunded_cents: 14000, refunds: both(7000, 7000) }],
+  }
+  assert.deepEqual(verdicts(7000, rounds, false, PAID_CENTS, 'amount_cents'), [])
 })
 
 test('beside the prices of order lines, only refunds above the paid amount and the lines confirm', () => {
