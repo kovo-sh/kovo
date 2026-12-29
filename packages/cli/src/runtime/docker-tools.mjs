@@ -1,6 +1,7 @@
 // The oldest Docker Compose and buildx a lab works with. On a Docker the user already had, Kovo runs the user's own programs, and
 // an older one refuses, or silently ignores, what Kovo asks for. (The oldest engine: `MIN_DOCKER_API_VERSION`.) Tried with the
 // released programs on Docker Engine 26.1.5, down to these versions.
+import { assertNever } from '../util.mjs'
 import { compareVersions } from '../version.mjs'
 
 /** @typedef {{ kind: 'fits' } | { kind: 'too_old', reason: string }} ToolCheck `reason`: whole sentences, without the fix */
@@ -45,11 +46,23 @@ export function checkBuildx(said, composeSaid) {
   return { kind: 'too_old', reason: `${found}, ${why}. An older Compose (from ${MIN_COMPOSE} on) also works with this buildx.` }
 }
 
+/** @typedef {'linux' | 'darwin' | 'win32'} KovoPlatform the values of `process.platform` that Kovo has a sandbox runtime for */
+
 /**
- * What the user does about a program that is too old. On macOS setup installs Kovo's own two for any engine's client.
- * @param {'Compose' | 'buildx'} plugin @param {string} platform `process.platform`
+ * What the user does about a program that is too old. Only Linux can leave a Docker that works for Kovo's own (`--runtime`). On
+ * macOS setup installs Kovo's own two for any engine's client. On Windows Kovo uses Docker Desktop for as long as that answers.
+ * @param {'Compose' | 'buildx'} plugin @param {KovoPlatform} platform
+ * @returns {string} whole sentences
  */
-export const updateDockerTool = (plugin, platform) =>
-  platform === 'darwin'
-    ? `Run \`kovo setup --json\`: Kovo then uses its own ${plugin} and leaves yours as it is.`
-    : `Update ${plugin}, or use Kovo's own Docker: \`kovo setup --runtime vm --json\`.`
+export function updateDockerTool(plugin, platform) {
+  switch (platform) {
+    case 'linux':
+      return `Update ${plugin}, or use Kovo's own Docker: \`kovo setup --runtime vm --json\`.`
+    case 'darwin':
+      return `Run \`kovo setup --json\`: Kovo then uses its own ${plugin} and leaves yours as it is.`
+    case 'win32':
+      return 'Update Docker Desktop, which brings Compose and buildx.'
+    default:
+      return assertNever(platform, 'platform')
+  }
+}

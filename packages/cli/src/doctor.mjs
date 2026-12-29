@@ -505,7 +505,7 @@ function stackFilesCheck(home, paths) {
  * `docker buildx version` through the client Kovo drives: lab boot refuses to build without it, so a missing or broken
  * plugin fails here rather than only at the first lab boot. On macOS setup installs Kovo's pinned buildx for any
  * engine's client (`runtime/macos.mjs`); elsewhere only for Kovo's own engine.
- * @param {{ code: number, stdout?: string, stderr?: string }} res @param {string} platform `process.platform`
+ * @param {{ code: number, stdout?: string, stderr?: string }} res @param {import('./runtime/docker-tools.mjs').KovoPlatform} platform
  * @param {string} composeSaid what `docker compose version --short` printed: a new Compose needs a new buildx
  */
 function buildxCheck(res, platform, composeSaid) {
