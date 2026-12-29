@@ -26,7 +26,12 @@ import { buildRepoSourceIndex } from '../repo-walk.ts'
 import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
 import { CallResolver, ImportPathResolver, type IndexedCall } from './resolve.ts'
-import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
+import {
+  ARGUMENT_FUNCTIONS_KEY,
+  argumentFunctionsJson,
+  CODE_GRAPH_INDEX_SQL,
+  CODE_GRAPH_SCHEMA_SQL,
+} from './schema.ts'
 import { WORKER_SHARD_CONSERVED } from './shard-contract.ts'
 import type { BuildStats, ExtractedFile, ShardItem, ShardMessage, SkippedPath } from './types.ts'
 
@@ -176,9 +181,6 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
     `INSERT INTO calls (file_id, caller_id, line, callee, receiver, receiver_kind, receiver_name, node_type)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-  const insArgFn = db.prepare(
-    'INSERT INTO argument_functions (file_id, start_offset, end_offset) VALUES (?, ?, ?)',
-  )
   const insHref = db.prepare(
     'INSERT INTO header_refs (def_id, role, head, via, line) VALUES (?, ?, ?, ?, ?)',
   )
@@ -267,7 +269,6 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
         receiverName: c.receiverName,
       })
     }
-    for (const a of f.argumentFunctions) insArgFn.run(fid, a.start, a.end)
     for (const h of f.headerRefs) {
       const did = ids[h.defLocalId]!
       insHref.run(did, h.role, h.head, h.via, h.line)
@@ -324,6 +325,7 @@ function writeGraphDatabase(
     insMeta.run('root', absRoot)
     insMeta.run('built_at', new Date().toISOString())
     insMeta.run('skipped', JSON.stringify(skipped))
+    insMeta.run(ARGUMENT_FUNCTIONS_KEY, argumentFunctionsJson(parsed))
     insertAll(db, parsed, counts)
     db.exec('COMMIT')
     db.exec(CODE_GRAPH_INDEX_SQL)

@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { httpMethods } from '../../../domain.ts'
-import { rowsOf } from './schema.ts'
+import { ARGUMENT_FUNCTIONS_KEY, rowsOf } from './schema.ts'
 
 /** A route as the source spells it, and where its readings were anchored. */
 export interface AnchoredRoute {
@@ -62,6 +62,7 @@ const DEFINITION = {
 type Definition = ReturnType<typeof rowsOf<typeof DEFINITION>>[number]
 
 /** Whether `text` holds `word` as a whole path segment or name. */
+// @syntactic-regex: lexer `spells` — quotes, slashes and brackets end a word; letters, digits, `_`, `-` and `.` do not
 const spells = (text: string, word: string): boolean => text.split(/[^\w.-]+/).includes(word)
 
 /** The last segment of a template that is no parameter (`null`: it has none, so nothing can spell the route). */
@@ -96,6 +97,7 @@ function* argumentListsAround(text: string, offset: number): Generator<ArgumentL
     } else if (depth > 0) depth -= 1
     else if (c !== '(') return
     else {
+      // @syntactic-regex: lexer `ArgumentList` — the identifier directly in front of the bracket
       const callee = /[\w$]+$/.exec(text.slice(0, i).trimEnd())?.[0] ?? ''
       yield { start: i, end: closingOf(text, i), callee, before: before.reverse().join('') }
       before = []
@@ -129,6 +131,7 @@ const lineAt = (text: string, offset: number): number => text.slice(0, offset).s
 /** Where `name` stands as code (not inside a quoted word) at or after `from`; `-1`: nowhere. */
 function codeNameAt(text: string, name: string, from: number): number {
   for (let at = text.indexOf(name, from); at >= 0; at = text.indexOf(name, at + 1))
+    // @syntactic-regex: lexer `codeNameAt` — a quote, slash or identifier character beside it makes it no code name
     if (!/[\w'"`/-]/.test(`${text[at - 1] ?? ''}${text[at + name.length] ?? ''}`)) return at
   return -1
 }
@@ -265,10 +268,11 @@ class RouteFunctionReader {
   private argumentFunctions(path: string): Span[] {
     const rows = this.db
       .prepare(
-        `SELECT a.start_offset AS start, a.end_offset AS "end" FROM argument_functions a
-         JOIN files f ON f.id = a.file_id WHERE f.path = ? ORDER BY a.start_offset, a.end_offset DESC`,
+        `SELECT s.value ->> 'start' AS "start", s.value ->> 'end' AS "end"
+         FROM meta, json_each(meta.value) f, json_each(f.value) s
+         WHERE meta.key = ? AND f.key = ? ORDER BY "start", "end" DESC`,
       )
-      .all(path)
+      .all(ARGUMENT_FUNCTIONS_KEY, path)
     return rowsOf(rows, { start: 'int', end: 'int' })
   }
 
@@ -305,8 +309,7 @@ class RouteFunctionReader {
       sha1: 'str',
     })
     const now = file === undefined ? null : this.read(path)
-    const isScanned =
-      now !== null && createHash('sha1').update(now).digest('hex') === file?.sha1
+    const isScanned = now !== null && createHash('sha1').update(now).digest('hex') === file?.sha1
     const text = isScanned ? now : null
     this.texts.set(path, text)
     return text

@@ -261,7 +261,8 @@ function resolveFindingEndpoint(
     }
     if (page.length < ENDPOINT_SCAN_PAGE) break
   }
-  if (shapeMatch) return { endpointId: shapeMatch.id, method, pathTemplate: shapeMatch.pathTemplate }
+  if (shapeMatch)
+    return { endpointId: shapeMatch.id, method, pathTemplate: shapeMatch.pathTemplate }
   const row = storage.upsertEndpoint({
     runId: run.id,
     scopeRevision: run.scopeRevision,

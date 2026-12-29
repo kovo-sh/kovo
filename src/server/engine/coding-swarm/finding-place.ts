@@ -34,7 +34,10 @@ interface FindingPlaceSources {
 }
 
 /** Every anchor of the route a request reached, its spelling without the mount the app puts in front of it included. */
-function anchoredRouteOf(ledger: RunSurfaceLedger, request: OperationSpelling): AnchoredRoute | null {
+function anchoredRouteOf(
+  ledger: RunSurfaceLedger,
+  request: OperationSpelling,
+): AnchoredRoute | null {
   const reached = ledger.identityOf(request)
   if (reached.kind === 'rejected') return null
   const { key, origin, operation } = reached.identity

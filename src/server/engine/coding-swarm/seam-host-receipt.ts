@@ -516,8 +516,7 @@ function codeLocationsOf(
   }
   return findingPlacesOf({
     answering: placed(target),
-    storing:
-      storing && placed({ ...storing, operationKey: storing.operation.operationKey }),
+    storing: storing && placed({ ...storing, operationKey: storing.operation.operationKey }),
   })
 }
 

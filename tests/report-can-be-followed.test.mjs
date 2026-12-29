@@ -470,5 +470,8 @@ test('the places in the source come first, each with what the function there doe
     ],
   )
   const prompt = formatFixPrompt({ ...findings[0], observedFacts: [] })
-  assert.match(prompt, /`notes\/views\.py:4-6` \(acme\/notes\) — the function that answers this page/)
+  assert.match(
+    prompt,
+    /`notes\/views\.py:4-6` \(acme\/notes\) — the function that answers this page/,
+  )
 })

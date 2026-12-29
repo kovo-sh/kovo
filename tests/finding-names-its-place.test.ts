@@ -183,7 +183,11 @@ test('a handler written in place is named by the line it starts on, never the fu
   const s = await scan(t, INLINE_APP)
   s.source('GET /api/orders src/orders.mjs:5', 'POST /api/refunds src/orders.mjs:2')
   assert.deepEqual(s.placesOf('GET /api/orders'), [place('src/orders.mjs', 4, 6)])
-  assert.deepEqual(s.placesOf('POST /api/refunds'), [], 'only `mount` was named, which answers nothing')
+  assert.deepEqual(
+    s.placesOf('POST /api/refunds'),
+    [],
+    'only `mount` was named, which answers nothing',
+  )
 })
 
 test('decorators and class prefixes name the handler, and a handler of another method is not it', async t => {
@@ -294,7 +298,12 @@ test('a graph that does not read never costs the finding', async t => {
   s.source('GET /notes notes/views.py:4')
   const broken = createFindingPlaceReader({
     ...{ ledger: s.ledger, repoRoot: '/nowhere', mountedRepos: [REPO] },
-    ...{ planeDir: () => { throw new Error('gone') }, bump: name => void s.counts.set(name, 1) },
+    ...{
+      planeDir: () => {
+        throw new Error('gone')
+      },
+      bump: name => void s.counts.set(name, 1),
+    },
   })
   assert.equal(broken({ origin: APP, method: 'GET', path: '/notes' }), null)
   assert.equal(s.counts.get('finding.place_unreadable'), 1)

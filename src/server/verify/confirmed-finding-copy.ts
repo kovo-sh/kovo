@@ -312,9 +312,7 @@ export function findingPlacesOf(functions: {
     [answering.repo, answering.file, answering.startLine].join(':') ===
       [storing.repo, storing.file, storing.startLine].join(':')
   if (isSame)
-    return [
-      { ...answering, label: 'the function that answers this page and stores its content' },
-    ]
+    return [{ ...answering, label: 'the function that answers this page and stores its content' }]
   return [
     ...(answering ? [{ ...answering, label: 'the function that answers this page' }] : []),
     ...(storing ? [{ ...storing, label: 'the function that stores its content' }] : []),

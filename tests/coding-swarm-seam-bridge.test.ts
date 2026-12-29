@@ -523,8 +523,7 @@ describe('coding swarm seam bridge: kernel port', () => {
     const { workspaces, surfaceLedger } = bridge.runtime
     assert.equal(workspaces.kind, 'provisioned')
     // The first workspace prepares the shared plane, with the graph on it.
-    if (workspaces.kind === 'provisioned')
-      await workspaces.open('w1', new AbortController().signal)
+    if (workspaces.kind === 'provisioned') await workspaces.open('w1', new AbortController().signal)
     assert.equal(bridge.snapshot().counters['surface.code_graph.built'], 1)
     const route = { origin: ORIGIN, method: 'GET', path: '/api/records/:id' }
     surfaceLedger.recordSourceHandler(route, 'records.mjs:3')
