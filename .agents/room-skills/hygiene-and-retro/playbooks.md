@@ -57,7 +57,7 @@ if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON
       if(/^c[\w-]*-(carbon|neon)$/i.test(n)&&a.workspace!=='share')continue;if(!proven(a))ugW.push(n)}}}catch{}}
 const sh=c=>{try{return cp.execSync(c,{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:12e4,maxBuffer:256<<20})}catch(e){return String(e.stdout||'')}};
 const p0=(()=>{try{return JSON.parse(sh('node scripts/check-post-merge-review.mts --list-open --json')).openP0Count}catch{return -1}})();
-const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.json');
+const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.rule.json');
 const outage=fs.existsSync(hf)?(()=>{try{return JSON.parse(fs.readFileSync(hf,'utf8')).status==='auth_outage'}catch{return true}})():false;
 const nb=j=>{try{const b=JSON.parse(j);return['baselinedExports','ticketedAdditions','keepUnwired'].reduce((s,k)=>s+(b[k]||[]).length,0)}catch{return NaN}};
 const old=sh(`git rev-list -1 --before=${H}.hours main`).trim();
@@ -84,7 +84,7 @@ JS
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `liveFlakyFiles` (test files in `<state>/flake-ledger.jsonl` that flaked on 5 or more commits in the last 24 h and at least once in the last 6 h, listed in `liveFlaky`; a missing or unreadable ledger is `NO_DATA`): **green** `0`; `flakeRowsPer100Gates` is report-only; lens: `merge/flakes`.
 - `over30Pct` (share of `implement` runs over 30 min; `p50Min` / `p90Min` cover the same runs, report-only): **green** `< 2%`; lens: `workers/stragglers` + `coord`.
-- **Post-merge reviews (non-kernel):** **red** on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `-1` (the check failed) or `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`).
+- **Post-merge reviews (non-kernel):** **red** on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `-1` (the check failed) or `reviewerOutage` (`post-merge-review-health.rule.json` status `auth_outage`).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
