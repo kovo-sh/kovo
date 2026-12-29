@@ -62,15 +62,24 @@ export interface GrantVetoFacts {
   readonly reanchor: GrantReanchor
 }
 
+/** One recorded exchange a rejection names (its host id, who sent it, and what it addressed). */
+export interface CitedExchange {
+  readonly exchangeId: string
+  readonly persona: string | null
+  readonly method: string
+  readonly path: string
+}
+
+/** The exchanges besides the plant and the host's refused replay of it whose request sent the canary (kernel-refused). */
+export interface CanaryEchoFacts {
+  readonly kind: 'canary_echo_exchanges'
+  readonly echoes: readonly CitedExchange[]
+}
+
 /** The exchanges that intruded an exported artifact's grant window, and what the script must change (kernel-refused). */
 export interface GrantWindowIntruderFacts {
   readonly kind: 'grant_window_intruder'
-  readonly intruders: readonly {
-    readonly exchangeId: string
-    readonly persona: string | null
-    readonly method: string
-    readonly path: string
-  }[]
+  readonly intruders: readonly CitedExchange[]
   readonly nextMove: GrantWindowMove
 }
 
