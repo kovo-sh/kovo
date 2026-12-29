@@ -102,7 +102,8 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     asked.push(seen)
     const rule = Object.entries(parts).find(([part]) => path.startsWith(part))?.[1]
     if (rule === undefined) return void reply(404)
-    if (!rule(seen.cookie, seen.token, seen.method)) return void reply(401, { error: 'unauthorized' })
+    if (!rule(seen.cookie, seen.token, seen.method))
+      return void reply(401, { error: 'unauthorized' })
     reply(200, { id: 7, email: seen.cookie === 'none' && seen.token === 'none' ? null : EMAIL })
   })
   server.on('upgrade', (req, socket) => {
