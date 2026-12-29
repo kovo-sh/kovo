@@ -87,7 +87,10 @@ function isOnMain(root: string, commit: string): boolean {
   const on = tips.map(tip => isAncestor(root, commit, tip))
   if (on.includes(true)) return true
   if (on.includes(null))
-    throw new GateGitReadError(['merge-base', commit, 'main'], 'cannot relate the release commit to main')
+    throw new GateGitReadError(
+      ['merge-base', commit, 'main'],
+      'cannot relate the release commit to main',
+    )
   return false
 }
 
