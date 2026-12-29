@@ -59,7 +59,7 @@ Constants:
      [ "$KR_RC" -eq 0 ] || echo "BLOCKED: open kernel post-review(s) at ${TARGET_SHA}"
      node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to the last command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. Never add it for a release from `main`: any open P0 blocks that, and the script does not refuse the flag.
+     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to the last command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. A release from `main` is still blocked by any open P0, with or without the flag.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
