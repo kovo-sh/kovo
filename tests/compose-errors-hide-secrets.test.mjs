@@ -202,6 +202,10 @@ function computer(t) {
         ? docker(args, options)
         : { code: 127, stdout: '', stderr: 'no such program' },
     request: async () => Promise.reject(new Error('no network')),
+    // No file of the real computer: an Ubuntu kernel that restricts user namespaces stops `kovo up` before Compose runs.
+    readTextFile: path => {
+      throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+    },
   }
   const kovo = async (...args) => {
     let out = ''
