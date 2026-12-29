@@ -11,6 +11,7 @@ import type {
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSiteHostSpan, CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import { committedHostHopOf, hostHopOf } from './prove-host-hop.ts'
@@ -82,13 +83,16 @@ export type CrossSiteRoundRecord =
   | {
       readonly kind: 'recorded'
       readonly record: CrossSiteCsrfRecord
+      /** The operation the verdict is about: the victim page's cross-site request, never a readback. */
+      readonly navigatedTarget: ProofNavigatedTarget
       readonly readbackExchangeIds: readonly string[]
     }
   | {
       readonly kind: 'incomplete'
       readonly reasonCode: string
       readonly reason: string
-      readonly path: string | null
+      /** The victim page's cross-site request (`null`: no single one was observed). */
+      readonly navigatedTarget: ProofNavigatedTarget | null
       readonly readbackExchangeIds: readonly string[]
     }
 
