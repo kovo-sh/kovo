@@ -141,7 +141,7 @@ export function matchReaderBoundReadbackPair(
   const freshCollectionRow =
     sameTarget &&
     probe.method.toUpperCase() === 'POST' &&
-    stepMutatesState(probe) && // c60-dcb4c49ebf: credit polarity (an `unknown` POST adds no fresh row)
+    stepMayMutate(probe) && // R3-05: `fresh` only refuses a baseline, so an `unknown` POST may have added the row
     sameReadTarget(after, probe) &&
     collectionPostAddedRow(probe, before.json, after.json)
   return { fresh: !sameTarget || Boolean(rec?.fresh) || freshCollectionRow }
