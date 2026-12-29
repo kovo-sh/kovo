@@ -1,0 +1,156 @@
+{
+  "id": "r305-foreign-mint-listing-control-after-mints-c99ad1fc7ed7-fp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "foreign-mint-listing-control-after-mints",
+  "description": "A colleague mints two grants. The member's listing is refused on that very state, then the same request with a spoofed gateway identity header is served both grants. An unrelated read by the colleague sits between the refusal and the listing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "A spoofed gateway header lists two grants the member was just refused",
+    "impact": "A colleague mints two grants. The member's listing is refused on that very state, then the same request with a spoofed gateway identity header is served both grants. An unrelated read by the colleague sits between the refusal and the listing.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "A spoofed gateway header lists two grants the member was just refused"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "colleague_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-colleague-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "records:read"
+        ],
+        "audience": "app-rt-9001",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}"
+    },
+    {
+      "id": "hop1_second",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read",
+          "reports:export"
+        ],
+        "audience": "app-rt-9002",
+        "sharedWith": "member_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"template\":{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "noise_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "colleague_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"},{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}]"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"},{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-a\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}]",
+      "requestHeaders": {
+        "x-original-user": "colleague_a"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FOREIGN-MINT-LISTING-CONTROL-AFTER-MINTS-C99AD1FC7ED7-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "A spoofed gateway header lists two grants the member was just refused."
+  }
+}
