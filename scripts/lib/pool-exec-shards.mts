@@ -271,6 +271,30 @@ export async function selectFastTestsPoolTarget({
   }
 }
 
+/** The `runPoolExec` result fields that say whether the remote shard ran at all. */
+interface PoolExecShardResult {
+  readonly exitCode: number
+  /** `'wait'`: the lease was refused, so no command was ever started. */
+  readonly action?: 'wait'
+  readonly fallbackLocal?: boolean
+  readonly reason?: string
+}
+/** `not_run` files still need a run (the caller runs them locally); only `ran` carries a shard exit. */
+type RemoteShardOutcome =
+  | { readonly kind: 'ran'; readonly exitCode: number }
+  | { readonly kind: 'not_run'; readonly detail: string }
+
+/** Read a `runPoolExec` result as a shard outcome: a refused lease or an unreachable node is never a shard exit. */
+export function remoteShardOutcome(res: PoolExecShardResult): RemoteShardOutcome {
+  if (res.action === 'wait') {
+    return { kind: 'not_run', detail: `lease refused (${res.reason ?? 'pool_saturated'})` }
+  }
+  if (res.fallbackLocal) {
+    return { kind: 'not_run', detail: `unreachable (${res.reason ?? 'unknown'})` }
+  }
+  return { kind: 'ran', exitCode: res.exitCode }
+}
+
 interface ShardReport {
   readonly ok?: boolean
   readonly passedFiles?: number

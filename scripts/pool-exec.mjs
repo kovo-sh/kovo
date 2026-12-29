@@ -54,7 +54,8 @@ import { runRemoteCommand } from './lib/pool-exec-remote.mts'
 export { USAGE, formatCommandForShell, parseCliArgs } from './lib/pool-exec-args.mts'
 export { buildRemoteExecScript, computeDirtyPatch } from './lib/pool-exec-remote.mts'
 export {
-  aggregateFastTestShards, parseShardJsonOutput, planPoolShards, probeRemoteNodeModules, selectFastTestsPoolTarget,
+  aggregateFastTestShards, parseShardJsonOutput, planPoolShards, probeRemoteNodeModules, remoteShardOutcome,
+  selectFastTestsPoolTarget,
 } from './lib/pool-exec-shards.mts'
 
 async function runLocalCommand(commandArgs, { repoDir, env, poolEnv, stdout, stderr, streamCmd }) {
