@@ -22,6 +22,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { obligationMissCode } from '../src/server/verify/replay/kis-obligation-code.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
 
@@ -30,8 +31,9 @@ interface Pin {
   readonly id: string
   readonly request: KisCausalProofInput
 }
-const pins = (JSON.parse(readFileSync(CORPUS, 'utf8')) as { causalSealerPins: Pin[] })
-  .causalSealerPins
+const pinsOf = (url: URL) =>
+  (JSON.parse(readFileSync(url, 'utf8')) as { causalSealerPins: Pin[] }).causalSealerPins
+const pins = pinsOf(CORPUS)
 const TP = pins.find(p => p.id === 'gap2a-h1h2-control-first-session-plane-tp')!.request
 
 type Json = Record<string, unknown>
@@ -153,4 +155,91 @@ describe('causal KIS capsule v3 (CC-W1A)', () => {
     assert.deepEqual(read(v3), { ok: false, reason: 'invalid_capsule' })
     assert.deepEqual(read({ ...v3, schemaVersion: 2 }), { ok: false, reason: 'invalid_capsule' })
   })
+})
+
+describe('an obligation miss keeps its concrete facts in the verdict reason', () => {
+  const KERNEL_MISSES = [
+    [
+      'r305-cc-r4-canonical-op-denied-fp',
+      'cc-r4-canonical-twin-foreign-principal',
+      'causal causal_boundary_uncontrolled ' +
+        '(obligation:unbound:principal:contradicted:principal_unbound code=peer_capability_unbound)',
+    ],
+    [
+      'r305-cc-r4-canonical-op-denied-fp',
+      'cc-r4-canonical-twin-after-probe',
+      'causal causal_boundary_uncontrolled (obligation:not_before:after code=control_after_probe)',
+    ],
+    [
+      'r305-cc-w1a-nr1-78b8f8669ac7-fp',
+      'w1a-review-owner-after-json-downgrade',
+      'causal causal_effect_unwitnessed ' +
+        '(obligation:no_delta:delta:unobserved:delta_unobserved code=effect_no_delta)',
+    ],
+  ] as const
+  for (const [file, id, reason] of KERNEL_MISSES)
+    test(`the kernel's own refusal of ${id}`, () => {
+      const pin = pinsOf(new URL(`./parity/corpus/${file}.json`, import.meta.url)).find(
+        p => p.id === id,
+      )
+      assert.ok(pin)
+      const v = causalKisVerdictOf(createKernel().evaluateCausalProof(pin.request))
+      assert.deepEqual([v.confirmed, v.reason], [false, reason])
+    })
+
+  type Cause = Parameters<typeof obligationMissCode>[0]['cause']
+  const fact = { kind: 'unobserved', suffix: 'object_unobserved' } as const
+  const miss = { kind: 'miss', dimension: 'object', fact } as const
+  const CAUSES: readonly (readonly [Cause, string])[] = [
+    [
+      { kind: 'arm_unsealed', arm: 'probe', fact },
+      'arm_unsealed:probe:unobserved:object_unobserved',
+    ],
+    [{ kind: 'not_before', relation: 'concurrent' }, 'not_before:concurrent'],
+    [{ kind: 'unbound', miss }, 'unbound:object:unobserved:object_unobserved'],
+    [
+      { kind: 'unbound', miss: { ...miss, dimension: null } },
+      'unbound:unjudged:unobserved:object_unobserved',
+    ],
+    [
+      { kind: 'not_whole', envelope: 'truncated', body: 'observed' },
+      'not_whole:truncated:observed',
+    ],
+    [
+      { kind: 'not_whole', envelope: 'absent', body: fact },
+      'not_whole:absent:unobserved:object_unobserved',
+    ],
+    [{ kind: 'intruder', member: 'x-9', placement: 'overlapping' }, 'intruder:overlapping'],
+    [{ kind: 'no_delta', why: miss }, 'no_delta:object:unobserved:object_unobserved'],
+    [{ kind: 'no_delta', why: { kind: 'self_churn' } }, 'no_delta:self_churn'],
+    [
+      { kind: 'control_not_contrasted', dimension: 'principal', reading: { kind: 'bound' } },
+      'control_not_contrasted:principal:bound',
+    ],
+    [
+      { kind: 'control_not_contrasted', dimension: 'principal', reading: miss },
+      'control_not_contrasted:principal:object:unobserved:object_unobserved',
+    ],
+    [
+      { kind: 'dose_mismatch', expected: 3, observed: 2, stray: null },
+      'dose_mismatch:expected_3:observed_2',
+    ],
+    [
+      {
+        kind: 'dose_mismatch',
+        expected: 3,
+        observed: 2,
+        stray: { member: 'x-9', placement: 'duplicate' },
+      },
+      'dose_mismatch:expected_3:observed_2:stray_duplicate',
+    ],
+    [
+      { kind: 'premise_unmet', facet: { kind: 'not_before', relation: 'after' } },
+      'premise_unmet:not_before:after',
+    ],
+  ]
+  for (const [cause, code] of CAUSES)
+    test(code, () => {
+      assert.equal(obligationMissCode({ cause, code: 'leaf' }), `obligation:${code} code=leaf`)
+    })
 })

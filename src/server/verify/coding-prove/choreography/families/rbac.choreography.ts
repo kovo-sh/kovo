@@ -501,7 +501,9 @@ export async function settleProveIntraTenantRbac(
     }
     const code = isAllowed ? EFFECT_POLICY_OPEN : MISSING_ROLE_PREMISE_CODE
     const why = isAllowed
-      ? 'the target served the lower-role probe and never refused it'
+      ? gap.denialWitnessCount === 0
+        ? 'the target served the lower-role probe and never refused it'
+        : 'the target served the lower-role probe; the host also recorded role denials on this origin and tenant'
       : 'no role restriction was observed'
     const hint =
       rbacRejectHintHead(why, gap, probe, template, served) +

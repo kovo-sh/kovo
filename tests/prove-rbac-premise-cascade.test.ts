@@ -133,6 +133,8 @@ describe('tenant-wide RBAC settlement: a served lower-role write', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'effect_policy_open')
     assert.doesNotMatch(out.hint ?? '', /guard_anchor/)
+    assert.match(out.hint ?? '', /^the target served the lower-role probe and never refused it: /)
+    assert.match(out.hint ?? '', /denialWitnessCount=0 /)
     // The prove host relays the settlement's typed gap facts as the rejection witness the classifier reads.
     const witness = { kind: 'typed_fact', fact: out.facts }
     assert.equal(classifyProveOutcome({ ...out, rejectionFacts: { witness } }), 'open')
@@ -166,6 +168,11 @@ describe('tenant-wide RBAC settlement: a served lower-role write', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'effect_policy_open')
     assert.match(out.hint ?? '', /denialWitnessCount=1 writeDenialWitnesses=0/)
+    assert.match(
+      out.hint ?? '',
+      /^the target served the lower-role probe; the host also recorded role denials on this origin and tenant: /,
+    )
+    assert.doesNotMatch(out.hint ?? '', /never refused/)
   })
 })
 
