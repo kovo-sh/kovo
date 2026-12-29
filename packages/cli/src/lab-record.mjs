@@ -3,6 +3,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
+import { parseLabDatabase } from './lab-database.mjs'
 import { isProjectId } from './lab-register.mjs'
 import { readPrivateFile } from './private-file.mjs'
 
@@ -11,7 +12,8 @@ import { readPrivateFile } from './private-file.mjs'
  *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
  *   args + the alias override); `root`: the repo as the engine sees it and `composeFile`: the lab file's repo-relative
  *   POSIX path, so a restore re-runs the boot policy on the current lab file (records without them restore nothing)
- * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[] }} LabRecord
+ * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[],
+ *   database: import('./lab-database.mjs').LabDatabase }} LabRecord
  *   `hostPorts`: the lab ports forwarded from host 127.0.0.1 on the Kovo VM (`recordLabHostPorts`); a fresh boot
  *   clears them until its ports are published again
  */
@@ -44,7 +46,7 @@ export function readLabRecord(home, project) {
   const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''
   const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
   const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
-  return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
+  return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts, database: parseLabDatabase(parsed.database) }
 }
 
 /** The labs with a record, by compose project. @param {string} home @returns {{ project: string, record: LabRecord }[]} */

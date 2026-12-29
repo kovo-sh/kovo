@@ -68,6 +68,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
+import { labDatabase } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
@@ -115,7 +116,7 @@ import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
-import { probeLabSupabase } from './lab-supabase-checks.mjs'
+import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
@@ -502,7 +503,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
-  const record = { projectId: registered.projectId, origin, restore, hostPorts: [] }
+  const database = await labDatabase(engine, input.rpc, {
+    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
+    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
+  })
+  const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.
   writeLabRecord(input.home, project, { ...record, origin: '' })
@@ -525,6 +530,7 @@ async function bootLab(ctx, input, secrets, egress) {
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
       ...notCoveredReports(prepared.notCovered),
     ],
+    database,
     buildHosts: { kind: 'not_built' },
   }
 }

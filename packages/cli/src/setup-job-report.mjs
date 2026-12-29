@@ -268,6 +268,7 @@ export function labData(result) {
           baseImageRegistries: result.baseImageRegistries,
           credentialChecks: result.credentialChecks,
           vendors: result.vendors,
+          database: result.database,
           buildHosts: result.buildHosts,
         }
       return {
