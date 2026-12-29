@@ -20,7 +20,7 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   shownDenialKeysOf,
@@ -209,7 +209,7 @@ describe('1. identity reads of the persona a reference of the probed record name
     )
     assert.ok(text.includes('a number can also be the id of another kind of record'))
     assert.doesNotMatch(text, /higher-ranked|unassigned|RESTRICTION_VIOLATED/)
-    const standard = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+    const standard = flat(defenseAttorneySystemPromptOf())
     for (const rule of [
       'that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
       'If none does, the shared rule above still acquits.',

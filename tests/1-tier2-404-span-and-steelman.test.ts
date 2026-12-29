@@ -18,7 +18,7 @@ import {
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -172,7 +172,7 @@ describe('1. a 404 note overturns only a conviction that rests on it alone', () 
 })
 
 describe('2. an unscoped read is not excused by a fallback or by another unscoped sibling', () => {
-  const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+  const prompt = flat(defenseAttorneySystemPromptOf())
   const has = (rules: readonly string[]) => {
     for (const rule of rules) assert.ok(prompt.includes(rule), rule)
   }

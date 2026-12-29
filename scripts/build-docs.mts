@@ -18,7 +18,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/review-standard.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/review-standard.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const GUIDE_DIR = join(REPO_ROOT, 'docs', 'guide')
@@ -432,7 +432,7 @@ const topics = renderProveSdkDocs().map(d => {
   }
 })
 
-const accessControlPrompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT
+const accessControlPrompt = defenseAttorneySystemPromptOf()
 const oracles = describeOracles()
 const oracleMap = new Map<string, (typeof oracles)[number]>(oracles.map(o => [o.canonical, o]))
 const codeGraphLangs = extractCodeGraphLanguages()

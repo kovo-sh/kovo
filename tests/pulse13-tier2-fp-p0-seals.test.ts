@@ -38,7 +38,7 @@ import {
   type Tier2JudgedSummary,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -265,7 +265,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
         )
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const text of [
-    flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT),
+    flat(defenseAttorneySystemPromptOf()),
     submitVerdictTool(offerOf(OFFERED)).description,
   ])
     for (const phrase of [

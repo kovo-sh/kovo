@@ -19,7 +19,7 @@ import {
 } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -216,7 +216,7 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
 })
 
 test('the attorney prompt names cross-router siblings and rejects an empty-group fallback as a grant', () => {
-  const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+  const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
   assert.ok(prompt.includes('other routers or transports serving that entity'))
   assert.ok(
     prompt.includes(

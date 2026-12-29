@@ -8,7 +8,7 @@ import {
   type SpanClaimMessages,
 } from '../../src/server/orchestration/run-session-span-claims.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import type { SpanClaimCheckInput } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   submitVerdictTool,
@@ -132,7 +132,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
   const arm = ARMS[armId]
   return {
     leadId: `${c.key}.${armId}`,
-    system: arm.systemOf(DEFENSE_ATTORNEY_SYSTEM_PROMPT),
+    system: arm.systemOf(defenseAttorneySystemPromptOf()),
     caseFile: c.caseFile,
     priorBodies: c.priorBodies,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),

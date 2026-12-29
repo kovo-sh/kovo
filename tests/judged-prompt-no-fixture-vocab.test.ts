@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { offerOf } from './helpers/review-offer.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 
@@ -40,7 +40,7 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
     'the fixture walk must see the platform-admin fixture identifiers',
   )
   for (const [name, text] of [
-    ['attorney system prompt', DEFENSE_ATTORNEY_SYSTEM_PROMPT],
+    ['attorney system prompt', defenseAttorneySystemPromptOf()],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))

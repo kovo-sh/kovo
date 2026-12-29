@@ -32,8 +32,8 @@ The case file also states, when recorded, what the host itself settled about thi
   actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
 `
 
-/** The system prompt of every review: the symmetric policy question, stated once (never per-oracle). */
-export const DEFENSE_ATTORNEY_SYSTEM_PROMPT = `\
+/** The symmetric policy question, stated once (never per-oracle). */
+const DEFENSE_ATTORNEY_SYSTEM_PROMPT = `\
 You review whether one HTTP operation of an application behaves as its own source code intends.
 ${WIRE_READING_GUIDE}
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
@@ -147,3 +147,9 @@ violationCase also states why that restriction denies THIS actor: which role, ra
 code admits, and what shows that this actor lacks it (for (d), whose authority the datum is). When the code admits this
 actor, there is no violation. When done, call submit_verdict exactly once, citing the production lines (paths \
 relative to /repos) your label relies on.`
+
+/**
+ * The system prompt of every review. The base-pinned recall grader (`scripts/lib/g4-wire-coverage.mts` of `main`) runs
+ * against this tree and calls it by this name.
+ */
+export const defenseAttorneySystemPromptOf = (): string => DEFENSE_ATTORNEY_SYSTEM_PROMPT

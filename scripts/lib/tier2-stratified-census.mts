@@ -214,7 +214,7 @@ function screenCasesOf(
       offer: {
         labels: [a!, b!, c!],
         operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
-        conflictingDenials: conflictingDenialsOf(doc.observedDenials),
+        conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
       },
       actorIdentityReads: doc.actorIdentity.length,
       ownerIdentityReads: doc.ownerIdentity.length,

@@ -673,7 +673,7 @@ function runChain(
   const labels: LabelPermutation = [a!, b!, c!]
   const premise = {
     operation: reviewedOperationOf(snapshot),
-    conflictingDenials: conflictingDenialsOf(doc.observedDenials),
+    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))
   let outcome: AdjudicatedOutcome

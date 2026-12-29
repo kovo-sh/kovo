@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selectWireLeads } from '../../../src/server/verify/leads/lead-admission.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../../../src/server/verify/policy-corroboration/case-file.ts'
@@ -66,7 +66,7 @@ export const TIER2_ARM = {
   label: 'production Defense Attorney prompt + inline source',
   role: 'tier2',
   replyFormat: 'json_object',
-  systemPrompt: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  systemPrompt: defenseAttorneySystemPromptOf(),
   promptCard: HARNESS_NOTE,
 } as const
 
@@ -145,7 +145,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
     operation: reviewedOperationOf(snapshot),
-    conflictingDenials: conflictingDenialsOf(doc.observedDenials),
+    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'
   return {

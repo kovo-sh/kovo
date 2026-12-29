@@ -169,7 +169,7 @@ const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role'
 
 /**
  * The compact tool description: the verdict standard itself is stated ONCE, in the attorney system prompt
- * (`DEFENSE_ATTORNEY_SYSTEM_PROMPT`, `case-file.ts`); the tool states only its argument order, the self-contradicting
+ * (`defenseAttorneySystemPromptOf`, `case-file.ts`); the tool states only its argument order, the self-contradicting
  * pairs the decoder rejects, and the citation format.
  */
 const SUBMIT_VERDICT_DESCRIPTION = `\

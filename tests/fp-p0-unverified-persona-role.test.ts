@@ -26,7 +26,7 @@ import {
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -282,7 +282,7 @@ test('the reviewer reads one fail-closed rule for config roles', () => {
   assert.ok(
     flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
   )
-  const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT
+  const prompt = defenseAttorneySystemPromptOf()
   assert.ok(prompt.includes(WIRE_READING_GUIDE))
   assert.ok(prompt.includes(RESTRICTION_BASIS_GUIDE))
   const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'

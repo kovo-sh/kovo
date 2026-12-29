@@ -14,12 +14,12 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { cite, CONVICTS, verdict } from './helpers/post-loop-close.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+const prompt = flat(defenseAttorneySystemPromptOf())
 const has = (rules: readonly string[]): void => {
   for (const rule of rules) assert.ok(prompt.includes(rule), rule)
 }

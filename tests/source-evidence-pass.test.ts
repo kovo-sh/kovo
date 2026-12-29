@@ -51,7 +51,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -1034,7 +1034,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       })
     const brief = {
       leadId: 'lead',
-      system: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+      system: defenseAttorneySystemPromptOf(),
       caseFile: '',
       priorBodies: [],
       verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),

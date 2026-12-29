@@ -30,7 +30,7 @@ import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { scenario as visibilityDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-visibility-update.mts'
 import { scenario as tpDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-cross-tenant-editor-doc.mts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
@@ -56,7 +56,7 @@ const RULE_PHRASES = [
 
 test('the attorney system prompt (the one verdict standard) state the visibility-tier grant and unscoped-create rules', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)]] as const)
+  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const)
     for (const phrase of RULE_PHRASES)
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
 })

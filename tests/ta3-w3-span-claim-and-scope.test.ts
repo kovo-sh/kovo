@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -180,6 +180,6 @@ describe('3. one data-scope rule for every wire review', () => {
 
   test('the guide states it, and the wire reviewer reads the guide', () => {
     for (const rule of RULES) assert.ok(flat(WIRE_READING_GUIDE).includes(rule), rule)
-    assert.ok(DEFENSE_ATTORNEY_SYSTEM_PROMPT.includes(WIRE_READING_GUIDE))
+    assert.ok(defenseAttorneySystemPromptOf().includes(WIRE_READING_GUIDE))
   })
 })

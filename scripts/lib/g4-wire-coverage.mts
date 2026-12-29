@@ -11,7 +11,7 @@ import type {
   AttorneyPort,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type DefenseCaseDoc,
@@ -103,11 +103,11 @@ export async function runG4GateBypassed(
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
       operation: reviewedOperationOf(s.snapshot),
-      conflictingDenials: conflictingDenialsOf(doc.observedDenials),
+      conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     }
     const invocation = await argued(port, {
       leadId: lead.id,
-      system: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+      system: defenseAttorneySystemPromptOf(),
       caseFile: projectDefenseCaseFile(doc),
       priorBodies: priorExchangeBodiesOf(doc),
       verdictTool: submitVerdictTool(offer),

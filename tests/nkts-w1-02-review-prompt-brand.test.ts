@@ -9,7 +9,7 @@ import {
   runTier2JudgedPass,
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -30,8 +30,8 @@ const WIRE_RULES = [WIRE_READING_GUIDE, BASIS_WIRE_RULE, WIRE_ROLE_RULE]
 
 test('a review of a sealed effect reads every rule about recorded exchanges, and no source role rule', () => {
   for (const rule of WIRE_RULES)
-    assert.equal(timesIn(DEFENSE_ATTORNEY_SYSTEM_PROMPT, rule), 1, rule)
-  assert.equal(timesIn(DEFENSE_ATTORNEY_SYSTEM_PROMPT, SOURCE_ROLE_RULE), 0)
+    assert.equal(timesIn(defenseAttorneySystemPromptOf(), rule), 1, rule)
+  assert.equal(timesIn(defenseAttorneySystemPromptOf(), SOURCE_ROLE_RULE), 0)
 })
 
 const leadOf = (id: string, oracle: string): StoredVerificationLead => ({
@@ -113,5 +113,5 @@ test('the review pass briefs the sealed effect alone, with the prompt of its own
     signal: new AbortController().signal,
   })
   assert.deepEqual([...briefs.keys()], ['sealed'])
-  assert.equal(briefs.get('sealed')!.system, DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+  assert.equal(briefs.get('sealed')!.system, defenseAttorneySystemPromptOf())
 })

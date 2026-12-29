@@ -6,10 +6,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const PROMPT = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+const PROMPT = flat(defenseAttorneySystemPromptOf())
 const NOT_GRANTS = PROMPT.slice(
   PROMPT.indexOf(' NOT GRANTS. '),
   PROMPT.indexOf(' UNASSIGNED RECORDS. '),

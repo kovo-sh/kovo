@@ -9,7 +9,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { buildReviewPage } from '../src/server/observability/post-loop-review-page.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { MISSING_FACT_QUESTION } from '../src/server/verify/policy-corroboration/insufficient-evidence-followup.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { ADJUDICATION_FACT_SPECS } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
@@ -240,7 +240,7 @@ describe('3. no other end is asked or retried', () => {
 })
 
 describe('4. the access-control checklist keeps every precision boundary', () => {
-  const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+  const prompt = flat(defenseAttorneySystemPromptOf())
   const BOUNDARIES: Readonly<Record<string, readonly string[]>> = {
     'rules (a), (b), (c)': [
       "(a) a restriction on this operation's call path that is bypassed or misapplied for this actor",

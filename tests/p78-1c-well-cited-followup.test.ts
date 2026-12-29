@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { MISSING_FACT_QUESTION } from '../src/server/verify/policy-corroboration/insufficient-evidence-followup.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
@@ -122,5 +122,5 @@ test('the sibling-helper duty covers INSUFFICIENT_EVIDENCE as well as an acquitt
     'Before you acquit under a rule that unassigned (no-group) records are visible, or submit INSUFFICIENT_EVIDENCE on a ' +
     'case that turns on such a rule, read the whole policy, voter or scope file that states it: check the other access ' +
     'helpers there for the same owner or entity'
-  assert.equal(flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT).split(duty).length, 2)
+  assert.equal(flat(defenseAttorneySystemPromptOf()).split(duty).length, 2)
 })

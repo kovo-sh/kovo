@@ -11,7 +11,7 @@ import { describe, test } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { actorOwnerRelationOf } from '../src/server/verify/policy-corroboration/actor-standing.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -493,7 +493,7 @@ describe('4. another fork is an isolated database', () => {
 })
 
 test('5. a violation explains why the restriction denies this actor, and the check tests it', () => {
-  const standard = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
+  const standard = flat(defenseAttorneySystemPromptOf())
   assert.ok(standard.includes('violationCase also states why that restriction denies THIS actor'))
   const { parameters } = submitVerdictTool({
     labels: [

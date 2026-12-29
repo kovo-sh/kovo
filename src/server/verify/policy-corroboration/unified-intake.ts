@@ -526,7 +526,7 @@ function decideLead(
       bearing: settled.bearing,
       premise: {
         operation: reviewedOperationOf(snapshot),
-        conflictingDenials: conflictingDenialsOf(doc.observedDenials),
+        conflictingDenials: conflictingDenialsOf(factScopeOf(kisOracleIdentityOf(snapshot)), doc.observedDenials),
       },
     },
   }

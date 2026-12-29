@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { withRunDominance } from '../src/server/verify/leads/run-wire-dominance.ts'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -303,7 +303,7 @@ describe('what a write probe did', () => {
 })
 
 test('each fact value is defined once in the reviewer prompt, and never again in the tool schema', () => {
-  const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT
+  const prompt = defenseAttorneySystemPromptOf()
   const labels = [
     'EXPLICIT_RESTRICTION_VIOLATED',
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
