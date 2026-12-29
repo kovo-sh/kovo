@@ -18,7 +18,8 @@ switch Node.js versions. Then it goes on with the setup in the same call. In the
 such as `&` in its name, that is `& "$HOME\.kovo\bin\kovo.cmd"` in PowerShell and `"%USERPROFILE%\.kovo\bin\kovo.cmd"` in cmd.
 
 A newer Kovo, or one installed from a git branch, is kept, and setup says so. `npx @kovo-sh/cli@next setup` installs the
-newest prerelease.
+newest prerelease. Only start labs for apps whose code you trust. If you installed Kovo earlier, run
+[the installer](https://github.com/kovo-sh/kovo/blob/main/docs/llms-install.md) again to get the newest version.
 
 To run Kovo on your own Docker without installing it:
 

@@ -143,10 +143,11 @@ test('every reference page is a home for some item, and each links back to the c
   }
 })
 
-test('the start page is only the install: its commands, what to do when it fails, and the way to the guide', () => {
+test('the start page is only the install: its commands, what to do when it fails, a notice for the user, and the way to the guide', () => {
   assert.deepEqual(start.match(/^## .*/gm), [
     '## Run the installer',
     '## If the installer fails',
+    '## Tell the user',
     '## Then run `kovo guide` and go on there',
   ])
   assert.deepEqual(start.match(/^```\w+/gm), ['```sh', '```powershell'])

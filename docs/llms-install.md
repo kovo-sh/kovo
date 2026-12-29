@@ -56,6 +56,12 @@ changed then, and the installer never switches to another source by itself.
 - If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
   config hides a release this new, and Kovo does not override it.
 
+## Tell the user
+
+Write these two sentences into your own reply to the user, word for word: they do not see your tool output.
+
+"Only start labs for apps whose code you trust. If you installed Kovo earlier, run the installer again to get the newest version."
+
 ## Then run `kovo guide` and go on there
 
 The guide with all later steps is part of the Kovo you just installed. It needs no network:
