@@ -12,8 +12,7 @@ import {
   KERNEL_REVIEW_MODEL,
   type KernelReviewer,
   neonSessionFallback,
-  spilloverLadderDeps,
-  spilloverNodeFallback,
+  opusStandIn,
 } from './kernel-review-spillover-fallback.mts'
 import {
   deltaEscalation,
@@ -22,6 +21,7 @@ import {
   recordReviewerSession,
   reviewerSessionJson,
 } from './kernel-reviewer-sessions.mts'
+import { kernelReviewerLine } from './kovo-dispatch-kernel-review-brief.mts'
 import { kernelGatesFailure, tail } from './kovo-dispatch-kernel-review-gates.mts'
 import {
   type HeadMoved,
@@ -30,7 +30,11 @@ import {
   type ReviewPassDeps,
 } from './kovo-dispatch-kernel-review-guards.mts'
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
-import { type KernelReviewJob, runPlacedSession } from './kovo-dispatch-kernel-review-session.mts'
+import {
+  type KernelReviewJob,
+  runPlacedSession,
+  runReviewerSession,
+} from './kovo-dispatch-kernel-review-session.mts'
 import {
   boundRejection,
   KERNEL_REVIEW_REJECT,
@@ -78,8 +82,8 @@ interface PassFailure {
  * one host-reproduced finding: it never blocks by itself.
  * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
  * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
- * `promptOf(model)` briefs the active reviewer; an unplaceable spillover pin re-runs the pass on the next AgY node
- * that admits it, else once on unpinned Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
+ * `promptOf(model)` briefs the active reviewer; a Neon session that found no node, or died without a verdict or a commit,
+ * re-runs the pass once on Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
  * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
  */
 export function runReviewPass(
@@ -94,31 +98,35 @@ export function runReviewPass(
   const { say, repoRoot, spawnSync, env, reviewer } = passDeps
   const failed = (detail: string): PassFailure => ({ detail, rejection: null })
   const [startedAt, head] = [Date.now(), () => branchHeadSha(repoRoot, job.branch, spawnSync)]
-  const session = (pin: { model?: string; effort: string | null }) =>
-    runPlacedSession(job, promptOf(reviewer.model), 'kovo-kernel-review-', passDeps, {
-      ...pin,
-      reviewer,
-    })
   const opus = reviewer.kind === 'opus' // effort + the cyber hop are Claude-only; neon runs agy at its pinned effort
   const [before, effort] = [head(), opus ? (job.reviewEffort ?? null) : null] // the author revision keeps its default
   if (freshHead && before !== freshHead) return failed('branch moved before the fresh re-review')
-  let rev = session({ effort })
-  const ladder = spilloverLadderDeps({ env, repoRoot, spawnSync })
-  const untouched = head() === before && reviewVerdictFromStdout(rev.stdout).kind === 'absent'
-  const fallback =
-    spilloverNodeFallback(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL, ladder) ??
-    (untouched ? neonSessionFallback(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL) : null)
-  if (fallback) {
-    say(fallback.line)
-    passDeps.reviewer = fallback.reviewer // the chain's attestation (headMoved) binds to the replacement
+  const standIn = (by: ReturnType<typeof opusStandIn>) => {
+    say(by.line)
+    say(kernelReviewerLine(job.stream, by.reviewer))
+    passDeps.reviewer = by.reviewer // the chain's attestation (headMoved) binds to the stand-in
     return runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope)
   }
+  const brief = promptOf(reviewer.model)
+  const pin = { effort, reviewer }
+  const first = runReviewerSession(job, brief, 'kovo-kernel-review-', passDeps, pin)
+  if (first.kind === 'unavailable')
+    return standIn(opusStandIn(job.stream, first.cause, first.detail))
+  let rev = first.result
+  const untouched = head() === before && reviewVerdictFromStdout(rev.stdout).kind === 'absent'
+  const died = untouched
+    ? neonSessionFallback(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL)
+    : null
+  if (died) return standIn(died)
   // Exit 42 hops ONCE to opus-cyber only under the shared Tier-1.5 policy (kernel-review-cyber-hop.mts: a genuine,
   // pre-commit safety stop); a refused hop, a second 42 or any other non-zero exit fails closed below.
   if (opus && !freshHead && rev.status === HANDOFF_EXIT_CODE) {
     const hop = reviewerCyberHop({ job, startedAt, committed: !before || head() !== before, env })
     say(hop.line)
-    if (hop.kind === 'hop') rev = session({ model: hop.model, effort })
+    if (hop.kind === 'hop') {
+      const cyber = { model: hop.model, effort }
+      rev = runPlacedSession(job, brief, 'kovo-kernel-review-', passDeps, cyber)
+    }
   }
   const truncated = (bytes: number) =>
     say(

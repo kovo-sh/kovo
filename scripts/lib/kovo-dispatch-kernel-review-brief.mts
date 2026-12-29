@@ -18,9 +18,9 @@ import {
   KERNEL_REVIEWER_SETTING,
   type KernelReviewer,
   type KernelReviewerSetting,
-  type SpilloverLadderDeps,
   settingReviewer,
 } from './kernel-review-spillover-fallback.mts'
+import type { AgyNodeRecord } from './agy-node-registry.mts'
 import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { type DeltaReviewEligibility, deltaReviewScopeLines } from './kernel-reviewer-sessions.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
@@ -47,7 +47,7 @@ export const DEFAULT_REVIEW_MODEL: KernelReviewerSetting = KERNEL_REVIEWER_SETTI
  */
 export function selectKernelReviewer(
   override: string | null | undefined,
-  nodes: SpilloverLadderDeps['nodes'],
+  nodes: () => readonly AgyNodeRecord[],
   setting: KernelReviewerSetting = KERNEL_REVIEWER_SETTING,
 ): KernelReviewer {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))

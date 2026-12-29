@@ -50,7 +50,7 @@ import {
   reviewChainGit,
 } from './kernel-reviewer-sessions.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
-import { spilloverLadderDeps } from './kernel-review-spillover-fallback.mts'
+import { agyRecords, opusStandIn } from './kernel-review-spillover-fallback.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
 import { preReviewReceiptLines } from './r305-review-receipt.mts'
 import {
@@ -204,8 +204,7 @@ function reviewChain(job, deps) {
     attestedHead: null, // the head `headMoved` last accepted: the only head a pass may record
   }
   const reviewerOf = () => {
-    const { nodes } = spilloverLadderDeps({ env, repoRoot, spawnSync })
-    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel, nodes)
+    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel, () => agyRecords(env))
     return passDeps.reviewer
   }
   // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
@@ -250,7 +249,11 @@ function reviewChain(job, deps) {
     const receipt = preReviewReceiptLines({ ...receiptAt, head: fuzzHead() ?? branch }).join('\n')
     const fresh = passDeps.reviewer === null
     const { model } = reviewerOf()
-    if (fresh) say(kernelReviewerLine(stream, passDeps.reviewer))
+    if (fresh) {
+      const { reason } = passDeps.reviewer
+      if (reason === 'no_qualified_node') say(opusStandIn(stream, reason, 'at selection').line)
+      say(kernelReviewerLine(stream, passDeps.reviewer))
+    }
     const worktree = job.localWorktree
     const files = delta ? delta.deltaFiles : kernelFiles
     // Advisory host context map, appended after the unchanged brief (reviewer/model/effort untouched).
@@ -412,7 +415,9 @@ function reviewChain(job, deps) {
     job.kernelReviewCounterexampleRepairHead = from
     repairEvent('PASS', ` head=${head.slice(0, 12)}`)
   }
-  say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
+  say(
+    `[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length} model=${reviewerOf().model}`,
+  )
   const { reviewer, reviewedSession: session } = passDeps
   const attest =
     reviewer && session

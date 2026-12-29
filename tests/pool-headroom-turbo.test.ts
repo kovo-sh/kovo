@@ -447,6 +447,19 @@ describe('(e) pickWithLeases shares the pool-leases transaction', () => {
     assert.equal(pick({ excludeNode: 'w1.internal' }).decision.node, 'kovo-worker-2')
     assert.equal(pick({ nodeName: 'local' }).decision.node, 'local')
     assert.equal(pick({ nodeName: 'kovo-worker-9' }).decision.action, 'wait')
+    // Several pins: the first in the order given that admits the job, however idle a later one is; never another node.
+    const among = (...names: string[]) =>
+      pick(
+        pool.parseCliArgs([
+          'pick',
+          '--job',
+          'merge-gate',
+          ...names.flatMap(n => ['--node-name', n]),
+        ]),
+      )
+    assert.equal(among('kovo-worker-2', 'kovo-worker-1').decision.node, 'kovo-worker-2')
+    assert.equal(among('kovo-worker-9', 'kovo-worker-1').decision.node, 'kovo-worker-1')
+    assert.equal(among('kovo-worker-8', 'kovo-worker-9').decision.action, 'wait')
     assert.throws(
       () => pool.parseCliArgs(['pick', '--job', 'merge-gate', '--exclude-node', 'a b']),
       /invalid node name/,

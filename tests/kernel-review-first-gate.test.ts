@@ -11,7 +11,6 @@ import {
   KERNEL_REVIEWER_SETTING,
   neonSessionFallback,
   settingReviewer,
-  spilloverNodeFallback,
 } from '../scripts/lib/kernel-review-spillover-fallback.mts'
 import {
   buildKernelReviewPrompt,
@@ -158,14 +157,15 @@ test('one reviewer setting: Neon High, with Opus only when Neon is unavailable',
   const neon = selectKernelReviewer(undefined, () => nodes)
   assert.deepEqual([neon.kind, neon.model, neon.node], ['neon', 'gemini-4-neon-high', 'w1'])
 
-  const deps = { nodes: () => nodes, localRefusal: () => 'saturated' }
+  for (const gone of [{ online: false }, { signedIn: false }, { agyVersion: null }])
+    assert.equal(settingReviewer('neon', () => [{ ...nodes[0]!, ...gone }]).kind, 'opus')
+  assert.equal(settingReviewer('neon', () => [agy('w1', 0)]).kind, 'opus')
+
+  // A full pool is a wait, never a reason for Opus: post-job-release-wake and kernel-review-chain-modules.
   const opus = 'claude-opus-5-6'
-  const pinLost = { status: 1, stderr: 'POST_JOB_NODE_PIN_UNAVAILABLE node=w1 reason=pick: full' }
-  assert.equal(spilloverNodeFallback('s', neon, pinLost, opus, deps)?.reviewer.model, opus)
   assert.equal(neonSessionFallback('s', neon, { status: 1 }, opus)?.reviewer.model, opus)
   // A Neon session that finished is the one review: Opus never runs beside it.
   assert.equal(neonSessionFallback('s', neon, { status: 0 }, opus), null)
-  assert.equal(spilloverNodeFallback('s', neon, { status: 0 }, opus, deps), null)
 })
 
 test('the reviewer brief states the three blocking criteria and the default repair', () => {

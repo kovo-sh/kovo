@@ -230,7 +230,7 @@ export function openAgyNodeStore({
     )
   const localDisabled = () => isLocalNodeDisabled(undefined, env)
   return {
-    // A parked `local` is invisible like a broker: no placement, spillover pick or ladder hop lands on it.
+    // A parked `local` is invisible like a broker: no placement or spillover pick lands on it.
     nodes: () => {
       const records = parseNodeRecords(readJson(join(dir, AGY_NODES_FILE)))
       const skip = records.length ? brokers() : new Set<string>()
@@ -348,26 +348,15 @@ export function selectGeminiSpillover(
 }
 
 /**
- * The AgY nodes a Gemini spillover may hop to after `from` could not admit it: qualified nodes with Gemini quota > 0
- * other than `from`, remote nodes in `selectGeminiSpillover` rank order first (`from`'s accountGroup siblings after
- * independent groups), then the dispatcher host (LOCAL_NODE).
+ * The nodes that can run a Gemini session now: qualified, with Gemini quota > 0, in `selectGeminiSpillover` rank order,
+ * the dispatcher host (LOCAL_NODE) last.
  */
-export function geminiSpilloverLadder(
-  state: readonly AgyNodeRecord[] | { nodes: readonly AgyNodeRecord[] },
-  from: string,
-  now = Date.now(),
-): string[] {
-  const ranked = rankQualifiedQuota(state, now)
-  const fromGroup = ranked.find(r => r.record.node === from)?.group ?? null
-  const hops = ranked.filter(r => r.pct > 0 && r.record.node !== from)
-  // A sibling of `from`'s accountGroup draws on the same exhausted pool: independent groups first.
-  const remote = hops.filter(r => r.record.node !== LOCAL_NODE)
-  const names = [
-    ...remote.filter(r => r.group !== fromGroup),
-    ...remote.filter(r => r.group === fromGroup),
-    ...hops.filter(r => r.record.node === LOCAL_NODE),
-  ].map(r => r.record.node)
-  return [...new Set(names)]
+export function geminiQualifiedNodes(state: readonly AgyNodeRecord[], now = Date.now()): string[] {
+  const names = rankQualifiedQuota(state, now)
+    .filter(r => r.pct > 0)
+    .map(r => r.record.node)
+  const isLocal = (n: string) => n === LOCAL_NODE
+  return [...new Set([...names.filter(n => !isLocal(n)), ...names.filter(isLocal)])]
 }
 
 type PlaceOpts<E extends Error> = {
