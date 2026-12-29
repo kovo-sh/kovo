@@ -206,10 +206,10 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     )
     assert.equal(settled.detail['verified'], true)
     assert.equal(s.counters['coding_prove.anon_control_failed.error'], undefined)
-    // Each round's control asked the fork its probe ran in; the live target was never asked in its name.
+    // The round's control asked the fork its probe ran in; the live target was never asked in its name.
     const reads = s.persisted.exchanges.filter(e => e.request === `GET ${RECORDS}/101`)
     const universes = new Set(reads.map(e => e.universe))
-    assert.equal(universes.size, 2, 'one fork per proof round')
+    assert.equal(universes.size, 1, 'Round 1 decides on its attested fork')
     for (const universe of universes) {
       assert.match(universe ?? '', /^fork:/)
       const who = reads.filter(e => e.universe === universe).map(e => e.personaHandle)

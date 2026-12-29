@@ -98,11 +98,8 @@ export function forksIn<K extends ForkTemplateKey, F extends PooledUniverse>(
 }
 
 const FRESH_STATE = { kind: 'fresh_state' } as const
-/** What an armed run keeps in stock: a fork for a round that needs fresh state alone, and one for Round 2. */
-const STOCKED_NEEDS = [
-  FRESH_STATE,
-  { kind: 'independent_boot', why: 'round_two' },
-] as const satisfies readonly ForkNeed[]
+/** What an armed run keeps in stock. An independent boot is launched when a round asks for one. */
+const STOCKED_NEEDS = [FRESH_STATE] as const satisfies readonly ForkNeed[]
 
 type GradedBoot<K extends ForkTemplateKey> = Pick<
   Extract<SupplyFork<K, PooledUniverse>, { kind: 'launching' }>,
@@ -328,7 +325,6 @@ export class LabForkLaunchQueue<
     if (!standbyLive(run)) return
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
-    // Round 2 needs an independent boot whatever serves the other rounds, so a run with a VM template stocks both.
     const grades = new Set(
       STOCKED_NEEDS.map(need => this.#engine.gradeOf(runId, run.started, key, need)),
     )

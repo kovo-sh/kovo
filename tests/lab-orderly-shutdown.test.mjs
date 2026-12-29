@@ -22,6 +22,7 @@ import { stopLab } from '../packages/cli/src/lab-stop.mjs'
 import * as engine from '../packages/cli/src/runtime/linux-engine.mjs'
 import { linuxPaths, retireEngine } from '../packages/cli/src/runtime/linux.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const IDENT = { user: 'ana', uid: '1000' }
 const LAB = 'kovo-lab-shop-1a2b'
@@ -223,6 +224,7 @@ test('`kovo down` stops a lab in its own order too, then what is not one of its 
   const { home } = computer(t)
   const did = []
   const lab = {
+    sandbox: idleSandbox(join(home, '.kovo')),
     docker: async args => {
       if (args[0] === 'stop') did.push(args.join(' '))
       return ok(args[0] !== 'ps' ? '' : args.at(-1).includes('lab-relay') ? 'relay\n' : 'web\ndb\n')

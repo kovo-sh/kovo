@@ -24,7 +24,7 @@ const NOT_SETTLED: HostReceiptIdentity = {
   reasonCode: 'oracle_not_settled_identity',
 }
 
-/** The confirming round (round 2, else round 1) of a 2-round proof receipt. */
+/** The round of a proof receipt that decided it: round 2, or round 1 where it confirmed alone. */
 export function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> | null {
   for (const round of [outcome.receipt?.['round2'], outcome.receipt?.['round1']]) {
     if (round && typeof round === 'object') return round as Record<string, unknown>

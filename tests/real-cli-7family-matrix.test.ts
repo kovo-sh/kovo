@@ -91,13 +91,20 @@ async function scanTwins(t: TestContext, family: Family, reported: Tiers): Promi
   return { vulnerable, clean }
 }
 
-/** Tier 1 by `oracle` alone, in both proof rounds; the clean twin's worker ran the same proof and was rejected. */
+/**
+ * Tier 1 by `oracle` alone, in the one round that ran on an attested clean fork; the clean twin's worker ran the same
+ * proof and was rejected.
+ */
 function assertProvedBy({ vulnerable, clean }: Twins, oracle: string): void {
   assert.match(vulnerable.outputs.proved[0]!, new RegExp(`CONFIRMED ${oracle}\\b`))
   assert.deepEqual(vulnerable.detailOf('v9.option7.completed')['confirmedByOracle'], {
     [oracle]: 1,
   })
-  assert.equal(vulnerable.counter(`coding_prove.universal.settled.${oracle}`), 2)
+  assert.equal(vulnerable.counter(`coding_prove.universal.settled.${oracle}`), 1)
+  const attestedRounds = ['s0_immutable_vault', 'fork_local_login'].map(custody =>
+    vulnerable.counter(`coding_prove.fork.${custody}_bound`),
+  )
+  assert.deepEqual(attestedRounds, [1, 0], 'one round decides only on an attested fork')
   assert.match(clean.outputs.proved[0]!, /REJECTED \[/, clean.report)
   assert.equal(clean.counter('coding_prove.universal.unconfirmed'), 1, clean.report)
 }

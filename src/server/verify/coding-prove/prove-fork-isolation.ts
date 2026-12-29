@@ -19,7 +19,8 @@ export type ForkIsolationRefusal =
   | 'not_on_proof_fork'
   /**
    * The round needs an independent boot ({@link forkNeedOf}) and its fork is a clone, which shares its userspace seeds
-   * with its siblings. A Round 1 that needs fresh state alone is attested on a clone: only Round 2 decides.
+   * with its siblings. A Round 1 that needs fresh state alone is attested on a clone: it decides every claim but a
+   * predicted id (`prove-host.ts` `roundOneDecides`).
    */
   | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */
@@ -51,6 +52,9 @@ export type ForkIsolationAttestation =
       /** The exchange that broke it (`null`: the round itself). */
       readonly exchangeId: string | null
     }
+
+/** The seal of a round whose whole wire ran on one clean fork. */
+export type AttestedForkIsolation = Extract<ForkIsolationAttestation, { readonly kind: 'attested' }>
 
 /** The round facts the seal reads. */
 export interface ForkIsolationFacts extends ForkNeedRound {
@@ -120,18 +124,23 @@ export function sealForkIsolationAttestation(round: ForkIsolationFacts): ForkIso
   })
 }
 
-/** Seal a settled round and count its custody, or why it has none; a round that never took a proof fork counts nothing. */
+/**
+ * Seal a settled round and count its custody, or why it has none; a round that never took a proof fork counts nothing.
+ * Returns the attestation (`null`: refused).
+ */
 export function countForkIsolation(
   round: ForkIsolationFacts,
   onCounter: ((name: string) => void) | undefined,
-): void {
+): AttestedForkIsolation | null {
   const sealed = sealForkIsolationAttestation(round)
   switch (sealed.kind) {
     case 'attested':
-      return onCounter?.(`${FORK_COUNTER}.${sealed.sessionCustody}_bound`)
+      onCounter?.(`${FORK_COUNTER}.${sealed.sessionCustody}_bound`)
+      return sealed
     case 'refused':
-      if (sealed.reason === 'not_on_proof_fork') return
-      return onCounter?.(`${FORK_COUNTER}.isolation_refused.${sealed.reason}`)
+      if (sealed.reason !== 'not_on_proof_fork')
+        onCounter?.(`${FORK_COUNTER}.isolation_refused.${sealed.reason}`)
+      return null
     default:
       return assertNever(sealed, 'ForkIsolationAttestation')
   }

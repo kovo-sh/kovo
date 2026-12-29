@@ -1,7 +1,8 @@
 /**
  * `kovo lab boot --json` is also how an agent follows a start. Asked once more about a healthy lab that nothing changed in,
  * it answers at once with what the finished start said; anything that changed, a lab that no longer runs, and `--force`
- * start the lab as before. The real command, job, boot and liveness code run over a stateful fake engine: no Docker.
+ * start the lab as before. The real command, job, boot and liveness code run over a stateful fake engine and a fake registry:
+ * no Docker, no network.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -13,6 +14,7 @@ import { runCli } from '../packages/cli/src/cli.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { fakeRegistry } from './helpers/fake-registry.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -79,7 +81,11 @@ function appLab(t) {
   const setup = {
     labEngine: () => engine,
     labBoot: (ctx, input) =>
-      labBoot(ctx, { ...input, rpc: async name => answers[name] ?? assert.fail(name) }),
+      labBoot(ctx, {
+        ...input,
+        rpc: async name => answers[name] ?? assert.fail(name),
+        fetch: fakeRegistry,
+      }),
     labLive: (ctx, labEngine, home, repo) =>
       labLive(ctx, labEngine, home, repo, async () => true, ctx.now()),
   }

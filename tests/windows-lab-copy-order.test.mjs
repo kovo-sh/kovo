@@ -5,7 +5,7 @@
  * `complete` while the key is still open.
  *
  * Hermetic: the shared setup harness with the real `labBoot`; the fake compose reads its env files from the copy it is
- * pointed at, as the engine does. No WSL, Docker or network.
+ * pointed at, as the engine does, and the registry is a fake one. No WSL, Docker or network.
  */
 import assert from 'node:assert/strict'
 import {
@@ -26,6 +26,7 @@ import { parseDotenv } from '../packages/cli/src/dotenv-read.mjs'
 import { labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { jobDeps, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { fakeRegistry } from './helpers/fake-registry.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const DISTRO_ROOT = '/var/lib/kovo/apps/repo-0123abcd'
@@ -119,7 +120,7 @@ function labWorld(t, { environment, manifest = {}, env = null, platform = 'win32
     docker: async args => ok(args.join(' ').startsWith('ps -q') ? 'kovo0000f00d\n' : ''),
   })
   Object.assign(h.setup, {
-    labBoot: (ctx, input) => labBoot(ctx, { ...input, rpc: noProjects }),
+    labBoot: (ctx, input) => labBoot(ctx, { ...input, rpc: noProjects, fetch: fakeRegistry }),
     labEngine: () => engine,
     importRepo: async () => {
       copyRepo()

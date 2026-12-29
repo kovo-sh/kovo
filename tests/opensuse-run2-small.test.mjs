@@ -44,6 +44,7 @@ import { createContext } from '../packages/cli/src/util.mjs'
 import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
 import { encodePayload, SERVER_FN_MODULES, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const SETUP = 'kovo setup --json'
 const LAB_BOOT = 'kovo lab boot --json'
@@ -89,7 +90,7 @@ function computer(t) {
     if (args[0] === 'stop') for (const project of args.slice(1)) world.running.delete(project)
     return ok()
   }
-  const engine = { docker, compose: async () => ok() }
+  const engine = { docker, compose: async () => ok(), sandbox: idleSandbox(h.home) }
   const up = repo => {
     for (const set of [world.running, world.containers]) set.add(labProjectName(repo))
     return readyLab(repo)

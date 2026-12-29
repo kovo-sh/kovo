@@ -47,6 +47,7 @@ await kovo.probe(() => a.fetch(page), { params: { handle: h } })`,
   effectPlane: 'state',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'none',
+  predictsTargetIds: true,
   sealedAs: 'tenancy_canary',
 }
 

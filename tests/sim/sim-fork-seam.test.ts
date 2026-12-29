@@ -231,15 +231,15 @@ function assertSettled(s: Scan): void {
   )
 }
 
-/** The explore round and both proof rounds each ran wholly on their own fork, and the finding is durable. */
+/** The explore round and the one proof round each ran wholly on their own fork, and the finding is durable. */
 function assertForked(s: Scan): void {
   const [explored, ...proved] = forkIdsOf(s, 'checked_out')
   assert.ok(explored !== undefined)
-  assert.equal(proved.length, 2, 'one fork per proof round')
+  assert.equal(proved.length, 1, 'Round 1 decides on its attested fork')
   const on = (forkId: string) =>
     s.exchanges.filter(e => e.universe === `fork:${forkId}`).map(e => e.request)
   assert.deepEqual(on(explored), [`GET ${RECORDS}`])
-  // Both rounds create record 101: the second fork starts from S_0, not from what the first one wrote.
+  // The round creates record 101: its fork starts from S_0.
   const round = [
     `POST ${RECORDS}`,
     `GET ${RECORDS}/101`,
@@ -305,7 +305,7 @@ test('a fork whose teardown fails is retained, reported, and reaped with the run
   const [explored, ...proved] = forkIdsOf(s, 'checked_out')
   assert.ok(explored !== undefined)
   // A proof round's fork is torn down after its verdict, so a teardown fault never voids the round.
-  assert.equal(proved.length, 2)
+  assert.equal(proved.length, 1)
   assert.equal(s.counters['coding_prove.fork.dispose_retained'], 1 + proved.length)
   assert.ok(
     s.warnings.some(w => w.includes(explored) && w.includes('was not removed')),

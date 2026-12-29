@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import './no-outside-fetch.ts'
 
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
@@ -158,7 +159,10 @@ function hostWallAnswer(args: string[], options: EgressFakeOptions): Res | null 
   return ok(`${JSON.stringify({ gate: true, open: options.hostAnswers?.(args[3]) ?? [] })}\n`)
 }
 
-export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {}): Engine {
+export function withEgressFakes<More extends object>(
+  engine: Engine & More,
+  options: EgressFakeOptions = {},
+): Engine & More {
   const calls = options.calls ?? []
   const pulled = new Set<string>()
   const listening = `${JSON.stringify({ kovoEgress: 'listening', phase: 'build' })}\n`

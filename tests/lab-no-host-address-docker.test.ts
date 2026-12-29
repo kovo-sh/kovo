@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { claimPort } from './helpers/claimed-port.ts'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -137,6 +138,7 @@ test(
     writeFileSync(file, JSON.stringify({ services, networks: { front: {}, back: {} } }))
     const engine = {
       kovoProject: 'none',
+      sandbox: idleSandbox(home),
       docker: run,
       compose: (args: string[], options?: { input?: Buffer }) => run(['compose', ...args], options),
     }

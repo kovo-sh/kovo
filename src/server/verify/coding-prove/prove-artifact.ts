@@ -129,13 +129,18 @@ function confirmingLabPlanesOf(receipt: ProofScriptOutcome['receipt']): ProveArt
   ]
 }
 
-/** The confirming rounds' `queryEvidence` receipt fields: one journal round makes the proof journal-dependent. */
+/**
+ * The confirming rounds' `queryEvidence` receipt fields: one journal round makes the proof journal-dependent. A proof
+ * that Round 1 decided alone has no second round to read.
+ */
 function queryEvidenceOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactQueryEvidence {
-  const rounds = [receipt?.['round1'], receipt?.['round2']].map(r =>
-    isPlainObject(r) ? r['queryEvidence'] : undefined,
-  )
+  const rounds = [receipt?.['round1'], receipt?.['round2']]
+    .filter(isPlainObject)
+    .map(r => r['queryEvidence'])
   if (rounds.includes('statement_journal')) return 'statement_journal'
-  return rounds.every(r => r === 'wire_windows') ? 'wire_windows' : 'unrecorded'
+  return rounds.length > 0 && rounds.every(r => r === 'wire_windows')
+    ? 'wire_windows'
+    : 'unrecorded'
 }
 
 /** Build the artifact of a host-confirmed proof script (pure; `createdAt` is injected by the caller). */
@@ -143,7 +148,7 @@ export function buildPersistedProveArtifact(input: {
   readonly proof: ProofScriptInput
   readonly targetOrigin: string
   readonly personas: readonly CodingProvePersonaInfo[]
-  /** The confirming outcome's 2-round receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
+  /** The confirming outcome's receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
   readonly receipt?: ProofScriptOutcome['receipt']
   readonly createdAt: number
 }): PersistedProveArtifact {
