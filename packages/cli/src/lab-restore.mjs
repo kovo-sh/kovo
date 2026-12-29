@@ -222,9 +222,7 @@ export async function labRestore(ctx, input) {
   const project = labProjectName(input.repo)
   await dropEndedStarts(ctx, input.home, project)
   const repo = resolve(input.repo)
-  const composeFile = readLabRecord(input.home, project)?.restore?.composeFile ?? null
-  const labFile = composeFile === null ? null : join(repo, composeFile)
-  const at = { home: input.home, repo, labFile, otherFolder: /** @type {const} */ ('refuse') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('refuse') }
   try {
     const { result } = await blamingDeadEngine(input.engine, engine =>
       startApart(ctx, { ...at, engine }, ({ reason, fixes }) =>
@@ -408,7 +406,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // From here on containers change: until the lab is ready again nobody copies it.
   const uncopied = await takeLabOut(engine, input.home, project)
   if (uncopied.kind === 'held') return fail('start', 'kovo', [], uncopied.reason)
-  const begun = await beginStart(engine, input.home, project, hostRoot)
+  const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS

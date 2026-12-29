@@ -139,6 +139,9 @@ when it takes longer than the call: check `kovo status --json` until `next.kind`
 could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,
 and never re-run the installer just to resume.
 
+When `data.live.kind` is `lab_stopped`, nothing is broken: the lab was stopped with `kovo lab stop`. Ask the user before you
+start it again with `kovo lab boot --json`.
+
 ## Step 4: choose the app and boot the lab
 
 When setup reaches the `app` step, it stops with `needs_human` and asks which app to test. Find it with the user:

@@ -15,7 +15,6 @@
 //            write, is fine
 //   copy     Kovo's WSL distro reads a copy of the app, so there a container of Kovo's looks at the same files too
 //            (`judgeCopiedReads`)
-import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -30,6 +29,7 @@ import { copyFolder, readOpened } from './lab-read-copies.mjs'
 import { labCompose, LAB_ENV_FILES } from './lab-repo-config.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
 import { canonicalPath, containment, pathWithin, stepsWithin } from './path-containment.mjs'
+import { isPlainUtf8, NOT_UTF8, withoutMark } from './written-json.mjs'
 
 /**
  * @typedef {{ kind: 'refused', service: string | null, where: string, reason: string }} RefusedRead `where`: the file that names it
@@ -66,7 +66,7 @@ const paths = v => list(v).flatMap(p => (typeof p === 'string' && p !== '' && p 
 export function asNotes(yaml) {
   /** @type {string[][]} */
   const documents = [[]]
-  for (const line of yaml.replace(/^\uFEFF/, '').split(LINE_END)) {
+  for (const line of withoutMark(yaml).split(LINE_END)) {
     if (DOCUMENT_END.test(line)) {
       // `%YAML 1.2` stands before the first document and is none itself.
       if (/** @type {string[]} */ (documents.at(-1)).every(before => /^(?:%.*|\s*(?:#.*)?)$/.test(before))) documents.pop()
@@ -101,11 +101,6 @@ export async function readBorder(repo) {
   return pathWithin(real.path, home.path, process.platform) ? repo : top
 }
 
-/** UTF-16 without a mark is valid UTF-8 too, with a NUL in every other place. No text has one. @param {Buffer} bytes */
-const isPlainUtf8 = bytes => isUtf8(bytes) && !bytes.includes(0)
-const NOT_UTF8 =
-  'is not saved as UTF-8, and Kovo reads only that. Save it as UTF-8: in an editor with "Save with Encoding", or in PowerShell by ' +
-  'writing it with `Set-Content -Encoding utf8` (`>` in Windows PowerShell writes UTF-16).'
 const MARK = '\uFEFF'
 
 /** The files of the lab that Kovo itself reads, and writes anew from what they say. */

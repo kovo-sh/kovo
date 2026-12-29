@@ -21,6 +21,7 @@ import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
+import { labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
@@ -85,6 +86,8 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     }
     /** Labs that the next `kovo setup` stops, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
+    /** What there is to say of setup's lab when the user stopped it. */
+    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(state.app.path) : null
     if (isPassed(state.steps.start) && !state.restartPending) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
@@ -95,7 +98,9 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
       if (health.ok) labSays = await labsDueWarnings(ctx, () => deps.labEngine(ctx, home), home, labRecorded(state))
-      if (health.ok && (await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live') {
+      const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
+      if (live?.kind === 'stopped') rests = labStoppedAnswer(live.repo)
+      else if (live !== null && live.kind !== 'live') {
         const command = STEP_COMMAND_RESUME
         const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
         return emit(
@@ -147,8 +152,13 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           'setup to check it.',
         { ...data, complete: false, next },
         [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
-        labSays,
+        [...labSays, ...(rests === null ? [] : [{ code: 'lab_stopped', message: rests.message }])],
       )
+    }
+    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
+    if (rests !== null && !state.restartPending) {
+      const { message, next, live, fixes } = rests
+      return emit('ok', message, { ...data, complete: false, live, next }, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
     }
     const message = data.complete
       ? 'Kovo setup is complete.'
@@ -166,7 +176,6 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           ? data.next.remediation
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
     if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
-    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
     return emit('ok', message, data, fixes, [...labSays, ...workerSays])
   })
 }

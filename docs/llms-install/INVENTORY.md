@@ -137,6 +137,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S3-01 [core] Always check progress first. «Always check progress first with `kovo status --json`»
 - S3-02 [core] Never start over or re-run the installer to resume. «Never start over, and never re-run the installer just to resume.»
 - S3-03 [core] `down` and `lab_down` both lead to setup. «`data.live.kind` is `down` or `lab_down`»
+- S3-10 [core] A lab stopped on purpose is no fault; ask before starting it. «When `data.live.kind` is `lab_stopped`, nothing is broken»
 - S3-04 [ref:troubleshooting] Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
 - S3-05 [ref:troubleshooting] A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»

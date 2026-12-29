@@ -7,8 +7,8 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, heldRestarts, holdRestarts, labsToBringBack, markKeptByUninstall, markStoppedByDown, recordStartFolder,
-  rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, heldRestarts, holdRestarts, labsToBringBack, markKeptByUninstall, markStoppedByDown,
+  recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -137,9 +137,10 @@ export async function restLab(ctx, engine, home, project, job) {
  * Somebody starts the lab, and its containers are about to change: from now on it is the lab of the folder that is there, and its
  * containers have the restart policies of the lab file again.
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string} repo
+ * @param {string} labFile relative to `repo`
  * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
  */
-export async function beginStart(engine, home, project, repo) {
+export async function beginStart(engine, home, project, repo, labFile) {
   const held = heldRestarts(home, project)
   try {
     if (Object.keys(held).length > 0) {
@@ -150,7 +151,8 @@ export async function beginStart(engine, home, project, repo) {
   } catch (error) {
     return { kind: 'failed', reason: String(error?.message ?? error) }
   }
-  recordStartFolder(home, project, repo)
+  recordStart(home, project, repo, labFile)
+  clearStoppedByUser(home, project)
   return { kind: 'begun' }
 }
 

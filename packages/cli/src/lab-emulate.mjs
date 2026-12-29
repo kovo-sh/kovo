@@ -25,6 +25,7 @@ import {
   containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, PROJECT_LABEL, serviceContainer, serviceRunning,
 } from './lab-network.mjs'
 import { ensureLabGitignore } from './lab-repo-config.mjs'
+import { readWrittenJson } from './written-json.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
@@ -346,9 +347,9 @@ export function readSeed(hostRoot) {
     return { kind: 'problem', problem: `${SEED_SHOWN} does not exist`, fix: 'Write the Emulate seed as JSON there.' }
   let seed
   try {
-    seed = JSON.parse(readFileSync(file, 'utf8'))
+    seed = readWrittenJson(file)
   } catch (error) {
-    const why = String(error?.message ?? error).slice(0, 200)
+    const why = String(error?.message ?? error)
     return { kind: 'problem', problem: `${SEED_SHOWN} is not valid JSON (${why})`, fix: 'Fix the JSON.' }
   }
   if (seed === null || typeof seed !== 'object' || Array.isArray(seed))

@@ -246,6 +246,9 @@ network before it reports ready. The restart runs in the background, so you may 
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
 
+A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
+`lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.
+
 ## An account signed in, but the checked page answered 403
 
 `kovo persona test` with `data.check.outcome` `page_refused` means the sign-in worked and the page named in `message`

@@ -34,6 +34,7 @@ import { PROJECT_LABEL } from './lab-network.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored, unlessGone } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
 import { printedCommand } from './user-command.mjs'
+import { readWrittenJson } from './written-json.mjs'
 
 /**
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
@@ -283,16 +284,10 @@ function readLabEnv(repo) {
  * @returns {LabManifest}
  */
 export function readLabManifest(repo) {
-  const file = hostPath(repo, LAB_MANIFEST)
-  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: { kind: 'unrecorded' }, notCovered: [] }
+  const read = readManifestObject(repo)
+  if (read.kind === 'invalid') return read
+  const parsed = read.value
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
-  let parsed
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
-  } catch (error) {
-    return invalid(`is not valid JSON (${String(error?.message ?? error).slice(0, 200)})`)
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid('must be a JSON object')
   const list = parsed.externalServices ?? []
   if (!Array.isArray(list)) return invalid('needs `externalServices` to be an array')
   /** @type {ExternalService[]} */
@@ -346,7 +341,7 @@ export function readManifestObject(repo) {
   const file = hostPath(repo, LAB_MANIFEST)
   if (!isFile(file)) return { kind: 'object', value: {} }
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'))
+    const value = readWrittenJson(file)
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) return { kind: 'object', value }
     return { kind: 'invalid', reason: '.kovo/lab.json must be a JSON object. Fix it, then retry.' }
   } catch (error) {
