@@ -1473,12 +1473,13 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
   }
   const summaryOf = (db: string, runId: string) => {
     const saved = readSurfaceCheckpoint({ db, runId })
-    assert.equal(saved.kind, 'loaded')
+    assert.ok(saved.kind === 'loaded')
     return buildRunCoverageSummary({
       routes: [],
       moduleRoutes: [],
       observed: [],
-      operations: saved.kind === 'loaded' ? saved.surface.operations : [],
+      checkpoint: saved,
+      secrets: [],
       stopReason: 'completed',
     })
   }

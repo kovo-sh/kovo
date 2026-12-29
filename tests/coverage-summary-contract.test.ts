@@ -1,7 +1,8 @@
 /**
  * Coverage-summary contract: the versioned reader refuses every summary that breaks an integrity invariant, the
  * portable projection carries only its listed fields, a corrupt prior summary never hydrates a resumed run, and the two
- * stores behind it (the shared surface walk and the durable frontier) reuse work only while it is still valid.
+ * stores behind it (the shared surface walk and the durable frontier) reuse work only while it is still valid. Its
+ * `surface` says which routes the run found, requested and proved, and names each one it never requested.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,9 +11,18 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type {
+  ProofSettlementState,
+  SurfaceDiscoverySource,
+} from '../src/server/core/coverage/surface-ledger-types.ts'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
+import {
+  asPriorRun,
+  type RestorableSurface,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import {
@@ -20,6 +30,7 @@ import {
   readRunCoverageSummary,
   type CoverageSummaryViolation,
   type RunCoverageSummary,
+  type RunCoverageSurface,
   type RunCoverageSummaryV1,
   type RunCoverageSummaryV2,
 } from '../src/shared/coverage-summary.ts'
@@ -49,6 +60,13 @@ const settlement = {
       attempts: 0,
     },
   ],
+  surface: {
+    kind: 'recorded',
+    found: 3,
+    requested: 2,
+    proved: 1,
+    notRequested: ['GET /billing/export'],
+  },
 } as const
 const v1: RunCoverageSummaryV1 = {
   schemaVersion: 1,
@@ -90,9 +108,15 @@ test('the live producer always satisfies the reader', () => {
       { method: 'GET', pathTemplate: routeTemplateOf('/b'), sourceFile: 'openapi.json' },
     ],
     observed: [{ ...route, pathAndQuery: '/a', count: 2 }],
-    operations: [],
+    checkpoint: { kind: 'absent' },
+    secrets: [],
     stopReason: 'completed',
   })
+  assert.deepEqual(
+    built.surface,
+    { kind: 'not_recorded' },
+    'no saved route list is not zero routes',
+  )
   assert.deepEqual(readRunCoverageSummary(persisted(built)), { kind: 'valid', summary: built })
 })
 
@@ -129,7 +153,7 @@ test('each integrity invariant refuses the summary that breaks it', () => {
 
 test('the portable summary carries exactly its listed fields, at every depth', () => {
   for (const summary of [v1, v2] satisfies RunCoverageSummary[]) {
-    const { openFrontierSnapshot: _resumeOnly, ...expected } = summary
+    const { openFrontierSnapshot: _resumeOnly, surface: _routeNames, ...expected } = summary
     const leaky = {
       ...summary,
       internalNote: 'PRIVATE',
@@ -138,6 +162,191 @@ test('the portable summary carries exactly its listed fields, at every depth', (
     }
     assert.deepEqual(portableCoverageSummary(leaky), expected)
   }
+})
+
+test('a report saved before routes were recorded reads as not recorded, never as zero', () => {
+  for (const summary of [v1, v2]) {
+    const { surface: _later, ...old } = summary
+    assert.deepEqual(readRunCoverageSummary(persisted(old)), {
+      kind: 'valid',
+      summary: { ...old, surface: { kind: 'not_recorded' } },
+    })
+  }
+})
+
+test('route counts that do not add up are refused', () => {
+  const { surface } = settlement
+  const cases: [string, unknown, CoverageSummaryViolation][] = [
+    ['more requested than found', { ...surface, requested: 4 }, 'observed_exceeds_known'],
+    ['more proved than requested', { ...surface, proved: 3 }, 'observed_exceeds_known'],
+    ['a route left out of the list', { ...surface, notRequested: [] }, 'completeness_mismatch'],
+    ['a negative count', { ...surface, proved: -1 }, 'negative_count'],
+    ['a name that is no text', { ...surface, notRequested: [7] }, 'malformed'],
+    ['another kind', { kind: 'zero' }, 'malformed'],
+    ['null', null, 'malformed'],
+  ]
+  for (const [name, broken, violation] of cases)
+    assert.deepEqual(
+      readRunCoverageSummary(persisted({ ...v1, surface: broken })),
+      { kind: 'invalid', violation },
+      name,
+    )
+})
+
+const APP = 'http://app.test'
+
+/** A ledger with short spellings of what a run records on it. */
+function surfaceLedger() {
+  const ledger = new RunSurfaceLedger()
+  let exchanges = 0
+  return {
+    ledger,
+    find: (source: SurfaceDiscoverySource, path: string, origin = APP) =>
+      ledger.recordDiscovery({ source, origin, method: 'GET', path }),
+    send: (path: string, status = 200, locationTemplate: string | null = null) =>
+      ledger.recordExchange({
+        ...{ origin: APP, method: 'GET', path, status, locationTemplate },
+        exchangeId: `ex-${++exchanges}`,
+        universe: { kind: 'canonical' },
+        ...{ persona: 'alice', authenticated: true, workerId: 'w', roundId: 'r' },
+        liveExemplar: null,
+      }),
+    prove: (path: string, verdict: ProofSettlementState) =>
+      ledger.recordProve({
+        ...{ origin: APP, method: 'GET', path, verdict },
+        ...{ oracle: 'cross_tenant_read', persona: 'alice', attestedOwners: [], reasonCode: null },
+      }),
+  }
+}
+
+/** The `surface` a run reports that saved `saved`, after the round trip through its report body. */
+function reported(
+  saved: RestorableSurface,
+  given: Partial<Parameters<typeof buildRunCoverageSummary>[0]> = {},
+): Extract<RunCoverageSurface, { kind: 'recorded' }> {
+  const summary = buildRunCoverageSummary({
+    ...{ routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' },
+    checkpoint: { kind: 'loaded', surface: saved },
+    ...given,
+  })
+  assert.deepEqual(readRunCoverageSummary(persisted(summary)), { kind: 'valid', summary })
+  assert.ok(summary.surface.kind === 'recorded')
+  return summary.surface
+}
+
+test('found is what a spec, the source or the browser named, never an address an agent guessed', () => {
+  const { ledger, find, send } = surfaceLedger()
+  find('declared_spec', '/declared')
+  find('served_spec', '/served')
+  find('source_attested', '/billing/export')
+  find('wire_index', '/opened')
+  send('/opened')
+  send('/guessed')
+  find('wire_index', '/guessed-in-browser')
+  send('/guessed-in-browser', 404)
+  assert.deepEqual(reported(ledger.snapshot()), {
+    kind: 'recorded',
+    found: 4,
+    requested: 1,
+    proved: 0,
+    notRequested: ['GET /billing/export', 'GET /declared', 'GET /served'],
+  })
+})
+
+test("requested is this run's own requests: a prior run's answers and proofs never count", () => {
+  const { ledger, find, send, prove } = surfaceLedger()
+  for (const path of ['/a', '/b/{id}', '/c']) find('declared_spec', path)
+  send('/a', 500)
+  prove('/c', { kind: 'kernel_judged', outcome: 'enforced_control' })
+  const saved = ledger.snapshot()
+  assert.deepEqual(reported(saved).notRequested, ['GET /b/:id'])
+  const copied = asPriorRun(saved)
+  const { requested, proved, found } = reported(copied)
+  assert.deepEqual([found, requested, proved], [3, 0, 0])
+  // An exchange the run recorded is a request, also where the ledger holds no answer to it.
+  const observed = [{ origin: APP, method: 'GET', pathAndQuery: '/b/42?full=1', count: 1 }]
+  assert.deepEqual(reported(copied, { observed }).notRequested, ['GET /a', 'GET /c'])
+})
+
+test('proved is a proof that came to a judgment, whatever it was', () => {
+  const { ledger, find, send, prove } = surfaceLedger()
+  const verdicts: [string, ProofSettlementState][] = [
+    ['/confirmed', { kind: 'confirmed', receiptId: 'rc-1' }],
+    ['/enforced', { kind: 'kernel_judged', outcome: 'enforced_control' }],
+    ['/left-open', { kind: 'kernel_judged', outcome: 'open' }],
+    ['/unarmed', { kind: 'host_unarmed', outcome: 'open' }],
+    ['/failed', { kind: 'host_unarmed', outcome: 'transient_error' }],
+  ]
+  for (const [path, verdict] of verdicts) {
+    find('declared_spec', path)
+    send(path)
+    prove(path, verdict)
+  }
+  const { found, requested, proved } = reported(ledger.snapshot())
+  assert.deepEqual([found, requested, proved], [5, 5, 3])
+})
+
+test('a route known with and without its path prefix counts once, by the prefixed address', () => {
+  const byRedirect = surfaceLedger()
+  byRedirect.find('source_attested', '/home')
+  byRedirect.send('/home', 302, '/en/home') // the app's own word that `/en` is a prefix
+  byRedirect.send('/en/home')
+  for (const path of ['/users', '/orders', '/en/orders', '/plans'])
+    byRedirect.find('source_attested', path)
+  byRedirect.send('/en/users')
+  byRedirect.send('/orders', 404) // the wrong address: the route itself was never requested
+  assert.deepEqual(reported(byRedirect.ledger.snapshot()), {
+    kind: 'recorded',
+    found: 4,
+    requested: 2,
+    proved: 0,
+    notRequested: ['GET /en/orders', 'GET /plans'],
+  })
+
+  const bySpec = surfaceLedger()
+  bySpec.ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })
+  bySpec.find('served_spec', '/api/users')
+  bySpec.find('source_attested', '/users')
+  assert.deepEqual(reported(bySpec.ledger.snapshot()).notRequested, ['GET /api/users'])
+})
+
+test('two routes that only look alike stay two', () => {
+  const { ledger, find, send } = surfaceLedger()
+  find('source_attested', '/users')
+  find('source_attested', '/admin/users')
+  send('/admin/users')
+  assert.deepEqual(reported(ledger.snapshot()).notRequested, ['GET /users'], 'no app word on it')
+
+  const served = surfaceLedger()
+  served.ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })
+  for (const path of ['/health', '/api/health']) served.find('source_attested', path)
+  served.send('/health')
+  const { found, notRequested } = reported(served.ledger.snapshot())
+  assert.deepEqual([found, notRequested], [2, ['GET /api/health']], 'served at the root too')
+})
+
+test('secrets are removed from the names, and two origins are told apart', () => {
+  const { ledger, find } = surfaceLedger()
+  const key = `sk_live_${'a1'.repeat(12)}`
+  find('declared_spec', `/hooks/${key}`)
+  find('declared_spec', '/invite/orchid-lantern')
+  const secrets = [{ value: 'orchid-lantern', placeholder: '[persona:alice:secret]' }]
+  const text = JSON.stringify(reported(ledger.snapshot(), { secrets }))
+  assert.ok(!text.includes(key) && !text.includes('orchid-lantern'), text)
+  assert.match(text, /GET \/hooks\//)
+
+  find('declared_spec', '/hooks', 'http://other.test')
+  assert.ok(reported(ledger.snapshot()).notRequested.includes('GET http://other.test/hooks'))
+})
+
+test('a long list is saved whole', () => {
+  const { ledger, find } = surfaceLedger()
+  const words = Array.from({ length: 1500 }, (_, i) =>
+    [...String(i)].map(digit => 'abcdefghij'[Number(digit)]).join(''),
+  )
+  for (const word of words) find('source_attested', `/${word}/list`)
+  const { found, notRequested } = reported(ledger.snapshot())
+  assert.deepEqual([found, new Set(notRequested).size], [1500, 1500])
 })
 
 const SPEC = (path: string) =>
