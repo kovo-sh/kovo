@@ -151,9 +151,9 @@ const SECURITY_OPT = valueFlag(value =>
   NO_NEW_PRIVILEGES_VALUES.includes(value) ? null : `--security-opt "${value}" is not allowlisted`,
 )
 
-/** `KEY=VALUE` only: a bare `-e KEY` copies the host process value into the container. */
+/** `KEY=VALUE` only (keys may hold `.` / `-`): a bare `-e KEY` copies the host process value into the container. */
 const ENV_ASSIGNMENT = valueFlag(value =>
-  /^[A-Za-z_][A-Za-z0-9_]*=/.test(value) ? null : `env "${value}" must be an explicit KEY=VALUE`,
+  /^[A-Za-z_][A-Za-z0-9_.-]*=/.test(value) ? null : `env "${value}" must be an explicit KEY=VALUE`,
 )
 
 const POSITIVE_INT = valueFlag(value =>
