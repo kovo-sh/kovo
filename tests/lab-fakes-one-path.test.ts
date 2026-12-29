@@ -36,6 +36,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { Store } from '../src/server/store.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { KOVO_DATA_VOLUME, KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import {
   dataVolumeEngine,
@@ -395,8 +396,10 @@ function bootWorld(
   const calls: string[] = []
   const rpcs: [string, any][] = []
   let override = ''
+  const home = join(base, 'home')
   const engine = withEgressFakes({
     kovoProject: 'kovo',
+    sandbox: idleSandbox(home),
     compose: async (args, options) => {
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('up')) override = String(options?.input)
@@ -434,7 +437,6 @@ function bootWorld(
       return engine.docker(args, options)
     },
   }
-  const home = join(base, 'home')
   const boot = () =>
     labBootCli.labBoot(
       {

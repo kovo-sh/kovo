@@ -19,6 +19,7 @@ import { guestLabsCommand } from '../packages/cli/src/runtime/linux-vm-shutdown.
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { stopLeftLabs } from '../packages/cli/src/setup-app.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
@@ -74,6 +75,7 @@ exec '${dir}/docker.cjs' "$@"
   const port = {
     docker: args => exec(p.docker, args),
     compose: args => exec(p.docker, ['compose', ...args]),
+    sandbox: createContext({ homedir: dir, env, runner: exec }),
   }
   const ctx = { now: () => Date.now(), sleep: ms => delay(ms), log: () => {} }
   const containers = () => JSON.parse(readFileSync(file, 'utf8'))
@@ -262,7 +264,7 @@ test(
     pc.set('broken-b')
     await pc.script('start')
     const runner = async () => ({ code: 1, stdout: '', stderr: 'No space left on device\n' })
-    const sandbox = { homedir: pc.dir, runner, env: pc.env }
+    const sandbox = { ...pc.port.sandbox, runner }
     // KOVO_HOME can be another folder than the one with the engine's files.
     const stop = await stopLab(pc.ctx, { ...pc.port, sandbox }, join(pc.dir, 'elsewhere'), LAB)
     assert.deepEqual(stop, {
@@ -270,6 +272,23 @@ test(
       reason: "Kovo's Docker may start it again: No space left on device",
     })
     assert.deepEqual([pc.running(), pc.toStart()], [[], ['b']])
+  },
+)
+
+test(
+  'an engine that does not say where its files are stops no lab: Kovo never guesses the usual folder',
+  onLinux,
+  async t => {
+    const pc = engine(t)
+    const { sandbox: _none, ...port } = pc.port
+    for (const end of [
+      () => stopLab(pc.ctx, port, pc.home, LAB),
+      () => stopRunningLabs(pc.ctx, port, pc.home, true),
+      () => labDown(port, pc.home, LAB, 'keep'),
+    ])
+      await assert.rejects(end(), TypeError, String(end))
+    assert.deepEqual(pc.toStart(), ['a', 'b', 'c'])
+    assert.equal(pc.containers().length, 3)
   },
 )
 
@@ -314,7 +333,7 @@ function vmEngine(t, clock = {}) {
       ? inside(args.at(-1))
       : { code: 255, stdout: '', stderr: 'Connection refused\n' }
   }
-  const port = { ...pc.port, sandbox: { homedir: pc.dir, runner, env: pc.env, ...clock } }
+  const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...clock } }
   return {
     ...{ ...pc, port, world },
     toStart: () =>
@@ -414,7 +433,7 @@ async function launching(t) {
       assert.ok(!options?.timeoutMs, 'the wait for the turn has no limit')
     return pc.exec(cmd, args)
   }
-  const port = { ...pc.port, sandbox: { homedir: pc.dir, runner, env: pc.env, ...time.clock } }
+  const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...time.clock } }
   pc.set('slow-b')
   const start = startForTest(t, pc.p.labsScript, ['start'], { cwd: pc.dir, env: pc.env })
   const ended = new Promise(resolve => start.child.once('close', resolve))
@@ -471,15 +490,17 @@ test(
   onLinux,
   async t => {
     const { pc, ended } = await launching(t)
-    const module = new URL('../packages/cli/src/lab-start-list.mjs', import.meta.url).href
-    const script = `const { takeOffStartList } = await import(${JSON.stringify(module)})
+    const source = name =>
+      JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
+    const script = `const { takeOffStartList } = await import(${source('lab-start-list')})
+const { createContext } = await import(${source('util')})
 const { spawnSync } = await import('node:child_process')
 const [dir, docker, lab] = process.argv.slice(1)
 const engine = { docker: async args => {
   const { status, stdout, stderr } = spawnSync(docker, args, { encoding: 'utf8' })
   return { code: status, stdout, stderr }
-} }
-await takeOffStartList(engine, dir + '/.kovo', lab)`
+}, sandbox: createContext({ homedir: dir }) }
+await takeOffStartList(engine, lab)`
     const args = ['--input-type=module', '-e', script, pc.dir, pc.p.docker, LAB]
     const kovo = startForTest(t, process.execPath, args, {
       cwd: pc.dir,

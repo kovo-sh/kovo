@@ -2,7 +2,6 @@
 // computer, and the one in Kovo's own Linux VM. A lab that is stopped on purpose leaves the list first: else a start that is under
 // way, or the next one, brings it back.
 import * as fsp from 'node:fs/promises'
-import { dirname } from 'node:path'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { linuxPaths, readOrNull } from './runtime/linux-host.mjs'
 import { endEngineCommand } from './runtime/linux-engine-state.mjs'
@@ -10,28 +9,21 @@ import { launchScript, readLaunch, takeOffScript } from './runtime/linux-lab-shu
 import { livePid, vmPaths } from './runtime/linux-vm.mjs'
 import { guestStartList } from './runtime/linux-vm-shutdown.mjs'
 import { launchLine, sayChanges } from './runtime/stop-wait.mjs'
-import { createContext } from './util.mjs'
 
 /** How often Kovo looks how far the launch is that it waits for. */
 const LAUNCH_POLL_MS = 1_000
 
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
- * @typedef {Pick<import('./lab-network.mjs').LabEngine, 'docker'> & Partial<Pick<import('./lab-network.mjs').LabEngine, 'sandbox'>>} Engine
+ * @typedef {Pick<import('./lab-network.mjs').LabEngine, 'docker' | 'sandbox'>} Engine
  * @typedef {{ read: () => Promise<RunResult>, takeOff: (ids: string[]) => Promise<RunResult>, launching: () => Promise<RunResult>,
  *   force: () => Promise<string | null> }} StartList `read`: an id per line; `takeOff` waits for a launch under way, however long that
  *   takes; `launching`: what it launches (`readLaunch`); `force`: the command that ends that, null when Kovo does not know it
  * @typedef {{ kind: 'failed', reason: string }} Failed
  */
 
-/** Without `sandbox` the engine's files are where they usually are: in the Kovo home. @param {string} home */
-const usualSandbox = home => createContext({ homedir: dirname(home) })
-/** @param {Engine} engine @param {string} home */
-const sandboxOf = (engine, home) => ({ ...usualSandbox(home), ...engine.sandbox })
-
-/** @param {Engine} engine @param {string} home @returns {Promise<StartList[]>} */
-async function startLists(engine, home) {
-  const { homedir, runner, env } = sandboxOf(engine, home)
+/** @param {Engine} engine @returns {Promise<StartList[]>} */
+async function startLists({ sandbox: { homedir, runner, env } }) {
   /** @param {string} cmd @param {string[]} args @param {{ timeoutMs?: number }} [options] */
   const exec = (cmd, args, options) => runner(cmd, args, { ...options, env })
   const { labsToStart } = linuxPaths(homedir, env)
@@ -74,11 +66,11 @@ async function labsOn(engine, list) {
 
 /**
  * The labs with a container that still has to start: `docker ps` does not have those of which none runs yet.
- * @param {Engine} engine @param {string} home @returns {Promise<{ kind: 'read', projects: string[] } | Failed>}
+ * @param {Engine} engine @returns {Promise<{ kind: 'read', projects: string[] } | Failed>}
  */
-export async function labsToStart(engine, home) {
+export async function labsToStart(engine) {
   const projects = []
-  for (const list of await startLists(engine, home)) {
+  for (const list of await startLists(engine)) {
     const on = await labsOn(engine, list)
     if (on.kind === 'failed') return on
     projects.push(...on.labs.keys())
@@ -88,7 +80,7 @@ export async function labsToStart(engine, home) {
 
 /**
  * Take containers off a list, and say what Kovo waits for as long as a start of Docker launches one: nothing but its end, or the user,
- * ends that wait. @param {ReturnType<typeof sandboxOf>} sandbox @param {StartList} list @param {string[]} ids
+ * ends that wait. @param {Engine['sandbox']} sandbox @param {StartList} list @param {string[]} ids
  * @param {Map<string, string>} names @returns {Promise<RunResult>}
  */
 async function takeOffInTurn({ now, sleep, err }, list, ids, names) {
@@ -115,17 +107,17 @@ async function takeOffInTurn({ now, sleep, err }, list, ids, names) {
 
 /**
  * Take a lab off the list, before it is stopped. After that a start of Docker, under way or later, starts nothing of it.
- * @param {Engine} engine @param {string} home @param {string} project
+ * @param {Engine} engine @param {string} project
  * @returns {Promise<{ kind: 'taken_off' } | { kind: 'not_listed' } | Failed>}
  */
-export async function takeOffStartList(engine, home, project) {
+export async function takeOffStartList(engine, project) {
   let listed = false
-  for (const list of await startLists(engine, home)) {
+  for (const list of await startLists(engine)) {
     const on = await labsOn(engine, list)
     if (on.kind === 'failed') return failed(on.reason)
     const ids = on.labs.get(project)
     if (ids === undefined) continue
-    const done = await takeOffInTurn(sandboxOf(engine, home), list, ids, on.names)
+    const done = await takeOffInTurn(engine.sandbox, list, ids, on.names)
     if (done.code !== 0) return failed(lastLine(done))
     listed = true
   }

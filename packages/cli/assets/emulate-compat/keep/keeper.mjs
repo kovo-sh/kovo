@@ -156,12 +156,15 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
     let next = null
     /** @type {NodeJS.Timeout | null} */
     let timer = null
+    /** The last save, once the layer stops. @type {Promise<void> | null} */
+    let last = null
     const run = () =>
       (running = saveNow(service).finally(() => {
         running = null
       }))
     /** Resolves once a state taken after this call is on disk. Calls that arrive during a save share the next one. */
     const save = () => {
+      if (last !== null) return last
       if (next !== null) return next
       if (running === null) return run()
       next = running.then(() => {
@@ -171,12 +174,21 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
       return next
     }
     const soon = () => {
+      if (last !== null) return
       timer ??= setTimeout(() => {
         timer = null
         void save()
       }, SAVE_SOON_MS).unref()
     }
-    return { save, soon }
+    /**
+     * The last save. Emulate stops after it, and a save without Emulate fails and removes the data: so no timer and no request
+     * that is still under way starts another one.
+     */
+    const finish = () => {
+      if (timer !== null) clearTimeout(timer)
+      return (last ??= toEmulate === null ? Promise.resolve() : save())
+    }
+    return { save, soon, finish }
   }
   const savers = new Map(services.map(service => [service, saver(service)]))
   const saverOf = service => /** @type {ReturnType<typeof saver>} */ (savers.get(service))
@@ -212,7 +224,7 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
     },
     /** The last save, before Emulate stops. */
     async finish() {
-      if (toEmulate !== null) await Promise.all(services.map(service => saverOf(service).save()))
+      await Promise.all(services.map(service => saverOf(service).finish()))
     },
   }
 }
