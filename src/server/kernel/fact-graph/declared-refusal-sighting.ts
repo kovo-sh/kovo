@@ -3,12 +3,12 @@
  * state).
  *
  * `200 { success: false, error: 'UNAUTHORIZED', x: { .. } }` alone cannot say whether `x` is response metadata or the
- * record, and no member name decides it. The probe's own answer does: a scalar under `x` that the probe was served too,
+ * record, and no member name decides it. The probe's own answer does: a scalar beside the error that the probe was served too,
  * member name and exact value, is record data the anonymous caller already had. Metadata of this one reply (a request id,
  * a timestamp) repeats nothing. Any one repeated scalar counts, and a body that cannot be read whole repeats (fail closed).
  */
-import { isErrorMember } from '../../protocol/operation-ir.ts'
-import { collectJsonLeavesBounded, walkJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { ENVELOPE_SLOT_FOLD, isErrorMember } from '../../protocol/operation-ir.ts'
+import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import type { EvidenceFactGraph, FactExchange, PublicVetoFact } from './types.ts'
 
@@ -28,28 +28,39 @@ function servedLeaves(probe: FactExchange): ReadonlySet<string> | null {
   return leaves
 }
 
-/** The objects and lists a reply holds beside its error members (its root scalars describe the declared failure). */
-const structuredBesideError = (json: unknown): readonly (readonly [string, object])[] =>
+/**
+ * What a reply holds beside its error members: every object and list, and each root scalar the envelope grammar does not
+ * name (a record may be spread flat beside `success: false`; `status` / `path` / `message` describe the reply itself).
+ */
+const besideError = (json: unknown): object =>
   typeof json !== 'object' || json === null || Array.isArray(json)
-    ? []
-    : Object.entries(json).filter(
-        (e): e is [string, object] =>
-          typeof e[1] === 'object' && e[1] !== null && !isErrorMember(e[0]),
+    ? {}
+    : Object.fromEntries(
+        Object.entries(json).filter(
+          ([k, v]) =>
+            !isErrorMember(k) &&
+            ((typeof v === 'object' && v !== null) || !ENVELOPE_SLOT_FOLD.has(k.toLowerCase())),
+        ),
       )
 
-/** Some reading of `sighting` repeats, in an object or list beside its error, a scalar the probe was served. */
-function repeatsServedLeaf(sighting: FactExchange, served: ReadonlySet<string> | null): boolean {
+/**
+ * Whether some reading of `sighting` repeats, beside its error, a scalar the probe was served (`null`: none does). A reply
+ * that cannot be read whole repeats, and its unseen rest may name any object (`linksTruncated`).
+ */
+function servedLeafRepeat(
+  sighting: FactExchange,
+  served: ReadonlySet<string> | null,
+): Pick<PublicVetoFact, 'linksTruncated'> | null {
   const sealed = sealedResponseJsonReadings(sighting)
-  if (sealed.kind === 'cut') return true
-  return sealed.readings.some(reading =>
-    structuredBesideError(reading).some(([name, value]) => {
-      const walk = walkJsonLeavesBounded(
-        { [name]: value },
-        leaf => served === null || served.has(leafKey(leaf.key, leaf.value)),
-      )
-      return walk.kind === 'exhausted' || walk.value
-    }),
+  if (sealed.kind === 'cut') return { linksTruncated: true }
+  const walks = sealed.readings.map(reading => collectJsonLeavesBounded(besideError(reading)))
+  if (walks.some(w => w.kind === 'exhausted')) return { linksTruncated: true }
+  const repeats = walks.some(
+    w =>
+      w.kind === 'ok' &&
+      w.value.some(({ key, value }) => served === null || served.has(leafKey(key, value))),
   )
+  return repeats ? { linksTruncated: false } : null
 }
 
 /**
@@ -71,7 +82,8 @@ export function declaredRefusalSightings(
   if (refusals.length === 0) return []
   const minted = new Set(graph.publicVetoes.map(v => v.exchangeId))
   const served = servedLeaves(probe)
-  return refusals
-    .filter(f => !minted.has(f.exchangeId) && repeatsServedLeaf(f, served))
-    .map(f => ({ ...f, linksTruncated: false, isSubstantive: true }))
+  return refusals.flatMap(f => {
+    const repeat = minted.has(f.exchangeId) ? null : servedLeafRepeat(f, served)
+    return repeat === null ? [] : [{ ...f, ...repeat, isSubstantive: true }]
+  })
 }
