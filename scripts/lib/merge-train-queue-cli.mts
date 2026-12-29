@@ -176,6 +176,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
   }
   if (cmd === 'force-land') {
     const { forceLandCli } = await import('./merge-train-force-land.mts') // lands through merge-batch (imports us)
+    const { startPostMergeReview } = await import('./post-merge-review.mts')
     const loadBuildTip = async () => (await import('./merge-batch-build-tip.mts')).buildTip
     return forceLandCli(
       { ...o },
@@ -186,6 +187,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
         markLanded,
         push: trainPush,
         loadBuildTip,
+        postMergeReview: startPostMergeReview,
       },
     )
   }
