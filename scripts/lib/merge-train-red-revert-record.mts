@@ -89,7 +89,7 @@ export interface RecordBase {
 /** A red set as the ledger compares it. */
 export const redSetOf = (tests: readonly string[]): string => [...tests].sort().join(',')
 
-/** One culprit under the landed branch's last revert, reverted by the same gated landing. */
+/** One culprit's revert in a gated revert branch, and what became of its ticket. */
 export interface JoinedRevert {
   readonly culprit: string
   readonly revertSha: string
@@ -99,6 +99,10 @@ interface Failure<R extends RedRevertFailReason> {
   readonly reason: R
   readonly detail: string
   readonly culprit: string | null
+}
+interface Unread {
+  /** The gated branch's reverts (its last one on top) while nobody could read whether it landed; [] otherwise. */
+  readonly unread: readonly JoinedRevert[]
 }
 /** What became of the reverted landing's ticket, which still says `landed` when the revert lands. */
 export type RevertedTicket =
@@ -124,15 +128,20 @@ export type RedRevertRecord =
       /** The other culprits that landing reverted (two independent reds: neither revert passes its gate alone). */
       readonly joined: readonly JoinedRevert[]
     })
-  | (RecordBase & { readonly outcome: 'FAIL_CLOSED' } & Failure<RedRevertFailReason>)
+  | (RecordBase & { readonly outcome: 'FAIL_CLOSED' } & Failure<RedRevertFailReason> & Unread)
   /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
-  | (RecordBase & { readonly outcome: 'INTERRUPTED' } & Failure<RedRevertFailReason>)
+  | (RecordBase & { readonly outcome: 'INTERRUPTED' } & Failure<RedRevertFailReason> & Unread)
   /** An infra fault gave no verdict: re-attempted once `retryAt` passes (`attempt`: consecutive infra retries). */
   | (RecordBase & {
       readonly outcome: 'INFRA_RETRY'
       readonly attempt: number
       readonly retryAt: string
-    } & Failure<InfraRetryReason>)
+    } & Failure<InfraRetryReason> &
+      Unread)
+
+export type RevertedRecord = Extract<RedRevertRecord, { readonly outcome: 'REVERTED' }>
+/** An attempt that landed no revert, as far as anyone could read. */
+export type UnlandedRecord = Exclude<RedRevertRecord, RevertedRecord>
 
 /** The bounded exponential backoff before infra retry `attempt` + 1 (also the owed red-lock proof's). */
 export const infraBackoffMs = (attempt: number) =>
@@ -154,7 +163,9 @@ export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
   // A record written before these fields searched one set, on a head and lock id it did not name, for one culprit.
   const { lockId = '', head = '', searched = [], settled = [] } = rec
   const facts = { ...rec, lockId, head, searched, settled }
-  return facts.outcome === 'REVERTED' ? { ...facts, joined: facts.joined ?? [] } : facts
+  return facts.outcome === 'REVERTED'
+    ? { ...facts, joined: facts.joined ?? [] }
+    : { ...facts, unread: facts.unread ?? [] }
 }
 
 /** `--status` line for the last red-revert attempt (null when none was ever made). */
@@ -177,8 +188,9 @@ export function redRevertStatusLine(rec: RedRevertRecord | null): string | null 
     case 'INFRA_RETRY': {
       const retry =
         rec.outcome === 'INFRA_RETRY' ? `attempt=${rec.attempt} retry_at=${rec.retryAt} ` : ''
+      const unread = rec.unread.map(r => `ticket=landing_unread:${r.ticket.branch} `).join('')
       return (
-        `  RED_REVERT_${rec.outcome} reason=${rec.reason} ${retry}culprit=${rec.culprit ? short(rec.culprit) : '-'} ` +
+        `  RED_REVERT_${rec.outcome} reason=${rec.reason} ${retry}culprit=${rec.culprit ? short(rec.culprit) : '-'} ${unread}` +
         `${lock} detail=${rec.detail}`
       )
     }
@@ -250,14 +262,15 @@ export function failedRecord(
   aborted: boolean,
   prev: RedRevertRecord | null,
   failedAt: string,
-): RedRevertRecord {
+): UnlandedRecord {
   const { reason, detail, culprit } = fail
-  if (aborted) return { ...base, outcome: 'INTERRUPTED', reason, detail, culprit }
+  if (aborted) return { ...base, outcome: 'INTERRUPTED', reason, detail, culprit, unread: [] }
   if (!isInfraRetryReason(reason))
-    return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
+    return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit, unread: [] }
   const attempt = prev?.outcome === 'INFRA_RETRY' && covers(prev, base) ? prev.attempt + 1 : 1
   const retryAt = new Date(Date.parse(failedAt) + infraBackoffMs(attempt)).toISOString()
-  return { ...base, outcome: 'INFRA_RETRY', reason, detail, culprit, attempt, retryAt }
+  const retry = { reason, detail, culprit, attempt, retryAt, unread: [] }
+  return { ...base, outcome: 'INFRA_RETRY', ...retry }
 }
 
 /**

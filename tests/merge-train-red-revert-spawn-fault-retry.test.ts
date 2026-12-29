@@ -9,9 +9,12 @@
  * Also: no verdict of the lane is final while the lock is live. Whatever ended the attempt, the lock owes a proof on
  * main's current head (main-red-lock-proof.mts), again once main moved, so a green main never stays locked; one head is
  * settled once, and a lock another writer stamped is never proven.
+ *
+ * And a revert that landed while nobody could read it (`landing_unknown`) still re-opens its tickets, once origin answers
+ * (infra-2da7e8da49).
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
@@ -25,7 +28,18 @@ import {
   recordState,
   redRevertStatusLine,
 } from '../scripts/lib/merge-train-red-revert-record.mts'
-import { LOCK, type LockRig, lockRig, rig, TEST_FILE } from './helpers/red-revert-rig.ts'
+import {
+  LOCK,
+  type LockRig,
+  lockRig,
+  OTHER,
+  rig,
+  TEST_FILE,
+  type TwoReds,
+  gating,
+  tickets,
+  twoRedRig,
+} from './helpers/red-revert-rig.ts'
 
 test('attemptRedRevert: a merge-batch spawn fault is an INFRA_RETRY, and the retry lands the revert', async t => {
   const { deps, git, red, stateDir, queueFile, revertRef, lines, gateCalls, clock, gate } = rig(t)
@@ -201,6 +215,84 @@ test('landing_unknown: once origin answers again, the lock is proven on what mai
   r.git('reset', '-q', '--hard', r.red) // the repair is on origin only: the local main lags
   await r.wake(deps)
   assert.equal(existsSync(r.lockFile), false, r.log())
+})
+
+/** The gate child dies without a verdict row after its landing reached origin, and origin does not answer. */
+function killedAfterPush(r: TwoReds, landed: boolean) {
+  const origin = join(r.deps.repo, '..', 'origin.git')
+  r.git('init', '-q', '--bare', '-b', 'main', origin)
+  r.git('remote', 'add', 'origin', origin)
+  r.git('push', '-q', 'origin', 'main')
+  const gate = gating(r)
+  const deps: RedRevertDeps = {
+    ...gate,
+    push: true,
+    runMergeBatch: async (branch, sha, token) => {
+      const failing = [TEST_FILE, OTHER].some(f => r.git('show', `${sha}:${f}`) === 'broken')
+      if (failing) return gate.runMergeBatch(branch, sha, token)
+      if (landed) r.git('push', '-q', 'origin', `${sha}:refs/heads/main`)
+      renameSync(origin, `${origin}.down`)
+      return {
+        ...{ verdict: 'unreported', status: 'INVALID_SUMMARY rc=137' },
+        ...{ sha: '', note: '', fault: null },
+      }
+    },
+  }
+  return { deps, back: () => renameSync(`${origin}.down`, origin) }
+}
+
+test('a joint revert nobody could read as landed re-opens both tickets, once, when origin holds it', async t => {
+  const r = twoRedRig(t, [])
+  r.stamp(r.fixHead, [OTHER])
+  const { deps, back } = killedAfterPush(r, true)
+  const rec = await r.wake(deps)
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'landing_unknown', r.log())
+  assert.match(
+    redRevertStatusLine(readRedRevertRecord(r.stateDir)) ?? '',
+    / ticket=landing_unread:agents\/breaks-other ticket=landing_unread:agents\/culprit /,
+  )
+  // Still unreadable: another lock never replaces the record that remembers the reverts.
+  assert.equal(settleOwedReopen(deps), false)
+  r.stamp(r.fixHead, [TEST_FILE])
+  assert.equal(await r.wake(deps), null)
+  assert.deepEqual(readRedRevertRecord(r.stateDir), rec)
+  assert.equal(tickets(r)['agents/culprit'], 'landed')
+
+  back()
+  assert.equal(settleOwedReopen(deps), true)
+  const both = { 'agents/culprit': 'REVERTED_RED', 'agents/breaks-other': 'REVERTED_RED' }
+  assert.deepEqual(tickets(r), { ...both, 'agents/fix-forward': 'landed' })
+  const now = readRedRevertRecord(r.stateDir)
+  const landedSha = r.git('rev-parse', 'origin/main')
+  assert.ok(now?.outcome === 'REVERTED', r.log())
+  assert.deepEqual([now.culprit, now.landedSha], [r.red, landedSha])
+  assert.deepEqual(
+    [now, ...now.joined].map(x => x.ticket),
+    [
+      { kind: 'reopened', branch: 'agents/culprit' },
+      { kind: 'reopened', branch: 'agents/breaks-other' },
+    ],
+  )
+
+  // Once: a ticket that moved on since is not touched again.
+  const queue = readFileSync(r.queueFile, 'utf8').replaceAll('"failed"', '"landed"')
+  writeFileSync(r.queueFile, queue)
+  assert.equal(settleOwedReopen(deps), true)
+  assert.equal(readFileSync(r.queueFile, 'utf8'), queue)
+})
+
+test('a revert that never reached origin re-opens nothing once origin answers', async t => {
+  const r = twoRedRig(t, [])
+  r.stamp(r.fixHead, [OTHER])
+  const { deps, back } = killedAfterPush(r, false)
+  assert.equal((await r.wake(deps))?.outcome, 'FAIL_CLOSED')
+  const queue = readFileSync(r.queueFile, 'utf8')
+  back()
+  assert.equal(settleOwedReopen(deps), true)
+  assert.equal(readFileSync(r.queueFile, 'utf8'), queue)
+  const now = readRedRevertRecord(r.stateDir)
+  assert.ok(now?.outcome === 'FAIL_CLOSED' && now.reason === 'landing_unknown', r.log())
+  assert.deepEqual(now.unread, [])
 })
 
 test('an operator hold over a green main is never proven or cleared', async t => {

@@ -35,8 +35,9 @@
  * revert is a kernel diff that needs independent review), the revert conflicts, the revert branch already exists, or the gate does not land it (a transient gate verdict, merge lock busy / base moved, is re-run within the
  * merge-lock wait budget first: `land_deadline` when it never settles; merge-train-terminal-state.mts). A gate child that
  * left no verdict row is settled by reading the base (merge-train-red-revert-landing.mts): a revert that reached it is
- * REVERTED, an unreadable base is `landing_unknown`. Never force-pushes, never reverts more than one culprit per
- * red set.
+ * REVERTED, an unreadable base is `landing_unknown` (read again on every wake: once the base holds the revert the
+ * attempt is REVERTED and its tickets re-open, merge-train-red-revert-ticket.mts). Never force-pushes, never reverts
+ * more than one culprit per red set.
  *
  * Two independent reds can each fail the other's revert gate. A gate that ends MAIN_RED only on reds this attempt was not
  * meant to cure (merge-batch stamps them on the same lock) is no verdict on the revert: `revertCulprits` finds the one
@@ -84,13 +85,21 @@ import {
   rowFault,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
+import {
+  REVERTED_RED_STATUS,
+  owedRevert,
+  revertBranchOf,
+  revertedRecord,
+  settleOwedReopen,
+} from './merge-train-red-revert-ticket.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
 import {
+  type JoinedRevert,
   RED_REVERT_RECORD_SCHEMA,
   type RecordBase,
   type RedRevertFailReason,
   type RedRevertRecord,
-  type RevertedTicket,
+  type RevertedRecord,
   failedRecord,
   readRedRevertRecord,
   redSetOf,
@@ -132,8 +141,7 @@ const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))
   kernelLaneFilesTouched(changed: string[], kernel: Set<string>): string[]
 }
 
-/** Queue status of a landed ticket whose landing was reverted off a red main (orphan-repairable). */
-export const REVERTED_RED_STATUS = 'REVERTED_RED'
+export { REVERTED_RED_STATUS, settleOwedReopen }
 /** Lock writers that name the red sha + failing tests a revert can be bisected from. */
 const REVERTIBLE_SOURCES: readonly string[] = [MAIN_RED_LOCK_SOURCE, ...CI_LOCK_SOURCES]
 const TEST_FILE_RE = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/
@@ -256,11 +264,19 @@ class FailClosed extends Error {
   readonly reason: RedRevertFailReason
   readonly detail: string
   readonly culprit: string | null
-  constructor(reason: RedRevertFailReason, detail: string, culprit: string | null = null) {
+  /** The gated reverts, when nobody could read whether they landed. */
+  readonly unread: readonly JoinedRevert[]
+  constructor(
+    reason: RedRevertFailReason,
+    detail: string,
+    culprit: string | null = null,
+    unread: readonly JoinedRevert[] = [],
+  ) {
     super(`${reason}: ${detail}`)
     this.reason = reason
     this.detail = detail
     this.culprit = culprit
+    this.unread = unread
   }
 }
 
@@ -434,7 +450,7 @@ function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: stri
       culprit,
     )
   }
-  const branch = `agents/revert-${short(culprit)}`
+  const branch = revertBranchOf(culprit)
   if (resolveSha(d.repo, `refs/heads/${branch}`))
     throw new FailClosed('revert_branch_exists', `${branch} already exists`, culprit)
   const subject = mustGit(d.repo, ['log', '-1', '--format=%s', culprit])
@@ -447,55 +463,6 @@ function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: stri
   const sha = mustGit(d.repo, ['commit-tree', tree, '-p', head, '-m', msg])
   mustGit(d.repo, ['update-ref', `refs/heads/${branch}`, sha, ''])
   return { branch, sha }
-}
-
-type ReopenIo = Pick<RedRevertDeps, 'queueFile' | 'now' | 'log'>
-
-/**
- * Re-open the reverted landing's ticket as failed / REVERTED_RED. A queue that cannot be written leaves it `owed`: the
- * revert is on main either way, and a ticket left `landed` is one nobody repairs.
- */
-function reopenTicket(
-  d: ReopenIo,
-  owed: Extract<RevertedTicket, { readonly kind: 'owed' }>,
-  mainSha: string,
-): RevertedTicket {
-  const { branch, sha, reason } = owed
-  const status = REVERTED_RED_STATUS
-  try {
-    const kind = withQueue(d.queueFile, q => {
-      const e = q.entries.find(x => x.branch === branch && x.sha === sha && x.state === 'landed')
-      if (!e) return 'moved_on' as const
-      const verdict = { status, failedMainSha: mainSha, logPath: null }
-      const failure = { branch, sha, ...verdict, summary: reason }
-      Object.assign(e, { state: 'failed', reason, ...verdict })
-      Object.assign(e, { failure, claimedBy: null, updatedAt: d.now() })
-      return 'reopened' as const
-    })
-    d.log(`RED_REVERT_TICKET_REOPENED branch=${branch} sha=${short(sha)} outcome=${kind}`)
-    return { kind, branch }
-  } catch (err) {
-    d.log(
-      `RED_REVERT_TICKET_REOPEN_OWED branch=${branch} sha=${short(sha)} error=${(err as Error).message} (retried on every wake)`,
-    )
-    return owed
-  }
-}
-
-/**
- * Re-open the ticket the last revert still owes (every consumer wake, and before a new attempt replaces the record that
- * remembers it). False: the queue is still not writable, so it stays owed.
- */
-export function settleOwedReopen(d: ReopenIo & Pick<RedRevertDeps, 'stateDir'>): boolean {
-  const rec = readRedRevertRecord(d.stateDir)
-  if (rec?.outcome !== 'REVERTED') return true
-  const owes = (t: RevertedTicket) => t.kind === 'owed'
-  if (![rec, ...rec.joined].some(r => owes(r.ticket))) return true
-  const settle = (t: RevertedTicket) => (t.kind === 'owed' ? reopenTicket(d, t, rec.landedSha) : t)
-  const joined = rec.joined.map(j => ({ ...j, ticket: settle(j.ticket) }))
-  const next = { ...rec, ticket: settle(rec.ticket), joined }
-  writeRedRevertRecord(d.stateDir, next)
-  return ![next, ...joined].some(r => owes(r.ticket))
 }
 
 /**
@@ -532,8 +499,6 @@ function baseHeadOf(d: RedRevertDeps): string {
     return ''
   }
 }
-
-type Reverted = Extract<RedRevertRecord, { readonly outcome: 'REVERTED' }>
 
 interface BuiltRevert {
   readonly culprit: string
@@ -579,8 +544,9 @@ async function buildCulpritRevert(
   return { culprit, tests, branch, sha, ticket: landing.ticket, why }
 }
 
-/** Gate and land `rev` (a stacked one carries the reverts under it). */
-async function landBuilt(d: RedRevertDeps, lockToken: string, rev: BuiltRevert) {
+/** Gate and land the last of `reverts` (a stacked one carries the reverts under it). */
+async function landBuilt(d: RedRevertDeps, lockToken: string, reverts: readonly BuiltRevert[]) {
+  const rev = reverts.at(-1) as BuiltRevert
   // An unlanded revert branch an infra retry will rebuild is dropped (only at our sha), never a revert_branch_exists.
   const dropRevert = () =>
     mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
@@ -595,7 +561,9 @@ async function landBuilt(d: RedRevertDeps, lockToken: string, rev: BuiltRevert) 
   }
   if (landed.kind === 'failed') {
     if (landed.reason === 'land_deadline') dropRevert()
-    throw new FailClosed(landed.reason, landed.detail, rev.culprit)
+    const unread =
+      landed.reason === 'landing_unknown' ? reverts.map(r => owedRevert(d.base, r)) : []
+    throw new FailClosed(landed.reason, landed.detail, rev.culprit, unread)
   }
   return landed
 }
@@ -630,7 +598,7 @@ async function revertCulprits(
   base: RecordBase,
   lockToken: string,
   searched: string[],
-): Promise<Reverted> {
+): Promise<RevertedRecord> {
   if (!REVERTIBLE_SOURCES.includes(base.source))
     throw new FailClosed(
       'unsupported_source',
@@ -648,39 +616,16 @@ async function revertCulprits(
   for (;;) {
     const rev = await buildCulpritRevert(d, base.source, green, want, reverts.at(-1) ?? null)
     reverts.push(rev)
-    const landed = await landBuilt(d, lockToken, rev)
-    if (landed.kind === 'landed') return revertedRecord(d, base, reverts, landed.landedSha)
+    const landed = await landBuilt(d, lockToken, reverts)
+    if (landed.kind === 'landed') {
+      const owed = reverts.map(r => owedRevert(d.base, r))
+      return revertedRecord(d, base, owed, landed.landedSha)
+    }
     want = redsOfOthers(d, lockToken, reverts)
     if (!want || base.settled.includes(redSetOf(want.tests)) || d.landingWait.signal.aborted)
       throw new FailClosed('land_failed', landed.detail, rev.culprit)
     searched.push(redSetOf(want.tests))
     d.log(`RED_REVERT_JOINS branch=${rev.branch} other_reds=${want.tests.join(',')}`)
-  }
-}
-
-/** The landed branch's record: its last revert, the ones under it as `joined`, every culprit's ticket re-opened. */
-function revertedRecord(
-  d: RedRevertDeps,
-  base: RecordBase,
-  reverts: readonly BuiltRevert[],
-  landedSha: string,
-): Reverted {
-  const settle = ({ culprit, sha: revertSha, why, ticket: { branch, sha } }: BuiltRevert) => {
-    const reason =
-      `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${revertSha} on ${d.base} (${why}); ` +
-      `re-land with new commits that re-apply it (git revert ${revertSha}) plus the fix`
-    const ticket = reopenTicket(d, { kind: 'owed', branch, sha, reason }, landedSha)
-    return { culprit, revertSha, ticket }
-  }
-  const last = reverts.at(-1) as BuiltRevert
-  const joined = reverts.slice(0, -1).map(settle)
-  return {
-    ...base,
-    outcome: 'REVERTED',
-    ...settle(last),
-    revertBranch: last.branch,
-    landedSha,
-    joined,
   }
 }
 
@@ -711,7 +656,8 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
     .update(`${onDisk.token}\n${source}\n${redSha}\n${tests.join(',')}`)
     .digest('hex')
     .slice(0, 16)
-  if (!settleOwedReopen(d)) return null // its queue is not writable: neither would this attempt's be
+  // Its queue is not writable or its origin not readable: neither would this attempt's be.
+  if (!settleOwedReopen(d)) return null
   const prev = readRedRevertRecord(d.stateDir)
   const head = baseHeadOf(d)
   const lockId = onDisk.token
@@ -746,7 +692,8 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
     const fc = err instanceof FailClosed ? err : new FailClosed('fault', (err as Error).message)
     // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb); an
     // infra fault (node lost, landing deadline, spawn fault) is retried after a backoff (merge-train-red-revert-record.mts).
-    rec = failedRecord(base, fc, d.landingWait.signal.aborted, prev, d.now())
+    const failed = failedRecord(base, fc, d.landingWait.signal.aborted, prev, d.now())
+    rec = { ...failed, unread: fc.unread }
     const then =
       rec.outcome === 'INTERRUPTED'
         ? '(stop signal: retried on the next wake)'
