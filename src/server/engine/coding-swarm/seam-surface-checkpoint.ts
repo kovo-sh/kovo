@@ -160,9 +160,7 @@ function settlementOfOutcome(outcome: ObligationOutcome): z.infer<typeof legacyS
 /** A version-2 proof is a version-3 one saved before it named its settlement. */
 const unsettledProofSchema = z
   .strictObject(legacyProofFields)
-  .transform((p, ctx) =>
-    liftLegacyProof({ ...p, settlement: settlementOfOutcome(p.outcome) }, ctx),
-  )
+  .transform((p, ctx) => liftLegacyProof({ ...p, settlement: settlementOfOutcome(p.outcome) }, ctx))
 
 const operationFields = {
   origin: text,
