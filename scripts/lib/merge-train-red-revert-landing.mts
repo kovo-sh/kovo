@@ -13,15 +13,16 @@
  *     is a fresh commit only this attempt built, so it being an ancestor of a base ref proves the landing. Refs read:
  *     the local `<base>` always (with --push merge-batch moves it only after origin accepted the landing), plus
  *     origin's `<base>` (fetched into `refs/remotes/origin/<base>` under `LANDING_GIT_TIMEOUT_MS`) when the gate
- *     publishes there. Contained -> landed (the validated lock id is cleared as merge-batch's post-landing step would
- *     have: only once what it names passes there, main-red-lock-proof.mts); every ref read and none contains it -> not
+ *     publishes there. Contained -> landed; every ref read and none contains it -> not
  *     landed; otherwise `landing_unknown` (fail closed as unknown, never as "failed"; the revert ref is kept for the
  *     operator).
+ *   - `proveOwedRedLock`: both red lanes' one proof of the lock that is still there on main's current head.
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { type RedLock, readRedLock } from './main-red-lock-ownership.mts'
+import { type RedLock, ciHealMayWaiveRedLock, readRedLock } from './main-red-lock-ownership.mts'
+import { redLockProofDue } from './main-red-lock-proof.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
 import { readLandingPushIncident } from './merge-batch-push-incident.mts'
 import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
@@ -29,6 +30,7 @@ import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { parseRedLock } from './merge-train-red-lock.mts'
 import {
   type MergeOutcomeState,
   type SettledMerge,
@@ -164,6 +166,14 @@ function landingCommit(repo: string, sha: string, ref: string): string {
   return parent.kind === 'exited' && out(parent) === sha ? sha : first
 }
 
+const trackingRef = (base: string) => `refs/remotes/origin/${base}`
+
+/** Fetch origin's `<base>` into its tracking ref; the fault, or null. */
+function fetchBase(repo: string, base: string): string | null {
+  const f = git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${trackingRef(base)}`])
+  return f.kind === 'exited' && f.code === 0 ? null : `fetch origin ${base}: ${describeRun(f)}`
+}
+
 /**
  * Whether `sha` reached `<base>`: the local ref, and origin's when the gate publishes there. Read after a gate child
  * that left no verdict row (red-revert here; red fix-forward's ticket head, merge-train-red-fix-forward.mts).
@@ -177,10 +187,9 @@ export function observeBase(
   const refs = [`refs/heads/${base}`]
   const unread: string[] = []
   if (push) {
-    const tracking = `refs/remotes/origin/${base}`
-    const f = git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${tracking}`])
-    if (f.kind === 'exited' && f.code === 0) refs.push(tracking)
-    else unread.push(`fetch origin ${base}: ${describeRun(f)}`)
+    const fault = fetchBase(repo, base)
+    if (fault === null) refs.push(trackingRef(base))
+    else unread.push(fault)
   }
   for (const ref of refs) {
     const a = git(repo, ['merge-base', '--is-ancestor', sha, ref])
@@ -189,6 +198,79 @@ export function observeBase(
     if (a.kind !== 'exited' || a.code !== 1) unread.push(`${ref}: ${describeRun(a)}`)
   }
   return unread.length ? { kind: 'unknown', detail: unread.join('; ') } : { kind: 'absent' }
+}
+
+type BaseHead =
+  | { readonly kind: 'head'; readonly sha: string }
+  | { readonly kind: 'unknown'; readonly detail: string }
+
+/**
+ * `<base>`'s current head as the refs here say it: the local ref or, where landings publish (`push`), origin's, whichever
+ * contains the other. A ref that cannot be read, or two that diverged, name no head.
+ */
+function baseHead(repo: string, base: string, push: boolean): BaseHead {
+  const refs = [`refs/heads/${base}`, ...(push ? [trackingRef(base)] : [])]
+  const newest = git(repo, ['merge-base', '--independent', ...refs]) // the refs no other one contains
+  if (newest.kind !== 'exited' || newest.code !== 0)
+    return { kind: 'unknown', detail: describeRun(newest) }
+  const [sha, other] = out(newest).split('\n')
+  return sha && !other
+    ? { kind: 'head', sha }
+    : { kind: 'unknown', detail: `${refs.join(' and ')} diverged` }
+}
+
+/**
+ * Prove `main-red.lock` on `<base>`'s current head when it owes that (main-red-lock-proof.mts `redLockProofDue`), and
+ * clear it on a pass; whether it was cleared. The one proof step of both red lanes, run at most once per wake and lane:
+ * only an automated writer's lock (never an operator hold) that names a test or a check, under the consumer flock (busy:
+ * the next wake). A head that cannot be read, or moved during the re-run, clears nothing. A fault is logged and never
+ * blocks the lane around it.
+ */
+export async function proveOwedRedLock(
+  d: {
+    readonly repo: string
+    readonly base: string
+    readonly push: boolean
+    readonly lockFile: string
+    readonly acquireLock: () => { release(): void } | null
+    readonly clearProvenLock: ClearProvenLock
+    readonly log: (line: string) => void
+    readonly now: () => string
+  },
+  stamp: 'stands' | 'judged',
+): Promise<boolean> {
+  try {
+    const lock = readRedLock(d.lockFile)
+    if (!lock || !ciHealMayWaiveRedLock(lock)) return false
+    const named = parseRedLock(lock.text)
+    if (!named.failedTests.length && !named.failedJobs.length) return false
+    const fault = d.push ? fetchBase(d.repo, d.base) : null
+    const head: BaseHead =
+      fault === null ? baseHead(d.repo, d.base, d.push) : { kind: 'unknown', detail: fault }
+    if (head.kind === 'unknown') {
+      d.log(`RED_LOCK_PROOF_WAITS lock=${lock.token} ${d.base} head unknown: ${head.detail}`)
+      return false
+    }
+    if (!redLockProofDue(d.lockFile, lock, head.sha, d.now(), stamp)) return false
+    const flock = d.acquireLock()
+    if (!flock) return false
+    try {
+      d.log(`RED_LOCK_PROVE lock=${lock.token} head=${head.sha.slice(0, 12)}`)
+      const current = () => {
+        const cur = baseHead(d.repo, d.base, d.push)
+        return cur.kind === 'head' && cur.sha === head.sha
+      }
+      return await d.clearProvenLock(
+        cur => cur.ino === lock.ino && cur.text === lock.text && current(),
+        head.sha,
+      )
+    } finally {
+      flock.release()
+    }
+  } catch (err) {
+    d.log(`RED_LOCK_PROVE_FAILED ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
 }
 
 function revertLandingState(row: LandingRow): MergeOutcomeState {
@@ -232,8 +314,6 @@ export async function landRevertBranch(io: {
   readonly sha: string
   /** Land `branch` pinned to its built head `sha` (runWaivingMergeBatch). */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
-  /** Clear the lock `lockToken` once all it names passes on the landed `sha` (main-red-lock-proof.mts). */
-  readonly clearProvenLock: ClearProvenLock
   readonly landingWait: TransientWait
   readonly log: (line: string) => void
 }): Promise<RevertLanding> {
@@ -277,9 +357,6 @@ export async function landRevertBranch(io: {
   )
   switch (seen.kind) {
     case 'landed':
-      // The gate passed before it published, but not necessarily what the lock names: prove that, then clear.
-      if (await io.clearProvenLock(cur => cur.token === lockToken, seen.landedSha))
-        io.log(`RED_REVERT_LOCK_CLEARED branch=${branch}`)
       return { kind: 'landed', landedSha: seen.landedSha }
     case 'absent':
       dropRef()
