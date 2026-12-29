@@ -3,17 +3,13 @@
 // Also: the installer took an older commit because the newer ones had no server images yet (`behind` in install.json). The first
 // `kovo setup` or `kovo status` envelope after the install says so, since an agent never reads the installer's stderr.
 import { writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { npmProgram } from './user-command.mjs'
 import { commandOnPath } from './util.mjs'
-import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun } from './version.mjs'
+import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun, isPlaced } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
 
-/** Moves the server to the newest release without installing a CLI: right for a CLI that `npx` runs. */
-export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
-const GLOBAL_NPM_COMMAND = 'npm install -g @kovo-sh/cli@latest'
-/** `latest` is older than a prerelease until its release is out. This puts the newest prerelease in the place of the installed one. */
-const PRERELEASE_COMMAND = 'npx @kovo-sh/cli@next setup'
 const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /**
@@ -63,12 +59,17 @@ export function updateCommand(ctx, newer = 'unknown') {
   // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
   // the server back.
   const dir = ctx.installDir ?? INSTALL_DIR
-  if (basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo') {
+  if (isPlaced(dir)) {
+    // `latest` is older than a prerelease until its release is out: `next` puts the newest prerelease in its place.
     const stay = newer === 'unknown' && CLI_VERSION.includes('-')
-    return { kind: 'command', command: stay ? PRERELEASE_COMMAND : reinstallCommand(ctx, null) }
+    return { kind: 'command', command: stay ? `${npmProgram(ctx, 'npx')} @kovo-sh/cli@next setup` : reinstallCommand(ctx, null) }
   }
   const global = dir.split(/[\\/]/).includes('node_modules') && !isNpxRun(dir)
-  return { kind: 'command', command: global ? GLOBAL_NPM_COMMAND : UPGRADE_COMMAND }
+  // For a CLI that npx runs, `upgrade` moves the server to the newest release and installs no CLI.
+  const command = global
+    ? `${npmProgram(ctx, 'npm')} install -g @kovo-sh/cli@latest`
+    : `${npmProgram(ctx, 'npx')} @kovo-sh/cli@latest upgrade`
+  return { kind: 'command', command }
 }
 
 /** How an install that names one commit or release gets another Kovo. @param {string} what */

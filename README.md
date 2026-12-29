@@ -103,6 +103,8 @@ npx @kovo-sh/cli doctor      # check Docker, compose, health, and isolation (doc
 npx @kovo-sh/cli scan --origin https://staging.example.com --fail-on high --sarif kovo.sarif
 ```
 
+On Windows, type `npx.cmd` in place of `npx`: PowerShell's default settings do not run plain `npx`.
+
 `kovo login` creates a new sign-in link, `kovo runs list|inspect|export` browses results, and `kovo down` stops the stack without deleting your data. See [packages/cli/README.md](packages/cli/README.md) for details.
 
 To work on findings from a coding agent, register the CLI's MCP server. It provides `kovo_list_findings`, `kovo_get_finding`, `kovo_verify_fix`, and `kovo_triage_finding`, and it redacts secrets from every result. For Cursor, Windsurf, and Antigravity setup, see [Coding agents (MCP)](packages/cli/README.md#coding-agents-mcp).
@@ -119,6 +121,8 @@ When a new release is out, a small **Update** pill appears in the sidebar. Kovo 
 npx @kovo-sh/cli@latest upgrade      # npx: refuses while a scan is running (--force to override)
 docker compose up -d --pull always   # Option A installs: run in the directory that holds docker-compose.yml
 ```
+
+On Windows, type `npx.cmd` and `npm.cmd` in place of `npx` and `npm`: PowerShell's default settings do not run them without `.cmd`.
 
 If you installed the CLI, update it first: run the install script again and then `kovo setup`, or run `npm install -g @kovo-sh/cli@latest` and then `kovo upgrade`.
 

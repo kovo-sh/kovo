@@ -535,6 +535,6 @@ async function loginStack(ctx, flags) {
 }
 
 export {
-  RELEASES_LATEST_API, UPGRADE_COMMAND, compareReleaseTags, fetchLatestReleaseTag, maybePrintUpdateHint,
+  RELEASES_LATEST_API, compareReleaseTags, fetchLatestReleaseTag, maybePrintUpdateHint,
 } from './stack-release.mjs'
 export { cmdUpgrade, detectActiveScans, listActiveScans } from './stack-upgrade.mjs'

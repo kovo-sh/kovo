@@ -115,8 +115,54 @@ function hasKovoBlock(ctx, file) {
   return begin !== -1 && lines.indexOf(MARK_END, begin + 1) !== -1
 }
 
-/** The installed `kovo` by its full path, as a terminal takes it. It works before `~/.kovo/bin` is on the PATH. @param {{ platform: string }} ctx */
-export const fullPathKovo = ctx => (ctx.platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd"' : '~/.kovo/bin/kovo')
+/**
+ * A Windows path that PowerShell and `cmd.exe` both read as one plain word, so it starts the program in either. Any other
+ * character (a space, `&`, `(`, `'`, `$`, `%`, ...) needs quotes, and a quoted program needs `&` in PowerShell, which `cmd.exe`
+ * does not know: then each shell has its own form.
+ */
+const WINDOWS_WORD = /^[A-Za-z]:(?:\\[\p{L}\p{N}\p{M}._~-]+)+$/u
+const POWERSHELL_KOVO = '& "$HOME\\.kovo\\bin\\kovo.cmd"'
+const CMD_KOVO = '"%USERPROFILE%\\.kovo\\bin\\kovo.cmd"'
+
+/**
+ * The installed `kovo` by its full path, as a terminal takes it. It works before `~/.kovo/bin` is on the PATH. On Windows a
+ * user folder with a space or a sign in its name gives the PowerShell form, and {@link windowsNotes} the one for `cmd.exe`. So
+ * do arguments quoted for PowerShell: `cmd.exe` would hand them on with the wrong quotes, and refuses the whole line this way.
+ * @param {{ platform: string, homedir?: string }} ctx @param {string} [args] the rest of the printed line
+ */
+export function fullPathKovo(ctx, args = '') {
+  if (ctx.platform !== 'win32') return '~/.kovo/bin/kovo'
+  const path = `${ctx.homedir}\\.kovo\\bin\\kovo.cmd`
+  return WINDOWS_WORD.test(path) && !args.includes(`'"`) ? path : POWERSHELL_KOVO
+}
+
+/** A program by its path; the PowerShell form when no single one does. @param {string} path */
+export const windowsProgram = path => (WINDOWS_WORD.test(path) ? path : `& ${powerShellString(path)}`)
+
+/** npm's own programs. PowerShell takes `npx.ps1` before `npx.cmd`. @param {{ platform: string }} ctx @param {'npm' | 'npx'} program */
+export const npmProgram = (ctx, program) => (ctx.platform === 'win32' ? `${program}.cmd` : program)
+
+const NPX_CMD = "Type `.cmd` with npx and npm on Windows: PowerShell's default settings do not run them without it."
+
+/**
+ * What a reader on Windows has to know about the commands in `text`.
+ * @param {string} text @returns {{ code: string, message: string }[]}
+ */
+export function windowsNotes(text) {
+  return [
+    ...(text.includes(POWERSHELL_KOVO)
+      ? [{ code: 'cmd_form', message: `\`${POWERSHELL_KOVO}\` is for PowerShell. In cmd, type \`${CMD_KOVO}\` in its place.` }]
+      : []),
+    ...(/\bkovo(?:\.cmd"?)? [^\n`]*'"/.test(text)
+      ? [{ code: 'cmd_quotes', message: `A value between \`'"\` and \`"'\` is quoted for PowerShell. In cmd, type only the \`"\`.` }]
+      : []),
+    ...(/\bnp[mx]\.cmd /.test(text) ? [{ code: 'npx_cmd', message: NPX_CMD }] : []),
+  ]
+}
+
+/** A help text for this system. @param {{ platform: string }} ctx @param {string} text */
+export const helpFor = (ctx, text) =>
+  ctx.platform === 'win32' && /\bnpx /.test(text) ? `${text.replace(/\bnpx /g, 'npx.cmd ')}\n\n${NPX_CMD}` : text
 
 /**
  * The kovo command the user types in their own terminal, shaped for their login shell (`SHELL` on this machine).
@@ -127,7 +173,8 @@ export const fullPathKovo = ctx => (ctx.platform === 'win32' ? '& "$HOME\\.kovo\
  */
 export function userKovoCommand(ctx, args) {
   const command = kovoCommand(args, ctx)
-  const absolute = /** @type {UserCommand} */ ({ kind: 'absolute', command: `${fullPathKovo(ctx)}${command.slice('kovo'.length)}` })
+  const rest = command.slice('kovo'.length)
+  const absolute = /** @type {UserCommand} */ ({ kind: 'absolute', command: `${fullPathKovo(ctx, rest)}${rest}` })
   if (ctx.platform === 'win32') return absolute
   const shell = String(ctx.env.SHELL ?? '').split('/').pop()
   const home = ctx.homedir

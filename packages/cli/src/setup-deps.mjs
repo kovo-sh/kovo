@@ -58,7 +58,9 @@ export async function pickApp(ctx, flags, deps, interactive) {
     ...(current
       ? [remediation('Use the current repository', 'kovo setup --json --app-current')]
       : []),
-    remediation('Choose a folder, a GitHub repository or a running app', 'kovo setup'),
+    remediation('Use another folder on this computer', 'kovo setup --json --app-folder <path>'),
+    remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>'),
+    remediation('Use an app that already runs', 'kovo setup --json --app-url <url>'),
   ]
   if (!choice && interactive) choice = await askApp(deps, current)
   if (!choice)

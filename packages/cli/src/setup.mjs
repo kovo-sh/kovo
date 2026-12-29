@@ -92,6 +92,7 @@ import {
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
+import { otherKovoWarnings } from './which-kovo.mjs'
 import { explicitApp, setupDeps } from './setup-deps.mjs'
 
 /** Step progress lines; `model_key` depends on the key source (`modelKeyProgress`). */
@@ -103,6 +104,9 @@ const progress = {
   lab_boot: 'Starting the app in the lab (typically a few minutes)',
   ready: 'Finishing setup (a few seconds)',
 }
+/** The guide gives an agent this sentence for the user (docs/llms-install.md); whoever runs setup without one reads it here. */
+const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
+  'dialog closes by itself after that.'
 /** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
 
 export { onboardingCommand } from './setup-envelope.mjs'
@@ -115,7 +119,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   return onboardingCommand(windowed ? windowOutput(ctx, process.stderr.columns ?? null) : ctx, flags, 'setup', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
-    const emit = chosenAppEmit(withInstallBehind(plainEmit, ctx), ctx, deps, home)
+    /** @type {{ code: string, message: string }[]} */
+    let others = []
+    const say = (status, message, data = {}, fixes = [], warnings = []) => plainEmit(status, message, data, fixes, [...warnings, ...others])
+    const emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
     const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
     const surface = setupSurface(ctx, flags, tty)
     const interactive = surface.kind === 'terminal'
@@ -150,6 +157,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       deps.connectOpenRouter = (c, conn, options) => connect(c, conn, { ...options, readStdin })
       deps.prepareOpenRouter = (c, options) => prepare(c, { ...options, readStdin })
     }
+    others = await otherKovoWarnings(ctx)
     const lock = acquireSetupLock(home, ctx.now())
     if (lock.kind === 'busy') {
       const { pid, step, startedAt } = lock.owner
@@ -168,6 +176,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       if (!print) return
       const text = step === 'model_key' ? modelKeyProgress(modelKeySource(ctx, home, flags)) : progress[step]
       if (interactive) ctx.err(`[kovo] ${text}`)
+      if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
       // The window re-polls a running job: print each step line once.
       if (window && shown !== step) ctx.err(windowProgressLine(SETUP_STEPS, step, text))
       shown = step
