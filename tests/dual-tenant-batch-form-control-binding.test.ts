@@ -112,6 +112,13 @@ describe('a form batch narrowed to the foreign id confirms', () => {
       { path: `${PATH}?op=read`, body: `ids=${FOREIGN}` },
       { path: `${PATH}?op=read`, body: `ids=${OWN}&ids=${FOREIGN}` },
     ],
+    'repeated form ids beside JSON text that holds no list': [
+      { path: `${PATH}?view=${encodeURIComponent('{"tags":[]}')}`, body: `ids=${FOREIGN}` },
+      {
+        path: `${PATH}?view=${encodeURIComponent('{"tags":[]}')}`,
+        body: `ids=${OWN}&ids=${FOREIGN}`,
+      },
+    ],
     'repeated form ids': [{ body: `action=read&ids=${FOREIGN}` }, { body: both }],
     'bracketed form ids beside other members': [
       { body: `ids[]=${FOREIGN}&action=read&view[mode]=full` },
@@ -249,6 +256,25 @@ describe('a form control that is another request, or has no single reading, neve
           { path: `${PATH}?${ops}`, body: `ids=${FOREIGN}` },
           { path: `${PATH}?${ops}`, body: `ids=${OWN}&ids=${FOREIGN}` },
         ] as const,
+      ]),
+    ),
+    // One JSON-text item holds no comma, yet an app that parses the value gives it to the first id alone.
+    ...Object.fromEntries(
+      ['["delete"]', '{"ops":["delete"]}'].flatMap(ops => [
+        [
+          `form ids beside the JSON text ${ops} of the query`,
+          [
+            { path: `${PATH}?ops=${encodeURIComponent(ops)}`, body: `ids=${FOREIGN}` },
+            { path: `${PATH}?ops=${encodeURIComponent(ops)}`, body: `ids=${OWN}&ids=${FOREIGN}` },
+          ] as const,
+        ],
+        [
+          `form ids beside the JSON text ${ops} of the form`,
+          [
+            { body: `ids=${FOREIGN}&ops=${encodeURIComponent(ops)}` },
+            { body: `ids=${OWN}&ids=${FOREIGN}&ops=${encodeURIComponent(ops)}` },
+          ] as const,
+        ],
       ]),
     ),
     // The id list repeats its key or joins its items; the operation list beside it is comma-joined.

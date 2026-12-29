@@ -188,6 +188,23 @@ function itemsOf(v: unknown): readonly unknown[] | null {
   return Array.from(v.slice(1).split(','), part => `s${part.trim()}`)
 }
 
+/**
+ * Whether a string leaf is itself JSON text that holds a list, as a server that parses the value reads it: `["delete"]`
+ * has no comma, yet gives its operation to the first id alone.
+ */
+function spellsList(v: unknown): boolean {
+  if (typeof v !== 'string' || !v.startsWith('s')) return false
+  const json = parseWireJsonText(v.slice(1))
+  return json.kind === 'unique' && holdsList(['', spelledJsonReading(json)])
+}
+/** Whether the member `k` is a list: a non-empty one (comma-joined or JSON text too), or one item by its position. */
+const isListMember = ([k, v]: readonly [string, unknown]): boolean =>
+  namesListItem(k) || (itemsOf(v)?.length ?? 0) > 0 || spellsList(v)
+/** {@link isListMember} at any depth. */
+function holdsList(m: readonly [string, unknown]): boolean {
+  return isListMember(m) || (isRecord(m[1]) && Object.entries(m[1]).some(holdsList))
+}
+
 /** `v` with every leaf naming an id of `from` renamed to `to` (its string / number type kept). */
 function renameIds(v: unknown, from: ReadonlySet<string>, to: string): unknown {
   if (typeof v === 'string') return from.has(v.slice(1)) ? `${v[0]}${to}` : v
@@ -244,18 +261,10 @@ function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number 
   const right = c as Record<string, unknown>
   const members = isRecord(b) ? Object.entries(b) : [],
     cut = members.find(([k, v]) => itemsOf(v) !== null && !same(v, right[k]))?.[0]
-  const zips = ([k, v]: readonly [string, unknown]): boolean =>
-    k !== cut && ((itemsOf(v)?.length ?? 0) > 0 || namesListItem(k))
-  if (cut !== undefined && members.some(zips)) return null
+  if (cut !== undefined && members.some(m => m[0] !== cut && isListMember(m))) return null
   const counts = Object.entries(b as object).map(([k, v]) => narrowedCarriers(v, right[k], ids))
   return counts.reduce((sum, n) => (sum === null || n === null ? null : sum + n), 0)
 }
-
-/** Whether the member `k` holds a non-empty list (comma-joined too) or names a list position, at any depth. */
-const holdsList = ([k, v]: readonly [string, unknown]): boolean =>
-  namesListItem(k) ||
-  (itemsOf(v)?.length ?? 0) > 0 ||
-  (isRecord(v) && Object.entries(v).some(holdsList))
 
 const targetOf = (s: BindingStep): string => s.pathAndQuery ?? s.route ?? '/'
 /** One decoded protocol operation, sent by one method to one byte-exact path. */
