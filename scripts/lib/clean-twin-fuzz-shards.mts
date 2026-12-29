@@ -304,7 +304,7 @@ interface ScopedLane {
  *   an idempotency store answered);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`;
- *   an unlock the member then loses);
+ *   an unlock the member then loses) and the Family DV mutators (a later write that leaves the role in place);
  * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
  *   opens the replayed object by the link it already holds);
  * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
@@ -433,8 +433,10 @@ export function fuzzScopedSeeds(
     {
       lane: 'wire-rbac',
       fixtures: corpus.wireRbac,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        ['r305_bi_wire_rbac_binding', 'r305_dv_wire_rbac_take_back'].includes(
+          mutatorCategoryOf(m.name),
+        ),
       ),
       evaluate: evaluateFuzzSubject,
     },
