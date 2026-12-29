@@ -6,9 +6,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { join, resolve } from 'node:path'
-import type { Duplex } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { assertNever } from './gate.mts'
 import type { DecoyResource } from './repo-noise.mts'
@@ -45,6 +44,25 @@ export interface GauntletServer {
   close(): Promise<void>
 }
 
+/**
+ * Arm `server` (before it listens) and return its close: every connection still open, idle keep-alive and upgraded ones
+ * included, is reset instead of closed. A normal close leaves one kernel TIME_WAIT entry per connection for a minute,
+ * thousands per smoke run. Requests keep reusing pooled connections: `connection: close` would add an entry per request.
+ */
+function closeByReset(server: Server): () => Promise<void> {
+  const open = new Set<Socket>()
+  server.on('connection', (socket: Socket) => {
+    open.add(socket)
+    socket.once('close', () => open.delete(socket))
+  })
+  return () =>
+    new Promise<void>(done => {
+      // Reset first: `server.close()` closes idle connections itself, the ordinary way.
+      for (const socket of open) socket.resetAndDestroy()
+      server.close(() => done())
+    })
+}
+
 /** Repo dirs already imported by this process: ESM caches by URL, so a rewritten dir would serve stale modules. */
 const SERVED_REPO_DIRS = new Set<string>()
 
@@ -65,28 +83,15 @@ export async function serveRepoApp(
   if (!isAppModule(mod)) throw new Error(`flash-gauntlet: ${entry} does not export createApp()`)
   const app = mod.createApp({ principals })
   const server: Server = createServer(app)
-  // `closeAllConnections` forgets a socket once it upgraded, so upgraded sockets are ended here.
-  const upgraded = new Set<Duplex>()
-  if (app.onUpgrade !== undefined) {
-    const { onUpgrade } = app
-    server.on('upgrade', (req, socket, head) => {
-      upgraded.add(socket)
-      socket.once('close', () => upgraded.delete(socket))
-      onUpgrade(req, socket, head)
-    })
-  }
+  const close = closeByReset(server)
+  if (app.onUpgrade !== undefined) server.on('upgrade', app.onUpgrade)
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     origin,
     principals,
     entrySha256,
-    close: () =>
-      new Promise<void>(done => {
-        for (const socket of upgraded) socket.destroy()
-        server.closeAllConnections()
-        server.close(() => done())
-      }),
+    close,
   }
 }
 
@@ -203,14 +208,12 @@ export async function openCallbackSink(target: GauntletTarget): Promise<Callback
     res.writeHead(200, { 'content-type': 'text/plain' })
     res.end(secretOf(token))
   })
+  const reset = closeByReset(server)
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   let closed: Promise<void> | null = null
   const close = (): Promise<void> => {
-    closed ??= new Promise<void>(done => {
-      server.closeAllConnections()
-      server.close(() => done())
-    })
+    closed ??= reset()
     return closed
   }
   target.signal.addEventListener('abort', () => void close(), { once: true })
