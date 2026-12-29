@@ -21,6 +21,9 @@ import {
 
 const BEARER_CARRIER: JsonTokenCarrier = { kind: 'authorization', scheme: 'Bearer' }
 
+const isBearer = (carrier: JsonTokenCarrier): boolean =>
+  carrier.kind === 'authorization' && carrier.scheme.toLowerCase() === 'bearer'
+
 /** The one request header that carries `token`. */
 export function tokenHeader(
   carrier: JsonTokenCarrier,
@@ -62,9 +65,8 @@ function buildJsonTokenSession(
   bundle?: PersonaCredentialBundle,
 ): MintedPersonaSession {
   const { name, value } = tokenHeader(carrier, token)
-  const isBearer = carrier.kind === 'authorization' && carrier.scheme.toLowerCase() === 'bearer'
   return {
-    ...(isBearer
+    ...(isBearer(carrier)
       ? { headerType: 'bearer' as const, value: token }
       : { headerType: 'header' as const, headerName: name, value }),
     expiresAt: earliestJwtExpMs([token]) ?? undefined,
@@ -159,7 +161,7 @@ export interface JsonLoginSessionInputs {
   readonly loginUrl: URL
   readonly csrfCookies: readonly PersonaCookieRecord[]
   readonly tokenJsonPath: string | undefined
-  /** Operator-declared token header; `undefined` = `Bearer`, or what the app's own `401` challenge names. */
+  /** Operator-declared token header; `undefined` = what the app's own `401` challenge names, then `Bearer`. */
   readonly tokenCarrier: JsonTokenCarrier | undefined
   readonly refreshToken: string | null
   /** Submitted secrets that must never be mistaken for a minted credential. */
@@ -302,13 +304,14 @@ async function readLoginToken(
   const hasCookieSession = Boolean(bundle?.cookies?.length)
   const { probe } = inputs
   let carrier = declared ?? BEARER_CARRIER
+  let followsChallenge = declared === undefined
   const replay =
     probe &&
     (async (bearer: string | null, withSession: boolean, purpose: TokenReplayPurpose) => {
       const credential = bearer === null ? null : tokenHeader(carrier, bearer)
       const answer = await probe(credential, withSession ? bundle : undefined, purpose)
       // The baseline opens every pass, so decoys and candidate alike go under the scheme its own refusal asked for.
-      if (declared === undefined && bearer === null && answer?.status === 401) {
+      if (followsChallenge && bearer === null && answer?.status === 401) {
         const scheme = challengedTokenScheme({
           'www-authenticate': answer.wwwAuthenticate ?? undefined,
         })
@@ -318,7 +321,14 @@ async function readLoginToken(
     })
   // A candidate replay cannot confirm never becomes the bearer: with login cookies the login stands or falls by them
   // (`cookieStanding`); without any it fails closed.
-  const selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
+  let selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
+  // A challenge may name only the gateway's scheme (`Negotiate`) while the API behind it takes `Bearer`: a scheme that
+  // confirmed nothing gives way to it. This is a whole selection of its own, with its own baseline and decoys.
+  if (!selection.token && followsChallenge && !isBearer(carrier)) {
+    followsChallenge = false
+    carrier = BEARER_CARRIER
+    selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
+  }
   if (selection.token) {
     const { value: token, path } = selection.token
     return { token, standing: { kind: 'replay_confirmed_token', path }, carrier }
