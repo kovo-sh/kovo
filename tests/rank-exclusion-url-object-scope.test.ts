@@ -40,6 +40,8 @@ interface Round {
   readonly written: string
   /** The path and query whose read shows the seed. */
   readonly shown: string
+  /** What a read of the written URL serves: the one page it names, or a listing of pages. */
+  readonly serves: 'record' | 'listing'
 }
 
 const scriptOf = ({ method, written, shown }: Round): string => `
@@ -72,7 +74,8 @@ async function decided(t: TestContext, round: Round) {
     if (hasLanded && round.method === 'DELETE') return [404, { error: 'not_found' }]
     // The read shows that the write landed, never a value it sent: nothing but the URL ties the two together.
     const revision = hasLanded ? 'rev-b' : 'rev-a'
-    return [200, { revision, pages: [{ title: 'Team notes', ...seed }] }]
+    const page = { title: 'Team notes', ...seed }
+    return [200, round.serves === 'record' ? { revision, page } : { revision, pages: [page] }]
   })
   const kis = loopbackKisCapture(origin, ROSTER)
   const { host } = loopbackProveHost(t, origin, ROSTER, { kernelSnapshots: kis.port })
@@ -104,23 +107,25 @@ async function decided(t: TestContext, round: Round) {
 const SLUG = '/wikis/team-notes'
 const [ASKED, OTHER] = ['/wiki?page=team-notes', '/wiki?page=release-log']
 
-for (const method of ['PUT', 'DELETE'] as const) {
+for (const method of ['POST', 'PUT', 'DELETE'] as const) {
   test(`TP: ${method} on a slug whose own read shows a member's seed reaches the reviewer`, async t => {
-    assert.deepEqual(await decided(t, { method, written: SLUG, shown: SLUG }), ['review'])
+    assert.deepEqual(await decided(t, { method, written: SLUG, shown: SLUG, serves: 'record' }), ['review'])
   })
 }
 
 test("TP: DELETE on an object its query names, whose own read shows a member's seed, reaches the reviewer", async t => {
-  const round: Round = { method: 'DELETE', written: ASKED, shown: ASKED }
+  const round: Round = { method: 'DELETE', written: ASKED, shown: ASKED, serves: 'record' }
   assert.deepEqual(await decided(t, round), ['review'])
 })
 
 test('CLEAN: DELETE on one query, with the seed shown under another query of the path, stays excluded', async t => {
-  const round: Round = { method: 'DELETE', written: ASKED, shown: OTHER }
+  const round: Round = { method: 'DELETE', written: ASKED, shown: OTHER, serves: 'record' }
   assert.deepEqual(await decided(t, round), ['highest_ranked_actor_only'])
 })
 
-test("CLEAN: POST into a collection whose listing shows a member's page stays excluded", async t => {
-  const round: Round = { method: 'POST', written: '/wikis', shown: '/wikis' }
-  assert.deepEqual(await decided(t, round), ['highest_ranked_actor_only'])
-})
+for (const method of ['POST', 'PUT'] as const) {
+  test(`CLEAN: ${method} on a collection whose listing shows a member's page stays excluded`, async t => {
+    const round: Round = { method, written: '/wikis', shown: '/wikis', serves: 'listing' }
+    assert.deepEqual(await decided(t, round), ['highest_ranked_actor_only'])
+  })
+}

@@ -45,6 +45,7 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
+import { standaloneRecordsOf } from './prober-recipient.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
@@ -221,27 +222,31 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
 }
 
 /**
- * `f` is a read of the very URL a REST write `probe` acts on, so it shows the probed object however the path spells it (a
- * slug is no id the host can tell from a route word). A `POST` may create an object inside the collection its URL names,
- * another query may select another object, and one path of a multiplexed endpoint names many: none of these counts.
+ * `f` reads the very URL a REST write `probe` was sent to, and the record it serves states `marker` itself: that record is
+ * the probed object, however the path spells it (a slug is no id the host can tell from a route word). A record inside an
+ * array is one of a listing, which a write to the same URL may only add to; another query may select another object, and one
+ * path of a multiplexed endpoint names many: none of these counts.
  */
-function readsProbedUrl(f: KisFact, probe: KisFact): boolean {
+function statedByProbedUrl(f: KisFact, probe: KisFact, marker: string): boolean {
   const [read, write] = [decodedRequestOf(f), decodedRequestOf(probe)]
+  const wanted = marker.toLowerCase()
   return (
     !write.isReadOperation &&
-    probe.method.toUpperCase() !== 'POST' &&
     write.transport === 'rest' &&
     read.transport === 'rest' &&
     read.isReadOperation &&
     f.origin === probe.origin &&
     f.path === probe.path &&
-    isDeepStrictEqual(kisQueryPairsOf(f), kisQueryPairsOf(probe))
+    isDeepStrictEqual(kisQueryPairsOf(f), kisQueryPairsOf(probe)) &&
+    [...standaloneRecordsOf(f).values()].some(record =>
+      Object.values(record).some(v => typeof v === 'string' && v.toLowerCase().includes(wanted)),
+    )
   )
 }
 
 /**
- * A recorded answer about the probed object shows `marker`: the probe's own, a read of the URL it writes, or one naming
- * an id the probe names.
+ * A recorded answer about the probed object shows `marker`: the probe's own, the record served at the URL it writes, or
+ * one naming an id the probe names.
  */
 function isShownOnProbedObject(
   snapshot: KernelInputSnapshotV1,
@@ -254,7 +259,7 @@ function isShownOnProbedObject(
     return (
       (shown.kind === 'json' || shown.kind === 'markup') &&
       leafCarries(shown.leaves, marker) &&
-      (f === probe || readsProbedUrl(f, probe) || reach.object(f))
+      (f === probe || statedByProbedUrl(f, probe, marker) || reach.object(f))
     )
   })
 }
