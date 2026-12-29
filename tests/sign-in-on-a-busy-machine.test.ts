@@ -60,8 +60,7 @@ function tellsLate(
         const session = await newCDPSession.call(context, page)
         const [send, on] = [session.send.bind(session), session.on.bind(session)]
         return Object.assign(session, {
-          send: async (method: string, params?: object) =>
-            await send(method, params).finally(late),
+          send: async (method: string, params?: object) => await send(method, params).finally(late),
           on: (event: string, listener: Listener) =>
             on(event, value => void late().then(() => listener(value))),
         })
