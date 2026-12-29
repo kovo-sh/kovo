@@ -44,6 +44,7 @@ function providerOver(t: TestContext, repo: boolean) {
     reposDir: repo ? dir : null,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       openSession: async () => ({
         close: async () => undefined,

@@ -572,6 +572,7 @@ test('worker attribution counts the session ids a real worker-shell-pool opens (
     reposDir: null,
     capacity: 1,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
   })
   t.after(() => pool.close())
   const signal = new AbortController().signal

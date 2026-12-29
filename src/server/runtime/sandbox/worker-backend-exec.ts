@@ -14,6 +14,7 @@ import { readMountedIpcRef } from './worker-ipc.ts'
 import { removeDeadIpcDirs } from './owned-shm-dir.ts'
 import { disposePtcHostDir } from './worker-backend-docker.ts'
 import { removeContainerConfirmed, type WorkerRemoval } from './worker-backend-portability.ts'
+import { SLOW_WORKER_START, WorkerCreate } from './worker-create-wait.ts'
 import { typedErrorLinkOf } from './worker-sandbox-startup-error.ts'
 import {
   jobSchema,
@@ -139,6 +140,8 @@ export class WorkerContainerCore {
   readonly spawnSession: (name: string) => ChildProcess
   private readonly runRepoSnapshots = new Map<string, RunRepoSnapshotLease>()
   readonly activeContainers = new Set<string>()
+  /** Containers whose removal is unconfirmed, with the release of their host dirs: every sweep tries again. */
+  private readonly retained = new Map<string, () => void>()
   private readonly removals = new Map<string, Promise<WorkerRemoval>>()
 
   constructor(
@@ -303,7 +306,8 @@ export class WorkerContainerCore {
 
   /**
    * Remove a container, then release the host dirs mounted into it and drop it from both ledgers, only once it is
-   * confirmed gone. A `retained` container may still write to its mounts, so all of them stay for the exit reaper.
+   * confirmed gone. A `retained` container may still write to its mounts, so all of them stay for a later sweep or the
+   * exit reaper.
    */
   async teardownContainer(name: string, releaseHostDirs: () => void): Promise<void> {
     const removal = await this.removeContainer(name)
@@ -311,11 +315,14 @@ export class WorkerContainerCore {
       case 'gone':
         this.activeContainers.delete(name)
         this.host.liveContainers.delete(name)
+        this.retained.delete(name)
         releaseHostDirs()
         return
       case 'retained':
+        if (this.retained.has(name)) return
+        this.retained.set(name, releaseHostDirs)
         console.warn(
-          `[worker-docker] container ${removal.name} not confirmed removed; left to the exit reaper:`,
+          `[worker-docker] container ${removal.name} not confirmed removed; left to the next sweep or the exit reaper:`,
           removal.error,
         )
         return
@@ -324,6 +331,13 @@ export class WorkerContainerCore {
         throw new Error(`unhandled worker removal ${JSON.stringify(unreachable)}`)
       }
     }
+  }
+
+  /** Try the unconfirmed removals again: an engine that did not answer then may do so now. */
+  async removeRetained(): Promise<void> {
+    await Promise.all(
+      [...this.retained].map(([name, release]) => this.teardownContainer(name, release)),
+    )
   }
 
   private removeContainer(name: string): Promise<WorkerRemoval> {
@@ -382,11 +396,11 @@ export class WorkerContainerCore {
     signal.throwIfAborted()
     const name = 'kovo-' + randomUUID()
     const timeoutMs = (job.timeoutMs ?? 60_000) + 10_000
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     // Spilled bodies are read from the host dir mounted at /kovo-ipc (never `docker exec`).
     const scratchSessionId = `run-${randomUUID()}`
     let ipcDir: string | undefined
     let repos: ReposAcquisition = { kind: 'not_requested' }
+    const create = new WorkerCreate()
     this.activeContainers.add(name)
     this.host.trackLiveContainer(name)
     try {
@@ -394,10 +408,14 @@ export class WorkerContainerCore {
       this.host.trackLiveStagedRepoDir(ipcDir)
       repos = this.acquireReposForCall(options, scratchSessionId)
       const effectiveOptions = withStagedRepos(options, repos)
-      await this.docker(
+      await create.run(
+        this.docker,
         this.containerCreateArgs(name, job.assignmentId, [], effectiveOptions, ipcDir),
-        deadline,
+        signal,
+        () => console.warn(`[worker-docker] ${SLOW_WORKER_START}`),
       )
+      // The job's own limit: it starts with the job, not with a create that a busy engine takes its time for.
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       const result = await this.docker(
         ['container', 'start', '--attach', '--interactive', name],
         deadline,
@@ -410,10 +428,12 @@ export class WorkerContainerCore {
       return resultSchema.parse(parsed)
     } finally {
       // The container goes first: it may still write to its mounts, and it stays in the live ledger until it is gone.
-      await this.teardownContainer(name, () => {
-        disposePtcHostDir(this.host, ipcDir)
-        if (repos.kind === 'staged') repos.release()
-      })
+      await create.remove(() =>
+        this.teardownContainer(name, () => {
+          disposePtcHostDir(this.host, ipcDir)
+          if (repos.kind === 'staged') repos.release()
+        }),
+      )
     }
   }
 }

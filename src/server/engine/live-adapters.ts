@@ -20,6 +20,7 @@ import {
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { SLOW_WORKER_START } from '../runtime/sandbox/worker-create-wait.ts'
 import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
@@ -309,6 +310,7 @@ export function buildV9LiveSeam(
           onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
             error: err instanceof Error ? err.message : String(err),
           }),
+        onSlowStart: () => onEvent('v9.worker_shell_pool.slow_start', SLOW_WORKER_START, {}),
       })
     : null
 

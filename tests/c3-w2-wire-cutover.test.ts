@@ -82,6 +82,7 @@ function workspaceOver(
     reposDir: repo,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id: string, _signal: AbortSignal, options: WorkerSessionOptions) {
         const scratchDir = options.scratchDir ?? mkdtempSync(join(dir, 'container-tmp-'))

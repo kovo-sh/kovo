@@ -314,7 +314,8 @@ function workerPullTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEn
 const abortError = (signal: AbortSignal): Error =>
   signal.reason instanceof Error ? signal.reason : new Error('Aborted')
 
-async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+/** `promise`, or the abort of `signal`, whichever comes first; the promise itself goes on. */
+export async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) throw abortError(signal)
   let onAbort = () => {}
   const aborted = new Promise<never>((_resolve, reject) => {

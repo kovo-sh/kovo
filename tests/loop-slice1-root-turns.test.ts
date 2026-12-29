@@ -110,6 +110,7 @@ async function runRoot(t: TestContext, turns: readonly Turn[]) {
   const pool = createWorkerShellPool({
     ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 2 },
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       openSession: async () => ({
         shellExec: async ({ command }) => {
