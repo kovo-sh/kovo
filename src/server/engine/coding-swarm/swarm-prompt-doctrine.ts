@@ -35,8 +35,8 @@ export const SWARM_IMPACT_GOAL =
 /** The scoring objective (every static head): a prove round confirms, or seals the served effect for policy review. */
 const SCORING_OBJECTIVE =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
-  'one can still seal the live effect (`effect_policy_open`) policy review requires: seal each served effect once, ' +
-  'even with no wire denial. Probe with the ' +
+  'one can seal the live effect (`effect_policy_open`) policy review requires: seal it once per owner role and defect, ' +
+  'even with no denial. Probe with the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Both static heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */

@@ -20,6 +20,7 @@ import {
   type CanonicalOperationKey,
   type PathReading,
 } from '../../core/url/lead-operation-key.ts'
+import { outcomeFromHttpStatus } from '../../protocol/wire-error.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -111,6 +112,8 @@ type WireState =
   /** Several personas were served, no two in one state universe: worth one replay in one state, and no evidence yet. */
   | 'cross_universe_2xx_unproved'
   | 'unsent_write_beside_2xx'
+  /** Sent, never served, and answered `400` / `422`: the target refused the request's input. */
+  | 'refused_write_400_422'
   | 'single_persona_write_unproved'
   | 'redirected_write_unproved'
   | 'single_persona_read_unproved'
@@ -125,6 +128,11 @@ const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =
       .filter(([, statuses]) => statuses.some(is2xx))
       .map(([persona]) => canonicalPersonaId(persona)),
   ).size
+
+const hasInputRefusal = ({ answeringPersonas }: OpenOperationRow): boolean =>
+  Object.values(answeringPersonas).some(drawn =>
+    drawn.some(status => outcomeFromHttpStatus(status) === 'invalid'),
+  )
 
 export function wireStateOf({
   row,
@@ -143,6 +151,7 @@ export function wireStateOf({
       return isWrite ? 'redirected_write_unproved' : 'redirected_read_unproved'
     case 'unserved':
       if (!isWrite) return 'unsent_read'
+      if (hasInputRefusal(row)) return 'refused_write_400_422'
       return sibling2xxPersonas.length > 0 ? 'unsent_write_beside_2xx' : 'unsent_write'
     default:
       return assertNever(row.personaCoverage, 'PersonaCoverage')
@@ -158,10 +167,12 @@ const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(it
  * of, and the object paths only `GET` was sent to while no row names a write there. Directories some file of which was
  * read follow.
  *
- * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas, those of one state universe first; writes that served nobody on a path another operation served; writes
- * served to a single persona, then ones answered only by a redirect, then reads served to a single persona; every other
+ * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas,
+ * those of one state universe first; writes that served nobody on a path another operation served, then writes whose
+ * input was refused (`400` / `422`); writes served to a single persona, then ones answered only by a redirect, then
+ * reads served to a single persona; every other
  * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
- * redirect. Neither a refusal nor a prove attempt that left a family open moves a row down. Unsent writes
+ * redirect. No access refusal and no prove attempt that left a family open moves a row down. Unsent writes
  * keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
@@ -251,7 +262,7 @@ export function frontierItemsOf(f: {
   const operationLane: FrontierItem[] = [
     ...operationsIn('cross_rank_owner_unproved'),
     ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
-    ...operationsIn('unsent_write_beside_2xx'),
+    ...operationsIn('unsent_write_beside_2xx', 'refused_write_400_422'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
     ...operationsIn('single_persona_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),

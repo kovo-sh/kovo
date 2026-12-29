@@ -150,7 +150,7 @@ export interface SwarmRejectedProve {
   readonly targetPath: string | null
   /**
    * Whom the reject settles the operation for (`proveDispositionOf`): `actor` = one persona's refusal (a `403`), so a
-   * peer reading it still owes the operation under every other persona.
+   * peer reading it still owes the operation under every other persona; `claim` = one actor, owner and oracle.
    */
   readonly scope: ProveDispositionScope
 }
