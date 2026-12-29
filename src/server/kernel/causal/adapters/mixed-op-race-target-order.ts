@@ -458,21 +458,28 @@ const segmentsOf = (target: string): readonly (string | null)[] =>
  * The wire proof that `arm` CREATED the object `value`, not that it handed out one that already existed (a `claim-next`
  * route answers with a fresh id too, and that object may have any capacity): a `POST` to a collection, answered `201`
  * or with a post/redirect/get, whose object is addressed as that collection's own member (`POST /shifts`, then
- * `/shifts/<id>`): by the answer's `Location`, or after a `201` by a request of the run (`paths`).
+ * `/shifts/<id>`): by the answer's `Location`, or after a `201` by a request of the run (`paths`). When every run started
+ * on its own equal copy (`onForks`, {@link onOwnForks}), an opaque value of a `201` needs no such address (an invite token
+ * sent in a body): equal copies hand the same request the same existing object, so a value that differs was drawn anew.
  */
-function createdHere(arm: CustodyArm, value: string, paths: readonly string[]): boolean {
+function createdHere(
+  arm: CustodyArm,
+  value: string,
+  paths: readonly string[],
+  onForks: boolean,
+): boolean {
   const { fact } = arm
   if (fact.method.toUpperCase() !== 'POST') return false
+  // A `201` without a `Location` still says "created": the run's own request then supplies the address it would name.
+  const answeredCreated = (path: string) =>
+    outcomeIsOk(foldOutcome(fact)) &&
+    exchangeNamesCreatedLocation({ ...fact, responseHeaders: { location: path } }) !== null
+  if (onForks && isOpaqueCustodyValue(value) && answeredCreated('/')) return true
   const collection = segmentsOf(fact.pathAndQuery)
   const name = collection.at(-1)
   if (name === undefined || collection.includes(null)) return false
   const location = exchangeNamesCreatedLocation(fact)
-  // A `201` without a `Location` still says "created": the run's own request then supplies the address it would name.
-  const addressed = outcomeIsOk(foldOutcome(fact))
-    ? paths.filter(path =>
-        exchangeNamesCreatedLocation({ ...fact, responseHeaders: { location: path } }),
-      )
-    : []
+  const addressed = paths.filter(answeredCreated)
   // Nested creates answer with the canonical route too (`POST /teams/1/shifts`, then `/shifts/<id>`).
   return [...(location ? [location.target.pathname] : []), ...addressed]
     .map(segmentsOf)
@@ -487,7 +494,25 @@ function createdHere(arm: CustodyArm, value: string, paths: readonly string[]): 
     )
 }
 
-/** One run's setup writes. `opens`: no run settled before it, so its earliest writes are in force for every run. */
+/**
+ * Every run started on its own fresh lab fork of one frozen start state. The host alone stamps `fork:<forkId>` as a run's
+ * `freshStateId`, from its own dials; an id a response served is stamped `served:<value>`. The leaf has already proven the
+ * ids distinct and the baselines equal.
+ */
+function onOwnForks({ race }: MixedOpRaceEvidence): boolean {
+  const stamp = 'fork:'
+  return (
+    race.stateCustody.kind === 'forked_equal' &&
+    [race.invariant.burst, ...race.invariant.sequential].every(
+      ({ freshStateId: id }) => id.startsWith(stamp) && id.length > stamp.length,
+    )
+  )
+}
+
+/**
+ * One run's setup writes. `opens`: no run settled before it and the runs share one target, so its earliest writes are in
+ * force for every run (a write on one run's own fork reaches no other run).
+ */
 interface RunSetup {
   readonly opens: boolean
   readonly writes: readonly SetupWrite[]
@@ -537,6 +562,7 @@ function setupWrites(
     })
     .sort((a, b) => a.h.sent - b.h.sent)
   const slotPaths = [e.racers, ...e.twins].map(run => run.map(a => a.fact.pathAndQuery))
+  const onForks = onOwnForks(e)
   return spans.map(({ lo, first }, run) => {
     const settled = Math.max(-Infinity, ...spans.map(s => s.hi).filter(hi => hi < lo))
     const own = writes
@@ -547,12 +573,12 @@ function setupWrites(
           op: raceOperation(p, arm, undefined, issued),
           whole: losslessBody(p, arm),
           served,
-          minted: served.filter(([, v]) => createdHere(arm, v, slotPaths[run] ?? [])),
+          minted: served.filter(([, v]) => createdHere(arm, v, slotPaths[run] ?? [], onForks)),
           path: segmentsOf(arm.fact.pathAndQuery).map(String),
           answer: setupAnswer(p, arm),
         }
       })
-    return { opens: settled === -Infinity, writes: own }
+    return { opens: !onForks && settled === -Infinity, writes: own }
   })
 }
 

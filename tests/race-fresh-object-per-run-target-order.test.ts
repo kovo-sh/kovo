@@ -182,8 +182,15 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
   }
 }
 
+type FreshStateOf = RaceCausalRound['freshStateOf']
+/** The identity the host stamps on a run that rode its own lab fork. */
+const ON_FORK: FreshStateOf = setup => `fork:lab-${setup.exchangeId}`
+
 function settle(...runs: readonly Run[]) {
-  const arming = buildMixedOpRaceCausalRequest(roundOf(runs))
+  return settleAs(roundOf(runs).freshStateOf, runs)
+}
+function settleAs(freshStateOf: FreshStateOf, runs: readonly Run[]) {
+  const arming = buildMixedOpRaceCausalRequest({ ...roundOf(runs), freshStateOf })
   assert.ok(arming.kind === 'armed', JSON.stringify(arming))
   return kernel.evaluateCausalProof(arming.request)
 }
@@ -537,6 +544,70 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     const under = (path: string) => rounds(nested(S1, path), nested(S2, path), nested(S3, path))
     assertConfirmed(...under('/teams/7/shifts'))
     assertUncovered(...under('/teams/7/crews'))
+  })
+
+  // R3-05 rejection of the fix above: a one-use code is sent in the body of a route its create does not address.
+  const [V1, V2, V3] = ['inv-q7m2xk9tz4wb', 'inv-h3v8np5rj6yd', 'inv-c9f4sg2lu8ea'] as const
+  const invite = (token: string, x: Partial<Setup> = {}): Setup[] => [
+    { path: '/invites', body: {}, res: { token }, ...x },
+  ]
+  const redeemed = (
+    setups: readonly [Setup[], Setup[], Setup[]],
+    [a, b, c]: readonly [string, string, string] = [V1, V2, V3],
+  ) => {
+    const by = (run: Run, code: string): Run => ({
+      ...run,
+      slots: run.slots.map(slot => ({ ...slot, body: { ...slot.body, invite: code } })),
+    })
+    return [
+      by(BURST('desk', setups[2]), c),
+      by(AL_FIRST('desk', setups[0]), a),
+      by(BO_FIRST('desk', setups[1]), b),
+    ] as const
+  }
+  const assertOnForks = (confirmed: boolean, runs: readonly Run[]): void => {
+    const v = settleAs(ON_FORK, runs)
+    assert.equal(v.ok, confirmed, JSON.stringify(v))
+    if (!v.ok) assert.ok('reason' in v.unsat && v.unsat.reason === 'sequential_order_uncovered')
+  }
+
+  test('TP: a code minted on each equal fork and redeemed in a body', () => {
+    assertOnForks(true, redeemed([invite(V1), invite(V2), invite(V3)]))
+  })
+
+  test('FP 7: the same codes without a host fork for every run may be claimed from a pool', () => {
+    const runs = redeemed([invite(V1), invite(V2), invite(V3)])
+    assertUncovered(...runs)
+    // A served value never reads as a fork, and one run off a fork is enough to refuse.
+    const served = settleAs(setup => `served:fork:${setup.exchangeId}`, runs)
+    const mixed = settleAs(
+      (setup, arms) => (setup.seq === 1 ? 'served:x' : ON_FORK(setup, arms)),
+      runs,
+    )
+    for (const v of [served, mixed]) assert.ok(!v.ok)
+  })
+
+  test('FP 7b: on forks, an answer that claims no creation, or a short code', () => {
+    const ok = { status: 200 }
+    assertOnForks(false, redeemed([invite(V1, ok), invite(V2, ok), invite(V3, ok)]))
+    const short = ['K1XQ', 'K2XQ', 'K3XQ'] as const
+    assertOnForks(false, redeemed([invite(short[0]), invite(short[1]), invite(short[2])], short))
+  })
+
+  test('FP 7c: on forks, the burst code was minted with another limit', () => {
+    const two = (x: Partial<Setup>) => redeemed([invite(V1), invite(V2), invite(V3, x)])
+    assertOnForks(false, two({ body: { uses: 2 } }))
+    assertOnForks(false, two({ res: { token: V3, uses: 2 } }))
+    assertOnForks(false, two({ headers: { 'x-uses': '2' } }))
+    assertOnForks(false, two({ actor: 'owner' }))
+  })
+
+  test('FP 7d: a limit raised on the fork of the opening run alone reaches no twin', () => {
+    const lead = limit(2)
+    assertOnForks(false, redeemed([invite(V1), invite(V2), [lead, ...invite(V3)]]))
+    assertOnForks(false, [BURST(S3, [lead, create(S3)]), AL_FIRST(S1), BO_FIRST(S2)])
+    const every = (token: string) => [lead, ...invite(token)]
+    assertOnForks(true, redeemed([every(V1), every(V2), every(V3)]))
   })
 
   test('FP 4c: another actor created the burst shift', () => {
