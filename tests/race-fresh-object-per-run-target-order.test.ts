@@ -41,6 +41,7 @@ interface Slot {
   readonly shift: ShiftId
   readonly body: Readonly<Record<string, unknown>>
   readonly served: boolean
+  readonly actor?: string
   readonly headers?: Readonly<Record<string, string>>
 }
 interface Run {
@@ -150,7 +151,7 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
     )
     tick += 2 * n
     const noteOf = (i: number) => canary(r * 4 + i + 1)
-    const ids = slots.map(({ shift, body, served, headers }, i) => {
+    const ids = slots.map(({ shift, body, served, headers, actor }, i) => {
       const mintId = `h-${r}-${i}`
       const value = noteOf(i)
       canaryMints.set(mintId, { kind: 'string', mintId, alphabet: HEX, length: 32, value })
@@ -161,6 +162,7 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
         status: served ? 200 : 409,
         res: served ? { ok: true } : { error: 'shift_full' },
         headers,
+        ...(actor === undefined ? {} : { actor }),
       }
       return add(arm, spans[i]!, [mintId])
     })
@@ -469,16 +471,55 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     assertConfirmed(...round('one'))
   })
 
+  // R3-05 review of the fix above: the race requests' own senders, and a state the app keeps in a cookie.
+  const sentBy = (run: Run, x: Partial<Slot>): Run => ({
+    ...run,
+    slots: run.slots.map(slot => ({ ...slot, ...x })),
+  })
+
+  test('FP 6f: the burst is sent by another actor, or with another cookie, than both twins', () => {
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), sentBy(BURST(S3), { actor: 'owner' }))
+    const cookie = (mode: string) => ({ headers: { cookie: `sid=manager; mode=${mode}` } })
+    const [al, bo] = [sentBy(AL_FIRST(S1), cookie('one')), sentBy(BO_FIRST(S2), cookie('one'))]
+    assertUncovered(al, bo, sentBy(BURST(S3), cookie('many')))
+    assertConfirmed(al, bo, sentBy(BURST(S3), cookie('one')))
+  })
+
+  test('FP 6g: a readable cookie the app set is state, not a rolling session', () => {
+    const run = (s: string, seats: number, next: number): Setup[] => [
+      {
+        ...create(s),
+        headers: { cookie: `sid=manager; seats=${seats}` },
+        setCookie: `seats=${next}`,
+      },
+    ]
+    assertUncovered(...rounds(run(S1, 1, 1), run(S2, 1, 2), run(S3, 2, 2)))
+    assertConfirmed(...rounds(run(S1, 1, 1), run(S2, 1, 1), run(S3, 1, 1)))
+  })
+
+  test('FP 6h: the opening run sets seats by position in an indexed query list', () => {
+    const lead = { path: '/import?items[0]=1&items[1]=1&items[2]=2', body: {}, res: { ok: true } }
+    assertUncovered(...rounds([lead, create(S1)], [create(S2)], [create(S3)]))
+  })
+
+  test('TP: beside FP 6f, each member sends their own request in every run', () => {
+    const own = (run: Run): Run => ({
+      ...run,
+      slots: run.slots.map(slot => ({ ...slot, actor: String(slot.body.member) })),
+    })
+    assertConfirmed(own(AL_FIRST(S1)), own(BO_FIRST(S2)), own(BURST(S3)))
+  })
+
   test('TP: beside FP 6d, idempotency keys, trace ids, a Referer to the shift and a rolling session', () => {
     const run = (s: string, n: number): Setup[] => [
       {
         ...create(s),
         headers: {
-          cookie: `sid=roll-${n}`,
+          cookie: `sid=${canary(40 + n)}`,
           'idempotency-key': `key-${n}`,
           'x-request-id': `req-${n}`,
         },
-        setCookie: `sid=roll-${n + 1}; Path=/; HttpOnly`,
+        setCookie: `sid=${canary(41 + n)}; Path=/; HttpOnly`,
       },
       {
         method: 'PATCH',
