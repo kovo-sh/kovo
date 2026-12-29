@@ -70,9 +70,11 @@ export interface RecordBase {
   readonly schema: typeof RED_REVERT_RECORD_SCHEMA
   /**
    * sha256(lock id, source, red sha, failing tests): one attempt per lock content under one id. A different writer's
-   * lock (new id) or a same-id rewrite naming another red sha / tests list is re-attempted.
+   * lock (new id) is re-attempted, and so is a same-id rewrite naming another red sha / tests list, unless `settled`.
    */
   readonly lockKey: string
+  /** The attempted lock's id (`redLockToken`): `searched` and `settled` say nothing about a lock with another id. */
+  readonly lockId: string
   readonly source: string
   readonly redSha: string
   readonly tests: readonly string[]
@@ -81,7 +83,7 @@ export interface RecordBase {
   readonly head: string
   /** Every red set (`redSetOf`) this attempt searched on `head`: `tests`, then those its own gates turned up. */
   readonly searched: readonly string[]
-  /** Red sets earlier attempts on `head` settled: none is searched there again, whichever the lock names now. */
+  /** Red sets earlier attempts of this lock id on `head` settled: none is searched there again under that id. */
   readonly settled: readonly string[]
 }
 /** A red set as the ledger compares it. */
@@ -149,9 +151,9 @@ export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
   if (text === null) return null
   const rec = JSON.parse(text) as RedRevertRecord | null
   if (rec?.schema !== RED_REVERT_RECORD_SCHEMA) return null
-  // A record written before these fields searched one set, on a head it did not name, and reverted one culprit.
-  const { head = '', searched = [], settled = [] } = rec
-  const facts = { ...rec, head, searched, settled }
+  // A record written before these fields searched one set, on a head and lock id it did not name, for one culprit.
+  const { lockId = '', head = '', searched = [], settled = [] } = rec
+  const facts = { ...rec, lockId, head, searched, settled }
   return facts.outcome === 'REVERTED' ? { ...facts, joined: facts.joined ?? [] } : facts
 }
 
@@ -204,16 +206,26 @@ export function recordState(rec: RedRevertRecord): MergeOutcomeState {
   }
 }
 
-type Search = Pick<RecordBase, 'lockKey' | 'head' | 'tests'>
+type Search = Pick<RecordBase, 'lockKey' | 'lockId' | 'head' | 'tests'>
 
-/** Did attempt `prev` cover this search: the same lock content, or the same red set on the same head? */
+/** Did `prev` run for this very lock id, on this very head? */
+const sameLockAndHead = (prev: RedRevertRecord, s: Pick<Search, 'lockId' | 'head'>): boolean =>
+  s.head !== '' && prev.head === s.head && prev.lockId === s.lockId
+
+/** Did attempt `prev` cover this search: the same lock content, or the same red set of that lock on the same head? */
 const covers = (prev: RedRevertRecord, s: Search): boolean =>
   prev.lockKey === s.lockKey ||
-  (s.head !== '' && prev.head === s.head && prev.searched.includes(redSetOf(s.tests)))
+  (sameLockAndHead(prev, s) && prev.searched.includes(redSetOf(s.tests)))
 
-/** The red sets already settled on `head`, as `prev` remembers them. */
-export function settledOn(prev: RedRevertRecord | null, head: string): readonly string[] {
-  if (!prev || head === '' || prev.head !== head) return []
+/**
+ * The red sets this lock already settled on this head, as `prev` remembers them. Never another lock id's: that attempt
+ * may have failed only because its lock was replaced under it (an operator hold), which judged no revert.
+ */
+export function settledOn(
+  prev: RedRevertRecord | null,
+  s: Pick<Search, 'lockId' | 'head'>,
+): readonly string[] {
+  if (!prev || !sameLockAndHead(prev, s)) return []
   return recordState(prev).kind === 'transient'
     ? prev.settled
     : [...new Set([...prev.settled, ...prev.searched])]
@@ -221,7 +233,7 @@ export function settledOn(prev: RedRevertRecord | null, head: string): readonly 
 
 /** Whether the lane may search now: not a settled lock or red set, nor an infra retry still inside its backoff. */
 export function searchDue(prev: RedRevertRecord | null, s: Search, now: string): boolean {
-  if (settledOn(prev, s.head).includes(redSetOf(s.tests))) return false
+  if (settledOn(prev, s).includes(redSetOf(s.tests))) return false
   if (!prev || !covers(prev, s)) return true
   if (recordState(prev).kind !== 'transient') return false
   return !(prev.outcome === 'INFRA_RETRY' && Date.parse(now) < Date.parse(prev.retryAt))
