@@ -10,6 +10,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { OperationTemplateIndex } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { dispatchQueryOf } from '../src/server/core/http/request-dispatch-identity.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
   parseCanonicalOperationKey,
   parseSourceOperationKey,
@@ -179,7 +180,8 @@ describe('any other script is keyed by the pairs source or a spec declared', () 
   it('nothing undeclared splits a script: values collapse onto one bare row', t => {
     const h = harness(t)
     h.register(BILLING)
-    for (const q of ['?modname=Other/Page.php', '?sort=name', '?sort=date', '']) h.send(`${BARE}${q}`)
+    for (const q of ['?modname=Other/Page.php', '?sort=name', '?sort=date', ''])
+      h.send(`${BARE}${q}`)
     h.send('GET /list.php?sort=name')
     h.send('GET /list.php?sort=date')
     h.send('GET /assets/app.js?v=latest')
@@ -242,11 +244,9 @@ describe('open work named by a script URL', () => {
         const [method, path] = split(op)
         return surfaceOperationOf(method, path, 'source')!.key
       })
-      const origin = new URL(A).origin
-      return leadNamesOperation(
-        { origin, route: lead!, routePath },
-        { origin: origin as Parameters<typeof leadNamesOperation>[1]['origin'], route: route! },
-      )
+      const origin = toCanonicalOrigin(A)
+      assert.ok(origin)
+      return leadNamesOperation({ origin, route: lead!, routePath }, { origin, route: route! })
     }
     assert.equal(names('/Modules.php?sort=name', BARE), true)
     assert.equal(names('/Modules.php?modname=Billing/View.php&sort=name', BILLING), true)

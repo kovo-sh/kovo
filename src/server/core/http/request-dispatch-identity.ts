@@ -59,7 +59,9 @@ const isDirectoryIndex = (pathname: string): boolean =>
  */
 export function mayDispatch(method: string, pathname: string): boolean {
   const verb = canonicalMethod(method)
-  return (verb === 'POST' && isScriptEntry(pathname)) || (verb === 'GET' && isDirectoryIndex(pathname))
+  return (
+    (verb === 'POST' && isScriptEntry(pathname)) || (verb === 'GET' && isDirectoryIndex(pathname))
+  )
 }
 
 /**
