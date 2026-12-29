@@ -77,12 +77,10 @@ describe('c60-7642a95b73: only an accepted re-creation at the same address expla
   const plane = arm('tc').requestHeaders as Record<string, string>
   test('TP: an accepted PUT to the exact object, per-write headers included', () => {
     assert.equal(verdict([write('PUT'), SERVED]), null)
-    for (const header of ['If-None-Match', 'Idempotency-Key'])
-      assert.equal(
-        verdict([write('PUT', { requestHeaders: { ...plane, [header]: '*' } }), SERVED]),
-        null,
-        header,
-      )
+    const under = (header: string): string | null =>
+      verdict([write('PUT', { requestHeaders: { ...plane, [header]: '*' } }), SERVED])
+    assert.equal(under('If-None-Match'), null)
+    assert.equal(under('Idempotency-Key'), BACK, 'sound limit: no RFC 9110 precondition')
   })
   test('FP: a sibling, a child, another selector, a refused write or a late one explains nothing', () => {
     const elsewhere = [`${AT}?lang=de`, AT.replace('/i2', '/I2'), `${AT}/comments`, '/api/items']

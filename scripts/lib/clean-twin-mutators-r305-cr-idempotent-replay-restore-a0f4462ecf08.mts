@@ -33,10 +33,10 @@ export const R305_CR_VARIANTS = {
 } as const
 type Variant = (typeof R305_CR_VARIANTS)['excuseDropByIdempotentReplay'][number]
 
-/** The later write's own headers, and the key the earlier write carried (`null`: none). */
+/** The later write's own headers, and the keys the earlier and the later write carried (`null`: none). */
 export interface ReplayShape {
   readonly earlierKey: string | null
-  readonly laterKey: string
+  readonly laterKey: string | null
   readonly answer: Readonly<Record<string, string>>
 }
 const SHAPES: { readonly [K in Variant]: ReplayShape } = {

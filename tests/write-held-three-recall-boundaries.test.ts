@@ -1,8 +1,9 @@
 // @kernel
 /**
- * The clean-twin side of three `write-held.ts` readings, each beside its confirming twin: a form that restores the text of
- * one server-rendered record (`recall-3991293d0d`), an action that undoes a grant whose request states no amount
- * (`recall-354cb7af94`), and a `POST` at an address that was not found (`recall-1f6fa91021`).
+ * Three later writes beside a lost effect. A form that restores the text of one server-rendered record
+ * (`recall-3991293d0d`) and an action that undoes a grant whose request states no amount (`recall-354cb7af94`) are tied to no
+ * object by the wire, so both explain nothing (accepted sound limits). A `POST` at the address of one deleted record puts it
+ * back (`recall-1f6fa91021`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -10,7 +11,6 @@ import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   recordedFact,
   recreatesTarget,
-  statesMove,
   writesCreditedTarget,
 } from '../src/server/kernel/support/write-held.ts'
 
@@ -53,9 +53,9 @@ describe('a form that restores the text of a server-rendered page', () => {
   const record = (text: string, token = 'a1') =>
     `<main><form><input name="csrf" value="${token}"></form><p>${text}</p></main>`
 
-  test('TP: the text shown before comes back, escaped or beside a fresh form token', () => {
-    assert.equal(restores(record('old'), record(CANARY), { note: 'old' }), true)
-    assert.equal(restores(record('a &amp; b'), record(CANARY, 'b2'), { note: 'a & b' }), true)
+  test('sound limit: the text shown before comes back, escaped or beside a fresh form token', () => {
+    assert.equal(restores(record('old'), record(CANARY), { note: 'old' }), false)
+    assert.equal(restores(record('a &amp; b'), record(CANARY, 'b2'), { note: 'a & b' }), false)
   })
   test('REJECT: another text, another field or another form may add a newer row', () => {
     assert.equal(restores(record('old'), record(CANARY), { note: 'newer' }), false)
@@ -77,9 +77,9 @@ describe('a form that restores the text of a server-rendered page', () => {
     assert.equal(restores(slots('OLD', 'old'), slots('OLD', CANARY), old), false)
     const joined = (text: string) => `<main><p>old, ${text}</p></main>`
     assert.equal(restores(joined('old'), joined(CANARY), old), false)
-    assert.equal(restores(slots('new', 'old'), slots('new', CANARY), old), true, 'TP: shown once')
+    assert.equal(restores(slots('new', 'old'), slots('new', CANARY), old), false, 'shown once')
   })
-  test('TP: a fresh form token that both requests send is no restored text', () => {
+  test('sound limit: nor does it beside a fresh form token that both requests send', () => {
     const [first, fresh] = ['tok-Qm7Zx', 'tok-Wp4Ry']
     const probe = { note: CANARY, csrf: first }
     const w = send('POST', `${PAGE}/edit`, { note: 'old', csrf: fresh })
@@ -88,7 +88,7 @@ describe('a form that restores the text of a server-rendered page', () => {
     const cited = { ...round, targetId: null, leakedRowId: null }
     assert.equal(
       writesCreditedTarget(w, { ...cited, probe: send('POST', `${PAGE}/edit`, probe) }),
-      true,
+      false,
     )
   })
 })
@@ -98,30 +98,28 @@ describe('an action beside a grant whose request states no amount', () => {
   const wallet = (balance: number) => json(WALLET, { id: '7', balance })
   const act = (action: string, sent: object) => send('POST', `${WALLET}/${action}`, sent)
   /** The second grant took the balance from 50 to 100. */
-  const explains = (move: number, ...between: readonly FactExchange[]): boolean =>
+  const explains = (...between: readonly FactExchange[]): boolean =>
     between.some(w =>
-      statesMove(
-        w,
-        between,
-        {
-          ...{ probe: act('redeem', { code: 'WELCOME' }), before: wallet(50) },
-          ...{ readback: wallet(100), targetId: '7', leakedRowId: null },
-        },
-        move,
-      ),
+      writesCreditedTarget(w, {
+        ...{ probe: act('redeem', { code: 'WELCOME' }), before: wallet(50) },
+        ...{ readback: wallet(100), targetId: '7', leakedRowId: null },
+      }),
     )
 
-  test('TP: one debit or its parts state the very move, beside an action that states no number', () => {
-    assert.equal(explains(-30, act('debit', { amount: 30 })), true)
+  test('TP: a write to the wallet itself', () => {
+    assert.equal(explains(send('PATCH', WALLET, { balance: 70 })), true)
+  })
+  test('sound limit: one debit or its parts that state the very move', () => {
+    assert.equal(explains(act('debit', { amount: 30 })), false)
     const parts = [act('debit', { amount: 10 }), act('debit', { amount: 20 })]
-    assert.equal(explains(-30, ...parts, act('notes', { text: 'checked' })), true)
+    assert.equal(explains(...parts, act('notes', { text: 'checked' })), false)
   })
   test('REJECT: a loss of just the second grant is what the app reversing it looks like', () => {
-    assert.equal(explains(-50, act('settings', { dailyLimit: 50 })), false)
+    assert.equal(explains(act('settings', { dailyLimit: 50 })), false)
   })
   test('REJECT: a loss of both grants, or of more than one, is what the app voiding them looks like', () => {
-    assert.equal(explains(-100, act('settings', { dailyLimit: 100 })), false)
-    assert.equal(explains(-80, act('settings', { dailyLimit: 80 })), false)
+    assert.equal(explains(act('settings', { dailyLimit: 100 })), false)
+    assert.equal(explains(act('settings', { dailyLimit: 80 })), false)
   })
   test('REJECT: a voided total beside a balance the wire pads, or a credited row that moved in its listing', () => {
     const setting = send('POST', '/wallets/settings', { dailyLimit: 100 })
@@ -131,24 +129,22 @@ describe('an action beside a grant whose request states no amount', () => {
     })
     const [a, b] = [(balance: number) => ({ id: 'w-a', balance }), { id: 'w-b', balance: 1000 }]
     const moved = round(json('/wallets', [b, a(50)]), json('/wallets', [a(100), b]))
-    assert.equal(statesMove(setting, [setting], moved, -100), false)
-    assert.equal(statesMove(setting, [setting], moved, -50), false)
+    assert.equal(writesCreditedTarget(setting, moved), false)
     const debit = send('POST', '/wallets/debit', { amount: 30 })
-    assert.equal(statesMove(debit, [debit], moved, -30), true, 'TP: less than one grant')
+    assert.equal(writesCreditedTarget(debit, moved), false, 'sound limit: less than one grant')
     const padded = (balance: string) => json(WALLET, { id: '7', balance })
     const cited = { ...moved, probe: act('redeem', { code: 'WELCOME' }), targetId: '7' }
     const own = act('settings', { dailyLimit: 100 })
     const wire = { ...cited, before: padded('  50'), readback: padded(' 100') }
-    assert.equal(statesMove(own, [own], wire, -100), false)
+    assert.equal(writesCreditedTarget(own, wire), false)
   })
   test('REJECT: several numbers leave open which one is the amount', () => {
-    assert.equal(explains(-30, act('debit', { amount: 30, limit: 7 })), false)
-    assert.equal(explains(-80, act('debit', { amount: 30 }), act('settings', { cap: 80 })), false)
-    assert.equal(explains(-30, act('debit', { amount: 20 })), false)
+    assert.equal(explains(act('debit', { amount: 30, limit: 7 })), false)
+    assert.equal(explains(act('debit', { amount: 30 }), act('settings', { cap: 80 })), false)
+    assert.equal(explains(act('debit', { amount: 20 })), false)
   })
-  test("REJECT: a record's own id, or a number at the grant's own endpoint", () => {
-    assert.equal(explains(-30, act('pin', { itemId: 30 })), false)
-    assert.equal(explains(-30, act('redeem', { code: 'WELCOME', points: 30 })), false)
+  test("REJECT: a record's own id", () => {
+    assert.equal(explains(act('pin', { itemId: 30 })), false)
   })
 })
 
@@ -163,6 +159,10 @@ describe('a POST at an address that was not found after a delete', () => {
     )
   test('TP: the address held one record', () => {
     assert.equal(recreates(json(AT, { id: 'n-1', title: 'kept' })), true)
+  })
+  test('REJECT: the address held a list or a page, or names no value of the record it served', () => {
+    assert.equal(recreates(html(AT, '<h1>kept</h1>')), false)
+    assert.equal(recreates(json(AT, { items: [{ id: 'n-2', title: 'kept' }] })), false)
   })
   test('REJECT: the address held a list, or the POST was refused', () => {
     assert.equal(recreates(json(AT, [{ id: 'n-1' }, { id: 'n-2' }])), false)

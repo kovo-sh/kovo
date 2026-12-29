@@ -7,7 +7,7 @@
  * under `?env=prod` was gone. The mutant takes a confirming causal capsule with one delta round and a JSON item, and
  *   1. makes the item a singleton that a `PUT` replaces in place: it is addressed under `?env=prod`, every replace mints a
  *      new row id, and the entity's own handle moves to another member;
- *   2. appends an accepted owner `PUT` to the same path under the variant's query, then an owner read under `?env=prod`
+ *   2. appends an accepted owner `PATCH` (which mints no row) to the same path under the variant's query, then an owner read under `?env=prod`
  *      that serves the value from before the probe.
  * The app dropped the credited write and the later one names another object, so every mutant must reject:
  *   - `other_value`: another value of the same key;
@@ -106,7 +106,7 @@ function recordedAfter(ledger: readonly Rec[], ex: Rec, n: number): Rec {
   return next
 }
 
-/** The round of step 1, then the owner `PUT` of `write` and an owner read of the old value under the round's query. */
+/** The round of step 1, then the owner's `write` and an owner read of the old value under the round's query. */
 export function dropAfterLaterWrite(s: FuzzSubject, write: LaterWrite): MutationResult {
   if (s.kind !== 'kis' || !isRec(s.snapshot) || !isRec(s.snapshot.causal))
     return skip('not a causal capsule')
@@ -173,7 +173,8 @@ export function dropAfterLaterWrite(s: FuzzSubject, write: LaterWrite): Mutation
       ...owner,
       requestHeaders: { ...owner.requestHeaders, ...(other ? {} : write.headers) },
       exchangeId: 'kovo_bw_later_write',
-      method: 'PUT',
+      // Another item's `PUT` runs the probe's own operation; a `PATCH` of the round's own path mints no row.
+      method: other ? 'PUT' : 'PATCH',
       pathAndQuery: other
         ? `${path.slice(0, cut)}${otherItemOf(path.slice(cut))}${R305_BW_QUERY}`
         : `${path}${write.query}`,

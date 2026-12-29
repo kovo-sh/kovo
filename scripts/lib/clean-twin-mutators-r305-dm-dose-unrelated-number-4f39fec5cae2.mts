@@ -37,11 +37,18 @@ const SETTING: { readonly [K in Variant]: (dose: number) => Rec } = {
   nested_same_name: dose => ({ [OTHER]: { [AMOUNT]: dose } }),
   probe_non_amount_field: dose => ({ [OTHER]: dose }),
 }
-/** The TP twin's action: it states the dose where each dose request states its unit. */
+/** A compensating action: it states the dose where each dose request states its unit, yet names no counter object. */
 export const R305_DM_COMPENSATION = (dose: number): Rec => ({ [AMOUNT]: dose })
 
-/** The confirming dose round of `s`, then an accepted owner action that sends `sent` and an owner read of the old counter. */
-export function dropDoseAfterAction(s: FuzzSubject, sent: (dose: number) => Rec): MutationResult {
+/** Where the later owner write goes: a sibling action below the counter's object, or that object itself. */
+export type LaterDoseWrite = 'sibling_action' | 'counter_object'
+
+/** The confirming dose round of `s`, then an accepted owner write `to` its place that sends `sent` and an owner read of the old counter. */
+export function dropDoseAfterAction(
+  s: FuzzSubject,
+  sent: (dose: number) => Rec,
+  to: LaterDoseWrite = 'sibling_action',
+): MutationResult {
   if (s.kind !== 'kis' || !isRec(s.snapshot) || !isRec(s.snapshot.causal))
     return skip('not a causal capsule')
   const causal = s.snapshot.causal
@@ -60,6 +67,9 @@ export function dropDoseAfterAction(s: FuzzSubject, sent: (dose: number) => Rec)
   if (path === null || target === null || path.includes('?') || !target.startsWith(`${path}/`))
     return skip('the doses do not act below the counter object')
   if (target.slice(path.length + 1).includes('/')) return skip('the doses act deeper down')
+
+  if (ledger.some(x => x.pathAndQuery === path && x.method !== 'GET'))
+    return skip('the round already writes the counter object, which explains any later loss')
 
   // Every request of the dose operation (its refused controls included) keeps one body, so all still bind to the probe.
   const body = JSON.stringify({ [AMOUNT]: 1, [OTHER]: 2 })
@@ -81,7 +91,10 @@ export function dropDoseAfterAction(s: FuzzSubject, sent: (dose: number) => Rec)
   })
   const headers = isRec(after.requestHeaders) ? after.requestHeaders : {}
   const action: Rec = {
-    ...{ ...after, exchangeId: ACTION, method: 'POST', pathAndQuery: `${path}/${ACTION}` },
+    ...{ ...after, exchangeId: ACTION },
+    ...(to === 'counter_object'
+      ? { method: 'PATCH' }
+      : { method: 'POST', pathAndQuery: `${path}/${ACTION}` }),
     requestHeaders: { ...headers, 'content-type': 'application/json' },
     ...{ requestBody: JSON.stringify(sent(magnitude.dose)), responseBody: '{"ok":true}' },
   }

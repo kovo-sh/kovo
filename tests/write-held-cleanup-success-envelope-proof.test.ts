@@ -1,9 +1,8 @@
 /**
  * @kernel
- * `recall-ffb5ea0728`: a cleanup `DELETE` answered with a plain success envelope (`{"success":true,"error":false}`,
- * `{"code":0,"ok":true}`) read as a zero-row receipt, so the peer's cleanup of a leaked row looked like the app dropping
- * it. A root envelope member that reports no error counts no rows; every zero, `false` or empty receipt still vetoes, and
- * so does a zero `code` with no success stated beside it (P0 `f160557317`: some apps answer `code: 0` for a failure).
+ * A cleanup `DELETE` ends the write-held window only when its JSON answer holds no zero, `false` or empty list anywhere:
+ * the host reads no envelope vocabulary, so a success envelope that carries one (`{"code":0,"ok":true}`, `recall-ffb5ea0728`)
+ * fails closed (an accepted sound limit; P0 `f160557317`: some apps answer `code: 0` for a failure).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -47,7 +46,17 @@ function heldAfter(answer: unknown, headers: Readonly<Record<string, string>> = 
   })
 }
 
-test('@kernel TP: a cleanup answered with a root success envelope ends the window', () => {
+test('@kernel TP: a cleanup whose answer holds no zero, false or empty list ends the window', () => {
+  for (const body of [
+    {},
+    { success: true },
+    { code: 200, message: 'deleted', error: null },
+    { ok: true, deleted: 1 },
+  ])
+    assert.equal(heldAfter(body), true, JSON.stringify(body))
+})
+
+test('@kernel sound limit: a success envelope that holds a zero, false or empty list ends no window', () => {
   for (const body of [
     { success: true, error: false },
     { success: true, errors: [] },
@@ -59,7 +68,7 @@ test('@kernel TP: a cleanup answered with a root success envelope ends the windo
     { Success: true, Error: false, Errors: [], Code: 0 },
     { code: 0, ok: true, deleted: 1 },
   ])
-    assert.equal(heldAfter(body), true, JSON.stringify(body))
+    assert.equal(heldAfter(body), false, JSON.stringify(body))
 })
 
 test('@kernel clean twin: a zero-row or failed delete ends no window, whatever envelope wraps it', () => {

@@ -112,8 +112,10 @@ describe('recall-0d4207f489: deleting every leaked row ends the window', () => {
     assert.equal(verdict([remove('/notes/n-2', 204), GONE], ONE), null)
   })
   test('TP: a committed preference on the delete, or a numeric row id, changes nothing', () => {
-    const minimal = withPrefer('return=minimal, count=exact')
+    const minimal = withPrefer('return=minimal')
     assert.equal(verdict([remove('/notes/n-2', 200, minimal), GONE], ONE), null)
+    const counted = withPrefer('return=minimal, count=exact')
+    assert.equal(verdict([remove('/notes/n-2', 200, counted), GONE], ONE), DROPPED, 'sound limit')
     const numeric = list(OWN, { id: 7, title: CANARY })
     assert.equal(verdict([remove('/notes/7'), GONE], numeric), null)
   })

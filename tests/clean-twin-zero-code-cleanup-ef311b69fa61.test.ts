@@ -1,8 +1,8 @@
 /**
  * @kernel R3-05 rule 8 closed loop for P0 kernel-r305-qa-gap-b-write-h-691c2021a466-p0-f160557317: a cleanup `DELETE`
  * answered `{"code":0}` ended the write-held window, though some apps answer that code when nothing was removed, so a
- * value the app dropped by itself confirmed. Clean-twin Family CS rebuilds that wire from a confirming round; a zero code
- * beside a stated success still confirms.
+ * value the app dropped by itself confirmed. Clean-twin Family CS rebuilds that wire from a confirming round; an
+ * envelope that holds no zero still confirms, and a zero code fails closed whatever stands beside it.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

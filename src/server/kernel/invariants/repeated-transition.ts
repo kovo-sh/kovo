@@ -13,25 +13,21 @@
  * escape host order beside stamped peers. The negative control itself stays `verifyRepeatedTransitionControl`'s (the
  * caller runs it on this finding); this module only holds it to the citation's custody.
  *
- * The double effect must hold (c60-6da250952a): an idempotency job may reverse the duplicate, so a later readable answer
- * to the same read, cited or not, that lost it refutes the transition, unless an accepted write in between explains the
- * change (`confirmReadbackEffect`).
+ * The double effect must hold (c60-6da250952a): an idempotency job may reverse the duplicate, so a later answer to the
+ * same read, cited or not, that lost it or is unreadable refutes the transition, unless an accepted write to the credited
+ * object lies in between (`confirmReadbackEffect`).
  *
  * Imports only k2 leaves (`primitives`, `support`, the IR types): the impact-step readings and the seal arrive through the one
  * required `RepeatedTransitionReadings` port, so the module never joins the `oracle-invariants` file SCC.
  */
-import type { FactExchange } from '../fact-graph/types.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { all, evaluateObligationTree, need, type ObligationView } from '../primitives/index.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
   answeredWhole,
-  cleanedUpRows,
   type ConfirmedReadbackEffect,
   confirmReadbackEffect,
-  exchangesBetween,
   recordedFact,
-  statesMove,
   writesCreditedTarget,
 } from '../support/write-held.ts'
 
@@ -346,18 +342,16 @@ function heldDoubleEffect(
   whole: (read: ImpactStep) => boolean,
   viewOf: (read: ImpactStep) => unknown,
 ): ConfirmedReadbackEffect<ImpactStep> | null {
-  const { baseline, first, mid, second, after } = arms
+  const { first, mid, after } = arms
   const isValue = (s: ImpactStep): boolean => rd.isSuccess(s.status) && !rd.isNoContent(s.status)
   const numberAt = (s: ImpactStep, path: string): number | null =>
     rd.parseFiniteNumber(rd.flattenJson(viewOf(s)).get(path))
-  /** The moves `s` lost: how far each number is from the double effect, on the side it came from. */
-  const lostMoves = (s: ImpactStep, of: readonly RepeatedNumericDelta[]): readonly number[] =>
-    of.flatMap(({ path, after: was, delta2 }) => {
+  /** No number of `s` fell short of the double effect, on the side it came from. */
+  const keepsNumbers = (s: ImpactStep, of: readonly RepeatedNumericDelta[]): boolean =>
+    of.every(({ path, after: was, delta2 }) => {
       const now = numberAt(s, path)
-      if (now === null) return [Number.NaN]
-      const lost = now - was
-      const isLost = lost * Math.sign(delta2) < -1e-9 * Math.max(1, Math.abs(delta2))
-      return isLost ? [lost] : []
+      if (now === null) return false
+      return (now - was) * Math.sign(delta2) >= -1e-9 * Math.max(1, Math.abs(delta2))
     })
   const keepsArrays = (s: ImpactStep, of: readonly RepeatedArrayDelta[]): boolean =>
     of.every(a => rd.arrayLengthForParent(rd.flattenJson(viewOf(s)), a.parentPath) >= a.afterCount)
@@ -366,70 +360,32 @@ function heldDoubleEffect(
       case 'removed':
         return !isValue(s)
       case 'moved':
-        return lostMoves(s, effect.numbers).length === 0 && keepsArrays(s, effect.arrays)
+        return keepsNumbers(s, effect.numbers) && keepsArrays(s, effect.arrays)
       default:
         return assertNeverEffect(effect)
     }
   }
-  const factOf = (s: ImpactStep) => recordedFact(s)
-  const [probe, before, readback] = [first, mid, after].map(factOf)
+  const [probe, before, readback] = [first, mid, after].map(s => recordedFact(s))
   const id = rd.normalizedReadTarget(after).split('?')[0]!.split('/').at(-1) || null
   const cited = probe &&
     before &&
     readback && { probe, before, readback, targetId: id, leakedRowId: null }
-  const [start, repeat] = [baseline, second].map(factOf)
-  const attempts =
-    cited && start && repeat
-      ? [
-          { before: start, probe: cited.probe, readback: cited.before },
-          { before: cited.before, probe: repeat, readback: cited.readback },
-        ]
-      : []
-  /** The rows deleted between the two reads account for all that `later` lost: each attempt added one row's worth. */
-  const lostWithRows = (
-    { numbers, arrays }: Extract<DoubleEffect, { readonly kind: 'moved' }>,
-    between: readonly FactExchange[],
-    later: ImpactStep,
-  ): boolean => {
-    const fact = factOf(later)
-    const rows = fact === null ? 0 : cleanedUpRows(attempts, between, fact)
-    const flat = rd.flattenJson(viewOf(later))
-    return (
-      rows > 0 &&
-      arrays.every(
-        a =>
-          a.afterCount - rd.arrayLengthForParent(flat, a.parentPath) <=
-          rows * (a.afterCount - a.midCount),
-      ) &&
-      numbers.every(n =>
-        lostMoves(later, [n]).every(
-          lost => Math.abs(lost) <= rows * Math.abs(n.delta2) * (1 + 1e-9),
-        ),
-      )
-    )
-  }
-  const others = round.filter(s => s.id !== after.id)
   return confirmReadbackEffect({
     read: after,
     shows,
     window: {
-      round: others,
+      round: round.filter(s => s.id !== after.id),
       precedes,
       mayReread: s =>
         rd.sameReadTarget(s, after) && rd.stepReadsState(s) && rd.samePrincipal(s, after),
+      // A removal is read off the status alone; a value needs its whole body.
       readable: s =>
-        isValue(s) && readStepJson(s).kind === 'parsed' && answeredWhole(s) && whole(s),
-      explains: (w, later) => {
-        const fact = factOf(w)
-        if (!cited || fact === null) return false
-        if (writesCreditedTarget(fact, cited)) return true
-        if (effect.kind !== 'moved') return false
-        const between = exchangesBetween({ round: others, precedes }, after, later).flatMap(
-          s => factOf(s) ?? [],
-        )
-        if (lostWithRows(effect, between, later)) return true
-        if (!keepsArrays(later, effect.arrays)) return false
-        return lostMoves(later, effect.numbers).every(m => statesMove(fact, between, cited, m))
+        isValue(s)
+          ? readStepJson(s).kind === 'parsed' && answeredWhole(s) && whole(s)
+          : effect.kind === 'removed' && (rd.isNotFound(s.status) || rd.isNoContent(s.status)),
+      explains: w => {
+        const fact = recordedFact(w)
+        return !!cited && fact !== null && writesCreditedTarget(fact, cited)
       },
     },
   })

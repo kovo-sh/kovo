@@ -2,7 +2,7 @@
   "id": "r305-write-held-response-only-rollback-a4f87a18f9dd-fp",
   "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "Independent review near-miss of the later-write preference check. The app serves the value written to note 7301 to one owner readback and drops it. The owner's later save asks only for a response form, so its request plane looks like any committing write, but the response attests on its own that a rollback preference was applied. A later owner read shows the value from before the probe. writeHeld (src/server/kernel/support/write-held.ts) must read the response plane too and not end its window on that write: readback_unstable. The TP pin saves the note with a response that attests the response form alone, and confirms.",
+  "description": "Independent review near-miss of the later-write preference check. The app serves the value written to note 7301 to one owner readback and drops it. The owner's later save asks only for a response form, so its request plane looks like any committing write, but the response attests on its own that a rollback preference was applied. A later owner read shows the value from before the probe. writeHeld (src/server/kernel/support/write-held.ts) must read the response plane too and not end its window on that write: readback_unstable. The TP pin saves the note with a response that attests the response form alone, and confirms. That save is a PATCH of the note, which mints no row.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -409,7 +409,7 @@
             "exchangeId": "later_write",
             "seq": 15,
             "origin": "https://app.example.test",
-            "method": "PUT",
+            "method": "PATCH",
             "pathAndQuery": "/api/notes/7301",
             "actorPersona": "owner",
             "status": 200,

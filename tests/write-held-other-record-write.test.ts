@@ -93,14 +93,15 @@ describe('a row the probe created', () => {
       assert.equal(held('p2', round, other, list({ id: 'n8', text: 'other' })), false)
     })
   }
-  test('TP twin: a form that saves one record in place still ends the window when saved again', () => {
+  test('TP twin: a PUT that saves one record in place ends the window; a POST that names no target never does', () => {
     const page = (text: string) => send('GET', '/api/settings', { text })
-    const save = (text: string) => send('POST', '/api/settings', { ok: true }, { text })
-    assert.equal(held('s1', [page('old'), save('mark'), page('mark')], page('old')), false)
-    assert.equal(
-      held('s1', [page('old'), save('mark'), page('mark')], save('old'), page('old')),
-      true,
-    )
+    const save = (method: string, text: string) =>
+      send(method, '/api/settings', { ok: true }, { text })
+    const saved = (method: string, ...later: readonly Raw[]) =>
+      held('s1', [page('old'), save(method, 'mark'), page('mark')], ...later, page('old'))
+    assert.equal(saved('PUT'), false)
+    assert.equal(saved('PUT', save('PUT', 'old')), true)
+    assert.equal(saved('POST', save('POST', 'old')), false, 'sound limit')
   })
 })
 

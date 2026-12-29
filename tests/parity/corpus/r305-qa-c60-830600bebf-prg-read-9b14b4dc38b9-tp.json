@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "worker_authored",
   "archetype": "prg-new-record-noisy-baselines",
-  "description": "Confirming noisy twin of an anonymous PRG create: several whole owner reads of the list before the probe (charset content types, timestamps, a bare percent sign, small integer ids, a throttled read retried) link other records, and none links record 41. The owner deletes exactly the row the probe created and the later list lacks it. FP twin: r305-qa-c60-830600bebf-prg-read-9b14b4dc38b9-fp.",
+  "description": "Confirming noisy twin of an anonymous PRG create on a JSON list: several whole owner reads of the list before the probe (charset content types, timestamps, a bare percent sign, small integer ids, a throttled read retried) hold other records, and none holds record 41. The owner deletes exactly the row the probe created and the later list lacks it. FP twin: r305-qa-c60-830600bebf-prg-read-9b14b4dc38b9-fp.",
   "covers": {
     "files": [
       "src/server/kernel/causal/anon-read-entitlement.ts"
@@ -110,11 +110,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"}]}"
     },
     {
       "id": "ctl",
@@ -157,11 +157,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li><li><a href=\"/app/contacts/40\">Mo</a></li></ul><time datetime=\"2026-12-28T10:15:30Z\">100% synced</time>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"},{\"id\":40,\"note\":\"Mo\"}],\"synced\":\"100% at 2026-12-28T10:15:30Z\"}"
     },
     {
       "id": "before_third",
@@ -171,11 +171,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li><li><a href=\"/app/contacts/40\">Mo</a></li></ul><time datetime=\"2026-12-28T10:15:30Z\">100% synced</time>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"},{\"id\":40,\"note\":\"Mo\"}],\"synced\":\"100% at 2026-12-28T10:15:30Z\"}"
     },
     {
       "id": "prb",
@@ -204,11 +204,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "<ul><li><a href=\"/app/contacts/41\">5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</a></li><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":41,\"note\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid\"},{\"id\":39,\"note\":\"Lin\"}]}"
     },
     {
       "id": "delete_own",
@@ -232,11 +232,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"}]}"
     }
   ],
   "proofReceipt": {

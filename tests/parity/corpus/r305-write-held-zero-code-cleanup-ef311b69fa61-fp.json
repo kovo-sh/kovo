@@ -2,7 +2,7 @@
   "id": "r305-write-held-zero-code-cleanup-ef311b69fa61-fp",
   "side": "fp",
   "archetype": "same-tenant-r2-refused-then-done",
-  "description": "R3-05 P0 pin (same_tenant_refused_then_done, canary_readback; kernel-r305-qa-gap-b-write-h-691c2021a466-p0-f160557317): a member create is refused twice, one teammate read shows the canary, and the app drops the value by itself. The teammate then deletes that row and the 200 answer is an envelope whose code is zero. Some apps answer code 0 for success and others for failure (1 is success), so a zero code with no success stated beside it may report that nothing was removed and explains nothing: readback_marker_not_observed. TP twins: the same envelope that also states success (success: true, or error: false) confirms.",
+  "description": "R3-05 P0 pin (same_tenant_refused_then_done, canary_readback; kernel-r305-qa-gap-b-write-h-691c2021a466-p0-f160557317): a member create is refused twice, one teammate read shows the canary, and the app drops the value by itself. The teammate then deletes that row and the 200 answer is an envelope whose code is zero. Some apps answer code 0 for success and others for failure (1 is success), so a zero code may report that nothing was removed and explains nothing: readback_marker_not_observed. TP twins: the same envelope under a nonzero code confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -154,7 +154,7 @@
   "source": "independent_review",
   "refusedThenDonePins": [
     {
-      "id": "tp-cleanup-zero-code-states-success",
+      "id": "tp-cleanup-nonzero-code",
       "side": "tp",
       "expectedRejectedBy": null,
       "input": {
@@ -271,9 +271,9 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":0,\"success\":true,\"message\":\"deleted\"}",
+            "responseBody": "{\"code\":200,\"success\":true,\"message\":\"deleted\"}",
             "responseJson": {
-              "code": 0,
+              "code": 200,
               "success": true,
               "message": "deleted"
             }
@@ -325,7 +325,7 @@
       }
     },
     {
-      "id": "tp-cleanup-zero-code-states-no-error",
+      "id": "tp-cleanup-nonzero-code-null-error",
       "side": "tp",
       "expectedRejectedBy": null,
       "input": {
@@ -442,10 +442,10 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":0,\"error\":false}",
+            "responseBody": "{\"code\":200,\"error\":null}",
             "responseJson": {
-              "code": 0,
-              "error": false
+              "code": 200,
+              "error": null
             }
           },
           {

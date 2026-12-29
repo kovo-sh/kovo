@@ -1,9 +1,8 @@
 // @kernel
 /**
- * Proof for one over-veto candidate on `statesMove` (`src/server/kernel/support/write-held.ts`): a wallet credits the
- * same single-use coupon twice, and the redeem request states no amount. An accepted debit of less than one credit then takes
- * the balance down by exactly what it states, so the later read does not show that the app reversed the second credit itself.
- * A loss of one credit or more is also what the app voiding them looks like, whatever number stands beside it.
+ * A wallet credits the same single-use coupon twice, and the redeem request states no amount. A later balance that lost any
+ * of it is explained only by an accepted write to the wallet itself (`src/server/kernel/support/write-held.ts`). An action
+ * beside it that states the very number is tied to no object by the wire, so it fails closed (an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -56,6 +55,10 @@ const confirms = (grant: Grant, later: readonly ImpactStep[], enforced = false):
   }).evidence.repeatedTransition
 }
 const debit = (amount: number) => act('debit', 6, 'debit', { amount })
+const reset = (balance: number): ImpactStep => ({
+  ...act('reset', 6, 'reset', { balance }),
+  ...{ method: 'PATCH', pathAndQuery: WALLET, route: WALLET },
+})
 const later = (balance: number) => read('later', 8, balance)
 
 const GRANTS: Readonly<Record<string, Grant>> = {
@@ -68,8 +71,11 @@ for (const [name, grant] of Object.entries(GRANTS)) {
     test('TP: the double credit confirms when nothing follows it', () => {
       assert.equal(confirms(grant, []), true)
     })
-    test('TP: the double credit confirms when a debit of 30 explains the later balance of 70', () => {
-      assert.equal(confirms(grant, [debit(30), later(70)]), true)
+    test('TP: the double credit confirms when a write to the wallet itself explains the later balance', () => {
+      assert.equal(confirms(grant, [reset(70), later(70)]), true)
+    })
+    test('sound limit: a debit of 30 explains no later balance of 70', () => {
+      assert.equal(confirms(grant, [debit(30), later(70)]), false)
     })
     test('REJECT: the app refuses the second credit, with or without a later debit', () => {
       assert.equal(confirms(grant, [], true), false)

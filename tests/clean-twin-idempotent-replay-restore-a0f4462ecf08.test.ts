@@ -2,7 +2,8 @@
  * @kernel R3-05 rule 8 closed loop for P0 kernel-r305-qa-recall-db70f3-bdde51b7fdd1-p0-b45e55cb39: a later write that an
  * idempotency store answered runs nothing, yet it ended the write-held window, so a value the app served once and never
  * stored confirmed. Clean-twin Family CR rebuilds that round for the mass-assignment, CSRF and prerequisite judges; the
- * same later write under a key no earlier request carried still explains the change.
+ * same later write under no key still explains the change. For the write judges a key no earlier request carried is a request
+ * header the round's own requests lack, so that write fails closed (an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -87,12 +88,17 @@ for (const [subject, dropped] of SUBJECTS) {
     if (sameSetups) return
     rejects({ earlierKey: 'k-1', laterKey: '"K-1"', answer: {} })
   })
-  test(`@kernel TP twin (${oracle}): the same write under a fresh key explains the change`, () => {
-    confirms({ ...FRESH, earlierKey: null })
-    confirms({ ...FRESH, earlierKey: null, answer: { 'Idempotent-Replayed': 'false' } })
-    if (sameSetups) return
-    confirms(FRESH)
-    confirms({ ...FRESH, answer: { 'Idempotency-Key': 'restore-1' } })
+  test(`@kernel TP twin (${oracle}): the same write as its own execution explains the change`, () => {
+    if (sameSetups) {
+      confirms({ ...FRESH, earlierKey: null })
+      confirms({ ...FRESH, earlierKey: null, answer: { 'Idempotent-Replayed': 'false' } })
+      return
+    }
+    const UNKEYED: ReplayShape = { ...FRESH, laterKey: null }
+    confirms(UNKEYED)
+    confirms({ ...UNKEYED, earlierKey: null, answer: { 'Idempotent-Replayed': 'false' } })
+    rejects(FRESH)
+    rejects({ ...FRESH, answer: { 'Idempotency-Key': 'restore-1' } })
   })
 }
 

@@ -2,7 +2,7 @@
   "id": "r305-write-held-sibling-query-write-040435bc96da-fp",
   "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "R3-05 P0 kernel-r305-qa-write-held-re-038cdb468115-p0-63f4c9774c. A PUT replaces the singleton under ?env=prod in place and mints it a new row id. The clean app serves the written value to one owner readback and drops it. The owner then saves the sibling under ?env=staging, and a later owner read under ?env=prod shows the old value. The sibling's write changes nothing under ?env=prod, so writeHeld (src/server/kernel/support/write-held.ts) must not end its window on it: readback_unstable. The TP pin sends that later PUT under ?env=prod itself, which does explain the old value, and confirms.",
+  "description": "R3-05 P0 kernel-r305-qa-write-held-re-038cdb468115-p0-63f4c9774c. A PUT replaces the singleton under ?env=prod in place and mints it a new row id. The clean app serves the written value to one owner readback and drops it. The owner then saves the sibling under ?env=staging, and a later owner read under ?env=prod shows the old value. The sibling's write changes nothing under ?env=prod, so writeHeld (src/server/kernel/support/write-held.ts) must not end its window on it: readback_unstable. The TP pin sends a later PATCH under ?env=prod itself, which does explain the old value, and confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -373,7 +373,7 @@
             "exchangeId": "later_write",
             "seq": 15,
             "origin": "https://app.example.test",
-            "method": "PUT",
+            "method": "PATCH",
             "pathAndQuery": "/api/notes/7301?env=prod",
             "actorPersona": "owner",
             "status": 200,

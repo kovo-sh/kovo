@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "prg-own-row-deleted-noisy-prior-answers",
-  "description": "Confirming noisy twin of an anonymous PRG create whose own row 41 the owner deletes: the answers before the probe are a not-found answer at the later address, a refused create retry, a 303 edit of another record, a 204 settings write, and a page with a timestamp, a bare percent sign, the plain number 41 and a longer id. None shows record 41, so the delete still explains the lost row. FP twin: r305-qa-c60-eff94fb8c0-prg-elsewhere-401d96a16866-fp.",
+  "description": "Confirming noisy twin of an anonymous PRG create on a JSON list whose own row 41 the owner deletes: the answers before the probe are a not-found answer at the later address, a refused create retry, a 303 edit of another record, a 204 settings write, and a page with a timestamp, a bare percent sign, the plain number 41 and a longer id. None shows record 41, so the delete still explains the lost row. FP twin: r305-qa-c60-eff94fb8c0-prg-elsewhere-401d96a16866-fp.",
   "covers": {
     "files": [
       "src/server/kernel/causal/anon-read-entitlement.ts"
@@ -110,11 +110,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html"
+        "content-type": "application/json"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"}]}"
     },
     {
       "id": "ctl",
@@ -242,11 +242,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html"
+        "content-type": "application/json"
       },
-      "body": "<ul><li><a href=\"/app/contacts/41\">5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid</a></li><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":41,\"note\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid\"},{\"id\":39,\"note\":\"Lin\"}]}"
     },
     {
       "id": "delete_own",
@@ -270,11 +270,11 @@
       "pathAndQuery": "/app/contacts/",
       "persona": "owner_a",
       "status": 200,
-      "mediaType": "text/html",
+      "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "text/html"
+        "content-type": "application/json"
       },
-      "body": "<ul><li><a href=\"/app/contacts/39\">Lin</a></li></ul>"
+      "body": "{\"items\":[{\"id\":39,\"note\":\"Lin\"}]}"
     }
   ],
   "proofReceipt": {

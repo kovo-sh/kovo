@@ -1,8 +1,9 @@
 // @kernel @fixes kernel-r305-qa-write-held-cl-352bb2456edd-p0-c84c0a61d2
 /**
- * R3-05 closed loop: a link in the canary's row names that row only when nothing shows it is a reference to another record.
+ * R3-05 closed loop: a link in the canary's row never names that row, since it may refer to another record.
  * Family `r305_dn_prg_related_link` builds, from every confirming PRG round on a server-rendered list, the app that drops
- * a held row by itself while the owner deletes the record it links. The TP twin deletes the canary's own row.
+ * a held row by itself while the owner deletes the record it links. A delete of the canary's own
+ * linked row fails closed as well (an accepted sound limit); on a JSON list the record's own id names it, and that confirms.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -42,9 +43,10 @@ const owningItsLink = (c: CorpusCase, deleteId: string): CorpusCase => ({
 test('FP pin: deleting a related record explains no dropped row that links it', () => {
   assert.equal(replayCase(pin).confirmed, false)
 })
-test('TP twin: deleting the record whose link shows the canary explains the dropped row', () => {
-  const v = replayCase(owningItsLink(pin, 'delete_related'))
-  assert.equal(v.confirmed, true, v.reason)
+test('sound limit: no link names a row, not even one that shows the canary; a JSON own id does', () => {
+  assert.equal(replayCase(owningItsLink(pin, 'delete_related')).confirmed, false)
+  const v = replayCase(corpus.find(c => c.id === 'r305-prg-own-link-deleted-890f2c56afbd-tp')!)
+  assert.equal(v.confirmed, true, `TP twin: ${v.reason}`)
 })
 
 test('FP: family r305_dn_prg_related_link, every mutant of a confirming round rejects', () => {
@@ -62,7 +64,7 @@ test('FP: family r305_dn_prg_related_link, every mutant of a confirming round re
       const mutant = r.mutated.input as CorpusCase
       assert.equal(replayCase(mutant).confirmed, false, label)
       const twin = replayCase(owningItsLink(mutant, R305_DN_DELETE))
-      assert.equal(twin.confirmed, true, `TP twin of ${label}: ${twin.reason}`)
+      assert.equal(twin.confirmed, false, `sound limit: ${label}`)
       mutated.add(c.id)
     }
   assert.ok(mutated.has('abn-missing-auth-prg-formatted-email-mint-tp'), [...mutated].join())
@@ -81,27 +83,30 @@ const fact = (method: string, pathAndQuery: string, over: object) => {
 const page = (body: string) => fact('GET', LIST, { body })
 const link = (id: number, text: string, more = '') => `<a href="${LIST}/${id}${more}">${text}</a>`
 
-test('TP: a row may link its own record several times, inside or outside a table', () => {
+test('sound limit: a server-rendered page names no row; a JSON record names its own', () => {
   const idsOf = (body: string) => canaryRowIdsOf(page(body), 'c4n4ry', null)
   const own = `<li>${link(41, 'c4n4ry')} ${link(41, 'Edit', '/edit')}</li>`
-  assert.deepEqual(idsOf(`<ul><li>${link(40, 'Lin')}</li>${own}</ul>`), ['41'])
-  assert.deepEqual(idsOf(`<div>${link(41, 'c4n4ry')} ${link(41, 'Edit', '/edit')}</div>`), ['41'])
-  assert.equal(idsOf(`<ul><li>${link(41, 'Lin')}</li>${own}</ul>`), null, 'another row links it')
+  assert.deepEqual(idsOf(`<ul><li>${link(40, 'Lin')}</li>${own}</ul>`), null)
+  assert.deepEqual(idsOf(`<div>${link(41, 'c4n4ry')} ${link(41, 'Edit', '/edit')}</div>`), null)
+  const json = { items: [{ id: 41, note: 'c4n4ry' }] }
+  const read = fact('GET', LIST, { json, body: JSON.stringify(json) })
+  assert.deepEqual(canaryRowIdsOf(read, 'c4n4ry', null), ['41'], 'TP')
 })
 
-test('TP: a record listed before the probe is the credited one when the probe names it', () => {
-  const explains = (probePath: string): boolean =>
-    writesCreditedTarget(fact('DELETE', `${LIST}/41`, { status: 204 }), {
+test('a leaked row a caller names is explained by its own delete alone', () => {
+  const explains = (probePath: string, deleted = 41): boolean =>
+    writesCreditedTarget(fact('DELETE', `${LIST}/${deleted}`, { status: 204 }), {
       probe: fact('POST', probePath, { requestJson: { note: 'c4n4ry' } }),
       before: page(`<ul><li>${link(41, 'old')}</li></ul>`),
       readback: page(`<ul><li>${link(41, 'c4n4ry')}</li></ul>`),
       ...{ targetId: null, leakedRowId: '41' },
     })
   assert.equal(explains(`${LIST}/41/edit`), true)
-  assert.equal(explains(`${LIST}/new`), false, 'the probe never named record 41')
+  assert.equal(explains(`${LIST}/new`), true)
+  assert.equal(explains(`${LIST}/new`, 40), false, 'another record')
 })
 
-test('a second create beside a listing explains no dropped row; one on a single record explains its change', () => {
+test('a second POST explains nothing when the round names no target, on a list or on a single record', () => {
   const explains = (readbackPath: string, body: object | string): boolean => {
     const read = () =>
       typeof body === 'string'
@@ -118,5 +123,5 @@ test('a second create beside a listing explains no dropped row; one on a single 
   }
   assert.equal(explains(LIST, '<ul><li>c4n4ry</li></ul>'), false, 'FP: a server-rendered list')
   assert.equal(explains(LIST, { items: [{ id: 41, note: 'c4n4ry' }] }), false, 'FP: a JSON list')
-  assert.equal(explains('/app/profile', { note: 'c4n4ry' }), true, 'TP: a single record')
+  assert.equal(explains('/app/profile', { note: 'c4n4ry' }), false, 'sound limit: one record')
 })

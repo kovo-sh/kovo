@@ -137,8 +137,8 @@ describe('repeated transition: clean twins whose double effect held', () => {
     confirms(withRefusal([stillHeld]))
   })
 
-  test('a later separate credit that explains the balance confirms', () => {
-    confirms(withRefusal([credit, reversed]))
+  test('sound limit: a later separate credit that states the lost amount explains nothing', () => {
+    rejects(withRefusal([credit, reversed]))
   })
 })
 

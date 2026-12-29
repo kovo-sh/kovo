@@ -1,9 +1,10 @@
 /**
  * @kernel
- * `recall-db70f30f7b`: a later restore that carries a precondition, an idempotency key or a committing `Prefer` names the
+ * `recall-db70f30f7b`: a later restore that carries a precondition or an RFC 7240 `return` preference names the
  * same object as the plain one, so it explains why the credited value is gone and the finding stays. The protocol-state
  * judges read selector headers through the one `selectorPlane` of `write-held.ts`. A preference that may leave the write
- * uncommitted, and a header that may select another object, still explain nothing. Synthetic app only.
+ * uncommitted, and a header that may select another object, still explain nothing; an idempotency key and a PostgREST
+ * preference fail closed with them (an accepted sound limit). Synthetic app only.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -84,11 +85,19 @@ function judge({ all = {}, writes = {}, restore, restoreAnswer = {} }: Round): s
 
 const PER_WRITE: readonly Headers[] = [
   { 'If-Match': '"v2"' },
-  { 'Idempotency-Key': 'restore-1' },
   { Prefer: 'return=representation' },
-  { prefer: 'resolution=merge-duplicates' },
-  { 'If-Match': '"v2"', 'Idempotency-Key': 'restore-1', Prefer: 'return=minimal, count=exact' },
+  { 'If-Match': '"v2"', Prefer: 'return=minimal' },
 ]
+/** Headers whose meaning no RFC 9110 / 7240 rule fixes. */
+const UNREAD: readonly Headers[] = [
+  { 'Idempotency-Key': 'restore-1' },
+  { prefer: 'resolution=merge-duplicates' },
+  { Prefer: 'return=minimal, count=exact' },
+]
+
+test('sound limit: a restore under an idempotency key or a PostgREST preference explains nothing', () => {
+  for (const restore of UNREAD) assert.equal(judge({ restore }), DROPPED, JSON.stringify(restore))
+})
 
 test('TP: a restore under per-write headers explains the change as the plain one does', () => {
   assert.equal(judge({ restore: {} }), 'confirmed')
@@ -126,7 +135,7 @@ test('FP: a restore under another selector header explains nothing, per-write he
     ['X-Env', 'prod', 'staging'],
     ['X-Workspace', 'a', 'b'],
   ] as const)
-    for (const perWrite of [{}, ...PER_WRITE]) {
+    for (const perWrite of [{}, ...PER_WRITE, ...UNREAD]) {
       const label = `${name} ${JSON.stringify(perWrite)}`
       const restore = { ...perWrite, [name]: other }
       assert.equal(judge({ all: { [name]: own }, restore }), DROPPED, label)

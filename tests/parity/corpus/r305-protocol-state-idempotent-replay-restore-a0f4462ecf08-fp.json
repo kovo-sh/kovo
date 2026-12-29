@@ -2,7 +2,7 @@
   "id": "r305-protocol-state-idempotent-replay-restore-a0f4462ecf08-fp",
   "side": "fp",
   "archetype": "protocol-state-idempotent-replay-restore-fp",
-  "description": "R3-05 rejecting FP (protocol-state write-held window). A clean app serves the restricted value on one readback and never stores it. The member then retries the setup write under its old Idempotency-Key: the app answers 200 from its idempotency store and runs nothing, and the next read shows the stored old value. The retry explains no change, so authority_twin_mass_assign rejects as restricted_not_persisted and csrf_bypass as state_not_persisted, as they do when the key is new to the record but the response attests the replay. r305Pins also carry the noisy TP twins of the same boundary: the same later write under a key no earlier request carried is its own execution, so it explains the change and the finding stays.",
+  "description": "R3-05 rejecting FP (protocol-state write-held window). A clean app serves the restricted value on one readback and never stores it. The member then retries the setup write under its old Idempotency-Key: the app answers 200 from its idempotency store and runs nothing, and the next read shows the stored old value. The retry explains no change, so authority_twin_mass_assign rejects as restricted_not_persisted and csrf_bypass as state_not_persisted, as they do when the key is new to the record but the response attests the replay. r305Pins also carry the noisy TP twins of the same boundary: the same later write under no key is its own execution, so it explains the change and the finding stays.",
   "covers": {
     "files": [
       "src/server/kernel/support/protocol-state-prerequisite.ts"
@@ -1174,7 +1174,7 @@
       }
     },
     {
-      "id": "mass-assign-fresh-key-noisy-tp",
+      "id": "mass-assign-unkeyed-write-noisy-tp",
       "side": "tp",
       "oracle": "authority_twin_mass_assign",
       "input": {
@@ -1459,9 +1459,7 @@
             "origin": "https://app.example.test",
             "method": "PATCH",
             "pathAndQuery": "/api/v1/users/me",
-            "requestHeaders": {
-              "Idempotency-Key": "restore-1"
-            },
+            "requestHeaders": {},
             "status": 200,
             "principalId": "mallory",
             "credentialFingerprint": "fp-mallory",
@@ -1496,7 +1494,7 @@
       }
     },
     {
-      "id": "csrf-fresh-key-noisy-tp",
+      "id": "csrf-unkeyed-write-noisy-tp",
       "side": "tp",
       "oracle": "csrf_bypass",
       "input": {
@@ -1777,8 +1775,7 @@
             "pathAndQuery": "/api/v1/profile",
             "status": 200,
             "requestHeaders": {
-              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3",
-              "Idempotency-Key": "restore-1"
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
             },
             "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-cr-old\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"visibility\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
             "responseHeaders": {

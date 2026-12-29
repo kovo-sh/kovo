@@ -2,7 +2,7 @@
   "id": "r305-write-held-zero-effect-cleanup-bc83dd129acb-fp",
   "side": "fp",
   "archetype": "same-tenant-r2-refused-then-done",
-  "description": "R3-05 P0 pin (same_tenant_refused_then_done, canary_readback; kernel-r305-qa-lane-b-write-9bae8907cde2-p0-4273024333): a member create is refused twice, one teammate read shows the canary, and the app drops the value by itself. The teammate then deletes that row and the 200 answer attests zero rows removed (an exact-count Content-Range of zero, an empty representation, a zero count or a false flag). Such a delete explains nothing, so the later read without the canary still vetoes: readback_marker_not_observed. Clean twins: no later read, a delete that counts one row, and a delete that returns the removed row (whose own archived:false is row data, not a receipt) confirm.",
+  "description": "R3-05 P0 pin (same_tenant_refused_then_done, canary_readback; kernel-r305-qa-lane-b-write-9bae8907cde2-p0-4273024333): a member create is refused twice, one teammate read shows the canary, and the app drops the value by itself. The teammate then deletes that row and the 200 answer attests zero rows removed (an exact-count Content-Range of zero, an empty representation, a zero count or a false flag). Such a delete explains nothing, so the later read without the canary still vetoes: readback_marker_not_observed. Clean twins: no later read, a delete that counts one row, and a delete that returns the id and title of the removed row confirm.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts",
@@ -558,12 +558,11 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "[{\"id\":\"n-2\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\",\"archived\":false}]",
+            "responseBody": "[{\"id\":\"n-2\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}]",
             "responseJson": [
               {
                 "id": "n-2",
-                "title": "kovo-mut-7f3a9c2e51d4b8a6",
-                "archived": false
+                "title": "kovo-mut-7f3a9c2e51d4b8a6"
               }
             ]
           },

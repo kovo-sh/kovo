@@ -2,7 +2,8 @@
 /**
  * R3-05 closed loop: a create sent again under the same own id never explains why the record it made is gone. Family
  * `r305_dm_webhook_redelivered_create` builds the listed-once-then-dropped twin from every confirming webhook round. The
- * TP twins replace the second delivery with an accepted delete of the row, or change a record that was there before.
+ * TP twins replace the second delivery with an accepted delete of the row. A rewrite of the record at another path than the
+ * read's fails closed (an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -95,17 +96,18 @@ const explains = (method: string, path: string, before: unknown): boolean =>
     ...{ targetId: null, leakedRowId: '7' },
   })
 
-test('TP twin: a rewrite of a record that was there before the probe explains its change; a create sent again does not', () => {
+test('sound limit: no rewrite at another path explains what became of a listed record; its delete does', () => {
   const held = { items: [{ id: 7, note: 'old' }] }
   const absent = { items: [{ id: 3, note: 'x' }] }
   const otherKind = { items: [{ id: 3, note: 'x', customer: { id: 7 } }] }
   for (const path of ['/api/items/save', '/api/items/7']) {
-    assert.equal(explains('POST', path, held), true, `TP: ${path}`)
+    assert.equal(explains('POST', path, held), false, `sound limit: ${path}`)
     assert.equal(explains('POST', path, absent), false, `FP: created by the probe, ${path}`)
     assert.equal(explains('POST', path, otherKind), false, `FP: another kind of record, ${path}`)
     assert.equal(explains('POST', path, null), false, `FP: no read before the probe, ${path}`)
   }
-  assert.equal(explains('PATCH', '/api/items/7', absent), true, 'TP: a partial update of its path')
-  assert.equal(explains('PATCH', '/api/items/7', null), true, 'TP: a partial update of its path')
+  assert.equal(explains('PATCH', '/api/items/7', absent), false)
+  assert.equal(explains('PATCH', '/api/items/7', null), false)
+  assert.equal(explains('DELETE', '/api/me/items/7', absent), true, 'TP: its own delete')
   assert.equal(explains('PATCH', '/api/items/save', absent), false)
 })
