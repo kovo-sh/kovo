@@ -19,9 +19,10 @@ import { CLIENT_PLUGIN_IDS, CLIENT_PROGRAMS, replaceBroken } from './macos-progr
  * Kovo's pinned plugins into Kovo's docker config dir, then probe again; the user's client now runs with `--config` = that dir and
  * the same `--host` endpoint. Ready only when `docker buildx version` runs, else blocked with the reason. The engine stays as it is.
  * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {Record<MacArch, PinnedAsset[]>} assets @param {NeedsProgram} found
+ * @param {import('./last-docker.mjs').LastDocker} last
  * @returns {Promise<Ready | Blocked>}
  */
-export async function repairClient(ctx, paths, assets, found) {
+export async function repairClient(ctx, paths, assets, found, last) {
   const { source, host } = found.endpoint
   const name = found.program === 'docker' ? 'docker' : `docker ${found.program}`
   const problem = found.program === 'buildx'
@@ -36,7 +37,7 @@ export async function repairClient(ctx, paths, assets, found) {
   const placed = await replaceBroken(ctx, paths, pinned.filter(a => ids.includes(a.id)), suspects)
   if (placed.kind === 'failed') return blocked(paths, `${problem}Installing ${name} for ${source} failed: ${placed.reason}.`)
   const names = placed.installed.map(a => CLIENT_PROGRAMS[a.id]).join(', ')
-  const again = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  const again = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   switch (again.kind) {
     case 'ready':
       return again

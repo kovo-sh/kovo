@@ -1,4 +1,4 @@
-// Windows sandbox runtime: reuse a working Docker Desktop, else a hidden Kovo-owned WSL2 distro `kovo`
+// Windows sandbox runtime: a first setup reuses a working Docker Desktop, else makes a hidden Kovo-owned WSL2 distro `kovo`
 // (Alpine + Docker) whose engine never listens on TCP; compose runs INSIDE the distro via `wsl -d kovo --exec`.
 // This module detects, installs and removes it. Its parts: `windows-engine.mjs` (dockerd in the distro), `windows-distro.mjs`
 // (the distro's life), `windows-folders.mjs` (it shares nothing with Windows), `windows-files.mjs` (how files get in),
@@ -8,10 +8,11 @@ import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { knownAmount } from '../terminal-progress.mjs'
 import { downloadErrorText } from './download-error.mjs'
+import { usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
 import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
 import * as folders from './windows-folders.mjs'
-import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, wslRuntime } from './windows-engine.mjs'
+import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
 import {
   elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
 } from './windows-features.mjs'
@@ -95,13 +96,16 @@ const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
 /** A value beside WSL's own settings that a purge by a build of December 2026 left behind: {@link cleanup} only deletes it. */
 const OLD_WSL_NOTE = 'KovoTurnedOnWsl'
 
-/** @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
-export async function detect(ctx) {
+/** Docker Desktop, which the user starts and stops; null when it does not answer. @param {RuntimeCtx} ctx */
+async function detectDesktop(ctx) {
   const desktop = await run(ctx, 'docker', ['info', '--format', '{{.ServerVersion}}'])
-  if (desktop.code === 0 && desktop.stdout.trim() !== '') {
-    ctx.log(`windows: reusing Docker Desktop ${desktop.stdout.trim()}`)
-    return { kind: 'ready', engine: 'docker-desktop', composeArgv: desktopComposeArgv, dockerArgv: desktopDockerArgv }
-  }
+  if (desktop.code !== 0 || desktop.stdout.trim() === '') return null
+  ctx.log(`windows: reusing Docker Desktop ${desktop.stdout.trim()}`)
+  return /** @type {Ready} */ ({ kind: 'ready', engine: 'docker-desktop', composeArgv: desktopComposeArgv, dockerArgv: desktopDockerArgv })
+}
+
+/** Kovo's own distro, started when it is there. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+async function detectDistro(ctx) {
   await markWslOobeComplete(ctx)
   if (await kovoDistroExists(ctx)) {
     const engine = await ensureDistroDockerd(ctx)
@@ -116,6 +120,9 @@ export async function detect(ctx) {
       + 'WSL distro (Alpine + Docker) under ~/.kovo/wsl.',
   }
 }
+
+/** For a first setup: a Docker Desktop that runs is reused. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+export const detect = async ctx => (await detectDesktop(ctx)) ?? detectDistro(ctx)
 
 /**
  * Uniform runtime port: `detect` already starts the kovo distro's dockerd idempotently (kovo-dockerd-up waits for
@@ -182,9 +189,37 @@ async function createDistro(ctx) {
   return provisionDistro(ctx, { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall --purge' })
 }
 
-/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
-export async function install(ctx) {
-  const found = await detect(ctx)
+/** For a first setup, like {@link detect}. @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+export const install = ctx => installUnless(ctx, detect)
+
+/**
+ * The runtime for a home whose Kovo already ran in one of the two Dockers: only that one counts, whether or not the other runs.
+ * @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last @returns {OneDocker}
+ */
+export function stayIn(last) {
+  if (last.kind === 'own') return INSTALLED_DISTRO
+  return REUSED_DESKTOP
+}
+
+/** @typedef {{ detect: typeof detect, ensureRunning: typeof detect, install: typeof install }} OneDocker */
+
+/** @type {OneDocker} */
+const INSTALLED_DISTRO = Object.freeze({
+  detect: detectDistro, ensureRunning: detectDistro, install: ctx => installUnless(ctx, detectDistro),
+})
+/** @type {typeof detect} */
+const findDesktop = async ctx => (await detectDesktop(ctx)) ?? usersDockerMissing()
+/** @type {OneDocker} */
+const REUSED_DESKTOP = Object.freeze({
+  detect: findDesktop, ensureRunning: findDesktop, install: async ctx => (await detectDesktop(ctx)) ?? usersDockerBlocked(),
+})
+
+/**
+ * Install Kovo's distro, unless `find` has a Docker.
+ * @param {RuntimeCtx} ctx @param {typeof detect} find @returns {Promise<InstallResult>}
+ */
+async function installUnless(ctx, find) {
+  const found = await find(ctx)
   if (found.kind === 'ready' && found.engine === 'wsl-kovo') await ensureDistroBuildx(ctx)
   if (found.kind !== 'missing') return found
   if (!Object.hasOwn(PINS.wslMsi, ctx.arch)) return blocked(`Unsupported Windows architecture: ${ctx.arch}`, [])
@@ -223,6 +258,22 @@ export async function install(ctx) {
   }
   await markWslOobeComplete(ctx)
   return createDistro(ctx)
+}
+
+/**
+ * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
+ * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
+ * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
+ */
+export async function otherDockers(ctx, last) {
+  if (last.kind === 'own')
+    return [{ own: false, engine: 'docker-desktop', seenHome: home => home, docker: args => run(ctx, 'docker', args) }]
+  if (!(await ctx.fs.access(distroDisk(ctx)).then(() => true, () => false))) return []
+  const docker = async (/** @type {string[]} */ args) => {
+    const [wsl, ...argv] = wslRuntime().dockerArgv(args)
+    return run(ctx, wsl, argv)
+  }
+  return [{ own: true, engine: 'wsl-kovo', seenHome: toWslPath, docker: (await distroRuns(ctx)) ? docker : null }]
 }
 
 /** Does the `kovo` distro run? No other `wsl` command can tell: each starts it. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */

@@ -13,6 +13,7 @@ import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
+import { whereChecks } from './kovo-elsewhere.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
@@ -125,7 +126,8 @@ async function doctorWhileOff(ctx, flags) {
   ])
   const unchecked = Object.entries(TITLES).map(([id, title]) =>
     ({ ...check(id, title, ALWAYS_REQUIRED.has(id), WARN, 'not checked: Kovo is off'), durationMs: 0 }))
-  const checks = [...rows, ...unchecked, ...keptDataChecks(await keptData(ctx)).map(row => ({ ...row, durationMs: 0 }))]
+  const more = [...(await whereChecks(ctx, home)), ...keptDataChecks(await keptData(ctx))]
+  const checks = [...rows, ...unchecked, ...more.map(row => ({ ...row, durationMs: 0 }))]
   const allPassed = `kovo doctor: ${offText(ctx)} That is no fault. ${on} What needs Kovo on was not checked.`
   const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(home).kind === 'enabled'
   const runtimeProfile = { status: 'unavailable', allowLocalLab, detail: offText(ctx), hint: on }
@@ -291,7 +293,7 @@ export async function runDoctor(ctx, flags) {
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
-      ...(await foldersCheck(ctx, config)),
+      ...(await foldersCheck(ctx, config)), ...(await whereChecks(ctx, home)),
       ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))

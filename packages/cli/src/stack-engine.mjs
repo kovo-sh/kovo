@@ -14,14 +14,14 @@ import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
-import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
-import { isMarkedOff, machineHere } from './runtime/own-machine.mjs'
+import { isKovosEngine, isMarkedOff, machineHere, machineOf } from './runtime/own-machine.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { giveFiles } from './runtime/windows-files.mjs'
 import { wslenvWithoutPaths, wslFailure } from './runtime/windows-host.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
+import { recordEngine } from './stack-started.mjs'
 import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
 import {
   DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
@@ -83,12 +83,8 @@ export function composeEnv(ctx, config, dockerSock) {
   }
 }
 
-/** The engines Kovo runs in a machine of its own. */
-const OWN_MACHINES = new Set([VM_ENGINE, 'wsl-kovo', KOVO_ENGINE_SOURCE])
-/** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
-const OWN_ENGINES = new Set([...OWN_MACHINES, 'kovo-rootless-docker'])
 /** Kovo's own sandbox, not a Docker the user already had. @param {{ engine: string }} runtime */
-export const isOwnEngine = runtime => OWN_ENGINES.has(runtime.engine)
+export const isOwnEngine = runtime => isKovosEngine(runtime.engine)
 
 // Share one runtime and one socket resolution across a stack operation.
 const runtimes = new WeakMap()
@@ -154,7 +150,9 @@ async function engineRuntime(ctx, config) {
   if (!pending) {
     if (isMarkedOff(ctx)) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
-    pending = runtimeFor(ctx, false).ensureRunning().then(async result => {
+    // `--dir` may name another home than the environment: the Docker of that one counts.
+    const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
+    pending = runtimeFor(ofHome, false).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.
@@ -315,7 +313,7 @@ export async function compose(ctx, config, args, options = {}) {
     image: args[0] === 'up' ? config.kovoImage : (readState(home).kovoImage ?? config.kovoImage),
     docker: (command, more) => runStackDocker(ctx, config, command, more) }
   // Kovo may have left the machine with its gate for a Docker of the user's: nothing of the gate's may start there.
-  const ownMachine = OWN_MACHINES.has(runtime.engine)
+  const ownMachine = machineOf(runtime.engine) !== null
   if (ownMachine) await findLostGate(copies)
   else leaveGate(home)
   if (args[0] !== 'up') {
@@ -347,6 +345,8 @@ export async function compose(ctx, config, args, options = {}) {
   const on = await settleCopies(copies, { wanted, ownMachine, turnOff })
   if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
   const up = await run()
+  // A home without a setup stays on the system's Docker, and the next setup is its first.
+  if (up.code === 0 && !onSystemDocker(ctx, home)) recordEngine(home, runtime)
   // The old gate has stopped, and no new one may have started.
   if (on && up.code !== 0) await clearLeftovers(copies)
   return { ...up, leftAlone }

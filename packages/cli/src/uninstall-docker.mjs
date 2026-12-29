@@ -25,11 +25,12 @@ import { lastLine } from './lab-network.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
 import { systemDocker } from './runtime/index.mjs'
-import { lastEngine, sandboxLeft } from './sandbox-left.mjs'
+import { sandboxLeft, usersDockerGone } from './sandbox-left.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { compose, dockerFailure, isOwnEngine, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
 import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, onlyOtherKovo, readEngine, stackThings } from './stack-owner.mjs'
+import { lastEngine } from './stack-started.mjs'
 import { printedCommand } from './user-command.mjs'
 import { commandOnPath } from './util.mjs'
 
@@ -50,6 +51,12 @@ export const isFailure = result => result.kind === 'failed' || result.kind === '
  * @typedef {{ name: string, size: string }} KeptImage
  * @typedef {{ keptImages: KeptImage[], notes: string[] }} DockerReport `notes`: sentences for the user about what stays
  */
+
+/** @type {StepResult} */
+export const DOCKER_GONE = Object.freeze({
+  kind: 'skipped',
+  reason: 'The Docker that Kovo ran in is no longer on this computer, so nothing of Kovo runs there.',
+})
 
 /** Written once Kovo's own sandbox is deleted, so that a retry does not take the user's Docker for the one Kovo used. */
 export const OWN_ENGINE_REMOVED = 'own-engine-removed'
@@ -107,6 +114,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   let own = ownedRuntime || existsSync(join(home, OWN_ENGINE_REMOVED))
   /** Whether Kovo's own engine does not work: its stack and labs cannot be stopped, and go with the sandbox. */
   let ownIsBroken = false
+  /** Whether the user's Docker that Kovo ran in is no longer on this computer. */
+  let dockerGone = false
   let leftBehind = false
 
   /** @param {unknown} error @returns {StepResult} */
@@ -206,6 +215,11 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         }, state)
       }
     } catch (error) {
+      if (!started && (await usersDockerGone(ctx, home))) {
+        dockerGone = true
+        own = false
+        return DOCKER_GONE
+      }
       // An engine that started says itself whose it is.
       if (!(started ? own : await ranInOwnSandbox())) return unreachable(error)
       own = ownIsBroken = true
@@ -273,6 +287,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
 
   /** @returns {Promise<StepResult>} */
   const labs = async () => {
+    if (dockerGone) return DOCKER_GONE
     const results = []
     const broken = []
     if (hasStack && own && !ownIsBroken) {

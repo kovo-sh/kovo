@@ -7,7 +7,7 @@ import * as fsp from 'node:fs/promises'
 import { keptData } from './kept-data.mjs'
 import { sessionPath } from './rpc.mjs'
 import { forgetRestart, mayAskRestart } from './runtime/linux-restart.mjs'
-import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft } from './sandbox-left.mjs'
+import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft, usersDockerGone } from './sandbox-left.mjs'
 import { dropRuntimeReady } from './setup-jobs.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { localConnection, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -37,6 +37,14 @@ async function restartOnce(ctx, home, left) {
   if (await mayAskRestart(host, 'sandbox-files')) return left
   return kept(`Files of Kovo's sandbox are gone, but something still answers at ${localConnection(ctx, home).origin}, also after a ` +
     `restart of this computer, so setup installed nothing over it. Find the program that uses this port and stop it, ${AGAIN}.`)
+}
+
+/**
+ * Before an install after a plain uninstall, which kept the record of the Docker that Kovo ran in: one of the user's that is proven
+ * gone counts no more, so the install looks for another. @param {object} ctx @param {string} home
+ */
+export async function forgetGoneDocker(ctx, home) {
+  if (await usersDockerGone(ctx, home)) recordStartedStack(home, null)
 }
 
 /** One sentence: the sandbox is gone, and what was lost with it when Kovo had already run there. */

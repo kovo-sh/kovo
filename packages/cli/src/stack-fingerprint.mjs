@@ -3,9 +3,8 @@
 // only proves the engine runs: it skips loading images and `docker compose up`, which took ~17 s on every
 // `kovo setup --json` once a lab was recorded.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { readStarted, startedPath } from './stack-started.mjs'
+import { readFileSync, rmSync } from 'node:fs'
+import { readStarted, startedPath, writeStarted } from './stack-started.mjs'
 import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, resolveStackConfig } from './stack.mjs'
 
 /**
@@ -28,14 +27,11 @@ export function stackFingerprint(ctx, home) {
 export const startedStackUnchanged = (home, fingerprint) => readStarted(home)?.fingerprint === fingerprint
 
 /**
- * Record the started stack, or forget it (null: the stack is being started and may be half up).
- * @param {string} home @param {{ fingerprint: string, engine: string } | null} started
+ * Record the started stack (`fingerprint: null`: it is being started and may be half up), or forget it and its Docker (null: they
+ * are gone, or the user starts over), so that setup looks for a Docker again.
+ * @param {string} home @param {import('./stack-started.mjs').Started | null} started
  */
 export function recordStartedStack(home, started) {
-  if (started === null) {
-    rmSync(startedPath(home), { force: true })
-    return
-  }
-  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-  writeFileSync(startedPath(home), `${JSON.stringify(started)}\n`)
+  if (started === null) rmSync(startedPath(home), { force: true })
+  else writeStarted(home, started)
 }
