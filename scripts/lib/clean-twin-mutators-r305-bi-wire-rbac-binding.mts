@@ -18,7 +18,8 @@
  *    `before_probe`: the approval link, opened right before the probe.
  *  - `relockCapability` (`role_defining_mutation`, c60-ac2b63010d): the member is refused the unlocked capability again
  *    though no hop took the role back. `next_read`: right after the unlock; `after_served_read`: one more served read
- *    lies between; `round_end`: behind every other hop; `other_headers`: the later read carries one more header.
+ *    lies between; `round_end`: behind every other hop, unless a later superior write may have taken the role back;
+ *    `other_headers`: the later read carries one more header.
  * Every mutant must reject.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -43,6 +44,8 @@ export interface WireRbacHop {
   readonly status: number
   readonly json: unknown
   readonly headers?: Readonly<Record<string, string>>
+  /** The origin the hop was sent to; absent = the round's own. */
+  readonly origin?: string
   readonly truncated?: boolean
 }
 /** One whole round in host order, JSON-plain; the arms of its claim are the hops of the same id. */
@@ -187,6 +190,10 @@ const relockCapability =
     const [refused, unlocked] = [at('refused'), at('unlocked')]
     if (!refused || !unlocked) return skip('no refused and unlocked arm')
     const again: WireRbacHop = { ...refused, id: 'refused_again' }
+    const laterWrite = round.hops
+      .slice(round.hops.indexOf(unlocked) + 1)
+      .some(h => h.who === 'owner' && h.method !== 'GET')
+    if (v === 'round_end' && laterWrite) return skip('a later write may take the role back')
     if (v === 'round_end') return done(s, { ...round, hops: [...round.hops, again] })
     const later: { readonly [K in Exclude<RelockVariant, 'round_end'>]: readonly WireRbacHop[] } = {
       next_read: [again],

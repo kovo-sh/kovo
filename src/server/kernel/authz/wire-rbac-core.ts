@@ -11,8 +11,8 @@
  *     management (an approval link, a settings toggle), and refusing the member that `GET` proves only who may send it.
  *     A capability any anonymous hop of the round was served refuses too: a public read is no unlock. So does one the
  *     member is refused again after the unlock while nothing served in between took the role back: the role was not
- *     held. What takes it back: the assignment re-sent, or the superior's removal of the member or its role (`endsRole`).
- *     A later refusal of another capability says nothing.
+ *     held. What takes it back: the same assignment re-sent, or the superior's `DELETE` of the member or its role
+ *     (`endsRole`). A later refusal of another capability says nothing.
  * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
  * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
  * named only in the body or query, or by an integer id, is never bound (a known miss). The superior's own read of the
@@ -30,7 +30,7 @@ import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { PrincipalCustodyKey, SightingExchange } from '../support/first-sight.ts'
 import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzVerdict, StateUniverse } from './types.ts'
@@ -264,16 +264,30 @@ const namesMember = (write: SightingExchange, { id }: Subject): boolean =>
   !Number.isInteger(Number(id)) && canonicalSegments(write)?.includes(id) === true
 
 /**
- * The write of the superior ends the role `assigned` set: at the assignment's own path or a resource above it that still
- * names the member, it deletes that resource or sends the assignment's body again. A query, a `DELETE` body, a path
- * beside or below the role, or another body may leave the role in place, so none of them counts.
+ * The superior's `DELETE` ends the role `assigned` set: same origin and credentials, at the assignment's own path or a
+ * resource above it that still names the member. A query, a body, a path beside or below the role, or a header the
+ * assignment did not send alike may leave the role in place, so none of them counts; only the `content-type` of the body
+ * a `DELETE` lacks may be missing. The assignment's body sent to a path above may set a role of a wider scope: no removal.
  */
-function endsRole(w: SightingExchange, assigned: SightingExchange, subject: Subject): boolean {
+function endsRole(
+  r: Reader,
+  w: SightingExchange,
+  assigned: SightingExchange,
+  subject: Subject,
+): boolean {
   const covers = `${assigned.request.target}/`.startsWith(`${w.request.target}/`)
-  if (w.principal !== assigned.principal || !namesMember(w, subject) || !covers) return false
-  return w.request.method === 'DELETE'
-    ? w.request.body === null
-    : w.request.body === assigned.request.body
+  const bare = w.request.method === 'DELETE' && w.request.body === null
+  if (!bare || !covers || !namesMember(w, subject) || !r.principals(assigned, [w], [])) return false
+  const [sent, scoped] = [r.headersOf(w), r.headersOf(assigned)]
+  if (sent === null || scoped === null) return false
+  const { 'content-type': bodyType, ...unframed } = scoped
+  return nonCredHeadersMatch(
+    { requestHeaders: sent, attestedAuthHeaders: w.request.attestedAuthHeaders },
+    {
+      requestHeaders: bodyType === undefined || 'content-type' in sent ? scoped : unframed,
+      attestedAuthHeaders: assigned.request.attestedAuthHeaders,
+    },
+  )
 }
 
 function judgeMutation(
@@ -316,7 +330,7 @@ function judgeMutation(
   const isPublic = onCapability.some(x => x.principal === null && r.maybeServed(x))
   // Refused again though nothing took the role back: a stale answer, or a role write that was rolled back.
   const takesBack = (w: SightingExchange) =>
-    r.sameRequest(w, a.assigned) || (!r.maybeReads(w) && endsRole(w, a.assigned, subject))
+    r.sameRequest(w, a.assigned) || (!r.maybeReads(w) && endsRole(r, w, a.assigned, subject))
   const takenBackBefore = (x: SightingExchange) =>
     ledger.some(w => takesBack(w) && r.served(w) && r.ordered(a.unlocked, w, x))
   const relocked = onCapability.some(

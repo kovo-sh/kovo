@@ -62,7 +62,7 @@ export function wireRbacInputOf(round: WireRbacRound): {
           captureTruncated: h.truncated ?? false,
         },
         request: {
-          origin: 'https://app-a.example.test',
+          origin: h.origin ?? 'https://app-a.example.test',
           method: h.method,
           headers: headersOf(h),
           attestedAuthHeaders: ['authorization'],

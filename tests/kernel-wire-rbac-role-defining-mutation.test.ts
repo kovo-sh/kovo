@@ -270,11 +270,34 @@ test('TP twin: the superior ends the role by another request before the later re
   const ends: Readonly<Record<string, Partial<Hop>>> = {
     'the member is removed': {},
     'the role is deleted': { target: ROLE_PATH },
-    'the member record is written with the assigned role': {
-      ...{ method: 'PUT', body: hop('assigned').body },
+    'the removal names the type of the body it lacks': {
+      headers: { 'content-type': 'application/json' },
     },
+    'the removal carries another trace id': { headers: { 'x-request-id': 'req-2' } },
   }
   for (const [why, over] of Object.entries(ends)) assert.equal(refusedAfter(over), 'confirmed', why)
+})
+
+/** The recorded round with the member's requests scoped to one org by a header, then the removal and the later refusal. */
+const removedInScope = (headers: Readonly<Record<string, string>>): string => {
+  const round = ROUND.map(h =>
+    h.target === MEMBER_PATH ? { ...h, headers: { 'x-org': 'org-a' } } : h,
+  )
+  return judge([...round, { ...removal, headers }, lostAgain])
+}
+
+test('TP twin: a removal under the scoping header of the assignment explains the refusal', () => {
+  assert.equal(removedInScope({ 'x-org': 'org-a' }), 'confirmed')
+})
+
+test('FP: a removal that drops or changes a scoping header of the assignment explains nothing', () => {
+  const scopes: readonly Readonly<Record<string, string>>[] = [{}, { 'x-org': 'org-b' }]
+  for (const headers of scopes)
+    assert.equal(
+      removedInScope(headers),
+      'wire_rbac_capability_unlock_unproven',
+      JSON.stringify(headers),
+    )
 })
 
 test('FP: a later write that leaves the role in place does not explain the refusal', () => {
@@ -286,6 +309,15 @@ test('FP: a later write that leaves the role in place does not explain the refus
     'a body scopes the removal': { body: '{"fields":["avatar"]}' },
     'the member record is written without its role': { method: 'PATCH', body: '{"title":"QA"}' },
     'the role is granted again': { method: 'PUT', body: hop('probe').body },
+    'the member record above the role is written with the assigned role': {
+      ...{ method: 'PUT', body: hop('assigned').body },
+    },
+    'the member is removed on another origin': { origin: 'https://app-b.example.test' },
+    'the role is deleted on another origin': {
+      ...{ target: ROLE_PATH, origin: 'https://app-b.example.test' },
+    },
+    'a header scopes the removal': { headers: { 'x-preview': '1' } },
+    'a cookie scopes the removal': { headers: { cookie: 'current_org=org-b' } },
     'the record is only read': { method: 'GET' },
     'the member sent it': { who: 'member' },
     'an anonymous caller sent it': { who: null },
