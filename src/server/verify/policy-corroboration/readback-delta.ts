@@ -204,10 +204,18 @@ function movedLeavesOf(
     .map(([path]) => path.join('.'))
 }
 
+/** Where a leaf sits: text a markup page shows, the shell around it (doctype, attributes, scripts, title), or data. */
+function leafPlaceOf([path]: ScalarLeaf): 'page_text' | 'page_shell' | 'data' {
+  const [root] = path
+  if (path.length !== 1 || typeof root !== 'string' || !root.startsWith('/')) return 'data'
+  return root.includes('/~text[') && !root.includes('/title[') ? 'page_text' : 'page_shell'
+}
+
 /**
  * The leaves every one of `still` shows with one value and none of `moved` shows at all (never a clock): a deleted row.
- * Each later view must still be that page, empty or with some leaf unchanged: an error or sign-in page served with a
- * `200` lacks every leaf too, and deleted nothing.
+ * Each later view must still be that page: an error or sign-in page served with a `200` lacks every leaf too, and deleted
+ * nothing. A deletion only takes away, so that page is empty, or keeps some leaf beyond the shell all pages of an app
+ * share and shows no value the earlier views lack (but a clock, or a leaf that is no page text and drifted before).
  */
 function vanishedLeavesOf(
   still: readonly (readonly ScalarLeaf[])[],
@@ -218,9 +226,25 @@ function vanishedLeavesOf(
   const stable = (first ?? []).filter(([path, value]) =>
     was.every(view => view.get(pathKey(path)) === textOf(value)),
   )
-  const isSamePage = (view: ReadonlyMap<string, string>): boolean =>
-    view.size === 0 || stable.some(([path, value]) => view.get(pathKey(path)) === textOf(value))
-  if (now.length === 0 || !now.every(isSamePage)) return []
+  const kept = new Map(
+    stable
+      .filter(leaf => leafPlaceOf(leaf) !== 'page_shell')
+      .map(([path, value]) => [pathKey(path), textOf(value)]),
+  )
+  const known = new Set(was.flatMap(view => [...view.values()]))
+  const isDrifting = (leaf: ScalarLeaf): boolean => {
+    const values = was.map(view => view.get(pathKey(leaf[0])))
+    return (
+      leafPlaceOf(leaf) !== 'page_text' && !values.includes(undefined) && new Set(values).size > 1
+    )
+  }
+  const isSamePage = (view: readonly ScalarLeaf[]): boolean =>
+    view.length === 0 ||
+    (view.some(([path, value]) => kept.get(pathKey(path)) === textOf(value)) &&
+      view.every(
+        leaf => known.has(textOf(leaf[1])) || clockOf(textOf(leaf[1])) !== null || isDrifting(leaf),
+      ))
+  if (moved.length === 0 || !moved.every(isSamePage)) return []
   return stable
     .filter(
       ([path, value]) =>
