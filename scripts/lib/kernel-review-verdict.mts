@@ -3,10 +3,9 @@
  * probe strings cross from reviewer to author or stdout), the typed finding taxonomy, and the verdict parser.
  *
  * Taxonomy (KERNEL-REVIEW-FIRST a): every finding carries a `classification`; its `severity` is a pure function of it.
- * P0 = the reviewer claims all three blocking criteria: a script reproduces it, the app in the script behaves as ordinary
- * apps do (`blocking_fp_regression` / `new_oracle_fp`) or the change loses a real catch the base has (`lost_real_catch`),
- * and this change causes it. Everything else is a non-blocking P1 note (`contrived_app_fp`: only an app no ordinary app
- * resembles confirms). A finding WITHOUT a valid classification claims `blocking_fp_regression` / P0. The host repro gate
+ * P0 = the reviewer claims all three blocking criteria: a script reproduces it, the script shows a safe app reported
+ * (`blocking_fp_regression` / `new_oracle_fp`, however unlikely the app is) or a real catch of the base that the change
+ * loses (`lost_real_catch`), and this change causes it. Everything else is a non-blocking P1 note. A finding WITHOUT a valid classification claims `blocking_fp_regression` / P0. The host repro gate
  * (kernel-review-repro-gate.mts) then runs every P0 claim, and one no script reproduces becomes a note.
  * The effective verdict is derived, never trusted:
  *   - any P0 finding -> REJECTED (a blocking claim beats a reviewer approval);
@@ -26,7 +25,6 @@ export const FINDING_CLASSIFICATIONS = [
   'blocking_fp_regression',
   'new_oracle_fp',
   'lost_real_catch',
-  'contrived_app_fp',
   'pre_existing_monotone',
   'hardening_advisory',
 ] as const
@@ -36,7 +34,6 @@ const SEVERITY: Readonly<Record<FindingClassification, FindingSeverity>> = {
   blocking_fp_regression: 'P0',
   new_oracle_fp: 'P0',
   lost_real_catch: 'P0',
-  contrived_app_fp: 'P1',
   pre_existing_monotone: 'P1',
   hardening_advisory: 'P1',
 }

@@ -8,18 +8,17 @@ import { REPRO_TIMEOUT_MS } from './kernel-review-repro-gate.mts'
 export const BLOCKING_CRITERIA_LINES: readonly string[] = Object.freeze([
   '## What blocks (ALL three must hold; anything else is a note)',
   '1. A script reproduces it: the answer with the change differs from the answer without it. The host runs the script on both.',
-  '2. The app in the script behaves as ordinary apps do, or the change loses a real catch the base has.',
+  '2. The script shows a safe app reported (however unlikely the app is), or a real catch of the base that the change loses.',
   '3. This change causes it.',
-  '- Everything else (a gap the base has too, an app no ordinary app resembles, a hardening idea, a claim without a script) is',
+  '- Everything else (a gap the base has too, a hardening idea, a claim without a script) is',
   '  a non-blocking note on the change: list it and PASS the change. A note opens no P0, no backlog row and no emergency fix.',
 ])
 /** The `classification` vocabulary of a finding, stated alike to every reviewer. */
 export const FINDING_TAXONOMY_LINES: readonly string[] = Object.freeze([
-  '- `classification`: `blocking_fp_regression` (this diff lets a benign transcript of an ordinary app confirm) |',
-  '  `new_oracle_fp` (an oracle added by this diff confirms a benign transcript of an ordinary app) | `lost_real_catch` (a real',
-  '  violation the base confirms no longer confirms) | `contrived_app_fp` (only an app that behaves unlike ordinary apps',
-  '  confirms) | `pre_existing_monotone` (the gap exists at the base too; the diff only tightens) | `hardening_advisory`',
-  '  (non-blocking hardening note). Only the first three can block (P0); the others are always notes (P1).',
+  '- `classification`: `blocking_fp_regression` (this diff lets a benign transcript confirm) |',
+  '  `new_oracle_fp` (an oracle added by this diff confirms a benign transcript) | `lost_real_catch` (a real',
+  '  violation the base confirms no longer confirms) | `pre_existing_monotone` (the gap exists at the base too; the diff only',
+  '  tightens) | `hardening_advisory` (non-blocking hardening note). Only the first three can block (P0); the others are always notes (P1).',
 ])
 /** The `reproScript` contract the host gate (kernel-review-repro-gate.mts) enforces. */
 export const reproScriptLines = (base: string): string[] => [

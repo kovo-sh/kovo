@@ -68,11 +68,10 @@ test('R3-05: a finding blocks only on all three criteria; everything else is a n
   includesAll(KERNEL, [
     'ALL three must hold; anything else is a note',
     'A script reproduces it: the answer with the change differs from the answer without it',
-    'The app in the script behaves as ordinary apps do, or the change loses a real catch the base has',
+    'a safe app reported (however unlikely the app is), or a real catch of the base that the change loses',
     'This change causes it',
     'A note opens no P0, no backlog row and no emergency fix',
     '`lost_real_catch`',
-    '`contrived_app_fp`',
   ])
   includesAll(KERNEL, [
     'delete the rule that misfires, or let it stay silent',

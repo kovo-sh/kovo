@@ -75,6 +75,18 @@ test('a reviewer that passes a change with a reproduced FP is overruled', t => {
   assert.match(r.reason ?? '', /host-verified blocking finding/)
 })
 
+test('a reproduced FP blocks under any class name: calling its app contrived does not make it a note', t => {
+  const s = kernelRepo(t)
+  s.write(ORACLE, PLANTED_FP)
+  s.commit('feat: equal texts confirm')
+  const { r, log } = s.review(
+    [() => (s.pin(), verdictLine('pass', [finding('contrived_app_fp', OWN_PAGE)]))],
+    NO_REPAIR,
+  )
+  assert.equal(r.ok, false, log)
+  assert.match(r.reason ?? '', /host-verified blocking finding/)
+})
+
 test('a change that loses a real catch stops too', t => {
   const s = kernelRepo(t)
   s.write(ORACLE, OVER_VETO)
@@ -97,7 +109,7 @@ test('the clean twin: claims the host cannot reproduce are notes; it passes and 
         finding('blocking_fp_regression', OWN_PAGE), // refuted at HEAD
         finding('blocking_fp_regression', FOREIGN_PAGE), // the base confirms it too
         finding('lost_real_catch', FOREIGN_PAGE), // still caught
-        finding('contrived_app_fp', FOREIGN_PAGE),
+        finding('hardening_advisory', FOREIGN_PAGE),
         { file: ORACLE, summary: 'could fail', classification: 'new_oracle_fp' }, // no script
       ]),
     () => (s.pin(), verdictLine('pass')),
@@ -330,7 +342,7 @@ test('the reviewer brief states the three blocking criteria and the default repa
   }).replace(/\s+/g, ' ')
   for (const clause of [
     'A script reproduces it',
-    'The app in the script behaves as ordinary apps do, or the change loses a real catch the base has',
+    'a safe app reported (however unlikely the app is), or a real catch of the base that the change loses',
     'This change causes it',
     'opens no P0, no backlog row and no emergency fix',
     'delete the rule that misfires, or let it stay silent',
