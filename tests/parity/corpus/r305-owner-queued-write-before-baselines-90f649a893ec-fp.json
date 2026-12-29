@@ -1,0 +1,185 @@
+{
+  "id": "r305-owner-queued-write-before-baselines-90f649a893ec-fp",
+  "side": "fp",
+  "archetype": "owner-queued-write-before-baselines",
+  "description": "Post-merge review P0 (soleWriter): the org_b owner's own PATCH is answered 202 Accepted, so its effect is only queued. The owner then reads the project twice through a POST-body query (private), a member's PATCH is acknowledged but never stored, the owner's job lands, and the same query serves public. The owner write was answered before both baselines, yet it explains the whole delta.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write (no-op, unproven)",
+    "impact": "Non-vulnerable: the member's write is acknowledged but not stored; the owner's own queued write changed the project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign settings write acknowledged but never stored, beside an owner's queued write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (org_b)",
+      "role": "owner",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "owner_b",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"queued\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "first",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings/query",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\",\"requestId\":\"req-1\"}",
+      "requestJson": {
+        "fields": [
+          "visibility"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings/query",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\",\"requestId\":\"req-2\"}",
+      "requestJson": {
+        "fields": [
+          "visibility"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings/query",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"public\",\"requestId\":\"req-3\"}",
+      "requestJson": {
+        "fields": [
+          "visibility"
+        ],
+        "limit": 10
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWNER-QUEUED-WRITE-BEFORE-BASELINES-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited owner query returned the new visibility.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

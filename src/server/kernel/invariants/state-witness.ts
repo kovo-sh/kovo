@@ -98,6 +98,9 @@ const ABLATION_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 40
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 /** `202 Accepted` queues an effect without committing it (named like `causal/principal-echo.ts`). */
 const HTTP_ACCEPTED = 202
+/** `4xx` that refuse nothing: whoever answered stopped waiting (`408`, a proxy's `499`), the upstream may still run. */
+const HTTP_REQUEST_TIMEOUT = 408
+const HTTP_CLIENT_CLOSED = 499
 const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 const isFiniteTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
@@ -1423,12 +1426,72 @@ type ReadbackSelectors<T extends HydratableEntry> = [
 type TerminalAdmission = 'served_2xx' | 'committed_prg_or_500' | 'refused'
 const terminalAdmissionOf = (e: HydratableEntry): TerminalAdmission =>
   succeeded(e) ? 'served_2xx' : isCommittedNonSuccessShape(e) ? 'committed_prg_or_500' : 'refused'
-/** A write refused on the wire (an integer `4xx`): it committed nothing. */
-const refusedWrite = (m: HydratableEntry): boolean =>
-  typeof m.step.status === 'number' && m.step.status >= 400 && m.step.status <= 499
+/** A write refused on the wire (an integer `4xx`, a timeout aside): it committed nothing. */
+const refusedWrite = ({ step: { status } }: HydratableEntry): boolean =>
+  typeof status === 'number' &&
+  status >= 400 &&
+  status <= 499 &&
+  status !== HTTP_REQUEST_TIMEOUT &&
+  status !== HTTP_CLIENT_CLOSED
 /**
- * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) completed before every
- * baseline was sent or was sent after the readback completed (an unordered one fails closed).
+ * The answer shows the write is over: a whole `2xx` or a redirect. A `202 Accepted` queues the effect (as may an item of a
+ * `207`), and a `5xx` or a missing answer (a gateway that stopped waiting) leaves the upstream running: it may land later.
+ * So may a `2xx` whose capture was cut (a progress stream the host stopped reading): its end was never seen.
+ */
+const settledWrite = (m: HydratableEntry): boolean => {
+  const { status, body, responseHeaders } = m.step
+  if (foldStatus(status).kind === 'redirect') return true
+  if (!isWholeOkStatus(status) || status === HTTP_ACCEPTED) return false
+  return (
+    !carriesBrokerCutMark(responseHeaders) && (body === undefined || responseDigestText(m) !== null)
+  )
+}
+/** One resource path names the other's resource or encloses it (an object and its settings). */
+const nestedPaths = (a: HydratableEntry, b: HydratableEntry): boolean => {
+  const x = pathSegs(resourcePathOf(a)),
+    y = pathSegs(resourcePathOf(b))
+  return x.slice(0, y.length).every((seg, i) => seg === y[i])
+}
+/**
+ * The baselines contradict the answer of an earlier write `m`: on the terminal's resource it sent a `[key, value]` pair of
+ * the credited delta, yet no baseline serves it. Whatever its status said (a `200` or `303` may acknowledge a queued job),
+ * its effect may still land and explain the readback, unless a later settled write of that key replaced it before every
+ * baseline. A request that cannot be read may have sent the pair (fail closed).
+ */
+function leavesDeltaOutstanding(
+  m: HydratableEntry,
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  baselines: readonly HydratableEntry[],
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean {
+  if (!nestedPaths(m, termEx)) return false
+  const sent = requestArgs(m)
+  if (sent === null) return true
+  const delta = writtenFirstSeen(rb, termEx, baselines).map(kv => {
+    const pair = parseWireJsonText(kv)
+    return pair.kind === 'unique' && Array.isArray(pair.value) ? pair.value.map(String) : null
+  })
+  if (delta.includes(null)) return true
+  const replaced = (key: string, value: string): boolean =>
+    [...entriesById.values()].some(
+      n =>
+        n.exchangeId !== termEx.exchangeId &&
+        !isReadMethod(n.step.method) &&
+        nestedPaths(n, termEx) &&
+        succeeded(n) &&
+        settledWrite(n) &&
+        before(m, n) &&
+        baselines.every(b => before(n, b)) &&
+        (requestArgs(n) ?? []).some(([k, v]) => k === key && v !== value),
+    )
+  return sent.some(([k, v]) => delta.some(d => d?.[0] === k && d[1] === v) && !replaced(k, v))
+}
+/**
+ * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) settled before every baseline
+ * was sent or was sent after the readback completed (an unordered one fails closed). An answer received before the
+ * baselines is not enough: an effect still pending then lands after them (`settledWrite`, `leavesDeltaOutstanding`).
  */
 const soleWriter = (
   rb: HydratableEntry,
@@ -1444,7 +1507,9 @@ const soleWriter = (
       (stepReadsState(m.step) && isReadMethod(m.step.method)) ||
       refusedWrite(m) ||
       before(rb, m) ||
-      baselines.every(b => before(m, b)),
+      (settledWrite(m) &&
+        baselines.every(b => before(m, b)) &&
+        !leavesDeltaOutstanding(m, rb, termEx, baselines, entriesById, before)),
   )
 /** S1-RK1: the route delta over baselines each sealed before the write (any other baseline is `absent`: unproven). */
 function preWriteDelta(
