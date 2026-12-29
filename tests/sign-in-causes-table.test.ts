@@ -333,7 +333,7 @@ describe('the order of the causes', () => {
   })
 
   test('a password the app refused after a change of the network is a refusal', () => {
-    const seen = { ...STAYED, networkChanged: true, refusedSinceChange: true }
+    const seen = { ...STAYED, networkChanged: true, refusedDespiteChange: true }
     assert.equal(kindOf(seen), 'credentials_refused')
     assert.equal(kindOf({ ...seen, errorResponses: [refusal()] }), 'error_answer')
   })

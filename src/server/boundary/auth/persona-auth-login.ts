@@ -29,7 +29,7 @@ import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../c
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import { chooseSubmitControl, LOGIN_AFFORDANCES, submitControlsOf } from './login-affordances.ts'
+import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { hiddenValues, hideValues } from './login-observation.ts'
 import {
   isOriginInScope,
@@ -90,7 +90,8 @@ import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
-import { clearPath, coveredFormError, coverOf, type ClickCover } from './sign-in-cover.ts'
+import { coveredFormError } from './sign-in-cover.ts'
+import { prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -203,8 +204,7 @@ export async function browserLoginStrategy(
   const typedSecrets = () => typed.filter(value => value !== email)
   const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow(), typedSecrets)
   // What stayed over the control of the step under way, after Kovo tried to close it.
-  let cover: ClickCover | null = null
-  let coverMs = 0
+  const covering: SubmitCovering = { cover: null, spentMs: 0 }
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
@@ -225,54 +225,11 @@ export async function browserLoginStrategy(
     await field.fill('', { timeout: 5_000 })
     await field.pressSequentially(code, { timeout: 5_000 })
   }
-  // The one actionable submit control to click; with none (or several) Enter in the field just filled.
-  // `within`: the selector of the one form whose control counts; a control's own selector must not ask for a form in it.
-  const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator, within = '') => {
-    const startedMs = Date.now()
-    const untilMs = startedMs + 5_000
-    const controls = (await submitControlsOf(filled)).map(control =>
-      within === ''
-        ? control
-        : within + control.slice(control.startsWith('form ') ? 'form '.length : 0),
-    )
-    let choice = await chooseSubmitControl(p, controls)
-    const target = choice.kind === 'click' ? choice.control : filled
-    const path = await clearPath(p, target, formPressedOpen ? 'keep_open' : filled)
-    cover = path.kind === 'covered' ? { ...path.cover, element: shown(path.cover.element) } : null
-    coverMs = Date.now() - startedMs
-    // A window that hides the page behind it from assistive technology hid the form's button too.
-    if (path.kind === 'opened') choice = await chooseSubmitControl(p, controls)
-    return async (submitting: SignInStepHandle): Promise<void> => {
-      console.info(
-        JSON.stringify({
-          type: 'auth.sign_in_submit',
-          persona: persona.handle,
-          step,
-          ...(choice.kind === 'click'
-            ? { via: 'click', selector: choice.selector }
-            : { via: 'enter', reason: choice.reason }),
-        }),
-      )
-      // Until the control takes a click, whatever the page submits is its own doing and not the press.
-      if (choice.kind === 'click') {
-        const { control } = choice
-        const timeout = Math.max(1, untilMs - Date.now())
-        await control.hover?.({ timeout }).catch(async (error: unknown) => {
-          const element = await coverOf(control)
-          if (element === null) throw error
-          throw coveredFormError({
-            element: shown(element),
-            escape: cover?.escape ?? 'not_pressed',
-          })
-        })
-        cover = null
-      }
-      submitting.press()
-      await (choice.kind === 'click'
-        ? choice.control.click({ timeout: 5_000 })
-        : filled.press('Enter', { timeout: 5_000 }))
-    }
-  }
+  const submitOf = (p: AuthBrowserPage, filled: AuthBrowserLocator, within = '') =>
+    prepareSubmit(p, filled, {
+      ...{ within, step, covering, shown, formPressedOpen },
+      persona: persona.handle,
+    })
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
   // first, or an identity provider sends the browser back to post), so such a step lasts until the page falls silent.
   // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step. An empty
@@ -283,26 +240,26 @@ export async function browserLoginStrategy(
     act: (submitting: SignInStepHandle) => Promise<void>,
     next: readonly StepWait[],
   ): Promise<void> => {
-    if (intent.kind === 'handoff' || intent.kind === 'mailed_link') cover = null
+    if (intent.kind === 'handoff' || intent.kind === 'mailed_link') covering.cover = null
     if (intent.kind === 'identifier') activity.begin({ kind: 'account', value: intent.typed })
     else activity.begin(intent.kind === 'mfa' ? { kind: 'exact', value: intent.typed } : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
       const { over, stopped } = submitting
       // What trying to close the window took counts as the step's.
-      const spentMs = cover === null ? 0 : coverMs
+      const spentMs = covering.cover === null ? 0 : covering.spentMs
       // A page that stands at a write Kovo refused shows nothing next.
       const showing = Promise.race([
         firstReached(p, next, Math.max(1, deps.timeoutMs - spentMs)),
         onceAborted(stopped),
       ])
-      if (cover !== null) {
+      if (covering.cover !== null) {
         // Enter in a covered field may still submit it; a page that then sends nothing kept the key to its window.
         const shown = new AbortController()
         void showing.then(() => shown.abort())
         const answered = AbortSignal.any([over, shown.signal])
         await activity.quiet(answered, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-        if (!answered.aborted && !activity.sentAnything()) throw coveredFormError(cover)
+        if (!answered.aborted && !activity.sentAnything()) throw coveredFormError(covering.cover)
       }
       const reached = await showing
       if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
@@ -790,7 +747,8 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped, cover },
+      ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped },
+      cover: covering.cover,
       ...{ typedSecrets: typedSecrets(), account: email },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),

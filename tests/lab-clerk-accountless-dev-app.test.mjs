@@ -267,6 +267,10 @@ test('a boot gives compose both keys as process env only: never argv, never the 
         ? { code: 0, stdout: '29.1.3\n', stderr: '' }
         : assert.fail(`no docker call: ${args.join(' ')}`),
     compose: async (args, options) => {
+      if (args[0] === 'version') {
+        assert.ok(!JSON.stringify([args, options]).includes(SK), 'the version check gets no key')
+        return { code: 0, stdout: '5.8.1\n', stderr: '' }
+      }
       compose.push({ args, env: options?.env })
       // Compose echoing an interpolated value into its error: the boot result must not carry it.
       return {

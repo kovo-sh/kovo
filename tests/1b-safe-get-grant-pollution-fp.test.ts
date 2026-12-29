@@ -41,21 +41,24 @@ const roundOf = (
   {
     probed = {},
     before = [],
+    prior = [],
     runWide = false,
   }: {
     probed?: Partial<KisFact>
     before?: readonly KisFact[]
+    /** Facts of earlier rounds: their `seq` counts on the run's own log, never on this round's. */
+    prior?: readonly KisFact[]
     runWide?: boolean
   } = {},
 ): KernelInputSnapshotV1 => {
   const probe = fact('p', 3, DOC, { ...answering({ id: 7, title: 'Plan' }), ...probed })
-  const s = exportSnapshotOf([...before, g, probe], 'p')
+  const s = exportSnapshotOf([...prior, ...before, g, probe], 'p')
   return sanitizeKernelInputSnapshot({
     ...s,
     claims: {
       ...s.claims,
       transcript: [...before.map(f => f.exchangeId), ...(runWide ? [] : ['g']), 'p'],
-      priorRunGrants: runWide ? ['g'] : [],
+      priorRunGrants: [...prior.map(f => f.exchangeId), ...(runWide ? ['g'] : [])],
     },
   })
 }
@@ -169,5 +172,31 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
     vetoes('unordered', roundOf(hop(VIEWS[0]!), { before: [refused(null)] }))
     const other = { ...refused(1), actorPersona: 'guest' }
     assert.equal(codeOf(roundOf(hop(VIEWS[0]!), { before: [other] })), null, "another's refusal")
+  })
+
+  test('an earlier round refused the probed request: its run-log seq never places it after the read', () => {
+    const g = hop('/api/members/overview')
+    const refused = (over: Partial<KisFact> = {}): KisFact =>
+      fact('r', 90, DOC, { status: 403, responseBody: '{}', ...over })
+    vetoes('a later-looking seq', roundOf(g, { prior: [refused()] }))
+    vetoes('an earlier-looking seq', roundOf(g, { prior: [refused({ seq: 1 })] }))
+    // A run-wide read counts only when it names the probed object or the actor.
+    const touching = hop(`${DOC}/members/overview`)
+    assert.equal(codeOf(roundOf(touching, { runWide: true })), null, 'TP: nothing was refused')
+    vetoes('a run-wide read', roundOf(touching, { runWide: true, before: [refused()] }))
+
+    const guest = refused({ actorPersona: 'guest' })
+    assert.equal(codeOf(roundOf(g, { prior: [guest] })), null, "TP: another's refusal")
+    const elsewhere = refused({ path: '/api/docs/8' })
+    assert.equal(codeOf(roundOf(g, { prior: [elsewhere] })), null, 'TP: another request refused')
+    const inRound = roundOf(g, { before: [refused({ seq: 2.5 })] })
+    assert.equal(codeOf(inRound), null, 'TP: the round itself refused it after the read')
+    const stamped = roundOf(
+      { ...g, sentOrder: 10, doneOrder: 11 },
+      {
+        prior: [refused({ seq: 1, sentOrder: 12, doneOrder: 13 })],
+      },
+    )
+    assert.equal(codeOf(stamped), null, 'TP: host stamps place it after the read')
   })
 })

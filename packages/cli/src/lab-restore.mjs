@@ -33,7 +33,7 @@ import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
-import { stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion, stopRefusedLab } from './lab-engine.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
@@ -64,6 +64,7 @@ import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { mayRunHere, startApart } from './nested-labs.mjs'
+import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
 
@@ -310,6 +311,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}. ${REBOOT}.`)
   }
+  const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
+  if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
   const file = await readLabFile(engine, { home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })

@@ -51,10 +51,10 @@ export interface SignInFacts {
   /** The browser dropped a request of the sign-in because the network of the computer changed. */
   readonly networkChanged: boolean
   /**
-   * After that, the app still judged the password and refused it: the change cost the sign-in nothing. When it cost the page a
-   * request made before the password was sent, only an answer that names the password or the account says so.
+   * The app judged the password and refused it all the same, before the change or after it. When the change had by then cost the
+   * page a request made before the password was sent, only an answer that names the password or the account says so.
    */
-  readonly refusedSinceChange: boolean
+  readonly refusedDespiteChange: boolean
   readonly limited: SignInRateLimit | null
   readonly secret: TypedSecretAnswer
   readonly codeTyped: boolean
@@ -133,7 +133,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  2. A stop that is its own verdict: rate limiting, and Kovo's policy on where credentials may go.
  *  3. A change of the computer's network that cost the sign-in a request: a refusal by a rule for what the page may send, an
  *     error answer or a form that stayed may only follow from it. Not where the way on is shut whatever the network does: an
- *     address the account may not use, a code step Kovo has no code for, a rate limit, a password refused after the change.
+ *     address the account may not use, a code step Kovo has no code for, a rate limit, a password refused before the change
+ *     or despite it.
  *  4. A request Kovo itself refused, unless the app answered an error: that never reads as a refusal of the credentials.
  *  5. A code step Kovo has no code for, whatever the app answered on the way there.
  *  6. A rate limit that any request ran into, except at a code step.
@@ -163,7 +164,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
     refused?.kind === 'origin_not_allowed' || refused?.kind === 'redirect_not_allowed'
   if (
     facts.networkChanged &&
-    !facts.refusedSinceChange &&
+    !facts.refusedDespiteChange &&
     !byAddress &&
     !lacksCode &&
     limited === null
