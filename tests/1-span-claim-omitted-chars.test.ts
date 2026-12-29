@@ -34,10 +34,12 @@ import {
 } from './helpers/post-loop-close.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
-const FILLER = '<li>row</li>'.repeat(SPAN_CLAIM_REQUEST_MAX_BYTES / 24)
+/** Alone as long as the whole request may be, so no prefix reaches what follows it. */
+const FILLER = '<li>row</li>'.repeat(Math.ceil(SPAN_CLAIM_REQUEST_MAX_BYTES / 12))
+const MORE = '<li>row</li>'.repeat(10_000)
 const CITED = '"visibility":"tenant_b_only"'
 const PLAIN = 'signing key 🔑 rotated by member_a'
-const PAGE = `<p>first</p>${FILLER}${CITED}${FILLER}${PLAIN}${FILLER}`
+const PAGE = `<p>first</p>${FILLER}${CITED}${MORE}${PLAIN}${MORE}`
 
 interface ShownCut {
   readonly kind: 'cut'
@@ -116,30 +118,48 @@ test('quoted bytes deep inside a big body are shown verbatim, uncited text is cu
   assertExact(PAGE, response)
 })
 
+/** `base` with one `slot=prior` step for each of `pages`. */
+const withPriors = (base: SpanClaimProbe, pages: readonly string[]): SpanClaimProbe => {
+  const [step] = base.timeline
+  assert.ok(step !== undefined)
+  const { exchangeId, method, path, status, party, fork, database } = step
+  const priors = pages.map(
+    (text, i) =>
+      ({
+        ...({ exchangeId, slot: 'prior', method, path, status, party, fork, database } as const),
+        ...({ request: { kind: 'none' }, response: { kind: 'full', text } } as const),
+        step: 100 + i,
+      }) as const,
+  )
+  return { ...base, timeline: [...base.timeline, ...priors] }
+}
+
+const lastBodyOf = (probe: SpanClaimProbe): ShownCut => {
+  const log = probe.timeline.at(-1)!
+  assert.ok('response' in log)
+  return log.response as ShownCut
+}
+
 test('a quote the prefix shows, whole or in part, is not shown twice', () => {
   const probe = probeOf(PAGE)
   const { response } = cutOf(probe, ['It opens with "<p>first</p>".'])
   assert.deepEqual(response.citedExcerpts, [])
-  // One quote from the start of the page to past the bound: what the prefix leaves of it follows on.
-  const long = PAGE.slice(0, response.text.length + 50)
-  const across = cutOf(probe, [`It opens with \`${long}\`.`]).response
-  assert.equal(across.text + across.citedExcerpts.map(e => e.text).join(''), long)
-  assertExact(PAGE, across)
+  // One bound for two bodies: a quote across it in one of them, whose rest follows the prefix.
+  const rows = Array.from({ length: 150_000 }, (_, i) => `<li>${i}</li>`).join('')
+  const two = withPriors(probeOf('<p>small</p>'), [FILLER, rows])
+  const bound = lastBodyOf(cutOf(two, []).shown).text.length
+  const quote = rows.slice(bound - 5_000, bound + 50)
+  const across = lastBodyOf(cutOf(two, [`It lists \`${quote}\`.`]).shown)
+  assert.equal(across.citedExcerpts.length, 1)
+  assert.equal(across.citedExcerpts[0]!.offset, across.text.length)
+  assert.ok((across.text + across.citedExcerpts[0]!.text).endsWith(quote))
+  assertExact(rows, across)
 })
 
 test('a quote from a prior step is kept while the prior bodies are cut', () => {
   const base = probeOf('<p>small</p>')
-  const [step] = base.timeline
-  assert.ok(step !== undefined)
-  const { exchangeId, method, path, status, party, fork, database } = step
-  const prior = {
-    ...{ step: 99, exchangeId, slot: 'prior', method, path, status, party, fork, database },
-    ...{ request: { kind: 'none' }, response: { kind: 'full', text: PAGE } },
-  } as const
-  const { shown } = cutOf({ ...base, timeline: [...base.timeline, prior] }, [`It held ${CITED}.`])
-  const log = shown.timeline.at(-1)!
-  assert.ok('response' in log)
-  const body = log.response as ShownCut
+  const { shown } = cutOf(withPriors(base, [PAGE]), [`It held ${CITED}.`])
+  const body = lastBodyOf(shown)
   assert.deepEqual(
     body.citedExcerpts.map(e => e.text),
     [CITED],
@@ -187,8 +207,7 @@ for (const [name, claimed, judged] of [
 /** A run closed over the real provider transport: the first check answers `report`, the next one `consistent`. */
 async function reviewedTwice(t: TestContext, report: object) {
   const s = await closeScan(t)
-  // Small enough for the reviewer's own request, too big for the check's.
-  s.seal(answering(PAGE.slice(0, SPAN_CLAIM_REQUEST_MAX_BYTES + 1000)))
+  s.seal(answering(PAGE))
   const call = (name: string, args: unknown) => ({
     ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
   })
