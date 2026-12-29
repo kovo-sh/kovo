@@ -171,7 +171,11 @@ describe('browser_exec postMessage delivery on an app with a held-open XHR (real
     const { result, text, streams } = await run('any_origin_html', script(false, true))
     assert.equal(result.confirmed, true, text)
     assert.match(text, /cross_origin_message/)
-    assert.equal(streams, 4, 'two proof rounds, each a probe page and its replay twin holding one stream')
+    assert.equal(
+      streams,
+      4,
+      'two proof rounds, each a probe page and its replay twin holding one stream',
+    )
   })
 
   test('clean twin: a widget that ignores foreign messages never confirms', async t => {
