@@ -9,6 +9,7 @@ import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
+import { clearMachineOff, isMarkedOff } from './own-machine.mjs'
 import * as windows from './windows.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
@@ -60,8 +61,23 @@ function hostFor(ctx, interactive) {
   }
 }
 
-/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+/**
+ * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`).
+ * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ */
 export function runtimeFor(ctx, interactive) {
+  const runtime = systemRuntime(ctx, interactive)
+  /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
+  const starting = start => /** @type {F} */ (async () => {
+    const result = await start()
+    if (result.kind === 'ready') clearMachineOff(ctx)
+    return result
+  })
+  return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
+}
+
+/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
   switch (ctx.platform) {
@@ -155,6 +171,47 @@ export function stopLinuxVm(ctx) {
 }
 
 /**
+ * Stop the machine Kovo's own Docker runs in, in order, and keep it (`kovo down`). Whether it may stop is the caller's to know
+ * (`../sandbox-stop.mjs`).
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function stopMachine(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux': {
+      const stopped = await stopLinuxVm(ctx)
+      return stopped.kind === 'failed' ? stopped : { kind: 'stopped' }
+    }
+    case 'darwin':
+      return macos.stop({ ...host, homedir })
+    case 'win32':
+      return windows.stop({ ...host, homedir, arch: arch() })
+    default:
+      throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
+  }
+}
+
+/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean>} */
+async function machineRuns(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return ['running', 'degraded'].includes((await linuxVmStatus(ctx)).kind)
+    case 'darwin':
+      return macos.vmRuns({ ...host, homedir })
+    case 'win32':
+      return windows.distroRuns({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/** Is Kovo's machine off because `kovo down` stopped it, and nothing has started it since? It starts nothing. */
+export const offSinceDown = async ctx => isMarkedOff(ctx) && !(await machineRuns(ctx))
+
+/**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
  * install uses again.
  * @returns {Promise<{ kind: 'stopped', packages?: import('./linux.mjs').KeptPackage[] } | { kind: 'failed', reason: string }>}
@@ -167,7 +224,7 @@ export async function retireSandbox(ctx) {
     case 'linux':
       return retireLinux(ctx)
     case 'darwin':
-      return macos.retire({ ...host, homedir })
+      return macos.stop({ ...host, homedir })
     case 'win32':
       return windows.retire({ ...host, homedir, arch: arch() })
     default:

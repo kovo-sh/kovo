@@ -13,13 +13,13 @@ import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
  */
 
 const COLIMA_START_TIMEOUT_MS = 20 * 60_000
-export const COLIMA_STOP_TIMEOUT_MS = 5 * 60_000
+const COLIMA_STOP_TIMEOUT_MS = 5 * 60_000
 /** Checks of a Docker in a VM that runs, before the VM counts as sick: a Docker that only starts again needs a moment. */
 const DOCKER_CHECKS = 15
 const DOCKER_CHECK_MS = 2_000
 
 /** A command on Kovo's Colima profile. */
-export const colima = (ctx, paths, args, timeoutMs) => run(ctx, paths.colima, args, { env: kovoEnv(ctx, paths), timeoutMs })
+const colima = (ctx, paths, args, timeoutMs) => run(ctx, paths.colima, args, { env: kovoEnv(ctx, paths), timeoutMs })
 
 /** The end of what a failed Colima command said. @param {ExecResult} res */
 const colimaError = res => res.stderr.trim().split('\n').slice(-3).join('\n') || `exit ${res.code}`
@@ -35,22 +35,56 @@ const colimaError = res => res.stderr.trim().split('\n').slice(-3).join('\n') ||
  * @returns {Promise<{ kind: 'up', engine: Exclude<E, { kind: 'silent' }>, restart: import('./sick-vm.mjs').Restart } | Blocked>}
  */
 export async function startVm(ctx, paths, args, ask) {
-  let waited = false
-  let endTurn
-  try {
-    endTurn = await takeTurn(paths.startLock, ctx.sleep, () => {
-      if (!waited) log(ctx, 'waiting for another start of the Kovo VM')
-      waited = true
-    })
-  } catch (error) {
-    return blocked(paths, `Kovo could not write ${paths.startLock}: ${errText(error)}`)
-  }
+  const turn = await vmTurn(ctx, paths)
+  if (turn.kind === 'failed') return blocked(paths, turn.reason)
+  const { waited, endTurn } = turn
   try {
     const engine = waited ? await ask() : null
     if (engine !== null && engine.kind !== 'silent') return { kind: 'up', engine: /** @type {any} */ (engine), restart: NOT_RESTARTED }
     return await startInTurn(ctx, paths, args, ask)
   } finally {
     endTurn()
+  }
+}
+
+/**
+ * One command at a time starts or stops the VM.
+ * @returns {Promise<{ kind: 'taken', waited: boolean, endTurn: () => void } | { kind: 'failed', reason: string }>}
+ */
+async function vmTurn(ctx, paths) {
+  let waited = false
+  try {
+    const endTurn = await takeTurn(paths.startLock, ctx.sleep, () => {
+      if (!waited) log(ctx, 'waiting for another command that starts or stops the Kovo VM')
+      waited = true
+    })
+    return { kind: 'taken', waited, endTurn }
+  } catch (error) {
+    return { kind: 'failed', reason: `Kovo could not write ${paths.startLock}: ${errText(error)}` }
+  }
+}
+
+/** `colima status` succeeds only while the VM runs. @param {RuntimeCtx} ctx @param {MacPaths} paths */
+export const vmIsUp = async (ctx, paths) =>
+  (await colima(ctx, paths, ['status', '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)).code === 0
+
+/**
+ * Stop the VM: Colima shuts its Linux down in order.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function stopVm(ctx, paths) {
+  const turn = await vmTurn(ctx, paths)
+  if (turn.kind === 'failed') return turn
+  try {
+    const stop = await colima(ctx, paths, ['stop', '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)
+    if (stop.code !== 0) {
+      const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
+      return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
+    }
+    if (await vmIsUp(ctx, paths)) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
+    return { kind: 'stopped' }
+  } finally {
+    turn.endTurn()
   }
 }
 
