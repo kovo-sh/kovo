@@ -121,6 +121,7 @@ async function lab(t: TestContext) {
         model: JSON.parse(config.stdout),
         recreate: false,
         seeded,
+        place: { root: dir, hostRoot: dir },
       },
     )
   const id = (service: string) => docker('ps', '-aq', '--filter', `name=^${project}-${service}-1$`)

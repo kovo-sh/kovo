@@ -418,21 +418,22 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null || mounted.remade, seeded: seeded.done,
+          place,
         }))
   // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
   await onceSeeds()
   if (started.kind === 'failed') {
-    const { up } = started
+    const { up, saved } = started
     const why = await diagnoseFailedUp(ctx, engine, {
-      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
+      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, boot,
       secrets, signIn, supabase,
     })
     const result = { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
-    return refusedMount(up, mounted.services) ? refuse(result) : result
+    return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   // Another lab may have started meanwhile: `kovo up` brings all of them back at once. Asked before Kovo joins, so that this

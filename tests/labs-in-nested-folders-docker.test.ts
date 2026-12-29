@@ -105,6 +105,7 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
     const drops = Object.fromEntries(SERVICES.map(name => [name, { cap_drop: ['ALL'] }]))
     const up = await bringLabUp(clock, {
       ...{ attempt: 'boot', engine, lab: compose, recreate: false, seeded: new Set() },
+      place: { root: repo, hostRoot: repo },
       boot: { project, before: await containerStops(engine, project) },
       override: JSON.stringify({ services: drops }),
       deadline: Date.now() + 120_000,

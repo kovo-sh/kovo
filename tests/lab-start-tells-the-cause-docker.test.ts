@@ -121,13 +121,23 @@ function lab(t: TestContext, healthcheck: string) {
       { now: Date.now },
       {
         ...{ attempt: 'boot', engine, boot, lab: compose, override, model, recreate: false },
-        ...{ deadline: Date.now() + 120_000, seeded: new Set() },
+        ...{
+          deadline: Date.now() + 120_000,
+          seeded: new Set(),
+          place: { root: dir, hostRoot: dir },
+        },
       },
     )
     if (started.kind === 'up') return { kind: 'up' }
     const why = await diagnoseFailedUp({ platform: 'linux', env: {} }, engine, {
       ...{ attempt: 'boot', home: dir, repo: dir, shown: '.kovo/lab.compose.yml', model, override },
-      ...{ lab: compose, up: started.up, boot, secrets: { lab: [], clerk: [], clerkFrom: '' } },
+      ...{
+        lab: compose,
+        up: started.up,
+        saved: started.saved,
+        boot,
+        secrets: { lab: [], clerk: [], clerkFrom: '' },
+      },
       ...{ signIn: { kind: 'off' }, supabase: { kind: 'off' } },
     })
     return { kind: 'failed', why, up: started.up }
