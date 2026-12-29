@@ -7,7 +7,7 @@
  * - accounts whose role stands deep in the app's answer, and two ordinary users of an app without tenants;
  * - a blocked host, only when a container that failed asked for it.
  *
- * Fake engine and temp dirs only; `lab-start-tells-the-cause-docker.test.mjs` runs the first on a real MySQL.
+ * Fake engine and temp dirs only; `lab-start-tells-the-cause-docker.test.ts` runs the first on a real MySQL.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
