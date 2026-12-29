@@ -8,8 +8,9 @@
 //   lab boot      takes the lab out of the record before it touches a container, and writes it down once the lab is ready;
 //   lab restore   so the record never names a lab that is half there
 //   lab down      takes the lab out of the record and has the gate remove its copies
-//   stop, down    stop the gate, then run its own clean-up (`recover.ts`), which goes by the gate's journal alone; `down` then
-//                 deletes the two volumes and the file. All that only when the gate and its volumes are this Kovo home's
+//   stop, down    stop the gate, then run its own clean-up (`recover.ts`), which goes by the gate's journal and by the labels of
+//                 what it made; `down` then deletes the two volumes and the file. All that only when the gate and its volumes are
+//                 this Kovo home's, and only in Kovo's own machine: in another Docker just the file goes ({@link leaveGate})
 //
 // What a gate leaves that is gone or lost its journal is put right by `lab-copy-leftovers.mjs`.
 //
@@ -22,6 +23,7 @@ import { EGRESS_SERVICE, literal } from './lab-egress-gate.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { gateId, letLabsGoOn, removeCopyPieces } from './lab-copy-leftovers.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { recordedLabs } from './lab-record.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
 import { BUNDLED_COPIES, COPIES_NETWORKS, COPIES_VOLUMES, COPY_GATE_SERVICE, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { isStackContainer, readEngine, stackVolumeOwner, WORKING_DIR_LABEL } from './stack-owner.mjs'
@@ -40,6 +42,8 @@ import { CliError, readState } from './util.mjs'
  * @typedef {{ files: Record<string, string>, without: string | null, labs: RecordedLab[] }} RecordChange `without`: the lab whose
  *   entry goes; `labs`: the entries that come
  * @typedef {{ kind: 'off' } | { kind: 'done' } | { kind: 'failed', reason: string }} CopiesStep `off`: this Kovo makes no copies
+ * @typedef {CopiesStep | { kind: 'held', reason: string }} LabOut `held`: the gate may still work on the lab, so its containers must
+ *   stay as they are
  * @typedef {{ code: 'lab_copies_not_ready', message: string }} CopiesWarning
  */
 
@@ -77,10 +81,18 @@ const WRITE = [
   "put('labs.json', JSON.stringify({ version: 1, labs: [...had.filter(({ lab }) => lab !== without), ...labs] }))",
 ].join('\n')
 
-/** Sends the gate one request from inside its own container and prints the answer. */
-const ASK = `fetch('http://127.0.0.1:${PORT}/', { method: 'POST', body: process.argv[1] })
-  .then(async answer => console.log(await answer.text()))
-  .catch(error => { console.error(String(error.cause ?? error)); process.exit(1) })`
+/**
+ * Sends the gate one request from inside its own container and prints the answer. It waits for as long as the gate runs: `fetch`
+ * would give up by itself after five minutes, and the gate can work on something else for longer.
+ */
+const ASK = `const fail = error => { console.error(String(error)); process.exit(1) }
+process.getBuiltinModule('node:http')
+  .request('http://127.0.0.1:${PORT}/', { method: 'POST', agent: false }, answer => {
+    let text = ''
+    answer.setEncoding('utf8').on('data', part => { text += part }).on('error', fail).on('end', () => console.log(text))
+  })
+  .on('error', fail)
+  .end(process.argv[1])`
 
 /** Whether this Kovo started a gate, and has not seen all of it go since: also when the gate's file is lost. @param {string} home */
 export const mayHaveGate = home => hasCopyGate(home) || readState(home).labCopyGate === true
@@ -155,6 +167,18 @@ async function gateOfAnother({ home, project, names, docker }) {
 export async function findLostGate(stack) {
   if (hasCopyGate(stack.home) || !mayHaveGate(stack.home) || (await gateOfAnother(stack)) !== null) return
   writeAtomic(stackPaths(stack.home).copies, renderCopiesFile(stack.image, givenFiles(stack.project)))
+}
+
+/**
+ * Before a stack command in a Docker that is not a machine of Kovo's own: there is no gate in it, and none may start, so the
+ * gate's file goes. `labCopyGate` stays: the gate is still in Kovo's machine, and {@link findLostGate} finds it once Kovo is back
+ * there (a user of Docker Desktop who quits it, say).
+ * @param {string} home
+ */
+export function leaveGate(home) {
+  if (!hasCopyGate(home)) return
+  writeState(home, { labCopyGate: true })
+  rmSync(stackPaths(home).copies, { force: true })
 }
 
 /** Makes what the gate needs. @param {StackSide} stack @returns {Promise<string | null>} why there can be no gate */
@@ -233,35 +257,59 @@ export async function forgetGate({ home, project, docker, say }) {
 }
 
 /** The record as a lab command changes it. @param {LabEngine} engine @param {string} home @param {Omit<RecordChange, 'files'>} change */
-async function changeRecord({ docker, kovoProject }, home, change) {
-  const made = await makeVolume(docker, kovoProject, RECORD_VOLUME)
-  if (made.code !== 0) return made
-  return writeRecord({ docker, home, project: kovoProject, image: readState(home).kovoImage }, { files: {}, ...change })
+const changeRecord = ({ docker, kovoProject }, home, change) =>
+  writeRecord({ docker, home, project: kovoProject, image: readState(home).kovoImage }, { files: {}, ...change })
+
+/** The lab's entry goes. Without the volume there is no record, and nothing starts: this may be a Docker that never had a gate.
+ * @param {LabEngine} engine @param {string} home @param {string} project the lab's */
+async function dropEntry(engine, home, project) {
+  const labels = [`${PROJECT_LABEL}=${engine.kovoProject}`, `com.docker.compose.volume=${RECORD_VOLUME}`]
+  const there = await engine.docker(['volume', 'ls', '-q', ...labels.flatMap(label => ['--filter', `label=${label}`])])
+  if (there.code !== 0 || there.stdout.trim() === '') return there
+  return changeRecord(engine, home, { without: project, labs: [] })
 }
 
 /**
  * Take a lab out: the gate makes no copy of it any more, and removes those it made. The gate answers after the request it
- * works on, so no copy of this lab is under way when this settles.
- * @param {LabEngine} engine @param {string} home @param {string} project the lab's @returns {Promise<CopiesStep>}
+ * works on, so no copy of this lab is under way when this settles, unless the answer is `held`.
+ *
+ * A gate that gives no answer, or that Kovo cannot keep from this lab because the record cannot be written, is stopped: it then
+ * ends what it works on and lets the lab go on. It starts again only when the lab is out of the record.
+ * @param {LabEngine} engine @param {string} home @param {string} project the lab's @returns {Promise<LabOut>}
  */
 export async function takeLabOut(engine, home, project) {
   if (!mayHaveGate(home)) return { kind: 'off' }
+  const { docker, kovoProject } = engine
   const failed = why => ({ kind: /** @type {const} */ ('failed'), reason: `Kovo could not remove the private copies of this lab: ${why}` })
-  const wrote = await changeRecord(engine, home, { without: project, labs: [] })
-  const gate = await gateId(engine.docker, engine.kovoProject)
-  if (gate.code !== 0) return failed(lastLine(gate))
+  const held = why => ({ kind: /** @type {const} */ ('held'),
+    reason: `Kovo left the lab as it is, because a private copy of it may be under way and Kovo could not end that: ${why}` })
+  const wrote = await dropEntry(engine, home, project)
+  const gate = await gateId(docker, kovoProject)
+  if (gate.code !== 0) return held(lastLine(gate))
   const id = gate.stdout.trim()
-  if (id === '') {
-    // A gate that stopped as it should has left nothing. One that was killed or removed may have left the lab standing still.
-    for (const step of [await letLabsGoOn(engine.docker, [project]), await removeCopyPieces(engine.docker, async lab => lab === project)])
-      if (step.kind === 'failed') return failed(step.reason)
+  if (id !== '' && wrote.code === 0) {
+    const asked = await docker(['exec', id, 'node', '-e', ASK, JSON.stringify({ kind: 'remove', what: { kind: 'lab', lab: project } })])
+    if (asked.code === 0) {
+      const answer = JSON.parse(asked.stdout)
+      return answer.kind === 'removed' ? { kind: 'done' } : failed(answer.reason)
+    }
   }
-  if (wrote.code !== 0) return failed(lastLine(wrote))
-  if (id === '') return { kind: 'done' }
-  const asked = await engine.docker(['exec', id, 'node', '-e', ASK, JSON.stringify({ kind: 'remove', what: { kind: 'lab', lab: project } })])
-  if (asked.code !== 0) return failed(lastLine(asked))
-  const answer = JSON.parse(asked.stdout)
-  return answer.kind === 'removed' ? { kind: 'done' } : failed(answer.reason)
+  if (id !== '') {
+    const stopped = await docker(['stop', id])
+    const left = stopped.code === 0 ? null : await gateId(docker, kovoProject)
+    if (left !== null && (left.code !== 0 || left.stdout.trim() !== '')) return held(lastLine(stopped))
+  }
+  // A gate that stopped as it should has left no lab standing still. One that was killed or removed may have: this lab, or, when it
+  // was stopped just now, the one it worked on.
+  const labs = id === '' ? [project] : [project, ...recordedLabs(home)]
+  for (const step of [await letLabsGoOn(docker, labs), await removeCopyPieces(docker, async lab => lab === project)])
+    if (step.kind === 'failed') return failed(step.reason)
+  if (wrote.code !== 0) {
+    const off = id === '' ? '' : '. So Kovo stopped the program that makes them, for every lab, until the next `kovo up`'
+    return failed(`its record could not be written: ${lastLine(wrote)}${off}`)
+  }
+  const again = id === '' ? null : await docker(['start', id])
+  return again === null || again.code === 0 ? { kind: 'done' } : failed(`their program did not start again: ${lastLine(again)}`)
 }
 
 /**
@@ -286,20 +334,26 @@ export async function recordLab(engine, home, { project, service, origin }) {
     services: [...more, ...ids(name => name !== service && !KOVOS.has(name))],
     kovo: ids(name => KOVOS.has(name)),
   }
-  const wrote = await changeRecord(engine, home, { without: project, labs: [entry] })
+  const made = await makeVolume(engine.docker, engine.kovoProject, RECORD_VOLUME)
+  const wrote = made.code === 0 ? await changeRecord(engine, home, { without: project, labs: [entry] }) : made
   return wrote.code === 0 ? { kind: 'done' } : failed(lastLine(wrote))
 }
 
 /**
  * {@link recordLab} at the end of a boot or a restore that began with {@link takeLabOut}. The lab is ready all the same when
- * one of the two failed: then there are no copies of it.
+ * one of the two failed. What failed may have left the lab in the record, so it is taken out again before the user is told that
+ * there are no copies of it.
  * @param {LabEngine} engine @param {string} home @param {CopiesStep} out @param {Parameters<typeof recordLab>[2]} lab
  * @returns {Promise<CopiesWarning[]>}
  */
 export async function recordReadyLab(engine, home, out, lab) {
   const step = out.kind === 'failed' ? out : await recordLab(engine, home, lab)
   if (step.kind !== 'failed') return []
-  return [{ code: 'lab_copies_not_ready', message: `Scans of this lab run without private copies. ${step.reason}` }]
+  const again = await takeLabOut(engine, home, lab.project)
+  const message = again.kind === 'held'
+    ? `Scans of this lab may still make private copies of it. ${again.reason}`
+    : `Scans of this lab run without private copies. ${step.reason}`
+  return [{ code: 'lab_copies_not_ready', message }]
 }
 
 /**

@@ -116,9 +116,9 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
       ...{ KOVO_COMPOSE_PROJECT: tag, KOVO_PORT: String(await freePort()) },
     }
     const ctx = createContext({ env, homedir: root, cwd: root, stderr: () => {} })
-    // This computer's Docker in place of the one in Kovo's own machine.
+    // This computer's Docker in place of the one in Kovo's own machine: a Mac's, since Kovo gives a WSL distro its files by `wsl`.
     ctx.stackRuntime = {
-      engine: 'wsl-kovo',
+      engine: 'Kovo Colima profile',
       dockerArgv: (args: string[]) => ['docker', ...args],
       composeArgv: (args: string[]) => ['docker', 'compose', ...args],
     }
@@ -309,6 +309,22 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     assert.deepEqual([await named(copy), await copiesNow()], [[], []])
     expectKind(await ask(server, { kind: 'freeze', lab: lab.project }), 'lab_not_recorded')
     assert.deepEqual(await recordLab(engine, home, lab), { kind: 'done' })
+  })
+
+  test('a gate that gives no answer is stopped, and starts again without the lab', async () => {
+    const { copy } = await copied()
+    const started = () => inspect(gate, '{{.State.StartedAt}}')
+    const before = await started()
+    await docker('pause', gate)
+    assert.deepEqual(await takeLabOut(engine, home, lab.project), { kind: 'done' })
+    assert.equal(await stateNow(await idOf(gate)), 'running')
+    assert.notEqual(await started(), before)
+    assert.deepEqual(await named(copy), [])
+    assert.equal(await stateNow(await idOf(app)), 'running')
+    assert.deepEqual(JSON.parse(await docker('exec', gate, 'cat', '/given/labs.json')).labs, [])
+    assert.deepEqual(await recordLab(engine, home, lab), { kind: 'done' })
+    // It takes requests once it has listened again.
+    while ((await docker('logs', gate)).split('"listening"').length < 4) await delay(100)
   })
 
   test('`kovo down` lets a lab go on, removes a copy that still runs, and leaves nothing of the gate', async () => {

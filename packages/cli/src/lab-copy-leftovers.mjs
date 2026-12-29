@@ -1,6 +1,6 @@
 // What the lab copy gate can leave behind when it was killed, removed, or lost its journal: a lab that stands still, and pieces
-// of private copies. The gate's own clean-up (`recover.ts`) goes by its journal; this one goes by what the engine shows, and runs
-// only while no gate of this Kovo does: a gate that runs lets its labs go on itself.
+// of private copies. The gate's own clean-up (`recover.ts`) needs the gate's image and volumes; this one needs only the engine, and
+// runs only while no gate of this Kovo does: a gate that runs lets its labs go on itself.
 //
 //   a paused lab      every container of a lab that this Kovo home has a record of goes on
 //   pieces of copies  whatever has both the gate's label and a name only the gate gives, of a lab this home has a record of. A lab
@@ -18,7 +18,7 @@ import { kovoBeside, readEngine } from './stack-owner.mjs'
  * @typedef {{ kind: 'done' } | { kind: 'failed', reason: string }} Cleared
  */
 
-/** On everything the gate makes (`labelsOf` in `src/server/runtime/lab-copy-gate/workshop.ts`), with the lab's compose project as its value. */
+/** On everything the gate makes (`COPY_LABEL` in `src/server/runtime/lab-copy-gate/workshop.ts`), with the lab's compose project as its value. */
 export const LAB_COPY_LABEL = 'sh.kovo.lab-copy'
 /** Every name the gate gives (`Workshop`): its prefix, 32 hex digits it drew, and what the thing is. */
 const COPY_NAME = /^kovo-copy-[0-9a-f]{32}-[a-z0-9-]+$/
