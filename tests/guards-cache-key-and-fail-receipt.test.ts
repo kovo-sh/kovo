@@ -164,7 +164,10 @@ describe('per-analyser derivation cache files', () => {
     const hostDir = tempDir(t, 'kovo-guard-cache-host-')
     const host = repoGuardCachePath(id(1), { KOVO_CACHE_DIR: hostDir })
     const env = { KOVO_TEST_IMPACT_READ_CACHE_DIR: hostDir }
-    writeRepoGuardCache(host, id(1), { 'tests/a.test.ts': entry('host'), 'tests/b.test.ts': entry('host') })
+    writeRepoGuardCache(host, id(1), {
+      'tests/a.test.ts': entry('host'),
+      'tests/b.test.ts': entry('host'),
+    })
     const old = new Date(Date.now() - 60_000)
     utimesSync(host, old, old)
     assert.equal(Object.keys(readRepoGuardCache(own, id(1), env)).length, 2)
