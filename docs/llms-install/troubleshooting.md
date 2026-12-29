@@ -39,9 +39,11 @@ the install is already the newest commit of its ref (`ok`). Otherwise nothing ha
 `data.complete` `false`, and `remediation[].command` is the installer line for that same ref. Run it, then `kovo setup --json`.
 
 To update a Kovo the installer put in place, run the same installer line again, then `kovo setup --json`: `kovo upgrade`
-alone only moves the server to the release of the CLI that is already there. An install made with `KOVO_INSTALL_REF` set to
-one commit has no update; install a branch or the newest release instead. When Kovo itself says to update, it prints
-the exact command for this install.
+alone only moves the server to the release of the CLI that is already there. When the server has that version already, its
+`data.kind` is `unchanged`, and `remediation[].command` is the line that gets a newer Kovo, if there is one: the installer
+line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its `message` says what finishes the move.
+An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
+When Kovo itself says to update, it prints the exact command for this install.
 
 ## Setting up on a remote machine (SSH)
 
