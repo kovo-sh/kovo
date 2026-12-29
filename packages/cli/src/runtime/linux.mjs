@@ -13,11 +13,12 @@ import {
   BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, programRuns, repairClients,
 } from './linux-clients.mjs'
 import {
-  endBegunStop, endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot,
-  isOurPid, kovosRuntimeDirs, kovosUnitFolders, longEngineStop, removeRuntimeFolders, removeUnit,
-  removeUnitFolders, restartEngine, startEngine, stopService, updateUnit, waitForEngine,
+  endBegunStart, endBegunStop, endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot,
+  isOurPid, kovosRuntimeDirs, kovosUnitFolders, longEngineWait, removeRuntimeFolders, removeUnit,
+  removeUnitFolders, restartEngine, startEngine, startLabs, stopService, updateUnit, waitForEngine,
 } from './linux-engine.mjs'
-import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
+import { answeringFolder, isSideFolder } from './linux-engine-folder.mjs'
+import { stopEngineProcess, stopSideEngines } from './linux-engine-stop.mjs'
 import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME, shQuote,
@@ -32,7 +33,7 @@ import {
 import { terminalRunner } from './linux-root-runner.mjs'
 import { sayChanges, turnLine } from './stop-wait.mjs'
 import {
-  CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
+  CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
 
 export {
@@ -308,7 +309,7 @@ function engineTurn(ctx) {
     if (!logged) ctx.log('linux runtime: waiting for another start of the engine')
     logged = true
     // This very command asks from two places at once: there is no other one to name.
-    if (owner.pid !== process.pid) tell(await turnLine(ctx, owner, "Kovo's Docker", await longEngineStop(ctx), ctx.now()))
+    if (owner.pid !== process.pid) tell(await turnLine(ctx, owner, "Kovo's Docker", await longEngineWait(ctx), ctx.now()))
   })
 }
 
@@ -371,6 +372,7 @@ async function bringUp(ctx) {
     const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
     if (!broken || !(await stopIdleEngine(ctx, found))) {
       await updateUnit(ctx)
+      await startLabs(ctx, 'resume')
       return found
     }
   } else if (found.kind !== 'stopped') return describe(ctx, found)
@@ -392,7 +394,7 @@ async function bringUp(ctx) {
       if (alive) {
         // The runtime dir moved under a live dockerd (linger, or a later login): its socket is not where Kovo looks.
         ctx.log(`linux runtime: dockerd pid ${pid} serves ${recorded ?? 'an unrecorded dir'}, not ${current}; restarting it`)
-        await stopDockerd(ctx, /** @type {string} */ (pid), () => isOurPid(ctx, /** @type {string} */ (pid)))
+        await stopEngineProcess(ctx, { pid: /** @type {string} */ (pid), alive: () => isOurPid(ctx, /** @type {string} */ (pid)) })
       }
       started = await restartEngine(ctx, ident)
     } catch (error) {
@@ -404,6 +406,7 @@ async function bringUp(ctx) {
   ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
   if (!(await waitForEngine(ctx, endpoint, started.mode))) return engineDidNotStart(ctx, ident, started.mode)
   if (!(await engineIsOn(ctx, endpoint, p.dataRoot))) return couldNotStart(`another Docker answers at ${endpoint}`)
+  await startLabs(ctx, 'start')
   const lacks = await lackedPlugin(ctx)
   if (lacks !== null) return describe(ctx, { kind: lacks, engine: 'kovo-rootless-docker', endpoint, client: p.docker })
   return ready('kovo-rootless-docker', endpoint, managedDocker(p))
@@ -453,6 +456,8 @@ async function engineLimitsGap(ctx, engine) {
 async function stopIdleEngine(ctx, engine) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return false
+  // Labs that the service still starts run in it too.
+  await endBegunStart(ctx)
   const containers = await runningContainers(ctx, engine)
   return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
 }
@@ -461,7 +466,7 @@ async function stopIdleEngine(ctx, engine) {
 async function stopOwnEngine(ctx, own) {
   if (own.kind === 'background') {
     // It may have ended while this command waited for its turn, and another program can have its pid by now.
-    if (await isOurPid(ctx, own.pid)) await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
+    if (await isOurPid(ctx, own.pid)) await stopEngineProcess(ctx, { pid: own.pid, alive: () => isOurPid(ctx, own.pid) })
     return true
   }
   return (await stopService(ctx, 'stop')).kind === 'stopped'
@@ -492,6 +497,7 @@ async function runningContainers(ctx, engine) {
 async function mayStopForLimits(ctx, engine, names) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return { kind: 'not_ours' }
+  await endBegunStart(ctx)
   const containers = await runningContainers(ctx, engine)
   if (containers === null) return { kind: 'did_not_stop' }
   if (containers.length > 0) {
@@ -631,6 +637,7 @@ async function prepareEngine(ctx, pinTable) {
     if (found.kind === 'ready') {
       if (!noBus && !(await hasLinkedDataRoot(ctx, found))) {
         await updateUnit(ctx)
+        await startLabs(ctx, 'resume')
         return found
       }
       // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
@@ -659,12 +666,19 @@ async function prepareEngine(ctx, pinTable) {
     const again = hasData ? await probe(ctx) : found
     if (again.kind === 'ready') return again
   }
-  await stopSideEngines(ctx)
-  const { mode, xdg } = await startEngine(ctx, ident)
+  let started
+  try {
+    await stopSideEngines(ctx)
+    started = await startEngine(ctx, ident)
+  } catch (error) {
+    return couldNotStart(error)
+  }
+  const { mode, xdg } = started
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
   if (!(await waitForEngine(ctx, endpoint, mode))) return engineDidNotStart(ctx, ident, mode)
   if (!(await engineIsOn(ctx, endpoint, p.dataRoot))) return couldNotStart(`another Docker answers at ${endpoint}`)
+  await startLabs(ctx, 'start')
   return (await clientsBroken(ctx, pins, 'kovo_docker')) ?? ready('kovo-rootless-docker', endpoint, managedDocker(p))
 }
 
@@ -737,7 +751,7 @@ async function endEngine(ctx, removed) {
   removed.push(...(await removeUnitFolders(ctx, unitFolders)))
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid)) {
-    if (await isOurPid(ctx, pid)) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
+    if (await isOurPid(ctx, pid)) await stopEngineProcess(ctx, { pid, alive: () => isOurPid(ctx, pid) })
     await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
     await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
     removed.push(p.pidfile)

@@ -46,6 +46,20 @@ export function stopLine({ what, since, doing, times, force }, now) {
 }
 
 /**
+ * One line about a start that goes on, without its period. Nothing says how long a start may take: past `usualMs`, which is no
+ * limit, the line has the way out too.
+ * @param {{ what: string, since: number, doing: string, usualMs: number, force: string }} start `what` starts, in words after
+ *   "waiting for"; `force`: the command that ends it at once, after which it starts once more
+ * @param {number} now
+ */
+export function startLine({ what, since, doing, usualMs, force }, now) {
+  const line = `waiting for ${what} since ${clock(since, now)}: ${doing}`
+  if (now - since <= usualMs) return line
+  return `${line}. That takes longer than usual, which can be right for labs with many containers. To end it by force, run ` +
+    `\`${force}\`: it then starts once more, and what an app or a database in it has not saved by then is lost`
+}
+
+/**
  * The Kovo command in process `pid`. Only its leading words: what follows can be an address with a password in it.
  * @param {Parameters<typeof commandLineOrNull>[0]} ctx @param {number} pid
  */

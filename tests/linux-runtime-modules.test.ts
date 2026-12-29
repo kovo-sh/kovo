@@ -101,6 +101,7 @@ function host(t: TestContext, exec: Exec = () => failed()) {
     fs: {
       readFile: read,
       open: read,
+      readdir: async () => [],
       access: async (path: string) => void (await read(path)),
       mkdir: async () => {},
       chmod: async () => {},

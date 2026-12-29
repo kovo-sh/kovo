@@ -87,11 +87,15 @@ stop() {
   ebegin "Stopping the labs"
   ${LABS_SCRIPT} stop
   sync
-  rm -f ${STOPPING}
+  rm -f ${STOPPING} ${STOPPING}.new
   eend 0
 }`
 
-/** Command for the guest, once its Docker answers: stop the labs in order from now on, and start those the last stop ended. */
+/**
+ * Command for the guest, once its Docker answers: stop the labs in order from now on, and start those the last stop ended. It does not
+ * wait for them: Docker can be used meanwhile, and the guest goes on by itself, however long that takes. The next command goes on
+ * with a start that was cut off.
+ */
 export const guestLabsCommand = () =>
   asCommand([
     'set -eu',
@@ -100,7 +104,7 @@ export const guestLabsCommand = () =>
     ...writeFile(`/etc/init.d/${LABS_SERVICE}`, '0755', OPENRC_SERVICE),
     `rc-update add ${LABS_SERVICE} default >/dev/null`,
     `rc-service --ifstopped ${LABS_SERVICE} start`,
-    `${LABS_SCRIPT} start`,
+    `setsid ${LABS_SCRIPT} resume </dev/null >${LABS_DIR}/start.log 2>&1 &`,
   ].join('\n'))
 
 /**
