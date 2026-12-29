@@ -128,7 +128,10 @@ describe('a short value of the record beside the stock GraphQL IDE page', () => 
 
   it('clean twin: a page that shows the record, in its text or in a script, is public', () => {
     const { apiKey } = JSON.parse(SERVED).data.invoice
-    for (const shown of [`<td>${apiKey}</td>`, `<script>const invoice = {"apiKey":"${apiKey}"}</script>`]) {
+    for (const shown of [
+      `<td>${apiKey}</td>`,
+      `<script>const invoice = {"apiKey":"${apiKey}"}</script>`,
+    ]) {
       const v = crossTenant(IDE_PAGE.replace('Loading...', shown), serving({ balance: 0 }))
       assert.equal(v.confirmed, false, why(v))
     }
