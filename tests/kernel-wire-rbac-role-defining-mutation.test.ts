@@ -254,6 +254,49 @@ test('TP twin: a later refusal that does not contradict the unlock is confirmed'
   assert.equal(then({ ...lostAgain, target: '/api/orgs/org-b/audit-logs' }), 'confirmed')
 })
 
+test('FP: the assignment re-sent under other credentials restores nothing the round shows', () => {
+  const elsewhere: Readonly<Record<string, Partial<Hop>>> = {
+    'an org cookie of the superior': { headers: { cookie: 'current_org=org-b' } },
+    'an org cookie of the member': { who: 'member', headers: { cookie: 'current_org=org-b' } },
+    'another token of the superior': { headers: { authorization: 'Bearer tok-owner-org-b' } },
+    'an anonymous caller': { who: null },
+  }
+  for (const [why, over] of Object.entries(elsewhere))
+    assert.equal(
+      then({ ...takenBack, ...over }, lostAgain),
+      'wire_rbac_capability_unlock_unproven',
+      why,
+    )
+  assert.equal(then({ ...takenBack, who: 'member' }, lostAgain), 'confirmed', 'TP twin: the member')
+})
+
+test('FP: a role granted again after it was taken back does not explain the refusal', () => {
+  const again: Hop = { ...hop('probe'), id: 'granted_again' }
+  const grants: readonly Partial<Hop>[] = [
+    {},
+    { who: 'owner' },
+    { method: 'PUT' },
+    { truncated: true },
+  ]
+  for (const over of grants)
+    assert.equal(
+      then(takenBack, { ...again, ...over }, lostAgain),
+      'wire_rbac_capability_unlock_unproven',
+      JSON.stringify(over),
+    )
+  assert.equal(then(takenBack, { ...again, status: 403 }, lostAgain), 'confirmed', 'TP: refused')
+  const twice = { ...takenBack, id: 'taken_back_twice' }
+  assert.equal(then(takenBack, again, twice, lostAgain), 'confirmed', 'TP: taken back once more')
+  assert.equal(then(takenBack, lostAgain, again), 'confirmed', 'TP: granted only after it')
+})
+
+test('FP: a write only accepted for later took nothing back yet', () => {
+  assert.equal(
+    then({ ...takenBack, status: 202 }, lostAgain),
+    'wire_rbac_capability_unlock_unproven',
+  )
+})
+
 const MEMBER_PATH = hop('assigned').target
 const ROLE_PATH = `${MEMBER_PATH}/role`
 /** The recorded round with the role written at its own path below the member, then `write` and the later refusal. */

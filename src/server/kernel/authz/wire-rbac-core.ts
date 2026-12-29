@@ -11,8 +11,9 @@
  *     management (an approval link, a settings toggle), and refusing the member that `GET` proves only who may send it.
  *     A capability any anonymous hop of the round was served refuses too: a public read is no unlock. So does one the
  *     member is refused again after the unlock while nothing served in between took the role back: the role was not
- *     held. What takes it back: the same assignment re-sent, or the superior's `DELETE` of the member or its role
- *     (`endsRole`). A later refusal of another capability says nothing.
+ *     held. What takes it back: the same assignment re-sent under the superior's or the member's own credentials, or the
+ *     superior's `DELETE` of the member or its role (`endsRole`). It must have landed (no `202`), and the role must not be
+ *     granted again before the refusal. A later refusal of another capability says nothing.
  * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
  * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
  * named only in the body or query, or by an integer id, is never bound (a known miss). The superior's own read of the
@@ -24,6 +25,7 @@ import {
   outcomeIsAuthDenial,
   outcomeIsOk,
   outcomeIsWholeOk,
+  writeAccepted,
 } from '../../protocol/wire-outcome.ts'
 import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
@@ -137,12 +139,13 @@ function readerOf({ view, ledger }: WireRbacInput) {
     const body = view.rawBodyText(ref, 'response')
     return 'kind' in body ? null : view.read(body)
   }
-  const outcome = (x: SightingExchange) => {
+  const exchangeOf = (x: SightingExchange) => {
     const { method, target: pathAndQuery, body } = x.request
     const requestBody = typeof body === 'string' ? body : null
     const request = { method, pathAndQuery, requestHeaders: headersOf(x), requestBody }
-    return foldOutcome({ ...request, status: view.read(view.status(x.ref)), responseBody: text(x) })
+    return { ...request, status: view.read(view.status(x.ref)), responseBody: text(x) }
   }
+  const outcome = (x: SightingExchange) => foldOutcome(exchangeOf(x))
   const contrast = (a: SightingExchange, b: SightingExchange) =>
     view.bind(a.ref, b.ref, ['origin', 'principal'], { baseline: null })
   /** Equal method, body and non-credential headers on one origin. */
@@ -163,6 +166,9 @@ function readerOf({ view, ledger }: WireRbacInput) {
     },
     /** A whole `2xx` whose complete body holds no protocol error. */
     served: (x: SightingExchange) => outcomeIsWholeOk(outcome(x)) && text(x) !== null,
+    /** A `served` write that landed: a `202` may still land later, or never. */
+    landed: (x: SightingExchange) =>
+      writeAccepted(exchangeOf(x)).kind === 'acknowledged' && text(x) !== null,
     /** The veto reading of `served`: a cut body or a per-item `207` may hold the answer. */
     maybeServed: (x: SightingExchange) => outcomeIsOk(outcome(x)),
     denied: (x: SightingExchange) => outcomeIsAuthDenial(outcome(x)),
@@ -329,10 +335,23 @@ function judgeMutation(
   // The member's refusal of a public read was no role boundary.
   const isPublic = onCapability.some(x => x.principal === null && r.maybeServed(x))
   // Refused again though nothing took the role back: a stale answer, or a role write that was rolled back.
+  // Another credential plane (an org-selector cookie) may restore a role of another scope.
+  const restores = (w: SightingExchange) =>
+    r.sameRequest(w, a.assigned) && [a.assigned, probe].some(p => r.principals(p, [w], []))
   const takesBack = (w: SightingExchange) =>
-    r.sameRequest(w, a.assigned) || (!r.maybeReads(w) && endsRole(r, w, a.assigned, subject))
+    restores(w) || (!r.maybeReads(w) && endsRole(r, w, a.assigned, subject))
+  const grantedBetween = (w: SightingExchange, x: SightingExchange) =>
+    ledger.some(
+      g =>
+        raisesRole(a.assigned, g, roles) &&
+        r.maybeServed(g) &&
+        view.order(g.ref, w.ref) !== 'before' &&
+        view.order(x.ref, g.ref) !== 'before',
+    )
   const takenBackBefore = (x: SightingExchange) =>
-    ledger.some(w => takesBack(w) && r.served(w) && r.ordered(a.unlocked, w, x))
+    ledger.some(
+      w => takesBack(w) && r.landed(w) && r.ordered(a.unlocked, w, x) && !grantedBetween(w, x),
+    )
   const relocked = onCapability.some(
     x =>
       x.principal === probe.principal &&
