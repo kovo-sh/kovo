@@ -247,8 +247,8 @@ const fullFacts: RootFooterFacts = {
       unreadDirsCount: 1,
     },
     unreadSiblingDirs: [
-      { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts' },
-      { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts' },
+      { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts', served2xxRoutes: 1 },
+      { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts', served2xxRoutes: 0 },
     ],
   },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
