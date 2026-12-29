@@ -1,0 +1,132 @@
+name: Release Rehearsal
+
+# Once a day, runs what release.yml verifies on the newest releasable main commit, on amd64 and arm64, and publishes
+# nothing: no tag, no registry push, no GitHub Release, no npm publish, no `release` environment and no secrets. The
+# checks themselves live in files release.yml also runs (scripts/release-resolve-candidate.sh,
+# scripts/release-cli-verify.sh, .github/actions/build-and-smoke, idp-shape-drift.yml), so the two cannot drift apart.
+# Not covered: whether npm accepts the publish. npm ties that trust to release.yml itself.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit SHA on main to rehearse (default: newest main commit green on Verify Kovo and Candidate Container Smoke)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Its own group, never cancelled: landings on main do not stop a rehearsal.
+concurrency:
+  group: release-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate rehearsal candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      minor_tag: ${{ steps.resolve.outputs.minor_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the candidate commit and a synthetic next rc version
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          commit=(--newest-green)
+          if [[ -n "${INPUT_REF//[[:space:]]/}" ]]; then
+            commit=(--ref "$INPUT_REF")
+          fi
+          resolved="$(bash scripts/release-resolve-candidate.sh --next-rc "${commit[@]}")"
+          printf '%s\n' "$resolved" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Release rehearsal (nothing is published)"
+            echo ""
+            echo '```text'
+            printf '%s\n' "$resolved"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.23'
+
+      - name: Fail while tests/QUARANTINE.json has entries (a release would be blocked)
+        env:
+          RELEASE_SHA: ${{ steps.resolve.outputs.sha }}
+        run: node scripts/check-release-quarantine.mts --ref "$RELEASE_SHA"
+
+  smoke:
+    name: Build and smoke (${{ matrix.arch }})
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout candidate commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Build and smoke-test candidate containers
+        uses: ./.github/actions/build-and-smoke
+        with:
+          arch: ${{ matrix.arch }}
+
+  idp-shape-drift:
+    name: Sign-in fake matches the live vendor documents
+    needs: [prepare]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/idp-shape-drift.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      unreadable_is_warning: true
+
+  cli-rehearsal:
+    name: Verify, pack and install @kovo-sh/cli
+    needs: [prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout candidate commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      - name: Verify the CLI package, then install its tarball and start it
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.version }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          PUBLISH_LATEST: 'false'
+          MINOR_TAG: ${{ needs.prepare.outputs.minor_tag }}
+        run: bash scripts/release-cli-verify.sh --rehearse-pack
