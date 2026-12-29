@@ -16,9 +16,10 @@ import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
   decodeReadArm,
-  failureServesPartialData,
+  envelopeReadingAdmits,
   okReading,
   readArmBody,
+  readEnvelope,
   sealedAccepted,
   sealedWriteAccepted,
   type SealedResponse,
@@ -100,7 +101,6 @@ export interface PrerequisiteReadings<X extends PrerequisiteExchange, V> {
   readonly cleanPath: (p: unknown) => Path | null
   readonly targetOf: (x: X | null | undefined) => Target | null
   readonly isMutating: (t: Target) => boolean
-  readonly isAccepted: (x: X) => boolean
   readonly principal: (x: X) => string
   readonly requestCarries: (x: X, v: string) => boolean
   readonly requestText: (x: X) => string
@@ -308,7 +308,10 @@ export function evaluatePrerequisiteOmission<
     arms: own[i]!.map(exchange => ({ exchange })),
     cited: own[i]!,
   }))
-  const readings = { ...H, responseMints, responseLists: responseMints, headerCarries }
+  // Credit reads the sealed wire, so a setup answered by an envelope of two readings attests no fresh state.
+  const writeCredited = (x: X) => sealedAccepted(x, av)
+  const minted = { responseMints, responseLists: responseMints }
+  const readings = { ...H, ...minted, writeCredited, headerCarries }
   const fresh = freshStateTokens(views, [], tr, values, readings)
   if (typeof fresh === 'string') return fail(fresh)
   const tok = runs.map(run => H.cleanStr(run.setup.token))
@@ -379,8 +382,8 @@ export function evaluatePrerequisiteOmission<
     omission: o.terminal.exchangeId,
   }
   /**
-   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx failure envelope serving no partial data:
-   * `failureServesPartialData` nor multiplexed under any transport).
+   * `null` = semantically refused (403 / 4xx refusal, or a wire whole-2xx body no reading may have accepted:
+   * `readEnvelope` under `veto`, nor partial data multiplexed under any transport).
    * c60-7ae2b573b2: a per-item `207` is never a refusal, whatever top-level envelope sits beside its items.
    */
   const refusal = (x: X): 'refusal_effective' | 'refusal_not_semantic' | null => {
@@ -389,16 +392,17 @@ export function evaluatePrerequisiteOmission<
     const res = av.response(x)
     if (okReading(x.status) !== 'whole_ok' || res.kind === 'absent') return 'refusal_not_semantic'
     const j = res.value.json
-    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope).
-    const partial =
-      failureServesPartialData(j) || TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
-    return av.policy.isStructuredFailure(j) && !partial ? null : 'refusal_effective'
+    // c60-ebbb1d7765: nor is a mixed / partial 200 batch (data beside the failure envelope) or a two-reading body.
+    const served =
+      envelopeReadingAdmits(readEnvelope(j), 'veto') ||
+      TRANSPORTS.some(t => multiplexedEnvelopeHasPartialData(t, j))
+    return served ? 'refusal_effective' : null
   }
-  if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av)))
+  if (![c.prerequisite, c.terminal].every(x => sealedWriteAccepted(x, av, 'credit')))
     return fail('control_flow_rejected', ev)
   const refused = refusal(r.terminal)
   if (refused) return fail(refused, ev)
-  if (!sealedWriteAccepted(o.terminal, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(o.terminal, av, 'credit')) return fail('probe_rejected', ev)
   const body = new Map(reads.map(([x]) => [x, av.response(x)] as const))
   if (reads.some(([x]) => body.get(x)!.kind === 'absent' || !sealedAccepted(x, av)))
     return fail('readback_failed', ev)
@@ -745,7 +749,8 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   const [before, probe, after] = c.arms
   const [t, sent, read] = [x, probe, after].map(a => H.targetOf(a))
   if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
-  if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av)) return false
+  if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av, 'credit'))
+    return false
   const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)

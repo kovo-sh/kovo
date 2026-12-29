@@ -31,7 +31,8 @@ import {
   type SealedRequestPlanes,
 } from '../support/evidence-binding.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
-import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
+import { envelopeReadingAdmits, readEnvelope } from '../support/protocol-state-arms-view.ts'
+import { exchangeIsPostRedirectGet, type OutcomePolarity } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
 import { decodeOp } from './protocol-state-mass-premise.ts'
 
@@ -399,11 +400,12 @@ function resolveSameOriginLocation(
  * `Location` value resolved against the effective request URI (a repeated / comma-folded / control-char / unrecorded
  * `Location`, a structured failure body, a conflicting auth `x-action-redirect`, or an unsealable arm is not accepted).
  * Acceptance never proves persistence: every caller still demands the strictly-ordered before-absent -> write ->
- * after-present readback delta.
+ * after-present readback delta. `credit` needs a body that reads clean; `veto` ("may have been accepted") refuses only a
+ * body that is an exact data-free refusal.
  */
-export function writeAccepted(ex: H.ProtocolExchange): boolean {
-  if (H.isAccepted(ex)) return true
-  if (H.isStructuredFailure(ex.responseJson)) return false
+export function writeAccepted(ex: H.ProtocolExchange, polarity: OutcomePolarity): boolean {
+  if (H.accepted(ex, polarity)) return true
+  if (!envelopeReadingAdmits(readEnvelope(ex.responseJson), polarity)) return false
   const s = sealArm(ex)
   const location = s ? s.view.wireHeaders(s.ref, 'response', 'location') : null
   const actionRedirect = s ? s.view.wireHeaders(s.ref, 'response', 'x-action-redirect') : null
@@ -424,7 +426,8 @@ export function writeAccepted(ex: H.ProtocolExchange): boolean {
     const walk = s.view.walkPayload(s.ref, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
     const json = s.view.responseJson(s.ref)
-    if (!('kind' in json) && H.isStructuredFailure(s.view.read(json))) return false
+    if (!('kind' in json) && !envelopeReadingAdmits(readEnvelope(s.view.read(json)), polarity))
+      return false
   }
   const resolved = resolveSameOriginLocation(s.view.read(location[0]!), ex.origin, ex.pathAndQuery)
   if (resolved === null) return false
@@ -566,7 +569,7 @@ function failureFree(json: unknown): boolean {
   while (stack.length > 0) {
     const node = stack.pop()
     if (node === null || typeof node !== 'object') continue
-    if (H.isStructuredFailure(node)) return false
+    if (!envelopeReadingAdmits(readEnvelope(node), 'credit')) return false
     for (const v of Object.values(node)) stack.push(v)
   }
   return true
