@@ -49,7 +49,10 @@ import {
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type { TapDrain } from './lab-tap-statement-log.ts'
-import { resolveSqliteUprobeTargets, sqliteUprobeProcessExited } from './lab-sqlite-uprobe-resolver.ts'
+import {
+  resolveSqliteUprobeTargets,
+  sqliteUprobeProcessExited,
+} from './lab-sqlite-uprobe-resolver.ts'
 import type {
   LabPhysicalSensorJournal,
   LabPhysicalSensorKind,
