@@ -83,6 +83,7 @@ async function failedStart(t, { services, logs, states = {}, started = {}, since
       ...{ code: 1, stdout: '', refused: { kind: 'none', port: null } },
       stderr: `dependency failed to start: container ${PROJECT}-web-1 exited (2)\n`,
     },
+    saved: null,
     boot: { project: PROJECT, before: { kind: 'known', rows: [] }, since },
     ...{ signIn: { kind: 'off' }, supabase: { kind: 'off' } },
   }

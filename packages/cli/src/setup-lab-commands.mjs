@@ -1,11 +1,13 @@
 // `kovo lab boot`, `kovo lab stop` and `kovo lab down`.
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { dropRead, isStop, markRead } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
+import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, startedLabFile, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
@@ -73,6 +75,16 @@ function openHereText(result) {
     `${labOnly.join(', ')}.`
 }
 
+/**
+ * The lab file this app has, when the one a boot is to read is not there; null when that one is there, or the app has none yet.
+ * @param {string} home @param {string} repo @param {string} composeFile @returns {string | null} relative to `repo`
+ */
+function labFileInstead(home, repo, composeFile) {
+  if (existsSync(resolve(repo, composeFile))) return null
+  const known = [startedLabFile(home, labProjectName(repo)), LAB_COMPOSE_FILE]
+  return known.find(file => file !== null && existsSync(join(repo, file))) ?? null
+}
+
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab boot', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
@@ -96,13 +108,22 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
+    const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
+    // Before anything is stopped, dropped or started: a slip in the name changes nothing.
+    const instead = labFileInstead(home, repo, composeFile)
+    if (instead !== null) {
+      const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
+      const named = instead === LAB_COMPOSE_FILE ? [] : ['--compose-file', instead]
+      const again = kovoCommand(['lab', 'boot', '--json', ...named], ctx)
+      return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, again)])
+    }
+
     // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
     clearStoppedByUser(home, labProjectName(repo))
     const deadline = ctx.now() + JOB_WAIT_MS
     // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
     dropRead(home, labJobName(repo), ctx.now(), () => true)
     await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, 'lab_boot')
-    const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
       await deps.askLabVendors(repo)

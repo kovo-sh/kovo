@@ -126,7 +126,8 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
   const clock = { now: () => it.now, sleep: async ms => void (it.now += ms) }
   it.start = (attempt = 'boot', more = {}) => {
     const input = { attempt, engine, boot, lab, override: '{"services":{}}', model }
-    const rest = { deadline: 300_000, recreate: false, seeded: new Set(), ...more }
+    const place = { root: repo, hostRoot: repo }
+    const rest = { deadline: 300_000, recreate: false, seeded: new Set(), place, ...more }
     return bringLabUp(clock, { ...input, ...rest })
   }
   it.why = (started, attempt = 'boot') =>
@@ -135,7 +136,12 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
       engine,
       {
         ...{ attempt, home: repo, repo, shown: '.kovo/lab.compose.yml', model, boot, lab },
-        ...{ override: '{"services":{}}', up: started.up, signIn: { kind: 'off' } },
+        ...{
+          override: '{"services":{}}',
+          up: started.up,
+          saved: started.saved,
+          signIn: { kind: 'off' },
+        },
         ...{ secrets: { lab: [], clerk: [], clerkFrom: '' }, supabase: { kind: 'off' } },
       },
     )

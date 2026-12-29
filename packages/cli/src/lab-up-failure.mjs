@@ -24,6 +24,7 @@ import {
 } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { leadsOut, mountMarks, savedMeanwhile } from './lab-saved-files.mjs'
 import { createApart, emptyAgain } from './lab-shared-volumes.mjs'
 import { calledReadyTooEarly, logsOfStart } from './lab-start-logs.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
@@ -36,14 +37,22 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * @typedef {import('./install-behind.mjs').InstallCtx} InstallCtx
  * @typedef {'boot' | 'restart'} UpAttempt
  * @typedef {{ attempt: UpAttempt, home: string, repo: string, shown: string, model: { services: Record<string, any> },
- *   override: string, lab: import('./lab-egress.mjs').LabCompose, up: import('./lab-egress.mjs').LabComposeResult,
+ *   override: string, lab: import('./lab-egress.mjs').LabCompose, up: import('./lab-egress.mjs').LabComposeResult, saved: string | null,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, secrets: import('./lab-boot.mjs').LabBootSecrets,
  *   signIn: { kind: string }, supabase: Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }> }} FailedUp
- *   `shown`: the lab file's repo-relative path; `model`: the lab file's own services, without the ones Kovo's `override` adds
+ *   `shown`: the lab file's repo-relative path; `model`: the lab file's own services, without the ones Kovo's `override` adds;
+ *   `saved`: as {@link bringLabUp} gives it
  * @typedef {{ stage: 'start' | 'health', fixBy: import('./lab-boot-diagnostics.mjs').LabBootFixBy,
  *   services: import('./lab-boot.mjs').FailedLabService[], hint: string, fixes: import('./lab-network.mjs').KovoFix[],
  *   known: boolean }} UpDiagnosis `known`: false when only the services' own logs can say more
  */
+
+/**
+ * How a start ends that failed. @param {import('./lab-egress.mjs').LabComposeResult} up
+ * @param {{ saved: string | null, halfFilled: string[] }} [why] as {@link bringLabUp} gives them
+ */
+const failedWith = (up, { saved, halfFilled } = { saved: null, halfFilled: [] }) =>
+  ({ kind: /** @type {const} */ ('failed'), up, saved, halfFilled })
 
 /**
  * Start the lab's containers and wait for them, always in the lab file's order. A boot runs every one-shot but the seeds that
@@ -57,20 +66,26 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * Services that share a new volume are created one after another (`lab-shared-volumes.mjs`). When two collide in one all the same,
  * nothing has started yet: Kovo empties the volume and starts once more. A creation that fails there for another reason ends the
  * start, and the new volumes it was filling go, so that the next start fills them from the beginning.
+ *
+ * Docker refuses a container when a file it mounts is saved at that moment (`lab-saved-files.mjs`). Then Kovo starts what is left again,
+ * without the one-shots that are done, for as long as the file was saved meanwhile and the lab has time. After a refusal nothing is
+ * started again when a path leads out of the app by then.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx
  * @param {{ attempt: UpAttempt, engine: import('./lab-network.mjs').LabEngine,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, lab: import('./lab-egress.mjs').LabCompose, override: string,
- *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean, seeded: Set<string> }} start `model`: with the services
+ *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean, seeded: Set<string>,
+ *   place: import('./lab-saved-files.mjs').Place }} start `model`: with the services
  *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
  *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
  *   seeds not to run again (`settleOnceSeeds`)
  * @returns {Promise<{ kind: 'up', refilled: boolean, doubts: import('./lab-oneshot.mjs').RefillDoubt[] }
- *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult, halfFilled: string[] }>} `up`: the compose call that
- *   failed; `halfFilled`: new volumes that may hold a part of their files and that Kovo could not remove (`halfFilledNote`);
+ *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult, saved: string | null, halfFilled: string[] }>} `up`: the
+ *   compose call that failed; `saved`: the file that was saved again and again until the lab had no time left, when that alone is why;
+ *   `halfFilled`: new volumes that may hold a part of their files and that Kovo could not remove (`halfFilledNote`);
  *   `refilled`: finished one-shots ran again to fill data a stop had emptied; `doubts`: stores they did not fill again
  */
 export async function bringLabUp(ctx, start) {
-  const { attempt, engine, boot, lab, override, deadline, model, recreate, seeded } = start
+  const { attempt, engine, boot, lab, override, deadline, model, recreate, seeded, place } = start
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const declared = Object.keys(model.services ?? {})
@@ -95,12 +110,12 @@ export async function bringLabUp(ctx, start) {
   } else if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
-    if (ps.code !== 0) return { kind: 'failed', up: ps, halfFilled: [] }
+    if (ps.code !== 0) return failedWith(ps)
     const before = parseComposePs(ps.stdout)
     // Should this restart fail before the seed runs, its old end is still before the emptied service's start, so the next
     // one runs it.
     const refill = await oneShotsToRefill(engine, boot.project, model)
-    if (refill.kind === 'unknown') return { kind: 'failed', up: { ...refill.said, refused: { kind: 'none', port: null } }, halfFilled: [] }
+    if (refill.kind === 'unknown') return failedWith({ ...refill.said, refused: { kind: 'none', port: null } })
     refilled = refill.services.length > 0
     doubts = refill.doubts
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
@@ -116,32 +131,53 @@ export async function bringLabUp(ctx, start) {
   // Like the `up` that follows: a container of a service that is no longer in the lab file can hold a name that a new one needs.
   const orphans = attempt === 'boot' ? ['--remove-orphans'] : []
   const create = (/** @type {string[]} */ names) => upOnly(['up', '--no-start', '--no-build', ...orphans], names)
+  /** @type {import('./lab-saved-files.mjs').MountMarks} */
+  let marks = new Map()
   const startAll = async () => {
     const apart = await createApart(engine, { project: boot.project, model, needs, starting, create })
-    return apart.kind === 'failed' ? apart : { kind: /** @type {const} */ ('started'), up: await first() }
+    if (apart.kind === 'failed') return apart
+    marks = mountMarks(refusable, place)
+    return { kind: /** @type {const} */ ('started'), up: await first() }
+  }
+  /** Start these alone, for as long as the lab still has. */
+  const startOnly = (/** @type {string[]} */ names) => {
+    const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
+    marks = mountMarks(refusable, place)
+    return upOnly(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds], names)
   }
   let begun = await startAll()
   const { refused } = begun.up
   if (refused?.kind === 'refused' && refused.collidedIn !== null && (await emptyAgain(ctx, engine, refused.collidedIn, deadline)))
     begun = await startAll()
-  let { up } = begun
+  // Never because of a saved file: Docker looks for what a container mounts below a volume only when it starts.
   if (begun.kind === 'failed') {
     const halfFilled = []
     for (const volume of begun.filling) if (!(await emptyAgain(ctx, engine, volume, deadline))) halfFilled.push(volume)
-    return { kind: 'failed', up, halfFilled }
+    return failedWith(begun.up, { saved: null, halfFilled })
   }
+  let { up } = begun
   for (let done = 0; up.code !== 0; ) {
-    const read = await serviceStates(lab)
-    const states = read.some(s => oneShots.has(s.service)) ? await statesOfStart(engine, boot, read, finished) : read
+    if (up.refused?.kind === 'refused' && leadsOut(refusable, place)) return failedWith(up)
+    const saved = savedMeanwhile(up.refused, marks, refusable, place)
+    if (saved !== null && ctx.now() >= deadline) return failedWith(up, { saved, halfFilled: [] })
+    const read = await readServiceStates(lab)
+    // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
+    if (read.kind === 'unknown') return failedWith(up)
+    const states = read.states.some(s => oneShots.has(s.service)) ? await statesOfStart(engine, boot, read.states, finished) : read.states
     const outcome = oneShotOutcome(states, oneShots, unawaited)
-    const doneNow = states.filter(s => completedOneShot(s, oneShots)).length
-    if (outcome.kind === 'failed' || doneNow <= done) return { kind: 'failed', up, halfFilled: [] }
+    const ended = new Set(states.filter(s => completedOneShot(s, oneShots)).map(s => s.service))
+    const doneNow = ended.size
+    if (saved !== null) {
+      done = doneNow
+      up = await startOnly(starting.filter(name => !ended.has(name)))
+      continue
+    }
+    if (outcome.kind === 'failed' || doneNow <= done) return failedWith(up)
     done = doneNow
     // A declared service without a container is why `up` failed: name it too, so the next call fails on it as well.
     const missing = declared.filter(name => !labelled.has(name) && !seeded.has(name) && !states.some(s => s.service === name))
     const waitFor = [...new Set([...outcome.waitFor, ...missing])].sort()
-    const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
-    up = await upOnly(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds], waitFor)
+    up = await startOnly(waitFor)
   }
   return { kind: 'up', refilled, doubts }
 }
@@ -156,7 +192,7 @@ const WORDS = {
  * @param {InstallCtx} ctx @param {import('./lab-network.mjs').LabEngine} engine @param {FailedUp} failure @returns {Promise<UpDiagnosis>}
  */
 export async function diagnoseFailedUp(ctx, engine, failure) {
-  const { attempt, home, repo, shown, model, override, lab, up, boot, secrets, signIn, supabase } = failure
+  const { attempt, home, repo, shown, model, override, lab, up, saved, boot, secrets, signIn, supabase } = failure
   const { again, retry } = WORDS[attempt]
   logFailedUp(failure)
   /** @returns {UpDiagnosis} */
@@ -184,6 +220,12 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
         `same time, they got in each other's way, and Docker refused ${names}. That is a fault in Docker which usually passes, not a ` +
         `mistake in the lab file: change nothing there. ${tryThenUpdate(ctx, retry)} If the app then misses files that are in its ` +
         'image, run `kovo lab down --json` (it deletes the lab\'s data) and boot again.'
+      return known('start', 'kovo', down, hint)
+    }
+    if (saved !== null) {
+      const hint = `The lab did not start${again}: ${saved} was saved again each time Docker started ${names}, until the time for a ` +
+        'start was over, and Docker cannot mount a file that is replaced at that moment. That is not a mistake in the lab file: change nothing ' +
+        `there. Stop what writes ${saved}, then run \`kovo lab boot --json\` again. Kovo stopped nothing that still runs.`
       return known('start', 'kovo', down, hint)
     }
     const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message

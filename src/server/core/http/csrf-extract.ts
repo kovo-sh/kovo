@@ -80,6 +80,20 @@ export function csrfRequestHeaderOf(t: {
   return DEFAULT_CSRF_REQUEST_HEADER
 }
 
+/**
+ * A `<meta>` token only its generic `*token` name nominates (`token`, `api-token`): as likely an API or map key as an
+ * anti-forgery token, so every consumer sends it only when no double-submit cookie or other header carrier supplies one.
+ */
+export function isGenericMetaToken(t: {
+  readonly value: string
+  readonly sourceKind: string
+  readonly detectedName?: string
+}): boolean {
+  if (t.sourceKind !== 'meta' || t.detectedName === undefined) return false
+  const kind = classifyAntiForgeryFormField(t.detectedName, t.value)
+  return kind === 'generic_token' || kind === 'ordinal_token'
+}
+
 let csrfHtmlScanTruncationWarned = false
 
 /** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */
