@@ -72,6 +72,7 @@ import {
   type PartyIdentities,
 } from './db-row-diff-parties.ts'
 import { evaluateActorLink, frontierRowSharesKey, partyCellJudge } from './db-row-actor-link.ts'
+import { extendsTarget } from './db-row-target-extension.ts'
 import { dbRowDiffEvaluation } from './db-row-diff-evaluation.ts'
 import {
   canaryTokensOf,
@@ -159,7 +160,7 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
  * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
  * the target's key is a second object too (`frontierRowSharesKey`: never a party's identity row, `users` 4 beside
- * `records` 4).
+ * `records` 4), but a 1:1 extension of the target (`extendsTarget`).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
@@ -169,7 +170,8 @@ function targetAmbiguous(
   slot: WriteAddressSlot,
   owner: Owner,
 ): boolean {
-  if ([...s0.links.values()].some(link => frontierRowSharesKey(s0, link, r0))) return true
+  const second = (l: IndexedRow) => frontierRowSharesKey(s0, l, r0) && !extendsTarget(s0, l, r0)
+  if ([...s0.links.values()].some(second)) return true
   const target = foldedId(b.targetPk)
   const named = slot.kind !== 'target' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))
