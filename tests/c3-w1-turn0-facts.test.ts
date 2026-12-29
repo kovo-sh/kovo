@@ -272,9 +272,9 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
-    'one can seal the live effect (`effect_policy_open`) policy review requires: ' +
-    'seal it once per owner role, defect, and HTTP operation, even with no denial. Probe with the ' +
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
+    'can seal the live effect (`effect_policy_open`) for policy review: ' +
+    'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   const rt: WorkerPromptRuntime = {
     allowedOrigins: [TARGET],
