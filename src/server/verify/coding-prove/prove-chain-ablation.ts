@@ -80,11 +80,13 @@ function withoutOperationKey(
   targetOrigin: string,
   raw: ProveRawWire,
   resolvedText: string | undefined,
+  multipartParts: ProveWireBody['multipartParts'],
 ): Pick<ProveRawWire, 'url' | 'headers'> {
   const url = new URL(raw.url, targetOrigin)
   const path = `${url.pathname}${url.search}${url.hash}`
   const { method, headers } = raw
-  const wire = translateSyntheticWireTarget({ method, path, headers, body: resolvedText ?? null })
+  const body = resolvedText ?? null
+  const wire = translateSyntheticWireTarget({ method, path, headers, body, multipartParts })
   if (!wire.ok) {
     throw new ProveHttpTransportError(new SyntheticWireTargetError(wire).message, wire.errorCode)
   }
@@ -104,7 +106,12 @@ export function resolveProveWire(
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(raw.body, raw.headers, mints)
-  const named = withoutOperationKey(targetOrigin, raw, resolvedBody)
+  const named = withoutOperationKey(
+    targetOrigin,
+    raw,
+    resolvedBody,
+    resolvedWireBody?.multipartParts,
+  )
   const resolvedHref = substituteUrlHandles(named.url, targetOrigin, mints)
   const resolvedUrl = new URL(resolvedHref)
   const resolvedHeaders = Object.fromEntries(
