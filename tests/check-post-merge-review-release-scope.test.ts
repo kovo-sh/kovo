@@ -5,7 +5,15 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -375,7 +383,10 @@ test('the number of git processes does not grow with the closed P0s of the same 
     writeFileSync(log, '')
     const PATH = `${bin}:${process.env.PATH}`
     const { json } = f.checkWith({ PATH }, f.repo, '--commit', f.release)
-    return { git: readFileSync(log, 'utf8').length / 2, blocking: json.releaseScope.blocking.length }
+    return {
+      git: readFileSync(log, 'utf8').length / 2,
+      blocking: json.releaseScope.blocking.length,
+    }
   }
   file(0, 1)
   const one = spawns()

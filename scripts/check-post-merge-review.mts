@@ -244,7 +244,10 @@ function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
   if (!o.commit) return scan
   const { findings } = foldLedger(read.records)
   const closedP0 = findings.filter(f => f.status === 'closed' && f.severity === 'P0')
-  const judged = judgeRelease(o.root, o.commit, { open: findings.filter(isOpenP0), closed: closedP0 })
+  const judged = judgeRelease(o.root, o.commit, {
+    open: findings.filter(isOpenP0),
+    closed: closedP0,
+  })
   const blocking: NonNullable<GateScan['releaseScope']>['blocking'] = []
   const excluded: LedgerScan['openP0'] = []
   for (const p0 of scan.openP0) {
