@@ -301,6 +301,45 @@ test('copies that cannot be removed are named, and the journal that knows them s
   assert.deepEqual([[...k.volumes], existsSync(k.paths.copies)], [[], false])
 })
 
+// Compose takes the stack's things at once; beside a container of the user's own, Kovo removes its own one by one.
+for (const besideUsers of [false, true])
+  test(`\`kovo down --volumes\` keeps the journal of copies that it could not remove (${besideUsers ? 'one by one' : 'compose'})`, async t => {
+    let broken = true
+    let started = false
+    const label = 'com.docker.compose'
+    const users = {
+      ...{ Id: 'u1', Name: '/kovo-db-1', Image: 'postgres:16', Ref: 'postgres:16', Created: '' },
+      Labels: { [`${label}.project`]: 'kovo', [`${label}.service`]: 'db' },
+      ...{ Mounts: [], Networks: {} },
+    }
+    const k = kovo(t, {
+      answer: words => {
+        if (broken && words[0] === 'run' && words.includes(GATE)) return no('disk is full')
+        // As compose does it: the volumes of the copies file are the stack's too.
+        if (words[0] === 'down' && words.includes('--volumes')) k.volumes.clear()
+        if (!besideUsers || !started) return undefined
+        const cmd = words.join(' ')
+        if (cmd.startsWith('ps -aq')) return ok('u1\n')
+        if (cmd.startsWith('container inspect')) return ok(`${JSON.stringify(users)}\n`)
+        if (cmd === 'volume ls -q') return ok([...k.volumes].join('\n'))
+        if (!cmd.startsWith('volume inspect')) return undefined
+        const rows = [...k.volumes].map(Name => ({
+          Name,
+          Labels: { [`${label}.project`]: 'kovo', [`${label}.volume`]: Name.replace('kovo_', '') },
+        }))
+        return ok(rows.map(row => JSON.stringify(row)).join('\n'))
+      },
+    })
+    await k.run(UP, ON)
+    started = true
+    await assert.rejects(k.run(['down', '--volumes']), /stopped, but Kovo deleted no volumes/)
+    assert.deepEqual([[...k.volumes].sort(), existsSync(k.paths.copies)], [VOLUMES, true])
+    broken = false
+    const { calls } = await k.run(['down', '--volumes'])
+    assert.equal(calls.includes('compose down --volumes'), !besideUsers)
+    assert.deepEqual([[...k.volumes], existsSync(k.paths.copies)], [[], false])
+  })
+
 const OTHER = {
   ...{ lab: 'kovo-lab-other-00000001', app: { container: 'e'.repeat(64), port: 80 } },
   ...{ services: [], kovo: [] },
