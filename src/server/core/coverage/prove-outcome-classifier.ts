@@ -39,8 +39,8 @@ export interface ProveOutcomeEvidence {
   readonly preflightRefused?: true | undefined
   /**
    * The settled round's structured rejection facts (`ProveRejectionFactsWire`; `verify` owns the full witness union).
-   * Read ONLY to keep a kernel role-premise miss `open` when its `role_premise_gap` fact shows the restriction was never
-   * checked, so this read can never retire an obligation.
+   * Read to keep a kernel role-premise miss `open` when its `role_premise_gap` fact shows the restriction was never
+   * checked, and to tell a sealed open policy from an unsealed one (`isPolicySealed`). The outcome is `open` either way.
    */
   readonly rejectionFacts?: { readonly witness: { readonly kind: string } | null } | undefined
   /**
@@ -324,18 +324,21 @@ type DenialWitnessReading =
   | { readonly kind: 'malformed' }
 
 function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessReading {
-  const witness: unknown = outcome.rejectionFacts?.witness
-  if (typeof witness !== 'object' || witness === null || !('fact' in witness))
-    return { kind: 'not_attached' }
-  const fact: unknown = witness.fact
-  if (typeof fact !== 'object' || fact === null) return { kind: 'not_attached' }
-  const f = fact as { kind?: unknown; probeServed?: unknown; denialWitnessCount?: unknown }
-  if (f.kind !== 'role_premise_gap') return { kind: 'not_attached' }
-  if (f.probeServed === false) return { kind: 'probe_unserved' }
-  const count = f.denialWitnessCount
+  const fact = witnessFactOf(outcome)
+  if (fact?.['kind'] !== 'role_premise_gap') return { kind: 'not_attached' }
+  if (fact['probeServed'] === false) return { kind: 'probe_unserved' }
+  const count = fact['denialWitnessCount']
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
     ? { kind: 'counted', count }
     : { kind: 'malformed' }
+}
+
+/** The typed fact a rejection's witness carries, its fields unread (`null`: none). */
+function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, unknown>> | null {
+  const witness: unknown = outcome.rejectionFacts?.witness
+  if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
+  const { fact } = witness
+  return typeof fact === 'object' ? (fact as Readonly<Record<string, unknown>> | null) : null
 }
 
 /**
@@ -343,11 +346,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
  * never changes the outcome (`open`): only whether the shared reject lattice may read the code as a safe target.
  */
 export function nonceReflectionOf(outcome: ProveOutcomeEvidence): NonceReflection {
-  const witness: unknown = outcome.rejectionFacts?.witness
-  if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return 'unattested'
-  const fact = witness.fact as { kind?: unknown; renderedMarkupCarriesNonce?: unknown } | null
-  if (fact?.kind !== 'probe_silence') return 'unattested'
-  switch (fact.renderedMarkupCarriesNonce) {
+  const fact = witnessFactOf(outcome)
+  if (fact?.['kind'] !== 'probe_silence') return 'unattested'
+  switch (fact['renderedMarkupCarriesNonce']) {
     case true:
       return 'live_markup'
     case false:
@@ -699,6 +700,19 @@ export function classifyProveSettlement(evidence: ProveOutcomeEvidence): ProveSe
   }
 }
 
+/**
+ * Whether the host attests that an open policy's live effect is sealed for the policy review. The code alone never says so:
+ * a round the review refuses, or finds no effect in, carries the same one.
+ */
+function isPolicySealed(evidence: ProveOutcomeEvidence): boolean {
+  if (evidence.reasonCode !== EFFECT_POLICY_OPEN) return false
+  const fact = witnessFactOf(evidence)
+  return (
+    fact?.['kind'] === 'policy_effect_sealed' ||
+    (fact?.['kind'] === 'role_premise_gap' && fact['wireEffectSealed'] === true)
+  )
+}
+
 /** How the round ended on its operation: the ledger's record of a settled round, never a verdict or a settlement input. */
 export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSettlementState {
   const { outcome, receiptId } = classifyProveSettlement(evidence)
@@ -714,9 +728,8 @@ export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSet
     case 'blocked_missing_prereq':
       return { kind: 'host_unarmed', outcome }
     case 'open':
-      return proveGapKindOf(evidence) === 'kernel_open'
-        ? { kind: 'kernel_judged', outcome }
-        : { kind: 'host_unarmed', outcome }
+      if (proveGapKindOf(evidence) !== 'kernel_open') return { kind: 'host_unarmed', outcome }
+      return { kind: isPolicySealed(evidence) ? 'policy_sealed' : 'kernel_judged', outcome }
     default:
       return assertNever(outcome, 'ObligationOutcome')
   }

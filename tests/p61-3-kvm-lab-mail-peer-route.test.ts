@@ -4,7 +4,8 @@
  *
  *   (1) `$0`, no Podman, no KVM: what admits the route, what each peer needs of it, and what a VM's teardown does to a
  *       relay process. The relay itself: `lab-vm-clone-relays.test.ts`.
- *   (2) with `KOVO_REQUIRE_KVM_TESTS=1`, the real thing on the host's own rootless Podman. A missing `/dev/kvm`, `podman`
+ *   (2) on a host with rootless Podman and the image, a relay's real dial into an `--internal` network; skipped elsewhere.
+ *   (3) with `KOVO_REQUIRE_KVM_TESTS=1`, the real thing on the host's own rootless Podman. A missing `/dev/kvm`, `podman`
  *       or image FAILS it. Its canary relay is idle once, and once has a canary broker of this process behind it.
  *
  * @landing-docker-images python:3.12-alpine node:24-bookworm-slim
@@ -23,6 +24,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { connect } from 'node:net'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -51,7 +53,9 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { podmanNetnsRouteOf } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import { openPodmanPeerRelay } from '../src/server/runtime/lab/vm/vm-podman-peer-relay.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 // Registers the OOB relay module a broker is built with, as the composition root does.
 import '../src/server/store.ts'
@@ -148,6 +152,15 @@ describe('the route to a rootless Podman bridge', () => {
     assert.deepEqual(native.route, { ...expected, podmanBinary: native.shim.binary }, 'native JSON')
   })
 
+  it('is found on an internal network too: its bridge has an address and a route like any other', async t => {
+    const local = { ...NETWORK, internal: true }
+    const { route, shim } = await routeWith(t, await candidateOf(t), { local })
+    assert.deepEqual(route, {
+      ...{ kind: 'podman_rootless_netns_relay', podmanBinary: shim.binary, bridgeIf: 'podman7' },
+      ...{ bridgeMac: BRIDGE_MAC, gatewayIp: '10.89.6.1', subnet: '10.89.6.0/24' },
+    })
+  })
+
   it('leaves a bridge of this host to this process', async t => {
     const shim = podmanShim(t, () => NETWORK, NAMESPACE)
     const live = onEngine(await candidateOf(t), () => ({ Id: NETWORK_ID, Driver: 'bridge' }))
@@ -157,55 +170,58 @@ describe('the route to a rootless Podman bridge', () => {
     assert.deepEqual(shim.logged(), [])
   })
 
-  it('is none unless everything adds up, and says why', async t => {
-    const candidate = await candidateOf(t)
-    const unresolved = published(t, 'lab.fork.snapshot_peer_unresolved')
-    const net = (changed: object) => ({ local: { ...NETWORK, ...changed } })
-    const gateway = (at: string) => net({ subnets: [{ subnet: '10.89.6.0/24', gateway: at }] })
-    const held = (changed: Namespace['interfaces']) => ({
-      ns: { ...NAMESPACE, interfaces: { ...NAMESPACE.interfaces, ...changed } },
+  for (const internal of [false, true])
+    it(`is none unless everything adds up, and says why: internal ${internal}`, async t => {
+      const candidate = await candidateOf(t)
+      const unresolved = published(t, 'lab.fork.snapshot_peer_unresolved')
+      const network = { ...NETWORK, internal }
+      const net = (changed: object) => ({ local: { ...network, ...changed } })
+      const gateway = (at: string) => net({ subnets: [{ subnet: '10.89.6.0/24', gateway: at }] })
+      const held = (changed: Namespace['interfaces']) => ({
+        ns: { ...NAMESPACE, interfaces: { ...NAMESPACE.interfaces, ...changed } },
+      })
+      const routed = (...row: string[]) => ({
+        ns: { ...NAMESPACE, routes: routeTable(UPLINK, row) },
+      })
+      const [name, to, via, up, mask] = CONNECTED as [string, string, string, string, string]
+      const cases: Readonly<Record<string, Parameters<typeof routeWith>[2]>> = {
+        'another network of the same name': net({ id: 'e'.repeat(64) }),
+        'a short id': { live: { Id: '0123456789ab', Driver: 'bridge' } },
+        'an overlay': net({ driver: 'macvlan' }),
+        'a bad interface name': net({ network_interface: '../podman7' }),
+        'two documents': { local: [network, network] },
+        'no subnet': net({ subnets: [] }),
+        'two IPv4 subnets': net({
+          subnets: [...NETWORK.subnets, { subnet: '10.89.9.0/24', gateway: '10.89.9.1' }],
+        }),
+        'no gateway': net({ subnets: [{ subnet: '10.89.6.0/24' }] }),
+        'a public gateway': net({
+          subnets: [{ subnet: '203.0.113.0/24', gateway: '203.0.113.1' }],
+        }),
+        'a gateway outside the subnet': gateway('10.89.7.1'),
+        'the broadcast address for a gateway': gateway('10.89.6.255'),
+        'no bridge in the namespace': held({ podman7: [] }),
+        'another address on the bridge': held({ podman7: [ipv4('10.89.6.2', 24)] }),
+        'another prefix on the bridge': held({ podman7: [ipv4('10.89.6.1', 16)] }),
+        'no MAC': held({ podman7: [ipv4('10.89.6.1', 24, '00:00:00:00:00:00')] }),
+        'a loopback bridge': held({ podman7: [{ ...ipv4('10.89.6.1', 24), internal: true }] }),
+        'a wider network on another interface': held({ tun0: [ipv4('10.89.200.9', 16)] }),
+        'a narrower one': held({ tun0: [ipv4('10.89.6.129', 25)] }),
+        'no route': { ns: { ...NAMESPACE, routes: routeTable(UPLINK) } },
+        'a route that is down': routed(name, to, via, '0000', mask),
+        'a route through a gateway': routed(name, to, '0108A8C0', '0003', mask),
+        'a route of another interface': routed('eth0', to, via, up, mask),
+        'a wider route': routed(name, '0000590A', via, up, '0000FFFF'),
+      }
+      for (const [what, changed] of Object.entries(cases)) {
+        const { route } = await routeWith(t, candidate, { local: network, ...changed })
+        assert.deepEqual(route, NONE, what)
+      }
+      assert.equal(unresolved.length, Object.keys(cases).length)
+      const without = onEngine(candidate, () => ({ Id: NETWORK_ID, Driver: 'bridge' }))
+      assert.deepEqual(await peerRouteOf({ ...without, env: {} }, elsewhere), NONE, 'no podman')
+      assert.equal(unresolved.length, Object.keys(cases).length, 'a host without it is no fault')
     })
-    const routed = (...row: string[]) => ({
-      ns: { ...NAMESPACE, routes: routeTable(UPLINK, row) },
-    })
-    const [name, to, via, up, mask] = CONNECTED as [string, string, string, string, string]
-    const cases: Readonly<Record<string, Parameters<typeof routeWith>[2]>> = {
-      'another network of the same name': net({ id: 'e'.repeat(64) }),
-      'a short id': { live: { Id: '0123456789ab', Driver: 'bridge' } },
-      'an overlay': net({ driver: 'macvlan' }),
-      'an internal network': net({ internal: true }),
-      'a bad interface name': net({ network_interface: '../podman7' }),
-      'two documents': { local: [NETWORK, NETWORK] },
-      'no subnet': net({ subnets: [] }),
-      'two IPv4 subnets': net({
-        subnets: [...NETWORK.subnets, { subnet: '10.89.9.0/24', gateway: '10.89.9.1' }],
-      }),
-      'no gateway': net({ subnets: [{ subnet: '10.89.6.0/24' }] }),
-      'a public gateway': net({ subnets: [{ subnet: '203.0.113.0/24', gateway: '203.0.113.1' }] }),
-      'a gateway outside the subnet': gateway('10.89.7.1'),
-      'the broadcast address for a gateway': gateway('10.89.6.255'),
-      'no bridge in the namespace': held({ podman7: [] }),
-      'another address on the bridge': held({ podman7: [ipv4('10.89.6.2', 24)] }),
-      'another prefix on the bridge': held({ podman7: [ipv4('10.89.6.1', 16)] }),
-      'no MAC': held({ podman7: [ipv4('10.89.6.1', 24, '00:00:00:00:00:00')] }),
-      'a loopback bridge': held({ podman7: [{ ...ipv4('10.89.6.1', 24), internal: true }] }),
-      'a wider network on another interface': held({ tun0: [ipv4('10.89.200.9', 16)] }),
-      'a narrower one': held({ tun0: [ipv4('10.89.6.129', 25)] }),
-      'no route': { ns: { ...NAMESPACE, routes: routeTable(UPLINK) } },
-      'a route that is down': routed(name, to, via, '0000', mask),
-      'a route through a gateway': routed(name, to, '0108A8C0', '0003', mask),
-      'a route of another interface': routed('eth0', to, via, up, mask),
-      'a wider route': routed(name, '0000590A', via, up, '0000FFFF'),
-    }
-    for (const [what, changed] of Object.entries(cases)) {
-      const { route } = await routeWith(t, candidate, changed)
-      assert.deepEqual(route, NONE, what)
-    }
-    assert.equal(unresolved.length, Object.keys(cases).length)
-    const without = onEngine(candidate, () => ({ Id: NETWORK_ID, Driver: 'bridge' }))
-    assert.deepEqual(await peerRouteOf({ ...without, env: {} }, elsewhere), NONE, 'no podman')
-    assert.equal(unresolved.length, Object.keys(cases).length, 'a host without it is no fault')
-  })
 
   const [MAIL, FRONT] = ['a'.repeat(64), 'c'.repeat(64)]
   const ROUTE: GuestPeerRoute = {
@@ -493,6 +509,80 @@ async function boundBroker(scope: RunScope, relaySocketPath: string): Promise<Ca
   await broker.startListener({ host: '127.0.0.1', port: 0, relaySocketPath })
   return broker
 }
+
+const IMAGE = 'docker.io/library/python:3.12-alpine'
+
+/** Why this host cannot run a container on its own rootless Podman without pulling, or null when it can. */
+async function rootlessPodmanLack(): Promise<string | null> {
+  try {
+    const { stdout } = await exec('podman', ['info', '--format', '{{.Host.Security.Rootless}}'])
+    if (stdout.trim() !== 'true') return 'podman is not rootless'
+    await exec('podman', ['image', 'exists', IMAGE])
+    return null
+  } catch (err) {
+    return `no rootless podman with ${IMAGE}: ${String(err)}`
+  }
+}
+
+/** What an HTTP server behind the socket at `path` answers; nothing when the relay drops the connection. */
+const askSocket = (path: string): Promise<string> =>
+  new Promise(resolve => {
+    let got = ''
+    const client = connect({ path }, () => client.write('GET / HTTP/1.0\r\n\r\n'))
+    client.on('data', data => (got += data.toString()))
+    client.on('error', () => {})
+    client.on('close', () => resolve(got))
+  })
+
+it('a relay dials a container on a real internal rootless Podman network, from its bridge', async t => {
+  const lack = await rootlessPodmanLack()
+  if (lack !== null) return REQUIRE_KVM ? assert.fail(lack) : t.skip(lack)
+  const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
+  const id = `p613i-${process.pid}-${Date.now().toString(36)}`
+  const [net, bare, peer, barePeer] = [`${id}-net`, `${id}-bare`, `${id}-peer`, `${id}-bare-peer`]
+  const teardown = new RunScope()
+  t.after(() => teardown.dispose())
+  teardown.defer(async () => {
+    await podman('rm', '--force', '--ignore', '--time', '0', peer, barePeer)
+    await podman('network', 'rm', '--force', net, bare)
+  })
+  await podman('network', 'create', '--internal', net)
+  await podman('network', 'create', '--internal', '--disable-dns', bare)
+  const start = (name: string, network: string) =>
+    podman(
+      ...['run', '--detach', '--pull', 'never', '--name', name, '--network', network],
+      ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--memory', '256m', IMAGE, 'python3', '-c', IDP],
+    )
+  await Promise.all([start(peer, net), start(barePeer, bare)])
+  const env = { ...process.env }
+  env.XDG_RUNTIME_DIR ??= `/run/user/${userInfo().uid}`
+  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(60_000)])
+  const routeTo = async (networkName: string) => {
+    const [doc] = JSON.parse(await podman('network', 'inspect', networkName))
+    assert.equal(doc.internal, true)
+    return podmanNetnsRouteOf({ networkName, networkId: doc.id, env, signal })
+  }
+  const route = (await routeTo(net)) ?? assert.fail('no podman')
+  await assert.rejects(routeTo(bare), /its gateway is no private address/)
+
+  const networks = JSON.parse(
+    await podman('inspect', '--format', '{{json .NetworkSettings.Networks}}', peer),
+  )
+  const socketPath = join(scratch(t, '/var/tmp'), 'peer.sock')
+  const { subnet: _subnet, ...bridge } = route
+  const end = await openPodmanPeerRelay(teardown, {
+    ...{ bridge, env },
+    peers: [{ socketPath, ip: networks[net].IPAddress, port: 9000 }],
+  })
+  let answer = ''
+  while ((answer = await askSocket(socketPath)) === '') await delay(100, undefined, { signal })
+  assert.ok(answer.endsWith(`sidecar-idp for ${route.gatewayIp}`), answer)
+  await end()
+
+  await podman('rm', '--force', '--time', '0', peer)
+  await assert.rejects(routeTo(net), /does not hold/, 'its bridge goes with its last container')
+})
 
 const KVM = { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' }
 const REACHED =

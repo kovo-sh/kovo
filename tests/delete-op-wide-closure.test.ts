@@ -114,11 +114,15 @@ describe('an effect_policy_open settlement', () => {
     assert.deepEqual(scope, { kind: 'claim', persona: null, attestedOwners: [] })
   })
 
-  it('closes neither another owner nor a browser-execution claim on the operation', () => {
+  it('settles access control for its own persona alone, and no browser-execution claim on the operation', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop(OP, 'bob', 200)
-    const outcome = policyOpen(['cy'])
+    const witness = { kind: 'typed_fact', fact: { kind: 'policy_effect_sealed', effect: 'delta' } }
+    const outcome: ProofScriptOutcome = {
+      ...policyOpen(['cy']),
+      rejectionFacts: { witness, contractGaps: [], truncation: { truncated: false } },
+    }
     const record = (o: ProofScriptOutcome) => {
       const [method = '', path = ''] = OP.split(' ')
       const { kind } = s.ledger.recordProve({
@@ -134,8 +138,12 @@ describe('an effect_policy_open settlement', () => {
     const open = s.row('PUT /notes/:id').row
     assert.equal(open.proveAttempts, 1, 'the round itself is on the ledger')
     assert.deepEqual(open.proberOwnerPairs, [{ prober: 'bob', attestedOwner: 'cy' }])
-    assert.deepEqual(open.outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
-    // A `browser_exec` proof there still settles as its own claim, and leaves the open policy owed.
+    // The policy review decides the sealed effect: bob owes no further access prove, until another persona is served.
+    assert.deepEqual(open.outstandingProofFamilies, ['input_execution', 'header_contract'])
+    s.hop(OP, 'cy', 200)
+    const { row } = s.row('PUT /notes/:id')
+    assert.deepEqual(row.outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
+    // A `browser_exec` proof there still settles as its own claim, and leaves cy's access claim owed.
     const confirmed: ProofScriptOutcome = {
       ...{ confirmed: true, receiptId: 'rc', oracle: 'browser_exec', round: 2 },
       ...{ probeMethod: 'PUT', pathTemplate: '/notes/:id', probeDispatch: '', probeOrigin: A },

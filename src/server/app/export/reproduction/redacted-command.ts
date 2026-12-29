@@ -1,6 +1,8 @@
 /** A recorded request as a cURL command without secrets, and what belongs where one was taken out. */
 import type { ShownText } from '../../../../shared/brands.ts'
 import { REDACTED } from '../../../../secret-redaction.ts'
+import { forPlaces } from '../../../core/json/json-walk.ts'
+import { nameText } from './answer-clue.ts'
 import type { RecordedRequest, SentValue } from './recorded-requests.ts'
 import { code, curlOf, holdsKovoCheck, type Redactor, say } from './shown-text.ts'
 
@@ -24,20 +26,21 @@ function valueFillsOf(
   clean: Redactor,
 ): readonly ShownText[] {
   if (!isCut(shown)) return []
+  const isKeyCut = forPlaces(false, (isIn, key) => isIn || isCut(clean.text(key)))
   const fills = values.flatMap((v): ShownText[] => {
-    const name = clean.text(v.name)
     if (v.place === 'text') return []
     // The record itself has the placeholder in the place of the whole field.
-    if (isCut(name)) return v.place === 'query' ? [] : [HIDDEN_FIELD]
+    if (typeof v.name === 'string' ? isCut(clean.text(v.name)) : isKeyCut(v.name))
+      return v.place === 'query' ? [] : [HIDDEN_FIELD]
+    if (!clean.hides(v) && !isCut(clean.value(v))) return []
+    const name = clean.text(nameText(v.name))
     if (clean.hides(v))
       return [
         say`${code(name)} ${where}: your own value. The report hides it because fields of this name often hold ${clean.takesOut}.`,
       ]
-    return isCut(clean.value(v))
-      ? [
-          say`${code(name)} ${where}: your own value. The report hides what in it is ${clean.takesOut}.`,
-        ]
-      : []
+    return [
+      say`${code(name)} ${where}: your own value. The report hides what in it is ${clean.takesOut}.`,
+    ]
   })
   return fills.length > 0
     ? fills

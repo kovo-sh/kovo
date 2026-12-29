@@ -68,6 +68,7 @@ const verdictSchema = z.discriminatedUnion('kind', [
     kind: z.literal('kernel_judged'),
     outcome: z.enum(['enforced_control', 'not_applicable', 'open']),
   }),
+  z.strictObject({ kind: z.literal('policy_sealed'), outcome: z.literal('open') }),
   z.strictObject({
     kind: z.literal('host_unarmed'),
     outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),

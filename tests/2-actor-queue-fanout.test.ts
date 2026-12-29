@@ -14,9 +14,9 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { renderOpenWork } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { unprovedOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import {
   buildWorkerSystemPrompt,
@@ -167,9 +167,10 @@ describe('an access verdict answers for its own persona', () => {
   })
 })
 
-describe('only a confirmation or a refutation settles', () => {
+describe('only a confirmation, a refutation or a sealed effect settles', () => {
   const OP = 'GET /reports/:id'
   const JUDGED_OPEN: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+  const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
   const ALL = ['authz', 'input_execution', 'header_contract']
   const outstanding = (s: ReturnType<typeof surface>) =>
     s.adapter.tally().unproved.rows.open.map(r => r.outstandingProofFamilies)
@@ -180,7 +181,8 @@ describe('only a confirmation or a refutation settles', () => {
     ['probe_not_2xx', REJECTED],
     ['wrong_oracle', JUDGED_OPEN],
     ['sandbox_api_misuse', JUDGED_OPEN], // the script's own defect
-    ['effect_policy_open', JUDGED_OPEN],
+    ['effect_policy_open', UNARMED],
+    ['effect_policy_open', JUDGED_OPEN], // the review refused the round, or found no effect in it
     ['missing_host_victim_canary', UNARMED],
     ['public_operation_veto', UNARMED],
     ['never_registered_code', REJECTED],
@@ -196,6 +198,27 @@ describe('only a confirmation or a refutation settles', () => {
       assert.deepEqual(s.adapter.coverage().partly_judged, [])
       assert.equal(s.adapter.tally().unproved.rows.open[0]?.proveAttempts, 3)
     })
+
+  it('a sealed effect retires access control for its own persona, and no other family', () => {
+    const s = surface()
+    s.source(OP)
+    for (const persona of ['ada', 'mia']) s.answer('GET /reports/7', persona, 200)
+    const seal = (persona: string) => {
+      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+        s.judge('GET /reports/7', persona, SEALED, oracle, 'effect_policy_open')
+    }
+    seal('ada')
+    assert.deepEqual([s.openServed(), s.openSource(), outstanding(s)], [[OP], [OP], [ALL]])
+    assert.deepEqual(
+      s.adapter.coverage().partly_judged.map(r => [r.judged, r.unjudgedPersonas]),
+      [[['authz'], ['mia']]],
+    )
+    seal('mia')
+    assert.deepEqual([s.openServed(), s.openSource()], [[], []])
+    assert.deepEqual(outstanding(s), [['input_execution', 'header_contract']])
+    const proofs = s.adapter.coverage().operations.flatMap(o => o.proofs)
+    assert.equal(proofs.length, 6, 'route-coverage.json keeps every raw round')
+  })
 
   for (const [reasonCode, verdict] of [
     ['public_operation_veto', JUDGED_OPEN], // the ledger records most refutations `open`
@@ -374,18 +397,16 @@ describe('prompt facts, never gates', () => {
     assert.doesNotMatch(brief, /finish_scan/)
   })
 
-  it('unvisited graph directories stay a count beside the open work, omitted without a graph', () => {
+  it('unread directories stay a count beside the untried writes, and a zero count is left out', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
-    const { unproved } = s.adapter.tally()
-    const graph = { unvisitedDirs: 2, indexedDirs: 5, unvisitedFiles: 7, indexedFiles: 9 }
+    assert.equal(renderOpenWorkCounts(s.adapter.tally().openWork), null, 'a served read is no work')
+    s.answer('POST /summary', 'mia', 201)
+    const { openWork } = s.adapter.tally()
+    assert.equal(renderOpenWorkCounts(openWork), 'untried_2xx_writes=1')
     assert.equal(
-      renderOpenWork({ idleSlots: 3, codeGraph: graph, unproved }),
-      'idle_worker_slots=3 unvisited_graph_dirs=2/5 unproved_served_2xx=1',
-    )
-    assert.equal(
-      renderOpenWork({ idleSlots: 3, codeGraph: null, unproved }),
-      'idle_worker_slots=3 unproved_served_2xx=1',
+      renderOpenWorkCounts({ ...openWork, unreadDirsCount: 2 }),
+      'untried_2xx_writes=1 unread_dirs=2',
     )
   })
 })

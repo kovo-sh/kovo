@@ -59,7 +59,8 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
 
 /**
  * How one prove round ended on its operation. `confirmed` carries the host receipt that proves it. `kernel_judged`: a kernel
- * ruled on the claim without confirming it (`open`: it left the claim open). `host_unarmed`: no kernel judged it, because
+ * ruled on the claim without confirming it (`open`: it left the claim open). `policy_sealed`: the wire left the policy open
+ * and the host sealed the round's live effect for the policy review, which decides it. `host_unarmed`: no kernel judged it, because
  * the host could not arm or attest the round, it failed transiently, or a prerequisite was missing, so the operation stays
  * as unproved as it was.
  */
@@ -69,6 +70,7 @@ export type ProofSettlementState =
       readonly kind: 'kernel_judged'
       readonly outcome: 'enforced_control' | 'not_applicable' | 'open'
     }
+  | { readonly kind: 'policy_sealed'; readonly outcome: 'open' }
   | {
       readonly kind: 'host_unarmed'
       readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'

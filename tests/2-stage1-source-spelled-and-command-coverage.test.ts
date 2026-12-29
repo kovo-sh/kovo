@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { restActionQueryOf } from '../src/server/core/http/request-dispatch-identity.ts'
+import { declarableQueryOf } from '../src/server/core/http/request-dispatch-identity.ts'
 import {
   canonicalLeadOperationKey,
   parseCanonicalOperationKey,
@@ -147,8 +147,8 @@ describe('unsent_mutating_ops order', () => {
 describe('REST action queries', () => {
   const [APPROVE, REJECT] = ['approve', 'reject'].map(c => `POST /orders/:id?command=${c}`)
 
-  it('restActionQueryOf reads literal command / action values of a write, nothing else', () => {
-    const read = (method: string, path: string) => restActionQueryOf(method, new URL(path, A))
+  it('declarableQueryOf reads literal command / action values of a write, nothing else', () => {
+    const read = (method: string, path: string) => declarableQueryOf(method, new URL(path, A))
     assert.equal(read('POST', '/orders/7?page=2&command=approve&sort=asc'), '?command=approve')
     assert.equal(read('patch', '/orders/7?action=archive'), '?action=archive')
     for (const [method, path] of [
