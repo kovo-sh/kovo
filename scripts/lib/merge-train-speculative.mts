@@ -35,8 +35,17 @@
  * claim (`SPECULATIVE_YIELD_CODE_STALE`, `PIPELINE_END reason=code_stale`): a busy queue once kept one pipeline, and the
  * replaced code, going for over 20 minutes after a train fix landed (2026-12-27).
  * A head that did not land gets no timing re-gate while a fast lane waits: its passed candidate is discarded as usual.
- * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict. A
- * dropped candidate's (`Speculation.dropped`) are stopped at once; only its gate, whose leases end with it, is drained.
+ * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
+ * Dropped candidate: once nothing can read a candidate's verdict, `Speculation.dropped` aborts and both its gate and its
+ * checks are cancelled, wherever they are (member plans, placement wait, shards, a cross-host retry). The train then
+ * waits only until their processes and leases are gone (`drain`), seconds instead of the rest of the gate: on 2026-12-29 a
+ * discarded gate held the next claim for 3.5 minutes. The cancelled gate is no verdict: no row, flake, node-health
+ * strike, timing or pass-rate sample comes from it. It is dropped by
+ *   - every `SPECULATIVE_DISCARD` (head not landed, base mismatch, red main, dry run, red head at a top-up, head error);
+ *   - a pass that ended without matching its own candidate's verdict (`dropUnused`);
+ *   - the critical lane, once its first gate is not on the stacked base, and at the end of its pass.
+ * Still awaited to its end, because its verdict is read: a candidate gated on the main its head just landed while a fast
+ * lane waits, and one whose head may re-gate on timing evidence (`SPECULATIVE_KEEP`, no fast lane waiting).
  *
  * Top-up of a red head's retest (merge-batch-top-up.mts): once a red head's culprits are named, the waiting tickets
  * join the re-gate of its other members, up to the batch size: `TOP_UP gate=<k> kept=<branches>
@@ -296,7 +305,7 @@ export interface GateRequest {
   readonly shardRequest: ShardRequest
   /** The gate child runs (merge-batch-default-gate.mts): a candidate's tip checks start beside it. */
   readonly onStarted?: () => void
-  /** Aborted once the train drops this candidate: its tip checks end (absent: a head gate, never dropped). */
+  /** Aborted once the train drops this candidate: its gate and its tip checks end (absent: a head gate, never dropped). */
   readonly dropped?: AbortSignal
 }
 export interface GateResult {
@@ -588,11 +597,16 @@ export async function runSpeculativeBatches(
     log(`${tag} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
     const gateStartedAt = Date.now()
     // A stacked gate (k > 0) gates the union of its members' own selections; the head gate (k = 0): its default.
-    const members = { k, onSha, gateTip: built.tip, members: built.included }
     const dropped = new AbortController()
+    const members = {
+      ...{ k, onSha, gateTip: built.tip, members: built.included },
+      dropped: dropped.signal,
+    }
     const result = memberUnionRequest(members, io.selectMember, log)
-      .then(shardRequest =>
-        io.gate({
+      .then((shardRequest): GateResult | Promise<GateResult> => {
+        if (dropped.signal.aborted)
+          return { ok: false, unavailable: true, note: 'dropped before its gate started' }
+        return io.gate({
           baseSha: onSha,
           tipSha: built.tip,
           label: labelFor(branches),
@@ -601,8 +615,8 @@ export async function runSpeculativeBatches(
           priorityLane: 'speculative',
           shardRequest,
           dropped: dropped.signal,
-        }),
-      )
+        })
+      })
       .catch((err: unknown): GateResult => {
         const note = `speculative gate error: ${errText(err)}`
         log(`${tag} on=${onSha} ${note}`)
@@ -639,7 +653,7 @@ export async function runSpeculativeBatches(
     return { spec, run }
   }
 
-  /** Drain a dropped candidate: its gate (placement leases release with it) and the stopped checks beside it. */
+  /** Cancel a dropped candidate's gate and checks; resolves once their processes and leases are gone. Never rejects. */
   const drain = async (spec: Speculation) => {
     spec.dropped.abort()
     const r = await spec.result
@@ -688,8 +702,11 @@ export async function runSpeculativeBatches(
           gate = 'stacked'
           log(`CRITICAL_LANE reuse on=${req.baseSha} ok=${!!r.ok} tip=${spec.tip}`)
         })
-        if (first && !hit)
+        if (first && !hit) {
           log(`CRITICAL_LANE regate ${regateWhy(stacked, req)} main=${req.baseSha}`)
+          // Main never comes back to the stacked base: free its nodes for this gate.
+          if (req.baseSha !== stacked?.onSha) stacked?.dropped.abort()
+        }
         first = false
         return hit ? hit.run : inner(req)
       }
@@ -778,11 +795,13 @@ export async function runSpeculativeBatches(
     const timingOnly = (path: string | undefined) =>
       !!path && existsSync(path) && timingOnlyGateLog(readFileSync(path, 'utf8'))
     if (!last.claims.every(c => timingOnly(rows.get(c.branch)?.logPath))) return null
+    const yields = () =>
+      fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${spec.k}`) ||
+      codeStale(`PIPELINE_END reason=code_stale gate=${spec.k}`)
+    if (yields()) return null // no re-gate: the candidate's verdict is of no use either
     const r = await spec.result
     if (r.ok !== true || r.unavailable) return null
-    // Read after the await: a fast lane may arrive while the candidate still gates.
-    if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${spec.k}`)) return null
-    if (codeStale(`PIPELINE_END reason=code_stale gate=${spec.k}`)) return null
+    if (yields()) return null // a fast lane may arrive while the candidate still gates
     const shas = new Map(last.claims.map(c => [c.branch, c.sha]))
     const claims = io.queue.dequeueReadyBatch({
       ...queueOpts,
@@ -818,7 +837,7 @@ export async function runSpeculativeBatches(
     let first = true
     let headOn: StackBase | null = null
     const joined: QueueClaim[] = [] // waiting tickets that joined this head's red retests: they settle with it
-    let doomed: Promise<void> = Promise.resolve() // drain of a candidate the top-up released
+    let doomed: Promise<unknown> = Promise.resolve() // drains of the candidates this pass dropped
     const topUp: TopUp = async kept => {
       const keptClaims = [...head, ...joined].filter(c => kept.includes(c.branch))
       if (
@@ -836,7 +855,7 @@ export async function runSpeculativeBatches(
           const dead = stacked !== null && stacked.onSha === headOn.tip
           next = Promise.resolve({ ok: true, spec: dead ? null : stacked })
           if (dead) {
-            doomed = drain(stacked)
+            doomed = Promise.all([doomed, drain(stacked)])
             discard(stacked, 'head_gate_red')
           }
         }
@@ -888,7 +907,7 @@ export async function runSpeculativeBatches(
     let settledHead: Pass
     /** This head's own speculative verdict that no gate matched (its base or members changed): nothing reads it now. */
     const dropUnused = () => {
-      reuse.spec?.dropped.abort()
+      if (reuse.spec) doomed = Promise.all([doomed, drain(reuse.spec)])
       reuse.spec = null
     }
     try {
@@ -911,12 +930,16 @@ export async function runSpeculativeBatches(
       }
       cleanup('release_head', () => io.queue.releaseClaims([...head, ...joined], queueOpts))
       const pending = await consume(next)
-      if (pending) cleanup('discard_speculative', () => discard(pending, 'head_pass_error'))
+      if (pending) {
+        cleanup('discard_speculative', () => discard(pending, 'head_pass_error'))
+        await drain(pending)
+      }
       await settleLane(lane)
+      await doomed
       throw err
     }
     await settleLane(lane) // the next head never starts beside an in-flight critical pass
-    await doomed // nor beside the released candidate's gate
+    await doomed // nor beside a dropped candidate's gate
     const settledAt = Date.now() // the batches ahead of the next head have settled
     const spec = await consume(next)
     if (spec) {
@@ -924,11 +947,9 @@ export async function runSpeculativeBatches(
       // A waiting fast lane takes the flock only once this gate drained, so a pass lands first (its verdict is good on
       // exactly this main); a red one is released instead of being split while the fast lane waits.
       const yields = fastLaneWaitBeside(io.redLockPath) !== null
-      if (yields) await spec.result
-      const why = existsSync(io.redLockPath)
-        ? 'main_red_lock'
-        : yields && (await spec.result)?.ok !== true
-          ? 'fast_lane_wait'
+      const unusable = () =>
+        existsSync(io.redLockPath)
+          ? 'main_red_lock'
           : o.dryRun
             ? 'dry_run'
             : actual === spec.onSha
@@ -936,6 +957,11 @@ export async function runSpeculativeBatches(
               : s.landings === 0
                 ? 'head_not_landed'
                 : `base_mismatch:main=${short(actual)}`
+      let why = unusable()
+      if (!why && yields) {
+        const passed = (await spec.result)?.ok === true
+        why = unusable() || (passed ? '' : 'fast_lane_wait')
+      }
       if (!why) {
         head = spec.claims
         reuse.spec = spec
@@ -953,7 +979,7 @@ export async function runSpeculativeBatches(
         continue
       }
       discard(spec, why)
-      await drain(spec) // the in-flight gate (its placement leases release with it) + its checks
+      await drain(spec)
     }
     const nextHead = continueHead(k + 1, settledHead)
     if (!nextHead) break

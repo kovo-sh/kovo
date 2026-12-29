@@ -163,9 +163,13 @@ export interface LateJoin {
   /** One attach probe: a leased node passing shard headroom, or null. */
   probe(): Promise<ShardNode | null>
 }
-/** A finished run, or `unreachable`: a shard node exited 75 before its gate ran (single-node fallback). */
+/**
+ * A finished run; `unreachable`: a shard node exited 75 before its gate ran (single-node fallback); `dropped`: the train
+ * dropped the gate (`req.dropped`), every shard was cancelled and no shard log was read: it says nothing about the tip.
+ */
 export type ShardRunOutcome =
   | { readonly kind: 'result'; readonly result: ShardedGateResult }
+  | { readonly kind: 'dropped' }
   | { readonly kind: 'unreachable'; readonly node: string }
 
 /** A shard that failed on timeouts alone while the gate went on. `retried`: null until its cross-host retry ended. */
@@ -498,6 +502,7 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     deps.deliverBatch,
   )
   const pumped = await spawnAndPump(run, dispatch, shards)
+  if (req.dropped?.aborted) return { kind: 'dropped' }
   const { codes, walls, first, pumpFault, joins, held } = pumped
   // A rejoined check node runs two shards: one name per node.
   const host = `sharded:${[...new Set(shards.map(s => s.node.name))].join('+')}`

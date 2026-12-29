@@ -6,7 +6,8 @@
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
  * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, and one whose landing
- * check is stopped ends on its node.
+ * check is stopped ends on its node. So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
+ * over the real `remote-gate`), with its lease and without a strike against the node.
  *
  * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
  * keeps only its prunes, and a raised count or a new key is the batch's growth. A carried copy that is not JSON is a
@@ -200,7 +201,7 @@ function sandbox(t: TestContext, tipCount: number) {
     const ranOn = [...r.stderr.matchAll(/^POST_JOB_OFFLOAD host=(\S+) /gm)].map(m => m[1])
     return { status: r.status, stderr: r.stderr, ranOn }
   }
-  return { dir, run, suite, suiteRun, mainSha }
+  return { dir, run, suite, suiteRun, mainSha, local, git, env }
 }
 
 test('a stopped landing check ends its suite on the node, with the pool run that waits for it', async t => {
@@ -236,6 +237,54 @@ test('a stopped landing check ends its suite on the node, with the pool run that
   assert.equal(readFileSync(ended, 'utf8'), 'yes\n')
   assert.deepEqual(started.map(alive), [false, false])
   assert.ok(!lines.some(l => l.startsWith('merge-docker-suite: ')), lines.join('\n'))
+})
+
+test('a dropped merge gate ends on its node at once, its lease with it, and the node gets no strike', async t => {
+  const { dir, local, git, env, mainSha } = sandbox(t, 1)
+  const [pids, driver] = [join(dir, 'gate.pids'), join(dir, 'gate-driver.mts')]
+  mkdirSync(join(local, 'scripts'))
+  // The gate and a child in a session of its own, as a test runner's are.
+  const gate = `#!/usr/bin/env bash\nsetsid sleep 1000 & echo "$$ $!" >${pids}\nwait\n`
+  writeFileSync(join(local, 'scripts/worker-gate.sh'), gate)
+  git(local, 'add', '-A')
+  git(local, 'commit', '-qm', 'gate')
+  const at = { baseSha: mainSha, tipSha: git(local, 'rev-parse', 'HEAD'), label: 'merge-batch-1-x' }
+  const lane = { priorityLane: 'speculative', shardRequest: { kind: 'default' } }
+  const opts = { repo: local, base: 'main', remoteGate: 'force', stateDir: join(dir, 'state') }
+  writeFileSync(
+    driver,
+    `import { existsSync, readFileSync } from 'node:fs'
+const { makeDefaultGate } = await import(${JSON.stringify(lib('merge-batch-default-gate.mts'))})
+const ctl = new AbortController()
+const got = makeDefaultGate(${JSON.stringify(opts)})({ ...${JSON.stringify({ ...at, ...lane })}, dropped: ctl.signal })
+let ended = false
+void got.then(() => (ended = true))
+while (!ended && !(existsSync('${pids}') && readFileSync('${pids}', 'utf8').endsWith('\\n')))
+  await new Promise(r => setTimeout(r, 20))
+const from = Date.now()
+ctl.abort()
+const r = await got
+process.stdout.write(JSON.stringify({ ...r, ms: Date.now() - from }) + '\\n')
+`,
+  )
+  const run = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  const got = JSON.parse(run.stdout) as Record<string, unknown> & { logPath: string; ms: number }
+  const log = readFileSync(got.logPath, 'utf8')
+  assert.deepEqual([got.ok, got.unavailable, got.host], [false, true, 'dropped'], log)
+  assert.match(log, new RegExp(`^GATE_PLACEMENT node=${NODE}`, 'm'))
+  assert.match(log, /REMOTE_GATE_CEILING host=\S+ cancelled/)
+  const started = readFileSync(pids, 'utf8').trim().split(' ')
+  assert.deepEqual(
+    started.map(pid => existsSync(`/proc/${pid}`)),
+    [false, false],
+  )
+  assert.doesNotMatch(run.stderr, /retrying .* on sibling/)
+  const leases = JSON.parse(readFileSync(join(dir, 'leases.json'), 'utf8')) as { leases: unknown[] }
+  assert.deepEqual(leases.leases, [])
+  assert.ok(!existsSync(join(dir, 'state/gate-worker-health.jsonl')), 'no health row')
+  t.diagnostic(`dropped to settled: ${got.ms} ms`)
+  assert.ok(got.ms < TRAIN_CHILD_KILL_AFTER_MS, `${got.ms} ms`)
 })
 
 test('a Docker suite that timed out on its node runs once more on another; with no other node it is no verdict', t => {

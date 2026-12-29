@@ -192,6 +192,9 @@ test('a FULL member falls back to the whole-diff selection (logged with the reas
   )
 })
 
+/** A batch the train never drops. */
+const KEPT = new AbortController().signal
+
 test('an unplannable or throwing member falls back to the whole-diff selection', async () => {
   const at = {
     k: 3,
@@ -201,6 +204,7 @@ test('an unplannable or throwing member falls back to the whole-diff selection',
       { name: PIN, sha: 'a' },
       { name: SCRIPTS, sha: 'b' },
     ],
+    dropped: KEPT,
   }
   for (const select of [
     byMember({ [PIN]: { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 } }),
@@ -225,7 +229,13 @@ test('a one-member stacked gate (k = 1) uses its own selection; the head gate (k
       ? { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 }
       : { kind: 'unavailable', reason: 'unexpected member' }
   }
-  const one = { k: 1, onSha: 'on', gateTip: 'tip', members: [{ name: SCRIPTS, sha: 'b' }] }
+  const one = {
+    k: 1,
+    onSha: 'on',
+    gateTip: 'tip',
+    members: [{ name: SCRIPTS, sha: 'b' }],
+    dropped: KEPT,
+  }
   assert.deepEqual(await memberUnionRequest(one, own, l => void logs.push(l)), {
     kind: 'residual',
     files: [...SCRIPTS_TESTS].sort(),
@@ -252,7 +262,13 @@ test('a one-member stacked gate (k = 1) uses its own selection; the head gate (k
 test('an empty union keeps the whole-diff selection (one member or two)', async () => {
   const logs: string[] = []
   const none: SelectMember = async () => ({ kind: 'selected', files: [], absent: 0 })
-  const one = { k: 2, onSha: 'on', gateTip: 'tip', members: [{ name: SCRIPTS, sha: 'b' }] }
+  const one = {
+    k: 2,
+    onSha: 'on',
+    gateTip: 'tip',
+    members: [{ name: SCRIPTS, sha: 'b' }],
+    dropped: KEPT,
+  }
   assert.deepEqual(
     await memberUnionRequest(one, none, l => void logs.push(l)),
     DEFAULT_SHARD_REQUEST,
@@ -309,12 +325,18 @@ test('memberSelector plans each member from merge-base(onSha, member) and drops 
     },
   }
   const select = memberSelector(plans, repo, 'main')
-  const at = { onSha, gateTip: onSha, member: { name: 'agents/member', sha: member } }
+  const at = {
+    onSha,
+    gateTip: onSha,
+    member: { name: 'agents/member', sha: member },
+    dropped: KEPT,
+  }
   assert.deepEqual(await select(at), { kind: 'selected', files: ['tests/kept.test.ts'], absent: 1 })
   assert.equal(seen[0]!.baseSha, fork)
   assert.equal(seen[0]!.tipSha, member)
   assert.equal(seen[0]!.baseRef, 'main')
   assert.deepEqual(seen[0]!.shardRequest, DEFAULT_SHARD_REQUEST)
+  assert.equal(seen[0]!.dropped, KEPT, 'a dropped batch cancels its member plans')
   lane = 'full'
   assert.deepEqual(await select(at), { kind: 'full', reason: 'stub plan' })
   const bad = await select({ ...at, member: { name: 'agents/ghost', sha: '0'.repeat(40) } })

@@ -242,6 +242,8 @@ export interface FastImpactRequest {
   readonly baseSha: string
   readonly tipSha: string
   readonly branches: readonly string[]
+  /** Aborted once the gate this admits is dropped: a pool run of the ports is cancelled. */
+  readonly dropped?: AbortSignal | null
 }
 
 /** `git diff --name-only` of base..tip in `cwd` (throws on a git fault). */
@@ -310,7 +312,7 @@ async function planFastImpactOnPool(
   const label = `fast-impact admission ${req.tipSha.slice(0, 12)}`
   // The ports read no stream env (the local path sets none): the base commit stands in for the stream base.
   const at = { repo: req.repo, tipSha: req.tipSha, baseSha: req.baseSha, baseRef: req.baseSha }
-  const p = await planOnPoolTip({ ...at, cmd, label })
+  const p = await planOnPoolTip({ ...at, cmd, label, dropped: req.dropped ?? null })
   if (p.kind === 'failed')
     return { kind: 'full_sync', reason: `admission on a pool node failed: ${p.reason}` }
   const ports = portsOf(p.value, changedFiles)
