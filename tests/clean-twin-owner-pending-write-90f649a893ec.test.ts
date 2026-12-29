@@ -28,8 +28,25 @@ test('@kernel FP pin: an owner write queued before the baselines explains the de
 })
 
 test('@kernel FP twin: an owner write no answer settles is no better', () => {
-  for (const status of [207, 500, 502, 503, 504])
+  for (const status of [207, 408, 499, 500, 502, 503, 504])
     assert.deepEqual(replayCase(answered(status)), REJECTED, String(status))
+})
+
+test('@kernel FP pin: an owner write whose 200 stream was cut before its end settles nothing', () => {
+  assert.deepEqual(
+    replayCase(byId('r305-review-owner-cut-progress-write-before-baselines-90f649a893ec-fp')),
+    REJECTED,
+  )
+})
+
+test('@kernel TP twin: a bodiless 204 owner write still confirms', () => {
+  const r = replayCase({
+    ...PIN,
+    exchanges: PIN.exchanges.map(e =>
+      e.id === 'own' ? { ...e, status: 204, body: undefined, responseHeaders: {} } : e,
+    ),
+  })
+  assert.equal(r.confirmed, true, r.reason)
 })
 
 test('@kernel TP twin: an owner write settled or refused before the baselines still confirms', () => {

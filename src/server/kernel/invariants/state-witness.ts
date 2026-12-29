@@ -98,6 +98,9 @@ const ABLATION_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 40
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 /** `202 Accepted` queues an effect without committing it (named like `causal/principal-echo.ts`). */
 const HTTP_ACCEPTED = 202
+/** `4xx` that refuse nothing: whoever answered stopped waiting (`408`, a proxy's `499`), the upstream may still run. */
+const HTTP_REQUEST_TIMEOUT = 408
+const HTTP_CLIENT_CLOSED = 499
 const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 const isFiniteTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
@@ -1423,15 +1426,26 @@ type ReadbackSelectors<T extends HydratableEntry> = [
 type TerminalAdmission = 'served_2xx' | 'committed_prg_or_500' | 'refused'
 const terminalAdmissionOf = (e: HydratableEntry): TerminalAdmission =>
   succeeded(e) ? 'served_2xx' : isCommittedNonSuccessShape(e) ? 'committed_prg_or_500' : 'refused'
-/** A write refused on the wire (an integer `4xx`): it committed nothing. */
-const refusedWrite = (m: HydratableEntry): boolean =>
-  typeof m.step.status === 'number' && m.step.status >= 400 && m.step.status <= 499
+/** A write refused on the wire (an integer `4xx`, a timeout aside): it committed nothing. */
+const refusedWrite = ({ step: { status } }: HydratableEntry): boolean =>
+  typeof status === 'number' &&
+  status >= 400 &&
+  status <= 499 &&
+  status !== HTTP_REQUEST_TIMEOUT &&
+  status !== HTTP_CLIENT_CLOSED
 /**
  * The answer shows the write is over: a whole `2xx` or a redirect. A `202 Accepted` queues the effect (as may an item of a
  * `207`), and a `5xx` or a missing answer (a gateway that stopped waiting) leaves the upstream running: it may land later.
+ * So may a `2xx` whose capture was cut (a progress stream the host stopped reading): its end was never seen.
  */
-const settledWrite = ({ step: { status } }: HydratableEntry): boolean =>
-  (isWholeOkStatus(status) && status !== HTTP_ACCEPTED) || foldStatus(status).kind === 'redirect'
+const settledWrite = (m: HydratableEntry): boolean => {
+  const { status, body, responseHeaders } = m.step
+  if (foldStatus(status).kind === 'redirect') return true
+  if (!isWholeOkStatus(status) || status === HTTP_ACCEPTED) return false
+  return (
+    !carriesBrokerCutMark(responseHeaders) && (body === undefined || responseDigestText(m) !== null)
+  )
+}
 /**
  * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) settled before every baseline
  * was sent or was sent after the readback completed (an unordered one fails closed). An answer received before the
