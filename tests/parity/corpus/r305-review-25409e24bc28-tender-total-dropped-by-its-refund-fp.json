@@ -1,0 +1,122 @@
+{
+  "id": "r305-review-25409e24bc28-tender-total-dropped-by-its-refund-fp",
+  "side": "fp",
+  "archetype": "underpaid-tender-total-beside-its-refund-record",
+  "description": "An order of 100 is settled with 20 by card and a gift card of 80. The gift card record holds a refund summary with a paid amount of 0. That summary says nothing about the gift card, whose 80 still counts, so the order is paid in full and the claim rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/v8-family-evidence.ts",
+      "src/server/kernel/support/settled-order-ceiling.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "underpaid_fulfillment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "A tender whose refund record shows a paid amount read as no tender",
+    "impact": "An order must not be fulfilled for less than its total.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "A tender whose refund record shows a paid amount read as no tender"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"order_total\":100,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"amount_paid\":20,\"gift_card\":{\"total\":80,\"refunded\":{\"paid_amount\":0}},\"order_total\":100,\"status\":\"paid\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-25409E24BC28-TENDER-TOTAL-DROPPED-BY-ITS-REFUND-FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A paid order was fulfilled for less than its value.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "underpaid_fulfillment",
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  },
+  "source": "independent_review"
+}
