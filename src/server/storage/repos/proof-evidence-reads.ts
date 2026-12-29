@@ -20,6 +20,21 @@ export function confirmedControlIds(client: DatabaseSync, runId: string): Readon
   return new Set(rows.flatMap(({ id }) => (typeof id === 'string' ? [id] : [])))
 }
 
+/** The sealed attempts of the run that `ids` name, as stored; one that is not on record is left out. */
+export function sealedAttemptsOf(
+  client: DatabaseSync,
+  runId: string,
+  ids: readonly string[],
+): readonly string[] {
+  const rows = client
+    .prepare(
+      `SELECT snapshot_json AS json FROM kernel_input_snapshots
+       WHERE run_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY attempt_index`,
+    )
+    .all(runId, JSON.stringify(ids))
+  return rows.flatMap(({ json }) => (typeof json === 'string' ? [json] : []))
+}
+
 /** The accounts (`null`: nobody signed in) that opened a page after exchange `afterId`, in the same copy of the app. */
 export function accountsThatOpened(
   db: StoreDb,
@@ -55,7 +70,12 @@ const judgedCaseSchema = z.object({
   leadId: z.string(),
   packetSha256: z.string(),
   violationCase: z.string(),
-  effect: z.object({ kind: z.string(), changed: z.array(z.string()).default([]) }),
+  effect: z.object({
+    kind: z.string(),
+    /** The request that showed the effect: a lead may be judged on another attempt than its first. */
+    probeExchangeId: z.string(),
+    changed: z.array(z.string()).default([]),
+  }),
 })
 export type JudgedCase = z.infer<typeof judgedCaseSchema>
 

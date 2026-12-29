@@ -132,7 +132,10 @@ async function scanned(t) {
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest },
       violationCase: 'The list shows a user only their own notes, but this route reads any note.',
-      effect: changed ? { kind: 'state_delta', changed } : { kind: 'disclosure' },
+      effect: {
+        probeExchangeId: sent[0],
+        ...(changed ? { kind: 'state_delta', changed } : { kind: 'disclosure' }),
+      },
     })
     return row
   }
