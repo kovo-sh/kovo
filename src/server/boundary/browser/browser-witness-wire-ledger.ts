@@ -54,6 +54,12 @@ export const crossSiteHostNow = (): number => performance.timeOrigin + performan
 
 export type CdpWitnessTarget = 'page' | 'oopif'
 
+/**
+ * Whether a target can have run a script: `paused` waits for the host to resume it, `never_ran` was detached while still
+ * paused, and `running` is every other target (resumed, or started by Chromium on its own).
+ */
+export type CdpTargetRun = 'paused' | 'running' | 'never_ran'
+
 /** One witnessed target's CDP session: the page itself, or one auto-attached OOPIF. */
 export interface CdpWitnessSession {
   readonly target: CdpWitnessTarget
@@ -63,6 +69,8 @@ export interface CdpWitnessSession {
   readonly url: string
   /** The target's main frame id (`Page.getFrameTree`; the owning iframe element's frame for an OOPIF). */
   readonly frameId: string | null
+  /** Live: read it when it is needed, never before an `await`. */
+  readonly run: CdpTargetRun
   readonly send: CdpSend
   on(event: string, listener: (params: unknown) => void): void
 }
