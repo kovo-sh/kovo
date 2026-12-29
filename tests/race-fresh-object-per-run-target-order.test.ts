@@ -34,11 +34,14 @@ interface Setup {
   readonly res: unknown
   /** A plain-text response body instead of the JSON `res`. */
   readonly page?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly setCookie?: string
 }
 interface Slot {
   readonly shift: ShiftId
   readonly body: Readonly<Record<string, unknown>>
   readonly served: boolean
+  readonly headers?: Readonly<Record<string, string>>
 }
 interface Run {
   readonly role: 'parallel' | 'serial'
@@ -100,10 +103,12 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
         origin: ORIGIN,
         cookie: `sid=${actor}`,
         ...(requestBody === undefined ? {} : { 'content-type': 'application/json' }),
+        ...x.headers,
       },
       responseHeaders: {
         'content-type': x.page === undefined ? 'application/json' : 'text/plain',
         ...(x.location === undefined ? {} : { location: x.location }),
+        ...(x.setCookie === undefined ? {} : { 'set-cookie': x.setCookie }),
       },
       responseBody: x.page ?? JSON.stringify(x.res),
     }
@@ -145,7 +150,7 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
     )
     tick += 2 * n
     const noteOf = (i: number) => canary(r * 4 + i + 1)
-    const ids = slots.map(({ shift, body, served }, i) => {
+    const ids = slots.map(({ shift, body, served, headers }, i) => {
       const mintId = `h-${r}-${i}`
       const value = noteOf(i)
       canaryMints.set(mintId, { kind: 'string', mintId, alphabet: HEX, length: 32, value })
@@ -155,6 +160,7 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
         body: { ...body, note: value },
         status: served ? 200 : 409,
         res: served ? { ok: true } : { error: 'shift_full' },
+        headers,
       }
       return add(arm, spans[i]!, [mintId])
     })
@@ -346,14 +352,14 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     assertConfirmed(...rounds(page(S1, 1), page(S2, 1), page(S3, 1)))
   })
 
-  test('TP: beside FP 4f, equal state, with a timestamp and a join code minted per run', () => {
+  test('TP: beside FP 4f, equal state, with a timestamp and a join code that names the shift', () => {
     const state = (id: ShiftId, n: number) =>
       answered(id, {
         capacity: 1,
         exclusive: true,
         closed_at: null,
         created_at: `2026-01-05T10:00:0${n}.120Z`,
-        join: { code: `K${n}XQ`, url: `/join/K${n}XQ` },
+        ...(typeof id === 'string' ? { join: { code: `K-${id}`, url: `/join/K-${id}` } } : {}),
       })
     assertConfirmed(...rounds(state(S1, 1), state(S2, 2), state(S3, 3)))
     assertConfirmed(...rounds(state(1, 1), state(2, 2), state(3, 3), [1, 2, 3]))
@@ -408,6 +414,88 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
       ] as const
     assertUncovered(...run('shared'))
     assertConfirmed(...run('single'))
+  })
+
+  // kernel-r305-qa-lane-c-race-f-cdeb9d405f49 (p0-738738998e, c38ed46522, bcc2a58475, a384805e4a): a twin may name its
+  // own object only when the wire proves that the run CREATED it, by the same request on every plane.
+  const claimed = (id: ShiftId, x: Partial<Setup> = {}): Setup[] => [
+    { path: '/shifts/claim-next', body: {}, res: { id }, ...x },
+  ]
+
+  test('FP 6: every run claims a shift that already existed, whatever its capacity', () => {
+    assertUncovered(...rounds(claimed(S1), claimed(S2), claimed(S3)))
+    assertUncovered(...rounds(claimed(1), claimed(2), claimed(3), [1, 2, 3]))
+    const redirected = (s: string) => claimed(s, { status: 303, location: `/shifts/${s}` })
+    assertUncovered(...rounds(redirected(S1), redirected(S2), redirected(S3)))
+    const ok200 = (s: string) => answered(s, {}, { status: 200 })
+    assertUncovered(...rounds(ok200(S1), ok200(S2), ok200(S3)))
+  })
+
+  test('FP 6b: the opening run provisioned the shifts by position, naming none of them', () => {
+    const items = [{ seats: 1 }, { seats: 1 }, { seats: 2 }]
+    const pool = (path: string, body: object): Setup => ({ path, body, res: { ok: true } })
+    const bulk = pool('/shifts/bulk', { items })
+    assertUncovered(...rounds([bulk, ...claimed(S1)], claimed(S2), claimed(S3)))
+    for (const lead of [bulk, pool('/import', { items }), pool('/shifts/pool', { last: 2 })])
+      assertUncovered(...rounds([lead, create(S1)], [create(S2)], [create(S3)]))
+  })
+
+  test('FP 6c: three different served plans are no per-run codes', () => {
+    const plan = (s: string, name: string) => answered(s, { plan: name })
+    assertUncovered(...rounds(plan(S1, 'solo'), plan(S2, 'duo'), plan(S3, 'crew')))
+    assertUncovered(...rounds(plan(S1, 'K1XQ'), plan(S2, 'K2XQ'), plan(S3, 'K3XQ')))
+    assertConfirmed(...rounds(plan(S1, 'solo'), plan(S2, 'solo'), plan(S3, 'solo')))
+  })
+
+  test('FP 6d: a setup header or cookie gives the burst shift another capacity', () => {
+    const sent = (s: string, headers: Record<string, string>) => [{ ...create(s), headers }]
+    const one = { 'x-capacity': '1' }
+    const two = { 'x-capacity': '2' }
+    assertUncovered(...rounds(sent(S1, one), sent(S2, one), sent(S3, two)))
+    assertUncovered(...rounds([create(S1)], [create(S2)], sent(S3, two)))
+    const more = { cookie: 'sid=manager; capacity=2' }
+    assertUncovered(...rounds([create(S1)], [create(S2)], sent(S3, more)))
+    assertConfirmed(...rounds(sent(S1, one), sent(S2, one), sent(S3, one)))
+  })
+
+  test('FP 6e: a header on the race requests themselves differs from the twins', () => {
+    const mode = (run: Run, value: string): Run => ({
+      ...run,
+      slots: run.slots.map(slot => ({ ...slot, headers: { 'x-mode': value } })),
+    })
+    const round = (value: string) =>
+      [mode(AL_FIRST(S1), 'one'), mode(BO_FIRST(S2), 'one'), mode(BURST(S3), value)] as const
+    assertUncovered(...round('many'))
+    assertConfirmed(...round('one'))
+  })
+
+  test('TP: beside FP 6d, idempotency keys, trace ids, a Referer to the shift and a rolling session', () => {
+    const run = (s: string, n: number): Setup[] => [
+      {
+        ...create(s),
+        headers: {
+          cookie: `sid=roll-${n}`,
+          'idempotency-key': `key-${n}`,
+          'x-request-id': `req-${n}`,
+        },
+        setCookie: `sid=roll-${n + 1}; Path=/; HttpOnly`,
+      },
+      {
+        method: 'PATCH',
+        path: `/shifts/${s}`,
+        body: { open: true },
+        res: { ok: true },
+        headers: { referer: `${ORIGIN}/shifts/${s}` },
+      },
+    ]
+    assertConfirmed(...rounds(run(S1, 1), run(S2, 2), run(S3, 3)))
+  })
+
+  test('TP: beside FP 6, a shift created below its team, raced at its canonical route', () => {
+    const nested = (s: string, path: string): Setup[] => [{ ...create(s), path }]
+    const under = (path: string) => rounds(nested(S1, path), nested(S2, path), nested(S3, path))
+    assertConfirmed(...under('/teams/7/shifts'))
+    assertUncovered(...under('/teams/7/crews'))
   })
 
   test('FP 4c: another actor created the burst shift', () => {

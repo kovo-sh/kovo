@@ -1,7 +1,7 @@
 /**
  * `mixed_op_race` order coverage (`layer: kernel` k2; pure, sync, zero-I/O): do the sequential twins send the burst's own
  * operations on the burst's own objects, each going first in some twin? A run on its own fresh object counts only when
- * identical, alike-answered setups minted it. Read by `./auth-lifecycle-causal-adapter.ts`; imports nothing from it.
+ * identical, alike-answered setups created it ({@link SetupWrite.minted}). Read by `./auth-lifecycle-causal-adapter.ts`; imports nothing from it.
  */
 import {
   decodeAddressPlanes,
@@ -9,12 +9,17 @@ import {
   responseUriLocal,
 } from '../../support/object-address-planes.ts'
 import {
+  exchangeNamesCreatedLocation,
+  foldOutcome,
   foldSealedOutcome,
   outcomeIsOk,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { collectJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
+import { namesIdempotency } from '../../support/request-idempotency-keys.ts'
+import { isSessionCaptureHeader } from '../../../core/http/credential-headers.ts'
+import { isVolatileTransportHeader } from '../../../core/http/header-read.ts'
 import type { MixedOpRaceEffectInput, RaceReadback } from '../effects/event-plane-race-effect.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import { codecDocumentOf } from '../sealed-owner-read.ts'
@@ -60,12 +65,34 @@ interface RaceOperation {
   readonly origin: string
   readonly key: string
   readonly atoms: readonly SlotAtom[]
-  /** The operation on its exact target (`operationKey` folds id segments and reads no query or body value). */
+  /** The header plane ({@link shapingHeaders}); `null`: unread, so it equals no other request's. */
+  readonly headers: ReadonlyMap<string, string> | null
+  /** The request names several list elements, or no plane grammar reads it: it may tell objects apart by position. */
+  readonly listed: boolean
+  /** The operation on its exact target (`operationKey` folds id segments and reads no query, body or header value). */
   readonly exact: string
   readonly sent: number
 }
 
-/** The slot's own request: every path, query and body value it sends. A request no plane grammar reads stays whole. */
+/**
+ * Every request header that may shape what the app does, own canary folded. Left out: transport noise, `Cookie` (its own
+ * reading, {@link cookiesOf}) and the session's credential and anti-forgery headers (the actor is compared). An
+ * idempotency key only tells one send from the next, so its presence is kept and its value is not.
+ */
+function shapingHeaders(
+  { fact }: CustodyArm,
+  fold: (text: string) => string,
+): RaceOperation['headers'] {
+  const plane = foldRequestHeaders(fact.requestHeaders)
+  if (!fact.hasRecordedRequestPlane || plane.kind !== 'folded') return null
+  const shaping = [...plane.entries].filter(
+    ([name]) =>
+      name !== 'cookie' && !isSessionCaptureHeader(name) && !isVolatileTransportHeader(name),
+  )
+  return new Map(shaping.map(([k, v]) => [k, namesIdempotency(k) ? '' : fold(v)]))
+}
+
+/** The slot's own request: every path, query, body and header value. A request no plane grammar reads stays whole. */
 function raceOperation(
   p: FactEvidenceProjection,
   arm: CustodyArm,
@@ -97,11 +124,23 @@ function raceOperation(
           names: false,
         }))
   atoms.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  const headers = shapingHeaders(arm, fold)
+  const listed =
+    planes.kind !== 'decoded' ||
+    planes.slots.some(({ carrier }) => carrier.plane === 'body_json' && carrier.listed)
+  const sentHeaders = [...(headers ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))
   return {
     origin: fact.origin,
     key: fact.operationKey,
     atoms,
-    exact: JSON.stringify([fact.origin, fact.operationKey, atoms.map(a => [a.at, a.value])]),
+    headers,
+    listed,
+    exact: JSON.stringify([
+      fact.origin,
+      fact.operationKey,
+      atoms.map(a => [a.at, a.value]),
+      sentHeaders,
+    ]),
     sent: stampsOf(arm)?.sent ?? Infinity,
   }
 }
@@ -120,6 +159,30 @@ interface Renaming {
   readonly ops: readonly (readonly [burst: RaceOperation, twin: RaceOperation])[]
 }
 const NO_RENAMING: Renaming = { to: new Map(), from: new Map(), at: new Map(), ops: [] }
+
+/** The word `w` is `v` with a renamed object: the whole word, or an id no number spells set off by `-` or `_`. */
+function renamedWord(v: string, w: string, to: Renaming['to']): boolean {
+  if (v === w || to.get(v) === w) return true
+  return [...to].some(([x, y]) => {
+    const parts = v.split(x)
+    const apart = (c: string | undefined) => c === undefined || c === '-' || c === '_'
+    const setOff = parts.every(
+      (part, i) => (i === 0 || apart(part[0])) && (i === parts.length - 1 || apart(part.at(-1))),
+    )
+    return !readsAsNumber(x) && parts.length > 1 && setOff && parts.join(y) === w
+  })
+}
+
+/** Both requests send the same headers, a renamed object read word by word (`Referer: /shifts/7`). */
+function sameHeaders(b: RaceOperation, t: RaceOperation, to: Renaming['to']): boolean {
+  if (b.headers === null || t.headers === null || b.headers.size !== t.headers.size) return false
+  return [...b.headers].every(([name, value]) => {
+    const other = t.headers?.get(name)
+    if (other === undefined) return false
+    const [xs, ys] = [wordsOf(value), wordsOf(other)]
+    return xs.gaps === ys.gaps && xs.words.every((v, i) => renamedWord(v, ys.words[i]!, to))
+  })
+}
 
 /**
  * The two requests relate different objects. One value sent unchanged that names the BURST's own object is never a
@@ -171,6 +234,7 @@ function relateOperation(
   // A later request may rename what an earlier one sent unchanged, so every pair is read again.
   if (!related || ops.some(([x, y]) => namesAnotherObject(x.atoms, y.atoms, { to, from })))
     return null
+  if (!sameHeaders(b, t, to)) return null
   return { to, from, at, ops }
 }
 
@@ -216,7 +280,17 @@ interface SetupWrite {
   readonly whole: boolean
   /** The scalars its accepted response served, each under its exact request and response slot. */
   readonly served: readonly (readonly [slot: string, value: string])[]
+  /** The served values that name an object this request created ({@link createdHere}): the only ones a twin may rename. */
+  readonly minted: readonly (readonly [slot: string, value: string])[]
+  readonly path: readonly string[]
+  /** Its cookies in name order, each with whether the app itself issued that value in this ledger. */
+  readonly cookies: readonly SentCookie[]
   readonly answer: SetupAnswer
+}
+interface SentCookie {
+  readonly name: string
+  readonly value: string
+  readonly issued: boolean
 }
 
 /**
@@ -323,6 +397,72 @@ function servedValues(p: FactEvidenceProjection, arm: CustodyArm): SetupWrite['s
   return out
 }
 
+/** The decoded non-empty path segments of a request target or URI reference (`null` for a malformed escape). */
+const segmentsOf = (target: string): readonly (string | null)[] =>
+  target
+    .split('#', 1)[0]!
+    .split('?', 1)[0]!
+    .split('/')
+    .filter(x => x !== '')
+    .map(decodeComponentOrNull)
+
+/**
+ * The wire proof that `arm` CREATED the object `value`, not that it handed out one that already existed (a `claim-next`
+ * route answers with a fresh id too, and that object may have any capacity): a `POST` to a collection, answered `201`
+ * or with a post/redirect/get, whose object is addressed as that collection's own member (`POST /shifts`, then
+ * `/shifts/<id>`): by the answer's `Location`, or after a `201` by a request of the run (`paths`).
+ */
+function createdHere(arm: CustodyArm, value: string, paths: readonly string[]): boolean {
+  const { fact } = arm
+  if (fact.method.toUpperCase() !== 'POST') return false
+  const collection = segmentsOf(fact.pathAndQuery)
+  const name = collection.at(-1)
+  if (name === undefined || collection.includes(null)) return false
+  const location = exchangeNamesCreatedLocation(fact)
+  // A `201` without a `Location` still says "created": the run's own request then supplies the address it would name.
+  const addressed = outcomeIsOk(foldOutcome(fact))
+    ? paths.filter(path =>
+        exchangeNamesCreatedLocation({ ...fact, responseHeaders: { location: path } }),
+      )
+    : []
+  // Nested creates answer with the canonical route too (`POST /teams/1/shifts`, then `/shifts/<id>`).
+  return [...(location ? [location.target.pathname] : []), ...addressed]
+    .map(segmentsOf)
+    .some(path =>
+      path.some(
+        (segment, k) =>
+          k < collection.length &&
+          segment === name &&
+          path[k + 1] === value &&
+          path.slice(0, k).every((x, i) => x === collection[i]),
+      ),
+    )
+}
+
+/** The cookies `arm` sent; `issued` holds every `name=value` the ledger's responses set. */
+function cookiesOf({ fact }: CustodyArm, issued: ReadonlySet<string>): readonly SentCookie[] {
+  const plane = foldRequestHeaders(fact.requestHeaders)
+  const line = plane.kind === 'folded' ? (plane.entries.get('cookie') ?? '') : ''
+  return line
+    .split(';')
+    .map(x => x.trim())
+    .filter(x => x !== '')
+    .sort()
+    .map(pair => {
+      const at = pair.indexOf('=')
+      const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)]
+      return { name, value, issued: issued.has(pair) }
+    })
+}
+
+/** The same cookies, where a value may differ only as one the app rotated itself (a rolling session). */
+const sameCookies = (b: readonly SentCookie[], t: readonly SentCookie[]): boolean =>
+  b.length === t.length &&
+  b.every((x, i) => {
+    const y = t[i]!
+    return x.name === y.name && (x.value === y.value || x.issued || y.issued)
+  })
+
 /** One run's setup writes. `opens`: no run settled before it, so its earliest writes are in force for every run. */
 interface RunSetup {
   readonly opens: boolean
@@ -358,24 +498,37 @@ function setupWrites(p: FactEvidenceProjection, e: MixedOpRaceEvidence): readonl
       return h === null ? [] : [{ arm, h }]
     })
     .sort((a, b) => a.h.sent - b.h.sent)
-  return spans.map(({ lo, first }) => {
+  const issued = new Set(
+    ledger.flatMap(({ ref }) => {
+      const lines = p.view.wireHeaders(ref, 'response', 'set-cookie')
+      return 'kind' in lines ? [] : lines.map(l => p.view.read(l).split(';', 1)[0]!.trim())
+    }),
+  )
+  const slotPaths = [e.racers, ...e.twins].map(run => run.map(a => a.fact.pathAndQuery))
+  return spans.map(({ lo, first }, run) => {
     const settled = Math.max(-Infinity, ...spans.map(s => s.hi).filter(hi => hi < lo))
     const own = writes
       .filter(({ h }) => h.sent > settled && h.done < first)
-      .map(({ arm }) => ({
-        op: raceOperation(p, arm, undefined),
-        actor: arm.fact.canonicalActor,
-        whole: losslessBody(p, arm),
-        served: servedValues(p, arm),
-        answer: setupAnswer(p, arm),
-      }))
+      .map(({ arm }): SetupWrite => {
+        const served = servedValues(p, arm)
+        return {
+          op: raceOperation(p, arm, undefined),
+          actor: arm.fact.canonicalActor,
+          whole: losslessBody(p, arm),
+          served,
+          minted: served.filter(([, v]) => createdHere(arm, v, slotPaths[run] ?? [])),
+          path: segmentsOf(arm.fact.pathAndQuery).map(String),
+          cookies: cookiesOf(arm, issued),
+          answer: setupAnswer(p, arm),
+        }
+      })
     return { opens: settled === -Infinity, writes: own }
   })
 }
 
 /**
- * The response slot of one identical setup request that served `x` to the burst's run alone and `y` to the twin's alone:
- * the wire proof that both name the run's own fresh object (`null`: neither may be renamed).
+ * The response slot of one identical setup request that created `x` for the burst's run alone and `y` for the twin's
+ * alone: the wire proof that both name the run's own fresh object (`null`: neither may be renamed).
  */
 function freshSlot(
   burst: readonly SetupWrite[],
@@ -383,10 +536,15 @@ function freshSlot(
   x: string,
   y: string,
 ): string | null {
-  const serves = (run: readonly SetupWrite[], slot: string, value: string) =>
-    run.some(w => w.served.some(([s, v]) => s === slot && v === value))
-  const slots = burst.flatMap(w => w.served.flatMap(([s, v]) => (v === x ? [s] : [])))
-  const only = (s: string) => serves(twin, s, y) && !serves(twin, s, x) && !serves(burst, s, y)
+  const has = (
+    run: readonly SetupWrite[],
+    of: 'served' | 'minted',
+    slot: string,
+    value: string,
+  ): boolean => run.some(w => w[of].some(([s, v]) => s === slot && v === value))
+  const slots = burst.flatMap(w => w.minted.flatMap(([s, v]) => (v === x ? [s] : [])))
+  const only = (s: string) =>
+    has(twin, 'minted', s, y) && !has(twin, 'served', s, x) && !has(burst, 'served', s, y)
   return slots.find(only) ?? null
 }
 
@@ -394,8 +552,8 @@ function freshSlot(
  * Two aligned setups were answered alike: the same status and the same facts, where a fact may differ only as the run's
  * own identity (no other run was served either value there). A default the app served to two runs and changed for the
  * third (the burst object's larger capacity) is state, and so is any quantity that is not a renamed object. A text is
- * read word by word, so an identity never hides the state beside it (`/shifts/7?seats=2`), and a word that names no
- * renamed object needs a third run served yet another one there: seen in two runs, `single` / `shared` reads like a code.
+ * read word by word, so an identity never hides the state beside it (`/shifts/7?seats=2`). A word that names no renamed
+ * object is state however many runs differ there: `solo` / `duo` / `crew` reads like three join codes.
  */
 function answeredAlike(
   b: SetupAnswer,
@@ -433,8 +591,7 @@ function answeredAlike(
           const w = ys.words[j]!
           if (v === w) return true
           const served = readings(x.at, text => wordsOf(text).words[j])
-          const varies = served.some(vs => vs.some(o => o !== undefined && o !== v && o !== w))
-          return once(served, v) && once(served, w) && (to.get(v) === w || varies)
+          return once(served, v) && once(served, w) && renamedWord(v, w, to)
         })
       )
     })
@@ -446,17 +603,30 @@ const quantities = (w: SetupWrite) => (w.answer.facts ?? []).filter(f => f.reads
 /** The write sends or was answered one of `objects`. */
 function namesAny(w: SetupWrite, objects: ReadonlySet<string>): boolean {
   const texts = [...w.op.atoms, ...(w.answer.facts ?? [])].map(x => x.value)
-  return [...texts, ...w.served.map(([, v]) => v)].some(
+  return [...texts, ...(w.op.headers?.values() ?? []), ...w.served.map(([, v]) => v)].some(
     text => objects.has(text) || wordsOf(text).words.some(word => objects.has(word)),
   )
 }
 
 /**
+ * The write may put one run's object in a state of its own: it names a run's object, lists several elements (a pool with
+ * a capacity per position), or is addressed to or below a collection `run` creates its objects in.
+ */
+const setsObjectsApart = (
+  w: SetupWrite,
+  run: readonly SetupWrite[],
+  objects: ReadonlySet<string>,
+): boolean =>
+  w.op.listed ||
+  namesAny(w, objects) ||
+  run.some(m => m.minted.length > 0 && m.path.every((x, i) => w.path[i] === x))
+
+/**
  * Aligned at the first exchange that minted a renamed object, both runs' setups are the same requests by the same
  * actors, the objects renamed. A write only one run sends voids the twin, before the mint (raising a default limit) as
  * after it (raising the fresh object's own). Only the run that opens the round may send more before its mint: those
- * writes precede every run, so they are in force for all of them, unless one names a run's own object (a pool of shifts
- * provisioned up front, each with its own capacity). Each pair must be answered alike too. A write can name an object
+ * writes precede every run, so they are in force for all of them, unless one may tell the runs' objects apart
+ * ({@link setsObjectsApart}). Each pair must send the same headers and cookies and be answered alike too. A write can name an object
  * only after the exchange that minted it: a value that differs before that is another parameter (`max: 2` against
  * `max: 1`), and one sent unchanged after it must not name either run's object alone ({@link namesAnotherObject}).
  */
@@ -479,7 +649,8 @@ function setupsDiverge(
   if ((lead > 0 && !burstOpens) || (lead < 0 && !twinOpens)) return true
   const objects = new Set(renamed.flat())
   const ahead = lead > 0 ? burst.slice(0, lead) : twin.slice(0, -lead)
-  if (ahead.some(w => namesAny(w, objects))) return true
+  const opening = lead > 0 ? burst : twin
+  if (ahead.some(w => setsObjectsApart(w, opening, objects))) return true
   const [bs, ts] = [burst.slice(Math.max(0, lead)), twin.slice(Math.max(0, -lead))]
   /** The objects minted before the aligned write `i`: the only ones it can name. */
   const mintedBefore = (i: number) => {
@@ -492,6 +663,8 @@ function setupsDiverge(
     b.actor === t.actor &&
     b.op.origin === t.op.origin &&
     b.op.key === t.op.key &&
+    sameHeaders(b.op, t.op, to) &&
+    sameCookies(b.cookies, t.cookies) &&
     b.op.atoms.length === t.op.atoms.length &&
     b.op.atoms.every((x, i) => {
       const y = t.op.atoms[i]!
@@ -529,7 +702,7 @@ function fixedValues(
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
  * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
- * fresh object still sends the burst's targets when identical setup requests served both objects ({@link freshSlot})
+ * fresh object still sends the burst's targets when identical setup requests created both objects ({@link freshSlot})
  * and no other setup write tells the runs apart ({@link setupsDiverge});
  * every other value must be equal ({@link fixedValues}). A run with one target per key keeps the leaf's order reading,
  * and its twins must relate their objects as the burst does (approving one order and cancelling ANOTHER is no race on
