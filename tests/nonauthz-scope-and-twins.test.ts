@@ -195,14 +195,15 @@ describe('scope-native reviewer contract', () => {
   // structured no-group answer, the create that only a create rule restricts, and, in the claim check alone, the relied-on
   // restriction a cited span has to establish and the conceded runtime grant, then the host-stated pre-write owner and wire
   // order of the actor, why a restriction denies this actor, the isolated forks and the tagged report, the owner refused its own read, and, in `system`
-  // alone, the scoped collection that a guarded detail or admin route does not by itself contradict), not
+  // alone, the scoped collection that a guarded detail or admin route does not by itself contradict, and the sibling
+  // access helpers read before an INSUFFICIENT_EVIDENCE too), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span].map(sha), [
-      '11dc265ec7c0705c964ca48c0a143e0ed9466ca5300e87134df47aa729edb915',
+      '0c444090a170c79b9f8fc11b25aa8a295ea8ccff8bea2d260b7fa4984df14b5a',
       '15baa9a900566fd106c7565da355214353a5d4bf6bf654a32265c07e5ab9a532',
       'ec94ca95780bef81afc11137c9cd8eb8250ac2f6fd82d6a017e6555dd75c75be',
     ])

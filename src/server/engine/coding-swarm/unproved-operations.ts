@@ -83,7 +83,10 @@ export interface OpenOperationRow {
   readonly origin: CanonicalOrigin
   /** Every persona this run saw answered there and each distinct status it drew (`{}`: no request reached it). */
   readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
-  /** Read off the same answers, universes kept apart (`answeringPersonas` alone does not tell them apart). */
+  /**
+   * Read off the same answers, universes kept apart: `answeringPersonas` alone does not tell them apart, so two personas
+   * served there may order the work (`wireStateOf`) but never count as one state's coverage.
+   */
   readonly personaCoverage: PersonaCoverage
   /** The distinct routes its redirects pointed at, whoever drew them (`[]`: none, or no `Location`). */
   readonly redirectLocations: readonly string[]
@@ -214,7 +217,7 @@ function isSettling({ phase, verdict, reasonCode }: SurfaceProof): boolean {
   }
 }
 
-const is2xx = (status: number): boolean => status >= 200 && status < 300
+export const is2xx = (status: number): boolean => status >= 200 && status < 300
 
 /** What this run's verdicts settled on one operation. */
 interface SettledCoverage {

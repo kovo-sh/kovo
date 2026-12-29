@@ -15,7 +15,7 @@ import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/l
 import { LAB_UP_ARGS } from '../packages/cli/src/lab-engine.mjs'
 import { ONE_SHOT_LABEL } from '../packages/cli/src/lab-oneshot.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = stderr => ({ code: 1, stdout: '', stderr })
@@ -180,7 +180,14 @@ async function bootedLab(t, services) {
     Object.assign(state, { runs: [], ups: [], removed: [] })
   }
   const live = () => labLive(clock, engine, home, repo, async () => true, 0)
-  return { state, model, reboot, restarted, live, restore: () => labRestore(clock, shared) }
+  return {
+    state,
+    model,
+    reboot,
+    restarted,
+    live,
+    restore: () => labRestore(clock, { ...shared, rpc: noProjects }),
+  }
 }
 
 for (const [what, services] of [

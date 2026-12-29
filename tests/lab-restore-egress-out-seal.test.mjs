@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const lab = await import(pathToFileURL(join(CLI, 'src', 'lab-boot.mjs')).href)
@@ -132,7 +132,7 @@ test('restore of a sealed lab running the egress gate comes back ready (gate out
   verbs.length = 0
   const result = await restore.labRestore(
     { now: () => 0, sleep: async () => {} },
-    { repo: f.repo, engine, home: f.home, onProgress: () => {} },
+    { repo: f.repo, engine, rpc: noProjects, home: f.home, onProgress: () => {} },
   )
   assert.equal(
     result.kind,

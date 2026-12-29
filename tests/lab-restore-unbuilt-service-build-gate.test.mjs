@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const lab = await import(pathToFileURL(join(CLI, 'src', 'lab-boot.mjs')).href)
@@ -101,7 +101,13 @@ function boot(f, engine) {
   )
 }
 
-const restoreInput = (f, engine) => ({ repo: f.repo, engine, home: f.home, onProgress: () => {} })
+const restoreInput = (f, engine) => ({
+  repo: f.repo,
+  engine,
+  rpc: noProjects,
+  home: f.home,
+  onProgress: () => {},
+})
 
 test('restore: a build service added after boot is never built by a plain compose up outside the build gate', async t => {
   const f = fixture(t)

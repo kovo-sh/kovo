@@ -4,7 +4,7 @@
 // `kovo uninstall --purge` are the ones that remove a lab.)
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
-import { labProjectName, RELAY_LABEL } from './lab-engine.mjs'
+import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import { labsToBringBack, markKeptByUninstall, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
@@ -30,7 +30,8 @@ const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length
  * those it depends on. A shutdown of the computer stops it the same way (`runtime/linux-lab-shutdown.mjs`).
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
  */
-export async function stopLab(ctx, { docker, compose }, home, project) {
+export async function stopLab(ctx, engine, home, project) {
+  const { docker } = engine
   const job = jobOf(project)
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
   const ended = await endJob(home, job, port)
@@ -49,7 +50,7 @@ export async function stopLab(ctx, { docker, compose }, home, project) {
   if (ids.length === 0) return { kind: ended.kind === 'ended' ? 'stopped' : 'not_running' }
   // Compose knows the order from the containers' labels, and gives each its own stop time. `docker stop` ends all at once, so it is
   // only for what is not one of the lab's services, and for what Compose could not stop: then it says why.
-  await compose(['-p', project, 'stop'])
+  await stopInOrder(engine, project)
   const stopped = await docker(['stop', ...new Set(ids)])
   return stopped.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: lastLine(stopped) }
 }

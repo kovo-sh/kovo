@@ -94,6 +94,7 @@ import { readLabRecord, writeLabRecord } from './lab-record.mjs'
 import { registerLabProject } from './lab-register.mjs'
 import {
   checkLabSourcesCommittable,
+  labCompose,
   LAB_ENV_FILES,
   labModelSources,
   scrubLabSecrets,
@@ -101,7 +102,7 @@ import {
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
-import { mayStartLab } from './lab-shared-names.mjs'
+import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -331,7 +332,7 @@ async function bootLab(ctx, input, secrets, egress) {
   })
   const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
-  const lab = (args, options) => engine.compose([...base, ...args], { ...options, env: clerked.env })
+  const lab = labCompose(engine, { repo: repoDir, project, args: base, env: clerked.env })
   /** @param {import('./lab-boot-diagnostics.mjs').BootStops | null} boot null: no container of this boot exists yet */
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
@@ -551,6 +552,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const joined = await joinNetwork(engine, kovo.id, network, alias)
     if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
   }
+  const kept = await mayKeepLab(engine, kovo.id, project, beside, stop)
+  if (kept.kind === 'refused') return failed('start', 'kovo', [], kept.reason, kept.fixes)
 
   /** Why a step after `up` failed when one of Kovo's fakes stopped, else null. @returns {Promise<LabBootResult | null>} */
   const stoppedFake = async () => {

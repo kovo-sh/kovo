@@ -22,6 +22,7 @@ export type ExecutionContext = Pick<
   | 'personaAuth'
   | 'labRunner'
   | 'ownsLabRunner'
+  | 'serverPlace'
   | 'runtime'
   | 'board'
   | 'verifier'

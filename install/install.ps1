@@ -616,6 +616,9 @@ if (picked === tip) {
 
     if ($systemNode) { Say "installed Kovo CLI ($installLabel) into $kovoDir, running on your Node.js v$systemNodeVersion" }
     else { Say "installed Kovo CLI ($installLabel) with Node.js v$NodeVersion into $kovoDir" }
+    $guideRef = if ($ref) { $commit } else { $reinstallRef }
+    Say 'coding agents: go on with the guide for this version:'
+    Say "    https://raw.githubusercontent.com/$GithubRepo/$guideRef/docs/llms-install.md"
     Say 'kovo works in this PowerShell session now; other already-open terminals need a restart.'
     $installed = $true
   } finally {

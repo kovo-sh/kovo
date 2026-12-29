@@ -6,7 +6,7 @@ import { endLabCopy } from './lab-copy.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
-import { containerNetworks, kovoContainer, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { kovoContainer, lastLine, leaveLabNetworks, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord, recordPath } from './lab-record.mjs'
 
 /**
@@ -28,16 +28,8 @@ export async function labDown(engine, home, project, buildCache) {
   const removed = []
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'found') {
-    const nets = Object.keys((await containerNetworks(engine, kovo.id)) ?? {})
-    for (const net of nets.filter(n => n.startsWith(`${project}_`))) {
-      const res = await engine.docker(['network', 'disconnect', net, kovo.id])
-      if (res.code !== 0)
-        return {
-          kind: 'failed',
-          project,
-          reason: `Could not detach Kovo from ${net}: ${lastLine(res)}`,
-        }
-    }
+    const left = await leaveLabNetworks(engine, kovo.id, project)
+    if (left.kind === 'failed') return { kind: 'failed', project, reason: left.reason }
   }
   const builder = await removeLabBuilder(engine, project, buildCache)
   if (builder.kind === 'failed') return { kind: 'failed', project, reason: builder.reason }

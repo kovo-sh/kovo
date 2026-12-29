@@ -38,6 +38,7 @@ import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
 import type { LabRunner } from './lab-runner.ts'
+import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
@@ -118,6 +119,7 @@ import type { LabTargetHandle } from './lab-runner.ts'
 import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.ts'
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
+import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecActiveJob
@@ -185,6 +187,7 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   backend?: WorkerBackend
   personaAuth?: PersonaAuthManager
   labRunner?: LabRunner
+  serverPlace?: ServerPlace
   /**
    * No model profile is ever loaded: the default engine fails such a run closed (`NO_LLM_RETIRED`).
    * When false (default) pure v9 owns every live run (it fails loudly without a model).
@@ -238,6 +241,7 @@ export class Execution {
   readonly personaAuth: PersonaAuthManager
   private readonly personaCustody: ExecutionPersonaCustody // run-scoped custody <-> session pool binding (in-process parity)
   readonly labRunner: LabRunner
+  readonly serverPlace: ServerPlace
   readonly active = new Map<string, Active>()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
   readonly runState = new RunOrchestrationStateStore()
@@ -346,6 +350,7 @@ export class Execution {
     this.backend = services.backend
     this.ownsLabRunner = services.ownsLabRunner
     this.labRunner = services.labRunner
+    this.serverPlace = services.serverPlace
     const core: ExecCoreServices = {
       storage: this.storage, broker: this.broker, browser: this.browser,
       canaryBroker: this.canaryBroker, backend: this.backend,
@@ -607,7 +612,9 @@ export class Execution {
     try { spawned = this.spawnRunTask(run.id, useV9 ? 'v9-option7' : 'v10-matrix-nollm', async signal => {
       let hardStop: RunHardStop | undefined // armed by the driver at wake; consumed by this run's one session
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
-      try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles); await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+      try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles)
+        await requireOwnAddresses(this, run.id, signal)
+        await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,

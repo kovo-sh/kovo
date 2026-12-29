@@ -12,7 +12,7 @@ import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { refusedContainer } from '../packages/cli/src/lab-boot-diagnostics.mjs'
 import { setupLogFile } from '../packages/cli/src/setup-log.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const NEVER = '0001-01-01T00:00:00Z'
@@ -100,7 +100,7 @@ async function failedUp(t, { stderr, before = [], after, logs = {} }) {
       service: 'web',
       port: 3000,
       engine,
-      rpc: async name => assert.fail(name),
+      rpc: noProjects,
       home,
       enableLocalLab: async () => assert.fail('never reached'),
       onProgress: () => {},

@@ -619,7 +619,8 @@ describe("a lab's Supabase stack", () => {
     assert.deepEqual([failed.stage, failed.fixBy], ['health', 'kovo'])
     assert.match(failed.hint, /did not refuse .*public secret/)
     assert.ok(failed.credentialChecks.some((c: any) => c.result === 'accepted'))
-    assert.deepEqual(world.rpcs, [], 'a stack that failed the check is never registered')
+    const written = world.rpcs.filter(([name]) => name !== 'workspaceData')
+    assert.deepEqual(written, [], 'a stack that failed the check is never registered')
   })
 
   test('refuses a lab service that would answer under one of its names', async t => {

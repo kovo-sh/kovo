@@ -8,6 +8,7 @@ import type { RunDiscoverySubdomainsResult } from '../../discovery/surface/subdo
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
+import { requireOwnAddresses } from '../../orchestration/run-own-addresses.ts'
 import { recordRunStartedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import { isZdrModeEnabled } from '../../redact.ts'
 import { readWorkerSession } from '../../worker-session-reader.ts'
@@ -27,6 +28,11 @@ const MODEL_REQUIRED_ERROR = 'MODEL_REQUIRED: Configure an AI model provider in 
 /** Run commands that start or restart scanning work and therefore fail closed without a model. */
 type RunCommandAction = z.output<typeof runCommand>['action']
 const MODEL_GATED_ACTIONS: Partial<Record<RunCommandAction, true>> = { scope: true, resume: true }
+
+/** Whether the command makes a run send requests: the caller then gets a refusal of its addresses as the answer. */
+const startsRequests = (data: z.output<typeof runCommand>): boolean =>
+  data.action === 'scope' || data.action === 'resume' || data.action === 'retest_finding' ||
+  (data.action === 'raise_budget' && Boolean(data.resume))
 
 /** Fail closed when no enabled model profile is configured (web RPC only). */
 function assertModelReadyForScan(db: Store): void {
@@ -213,7 +219,9 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
       ),
     )
   }
-  execution().wake()
+  const exec = execution()
+  exec.wake()
+  if (startsRequests(data)) await requireOwnAddresses(exec, data.runId, new AbortController().signal)
   return result
 }
 

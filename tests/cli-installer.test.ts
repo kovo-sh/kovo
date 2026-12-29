@@ -517,6 +517,35 @@ describe('install.sh', { skip, concurrency: true }, () => {
     )
   })
 
+  test('the installer and the installed Kovo name the guide of the installed version, never the one on main', async t => {
+    const log = linear('guide', [[], ['kovo'], BOTH])
+    const cases: { ref: string | null; tag: boolean; version: string }[] = [
+      { ref: 'main', tag: false, version: log[2].sha },
+      { ref: 'v9.9.9', tag: true, version: log[2].sha },
+      { ref: 'test-branch', tag: false, version: log[0].sha },
+      { ref: null, tag: false, version: `v${LATEST}` },
+    ]
+    await Promise.all(
+      cases.map(async ({ ref, tag, version }) => {
+        const c = newCase(ref === null ? {} : { git: { ref, tag, log } })
+        const res = await runInstaller(t, c, ref === null ? {} : { KOVO_INSTALL_REF: ref })
+        assert.equal(res.status, 0, res.stderr)
+        const guide = `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/llms-install.md`
+        assert.ok(
+          res.stderr.includes(`guide for this version:\nkovo-install:     ${guide}\n`),
+          res.stderr,
+        )
+        const status = await spawnAsync(
+          t,
+          join(c.home, '.kovo', 'bin', 'kovo'),
+          ['status', '--json'],
+          { cwd: c.home, env: { ...cleanEnv(), HOME: c.home }, signal: t.signal },
+        )
+        assert.equal(JSON.parse(status.stdout).data.guide, guide, status.stderr)
+      }),
+    )
+  })
+
   test('KOVO_INSTALL_REF: a branch tip without images keeps its CLI and pins the nearest published ancestor', async t => {
     const log = linear('feature', [[], ['kovo-worker'], BOTH, BOTH])
     const c = newCase({ git: { ref: 'feature/x', tag: false, log } })

@@ -97,7 +97,8 @@ case $1 in
       [ -z "$left" ] || echo "$left"
     } | save
     [ -s "$again" ] || rm -f "$again"
-    # Each in the order of its services, as \`kovo down\` does it.
+    # Each in the order of its services, as \`kovo down\` does it, whatever a .env in this folder says.
+    export COMPOSE_DISABLE_ENV_FILE=1
     for lab in $labs; do "$docker" compose -p "$lab" stop & done
     wait
     ;;

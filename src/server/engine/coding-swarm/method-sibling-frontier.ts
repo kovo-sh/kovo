@@ -134,6 +134,14 @@ const familyPathOf = ({ origin, operation }: OperationPlace): readonly string[] 
   ...operation.template.split('/'),
 ]
 
+/** The first of each lane, then the second of each: every lane keeps its own order and nothing is dropped. */
+export function takeTurns<T>(lanes: readonly (readonly T[])[]): T[] {
+  const rounds = lanes.reduce((longest, lane) => Math.max(longest, lane.length), 0)
+  return Array.from({ length: rounds }, (_, i) =>
+    lanes.flatMap(lane => lane.slice(i, i + 1)),
+  ).flat()
+}
+
 /**
  * `writes` taking turns between the branches of their path tree, at every level: the first write of each branch, then the
  * second of each. A shared prefix (`/api/v1`) is no branch, so no prefix is ever named. Branches go in the order given, a
@@ -150,8 +158,7 @@ function interleaveFamilies(writes: readonly UnsentWrite[], depth = 0): UnsentWr
   const turns = [...branches].map(([segment, branch]) =>
     segment === undefined || branch.length === 1 ? branch : interleaveFamilies(branch, depth + 1),
   )
-  const rounds = Math.max(0, ...turns.map(branch => branch.length))
-  return Array.from({ length: rounds }, (_, i) => turns.flatMap(branch => branch[i] ?? [])).flat()
+  return takeTurns(turns)
 }
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */

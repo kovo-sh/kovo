@@ -8,6 +8,7 @@ import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
+import { guideAddress } from './version.mjs'
 
 /**
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
@@ -179,9 +180,6 @@ const FIX_THEN_RETRY = {
   kovo: 'Retry once the Kovo problem in the message is resolved',
 }
 
-/** The install guide's page on writing the lab file. */
-const LAB_FILE_GUIDE = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md'
-
 /**
  * The commands a job result says to run first. A record an older CLI wrote before an upgrade has none.
  * @param {{ fixes?: import('./lab-network.mjs').KovoFix[] }} result
@@ -196,7 +194,7 @@ export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'lab_file_missing'
-        ? [remediation(`Read ${LAB_FILE_GUIDE}, write the lab file, then boot the lab`, LAB_BOOT)]
+        ? [remediation(`Read ${guideAddress('lab-file')}, write the lab file, then boot the lab`, LAB_BOOT)]
         : result.kind === 'cancelled'
           ? [remediation('Boot the lab again', LAB_BOOT)]
         : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]

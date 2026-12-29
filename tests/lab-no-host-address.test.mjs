@@ -23,7 +23,7 @@ import { NO_HOST_IPV4 } from '../packages/cli/src/lab-network.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { buildLabNetworkCreateArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const INHIBIT = 'com.docker.network.bridge.inhibit_ipv4'
 const ISOLATE_IPV6 = 'com.docker.network.bridge.gateway_mode_ipv6'
@@ -394,7 +394,7 @@ function lab(
   }
   const restore = () => {
     log.length = 0
-    return labRestore(clock, shared)
+    return labRestore(clock, { ...shared, rpc: noProjects })
   }
   return { state, log, stdins, boot, restore, network, project, home }
 }

@@ -20,8 +20,10 @@
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
+import { composeHiding, quotableSecrets } from './compose-secrets.mjs'
 import { dotenvEntries, dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
+import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
@@ -161,6 +163,44 @@ export function labEnvProblem(repo) {
     if (refusal !== null) return `Docker Compose cannot read the lab's settings: ${dotenvProblemText(refusal, rel)}, then retry.`
   }
   return null
+}
+
+/** Everything of `.kovo/.env` that Compose's own words can hold. @param {string} repo @returns {LabSecret[]} */
+function composeSecrets(repo) {
+  const files = LAB_ENV_FILES.map(rel => hostPath(repo, rel)).filter(isFile)
+  return quotableSecrets(labSecretsToHide(repo), files.flatMap(file => parseDotenv(readFileSync(file, 'utf8'))))
+}
+
+/**
+ * Compose bound to a lab and its env files ({@link composeHiding}): the only way Kovo runs it with them (guard:
+ * `cli-lab-compose-one-path`). What a call that worked prints (the lab's model, its containers, its logs) comes as it is: whoever
+ * shows logs hides the secrets in them ({@link scrubLabSecrets}).
+ * @param {Pick<import('./lab-network.mjs').LabEngine, 'compose'>} engine
+ * @param {{ repo: string, project: string, args: string[], env: Record<string, string> }} lab `repo`: its folder on this computer;
+ *   `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file
+ * @returns {import('./lab-egress.mjs').LabCompose}
+ */
+export function labCompose(engine, { repo, project, args, env }) {
+  return composeHiding((command, options) => engine.compose([...args, ...command], { ...options, env }), {
+    problem: () => labEnvProblem(repo)?.replace(/\.$/, '') ?? null,
+    secrets: () => composeSecrets(repo),
+    hide: secrets => composeWords(project, secrets),
+    // A line of a running build has the words of the build's progress (`lab-build-progress.mjs`).
+    hideLine: secrets => valueMask(secrets.map(secret => secret.value)),
+  })
+}
+
+/**
+ * Hides these secrets in Compose's words. The names Compose itself makes up stay whole (`<project>-db-1`, `service:db:1`): they are
+ * the app folder's and the service's name, no secret, but either can be a value too (`DB_HOST=db`), and Kovo reads there which
+ * container failed.
+ * @param {string} project @param {LabSecret[]} secrets @returns {(text: string) => string}
+ */
+function composeWords(project, secrets) {
+  const hide = labSecretScrub(secrets.map(secret => ({ ...secret, from: LAB_ENV_FILE })))
+  // The project is lowercase letters, digits and dashes (`labProjectName`). Every second part of the split is a name.
+  const names = new RegExp(`(${project}[\\w.-]*|^\\s*service:\\S+:\\d+)`, 'm')
+  return text => String(text ?? '').split(names).map((part, i) => (i % 2 === 1 ? part : hide(part))).join('')
 }
 
 /** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */

@@ -23,7 +23,7 @@ import { recordBuildHosts } from '../packages/cli/src/lab-repo-config.mjs'
 import { chooseVendor, settleLabVendors } from '../packages/cli/src/lab-vendors.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = stderr => ({ code: 1, stdout: '', stderr })
@@ -89,7 +89,7 @@ async function failedStart(t, { upError, dies }) {
       port: 3000,
       engine,
     },
-    rpc: async name => assert.fail(name),
+    rpc: noProjects,
     home: join(root, 'home'),
     enableLocalLab: async () => assert.fail('consent given'),
     onProgress: () => {},

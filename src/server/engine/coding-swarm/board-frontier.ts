@@ -1,7 +1,8 @@
 /**
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
- * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods` and
- * `source_dirs`, plus the unsent operations a page's `<form>` declared, which only this list names.
+ * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
+ * `source_dirs` and the object paths of `get_only_paths`, plus the unsent operations a page's `<form>` declared, which
+ * only this list names.
  * The order reads only what the wire answered and what was sent ({@link frontierItemsOf}), never a route's
  * words. Nothing is clipped, assigned or gated, and a directory row carries counts only: no row and no agent ever says a
  * directory is done.
@@ -21,14 +22,16 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import type {
-  Sibling2xxReader,
-  UnsentAllowedRow,
-  UnsentFormRow,
-  UnsentMutatingRow,
+import {
+  takeTurns,
+  type GetOnlyPathRow,
+  type Sibling2xxReader,
+  type UnsentAllowedRow,
+  type UnsentFormRow,
+  type UnsentMutatingRow,
 } from './method-sibling-frontier.ts'
 import { canonicalLeaseArea, operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
-import type { OpenOperationRow } from './unproved-operations.ts'
+import { is2xx, type OpenOperationRow } from './unproved-operations.ts'
 
 /** One exact operation on the origin that serves it. */
 export interface FrontierOperation {
@@ -66,12 +69,21 @@ export type FrontierItem =
       readonly sibling2xxPersonas: readonly string[]
       /** The run's personas no request of this one was answered as. */
       readonly untestedPersonas: readonly string[]
+      /** The `GET` of an object path (a parameter in it) no state-changing method was sent to. */
+      readonly isGetOnlyObject: boolean
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
       readonly kind: 'unsent_sibling'
       readonly op: FrontierOperation
       readonly basis: SiblingBasis
+    }
+  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or refused and unnamed). */
+  | {
+      readonly kind: 'get_only_path'
+      readonly op: FrontierOperation
+      /** Each distinct status `GET` drew there. */
+      readonly statuses: readonly number[]
     }
   | ({ readonly kind: 'source_dir' } & SourceDirRow)
 
@@ -88,6 +100,8 @@ type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
  */
 type WireState =
   | 'cross_persona_unproved'
+  /** Several personas were served, no two in one state universe: worth one replay in one state, and no evidence yet. */
+  | 'cross_universe_2xx_unproved'
   | 'unsent_write_beside_2xx'
   | 'single_persona_write_unproved'
   | 'redirected_write_unproved'
@@ -96,12 +110,21 @@ type WireState =
   | 'unsent_read'
   | 'redirected_read_unproved'
 
+/** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
+const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>
+  new Set(
+    Object.entries(answeringPersonas)
+      .filter(([, statuses]) => statuses.some(is2xx))
+      .map(([persona]) => canonicalPersonaId(persona)),
+  ).size
+
 export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
   const isWrite = isStateChangingMethod(row.method)
   switch (row.personaCoverage) {
     case 'cross_persona_2xx':
       return 'cross_persona_unproved'
     case 'single_persona_2xx':
+      if (servedPersonaCountOf(row) > 1) return 'cross_universe_2xx_unproved'
       return isWrite ? 'single_persona_write_unproved' : 'single_persona_read_unproved'
     case 'redirect_only':
       return isWrite ? 'redirected_write_unproved' : 'redirected_read_unproved'
@@ -113,17 +136,25 @@ export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireSta
   }
 }
 
+/** Whether two or more personas were answered `2xx` there, in one state universe or across several. */
+const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(item.row) > 1
+
 /**
- * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph), by wire
- * state: operations served `2xx` across personas; writes that served nobody on a path another operation served; writes
+ * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph). Three
+ * lanes take turns, so none waits behind the length of another: the operations, the directories no session read a file
+ * of, and the object paths only `GET` was sent to while no row names a write there. Directories some file of which was
+ * read follow.
+ *
+ * Operations go by wire state: served `2xx` across personas, those of one state universe first; writes that served nobody on a path another operation served; writes
  * served to a single persona, then ones answered only by a redirect, then reads served to a single persona; every other
  * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
- * redirect; directories. Neither a refusal nor a prove attempt that left a family open moves a row down. Unsent writes
+ * redirect. Neither a refusal nor a prove attempt that left a family open moves a row down. Unsent writes
  * keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
   readonly unsentMutating: readonly UnsentMutatingRow[]
+  readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
   readonly dirs: readonly SourceDirRow[] | null
@@ -133,6 +164,8 @@ export function frontierItemsOf(f: {
 }): FrontierItem[] {
   const unsentTurns = new Map(f.unsentMutating.map((w, turn) => [`${w.op} @${w.origin}`, turn]))
   const turnOf = ({ op }: OperationItem): number => unsentTurns.get(nameOf(op)) ?? 0
+  const getOnlyObjects = f.getOnlyPaths.filter(({ path }) => path.split('/').includes(':id'))
+  const getOnlyPlaces = new Set(getOnlyObjects.map(({ origin, path }) => `${origin} ${path}`))
   const operations = f.open.flatMap((row): OperationItem[] => {
     const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
     if (at === null) return []
@@ -140,11 +173,10 @@ export function frontierItemsOf(f: {
     const sibling2xxPersonas = f.sibling2xxOf({ origin: row.origin, operation: at })
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
-    return [{ kind: 'operation', op, row, sibling2xxPersonas, untestedPersonas }]
+    const isGetOnlyObject = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
+    const facts = { sibling2xxPersonas, untestedPersonas, isGetOnlyObject }
+    return [{ kind: 'operation', op, row, ...facts }]
   })
-  const byState = Map.groupBy(operations, wireStateOf)
-  const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
-    states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
   // An `Allow` header declares a method on the bare path, which an open variant of that path already names.
   const listed = new Set(
     f.open.flatMap(({ origin, method, pathTemplate }) => {
@@ -172,15 +204,46 @@ export function frontierItemsOf(f: {
       siblingOf({ origin, route: op }, { kind: 'html_form_action', exchangeId }),
     ),
   ]
-  const dirs = (f.dirs ?? []).map((row): FrontierItem => ({ kind: 'source_dir', ...row }))
-  return [
-    ...operationsIn('cross_persona_unproved', 'unsent_write_beside_2xx'),
+  // A write some row already names on the path stands for it: that row says more than the `GET` alone does.
+  const writePlaces = new Set(
+    [...operations, ...siblings].flatMap(item =>
+      item.kind !== 'source_dir' && isStateChangingMethod(operationPartsOf(item.op.route).method)
+        ? [placeOf(item.op)]
+        : [],
+    ),
+  )
+  const isUnwritten = (item: OperationItem): boolean =>
+    item.isGetOnlyObject && !writePlaces.has(placeOf(item.op)) && !isServedAcross(item)
+  const byState = Map.groupBy(
+    operations.filter(o => !isUnwritten(o)),
+    wireStateOf,
+  )
+  const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
+    states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
+  const operationLane: FrontierItem[] = [
+    ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
+    ...operationsIn('unsent_write_beside_2xx'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
     ...operationsIn('single_persona_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
     ...operationsIn('redirected_read_unproved'),
-    ...dirs,
+  ]
+  const getOnlyLane: FrontierItem[] = [
+    ...operations.filter(isUnwritten),
+    ...getOnlyObjects.flatMap(({ origin, path, statuses }): FrontierItem[] => {
+      const route = parseCanonicalOperationKey(`GET ${path}`)
+      if (route === null) return []
+      const op = { origin, route }
+      if (listed.has(nameOf(op)) || writePlaces.has(placeOf(op))) return []
+      return [{ kind: 'get_only_path', op, statuses }]
+    }),
+  ]
+  const dirs = (f.dirs ?? []).map(row => ({ kind: 'source_dir', ...row }) as const)
+  const unreadDirs = dirs.filter(d => d.readFiles === 0)
+  return [
+    ...takeTurns<FrontierItem>([operationLane, unreadDirs, getOnlyLane]),
+    ...dirs.filter(d => d.readFiles > 0),
   ]
 }
 
@@ -189,6 +252,7 @@ export function claimOf(item: FrontierItem): FrontierClaim {
   switch (item.kind) {
     case 'operation':
     case 'unsent_sibling':
+    case 'get_only_path':
       return { kind: 'operation', ...item.op }
     case 'source_dir':
       return { kind: 'source_dir', dir: item.dir }
@@ -198,6 +262,10 @@ export function claimOf(item: FrontierItem): FrontierClaim {
 }
 
 const nameOf = ({ origin, route }: FrontierOperation): string => `${route} @${origin}`
+
+/** The path an operation is on, its method and variant left out. */
+const placeOf = ({ origin, route }: FrontierOperation): string =>
+  `${origin} ${operationPartsOf(route).template}`
 
 /** A claim's name, as its row prints it and `kovo-board claim` takes it back; unique per row, so it keys the lease. */
 export function claimNameOf(c: FrontierClaim): string {
@@ -264,6 +332,9 @@ function declarerOf(basis: SiblingBasis): string {
   }
 }
 
+/** No state-changing method was sent to the row's path. */
+const NO_WRITE_SENT = 'stateChangingSent=none'
+
 /** One row as tab-separated cells: `OP` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
   const name = claimNameOf(claimOf(item))
@@ -291,6 +362,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         ...(item.sibling2xxPersonas.length > 0
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
           : []),
+        ...(item.isGetOnlyObject ? [NO_WRITE_SENT] : []),
       ]
       return ['OP', name, state, ...facts].join('\t')
     }
@@ -298,6 +370,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       return ['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`].join(
         '\t',
       )
+    case 'get_only_path':
+      return ['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT].join('\t')
     case 'source_dir': {
       const { readFiles, indexedFiles, anchoredFiles } = item
       const facts = [`readFiles=${readFiles}/${indexedFiles}`, `anchoredFiles=${anchoredFiles}`]

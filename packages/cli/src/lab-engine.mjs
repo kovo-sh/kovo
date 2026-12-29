@@ -101,6 +101,16 @@ export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
 }
 
 /**
+ * Stop a lab's services, each before those it depends on. Compose knows them by the project alone, so it gets no file of the lab,
+ * and is told not to look for a `.env` in the folder the command runs in: it would refuse to stop the lab over a broken line there.
+ * What it says is not passed on: `docker stop` comes next and says what still runs.
+ * @param {Pick<LabEngine, 'compose'>} engine @param {string} project @returns {Promise<void>}
+ */
+export async function stopInOrder(engine, project) {
+  await engine.compose(['-p', project, 'stop'], { env: { COMPOSE_DISABLE_ENV_FILE: '1' } })
+}
+
+/**
  * Lab compose's process env: {@link labHostEnv} plus the variables Kovo itself gives the lab file (the lab's Clerk
  * keys, `lab-clerk.mjs`), which `WSLENV` forwards into the `kovo` WSL distro.
  * @param {Record<string, string | undefined>} env @param {Record<string, string>} given @returns {Record<string, string>}

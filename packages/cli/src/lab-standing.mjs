@@ -21,7 +21,7 @@ import { readyServices } from './lab-boot.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { readManifestObject } from './lab-repo-config.mjs'
+import { labCompose, readManifestObject } from './lab-repo-config.mjs'
 import { savedLabEntry, saveLabEntry } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
 import { pathWithin } from './path-containment.mjs'
@@ -203,7 +203,7 @@ export async function standingLab(ctx, home, task, deps, deadline) {
   if (!sameEntry || JSON.stringify(labMadeOf(ctx, task)) !== JSON.stringify(standing.madeOf)) return null
 
   const engine = deps.labEngine(ctx, home)
-  const services = readyServices(await serviceStates((args, options) => engine.compose([...restore.args, ...args], options)))
+  const services = readyServices(await serviceStates(labCompose(engine, { repo, project, args: restore.args, env: {} })))
   const isHealthy = name => services.some(s => s.name === name && s.healthy)
   if (services.length === 0 || !standing.result.services.every(s => !s.healthy || isHealthy(s.name))) return null
   if ((await deps.labLive(ctx, engine, home, repo, deadline)).kind !== 'live') return null

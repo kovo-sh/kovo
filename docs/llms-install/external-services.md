@@ -24,11 +24,13 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
    API and OAuth apps), `stripe`, `slack`, `clerk`, `aws` (Amazon S3 and S3-compatible object storage only; see "S3
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
-   step 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
+   step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
    https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
-   storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below.
+   storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
+   small server yourself, when the app has a setting for the address:
+   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/own-stand-ins.md says when that is worth it and what it must do.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 

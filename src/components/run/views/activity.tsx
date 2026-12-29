@@ -34,6 +34,7 @@ const ERROR_ACTIVITY_KINDS = new Set([
   'persona.auth_failed',
   'persona.refresh_failed',
   'threat_model.failed',
+  'lab.address_refused',
 ])
 
 /** True for auth, scope, broker-denial, and failure events that should be highlighted in Activity. */

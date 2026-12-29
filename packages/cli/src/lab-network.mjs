@@ -201,6 +201,20 @@ export async function joinNetwork(engine, id, network, alias) {
 }
 
 /**
+ * Take the Kovo server off every network of a lab: Docker removes no network that a container is on.
+ * @param {LabEngine} engine @param {string} id @param {string} project
+ * @returns {Promise<{ kind: 'left' } | { kind: 'failed', reason: string }>}
+ */
+export async function leaveLabNetworks(engine, id, project) {
+  const networks = Object.keys((await containerNetworks(engine, id)) ?? {})
+  for (const network of networks.filter(name => name.startsWith(`${project}_`))) {
+    const left = await engine.docker(['network', 'disconnect', network, id])
+    if (left.code !== 0) return { kind: 'failed', reason: `Could not detach Kovo from ${network}: ${lastLine(left)}` }
+  }
+  return { kind: 'left' }
+}
+
+/**
  * Probe from inside the Kovo server container until any HTTP answer or the deadline (at least one attempt). With a
  * `service` watch the wait stops early once the entry service has no running container: an exited app never answers.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine

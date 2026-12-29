@@ -295,7 +295,8 @@ for (const [how, other] of Object.entries(BESIDE)) {
     assert.deepEqual(namesOf(engine.state, OTHER_LAB), theirs)
     assert.deepEqual(runningOf(engine.state).sort(), [other.name, `${OTHER_LAB}-web-1`].sort())
     // The command that deletes the kept lab does not reach the other Kovo's.
-    assert.ok(answer.data.message.includes(`docker compose -p ${LAB} down --volumes`))
+    assert.match(answer.data.message, new RegExp(`\`docker rm -f -v [^\`]*${LAB}-web-1`))
+    assert.match(answer.data.message, new RegExp(`\`docker volume rm [^\`]*${LAB}_db`))
     assert.doesNotMatch(answer.data.message, new RegExp(`\`[^\`]*${OTHER_LAB}[^\`]*\``))
     const note =
       `Another Kovo, from ${OTHER}, uses this Docker too, so the labs that this Kovo has no record of ` +

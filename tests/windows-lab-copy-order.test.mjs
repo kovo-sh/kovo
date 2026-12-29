@@ -26,7 +26,7 @@ import { parseDotenv } from '../packages/cli/src/dotenv-read.mjs'
 import { labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { jobDeps, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const DISTRO_ROOT = '/var/lib/kovo/apps/repo-0123abcd'
 const BOOT = ['lab', 'boot', '--json']
@@ -119,7 +119,7 @@ function labWorld(t, { environment, manifest = {}, env = null, platform = 'win32
     docker: async args => ok(args.join(' ').startsWith('ps -q') ? 'kovo0000f00d\n' : ''),
   })
   Object.assign(h.setup, {
-    labBoot,
+    labBoot: (ctx, input) => labBoot(ctx, { ...input, rpc: noProjects }),
     labEngine: () => engine,
     importRepo: async () => {
       copyRepo()
