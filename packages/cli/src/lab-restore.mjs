@@ -20,7 +20,6 @@ import { redactText } from './fix-prompt.mjs'
 import {
   engineJoin,
   labAlias,
-  LAB_BOOT_WAIT_MS,
   labProjectName,
   readLabRecord,
   readyServices,
@@ -82,7 +81,7 @@ import { withAmount } from './terminal-progress.mjs'
  *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void,
  *   fetch: typeof fetch }} LabRestoreInput `labSource` puts the
  *   repo where the engine reads it, as for a boot: called only when the engine's copy is older than a write to `.kovo/`
- *   (`lab-files.mjs`); `fetch` asks registries how large a missing image is
+ *   (`lab-files.mjs`) or than a file that changed while Kovo read it; `fetch` asks registries how large a missing image is
  */
 
 /** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled or learned. */
@@ -297,11 +296,12 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const inRepo = path => engineJoin(spec.root, path.split('/'))
   const stack = recordsSupabase(spec.override, supabase, { origin: record.origin, inRepo })
   if (stack.kind === 'changed') return fail('validate', 'compose_file', [], `${stack.what} ${REBOOT}.`)
+  const notCopied = ({ reason, remediation }) =>
+    ({ ...fail('start', 'kovo', [], redactText(reason)), fixes: normalizeRemediation(remediation) })
   let { copied } = spec
   if (copyDue) {
     const source = await input.labSource()
-    if (source.kind === 'blocked')
-      return { ...fail('start', 'kovo', [], redactText(source.reason)), fixes: normalizeRemediation(source.remediation) }
+    if (source.kind === 'blocked') return notCopied(source)
     clearCopyDue(input.home, project)
     copied = source.kind !== 'host'
   }
@@ -320,8 +320,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
-  const file = await readLabFile(engine, { home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, {
+    home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload, clock: ctx,
+    onWait: label => input.onProgress({ ...starting, label }), copyAgain: input.labSource,
+  })
+  if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
+  // Nothing is wrong with the lab, so what runs of it goes on.
+  if (file.kind === 'still_changing') return fail('validate', 'this_computer', [], file.hint)
   if (file.kind === 'refused') return refuse(fail('validate', file.fixBy, file.services, file.hint))
   const parseModel = normalized => {
     if (normalized.code !== 0) throw new Error(lastLine(normalized))
@@ -416,7 +422,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
-  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  const deadline = ctx.now() + file.leftMs
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
