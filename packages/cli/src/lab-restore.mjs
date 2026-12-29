@@ -52,7 +52,7 @@ import { missingServiceImages, pullServiceImages } from './lab-service-images.mj
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
-import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -281,18 +281,20 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
   const boot = { project, before: await containerStops(engine, project) }
-  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model: full, states: () => serviceStates(lab) })
+  const states = () => readServiceStates(lab)
+  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
   /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
   const stop = async () => {
-    await onceSeeds()
-    const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
+    // A container that may be the only proof that its seed finished is not removed.
+    const end = (await onceSeeds()).kind === 'known' ? ['down', '--remove-orphans'] : ['stop']
+    const down = await lab(['-f', '-', ...end], stdin)
     return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
   const beside = () => mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: record.projectId, model })
   const alone = await beside()
   if (alone.kind === 'refused') return { ...fail('start', 'kovo', [], alone.reason), fixes: alone.fixes }
   const seeded = await onceSeeds()
-  if (seeded.kind === 'failed') return fail('start', 'kovo', [], seeded.reason)
+  if (seeded.kind !== 'known') return fail('start', seeded.fixBy, [], seeded.reason)
   const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
   const pulled = await pullServiceImages(engine, toDownload, {
     home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
@@ -314,6 +316,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null, seeded: seeded.done,
         }))
+  // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
+  await onceSeeds()
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(ctx, engine, {
@@ -365,12 +369,13 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
   const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
-  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), awaited, deadline)
+  const seeds = await awaitLabelledOneShots(ctx, states, awaited, deadline)
   const settled = await onceSeeds()
-  if (settled.kind === 'failed') return fail('start', 'kovo', [], settled.reason)
+  if (settled.kind !== 'known') return fail('start', settled.fixBy, [], settled.reason)
   // The app answers without its fake vendors, but a boot refuses such a lab: left running, it would pass for a live one.
   const fake = await stoppedFake()
   if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint + (await stop()))
+  if (seeds.kind === 'cannot_tell') return fail('start', 'kovo', [], seeds.reason)
   if (seeds.kind === 'failed') {
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', seeds.service])
     return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)

@@ -122,7 +122,7 @@ import {
 } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
-import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { toWslPath } from './runtime/windows-engine.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -356,8 +356,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
-  // Kovo's Supabase has a volume of its own.
-  const seedProblem = supabase.kind === 'on' ? null : onceSeedProblem(project, model)
+  const seedProblem = onceSeedProblem(project, model, supabase)
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy
   const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
@@ -535,11 +534,13 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model: full.model, states: () => serviceStates(lab) })
+  const states = () => readServiceStates(lab)
+  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
   /** Stop a lab that must not run (its data stays). @returns {Promise<string>} what to add to the reason */
   const stop = async () => {
-    await onceSeeds()
-    const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
+    // A container that may be the only proof that its seed finished is not removed.
+    const end = (await onceSeeds()).kind === 'known' ? ['down', '--remove-orphans'] : ['stop']
+    const down = await lab(['-f', '-', ...end], { input: Buffer.from(override) })
     return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
   // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
@@ -549,7 +550,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const alone = await beside()
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
-  if (seeded.kind === 'failed') return failed('start', 'kovo', [], seeded.reason)
+  if (seeded.kind !== 'known') return failed('start', seeded.fixBy, [], seeded.reason)
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
@@ -567,6 +568,8 @@ async function bootLab(ctx, input, secrets, egress) {
           attempt: 'boot', engine, boot, lab: upLab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
           seeded: seeded.done,
         }))
+  // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
+  await onceSeeds()
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(ctx, engine, {
@@ -645,9 +648,10 @@ async function bootLab(ctx, input, secrets, egress) {
 
   // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
   const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
-  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), awaited, deadline)
+  const seeds = await awaitLabelledOneShots(ctx, states, awaited, deadline)
   const nowDone = await onceSeeds()
-  if (nowDone.kind === 'failed') return failed('start', 'kovo', [], nowDone.reason)
+  if (nowDone.kind !== 'known') return failed('start', nowDone.fixBy, [], nowDone.reason)
+  if (seeds.kind === 'cannot_tell') return failed('start', 'kovo', [], seeds.reason)
   if (seeds.kind === 'failed') {
     const services = [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }]
     return (await stoppedFake()) ?? failed('start', 'compose_file', services, seeds.hint)
