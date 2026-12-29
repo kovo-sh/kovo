@@ -174,7 +174,10 @@ export async function startStack(ctx, flags) {
 
   const summary = {
     dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
-    warnings: [note, warning].filter(line => line !== null),
+    warnings: [
+      ...(note === null ? [] : [{ code: renamed === null ? 'docker_left_alone' : 'docker_name_taken', message: note }]),
+      ...(warning === null ? [] : [{ code: 'server_image_nearest', message: warning }]),
+    ],
   }
   if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
@@ -194,7 +197,7 @@ export async function startStack(ctx, flags) {
   const sandbox = await assertChromiumSandbox(ctx, config)
   if (sandbox.kind === 'unknown') {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
-    summary.warnings.push(`Chromium sandbox ${sandbox.detail}`)
+    summary.warnings.push({ code: 'chromium_sandbox_unchecked', message: `Chromium sandbox ${sandbox.detail}` })
   }
   return { config, note, summary: { ...summary, healthy: true } }
 }

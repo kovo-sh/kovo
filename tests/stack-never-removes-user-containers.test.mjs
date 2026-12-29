@@ -270,7 +270,11 @@ test('a new install beside a project of the user named kovo takes another name, 
   assertUntouched(engine, theirs)
   assert.equal(pc.saved(), 'kovo-2')
   assert.deepEqual(JSON.parse(first.stdout).warnings, [
-    "Docker already has something under the project name `kovo` that is not Kovo's, so Kovo uses the name `kovo-2`.",
+    {
+      code: 'docker_name_taken',
+      message:
+        "Docker already has something under the project name `kovo` that is not Kovo's, so Kovo uses the name `kovo-2`.",
+    },
   ])
   const ours = [
     'kovo-2-docker-proxy-1',
@@ -400,7 +404,11 @@ test("an existing install keeps its name; a restart, an upgrade, down and a purg
       /left alone what is not its own.*the container kovo-site-1 \(from \/home\/me\/kovo\)/,
       command,
     )
-    if (command === UP) assert.match(JSON.parse(result.stdout).warnings[0], /kovo-site-1/)
+    if (command === UP) {
+      const [warning] = JSON.parse(result.stdout).warnings
+      assert.equal(warning.code, 'docker_left_alone')
+      assert.match(warning.message, /kovo-site-1/)
+    }
     const kovos = engine.state.containers.filter(c => c.labels[FOLDER] === pc.home)
     assert.equal(kovos.length, command.startsWith('up') ? 2 : 0, command)
     const data = engine.names().includes('kovo_kovo_data')
