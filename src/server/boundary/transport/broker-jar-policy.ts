@@ -122,16 +122,15 @@ export function admitSessionJar(assignmentJars: readonly SessionJar[]): JarAdmis
 export type JarAdmissionPhase = 'dispatch' | 'late_custody' | 'baseline_gap_fill'
 
 /** What became of the exchange that met the limit. */
-const REFUSED_AT: Readonly<Record<JarAdmissionPhase, string>> = {
+const REFUSED_AT = {
   dispatch: 'so it did not send this request',
   late_custody: 'so it dropped the session that the answer to this request started',
-  baseline_gap_fill: 'so it did not keep another one',
-}
+} as const
 
 export function jarBudgetExhausted(
   jar: SessionJar,
   admission: Extract<JarAdmission, { kind: 'exhausted' }>,
-  phase: JarAdmissionPhase,
+  phase: keyof typeof REFUSED_AT,
 ): BrokerDenied {
   return new BrokerDenied(
     `Kovo already holds ${admission.ceiling} sessions for this work, the most it keeps at once, ` +
