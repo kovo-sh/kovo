@@ -2,7 +2,8 @@
 // `<kovoHome>/labs/<project>.entry.json`. It is written as soon as the choice names one entry, so a boot that fails later
 // never asks again, and it outlives `kovo lab down`. Only an explicit choice is kept: an entry Kovo picked by probing
 // is probed again on the next boot.
-import { existsSync, readFileSync } from 'node:fs'
+// Also where the answer of the last start is kept (`lab-standing.mjs`).
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { labEntryCandidates } from './lab-compose-policy.mjs'
@@ -13,6 +14,15 @@ import { labEntryCandidates } from './lab-compose-policy.mjs'
  */
 
 const entryPath = (home, project) => join(home, 'labs', `${project}.entry.json`)
+
+/** @param {string} home @param {string} project */
+export const standingFile = (home, project) => join(home, 'labs', `${project}.standing.json`)
+
+/**
+ * The containers of the lab are about to change: whatever stood before is no answer any more. A boot that ends before that changed
+ * nothing, and the lab stands as it did. @param {string} home @param {string} project
+ */
+export const forgetStanding = (home, project) => rmSync(standingFile(home, project), { force: true })
 
 /** @param {string} home @param {string} project @param {LabEntryCandidate} entry */
 export function saveLabEntry(home, project, { service, port }) {

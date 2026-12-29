@@ -114,7 +114,7 @@ import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { beginStart } from './lab-stop.mjs'
 import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
-import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
+import { forgetStanding, saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
   labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
@@ -408,6 +408,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return failed('start', seeded.fixBy, [], seeded.reason)
   // From here on containers change: until the lab is ready again nobody copies it.
+  forgetStanding(input.home, project)
   const outAt = ctx.now()
   const uncopied = await takeLabOut(engine, input.home, project)
   if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
