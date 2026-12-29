@@ -988,7 +988,7 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
 })
 
-test('attach fork: SQLite private to a sidecar never makes the server DB of the primary ambiguous', async t => {
+test('attach fork: only SQLite of a sidecar the primary cannot reach leaves its server DB unambiguous', async t => {
   const shape = { env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'], user: 'node', mounts: [] }
   const appPort = await healthServer(t)
   const sidecar = '5'.repeat(64)
@@ -998,6 +998,7 @@ test('attach fork: SQLite private to a sidecar never makes the server DB of the 
   ]
   for (const [mode, kind] of [
     ['bridge', 'forked'],
+    ['app-a_backend', 'unavailable'],
     [`container:${PRIMARY_ID}`, 'unavailable'],
   ] as const) {
     const base = fakeEngine(t, { ...shape, networks: ['app-a_backend'] }, appPort)
@@ -1008,6 +1009,7 @@ test('attach fork: SQLite private to a sidecar never makes the server DB of the 
           Id: sidecar,
           Name: '/sidecar-a',
           HostConfig: { NetworkMode: mode },
+          NetworkSettings: { Networks: mode.startsWith('container:') ? {} : { [mode]: {} } },
         })
       const doc = JSON.parse(await base.docker(args, signal, role))
       return JSON.stringify({ ...doc, HostConfig: { NetworkMode: 'app-a_backend' } })
