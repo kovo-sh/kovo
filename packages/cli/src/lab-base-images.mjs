@@ -5,6 +5,8 @@
 //   read     each built service's Dockerfile (or `dockerfile_inline`) from the host repo: `FROM`, `COPY --from=<image>`
 //            and `RUN --mount=...,from=<image>` references, after `ARG` / compose `build.args` substitution; stage
 //            names, `scratch`, the lab's own named contexts and images another lab service builds are not pulled.
+//            Only the stages the build runs count (`build.target`, else the last one, and what those build on), and the
+//            platform variables BuildKit fills in by itself (`TARGETARCH`) have the values it gives them.
 //            A reference must resolve from the Dockerfile text or a non-secret build arg: one using a build arg whose
 //            value holds a `.kovo/.env` value, or an image context that does, is refused, since the boot output lists
 //            what was pulled. A Dockerfile the repo does not hold (a remote context, a missing file) pulls nothing: its build reports the problem
@@ -43,6 +45,8 @@ import { printedCommand } from './user-command.mjs'
  * @typedef {{ kind: 'planned', uses: Record<string, BaseImageUse[]>, refs: string[], registries: string[] }
  *   | { kind: 'refused', reason: string }} BaseImagePlan `uses` per built service; `refs`: every image to pull, once;
  *   `registries`: the registries they come from
+ * @typedef {{ kind: 'platform_needed' }} PlatformNeeded a Dockerfile names a variable that holds the engine's platform
+ * @typedef {{ build: string, target: string }} BuildPlatforms `os/arch[/variant]` of the builder, and of what it builds
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
  *   | { kind: 'failed', fixBy: 'compose_file' | 'this_computer' | 'kovo', reason: string, logTail: string[] }} BaseImageStage
  *   `fixBy`: `compose_file` when a pull failed (`kovo`: of Kovo's own image), `this_computer` when an image
@@ -51,11 +55,14 @@ import { printedCommand } from './user-command.mjs'
  * @typedef {{ kind: 'present', id: string | null, platform: string | null } | { kind: 'missing' }
  *   | { kind: 'unreadable', reason: string, logTail: string[] }} EngineImage what the engine has under a reference; `id`:
  *   null when the engine names none; `platform`: `os/arch[/variant]`, null when the image names none
- * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string, via: UsedArg[] }} UsedArg a variable a
- *   reference used; `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
+ * @typedef {{ name: string, from: 'dockerfile' | 'build_args' | 'builder', value: string, via: UsedArg[] }} UsedArg a variable a
+ *   reference used (`builder`: one BuildKit fills in);
+ *   `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
  * @typedef {{ ref: string, line: number, args: UsedArg[], platform?: string }} DockerfileImage
- * @typedef {{ kind: 'images', images: DockerfileImage[] }
- *   | { kind: 'unresolved', line: number, reason: string }} DockerfileImages
+ * @typedef {{ kind: 'unresolved', line: number, reason: string }} UnresolvedImage
+ * @typedef {{ kind: 'images', images: DockerfileImage[] } | UnresolvedImage} DockerfileImages
+ * @typedef {{ name: string, needs: number[], uses: ({ kind: 'image', image: DockerfileImage } | UnresolvedImage)[] }} Stage
+ *   `needs`: the earlier stages it builds on or copies from; `uses`: the images it does, in the order of the file
  */
 
 /** Where the layouts go, under the Kovo home (compose's working directory). */
@@ -78,6 +85,12 @@ const DIRECTIVE = /^\s*#\s*([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.*?)\s*$/
 /** A heredoc opener in a RUN / COPY / ADD line: `<<EOF`, `<<-EOF`, `<<"EOF"`. */
 const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*/
+/** The variables BuildKit defines in every Dockerfile, which one can use in a `FROM` line without an `ARG`. */
+const PLATFORM_VARIABLE = /^(?:TARGET|BUILD)(?:PLATFORM|OS|ARCH|VARIANT)$/
+/** Other names of a processor type, as BuildKit reads them (containerd `platforms`): `arch` or `arch/variant`. */
+const ARCH_ALIASES = Object.freeze({
+  x86_64: 'amd64', 'x86-64': 'amd64', i386: '386', aarch64: 'arm64', armhf: 'arm/v7', armel: 'arm/v6',
+})
 /** `image inspect` of a reference the engine does not have (Docker, Podman); any other failure is not "missing". */
 const NO_SUCH_IMAGE = /no such image|image not known/i
 
@@ -253,12 +266,38 @@ function expand(word, lookup) {
 }
 
 /**
- * Every image a Dockerfile builds on (`FROM`, `COPY --from`, `RUN --mount=...,from=`), each resolved from the
- * Dockerfile's `ARG`s and the compose `build.args`; stage names and `scratch` are left out.
- * @param {string} text @param {Record<string, unknown>} buildArgs compose `build.args` (null: no value)
- * @returns {DockerfileImages}
+ * A platform in the parts and the spelling BuildKit gives its variables.
+ * @param {string} platform @returns {{ os: string, arch: string, variant: string }}
  */
-function dockerfileBaseImages(text, buildArgs) {
+function platformParts(platform) {
+  const [os, ...rest] = platform.toLowerCase().split('/')
+  const [arch = '', variant = ''] = (ARCH_ALIASES[rest[0]] === undefined ? rest : [...ARCH_ALIASES[rest[0]].split('/'), ...rest.slice(1)])
+  const numbered = /^\d$/.test(variant) ? `v${variant}` : variant
+  // The variant every processor of the type has goes without saying; 32-bit ARM is the one that always says it.
+  if (arch === 'arm') return { os, arch, variant: numbered === '' ? 'v7' : numbered }
+  const plain = (arch === 'arm64' && numbered === 'v8') || (arch === 'amd64' && numbered === 'v1')
+  return { os, arch, variant: plain ? '' : numbered }
+}
+
+/** What BuildKit fills in by itself. @param {BuildPlatforms} platforms @returns {[name: string, value: string][]} */
+function platformVariables({ build, target }) {
+  return Object.entries({ BUILD: build, TARGET: target }).flatMap(([prefix, platform]) => {
+    const { os, arch, variant } = platformParts(platform)
+    const whole = [os, arch, variant].filter(Boolean).join('/')
+    return Object.entries({ PLATFORM: whole, OS: os, ARCH: arch, VARIANT: variant }).map(([part, value]) => [prefix + part, value])
+  })
+}
+
+/**
+ * Every image a build of a Dockerfile uses (`FROM`, `COPY --from`, `RUN --mount=...,from=`), each resolved from the
+ * Dockerfile's `ARG`s, the compose `build.args` and what the builder fills in; stage names and `scratch` are left out, and so is
+ * whatever only a stage names that this build does not run.
+ * @param {string} text @param {Record<string, unknown>} buildArgs compose `build.args` (null: no value)
+ * @param {{ target: string | null, platforms: BuildPlatforms | null }} build `target`: the stage to build, null for the last one;
+ *   `platforms`: null when Kovo does not know the engine's own
+ * @returns {DockerfileImages & { asksPlatform: boolean }} `asksPlatform`: a reference used a platform variable Kovo has no value for
+ */
+function dockerfileBaseImages(text, buildArgs, { target, platforms }) {
   /**
    * @param {string} name @param {{ value: string, via: UsedArg[] } | undefined} fallback the Dockerfile default and
    *   the variables it expanded from @returns {UsedArg | undefined}
@@ -270,67 +309,99 @@ function dockerfileBaseImages(text, buildArgs) {
   }
   /** @type {Map<string, UsedArg | undefined>} */
   const globals = new Map()
-  /** @type {Map<string, UsedArg | undefined> | null} the current stage's ARGs (null before the first FROM) */
-  let stage = null
+  for (const [name, value] of platforms === null ? [] : platformVariables(platforms))
+    globals.set(name, declare(name, undefined) ?? { name, from: 'builder', value, via: [] })
+  /** @type {Map<string, UsedArg | undefined>} the ARGs of the current stage, of the whole file before the first FROM */
+  let scope = globals
+  let asksPlatform = false
+  /** @param {string} name */
+  const lookup = name => {
+    const arg = scope.get(name)
+    if (arg === undefined && platforms === null && PLATFORM_VARIABLE.test(name)) asksPlatform = true
+    return arg
+  }
+  /** @type {Stage[]} */
   const stages = []
-  /** @type {DockerfileImage[]} */
-  const images = []
-  /** @param {string} raw @param {number} line @param {Map<string, UsedArg | undefined>} scope @param {string} [platform] */
-  const reference = (raw, line, scope, platform) => {
-    const expanded = expand(raw, name => scope.get(name))
+  /** @param {string} raw @param {number} line @param {Stage} stage @param {string} [platform] */
+  const reference = (raw, line, stage, platform) => {
+    const expanded = expand(raw, lookup)
     if (expanded.kind === 'unresolved') {
       const reason = `the image reference ${raw} uses ${expanded.name}, which has no value from an ARG or build arg`
-      return { kind: 'unresolved', line, reason }
+      stage.uses.push({ kind: 'unresolved', line, reason })
+      return
     }
     const ref = expanded.value
-    const index = /^\d+$/.test(ref) ? Number(ref) : -1
-    if (ref.toLowerCase() === SCRATCH || stages.includes(ref.toLowerCase()) || index >= 0) return null
-    images.push({ ref, line, args: expanded.args, ...(platform === undefined ? {} : { platform }) })
-    return null
+    const index = /^\d+$/.test(ref) ? Number(ref) : stages.findLastIndex(s => s.name === ref.toLowerCase())
+    if (index >= 0) stage.needs.push(index)
+    else if (ref.toLowerCase() !== SCRATCH)
+      stage.uses.push({ kind: 'image', image: { ref, line, args: expanded.args, ...(platform === undefined ? {} : { platform }) } })
   }
+  /** @type {Stage | null} */
+  let current = null
   for (const { keyword, rest, line } of dockerfileInstructions(text)) {
     const words = instructionWords(rest)
     const flags = words.filter(w => w.startsWith('--'))
     if (keyword === 'ARG') {
-      const scope = stage ?? globals
       for (const word of words) {
         const eq = word.indexOf('=')
         const name = eq === -1 ? word : word.slice(0, eq)
-        // `ARG NAME` in a stage takes the global default; a default may use earlier ARGs.
+        // `ARG NAME` in a stage takes the global value, and before the first one leaves it; a default may use earlier ARGs.
         const raw = eq === -1 ? undefined : unquote(word.slice(eq + 1))
-        const expanded = raw === undefined ? null : expand(raw, n => scope.get(n))
-        const global = stage === null ? undefined : globals.get(name)
+        const expanded = raw === undefined ? null : expand(raw, lookup)
+        const global = globals.get(name)
         const inherited = global === undefined ? undefined : { value: global.value, via: [global] }
         const defaulted = expanded?.kind === 'ok' ? { value: expanded.value, via: expanded.args } : undefined
         scope.set(name, declare(name, expanded === null ? inherited : defaulted))
       }
     } else if (keyword === 'FROM') {
       const [image, as, name] = words.filter(w => !w.startsWith('--'))
-      if (image === undefined) return { kind: 'unresolved', line, reason: 'a FROM line names no image' }
+      if (image === undefined) return { kind: 'unresolved', line, reason: 'a FROM line names no image', asksPlatform }
       const asked = unquote(flags.find(f => f.startsWith('--platform='))?.slice('--platform='.length) ?? '')
       // A platform written with a variable is not a literal one: the engine chooses, as with no platform.
       const platform = asked === '' || asked.includes('$') ? undefined : asked
-      if (platform !== undefined && !PLATFORM.test(platform))
-        return { kind: 'unresolved', line, reason: `the platform ${platform} is not an os/arch platform like linux/amd64` }
-      const failed = reference(image, line, globals, platform)
-      if (failed !== null) return failed
-      stages.push(as?.toLowerCase() === 'as' && name !== undefined ? name.toLowerCase() : `\u0000${stages.length}`)
-      stage = new Map()
-    } else if (keyword === 'COPY' && stage !== null) {
+      const named = as?.toLowerCase() === 'as' && name !== undefined
+      current = { name: named ? name.toLowerCase() : `\u0000${stages.length}`, needs: [], uses: [] }
+      scope = globals
+      if (platform !== undefined && !PLATFORM.test(platform)) {
+        const reason = `the platform ${platform} is not an os/arch platform like linux/amd64`
+        current.uses.push({ kind: 'unresolved', line, reason })
+      } else reference(image, line, current, platform)
+      stages.push(current)
+      scope = new Map()
+    } else if (keyword === 'COPY' && current !== null) {
       const from = flags.find(f => f.startsWith('--from='))
-      const failed = from === undefined ? null : reference(unquote(from.slice('--from='.length)), line, stage)
-      if (failed !== null) return failed
-    } else if (keyword === 'RUN' && stage !== null) {
+      if (from !== undefined) reference(unquote(from.slice('--from='.length)), line, current)
+    } else if (keyword === 'RUN' && current !== null) {
       for (const mount of flags.filter(f => f.startsWith('--mount='))) {
         const from = unquote(mount.slice('--mount='.length))
           .split(',')
           .find(o => o.startsWith('from='))
-        const failed = from === undefined ? null : reference(from.slice('from='.length), line, stage)
-        if (failed !== null) return failed
+        if (from !== undefined) reference(from.slice('from='.length), line, current)
       }
     }
   }
-  return { kind: 'images', images }
+  const uses = builtStages(stages, target).flatMap(stage => stage.uses)
+  const unresolved = uses.find(use => use.kind === 'unresolved')
+  if (unresolved !== undefined) return { ...unresolved, asksPlatform }
+  return { kind: 'images', asksPlatform, images: uses.flatMap(use => (use.kind === 'image' ? [use.image] : [])) }
+}
+
+/**
+ * The stages a build runs, in the order of the file: the one asked for, by its name or number, and all it builds on. None when
+ * there is no such stage: then the build itself says so.
+ * @param {Stage[]} stages @param {string | null} target @returns {Stage[]}
+ */
+function builtStages(stages, target) {
+  const named = target === null ? stages.length - 1 : stages.findLastIndex(s => s.name === target.toLowerCase())
+  const built = new Set()
+  /** @param {number} at */
+  const visit = at => {
+    if (built.has(at) || stages[at] === undefined) return
+    built.add(at)
+    stages[at].needs.forEach(visit)
+  }
+  visit(named === -1 && target !== null && /^\d+$/.test(target) ? Number(target) : named)
+  return stages.filter((_, at) => built.has(at))
 }
 
 /** @param {string} s */
@@ -340,11 +411,12 @@ const unquote = s => (/^(["']).*\1$/.test(s) ? s.slice(1, -1) : s)
  * The base images of every built lab service, read from the host repo. Refused (never guessed) when a reference cannot
  * be resolved or uses a build arg whose value comes from `.kovo/.env`.
  * @param {any} model normalized compose model
- * @param {{ root: string, hostRoot: string, secrets: LabSecret[] }} where `root`: the repo as the engine sees it;
- *   `hostRoot`: the same repo on the host; `secrets`: the `.kovo/.env` entries
- * @returns {BaseImagePlan}
+ * @param {{ root: string, hostRoot: string, secrets: LabSecret[], platform?: string | null }} where `root`: the repo as the engine
+ *   sees it; `hostRoot`: the same repo on the host; `secrets`: the `.kovo/.env` entries; `platform`: the engine's own, null when it
+ *   does not say, absent when nobody asked it yet
+ * @returns {BaseImagePlan | PlatformNeeded} `platform_needed`: only when `platform` is absent
  */
-export function planBaseImages(model, { root, hostRoot, secrets }) {
+export function planBaseImages(model, { root, hostRoot, secrets, platform }) {
   const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
   /** @param {string} path engine-view path @returns {string | null} host path, null outside the repo */
   const onHost = path => {
@@ -385,12 +457,22 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
             'so an image context may not use a secret: give the image reference in the lab file directly',
         )
     }
-    const found = dockerfileBaseImages(text, /** @type {Record<string, unknown>} */ (build.args ?? {}))
-    if (found.kind === 'unresolved')
-      return refuse(`${shown} line ${found.line}: ${found.reason}. Give it a value in the Dockerfile or in the lab file's \`build.args\``)
+    /** @type {(string | null)[]} what Compose builds for: the platforms of the build, else the one of the service, else the engine's */
+    const targets = build.platforms?.length > 0 ? build.platforms : [services[name].platform ?? platform ?? null]
+    const images = []
+    for (const target of targets) {
+      const found = dockerfileBaseImages(text, /** @type {Record<string, unknown>} */ (build.args ?? {}), {
+        target: typeof build.target === 'string' && build.target !== '' ? build.target : null,
+        platforms: platform && target !== null ? { build: platform, target } : null,
+      })
+      if (found.asksPlatform && platform === undefined) return { kind: 'platform_needed' }
+      if (found.kind === 'unresolved')
+        return refuse(`${shown} line ${found.line}: ${found.reason}. Give it a value in the Dockerfile or in the lab file's \`build.args\``)
+      images.push(...found.images.filter(image => !images.some(i => i.line === image.line && i.ref === image.ref)))
+    }
     /** @type {BaseImageUse[]} */
     const own = []
-    for (const image of found.images) {
+    for (const image of images) {
       // A secret reaches the reference directly, interpolated into a longer build arg value (`REG=https://${TOKEN}@reg`),
       // or through ARG defaults (`ARG IMAGE=${REG}/app`, `FROM ${IMAGE}`).
       const leaked = image.args.flatMap(lineage).find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && a.value.includes(s.value)))
@@ -416,6 +498,19 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
   }
   const refs = [...new Set(Object.values(uses).flatMap(u => u.map(x => x.ref)))].sort()
   return { kind: 'planned', uses, refs, registries: [...registries].sort() }
+}
+
+/**
+ * {@link planBaseImages}, with the engine's own platform when a Dockerfile names one of the variables that hold it.
+ * @param {LabEngine} engine @param {any} model @param {{ root: string, hostRoot: string, secrets: LabSecret[] }} where
+ * @returns {Promise<BaseImagePlan>}
+ */
+export async function planLabBaseImages(engine, model, where) {
+  const plan = planBaseImages(model, where)
+  if (plan.kind !== 'platform_needed') return plan
+  const own = await enginePlatform(engine)
+  const platform = own !== null && /^\w+\/\w+$/.test(own) ? own : null
+  return /** @type {BaseImagePlan} */ (planBaseImages(model, { ...where, platform }))
 }
 
 /** @param {UsedArg} arg @returns {UsedArg[]} the arg and every variable its value expanded from */

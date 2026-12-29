@@ -179,7 +179,7 @@ async function inspectLab(engine, project, format) {
  * @param {LabEngine} engine @param {string} project
  * @returns {Promise<{ kind: 'known', runs: ServiceRun[] } | { kind: 'unknown', said: RunResult }>}
  */
-async function serviceRuns(engine, project) {
+export async function serviceRuns(engine, project) {
   const seen = await inspectLab(engine, project, RUN_FORMAT)
   if (seen.kind === 'unknown') return seen
   const rows = seen.lines.map(line => line.split(/\s+/)).filter(row => row.length === 5)

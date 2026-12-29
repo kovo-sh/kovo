@@ -28,7 +28,7 @@ import { toWslPath } from './runtime/windows-engine.mjs'
  *   files: Extract<import('./lab-files.mjs').LabFiles, { kind: 'written' }>,
  *   source: Exclude<import('./setup-windows.mjs').LabSource, { kind: 'blocked' }>,
  *   lab: import('./lab-egress.mjs').LabCompose, model: any,
- *   baseImages: Exclude<ReturnType<typeof import('./lab-base-images.mjs').planBaseImages>, { kind: 'refused' }>,
+ *   baseImages: Exclude<ReturnType<typeof import('./lab-base-images.mjs').planBaseImages>, { kind: 'refused' | 'platform_needed' }>,
  *   builds: string[], names: ReturnType<typeof import('./lab-image-names.mjs').labImageNames>, sidecars: string[],
  *   externalServices: import('./lab-boot-result.mjs').ExternalService[], faked: Set<string>,
  *   fakedHosts: Awaited<ReturnType<typeof import('./lab-vendors.mjs').fakedVendorHosts>>,
