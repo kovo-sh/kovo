@@ -14,6 +14,7 @@ import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { dataVolumeName, scratchVolumeName, SERVICES } from './stack-files.mjs'
 import { CliError } from './util.mjs'
 import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
+import { splitForCommandLine } from './windows-command-line.mjs'
 
 /**
  * @typedef {(args: string[], options?: { timeoutMs?: number }) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
@@ -57,11 +58,16 @@ export async function inspected(docker, what, list, inspect) {
   if (listed.code !== 0) throw new CliError(`Docker could not list its ${what}: ${lastLine(listed)}`, DOCTOR)
   const ids = [...new Set(words(listed.stdout))]
   if (ids.length === 0) return []
-  const res = await docker([...inspect, ...ids])
-  const errors = String(res.stderr ?? '').split('\n').filter(line => line.trim() !== '')
-  if (res.code !== 0 && !(errors.length > 0 && errors.every(line => VANISHED.test(line))))
-    throw new CliError(`Docker could not describe its ${what}: ${lastLine(res)}`, DOCTOR)
-  return res.stdout.split('\n').filter(line => line.trim() !== '' && line.trim() !== '[]').map(line => JSON.parse(line))
+  const found = []
+  // The user's own Docker may hold hundreds of images and volumes, each with a name of 64 characters or more.
+  for (const some of splitForCommandLine(inspect, ids)) {
+    const res = await docker([...inspect, ...some])
+    const errors = String(res.stderr ?? '').split('\n').filter(line => line.trim() !== '')
+    if (res.code !== 0 && !(errors.length > 0 && errors.every(line => VANISHED.test(line))))
+      throw new CliError(`Docker could not describe its ${what}: ${lastLine(res)}`, DOCTOR)
+    found.push(...res.stdout.split('\n').filter(line => line.trim() !== '' && line.trim() !== '[]').map(line => JSON.parse(line)))
+  }
+  return found
 }
 
 /** Only what is needed: a container's environment holds secrets. */
