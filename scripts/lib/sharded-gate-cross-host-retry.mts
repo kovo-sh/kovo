@@ -22,6 +22,15 @@
  * `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is `host_cleared`. Anything else
  * (skip, lost, failed again, any other failure) is `fail_stands`: the conclusive FAIL is final (fail closed).
  *
+ * The last try: two loaded nodes can both starve a slow file. When both nodes' runs failed on timeouts and nothing else
+ * (`timedOutShard`), and the runner's typed cause of every failing file on both is `timeout` (`GATE_FILE_FAIL_CAUSE`,
+ * flake-ledger-sink.mts: node:test failure types and the wall-cap kill, never a message text), the shard's timed-out
+ * files run once more, one at a time (`Shard.alone`), on the least loaded node that can take a shard and runs nothing
+ * else of this gate; it may be one of the two. No node is free: it waits for one of the gate's own to finish, and that
+ * node takes no other shard or retry meanwhile (`createRetryNodes`). It decides like the first retry (`try=last` on its
+ * line): all pass -> `host_cleared`, anything else -> `fail_stands`. A shard spec gets one per gate. A shard whose log
+ * leaves something unexplained gets none: no pass elsewhere could make its gate PASS.
+ *
  * What `host_cleared` means depends on when the retry ran (sharded-gate-run.mts):
  *   - the shard failed on its timeouts and nothing else, and its log accounts for every file it was handed
  *     (`timedOutShard`): the gate keeps its other shards running during the retry and then goes on. The cleared files
@@ -39,7 +48,8 @@ import {
   settleLostShard,
   shardLossText,
 } from './gate-batch-dispatch.mts'
-import { readGateFileManifest } from './gate-file-manifest.mts'
+import { timeoutCausedFiles } from './flake-ledger-sink.mts'
+import { type GateFileManifest, readGateFileManifest } from './gate-file-manifest.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import {
@@ -65,10 +75,81 @@ const { parseGateShardOutput } = createRequire(import.meta.url)('./remote-sharde
   }
 }
 
-/** Where a failed shard's files re-run: a pool host other than `failed` (one not in `busy`, the names of the nodes
- *  with a running shard, when the gate holds one), or null (none free). */
+/** Where a failed shard's files re-run. Node sets are names. */
 export interface CrossHostRetry {
-  host(failed: ShardNode, busy: ReadonlySet<string>): Promise<ShardNode | null>
+  /** A pool host other than `failed`, never one in `closed`, one not in `busy` (it runs a shard or a retry) first when
+   *  the gate holds one, or null (none free). */
+  host(
+    failed: ShardNode,
+    busy: ReadonlySet<string>,
+    closed: ReadonlySet<string>,
+  ): Promise<ShardNode | null>
+  /** The least loaded node that can take a shard now, held by the gate or not, outside `busy`, or null. */
+  idle(busy: ReadonlySet<string>): Promise<ShardNode | null>
+}
+
+/** The node of a last try, or why there is none. */
+type LastTryNode =
+  | { readonly kind: 'placed'; readonly node: ShardNode }
+  | { readonly kind: 'none'; readonly reason: 'no_free_host' | 'gate_over' }
+
+/** The nodes of one failed shard's retries. `last` null: it gets no last try. */
+export interface TryNodes {
+  first(): Promise<ShardNode | null>
+  readonly last: (() => Promise<LastTryNode>) | null
+}
+
+/** One gate's retries by held shard index: the node each runs on, and whether it must have that node to itself. */
+export interface RetryNodes {
+  first(i: number, failed: ShardNode): Promise<ShardNode | null>
+  last(i: number): Promise<LastTryNode>
+  /** Held shard `i` is settled: its retry's node is free again. */
+  done(i: number): void
+}
+
+/** `running`: the names of the nodes with a running shard. `over`: the gate failed or was dropped, nothing waits. */
+export function createRetryNodes(o: {
+  readonly crossHost: CrossHostRetry
+  running(): readonly string[]
+  over(): boolean
+}): RetryNodes {
+  const retries = new Map<number, { readonly node: string; readonly alone: boolean }>()
+  const busy = () => new Set([...o.running(), ...[...retries.values()].map(r => r.node)])
+  const closed = () => new Set([...retries.values()].filter(r => r.alone).map(r => r.node))
+  /** Until a node of `was` left the set (at once when one already did). */
+  const freed = async (was: ReadonlySet<string>, now: () => ReadonlySet<string>) => {
+    while (!o.over() && [...was].every(n => now().has(n))) await tick()
+  }
+  return {
+    async first(i, failed) {
+      for (;;) {
+        const node = await o.crossHost.host(failed, busy(), closed())
+        const shut = closed() // read again: a last try may have taken the node during the await
+        if (node && !shut.has(node.name)) {
+          retries.set(i, { node: node.name, alone: false })
+          return node
+        }
+        if (shut.size === 0 || o.over()) return null
+        await freed(shut, closed)
+      }
+    },
+    async last(i) {
+      retries.delete(i) // its first retry is over
+      for (;;) {
+        if (o.over()) return { kind: 'none', reason: 'gate_over' }
+        const at = busy()
+        const node = await o.crossHost.idle(at)
+        if (node && !busy().has(node.name) && !o.over()) {
+          retries.set(i, { node: node.name, alone: true })
+          return { kind: 'placed', node }
+        }
+        if (node) continue // taken meanwhile: `busy` names it now
+        if (at.size === 0) return { kind: 'none', reason: 'no_free_host' }
+        await freed(at, busy)
+      }
+    },
+    done: i => void retries.delete(i),
+  }
 }
 
 /** Whether the cross-host retry decides a failed shard (see the header). `section`: its part of the gate log. */
@@ -81,7 +162,12 @@ export type CrossHostRetryOutcome =
       readonly output: string
       readonly section: string
     }
-  | { readonly kind: 'fail_stands'; readonly section: string }
+  | {
+      readonly kind: 'fail_stands'
+      /** The node its last try failed on; null: it had none. */
+      readonly lastTry: ShardNode | null
+      readonly section: string
+    }
 
 /** What a shard that failed on timeouts alone settled of the files it was handed (a disjoint cover of them). */
 export interface TimedOutShard {
@@ -104,37 +190,21 @@ const FLAKY_PASS_RE = /^\s*FLAKY_PASS: (?:\[[^\]]*\] )?(tests\/\S+)/gm
 const PHASE_TAIL_RE = /^ {3}\|.*$/gm
 const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
 
-/** Re-run `failed`'s failing test files (from its gate `output`) on another host. The caller writes the `section`. */
-export async function retryFailedShardCrossHost(
-  run: Pick<ShardRun, 'req' | 'deps' | 'spawn' | 'crossHost'>,
-  failed: Shard,
-  output: string,
-  busy: ReadonlySet<string>,
-): Promise<CrossHostRetryOutcome> {
-  const { req, deps } = run
-  const skip = (reason: string): CrossHostRetryOutcome => {
-    const line = `GATE_CROSS_HOST_RETRY_SKIPPED shard=${failed.spec}@${failed.node.name} reason=${reason}`
-    deps.log(`merge-batch: ${line} for ${req.label}`)
-    return { kind: 'fail_stands', section: `\n[sharded-gate] ${line}\n` }
-  }
-  const files = failingTestFilesFromGateLog(output)
-  if (files.length === 0) return skip('no_failed_test_files')
-  let node: ShardNode | null
-  try {
-    node = await run.crossHost.host(failed.node, busy)
-  } catch (err) {
-    return skip(`placement_failed:${String((err as Error)?.message ?? err).split('\n')[0]}`)
-  }
-  if (!node) return skip('no_free_host')
-  if (node.name === failed.node.name) return skip(`same_host:${node.name}`)
-  const shard: Shard = {
-    node,
-    spec: failed.spec,
-    role: failed.role,
-    logPath: `${failed.logPath}.retry`,
-    token: failed.token === null ? null : `${failed.token}-retry`, // a check lane retry pulls no tail either
-    files,
-  }
+/** One finished re-run of a failed shard's `files`. */
+interface TryRun {
+  readonly node: ShardNode
+  readonly code: number
+  readonly out: string
+  /** The files that ran and passed. */
+  readonly passed: readonly string[]
+  readonly verdict: 'pass' | 'fail' | 'none'
+  readonly lost: string | null
+}
+
+/** Run `shard` (a failed shard's files) to its end. It pulls no tail: every WANT is answered END. */
+async function runTry(run: Pick<ShardRun, 'deps' | 'spawn'>, shard: Shard): Promise<TryRun> {
+  const { deps } = run
+  const { node, files } = shard
   const dispatch = createBatchDispatch(
     [{ token: shard.token ?? '', logPath: shard.logPath, host: node.host }],
     [],
@@ -158,9 +228,7 @@ export async function retryFailedShardCrossHost(
   const out = readLog(shard.logPath)
   const again = new Set(failingTestFilesFromGateLog(out))
   const ran = harvestGateFileMs(out)
-  const passed = files.filter(f => ran.has(f) && !again.has(f))
-  const { handedOff, timedOut } = crossHostRetryEvidence(output)
-  const label = `cross-host retry ${failed.spec} @ ${node.name}`
+  const label = `cross-host retry ${shard.spec} @ ${node.name}`
   const own = () =>
     gateVerdict(
       code,
@@ -170,30 +238,124 @@ export async function retryFailedShardCrossHost(
       ),
     )
   const loss = dispatch.ledgers[0].lost
-  const lost = pumpFault ?? (loss && shardLossText(loss))
   const v = pumpFault
     ? inconclusive('no_verdict', `${label}: ${pumpFault}`)
     : settleLostShard(loss, label, own, r => r === 'fail')
-  const cleared = crossHostRetryClears(
-    output,
+  return {
+    node,
+    code,
+    out,
+    passed: files.filter(f => ran.has(f) && !again.has(f)),
+    verdict: v.kind === 'conclusive' ? v.value : 'none',
+    lost: pumpFault ?? (loss && shardLossText(loss)),
+  }
+}
+
+/** Re-run `failed`'s failing test files (from its gate `output`) on another host, then, when both hosts only timed out,
+ *  once more alone (see the header). The caller writes the `section`. */
+export async function retryFailedShardCrossHost(
+  run: Pick<ShardRun, 'req' | 'deps' | 'spawn'>,
+  failed: Shard,
+  output: string,
+  nodes: TryNodes,
+): Promise<CrossHostRetryOutcome> {
+  const { req, deps } = run
+  const skipped = (reason: string): string => {
+    const line = `GATE_CROSS_HOST_RETRY_SKIPPED shard=${failed.spec}@${failed.node.name} reason=${reason}`
+    deps.log(`merge-batch: ${line} for ${req.label}`)
+    return `\n[sharded-gate] ${line}\n`
+  }
+  const stands = (section: string, lastTry: ShardNode | null = null): CrossHostRetryOutcome => ({
+    kind: 'fail_stands',
+    lastTry,
+    section,
+  })
+  const placementFailed = (err: unknown) =>
+    `placement_failed:${String((err as Error)?.message ?? err).split('\n')[0]}`
+  const files = failingTestFilesFromGateLog(output)
+  if (files.length === 0) return stands(skipped('no_failed_test_files'))
+  const { handedOff, timedOut } = crossHostRetryEvidence(output)
+  const clears = (t: TryRun) => crossHostRetryClears(output, files, t.passed, t.verdict === 'pass')
+  const cleared = (t: TryRun, section: string): CrossHostRetryOutcome => ({
+    kind: 'host_cleared',
     files,
-    passed,
-    v.kind === 'conclusive' && v.value === 'pass',
-  )
-  const line =
-    `GATE_CROSS_HOST_RETRY shard=${failed.spec} from=${failed.node.name} to=${node.name} exit=${code} ` +
-    `files=${files.length} passed=${passed.length} failed_again=${files.filter(f => again.has(f)).length}` +
-    ` overloaded=${files.filter(f => handedOff.has(f)).length}` +
-    ` timed_out=${files.filter(f => timedOut.has(f)).length}` +
-    ` decides=${cleared ? 'host_cleared' : 'fail_stands'}` +
-    (lost ? ` lost=${JSON.stringify(lost)}` : '')
-  deps.log(`merge-batch: ${line} for ${req.label}`)
-  const section =
-    `\n==== shard ${failed.spec} @ ${node.name} (exit ${code}, cross-host retry of ${failed.node.name})\n` +
-    `[sharded-gate] ${line}\n${out}\n`
-  return cleared
-    ? { kind: 'host_cleared', files, to: node, output: out, section }
-    : { kind: 'fail_stands', section }
+    to: t.node,
+    output: t.out,
+    section,
+  })
+  /** The retry's own gate log section. `from` is never the node it ran on (`kernel-branch-flake-retry.mts` reads it). */
+  const report = (t: TryRun, from: ShardNode, decides: string): string => {
+    const again = new Set(failingTestFilesFromGateLog(t.out))
+    const line =
+      `GATE_CROSS_HOST_RETRY shard=${failed.spec} from=${from.name} to=${t.node.name} exit=${t.code} ` +
+      `files=${files.length} passed=${t.passed.length} failed_again=${files.filter(f => again.has(f)).length}` +
+      ` overloaded=${files.filter(f => handedOff.has(f)).length}` +
+      ` timed_out=${files.filter(f => timedOut.has(f)).length}` +
+      ` decides=${decides}` +
+      (t.lost ? ` lost=${JSON.stringify(t.lost)}` : '')
+    deps.log(`merge-batch: ${line} for ${req.label}`)
+    return (
+      `\n==== shard ${failed.spec} @ ${t.node.name} (exit ${t.code}, cross-host retry of ${from.name})\n` +
+      `[sharded-gate] ${line}\n${t.out}\n`
+    )
+  }
+
+  let node: ShardNode | null
+  try {
+    node = await nodes.first()
+  } catch (err) {
+    return stands(skipped(placementFailed(err)))
+  }
+  if (!node) return stands(skipped('no_free_host'))
+  if (node.name === failed.node.name) return stands(skipped(`same_host:${node.name}`))
+  const retry = await runTry(run, {
+    node,
+    spec: failed.spec,
+    role: failed.role,
+    logPath: `${failed.logPath}.retry`,
+    token: failed.token === null ? null : `${failed.token}-retry`, // a check lane retry pulls no tail either
+    files,
+    alone: false,
+  })
+  if (clears(retry)) return cleared(retry, report(retry, failed.node, 'host_cleared'))
+  const pick =
+    nodes.last !== null &&
+    retry.verdict === 'fail' &&
+    retry.lost === null &&
+    timedOutShard(retry.out, files) !== null &&
+    onlyTypedTimeouts(output) &&
+    onlyTypedTimeouts(retry.out)
+      ? nodes.last
+      : null
+  const first = report(retry, failed.node, pick ? 'last_try' : 'fail_stands')
+  if (!pick) return stands(first)
+  let at: LastTryNode
+  try {
+    at = await pick()
+  } catch (err) {
+    return stands(first + skipped(`${placementFailed(err)} try=last`))
+  }
+  if (at.kind === 'none') return stands(first + skipped(`${at.reason} try=last`))
+  const last = await runTry(run, {
+    node: at.node,
+    spec: failed.spec,
+    role: 'tests', // a 1/N lead would run its checks beside the tests; they passed on the shard itself
+    logPath: `${failed.logPath}.last-try`,
+    token: failed.token === null ? null : `${failed.token}-last`,
+    files,
+    alone: true,
+  })
+  const from = at.node.name === node.name ? failed.node : node
+  return clears(last)
+    ? cleared(last, first + report(last, from, 'host_cleared try=last'))
+    : stands(first + report(last, from, 'fail_stands try=last'), at.node)
+}
+
+/** The runner's typed cause of every failing file of the gate `output` is a time limit (see the header). Pure. */
+function onlyTypedTimeouts(output: string): boolean {
+  const { flakyPassed } = crossHostRetryEvidence(output)
+  const typed = timeoutCausedFiles(output)
+  return failingTestFilesFromGateLog(output).every(f => typed.has(f) || flakyPassed.has(f))
 }
 
 /** The failed gate `output`'s overloaded hand-offs, all-timeout files (`gateTimeoutFiles`) and flaky passes. Pure. */
@@ -230,6 +392,16 @@ function onlyTimeouts(output: string, files: readonly string[]): boolean {
   return files.some(timing) && files.every(f => timing(f) || flakyPassed.has(f))
 }
 
+/** The gate `output`'s manifest, or null when it is corrupt (it proves nothing then; a hand-off line names its files
+ *  without it, so `onlyTimeouts` alone does not rule that out). */
+function readableManifest(output: string): GateFileManifest | null {
+  try {
+    return readGateFileManifest(output)
+  } catch {
+    return null
+  }
+}
+
 /**
  * What a failed shard settled of `handed` (its head and every batch it was given), when timeouts are its ONLY failure
  * and its log says so completely, else null (the gate fails fast). All of:
@@ -245,8 +417,8 @@ export function timedOutShard(output: string, handed: readonly string[]): TimedO
   if (!onlyTimeouts(output, failing)) return null
   if (parseFailedPhases(output).length === 0 || nonTestGatePhases(output).length > 0) return null
   if (unnamedGateFailures(output).length > 0 || runCoverageGap(output, true) !== null) return null
-  // onlyTimeouts read this manifest already: a corrupt one is no timeout evidence.
-  const m = readGateFileManifest(output)
+  const m = readableManifest(output)
+  if (m === null) return null
   const red = [...m.fail, ...m.timeout]
   const known = new Set(handed)
   const named = new Set(failing)

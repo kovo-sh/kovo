@@ -4,11 +4,13 @@
  * the real pid-claim slot pool (scripts/run-fast-tests.mjs createTestSlotPool). A shard-harvested row keeps the
  * shard's block; a row written before the block existed is skipped explicitly, never crashed on.
  * A row also carries the `cause` of its failing runs: a test that only ever timed out starts no fix worker
- * (`load_only`); one failure or an unknown cause does (flaky-test-dispatch.mts). Hermetic, < 5s.
+ * (`load_only`); one failure or an unknown cause does (flaky-test-dispatch.mts). A file that stays failed prints the
+ * same typed cause into the gate log (`GATE_FILE_FAIL_CAUSE`), which the sharded gate's last try reads. Hermetic, < 10s.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -18,10 +20,12 @@ import {
   type ChildSlotSample,
   type FlakeCause,
   type FlakeRowHost,
+  formatFailCause,
   poolNodeOf,
   readFlakeRowHost,
   recordShardFlakeRows,
   sampleFlakeRowHost,
+  timeoutCausedFiles,
   writeFlakeRows,
 } from '../scripts/lib/flake-ledger-sink.mts'
 import { sweepFlakeRecurrence } from '../scripts/lib/flaky-flake-recurrence.mts'
@@ -270,6 +274,60 @@ test("a row's cause is read from the failing cases of every failing run, never f
     const flaky = [{ file: 'tests/a.test.ts', reason, first: { ok: false, host, ...first } }]
     assert.equal(fast.flakeLedgerEntries(flaky, { sha: 'abc1234' })[0]!.cause, cause, name)
   }
+})
+
+test('GATE_FILE_FAIL_CAUSE: a timeout file is one whose every run and every line says so', () => {
+  const failed = (...types: string[]) => types.map(failureType => ({ failureType }))
+  const [A, B, C] = ['a', 'b', 'c'].map(n => `tests/${n}.test.ts`) as [string, string, string]
+  const lines = [
+    formatFailCause(A, [failed('timeout'), failed('cancelledByParent', 'testTimeoutFailure')]),
+    formatFailCause(B, [failed('timeout'), failed('testCodeFailure')]),
+    formatFailCause(C, [failed('timeout'), undefined]), // its re-run threw
+  ]
+  assert.deepEqual([...timeoutCausedFiles(lines.join('\n'))], [A])
+  assert.deepEqual([...timeoutCausedFiles(`   | ${lines[0]}`)], [], 'a phase tail is no evidence')
+  assert.deepEqual([...timeoutCausedFiles([...lines, lines[1]!.replace(B, A)].join('\n'))], [])
+  assert.deepEqual([...timeoutCausedFiles([...lines, 'GATE_FILE_FAIL_CAUSE {"fi'].join('\n'))], [])
+})
+
+test('the real runner: a re-run that asserts after a timeout is no timeout, though its FAIL row reads as one', t => {
+  const dir = tempDir(t)
+  const tests = join(dir, 'tests')
+  mkdirSync(tests)
+  const head = `// @isolated: its own process, so both files overlap\nimport { test } from 'node:test'\n`
+  const hang = `await new Promise(r => setTimeout(r, 60_000))`
+  const mark = JSON.stringify(join(dir, 'ran'))
+  writeFileSync(
+    join(tests, 'hangs.test.ts'),
+    `${head}test('t', { timeout: 900 }, async () => { ${hang} })\n`,
+  )
+  writeFileSync(
+    join(tests, 'then-asserts.test.ts'),
+    `import { existsSync, writeFileSync } from 'node:fs'\n${head}test('t', { timeout: 900 }, async () => {
+  if (existsSync(${mark})) throw new Error('broken')
+  writeFileSync(${mark}, '')
+  ${hang}
+})\n`,
+  )
+  const quarantine = join(dir, 'QUARANTINE.json')
+  writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
+  const args = ['--suites-only', '--jobs', '2', '--tests-dir', tests, '--quarantine', quarantine]
+  const r = spawnSync('bash', ['scripts/run-fast-tests.sh', ...args], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_FAST_TEST_COMPILE_CACHE: '0',
+      KOVO_CACHE_DIR: join(dir, 'cache'),
+      KOVO_FLAKE_LEDGER: join(dir, 'flake-ledger.jsonl'),
+      KOVO_NO_FLAKE_RETRY: '0',
+    },
+  })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  for (const f of ['hangs', 'then-asserts'])
+    assert.match(r.stdout, new RegExp(`FAIL tests/${f}\\.test\\.ts .* timed out after 900ms`))
+  assert.deepEqual([...timeoutCausedFiles(r.stdout)], ['tests/hangs.test.ts'])
+  assert.match(r.stdout, /^GATE_FILE_FAIL_CAUSE .*then-asserts\.test\.ts","cause":"failure"}$/m)
 })
 
 const SLOW = 'tests/slow.test.ts'

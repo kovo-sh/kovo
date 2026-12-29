@@ -209,8 +209,10 @@ const GATE_FINAL_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
 /** run-fast-tests start banners (scoped or discovered run) and end summaries: one summary per finished run. */
 const FAST_START_RE = /^\s*(?:Scoped fast-test run: |Discovered \d+ test files )/gm
 const FAST_SUMMARY_RE = /^\s*Fast-test summary\b/gm
-/** worker-gate.sh's background-prebuild split: an early and a build-consumer fast run (two summaries). */
+/** worker-gate.sh's background-prebuild split: an early and a build-consumer fast run, each with its own summary. */
 const FAST_SPLIT_RE = /^== fast-suite split \(background prebuild\)\s*$/m
+/** How many files each of the two gets: one without a file never starts. */
+const FAST_SPLIT_FILES_RE = /^fast suites: (\d+) start now, (\d+) build consumer\(s\) wait /m
 const FAST_UNSPLIT_RE = /running the unsplit fast suites after the prebuild/
 /** `phase_summary` row of a phase that never ran to its end (prebuild killed: the build-consumer run never ran). */
 const STOPPED_ROW_RE = /^ {2}STOPPED +(?:[\d.]+|-)s {2}(.+)$/m
@@ -231,8 +233,12 @@ export function runCoverageGap(run: string, runsTests: boolean): string | null {
   if (!summaries) return 'no `Fast-test summary` line (no fast run reached its verdict)'
   if (starts > summaries)
     return `${starts} fast run(s) started, ${summaries} summarised (a run died without its verdict)`
-  if (FAST_SPLIT_RE.test(run) && !FAST_UNSPLIT_RE.test(run) && summaries < 2)
-    return `prebuild split ran 2 fast runs, ${summaries} summarised (a run died without its verdict)`
+  if (FAST_SPLIT_RE.test(run) && !FAST_UNSPLIT_RE.test(run)) {
+    const split = FAST_SPLIT_FILES_RE.exec(run)
+    const runs = split ? split.slice(1).filter(n => n !== '0').length : 2
+    if (summaries < runs)
+      return `prebuild split ran ${runs} fast runs, ${summaries} summarised (a run died without its verdict)`
+  }
   return null
 }
 

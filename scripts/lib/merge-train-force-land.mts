@@ -79,7 +79,6 @@ import {
 import { git } from './merge-batch-git.mts'
 import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
-import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { landingRevertedOn } from './stale-revert-guard.mts'
 import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
@@ -158,8 +157,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   if (log === null && !infra)
     return refused('no_gate_log', `failed gate log ${logPath ?? '-'} unreadable`)
   const text = log ?? ''
-  const recorded = gateLogFailedTests(logPath, []) // the parser the failure record's `failedTests` came from
-  const failing = [...new Set([...failingTestFilesFromGateLog(text), ...recorded])].sort()
+  const failing = failingTestFilesFromGateLog(text) // what the failure record's `failedTests` was read with
   const phases = nonTestGatePhases(text)
   const unnamed = unnamedGateFailures(text) // a STALE entry / runner `FAIL:` no failing test accounts for
   if (!failing.length) {
@@ -190,8 +188,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   const out: { test: string; kind: ForceLandAttributionKind }[] = []
   const rest: string[] = []
   for (const test of failing) {
-    if (branchCaused && recorded.includes(test) && !branchCaused.has(test))
-      out.push({ test, kind: 'base_red' })
+    if (branchCaused && !branchCaused.has(test)) out.push({ test, kind: 'base_red' })
     else if (baseFlaky(test)) out.push({ test, kind: 'base_flaky' })
     else rest.push(test)
   }

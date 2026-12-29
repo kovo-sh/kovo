@@ -42,7 +42,8 @@
 # CONTENTION_FLAKE_CLEARED + a `contention_flake` row in the same flake ledger,
 # any retry failing or timing out again stays a hard FAIL. Same opt-out. An overloaded host (dual-horizon CPU
 # load per core > OVERLOAD_LOAD_PER_CORE) never re-runs them here: CONTENDED_RETRY_CROSS_HOST, the files stay FAIL
-# and a sharded gate re-runs them on another node (scripts/lib/sharded-gate-cross-host-retry.mts). A file killed
+# and a sharded gate re-runs them on another node (scripts/lib/sharded-gate-cross-host-retry.mts). Every file that stays
+# FAIL prints one GATE_FILE_FAIL_CAUSE line (timeout | failure, lib/flake-ledger-sink.mts), typed over all of its runs. A file killed
 # at its wall cap is a TEST_TIMEOUT FAIL even when a case failed first (fast-test-hang-classifier.mts classifyFileRun).
 #
 # Usage:
@@ -1661,6 +1662,16 @@ async function runPoolUnit(unit, slot) {
 const flakeRetryEnabled = flakeMod ? !flakeMod.flakeRetryDisabled({ env: process.env }) : false
 // Contended-timeout retry over the failures the overlap retry left (see lib/contended-timeout-retry.mts). Every
 // considered result is remembered (one retry per file, ever); cleared files are swapped in after the pool drains.
+// The failing cases of every re-run that did not pass, by file (a re-run that threw has none): GATE_FILE_FAIL_CAUSE reads them.
+const failedReruns = []
+const rerunAs = attempt => async file => {
+  const failed = { file, failures: undefined }
+  failedReruns.push(failed)
+  const r = await runOne(file, attempt)
+  if (r.ok) failedReruns.splice(failedReruns.indexOf(failed), 1)
+  else failed.failures = r.unlistedFailures
+  return r
+}
 const contendedSeen = new Set()
 const contendedCleared = []
 async function retryContendedTimeouts(failed) {
@@ -1671,7 +1682,7 @@ async function retryContendedTimeouts(failed) {
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
     load: { host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
       slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
-    rerun: file => runOne(file, 'contended_timeout_retry'),
+    rerun: rerunAs('contended_timeout_retry'),
     nowMs: () => Date.now(),
     nowIso: () => new Date().toISOString(),
     ledger: contendedMod.flakeLedgerSink(process.env),
@@ -1726,7 +1737,7 @@ try {
       ? { kind: 'settle', after: jsonOut ? 'delivered' : 'in-flight', settle: async failed => {
           const retry = flakeMod
             ? await flakeMod.runIsolatedFlakeRetries(failed, {
-                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: file => runOne(file, 'overlap_flake_retry'),
+                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: rerunAs('overlap_flake_retry'),
               })
             : { concurrency: effectiveJobs, skipped: 'helper_missing', candidates: 0, flaky: [], failedAgain: [] }
           streamRetries.push({ failed, retry })
@@ -1755,7 +1766,7 @@ const finalRetry = flakeMod
   ? await flakeMod.runIsolatedFlakeRetries(results.filter(r => !streamRetried.has(r)), {
       concurrency: effectiveJobs,
       enabled: flakeRetryEnabled,
-      rerun: file => runOne(file, 'overlap_flake_retry'),
+      rerun: rerunAs('overlap_flake_retry'),
     })
   : {
       concurrency: effectiveJobs,
@@ -2040,6 +2051,11 @@ if (jsonOut) {
     )
   }
   if (failedFiles.length > 0) {
+    for (const r of contendedMod ? failedFiles : []) {
+      const reruns = failedReruns.filter(f => f.file === r.file).map(f => f.failures)
+      const runs = [r.unlistedFailures, ...(r.warmFailures ? [r.warmFailures] : []), ...reruns]
+      console.log(contendedMod.formatFailCause(r.file, runs))
+    }
     console.log('\nFailing test files (unlisted failures):')
     for (const r of failedFiles) {
       console.log(`  FAIL ${r.file} (${r.fail} unlisted / ${r.tests} cases, ${r.ms}ms) — ${r.reason}`)
