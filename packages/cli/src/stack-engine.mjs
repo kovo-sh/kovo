@@ -286,7 +286,7 @@ export async function compose(ctx, config, args, options = {}) {
     }
     // Compose writes to the terminal itself only when it can say nothing secret there; else its errors pass through Kovo.
     const terminal = streams && stackSecrets(home).length > 0 ? { stdio: 'inherit-stdout', onLine: line => ctx.err(line) } : {}
-    const run = composeHiding(call, { problem, secrets: () => stackSecrets(home), hide, hideLine: hide })
+    const run = composeHiding(call, { problem, secrets: () => stackSecrets(home), hide, hideLine: hide, facts: () => ({}) })
     return run(command, { ...more, ...terminal })
   }
   const run = () => onFiles(args, options)

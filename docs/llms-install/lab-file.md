@@ -231,7 +231,8 @@ also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` 
 boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
 running. Once the lab is healthy and nothing it is made of changed, `kovo lab boot --json` only answers that it is healthy;
-add `--force` to start it again anyway. When files in `.kovo/` changed after setup started (or after the lab last
+add `--force` to start it again anyway, with every service. A boot also starts each service again that mounts a file you changed
+(`./stand-in.js:/app/stand-in.js:ro`). Data stays in both cases. When files in `.kovo/` changed after setup started (or after the lab last
 booted), `kovo setup` does not boot the lab on its own: finish writing them, then run `kovo lab boot --json`.
 
 The lab cannot reach this computer: not its services, not other containers' published ports, on any Docker engine. Kovo
@@ -240,6 +241,9 @@ So `host.docker.internal` or this computer's address never works in the lab file
 service. Lab containers also have no raw sockets (`NET_RAW`), so `ping` may fail in them: use another healthcheck. A lab
 that an older Kovo booted gets this at its next start, which makes its containers anew and runs its seed again (volumes
 stay).
+
+If a service takes 10 seconds to stop, its program ignores the stop signal: set `init: true` on that service, unless its image has an
+init of its own that must be process 1 (s6-overlay, systemd), which would not start then.
 
 `kovo lab down --json` stops the lab and removes its containers, network and volumes. It also stops a boot that is still
 running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothing failed), and the one after boots again.

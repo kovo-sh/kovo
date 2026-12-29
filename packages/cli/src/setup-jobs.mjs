@@ -72,7 +72,7 @@ export {
  * @typedef {import('./setup-windows.mjs').LabCopy | { kind: 'not_copied' }} BootSource where a boot's engine reads the repo;
  *   `not_copied` until the boot has made the copy
  * @typedef {({ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
- *   port: number | null, projectId: string | null, learnBuildHosts: boolean }
+ *   port: number | null, projectId: string | null, learnBuildHosts: boolean, force: boolean }
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL).
  *   `again`: setup started this job again after one that was killed
@@ -261,7 +261,7 @@ function logFailure(home, task, result) {
 async function takeLabRecovery(ctx, home, deps, onProgress) {
   const state = loadSetupState(home, ctx.now())
   if (labRecorded(state) === null) return null
-  onProgress({ label: 'checking the lab', step: 0, total: null })
+  onProgress({ label: 'checking the lab: whether its app answers Kovo', step: 0, total: null })
   // No caller waits on this probe: only its own grace bounds it.
   const recovery = await labRecovery(ctx, home, state, deps, Number.POSITIVE_INFINITY)
   if (recovery.kind !== 'job') return null
@@ -337,6 +337,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         onProgress,
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
+        force: task.force,
         fetch: (url, init) => fetch(url, init),
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
@@ -350,6 +351,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         rpc: serverRpc(ctx, home, deps),
         home,
         onProgress,
+        fetch: (url, init) => fetch(url, init),
       })
       return withHostPorts(ctx, home, task.repo, deps, restored)
     }

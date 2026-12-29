@@ -9,6 +9,7 @@ import { createConnection } from 'node:net'
 import { join, resolve } from 'node:path'
 import {
   boundedLogTail,
+  containerNetworks,
   diagnoseReach,
   joinNetwork,
   kovoContainer,
@@ -30,14 +31,15 @@ import {
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
-import { recordingPulls, reviseLabImages } from './lab-image-names.mjs'
+import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
+import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
-  labCompose, labEnvProblem, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
+  labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
@@ -46,6 +48,7 @@ import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPAB
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
+import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
@@ -63,9 +66,10 @@ import { normalizeRemediation } from './setup-recovery.mjs'
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Clock
  * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
  * @typedef {{ repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, engine: LabEngine, home: string,
- *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void }} LabRestoreInput `labSource` puts the
+ *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void,
+ *   fetch: typeof fetch }} LabRestoreInput `labSource` puts the
  *   repo where the engine reads it, as for a boot: called only when the engine's copy is older than a write to `.kovo/`
- *   (`lab-files.mjs`)
+ *   (`lab-files.mjs`); `fetch` asks registries how large a missing image is
  */
 
 /** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled or learned. */
@@ -114,7 +118,11 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
     record.restore === null
       ? { kind: 'none' }
       : { kind: 'service', project: labProjectName(repo), service: record.restore.service }
-  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, Math.min(ctx.now() + LAB_LIVENESS_GRACE_MS, deadline), watch)
+  const until = Math.min(ctx.now() + LAB_LIVENESS_GRACE_MS, deadline)
+  let probe = await probeOrigin(ctx, engine, kovo.id, record.origin, Math.min(ctx.now(), until), watch)
+  if (probe.kind !== 'answered' && record.restore !== null && (await isApart(engine, kovo.id, record.restore.network)))
+    return { kind: 'down', reason: "Kovo's container is new and not on the lab's network yet, so it cannot reach the app." }
+  if (probe.kind !== 'answered') probe = await probeOrigin(ctx, engine, kovo.id, record.origin, until, watch)
   if (probe.kind !== 'answered') return { kind: 'down', reason: probe.reason }
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
@@ -122,6 +130,16 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   if (record.restore !== null && (await lostSeededData(engine, repo, record.restore)))
     return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   return { kind: 'live' }
+}
+
+/**
+ * Whether Kovo is not on a lab's network, as after an update, which gives it a new container. Waiting for an answer cannot help then:
+ * the restore connects it, and checks after that. When the engine does not say, it may be there.
+ * @param {LabEngine} engine @param {string} kovoId @param {string} network
+ */
+async function isApart(engine, kovoId, network) {
+  const networks = await containerNetworks(engine, kovoId)
+  return networks !== null && Object.keys(networks).length > 0 && !Object.hasOwn(networks, network)
 }
 
 /**
@@ -218,7 +236,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       return { ...fail('start', 'kovo', [], redactText(source.reason)), fixes: normalizeRemediation(source.remediation) }
     clearCopyDue(input.home, project)
   }
-  const lab = labCompose(engine, { repo: input.repo, project, args: spec.args, env })
+  const bound = { repo: input.repo, project, args: spec.args, env }
+  const lab = labCompose(engine, bound)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
   // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
@@ -245,7 +264,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
   const { probes } = policy.emulate
   const total = 3 + (probes.length > 0 ? 1 : 0) + (supabase.kind === 'on' ? 1 : 0)
-  input.onProgress({ label: 'restarting the lab', step: 1, total })
+  const starting = { label: 'restarting the lab', step: 1, total }
+  input.onProgress(starting)
   // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
@@ -273,7 +293,17 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (alone.kind === 'refused') return { ...fail('start', 'kovo', [], alone.reason), fixes: alone.fixes }
   const seeded = await onceSeeds()
   if (seeded.kind === 'failed') return fail('start', 'kovo', [], seeded.reason)
-  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
+  const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
+  const pulled = await pullServiceImages(engine, toDownload, {
+    home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
+    onDownload: label => input.onProgress({ ...starting, label }),
+  })
+  if (pulled.kind === 'failed')
+    return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)
+  const upLab = tellingStops(lab, project, old =>
+    input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
+  if (toDownload.length > 0) input.onProgress(starting)
+  const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
@@ -282,7 +312,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
-          attempt: 'restart', engine, boot, lab, override, deadline, model: full, recreate: moved !== null, seeded: seeded.done,
+          attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null, seeded: seeded.done,
         }))
   if (started.kind === 'failed') {
     const { up } = started

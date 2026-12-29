@@ -17,6 +17,7 @@ const load = file => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', f
 const linux = await load('runtime/linux.mjs')
 const { probeKvm } = await load('runtime/linux-kvm.mjs')
 const { diagnoseFailedUp } = await load('lab-up-failure.mjs')
+const { failedUpAnswer } = await import('./helpers/compose-answer.mjs')
 const { labBootFixes } = await load('setup-jobs.mjs')
 const { scanWorkerReady, scanWorkerRemembered } = await load('scan-worker.mjs')
 const { createContext } = await load('util.mjs')
@@ -548,15 +549,16 @@ async function failedUp(t, service, limits, stderr) {
     kovoProject: 'kovo',
     docker: async args => (args[0] === 'info' ? ok(reported) : ok()),
   }
+  const model = { services: { web: { image: 'app-a', ...service }, db: { image: 'app-a' } } }
   return diagnoseFailedUp(INSTALL, engine, {
     attempt: 'boot',
     home: tempDir(t),
     repo: tempDir(t),
     shown: '.kovo/lab.compose.yml',
-    model: { services: { web: { image: 'app-a', ...service }, db: { image: 'app-a' } } },
+    model,
     override: '',
     lab: async () => ok(),
-    up: failed(stderr),
+    up: await failedUpAnswer(stderr, 'p', model),
     boot: { project: 'p', before: { kind: 'known', rows: [] } },
     secrets: { lab: [], clerk: [], clerkFrom: '' },
     signIn: { kind: 'off' },

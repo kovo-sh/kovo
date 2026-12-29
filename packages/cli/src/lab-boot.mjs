@@ -10,6 +10,8 @@
 //             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
 //             only; the first build learns its hosts, `lab-build-hosts.mjs`) reading those images as named build contexts;
 //             files in `.kovo/` that a build does not use stay out of its build folder (`lab-build-folder.mjs`)
+//   images    download the images services name themselves, before the lab's time to start runs (`lab-service-images.mjs`)
+//   stop      the services that mount a file that changed since the last start, or with `--force` all (`lab-mounted-files.mjs`)
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
@@ -62,6 +64,7 @@ import {
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
+import { appFiles } from './lab-app-files.mjs'
 import { baseImagesLabel, planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { labBuildOverride, labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
@@ -78,6 +81,7 @@ import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
+import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
   boundedLogTail,
   buildFailureLog,
@@ -97,6 +101,7 @@ import {
   labCompose,
   LAB_ENV_FILES,
   labModelSources,
+  labPullText,
   notCoveredReports,
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
@@ -105,6 +110,7 @@ import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
+import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -188,15 +194,16 @@ const REPO_OWNER_DIR = 'local'
  *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
  *   service: string | null, port: number | null,
  *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
- *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean,
+ *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean, force: boolean,
  *   fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read
  *   the host path) and names that path: called once, after Kovo's last write to `.kovo/` (`lab-files.mjs`);
  *   `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
  *   project setup already registered for this repo (reused when the lab record is gone), null when none;
- *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `fetch`
- *   reaches Clerk when the lab runs Clerk in test mode with no keys of the user's (`lab-clerk.mjs`)
+ *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `force`: `--force`,
+ *   start every service of the lab again; `fetch` reaches Clerk when the lab runs Clerk in test mode with no keys of the user's
+ *   (`lab-clerk.mjs`), and asks registries how large an image is
  * @typedef {import('./lab-record.mjs').LabRestoreSpec} LabRestoreSpec
  * @typedef {import('./lab-record.mjs').LabRecord} LabRecord
  * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
@@ -321,7 +328,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const files = await writeLabFiles(ctx, input, secrets)
   if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
   if (files.kind !== 'written') return files
-  // Kovo's last write to `.kovo/` is behind us: only now does the engine get a path to read the repo from.
+  // Kovo's last write to `.kovo/` is behind us: only now does the engine get a path to read the repo from. An edit from here on is one
+  // that the containers may not have yet.
+  const appFilesNow = appFiles(files.repoDir, files.composePath)
   const source = await input.labSource()
   if (source.kind === 'blocked')
     return failed('start', 'kovo', [], redactText(source.reason), normalizeRemediation(source.remediation))
@@ -334,7 +343,8 @@ async function bootLab(ctx, input, secrets, egress) {
   })
   const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
-  const lab = labCompose(engine, { repo: repoDir, project, args: base, env: clerked.env })
+  const bound = { repo: repoDir, project, args: base, env: clerked.env }
+  const lab = labCompose(engine, bound)
   /** @param {import('./lab-boot-diagnostics.mjs').BootStops | null} boot null: no container of this boot exists yet */
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
@@ -383,8 +393,11 @@ async function bootLab(ctx, input, secrets, egress) {
     .sort()
     .filter(name => model.services[name]?.build)
   const pulls = baseImages.refs.length > 0 ? 1 : 0
+  const names = labImageNames(model, project)
+  const toDownload = await missingServiceImages(engine, model, names)
+  const downloads = toDownload.length > 0 ? 1 : 0
   const checks = (emulate.probes.length > 0 ? 1 : 0) + (signInFile.kind === 'on' ? 1 : 0)
-  const total = builds.length + pulls + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
+  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -431,7 +444,6 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   // The base images' layouts as named build contexts (`lab-base-images.mjs`), the Dockerfiles with their ignore files and the
   // lab's own names for what is built (`lab-image-names.mjs`), on stdin like the `up` override.
-  const names = labImageNames(model, project)
   const buildInput = Buffer.from(labBuildOverride(pulled.override, model, names, folders.dockerfiles))
   let ended = /** @type {{ report: EgressReport, hosts: BuildHostsReport } | null} */ (null)
   /** Remove the builder and its gate and settle the build hosts, once. @param {boolean} completed every image was built */
@@ -498,7 +510,15 @@ async function bootLab(ctx, input, secrets, egress) {
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
-  stage('starting the lab')
+  if (toDownload.length > 0) {
+    const pulling = stage('downloading the images of the lab')
+    const onDownload = label => input.onProgress({ ...pulling, label })
+    const how = { home: input.home, model, shown, fetch: input.fetch, told: labPullText(bound), onDownload }
+    const ready = await pullServiceImages(engine, toDownload, how)
+    if (ready.kind === 'failed')
+      return failed('start', ready.fixBy, ready.services.map(name => ({ name, healthy: false, logTail: ready.logTail })), ready.hint)
+  }
+  const starting = stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
   const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), targets.map(t => t.origin)) : null
   const extPlace = await prepareLabExt(engine, project)
@@ -530,14 +550,21 @@ async function bootLab(ctx, input, secrets, egress) {
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
   if (seeded.kind === 'failed') return failed('start', 'kovo', [], seeded.reason)
-  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
+  const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
+  const again = startAgain(input.home, project, full.model, mounts, input.force)
+  const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
+  const stopped = await stopForNewStart(lab, override, again, boot.before, sayWaiting)
+  if (stopped.kind === 'failed') return failed('start', 'kovo', [], stopped.reason)
+  const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
+  if (again.kind !== 'none') input.onProgress(starting)
+  const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a lab running with a way around the gate.
   if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
-          attempt: 'boot', engine, boot, lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
+          attempt: 'boot', engine, boot, lab: upLab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
           seeded: seeded.done,
         }))
   if (started.kind === 'failed') {
@@ -547,6 +574,8 @@ async function bootLab(ctx, input, secrets, egress) {
     })
     return failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
   }
+
+  recordLabMounts(input.home, project, mounts)
 
   stage('connecting Kovo to the lab')
   // Another lab may have started meanwhile.

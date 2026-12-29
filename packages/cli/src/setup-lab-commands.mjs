@@ -95,6 +95,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const projectId = labProjectId(state, repo)
     const task = labBootTask(repo, {
       composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
+      force: flags.force ?? false,
     })
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
     const anew = flags.force || task.learnBuildHosts

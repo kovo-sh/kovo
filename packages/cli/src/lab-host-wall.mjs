@@ -150,7 +150,7 @@ const PROBE_SCRIPT = [
   '  console.log(JSON.stringify({ gate: seen, open: addresses.filter((_, i) => open[i]) })))',
 ].join('\n')
 
-const LOCKED_DOWN = Object.freeze(['--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'])
+const LOCKED_DOWN = Object.freeze(['--init', '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'])
 
 /** @param {Clock} ctx @param {LabEngine} engine @param {string} name @param {number} deadline @returns {Promise<HostListener>} */
 async function openListener(ctx, engine, name, deadline) {
@@ -259,7 +259,7 @@ async function checkLabNetworksSealed(engine, model) {
  * @param {{ project: string, model: any, lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number }} what
  *   `model`: the lab file's, whose networks are the lab's
  * @returns {Promise<{ kind: 'closed', moved: Exclude<NetworkMove, { kind: 'failed' }> } | { kind: 'open', reason: string }
- *   | { kind: 'gate_failed', up: RunResult }>}
+ *   | { kind: 'gate_failed', up: import('./lab-egress.mjs').LabComposeResult }>}
  */
 export async function closeLabToHost(ctx, engine, { project, model, lab, override, deadline }) {
   const names = labNetworkNames(model)
@@ -268,7 +268,7 @@ export async function closeLabToHost(ctx, engine, { project, model, lab, overrid
   const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
   const fresh = moved.kind === 'moved' ? ['--force-recreate'] : []
   const up = await lab(['-f', '-', 'up', '-d', '--no-build', '--wait', '--wait-timeout', seconds, ...fresh, EGRESS_SERVICE], {
-    input: Buffer.from(override),
+    input: Buffer.from(override), model,
   })
   if (up.code !== 0) return { kind: 'gate_failed', up }
   const seal = await checkLabNetworksSealed(engine, model)
