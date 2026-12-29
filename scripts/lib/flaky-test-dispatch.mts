@@ -15,6 +15,11 @@
  *                                          `<state>/merge-logs/flaky-structural-tickets.log` + `flaky_structural` row
  *                                          (AGENTS.md rule 6: a repeat after a point fix needs a structural ticket)
  *   structural line already written     -> `structural_open`
+ *   every flaky row since the latest landed fix (all rows when none landed) only timed out, no live owner, no
+ *   structural line                     -> `load_only`: one `FLAKY_LOAD_ONLY` line, no worker, no deferral, no
+ *                                          structural line (flaky-test-ledger.mts `isLoadOnly`). A busy host timed it
+ *                                          out; slow tests are shortened from the flake ledgers. The first `failure`
+ *                                          or `unknown` row brings back the rules above.
  *   otherwise                           -> dispatch; a lint / spawn failure (or, next sweep, a dispatcher that died
  *                                          before its start marker) ledgers `flaky_dispatch_error`; the next pass
  *                                          retries.
@@ -42,6 +47,7 @@ import {
   flakyStream,
   flakyStructuralLogPath,
   foldFlakyLedger,
+  isLoadOnly,
   readFlakyRows,
 } from './flaky-test-ledger.mts'
 import { QUEUE_WAIT_MARKER, START_MARKER } from './post-merge-p0-dispatch.mts'
@@ -76,6 +82,7 @@ export type FlakyAction =
   | { readonly kind: 'owned'; readonly stream: string }
   | { readonly kind: 'structural'; readonly fixedBy: string }
   | { readonly kind: 'structural_open' }
+  | { readonly kind: 'load_only'; readonly rows: number }
 
 /**
  * Decision for a test with a flaky_test row already in `rows`. `ownerLive` decides whether the recorded owner still
@@ -87,12 +94,14 @@ export function planFlakyAction(
   ownerLive: (owner: LedgerOwner) => boolean,
 ): FlakyAction {
   const s = foldFlakyLedger(rows).get(test)
+  const loadOnly =
+    s && isLoadOnly(s) ? ({ kind: 'load_only', rows: s.sinceFix.rows } as const) : null
   if (s?.fixLanded && s.repeatsAfterFix > 0) {
-    return s.structural
-      ? { kind: 'structural_open' }
-      : { kind: 'structural', fixedBy: s.fixLanded.sha }
+    if (s.structural) return { kind: 'structural_open' }
+    return loadOnly ?? { kind: 'structural', fixedBy: s.fixLanded.sha }
   }
   if (s?.owner && ownerLive(s.owner)) return { kind: 'owned', stream: s.owner.stream }
+  if (loadOnly) return loadOnly
   return { kind: 'dispatch', reclaim: s?.owner ?? null }
 }
 
@@ -229,8 +238,8 @@ export async function handleFlakyRows(
 
 /**
  * The one rule-b action path for `latest` (one flaky_test row per test, its brief evidence): live owner -> `owned`,
- * repeat after a landed fix -> structural, else a paced dispatch (merge-batch via handleFlakyRows, and the daemon's
- * quarantine sweep, flaky-quarantine-sweep.mts).
+ * repeat after a landed fix -> structural, timeouts only -> `load_only`, else a paced dispatch (merge-batch via
+ * handleFlakyRows, and the daemon's quarantine sweep, flaky-quarantine-sweep.mts).
  */
 export async function dispatchFlakyFixes(
   ctx: FlakyOwnerCtx,
@@ -249,7 +258,10 @@ export async function dispatchFlakyFixes(
     else if (plan.kind === 'structural_open') out.push({ test, action: 'structural_open', stream })
     else if (plan.kind === 'structural')
       out.push(writeStructural(ctx.stateDir, row, plan.fixedBy, deps))
-    else candidates.push({ row, stream, reclaim: plan.reclaim })
+    else if (plan.kind === 'load_only') {
+      deps.say(`FLAKY_LOAD_ONLY test=${test} rows=${plan.rows}`)
+      out.push({ test, action: 'load_only', stream })
+    } else candidates.push({ row, stream, reclaim: plan.reclaim })
   }
   if (!candidates.length) return out
   if (deps.env[FLAKY_AUTODISPATCH_ENV] === '0') {

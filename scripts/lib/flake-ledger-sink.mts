@@ -14,6 +14,9 @@
  * Every row carries one required `host` block (`FlakeRowHost`): the host, its load when the failure was seen, and the
  * failing test child's host test-slot accounting, so contention can be proven per row. Rows written before the block
  * existed are skipped explicitly by `readFlakeRowHost` (null), never crashed on.
+ *
+ * A FLAKY_PASS row also carries `cause` (`FlakeCause`): why the file's failing runs failed, read from node:test's own
+ * `failureType` of every failing case and the runner's wall-cap / process verdicts, never from an error text.
  */
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { availableParallelism, hostname, loadavg } from 'node:os'
@@ -28,6 +31,36 @@ const ROW_RE = /^FLAKE_LEDGER_ROW (.*)$/gm
 /** THE node:test text of a test cancelled because its parent (suite, test or hook) ended first. The parent may have
  *  timed out or thrown: each reader decides what else it needs to call the row a timeout. */
 export const CANCELLED_BY_PARENT_RE = /\btest did not finish before its parent\b/
+
+/**
+ * Why a flaky file's failing runs failed: `timeout` = every one ended at a time limit, `failure` = at least one failed
+ * an assertion or crashed, `unknown` = the evidence cannot tell (a row from before the field, an unreadable log).
+ */
+export type FlakeCause = 'timeout' | 'failure' | 'unknown'
+
+/** A row's `cause` field at the parse boundary: absent or malformed is `unknown`. */
+export const readFlakeCause = (v: unknown): FlakeCause =>
+  v === 'timeout' || v === 'failure' ? v : 'unknown'
+
+/** The cause of several failing runs together: any `failure` wins, all `timeout` (>= 1) is `timeout`, else `unknown`. */
+export function foldFlakeCauses(causes: readonly FlakeCause[]): FlakeCause {
+  if (causes.includes('failure')) return 'failure'
+  return causes.length > 0 && causes.every(c => c === 'timeout') ? 'timeout' : 'unknown'
+}
+
+/** `failureType`s of a time limit: the runner's wall-cap kill (`<timeout>`) and node:test's `--test-timeout`. */
+const TIME_LIMIT_TYPES: ReadonlySet<string> = new Set(['timeout', 'testTimeoutFailure'])
+
+/**
+ * One failing run's cause from its failing cases (run-fast-tests.sh `unlistedFailures`). A case cancelled because its
+ * parent ended first is a cascade: it never decides. A case that failed on its own before a wall-cap kill is a `failure`.
+ */
+export function failingRunCause(
+  failures: readonly { readonly failureType: string }[] | undefined,
+): FlakeCause {
+  const own = (failures ?? []).map(f => f.failureType).filter(t => t !== 'cancelledByParent')
+  return foldFlakeCauses(own.map(t => (TIME_LIMIT_TYPES.has(t) ? 'timeout' : 'failure')))
+}
 
 type Env = Readonly<Record<string, string | undefined>>
 /** One test child's host test-slot accounting at spawn (run-fast-tests.mjs createTestSlotPool lease). */

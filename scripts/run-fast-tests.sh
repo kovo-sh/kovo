@@ -1623,6 +1623,8 @@ async function runWarmUnit(unit, slot) {
     lease?.release()
   }
   let v = warmMod.warmVerdict(warm)
+  // The warm run's failing cases, for a flake row's cause: a lost runner process or a file error names no case.
+  let failures = [{ failureType: warm.kind === 'worker_lost' && warm.reason === 'timeout' ? 'timeout' : 'processError' }]
   if (v.kind === 'attributed') {
     const r = judgeWarm(file, v)
     if (warmPasses(r)) {
@@ -1631,6 +1633,7 @@ async function runWarmUnit(unit, slot) {
       return { results: [r], requeue: [] }
     }
     v = { kind: 'warm_failed', why: r.reason || 'missing quarantined case' }
+    failures = r.unlistedFailures
   }
   const retry = { kind: 'isolated', reason: 'warm-retry', files: [file], expectedMs: unit.expectedMs, affected: unit.affected }
   if (v.kind === 'isolation_required') {
@@ -1639,7 +1642,7 @@ async function runWarmUnit(unit, slot) {
     console.error(warmMod.formatIsolationRequired(file, v.violations))
     return { results: [], requeue: [retry] }
   }
-  return { results: [], requeue: [{ ...retry, warmFallbackOf: { file, why: v.why } }] }
+  return { results: [], requeue: [{ ...retry, warmFallbackOf: { file, why: v.why, failures } }] }
 }
 async function runPoolUnit(unit, slot) {
   if (unit.kind === 'warm') return runWarmUnit(unit, slot)
@@ -1647,6 +1650,7 @@ async function runPoolUnit(unit, slot) {
   const r = await runOne(unit.files[0], unit.reason === 'warm-retry' ? 'warm_fallback_rerun' : 'first')
   if (r.mode !== 'unit-cache-hit') r.mode = unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
   r.overlapped = slot.overlapped
+  if (unit.warmFallbackOf) r.warmFailures = unit.warmFallbackOf.failures
   if (unit.warmFallbackOf && r.ok) {
     warmPool.telemetry['fast_tests.warm_fallbacks'] += 1
     warmLearned.push({ file: r.file, why: `warm fallback: ${unit.warmFallbackOf.why.replace(/\s+/g, ' ').slice(0, 160)}` })

@@ -89,6 +89,7 @@ export function forceLandFixture(t: TestContext) {
       baseSha: 'c'.repeat(40),
       fails: 1,
       runs: 3,
+      cause: 'unknown',
       log: '',
       quarantine: 'not-landed',
       ts: new Date().toISOString(),

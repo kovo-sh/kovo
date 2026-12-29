@@ -37,6 +37,8 @@ import { acquirePidLock, readLivePidLockHolder, releasePidLock } from './lib/pid
 import { createTestSlotCustody } from './lib/test-slot-custody.mts'
 import {
   CANCELLED_BY_PARENT_RE,
+  failingRunCause,
+  foldFlakeCauses,
   readFlakeRowHost,
   writeFlakeRows,
 } from './lib/flake-ledger-sink.mts'
@@ -230,9 +232,10 @@ export function isTimeoutFlakeRow(row) {
 }
 
 /**
- * Structured `{ ts, sha, file, reason, host }` ledger rows for isolated-retry passes; `host` is the failing first
+ * Structured `{ ts, sha, file, reason, cause, host }` ledger rows for isolated-retry passes; `host` is the failing first
  * run's block (`f.first.host`, runTestChild's lib/flake-ledger-sink.mts `sampleFlakeRowHost`). A first run without
- * one throws (the block is required). Pure.
+ * one throws (the block is required). `cause` (lib/flake-ledger-sink.mts `FlakeCause`) covers every failing run of the
+ * file: the first run and, when that one re-ran a failed warm run, the warm run (`first.warmFailures`). Pure.
  */
 export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) {
   const ts = now().toISOString()
@@ -245,6 +248,11 @@ export function flakeLedgerEntries(flaky, { sha, now = () => new Date() } = {}) 
         .replace(/\s+/g, ' ')
         .trim()}`,
       240,
+    ),
+    cause: foldFlakeCauses(
+      [f.first?.unlistedFailures, ...(f.first?.warmFailures ? [f.first.warmFailures] : [])].map(
+        failingRunCause,
+      ),
     ),
     host: firstRunHost(f),
   }))
