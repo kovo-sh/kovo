@@ -180,7 +180,7 @@ describe('sso_login_csrf with a control whose guest session the tampered callbac
     }
   })
 
-  test('the unbound callback confirms', async t => {
+  test('TP twin: the unbound callback confirms', async t => {
     if (chromiumGap !== null) return t.skip(chromiumGap)
     const result = await prove('unbound')
     assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
