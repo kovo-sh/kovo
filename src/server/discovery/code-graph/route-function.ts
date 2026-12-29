@@ -4,7 +4,8 @@
  * A run holds the `path:line` anchors its route readings were registered at. An anchor alone is not enough: it may sit on
  * the route table, on a helper, or in a function that only sets routes up. So a function counts only when the source
  * itself ties it to the route, in one of three ways that name no framework:
- *   - it is the only function handed over in a call whose earlier arguments spell the route (`path('notes/', notes)`);
+ *   - it is the only function handed over in a call whose earlier arguments spell the route (`path('notes/', notes)`),
+ *     and no other argument after the route names anything: the graph may not know what such a name stands for;
  *   - its decorators spell the route, or its class's do and the function has some of its own;
  *   - it is named after the HTTP method, in a directory that spells the route.
  * Every file read must still hold the text the graph was built from.
@@ -136,6 +137,72 @@ function codeNameAt(text: string, name: string, from: number): number {
   return -1
 }
 
+/** One token of an argument list; `name` is a code name that is no keyword (`name=`, `name:`) of an argument. */
+interface ListToken {
+  readonly kind: 'quoted' | 'name' | 'other'
+  readonly text: string
+}
+
+const LIST_TOKEN =
+  // @syntactic-regex: lexer `ListToken` — quoted text, a number, a name (with `=` or `:` when a keyword), any other character
+  /(?<quoted>\w*(?:(?<q>['"])(?:\\.|(?!\k<q>)[^\\\n])*\k<q>|`(?:\\.|[^`\\])*`))|\d\w*|(?<name>[\p{L}\w$]+)(?<key>\s*[=:](?![=:>]))?|\S/gsu
+
+function* listTokens(text: string): Generator<ListToken> {
+  for (const { 0: token, groups } of text.matchAll(LIST_TOKEN)) {
+    const kind = groups?.['quoted']
+      ? 'quoted'
+      : groups?.['name'] && !groups['key']
+        ? 'name'
+        : 'other'
+    yield { kind, text: token }
+  }
+}
+
+/**
+ * Walks away from a function handed over, out of the calls that wrap it, until `levels` brackets around it are passed.
+ * `isNamed`: a name stood in another argument, or in a call beside it (`get(list).post(save)`); the names that wrap the
+ * function itself (`requireUser(list)`, `views.list`) are none.
+ */
+function walkOut(
+  tokens: Iterable<ListToken>,
+  [enters, leaves]: readonly [string, string],
+  levels: number,
+): { readonly isNamed: boolean; readonly left: number } {
+  let depth = 0
+  let left = 0
+  let isSameArgument = true
+  for (const { kind, text } of tokens) {
+    if (kind === 'name') {
+      if (depth > 0 || !isSameArgument) return { isNamed: true, left }
+    } else if (enters.includes(text)) depth += 1
+    else if (leaves.includes(text)) {
+      if (depth > 0) depth -= 1
+      else {
+        left += 1
+        isSameArgument = true
+        if (left === levels) break
+      }
+    } else if (text === ',' && depth === 0) isSameArgument = false
+  }
+  return { isNamed: false, left }
+}
+
+/** Whether an argument list names anything but the function at `at` after the argument that spells `word`. */
+function namesAnother(text: string, list: Span, at: Span, word: string): boolean {
+  const before = [...listTokens(text.slice(list.start + 1, at.start))]
+  let depth = 0
+  const route = before.findIndex(token => {
+    if (token.kind !== 'other') return depth === 0 && spells(token.text, word)
+    if ('([{'.includes(token.text)) depth += 1
+    else if (')]}'.includes(token.text)) depth -= 1
+    return false
+  })
+  if (route < 0) return true
+  const outwards = walkOut(before.slice(route + 1).reverse(), [')]}', '([{'], Infinity)
+  if (outwards.isNamed) return true
+  return walkOut(listTokens(text.slice(at.end)), ['([{', ')]}'], outwards.left + 1).isNamed
+}
+
 class RouteFunctionReader {
   private readonly db: DatabaseSync
   private readonly read: SourceTextReader
@@ -190,7 +257,7 @@ class RouteFunctionReader {
   }
 
   private isTied(c: Candidate): boolean {
-    if (c.kind.kind === 'argument') return this.isOnlyOneHandedOver(c.path, c.text, c.start)
+    if (c.kind.kind === 'argument') return this.isOnlyOneHandedOver(c.path, c.text, c)
     const { def } = c.kind
     return this.isNamedAfterMethod(def) || this.isDecorated(def) || this.isHandedOver(def)
   }
@@ -247,14 +314,16 @@ class RouteFunctionReader {
     return rowsOf(rows, { path: 'str', line: 'int' }).some(({ path, line }) => {
       const text = this.textOf(path)
       const at = text === null ? -1 : codeNameAt(text, def.name, offsetOf(text, line))
-      return text !== null && at >= 0 && this.isOnlyOneHandedOver(path, text, at)
+      const span = { start: at, end: at + def.name.length }
+      return text !== null && at >= 0 && this.isOnlyOneHandedOver(path, text, span)
     })
   }
 
   /** Whether the function at `at` is the only one handed over in the argument list that spells the route before it. */
-  private isOnlyOneHandedOver(path: string, text: string, at: number): boolean {
-    const list = [...argumentListsAround(text, at)].find(l => spells(l.before, this.word))
+  private isOnlyOneHandedOver(path: string, text: string, at: Span): boolean {
+    const list = [...argumentListsAround(text, at.start)].find(l => spells(l.before, this.word))
     if (list === undefined || !allowsMethod([list.callee], this.method)) return false
+    if (namesAnother(text, list, at, this.word)) return false
     const written: Span[] = []
     for (const f of this.argumentFunctions(path))
       if (holds(list, f.start) && !written.some(outer => holds(outer, f.start))) written.push(f)
