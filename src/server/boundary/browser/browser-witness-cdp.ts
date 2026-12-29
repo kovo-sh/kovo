@@ -27,6 +27,7 @@ import {
   type CdpSend,
   type CdpWitnessSession,
   type CdpWitnessedHop,
+  type WirePending,
 } from './browser-witness-wire-ledger.ts'
 import { CdpChildChannel } from './cdp-child-channel.ts'
 
@@ -78,9 +79,10 @@ export interface CdpMainDocument {
 
 /**
  * What a drain cut by its signal was still waiting for: an OOPIF's instrumentation, a started load or issued request,
- * a WebSocket handshake, or the renderer's word that an answered body ended.
+ * a WebSocket handshake, the renderer's word that an answered body ended, a binding call still being judged, or the end
+ * of an XHR that was already answered and recorded (`stream`: a streaming transport may never end it).
  */
-export type WitnessDrainPending = 'attach' | 'wire' | 'websocket' | 'body' | 'attestation'
+export type WitnessDrainPending = WirePending | 'attach' | 'websocket' | 'body' | 'attestation'
 
 /** How a drain ended. After `deadline` the record may still grow: what it lacks proves nothing. */
 export type WitnessDrain =
@@ -374,7 +376,7 @@ export async function attachCdpWitnessBus(
     drain: async (signal, socketsSettled) => {
       const pending = (): readonly WitnessDrainPending[] => [
         ...attaching(),
-        ...(ledger.settled() ? [] : (['wire'] as const)),
+        ...ledger.pending(),
         ...(socketsSettled() ? [] : (['websocket'] as const)),
       ]
       const wire = await waitUntil(signal, pending)
