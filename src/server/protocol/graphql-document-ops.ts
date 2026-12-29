@@ -1,4 +1,5 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
+import { hasMediaType } from '../core/http/header-read.ts'
 import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
@@ -88,6 +89,9 @@ export function graphqlPostStateEffect(
   }
   const effect = decodedPostEffect(wire)
   if (effect !== 'unknown') return effect
+  // Only a document past the parser's bound is typed from its value. A URL carrier conflict or a persisted id stays open:
+  // the value alone drops the reading of the wire text (a raw `application/graphql` body beside a URL read).
+  if (fidelity.kind !== 'opaque' || fidelity.reason !== 'graphql_truncated') return 'unknown'
   const whole = parseWireJsonText(req.body.trim())
   // A JSON string is one opaque value: decoding its content would type a body no server reads (a URL read runs instead).
   return whole.kind === 'unique' && typeof whole.value !== 'string'
@@ -109,6 +113,13 @@ function decodedPostEffect(wire: ProtocolRequestInput): RequestStateEffect {
  * never `read`, and no caller may credit it: it is no proven write, no readback, and no proof that a create added no row.
  */
 function oversizedPostEffect(wire: ProtocolRequestInput, text: string): RequestStateEffect {
+  // A raw `application/graphql` body is its text, never its JSON value: as beside its short twin (an empty JSON string is no
+  // document either), a URL carrier leaves the effect open.
+  if (
+    hasMediaType(wire.headers, 'application/graphql') &&
+    decodedPostEffect({ ...wire, body: '""' }) === 'unknown'
+  )
+    return 'unknown'
   const whole = parseWireJsonText(text.trim())
   switch (whole.kind) {
     case 'unique':

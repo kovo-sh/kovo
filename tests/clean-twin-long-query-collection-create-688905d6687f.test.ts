@@ -152,3 +152,20 @@ test('a JSON string body beside a URL GraphQL read is never decoded twice into a
   const body = JSON.stringify(JSON.stringify({ x: 1 }))
   assert.equal(graphqlPostStateEffect({ ...req, body }), 'unknown')
 })
+
+test('FP pin: a raw-labelled JSON body beside a URL GraphQL read is no proven write; its TP twin confirms', () => {
+  const effectAt = (path: string, type: string, body: object) =>
+    graphqlPostStateEffect({
+      ...{ path, headers: { 'content-type': type }, body: JSON.stringify(body) },
+    })
+  const raw = 'application/graphql'
+  for (const body of [{ x: 1 }, [1], { query: 'mutation{a}' }, LONG_QUERY_BODY.relaxed_filter()])
+    assert.equal(effectAt('/graphql?query={b}', raw, body), 'unknown')
+  // Past the document bound alone (no URL carrier), the value still types the body.
+  assert.equal(effectAt('/graphql', raw, LONG_QUERY_BODY.filter_past_document_bound()), 'write')
+  const v = replayCase(byId('r305-raw-graphql-label-url-read-serial-pair-fp'))
+  assert.equal(v.confirmed, false)
+  assert.match(v.reason, /economic_conservation/)
+  const twin = replayCase(byId('tp-backfill-econ-race-prg-coupon-double-redeem-tp'))
+  assert.equal(twin.confirmed, true, twin.reason)
+})
