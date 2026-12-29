@@ -18,6 +18,13 @@ import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownershi
 import { lastRedLockProof, redLockProofDue } from '../scripts/lib/main-red-lock-proof.mts'
 import { type RerunReq, writeMainRedLock } from '../scripts/lib/merge-batch-main-red.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { redMainHold } from '../scripts/lib/kovo-dispatch-red-main.mts'
+import {
+  describeRedLock,
+  namedReds,
+  parseRedLock,
+  redCheckLabels,
+} from '../scripts/lib/merge-train-red-lock.mts'
 import { stampSweptRedLock } from '../scripts/lib/post-merge-full-sweep-red-lock.mts'
 
 const MERGE_BATCH = join(import.meta.dirname, '..', 'scripts', 'merge-batch.mjs')
@@ -298,7 +305,7 @@ test('a re-stamp by the gate that hit one red keeps the other: a landing that re
   await gateRed(e, 'other', RED_TEST)
   const lock = readRedLock(e.lockFile)!
   assert.equal(lock.token, e.token, 'the same lock, so the waiver still holds')
-  assert.match(lock.text, /^failed_tests=tests\/b\.test\.ts,tests\/t\.test\.ts$/m)
+  assert.match(lock.text, /^failed_tests=tests\/t\.test\.ts\nheld_tests=tests\/b\.test\.ts$/m)
 
   const bRed = async (r: RerunReq) =>
     conclusive(Object.fromEntries(r.files.filter(f => f === B).map(f => [f, ['case']])))
@@ -320,13 +327,95 @@ test('a full-sweep re-stamp naming tests only keeps the red checks, each still r
     })
   assert.equal(sweep([]).kind, 'locked')
   sweep(['static: a'])
-  sweep(['static: a']) // a red named twice is held once
-  assert.ok(readRedLock(e.lockFile)!.text.includes(`\nfailed_jobs=${COMMA_CHECK},static: a\n`))
+  sweep(['static: a']) // seen twice, still not held
+  const { text } = readRedLock(e.lockFile)!
+  assert.ok(
+    text.includes('\nfailed_jobs=static: a\n') && text.includes(`\nheld_jobs=${COMMA_CHECK}\n`),
+  )
   const rerunChecksOnBase = async ({ phases }: { phases: readonly string[] }) =>
     conclusive({ failing: new Map(phases.filter(p => p === COMMA_CHECK).map(p => [p, true])) })
   const log = await land(e, 'fix', { clearRedLockIf: e.token }, { rerunChecksOnBase })
   assert.ok(log.includes(`reason=still_red checks=${COMMA_CHECK}`), log)
   assert.ok(readRedLock(e.lockFile), 'main unlocked while a check it named is still red')
+})
+
+test('every reader picks red or held on purpose; a lock without the split names reds only', t => {
+  const e = setup(t)
+  const [A, B, C] = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts']
+  const stamp = (tests: readonly string[], checks: readonly string[]) =>
+    writeMainRedLock(e.lockFile, {
+      ...{ base: 'main', baseSha: e.git('rev-parse', 'fix'), at: '2026-12-29T00:00:00.000Z' },
+      ...{ tests, checks },
+    })
+  rmSync(e.lockFile)
+  stamp([A, B], [COMMA_CHECK, 'static: a'])
+  const before = readRedLock(e.lockFile)!.text
+  assert.doesNotMatch(before, /held_/, 'a first stamp holds nothing')
+  const old = parseRedLock(before)
+  assert.deepEqual([old.failedTests, old.heldTests, old.heldJobs], [[A, B], [], []])
+
+  stamp([B], ['static: a'])
+  const { text } = readRedLock(e.lockFile)!
+  const l = parseRedLock(text)
+  assert.deepEqual([l.failedTests, l.heldTests, l.failedJobs], [[B], [A], ['static: a']])
+  assert.ok(!l.heldJobs.includes('static: a'), 'a check seen red is not also shown as held')
+  assert.deepEqual(namedReds(l).tests, [B, A])
+  for (const c of [COMMA_CHECK, 'static: a']) assert.ok(redCheckLabels(text).includes(c), c) // the proof: both
+  const line = describeRedLock(e.lockFile) // status, waiver refusals, queue waits: both, told apart
+  assert.match(
+    line,
+    /; failed_tests=tests\/b\.test\.ts; held_jobs=.*; held_tests=tests\/a\.test\.ts$/,
+  )
+  const hold = (file: string) =>
+    redMainHold(
+      { preEnqueueReason: 'fast-test', preEnqueueFailedFiles: [file] },
+      {
+        ...{ stream: 's', lockFile: e.lockFile, branchFiles: () => null, say: () => {} },
+        mainAlone: () => assert.fail('the lock decides'),
+      },
+    )
+  assert.deepEqual(
+    [A, B, C].map(hold),
+    ['lock', 'lock', false],
+    'a bounce on a held test waits for main',
+  )
+
+  stamp([A, B], [COMMA_CHECK, 'static: a'])
+  assert.equal(readRedLock(e.lockFile)!.text, before, 'all red again: nothing is only held')
+})
+
+test('a proof re-stamps the lock only once a stamped test passed; an undecided test is never called red', async t => {
+  for (const stamped of ['passes', 'undecided'] as const) {
+    const e = setup(t, [], '// @kernel\n') // RED_TEST is kernel: red on any failure, which ends the runs
+    const B = 'tests/b.test.ts'
+    const base = { base: 'main', baseSha: e.git('rev-parse', 'main'), checks: [] }
+    writeMainRedLock(e.lockFile, { ...base, tests: [B], at: '2026-12-29T00:00:00.000Z' })
+    const rerunOnBase = async (r: RerunReq) =>
+      conclusive(
+        Object.fromEntries(
+          r.files.filter(f => f === RED_TEST || stamped === 'undecided').map(f => [f, ['case']]),
+        ),
+      )
+    const log = await land(e, 'other', { clearRedLockIf: e.token }, { rerunOnBase })
+    const lock = parseRedLock(readRedLock(e.lockFile)!.text)
+    const landed = e.git('rev-parse', 'main')
+    assert.deepEqual(
+      [lock.sha, lock.failedTests, lock.heldTests],
+      stamped === 'passes' ? [landed, [RED_TEST], [B]] : [base.baseSha, [B], [RED_TEST]],
+      log,
+    )
+    assert.equal(
+      lock.locked_at,
+      '2026-12-29T00:00:00.000Z',
+      'how long main is locked stays readable',
+    )
+    const proof = lastRedLockProof(e.lockFile, readRedLock(e.lockFile)!)
+    assert.deepEqual(
+      [proof?.sha, proof?.retryAt],
+      [landed, null],
+      'settled on this head either way',
+    )
+  }
 })
 
 test('real CLI: an unrelated landing keeps the lock, then the fix lands and clears it', t => {

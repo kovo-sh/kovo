@@ -41,7 +41,7 @@
  * proven on the current head when it owes that (merge-train-red-revert-landing.mts `proveOwedRedLock`: once per head) and
  * cleared once all it names passes there.
  *
- * Each lock (lock id + source + red sha + failing tests) is attempted once: the outcome is persisted in
+ * Each lock (lock id + source + red sha + failing tests, never its held ones) is attempted once: the outcome is persisted in
  * `<gate state>/red-revert.json` and reported by `merge-queue-daemon.mjs --status` (`RED_REVERT_*` line). An attempt
  * the daemon's stop signal killed (QA f25ef5ceb: operator stop / consumer shutdown SIGTERMs probes and the gate) has
  * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted. So is an
@@ -601,6 +601,7 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
   const lock = parseRedLock(onDisk.text)
   const source = lock.source ?? ''
   const redSha = lock.sha ?? ''
+  // Only what is red on the lock's `sha=`: a held test may pass there, and a mixed set bisects to nothing.
   const tests = [
     ...new Set(lock.failedTests.filter(t => TEST_FILE_RE.test(t) && !t.split('/').includes('..'))),
   ].sort()

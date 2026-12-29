@@ -9,6 +9,10 @@
  * Also: no verdict of the lane is final while the lock is live. Whatever ended the attempt, the lock owes a proof on
  * main's current head (main-red-lock-proof.mts), again once main moved, so a green main never stays locked; one head is
  * settled once, and a lock another writer stamped is never proven.
+ *
+ * And a lock that names several reds: the lane searches the culprit of what is red on the lock's `sha=` only. A test the
+ * lock merely holds (red under an older stamp) never blocks that search, still blocks the clear, and gets its own search
+ * once the newest red is gone.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -25,6 +29,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { clearProvenRedLock } from '../scripts/lib/main-red-lock-proof.mts'
+import { readRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import { writeMainRedLock } from '../scripts/lib/merge-batch-main-red.mts'
+import { parseRedLock } from '../scripts/lib/merge-train-red-lock.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import {
   attemptRedRevert,
@@ -32,6 +39,7 @@ import {
   settleOwedReopen,
 } from '../scripts/lib/merge-train-red-revert.mts'
 import {
+  type RedRevertRecord,
   readRedRevertRecord,
   recordState,
   redRevertStatusLine,
@@ -46,6 +54,8 @@ const IDENTITY = {
   GIT_CONFIG_NOSYSTEM: '1',
 }
 const TEST_FILE = 'tests/x.test.ts'
+/** A second test, for locks that name two; green unless a case breaks it. */
+const OTHER = 'tests/other.test.ts'
 
 /** `main` red by one landed ticket, its lock, its queue, and a revert gate that lands (or, `spawnFails`, never runs). */
 function rig(t: TestContext) {
@@ -67,7 +77,7 @@ function rig(t: TestContext) {
       .toString()
       .trim()
   git('init', '-q', '-b', 'main')
-  writeFileSync(join(repo, TEST_FILE), 'ok\n')
+  for (const f of [TEST_FILE, OTHER]) writeFileSync(join(repo, f), 'ok\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'green')
   const green = git('rev-parse', 'HEAD')
@@ -109,10 +119,8 @@ function rig(t: TestContext) {
     // The tree is the test: red wherever x.test.ts is broken, on any host (first and second-host confirmation).
     rerunOnBase: async req => {
       req.ranOn(req.scope.kind === 'any' ? 'h1' : 'h2')
-      const body = git('show', `${req.baseSha}:${TEST_FILE}`)
-      const failed: Record<string, readonly string[]> =
-        body === 'broken' ? { [TEST_FILE]: ['case'] } : {}
-      return conclusive(failed)
+      const red = req.files.filter(f => git('show', `${req.baseSha}:${f}`) === 'broken')
+      return conclusive(Object.fromEntries(red.map(f => [f, ['case']])))
     },
     runMergeBatch: async branch => {
       gateCalls.push(branch)
@@ -407,5 +415,129 @@ test('main that moves during its proof is not cleared on the head it left', asyn
   assert.ok(existsSync(r.lockFile), `cleared on a head main had left:\n${r.log()}`)
   await r.wake()
   assert.match(r.log(), new RegExp(`RED_LOCK_KEPT .*sha=${moved.slice(0, 12)} reason=still_red`))
+  assert.ok(existsSync(r.lockFile))
+})
+
+/**
+ * `lockRig` whose main got a second landing that breaks OTHER, then a ticketed fix-forward writing `fixed`. The gate lands
+ * the revert on main and proves the lock there, as merge-batch does (merge-batch-finish.mts).
+ */
+function twoRedRig(t: TestContext, fixed: readonly string[]) {
+  const r = lockRig(t)
+  const land = (branch: string, files: readonly string[], body: string) => {
+    r.git('checkout', '-q', '-b', branch)
+    for (const f of files) writeFileSync(join(r.deps.repo, f), `${body}\n`)
+    r.git('commit', '-q', '--allow-empty', '-am', `${branch}: ${files.join(' ')} ${body}`)
+    const sha = r.git('rev-parse', 'HEAD')
+    r.git('checkout', '-q', 'main')
+    r.git('merge', '-q', '--no-ff', '-m', `Merge ${branch}`, branch)
+    const landedSha = r.git('rev-parse', 'HEAD')
+    const q = JSON.parse(readFileSync(r.queueFile, 'utf8')) as { entries: object[] }
+    q.entries.push({ branch, sha, state: 'landed', landedSha })
+    writeFileSync(r.queueFile, JSON.stringify(q))
+    return landedSha
+  }
+  const breaksOther = land('agents/breaks-other', [OTHER], 'broken')
+  const fixHead = land('agents/fix-forward', fixed, 'fixed')
+  const deps: RedRevertDeps = {
+    ...r.deps,
+    runMergeBatch: async (branch, sha, token) => {
+      r.gateCalls.push(branch)
+      r.git('merge', '-q', '--ff-only', branch)
+      await r.deps.clearProvenLock(cur => cur.token === token, sha)
+      return { verdict: 'reported', status: 'MERGED', sha, note: '', fault: null }
+    },
+  }
+  rmSync(r.lockFile)
+  const stamp = (baseSha: string, tests: readonly string[], checks: readonly string[] = []) =>
+    writeMainRedLock(r.lockFile, { base: 'main', baseSha, tests, checks, at: deps.now() })
+  const onMain = () => [TEST_FILE, OTHER].map(f => r.git('show', `main:${f}`))
+  const named = () => {
+    const { sha, failedTests, heldTests } = parseRedLock(readFileSync(r.lockFile, 'utf8'))
+    return { sha, failedTests, heldTests }
+  }
+  const culpritOf = (rec: RedRevertRecord | null) =>
+    rec?.outcome === 'REVERTED' ? rec.culprit : `${rec?.outcome}\n${r.log()}`
+  return { ...r, deps, breaksOther, fixHead, stamp, onMain, named, culpritOf }
+}
+
+test('a lock re-stamped on a head that repaired one named test still reverts the culprit of the other', async t => {
+  const r = twoRedRig(t, [TEST_FILE])
+  r.stamp(r.breaksOther, [TEST_FILE, OTHER])
+  r.stamp(r.fixHead, [OTHER]) // the full sweep of the fix-forward's head confirmed only OTHER red there
+  assert.deepEqual(r.named(), { sha: r.fixHead, failedTests: [OTHER], heldTests: [TEST_FILE] })
+  assert.equal(r.culpritOf(await attemptRedRevert(r.deps)), r.breaksOther)
+  assert.deepEqual(r.onMain(), ['fixed', 'ok'])
+  assert.equal(existsSync(r.lockFile), false, r.log())
+})
+
+test('clean twin: a re-stamped lock whose tests all pass on its head reverts nothing', async t => {
+  const r = twoRedRig(t, [TEST_FILE, OTHER])
+  r.stamp(r.breaksOther, [TEST_FILE, OTHER])
+  r.stamp(r.fixHead, [OTHER]) // a bad sweep host
+  const rec = await attemptRedRevert(r.deps)
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'red_sha_not_red', r.log())
+  assert.deepEqual(r.gateCalls, [])
+  assert.equal(r.git('rev-parse', 'main'), r.fixHead)
+})
+
+test('a held test still red after the newest culprit is reverted keeps the lock, and then gets its own revert', async t => {
+  const r = twoRedRig(t, [])
+  r.stamp(r.red, [TEST_FILE])
+  const token = readRedLock(r.lockFile)?.token
+  r.stamp(r.fixHead, [OTHER])
+  assert.equal(r.culpritOf(await attemptRedRevert(r.deps)), r.breaksOther, 'the newest red first')
+  assert.deepEqual(r.onMain(), ['broken', 'ok'])
+  const head = r.git('rev-parse', 'main')
+  assert.deepEqual(r.named(), { sha: head, failedTests: [TEST_FILE], heldTests: [OTHER] })
+  assert.equal(readRedLock(r.lockFile)?.token, token, 'the same lock')
+
+  assert.equal(r.culpritOf(await attemptRedRevert(r.deps)), r.red, 'then the held one')
+  assert.deepEqual(r.onMain(), ['ok', 'ok'])
+  assert.equal(existsSync(r.lockFile), false, r.log())
+})
+
+test('a held test that cannot be reverted is searched once per red set, not on every wake or head', async t => {
+  const r = twoRedRig(t, [])
+  r.stamp(r.red, [TEST_FILE])
+  r.stamp(r.fixHead, [OTHER])
+  const deps = { ...r.deps, greenBound: () => null }
+  await attemptRedRevert(deps) // no revert; both are red on the head, so the newest red's one attempt stands
+  assert.deepEqual(r.named(), { sha: r.fixHead, failedTests: [OTHER], heldTests: [TEST_FILE] })
+  writeFileSync(join(r.deps.repo, OTHER), 'fixed\n')
+  r.git('commit', '-q', '-am', 'OTHER repaired by hand')
+  const head = r.git('rev-parse', 'HEAD')
+  assert.equal(await r.wake(deps), null)
+  assert.deepEqual(r.named(), { sha: head, failedTests: [TEST_FILE], heldTests: [OTHER] })
+  const rec = await r.wake(deps)
+  assert.deepEqual(rec?.tests, [TEST_FILE], 'its own search')
+  const runs = r.count.runs
+  assert.equal(await r.wake(deps), null)
+  assert.equal(r.count.runs, runs, 'one head, one proof')
+  r.git('commit', '-q', '--allow-empty', '-m', 'main moves, the same test stays red')
+  assert.equal(await r.wake(deps), null, 'no second search')
+  assert.equal(r.named().sha, head)
+  assert.ok(r.count.runs > runs && existsSync(r.lockFile), 'proven again on the new head')
+})
+
+test('a pending revert retry is not lost to the proof that finds a held test red too', async t => {
+  const r = twoRedRig(t, [])
+  r.stamp(r.red, [TEST_FILE])
+  r.stamp(r.fixHead, [OTHER])
+  const spawnFails: RedRevertDeps['runMergeBatch'] = async () => {
+    throw new Error('spawn merge-batch: spawn EAGAIN')
+  }
+  const first = await attemptRedRevert({ ...r.deps, runMergeBatch: spawnFails })
+  assert.equal(first?.outcome, 'INFRA_RETRY', r.log())
+  assert.equal(r.culpritOf(await r.wake(r.deps)), r.breaksOther)
+})
+
+test('a lock written before the split searches as before: every named test must be red on its sha', async t => {
+  const r = twoRedRig(t, [])
+  writeFileSync(r.lockFile, LOCK(r.fixHead, `failed_tests=${OTHER},${TEST_FILE}`))
+  assert.deepEqual(r.named().heldTests, [])
+  const rec = await attemptRedRevert(r.deps)
+  assert.deepEqual(rec?.tests, [OTHER, TEST_FILE])
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'ambiguous', r.log())
   assert.ok(existsSync(r.lockFile))
 })
