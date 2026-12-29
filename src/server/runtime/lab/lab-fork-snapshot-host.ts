@@ -20,7 +20,7 @@ import { LAB_EXT_DIR, LAB_EXT_PIPES } from '../../../../packages/cli/src/lab-ext
 import {
   SNAPSHOT_HOST_MANIFESTS,
   snapshotBundleGaps,
-  vmArch,
+  snapshotHostTarget,
 } from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
@@ -51,6 +51,7 @@ import type { ClonePeerTarget, ClonePeerTransport, GuestPeer } from './vm/vm-clo
 import { errorText } from './vm/vm-guest-engine.ts'
 import type { ColdDockerFallback, KvmSnapshotHost } from './vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS, readVmGuestImage } from './vm/vm-guest-image.ts'
+import { kvmGuestShape } from './vm/vm-machine-spec.ts'
 import { isTcpPort } from './vm/vm-podman-peer-relay.ts'
 
 /** One message per attested peer the engine could not be asked about: `{ by, peer, detail }`. */
@@ -108,22 +109,21 @@ const cold = (detail: string): ColdDockerFallback => ({ kind: 'cold_docker_only'
 export async function probeCloningHost(
   kovoHome: string,
 ): Promise<CloningHost | ColdDockerFallback> {
-  const arch = vmArch(process.arch)
-  if (arch === null) return cold(`cpu_unsupported: no bundle is pinned for ${process.arch}`)
-  // Its boot sector and loader are BIOS code (`vm-guest-image.ts`).
-  if (arch !== 'x86_64')
-    return cold(`cpu_unsupported: the guest image boots on x86_64, not ${arch}`)
-  const image = await readVmGuestImage(kovoHome)
+  // Only Linux on KVM: a Mac is refused here, Apple Silicon as `hvf_not_enabled`.
+  const target = snapshotHostTarget(process.platform, process.arch)
+  if (target.kind === 'unsupported') return cold(`${target.gap.reason}: ${target.gap.detail}`)
+  const { arch } = target
+  const image = await readVmGuestImage(kovoHome, arch)
   if (image.kind === 'not_provisioned') return cold(`guest_image_missing: ${image.detail}`)
-  const { path, sha256, agentKey } = image
+  const { path, sha256, boot, agentKey } = image
   const { qemuVersion } = SNAPSHOT_HOST_MANIFESTS[arch]
   const vm = await probeHostVmCapability({
     ...{ platform: process.platform, arch, kvmDevice: '/dev/kvm' },
     artifactRoot: join(kovoHome, 'vm', 'snapshot-host', qemuVersion),
-    guestImage: { path, sha256 },
+    guestImage: { path, sha256, boot },
   })
   if (vm.kind === 'cold_docker_only') return cold(`${vm.reason}: ${vm.detail}`)
-  if (vm.kind === 'hvf_snapshot') return cold('cpu_unsupported: no guest image boots under HVF')
+  if (vm.kind === 'hvf_snapshot') return cold('hvf_not_enabled: no guest image is cloned under HVF')
   const [gap] = await snapshotBundleGaps({ fs }, { kovoHome })
   if (gap !== undefined) return cold(`${gap.reason}: ${gap.detail}`)
   return { kind: 'cloning_host', vm, agentKey }
@@ -493,10 +493,10 @@ export async function eligibleOn(
   // Short (`sun_path`), and the grammar of a VM refuses the RAM-backed `/tmp`.
   const socketBaseDir = env.XDG_RUNTIME_DIR ?? '/var/tmp'
   const guest = {
-    shape: {
+    shape: kvmGuestShape(host.vm.arch, {
       cpus: Math.min(availableParallelism(), Math.ceil(cpus) + 1),
       memoryMiB: Math.ceil(memoryBytes / MIB) + GUEST_SYSTEM_MIB,
-    },
+    }),
     ...{ ...VM_GUEST_PORTS, agentKey: host.agentKey },
   }
   const pod = snapshotPodOf(candidate, guest, peers.standIns)
