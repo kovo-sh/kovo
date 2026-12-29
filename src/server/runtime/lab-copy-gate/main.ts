@@ -42,7 +42,10 @@ const server = createServer((request, response) => {
 for (const name of ['SIGTERM', 'SIGINT'] as const)
   process.once(name, () => {
     server.close()
-    void gate.stop().then(() => process.exit(0))
+    void gate.stop().then(() => {
+      server.closeAllConnections()
+      process.exit(0)
+    })
   })
 // What could not be removed is no reason to take no requests: the next start, or a `remove` of the lab, tries again.
 await gate.recover().catch((err: unknown) => setup.log('left_behind', err))

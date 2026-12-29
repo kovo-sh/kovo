@@ -40,26 +40,30 @@ const talk = (port, onData, held) =>
 const postgres = (sql, held) => {
   let asked = false,
     value = null
-  return talk(5432, (b, socket, done) => {
-    while (b.length >= 5 && b.length >= 1 + b.readUInt32BE(1)) {
-      const size = 1 + b.readUInt32BE(1),
-        type = String.fromCharCode(b[0]),
-        body = b.subarray(5, size)
-      if (type === 'E') done(new Error(body.toString()))
-      if (type === 'D') value = body.subarray(6, 6 + body.readInt32BE(2)).toString()
-      if (type === 'Z' && asked) done(null, value)
-      if (type === 'Z' && !asked) {
-        asked = true
-        const q = Buffer.from(sql + '\0'),
-          h = Buffer.alloc(5)
-        h[0] = 81
-        h.writeUInt32BE(4 + q.length, 1)
-        socket.write(Buffer.concat([h, q]))
+  return talk(
+    5432,
+    (b, socket, done) => {
+      while (b.length >= 5 && b.length >= 1 + b.readUInt32BE(1)) {
+        const size = 1 + b.readUInt32BE(1),
+          type = String.fromCharCode(b[0]),
+          body = b.subarray(5, size)
+        if (type === 'E') done(new Error(body.toString()))
+        if (type === 'D') value = body.subarray(6, 6 + body.readInt32BE(2)).toString()
+        if (type === 'Z' && asked) done(null, value)
+        if (type === 'Z' && !asked) {
+          asked = true
+          const q = Buffer.from(sql + '\0'),
+            h = Buffer.alloc(5)
+          h[0] = 81
+          h.writeUInt32BE(4 + q.length, 1)
+          socket.write(Buffer.concat([h, q]))
+        }
+        b = b.subarray(size)
       }
-      b = b.subarray(size)
-    }
-    return b
-  }, held)
+      return b
+    },
+    held,
+  )
 }
 const mysql = (sql, held) => {
   let step = 'hello',
@@ -70,36 +74,40 @@ const mysql = (sql, held) => {
     h[3] = seq
     socket.write(Buffer.concat([h, body]))
   }
-  return talk(3306, (b, socket, done) => {
-    while (b.length >= 4 && b.length >= 4 + b.readUIntLE(0, 3)) {
-      const size = 4 + b.readUIntLE(0, 3),
-        body = b.subarray(4, size)
-      if (body[0] === 255) done(new Error(body.toString('latin1')))
-      else if (step === 'hello') {
-        const head = Buffer.alloc(32)
-        head.writeUInt32LE(0x8 | 0x200 | 0x8000 | 0x80000, 0)
-        head[8] = 45
-        send(socket, 1, Buffer.concat([head, Buffer.from('root\0\0app\0')]))
-        step = 'login'
-      } else if (step === 'login') {
-        if (body[0] === 254) send(socket, b[3] + 1, Buffer.alloc(0))
-        else if (body[0] === 0) {
-          send(socket, 0, Buffer.from('\x03' + sql))
-          step = 'answer'
+  return talk(
+    3306,
+    (b, socket, done) => {
+      while (b.length >= 4 && b.length >= 4 + b.readUIntLE(0, 3)) {
+        const size = 4 + b.readUIntLE(0, 3),
+          body = b.subarray(4, size)
+        if (body[0] === 255) done(new Error(body.toString('latin1')))
+        else if (step === 'hello') {
+          const head = Buffer.alloc(32)
+          head.writeUInt32LE(0x8 | 0x200 | 0x8000 | 0x80000, 0)
+          head[8] = 45
+          send(socket, 1, Buffer.concat([head, Buffer.from('root\0\0app\0')]))
+          step = 'login'
+        } else if (step === 'login') {
+          if (body[0] === 254) send(socket, b[3] + 1, Buffer.alloc(0))
+          else if (body[0] === 0) {
+            send(socket, 0, Buffer.from('\x03' + sql))
+            step = 'answer'
+          }
+        } else if (step === 'answer') {
+          if (body[0] === 0) done(null, null)
+          else step = 'column'
+        } else if (step === 'column') step = 'columnsEnd'
+        else if (step === 'columnsEnd') step = 'row'
+        else if (step === 'row') {
+          value = body.subarray(1).toString()
+          done(null, value)
         }
-      } else if (step === 'answer') {
-        if (body[0] === 0) done(null, null)
-        else step = 'column'
-      } else if (step === 'column') step = 'columnsEnd'
-      else if (step === 'columnsEnd') step = 'row'
-      else if (step === 'row') {
-        value = body.subarray(1).toString()
-        done(null, value)
+        b = b.subarray(size)
       }
-      b = b.subarray(size)
-    }
-    return b
-  }, held)
+      return b
+    },
+    held,
+  )
 }
 const lock = {}
 const LOCK = {
@@ -179,8 +187,10 @@ http
         const tries = searchParams.getAll('at').map(async at => [at, await reach(...at.split('|'))])
         return res.end(JSON.stringify(Object.fromEntries(await Promise.all(tries))))
       }
-      if (pathname === '/lock') return res.end(JSON.stringify({ locked: (await run(LOCK, lock)) ?? true }))
-      if (pathname === '/unlock') return res.end(JSON.stringify({ locked: lock.socket.destroy() === null }))
+      if (pathname === '/lock')
+        return res.end(JSON.stringify({ locked: (await run(LOCK, lock)) ?? true }))
+      if (pathname === '/unlock')
+        return res.end(JSON.stringify({ locked: lock.socket.destroy() === null }))
       const sold = await shop(req.method, pathname, req.headers.authorization)
       if (sold !== null) {
         res.writeHead(sold[0], { 'content-type': 'application/json' })

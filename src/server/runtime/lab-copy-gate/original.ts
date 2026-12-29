@@ -140,13 +140,14 @@ function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string,
 }
 
 /** The log drivers that keep a container's output with the engine, where it goes when the container is removed. */
-const LOGS_THAT_STAY = ['json-file', 'local', 'none']
+type LogThatStays = 'json-file' | 'local' | 'none'
+const LOGS_THAT_STAY: ReadonlySet<string> = new Set<LogThatStays>(['json-file', 'local', 'none'])
 
 /** The original's own log settings. One that sends its output elsewhere would be a way out for a copy: that one has no log. */
 function logConfigOf(host: Record<string, unknown>): Record<string, unknown> {
   const config = asRecord(host.LogConfig)
   const type = asText(config.Type)
-  return type === '' || LOGS_THAT_STAY.includes(type) ? config : { Type: 'none' }
+  return type === '' || LOGS_THAT_STAY.has(type) ? config : { Type: 'none' }
 }
 
 /** A path as the engine writes it in its list of mounts, however the lab file does. */

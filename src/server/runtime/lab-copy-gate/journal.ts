@@ -13,11 +13,13 @@ import type { CopyId, FrozenId, LabName } from '../../../domain/lab-copies.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import { asRecord } from './refusal.ts'
 
-const KINDS = ['container', 'network', 'volume', 'image'] as const
+type Kind = 'container' | 'network' | 'volume' | 'image'
+const KINDS: ReadonlySet<unknown> = new Set<Kind>(['container', 'network', 'volume', 'image'])
+const isKind = (value: unknown): value is Kind => KINDS.has(value)
 
 /** One thing in the engine that a gate made. */
 export interface Thing {
-  readonly kind: (typeof KINDS)[number]
+  readonly kind: Kind
   readonly name: string
 }
 
@@ -42,9 +44,8 @@ export const isNameOf = (name: string, owner: string): boolean =>
   name.length > nameOf(owner, '').length
 
 function madeOf(raw: unknown): Made[] {
-  const { kind: said, name, lab, owner } = asRecord(raw)
-  const kind = KINDS.find(one => one === said)
-  if (kind === undefined || typeof name !== 'string' || !isLabName(lab)) return []
+  const { kind, name, lab, owner } = asRecord(raw)
+  if (!isKind(kind) || typeof name !== 'string' || !isLabName(lab)) return []
   if (!(isFrozenId(owner) || isCopyId(owner)) || !isNameOf(name, owner)) return []
   return [{ kind, name, lab, owner }]
 }
