@@ -36,7 +36,7 @@ function apps(t) {
   Object.assign(h.setup, {
     gitTopLevel,
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
-    stopLab: async () => ({ kind: 'stopped' }),
+    restLab: async () => ({ kind: 'stopped' }),
     resolveChoice: async (_ctx, choice) => ({
       kind: 'resolved',
       app: { kind: 'repo', path: choice.path ?? choice.pick.path },

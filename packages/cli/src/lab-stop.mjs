@@ -1,6 +1,6 @@
-// Stop a lab and keep it: `kovo down` does it to every running lab, `kovo uninstall` without `--purge` to every lab, and
-// `kovo setup` to the lab of an app the user moved on from. `kovo lab stop` does it to one lab, which then stays stopped until
-// somebody starts it (`restLab`). The containers and their data stay, so the normal restore
+// Stop a lab and keep it. `kovo down` does it to every running lab, and its next start brings them back (`stopLab`). `kovo lab stop`
+// does it to one lab, `kovo setup` to the lab of an app the user moved on from, and `kovo uninstall` without `--purge` to every lab:
+// those stay stopped until somebody starts them (`restLab`). The containers and their data stay, so the normal restore
 // (`lab-restore.mjs`) starts the lab again, as it does after a computer restart. (`kovo lab down` and
 // `kovo uninstall --purge` are the ones that remove a lab.)
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
@@ -220,7 +220,8 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
 }
 
 /**
- * Stop every lab of this Kovo and keep it for a later install (`kovo uninstall` without `--purge`).
+ * Stop every lab of this Kovo and keep it for a later install (`kovo uninstall` without `--purge`). Until then nothing starts one: the
+ * user's own Docker goes on without Kovo.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {(project: string) => boolean} isOurs
  * @returns {Promise<{ kind: 'done', labs: KeptLab[] } | { kind: 'failed', reason: string }>}
  */
@@ -232,7 +233,7 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
   for (const project of found.projects.filter(isOurs)) {
     const repo = labFolder(ctx, home, project)
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
-    labs.push({ project, repo, stop: await stopLab(ctx, engine, home, project) })
+    labs.push({ project, repo, stop: await restLab(ctx, engine, home, project, 'end') })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }
