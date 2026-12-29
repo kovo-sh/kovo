@@ -70,6 +70,7 @@ function surface() {
         status,
         locationTemplate: null,
         wireObservedServedIdParams: [],
+        attestedOwners: [],
         universe,
       }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }

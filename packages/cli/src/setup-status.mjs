@@ -4,6 +4,7 @@ import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
+import { keyReceived, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -31,7 +32,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
     const onDisk = loadSetupState(home, ctx.now())
     const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
-    const state = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
+    const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
+    // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
+    const received = keyReceived(home)
+    const state = received ? withReceivedKey(recorded) : recorded
     // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
     const lab = labReturn(home, state, ctx.now())
     const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
@@ -115,6 +119,12 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         )
       }
       labSays = unreadRestoreWarnings(home, state) ?? []
+    }
+    if (data.complete && received) {
+      const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
+      return emit('ok', 'Run setup to save the new key.', { ...data, complete: false, next }, [
+        remediation('Save the new OpenRouter key', STEP_COMMAND_RESUME),
+      ])
     }
     // Setup's last check, as setup remembers it: only setup starts a scan worker.
     const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null

@@ -199,7 +199,8 @@ for (const [balance, code] of [
       request: creditHttp(balance),
       setup: {
         promptKey: async () => ({ kind: 'key', key: KEY }),
-        connectOpenRouter: undefined,
+        prepareOpenRouter: undefined,
+        saveOpenRouter: undefined,
       },
     })
     assert.equal(typed.code, 0, typed.stderr)

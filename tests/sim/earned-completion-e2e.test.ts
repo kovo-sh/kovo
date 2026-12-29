@@ -89,6 +89,7 @@ const answer = (ledger: RunSurfaceLedger, path: string): void =>
     status: 403,
     locationTemplate: null,
     wireObservedServedIdParams: [],
+    attestedOwners: [],
     workerId: 'w1',
     roundId: 'r1',
     liveExemplar: null,

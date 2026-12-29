@@ -1,14 +1,14 @@
 // @ts-check
 // `kovo setup` step helpers: remediation shapes, the model_key step (piped key or background browser sign-in) and
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
-import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
-import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { keyReceived } from './model-key-state.mjs'
+import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
-import { SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
-import { signInFailureMessage } from './signin-failure.mjs'
+import { isPassed, loadSetupState, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
+import { recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -126,16 +126,16 @@ export function keyRedoData(state, outcome) {
 }
 
 /**
- * Where this run's OpenRouter key comes from, in precedence order: a key a browser sign-in already staged (Windows),
- * a key typed at `--key-prompt`, a key piped into `--key-stdin`, OPENROUTER_API_KEY, else a browser sign-in.
+ * Where this run's OpenRouter key comes from, in precedence order: a key typed at `--key-prompt` or piped into `--key-stdin` in
+ * this call (both are kept by now), a key kept earlier, OPENROUTER_API_KEY, else a browser sign-in.
  * @param {{env: Record<string, string | undefined>}} ctx @param {string} home
  * @param {{'key-prompt'?: unknown, 'key-stdin'?: unknown}} flags
  * @returns {'staged'|'typed'|'piped'|'env'|'browser'}
  */
 export function modelKeySource(ctx, home, flags) {
-  if (existsSync(pendingKeyFile(home))) return 'staged'
   if (flags['key-prompt']) return 'typed'
   if (flags['key-stdin']) return 'piped'
+  if (keyReceived(home)) return 'staged'
   if (String(ctx.env.OPENROUTER_API_KEY ?? '').trim()) return 'env'
   return 'browser'
 }
@@ -144,7 +144,7 @@ export function modelKeySource(ctx, home, flags) {
 export function modelKeyProgress(source) {
   switch (source) {
     case 'staged':
-      return 'Saving the OpenRouter key from your browser sign-in'
+      return 'Saving the OpenRouter key Kovo received from your browser sign-in or your terminal'
     case 'typed':
       return 'Saving the OpenRouter key you typed'
     case 'piped':
@@ -159,8 +159,27 @@ export function modelKeyProgress(source) {
 }
 
 /**
- * Connect the key from `modelKeySource`; the piped, typed and environment keys are checked synchronously, the browser
- * sign-in runs in the background (never blocks, opens nothing).
+ * Save the kept key through the server that runs now. A key the server itself does not take is dropped, or every later call would
+ * try it again; when the server was not reached, the key stays.
+ */
+async function saveKeptKey(ctx, home, conn, deps) {
+  const kept = pendingKeyRecord(home)
+  const saved = await deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
+  if (saved.kind !== 'blocked' || !saved.answered) return saved
+  dropPendingKey(home, kept)
+  // With the step passed, an earlier key (or the "later") is still what counts.
+  if (!isPassed(loadSetupState(home, ctx.now()).steps.model_key))
+    recordSignInFailure(home, { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString() }, ctx.now())
+  return {
+    ...saved,
+    reason: `${saved.reason} Kovo did not keep that key: sign in again, or give another one.`,
+    remediation: [{ title: 'Sign in to OpenRouter again', command: STEP_COMMAND_RESUME }],
+  }
+}
+
+/**
+ * Connect the key from `modelKeySource`: a kept key (`setup-kept-key.mjs` `keepGivenKey`) is saved, the environment's is checked
+ * and saved, and the browser sign-in runs in the background (never blocks, opens nothing).
  * @param {boolean} inChat the user's coding agent, not this call, explains the sign-in (see `browserSignIn`)
  * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
  *   | {kind:'remote', reason:string, action:string, command:string} | {kind:'in_chat'}
@@ -171,11 +190,11 @@ export async function connectModel(ctx, home, flags, deps, inChat) {
   const source = modelKeySource(ctx, home, flags)
   switch (source) {
     case 'staged':
-      return deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
     case 'typed':
     case 'piped':
+      return saveKeptKey(ctx, home, conn, deps)
     case 'env':
-      return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'] })
+      return deps.connectOpenRouter(ctx, conn, { keyStdin: false })
     case 'browser': {
       const signed = await deps.browserSignIn(ctx, home, {
         sink: 'save',

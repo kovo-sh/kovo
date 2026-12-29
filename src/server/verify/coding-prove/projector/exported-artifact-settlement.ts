@@ -5,8 +5,9 @@
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
+  canaryEchoesOf,
   exportedArtifactCitedArms,
-  exportedArtifactUnarmedLabel,
+  exportedArtifactUnarmedBranch,
   grantWindowIntrudersOf,
   type ExportedArtifactArming,
   type ExportedArtifactMode,
@@ -41,6 +42,8 @@ export function settlePreparedExportedArtifact(
   const { mode, arming } = prepared
   const probePath = normalizePathTemplate(prepared.probePath)
   if (arming.kind === 'unarmed') {
+    const branch = exportedArtifactUnarmedBranch(arming.reason)
+    const stage = `causal_exported_artifact_unarmed.${branch}`
     if (arming.reason.kind === 'outsider_export_denial_missing') {
       const { outsider, unrefused } = arming.reason
       return rejectedSettlement(
@@ -51,6 +54,7 @@ export function settlePreparedExportedArtifact(
           `the owner request that creates the file (another method or path than the download), one ${outsider} is ` +
           `refused with 401, 403 or 404: await kovo.control('outsiderExportDenied', () => ` +
           `kovo.user('${outsider}').fetch(exportUrl, init)).`,
+        stage,
       )
     }
     if (arming.reason.kind === 'anon_denial_missing') {
@@ -62,16 +66,19 @@ export function settlePreparedExportedArtifact(
           `the other anonymous send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as ${arm} an ` +
           `owner request on the protected route (another method or path than the download) that answers 401 or 403 ` +
           `without a login, and record that refusal after the probe: await kovo.control('anonControl', () => ` +
-          `kovo.users.anon.fetch(protectedUrl, init)).`,
+          `kovo.users.anon.fetch(protectedUrl, init)).` +
+          (arm === 'plant'
+            ? " The host sends the plant's anonymous replay itself: no request after the plant may send the canary."
+            : ''),
+        stage,
       )
     }
-    const label = exportedArtifactUnarmedLabel(arming.reason)
     const detail = arming.reason.kind === 'control_send_failed' ? ` (${arming.reason.error})` : ''
     return rejectedSettlement(
       probePath,
       'causal_exported_artifact_unarmed',
-      `Host custody could not arm the exported-artifact read: ${label}${detail}.`,
-      `causal_exported_artifact_unarmed.${label}`,
+      `Host custody could not arm the exported-artifact read: ${branch}${detail}.`,
+      stage,
     )
   }
   const { request } = arming
@@ -92,7 +99,7 @@ export function settlePreparedExportedArtifact(
   if (!result.ok)
     return withRejectFacts(
       causalMissRejection(probePath, result),
-      grantWindowIntrudersOf(core.kernel, request, result),
+      grantWindowIntrudersOf(core.kernel, request, result) ?? canaryEchoesOf(request, result),
     )
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,

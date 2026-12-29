@@ -25,7 +25,8 @@ import type {
   ProtocolResponseView,
   TargetResponseDecode,
 } from '../operation-types.ts'
-import { classifyTypedDenialEnvelope, isRecord } from '../wire-error.ts'
+import { classifyTypedDenialEnvelope } from '../typed-denial-envelope.ts'
+import { isRecord } from '../wire-error.ts'
 import {
   bodyJsonOf,
   MAX_JSON_PARSE_CHARS,

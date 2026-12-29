@@ -219,6 +219,7 @@ async function setupKey(t, flag, seams) {
   }
   const setup = {
     ...seams,
+    prepareOpenRouter: undefined,
     stageModel: async (_ctx, _home, prepared) => void kept.push(prepared.key),
   }
   const piped = flag === '--key-stdin' ? `${KEY}\n` : ''

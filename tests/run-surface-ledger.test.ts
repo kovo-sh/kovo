@@ -32,6 +32,7 @@ const sighting = (exchangeId: string, persona: string, status: number) => ({
   authenticated: persona !== 'anonymous',
   locationTemplate: null,
   wireObservedServedIdParams: [],
+  attestedOwners: [],
   workerId: 'w1',
   roundId: 'r1',
 })

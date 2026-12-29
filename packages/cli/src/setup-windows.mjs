@@ -1,18 +1,17 @@
 // Windows-only parts of `kovo setup`: the restart hand-off (key + app front-loaded without blocking, images prefetched
 // in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface
 // (its toasts), and copying the lab repo to where the sandbox reads it.
-import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
-import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { keyReceived } from './model-key-state.mjs'
+import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
-import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
+import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
-import { recordSignInFailure } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { CliError } from './util.mjs'
 
@@ -172,16 +171,14 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
 }
 
 /**
- * Model key without blocking the restart prompt: a staged key, a piped (or typed) key, or a background browser
- * sign-in that stages the DPAPI key itself. Anything unfinished is `pending` with its model_key outcome; the model_key
- * step settles it after restart. A key OpenRouter refused carries the sign-in failure (`failure`) to record.
- * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome>,
- *   failure: { stage: string, reason: string } | null }>}
+ * Model key without blocking the restart prompt: the environment's key, or a background browser sign-in that keeps the key
+ * itself (a typed or piped key is kept before this). Anything unfinished is `pending` with its model_key outcome; the
+ * model_key step settles it after restart.
+ * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome> }>}
  */
 async function frontLoadModelKey(ctx, flags, deps, home) {
-  const direct = flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
-  const prepared = direct
-    ? await deps.prepareOpenRouter(ctx, { keyStdin: flags['key-stdin'] })
+  const prepared = String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
+    ? await deps.prepareOpenRouter(ctx, { keyStdin: false })
     : await deps.browserSignIn(ctx, home, {
         sink: 'stage', conn: null, forceBrowser: Boolean(flags['browser-signin']), inChat: false,
       })
@@ -190,10 +187,7 @@ async function frontLoadModelKey(ctx, flags, deps, home) {
     return { kind: 'staged' }
   }
   if (prepared.kind === 'staged') return { kind: 'staged' }
-  const failure = prepared.kind === 'needs_human' || prepared.kind === 'blocked'
-    ? { stage: prepared.stage, reason: prepared.reason }
-    : null
-  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)), failure }
+  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)) }
 }
 
 /** Pull (engine already usable, e.g. Docker Desktop) or prefetch in the background (engine arrives after restart). */
@@ -210,8 +204,8 @@ async function prepareImages(ctx, deps, runtime, home) {
 /**
  * The runtime returned restart_required. Front-load the model key and the app pick (both non-blocking), start the
  * image download, then always reach "Restart now / Later". The normal step order resumes after the restart.
- * A key typed at `--key-prompt` is settled first: a refused key is recorded and stops here, and with an agent driving
- * setup a kept key stops here too (the agent asks the app and restart questions); with no agent, setup goes on.
+ * A key typed at `--key-prompt` is kept by now. With an agent driving setup it stops here (the agent asks the app and
+ * restart questions); with no agent, setup goes on.
  * @param {import('./setup-key-prompt.mjs').KeyPromptMode} keyPrompt
  */
 export async function handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt) {
@@ -220,22 +214,17 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
   const asks = []
   // A key that an earlier install saved is looked for once Kovo runs.
-  if (!existsSync(pendingKeyFile(home)) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
+  if (!keyReceived(home) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
     show('model_key', true)
     const key = await frontLoadModelKey(ctx, flags, deps, home)
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
     state = loadSetupState(home, ctx.now())
-    if (key.kind === 'pending' && keyPrompt.kind !== 'none') {
-      // `kovo status --json` reports the refused typed key (data.signInFailure, the model_key step) until it is fixed.
-      if (key.failure) state = recordSignInFailure(home, { ...key.failure, at: new Date(ctx.now()).toISOString() }, ctx.now())
-      return emitTypedKeyIssue(ctx, emit, flags, state, key.outcome)
-    }
     if (key.kind === 'pending') {
       asks.push(redactText(key.outcome.reason))
       data.signInUrl = key.outcome.data?.signInUrl ?? null
     }
   }
-  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state, statusData(state, 'boot'))
+  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, home, state, statusData(state, 'boot'))
   if (!state.app) {
     show('app', true)
     const pick = await pickNamedApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, state, flags, deps, interactive)
@@ -285,7 +274,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
  * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
  */
 export function waitingRestartSignIn(home, state, nowMs) {
-  if (isPassed(state.steps.model_key)) return { kind: 'none' }
+  if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
   const listener = readSignInState(home)
   if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || nowMs >= listener.expiresAt)
     return { kind: 'none' }

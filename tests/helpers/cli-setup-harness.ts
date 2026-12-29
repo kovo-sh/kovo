@@ -1,7 +1,7 @@
 // Hermetic `kovo setup` harness shared by the setup flow tests: every host effect (processes, network, browser,
 // Windows runtime) is a recorded fake and background jobs run inline, so no real Docker, WSL or home is touched.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -13,9 +13,22 @@ const cliModule = '../../packages/cli/src/cli.mjs'
 const { runCli } = await import(cliModule)
 const jobsModule = '../../packages/cli/src/setup-jobs.mjs'
 const jobs = await import(jobsModule)
+const signInModule = '../../packages/cli/src/openrouter-signin.mjs'
+const { pendingKeyFile } = await import(signInModule)
 
 export const sessionToken = 'b'.repeat(64)
 export const pairing = 'http://127.0.0.1:8000/_kovo/auth/pair?token=private-pairing-value'
+
+/** DPAPI stand-in: unreadable at a glance, so a test can look for the key in everything Kovo wrote. */
+const dpapiFake = {
+  stageModel: async (_ctx: unknown, home: string, { key, source, credit }: any) => {
+    mkdirSync(home, { recursive: true })
+    const text = JSON.stringify({ key, source, credit })
+    writeFileSync(pendingKeyFile(home), Buffer.from(text).toString('hex'), { mode: 0o600 })
+  },
+  readStagedModel: async (_ctx: unknown, home: string) =>
+    JSON.parse(Buffer.from(readFileSync(pendingKeyFile(home), 'utf8'), 'hex').toString('utf8')),
+}
 
 export function harness(t: TestContext, platform = 'linux') {
   const user = mkdtempSync(join(tmpdir(), 'kovo-setup-flow-'))
@@ -122,10 +135,32 @@ export function harness(t: TestContext, platform = 'linux') {
       calls.push('model_key')
       return model
     },
+    // OPENROUTER_API_KEY.
     connectOpenRouter: async (): Promise<Record<string, unknown>> => {
+      calls.push('model_key_direct')
+      return { ...model, source: 'env' }
+    },
+    // A typed or piped key: OpenRouter accepts it, Kovo keeps it in the temp home, and the key step saves it.
+    prepareOpenRouter: async (
+      _ctx: unknown,
+      options: { readStdin?: () => Promise<string> },
+    ): Promise<Record<string, unknown>> => ({
+      kind: 'prepared',
+      key: options.readStdin ? await options.readStdin() : 'sk-or-v1-piped-key',
+      source: 'stdin',
+      credit: model.credit,
+      answer: () => {},
+    }),
+    saveOpenRouter: async (
+      _ctx: unknown,
+      _conn: unknown,
+      _prepared: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
       calls.push('model_key_direct')
       return { ...model, source: 'stdin' }
     },
+    // Real, except for the encryption of Windows, which needs PowerShell.
+    ...(platform === 'win32' ? dpapiFake : {}),
     labBoot: async (_ctx: unknown, input: Record<string, any>) => {
       calls.push('lab_boot')
       assert.equal(input.repo, repo)

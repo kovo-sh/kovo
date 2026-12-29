@@ -278,6 +278,14 @@ instead. A host that stays blocked even then has a private address, or is a vend
   and the `url` that fixes it. Tell the user the warning text. The next `kovo setup --json`, `kovo status --json` or
   `kovo scan` checks again and clears the warning once the key can pay; `kovo scan` stops with the same message until
   then.
+- `data.modelKey.kind` in every answer of `kovo setup --json` and `kovo status --json` says where the key stands:
+  `missing`; `waiting` (a sign-in link is open); `received` (OpenRouter accepted it, and Kovo saves it as soon as it
+  runs); `saved`; `skipped` (the user adds it later); `earlier_install` (the kept data of an earlier install has one,
+  which setup looks for once Kovo runs); `refused` (the last key did not get into Kovo: `data.message` says why, and
+  `data.modelKey.stage` where); `unknown` (setup's own state cannot be read).
+- A key can come at any time, also before Kovo runs, around a Windows restart, or while another setup is at work. Until
+  Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
+  is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.
 - A user who already has a key can pipe it in themselves: `kovo setup --json --key-stdin` reads it from stdin (never
   put it on argv or in the chat).
 - The user wants to add the key later: run `kovo setup --json --skip-model-key`. `kovo status --json` then shows

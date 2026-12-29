@@ -47,17 +47,18 @@ describe('classifyTypedDenialEnvelope', () => {
     classifyTypedDenialEnvelope(t, json)
 
   it('clean GraphQL / tRPC typed denials', () => {
-    assert.deepEqual(kind('graphql', GQL_FORBIDDEN), { kind: 'clean_denial', denial: 'forbidden' })
+    const clean = { kind: 'clean_denial', grammar: 'protocol', codeBasis: 'table_code' }
+    assert.deepEqual(kind('graphql', GQL_FORBIDDEN), { ...clean, denial: 'forbidden' })
     assert.deepEqual(kind('graphql', { errors: GQL_FORBIDDEN.errors }), {
-      kind: 'clean_denial',
+      ...clean,
       denial: 'forbidden',
     })
-    assert.deepEqual(kind('trpc', TRPC_FORBIDDEN), { kind: 'clean_denial', denial: 'forbidden' })
+    assert.deepEqual(kind('trpc', TRPC_FORBIDDEN), { ...clean, denial: 'forbidden' })
     const unauth = {
       data: null,
       errors: [{ message: 'x', extensions: { code: 'UNAUTHENTICATED' } }],
     }
-    assert.deepEqual(kind('graphql', unauth), { kind: 'clean_denial', denial: 'unauthenticated' })
+    assert.deepEqual(kind('graphql', unauth), { ...clean, denial: 'unauthenticated' })
   })
 
   it('FP: partial surviving data beside errors is never a clean denial (strict null / absent data)', () => {
