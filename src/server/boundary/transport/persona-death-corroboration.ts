@@ -9,6 +9,7 @@ import { personaCredentialCarrier } from './persona-credential-carrier.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
 import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
+import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 
 /** A `2xx` GET template with the wire credential carrier it rode. */
 export type CarriedLivenessTemplate = LivenessTemplate & { readonly carrier: string }
@@ -22,7 +23,7 @@ export const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
 export const carrierOf = (x: CustodyExchange) =>
   wireCarrierSignature(personaCredentialCarrier(x.persona), x.wireCookies)
 
-/** The custody's stores a promotion re-points (`personaKey\0template` keys for `demotedLiveness`). */
+/** The custody's stores a promotion re-points (`livenessKey` keys for `demotedLiveness`). */
 interface LivenessPromotionStores {
   readonly liveness: Pick<Map<string, LivenessTemplate>, 'get' | 'set'>
   readonly demotedLiveness: Pick<Set<string>, 'add'>
@@ -35,8 +36,8 @@ export function promoteLiveness(
   host: Pick<CustodyHost, 'event'>,
 ): void {
   const prev = s.liveness.get(x.personaKey)
-  if (prev?.template === x.template) return
-  if (prev) s.demotedLiveness.add(`${x.personaKey}\0${prev.template}`)
+  if (sameLivenessRequest(prev, x)) return
+  if (prev) s.demotedLiveness.add(livenessKey(x.personaKey, prev))
   s.liveness.set(x.personaKey, livenessOf(x))
   host.event(
     'broker.persona_liveness_template_promoted',
@@ -72,7 +73,8 @@ export async function corroborateDeath(
   const candidates = [...s.okGets].filter(
     ([key, t]) =>
       key.startsWith(`${pk}\0`) &&
-      ![liveness.template, x.template].includes(t.template) &&
+      !sameLivenessRequest(t, liveness) &&
+      !sameLivenessRequest(t, x) &&
       t.carrier === carrier &&
       !s.demotedLiveness.has(key),
   )

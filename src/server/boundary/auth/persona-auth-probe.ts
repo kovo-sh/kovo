@@ -585,7 +585,11 @@ async function checkSession(
   // Signed-out signals (status, login redirects, RPC redirects) are `classifyAuthState`'s
   // alone, read through `detectSessionExpiry`; this probe never re-derives them.
   const successfulStatus = res.status >= 200 && res.status < 300
-  let inconclusive = successfulStatus && Boolean(finalExpiry.inconclusive)
+  // A page that refreshes elsewhere is settled by the signed-out comparison below, not by its target.
+  let inconclusive =
+    successfulStatus &&
+    Boolean(finalExpiry.inconclusive) &&
+    finalExpiry.inconclusive !== 'unattributed_redirect'
   let ok = successfulStatus && !finalExpiry.expired && !inconclusive
   if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
