@@ -26,7 +26,7 @@ import {
   travellingCredentials,
 } from './kis-credential-slot-seal.ts'
 import { userPassHalvesOf } from './kis-fingerprint.ts'
-import type { KisTextWork } from './kis-text-work.ts'
+import { isTrivialText, type KisTextWork } from './kis-text-work.ts'
 import {
   type BinarySecretScanResult,
   isShieldableMint,
@@ -133,7 +133,7 @@ export function collectingSeal(
     for (const value of values) out.slotValues.add(value)
   }
   const once = (grain: string, text: string, read: (text: string) => readonly string[]): void =>
-    add(texts.credentials(grain, text, () => read(text)))
+    add(isTrivialText(text) ? read(text) : texts.credentials(grain, text, () => read(text)))
   return {
     ...readingSeal(canaries, add, texts),
     rewrite: (grain, source, work) => {
