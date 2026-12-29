@@ -10,7 +10,7 @@
  *     review of `sibling-policy-reopen.ts`, as it is when a sibling cited lines it did not read;
  *   - any other answer is settled again by the host gate on the final facts. A conviction that would now show a further
  *     identity read (it may excuse the actor), or an undecided answer beside any new fact, is no answer to this case
- *     either.
+ *     either. A conviction that stands is held like an acquittal while a sibling may have cited lines it did not read.
  */
 import {
   adjudicate,
