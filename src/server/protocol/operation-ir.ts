@@ -56,6 +56,8 @@ import {
   decodeWsResponse,
   errorSignals,
   isWebSocketRequest,
+  wsCandidatesMeet,
+  wsRefusedProbeCall,
 } from './codecs/ws.ts'
 import { hasMediaType } from '../core/http/header-read.ts'
 import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
@@ -136,7 +138,6 @@ import type {
   ProtocolResponseInput,
   ProtocolResponseView,
   ProtocolTransport,
-  WsTypeCandidates,
 } from './operation-types.ts'
 
 /**
@@ -600,7 +601,7 @@ function rpcServedOperations(
  * repeated key, foreign id) that may have served data overlaps on the same endpoint; data beside a trusted reply counts
  * as served by the calls it answers. Two transports on one path overlap: the probe picks its own framing, so a member
  * only it declares (`jsonrpc`, `query`) never drops an anonymous sighting. Only the server's own replies tell them
- * apart ({@link plainGetServesNoneOf}).
+ * apart ({@link plainGetServesNoneOf}). A socket conversation is judged call by call ({@link wsRefusedProbeCall}).
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -624,9 +625,16 @@ export function protocolOperationsOverlapForPublicVeto(
   if (probe.transport === 'next-action') return anon.operationKey === probe.operationKey
   if (anon.transport === 'ws' && probe.transport === 'ws')
     return (
-      anon.operationKey === probe.operationKey ||
-      (samePath &&
-        (opaque || wsCandidatesMeet(anon.framing.typeCandidates, probe.framing.typeCandidates)))
+      (anon.operationKey === probe.operationKey ||
+        (samePath &&
+          (opaque ||
+            wsCandidatesMeet(anon.framing.typeCandidates, probe.framing.typeCandidates)))) &&
+      (opaque ||
+        carriesBrokerCutMark(anonResInput.headers) ||
+        !wsRefusedProbeCall(
+          { framing: anon.framing, replies: replyViews(anon, anonResInput) },
+          { framing: probe.framing, replies: replyViews(probe, probeResInput) },
+        ))
     )
   if (probe.transport === 'socketio') return samePath && (opaque || subOperationsMeet(anon, probe))
   const stream = rpcEventStreamOf(anon, anonResInput)
@@ -634,13 +642,9 @@ export function protocolOperationsOverlapForPublicVeto(
     if (stream.kind === 'flawed' || opaque) return true
     if (subOperationsMeet(anon, probe)) return true
   }
-  const views = (op: DecodedOperation, res: ProtocolResponseInput): readonly unknown[] => [
-    ...toResponseViews(res, toResponseEnvelope(res), op).map(v => v.json),
-    ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
-  ]
-  const probeReplies = views(probe, probeResInput)
-  return views(anon, anonResInput).some(anonJson =>
-    probeReplies.some(probeJson => {
+  const probeReplies = replyViews(probe, probeResInput)
+  return replyViews(anon, anonResInput).some(({ json: anonJson }) =>
+    probeReplies.some(({ json: probeJson }) => {
       if (probe.transport === 'graphql')
         return (
           samePath &&
@@ -816,6 +820,16 @@ const replyReadings = (res: ProtocolResponseInput): readonly unknown[] => [
   ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
 ]
 
+/** One codec view per JSON reading of a reply: {@link toResponseViews} beside both readings of a text a caller folded. */
+function replyViews(
+  op: DecodedOperation,
+  res: ProtocolResponseInput,
+): readonly ProtocolResponseView[] {
+  const views = toResponseViews(res, toResponseEnvelope(res), op)
+  const folded = res.json === undefined ? [] : repeatedKeyReadings(res.body)
+  return [...views, ...folded.map(json => ({ ...views[0]!, json }))]
+}
+
 /** Both JSON readings of a recorded text that repeats a key; none for any other body. */
 function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unknown[] {
   const wire = wireBodyOf(body)
@@ -824,30 +838,6 @@ function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unkn
 
 const opaqueReasonOf = ({ fidelity }: DecodedOperation) =>
   fidelity.kind === 'opaque' ? fidelity.reason : null
-
-/** The op ids each frame may route by: candidate keys are `<frame>.<member>`, or a bare member for a lone frame. */
-function wsFrameCandidates(candidates: WsTypeCandidates): ReadonlyMap<string, ReadonlySet<string>> {
-  const frames = new Map<string, Set<string>>()
-  for (const [key, opId] of candidates) {
-    const frame = key.slice(0, key.indexOf('.') + 1)
-    frames.set(frame, (frames.get(frame) ?? new Set()).add(opId))
-  }
-  return frames
-}
-
-/**
- * Two WebSocket directions may run one operation: frame by frame, some candidate op id is shared, so a decoy routing
- * member never hides the one the server reads, while a handshake frame two conversations share is not enough.
- */
-function wsCandidatesMeet(anon: WsTypeCandidates, probe: WsTypeCandidates): boolean {
-  const a = wsFrameCandidates(anon),
-    p = wsFrameCandidates(probe)
-  return (
-    p.size > 0 &&
-    a.size === p.size &&
-    [...p].every(([frame, ops]) => [...ops].some(op => a.get(frame)?.has(op)))
-  )
-}
 
 /** Distinct Socket.IO namespaces / events never alias. */
 function subOperationsMeet(anon: DecodedRequest, probe: DecodedRequest): boolean {

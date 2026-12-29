@@ -59,6 +59,7 @@ import {
   readRpcEventStream,
   reconcileRpcReplyIds,
   rpcBatchRefused,
+  rpcCallOpId,
   rpcFraming,
   rpcStreamServesBeside,
   rpcIdKey,
@@ -523,6 +524,77 @@ function textRpcItems(texts: readonly string[]): readonly unknown[] {
 function servesRpcCall(calls: readonly JsonRpcDecodedCall[], items: readonly unknown[]): boolean {
   const asked = new Set(calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])))
   return items.some(item => asked.has(rpcIdKey(item)) && decodeWsFrameOutcome(item).substantive)
+}
+
+/** The op ids each frame may route by: candidate keys are `<frame>.<member>`, or a bare member for a lone frame. */
+function wsFrameCandidates(candidates: WsTypeCandidates): ReadonlyMap<string, ReadonlySet<string>> {
+  const frames = new Map<string, Set<string>>()
+  for (const [key, opId] of candidates) {
+    const frame = key.slice(0, key.indexOf('.') + 1)
+    frames.set(frame, (frames.get(frame) ?? new Set()).add(opId))
+  }
+  return frames
+}
+
+/**
+ * Two WebSocket directions may run one operation: frame by frame, some candidate op id is shared, so a decoy routing
+ * member never hides the one the server reads, while a handshake frame two conversations share is not enough.
+ */
+export function wsCandidatesMeet(anon: WsTypeCandidates, probe: WsTypeCandidates): boolean {
+  const a = wsFrameCandidates(anon),
+    p = wsFrameCandidates(probe)
+  return (
+    p.size > 0 &&
+    a.size === p.size &&
+    [...p].every(([frame, ops]) => [...ops].some(op => a.get(frame)?.has(op)))
+  )
+}
+
+/** Every JSON-RPC reply item one view of a window holds, by its JSON value and by its frame texts (veto polarity only). */
+function wsRpcReplies({ json, bodyText }: ProtocolResponseView): readonly unknown[] {
+  const frames = wsFramesOf(json, bodyText) ?? (json === undefined ? [] : [json])
+  const texts = wsTextFramesOf(json) ?? [bodyText ?? '']
+  return [...wsRpcReplyItems(frames).items, ...textRpcItems(texts)]
+}
+
+/** One WebSocket exchange as the public-route veto reads it: its framing and every JSON view of its reply. */
+interface WsRpcExchange {
+  readonly framing: WsFraming
+  readonly replies: readonly ProtocolResponseView[]
+}
+
+/**
+ * recall-886374b60c: the methods whose every call in the window reads `want` by its own id. A call without an id, one
+ * that shares its id, and one no item answers read neither, so the method is left out.
+ */
+function rpcMethodsReading(
+  { framing, replies }: WsRpcExchange,
+  want: 'served' | 'refused',
+): ReadonlySet<string> {
+  if (framing.kind !== 'jsonrpc_ws') return new Set()
+  const { calls } = framing
+  const items = replies.flatMap(wsRpcReplies)
+  const reads = ({ rpcIdKey: id }: JsonRpcDecodedCall): boolean => {
+    const own = items.filter(item => rpcIdKey(item) === id).map(decodeWsFrameOutcome)
+    return (
+      id !== '' &&
+      calls.filter(c => c.rpcIdKey === id).length === 1 &&
+      own.length > 0 &&
+      own.every(o => (want === 'served' ? o.substantive : o.envelope.outcome !== 'ok'))
+    )
+  }
+  const all = new Set(calls.map(rpcCallOpId))
+  return new Set([...all].filter(op => calls.every(c => rpcCallOpId(c) !== op || reads(c))))
+}
+
+/**
+ * recall-886374b60c: the probe was served a JSON-RPC method the anonymous caller of the same conversation was refused, so
+ * a sibling call that caller was served never makes the conversation public. The refusal is an explicit failed reply to
+ * the call's own id in every reading; a call left unanswered or answered twice with one success refuses nothing.
+ */
+export const wsRefusedProbeCall = (anon: WsRpcExchange, probe: WsRpcExchange): boolean => {
+  const refused = rpcMethodsReading(anon, 'refused')
+  return [...rpcMethodsReading(probe, 'served')].some(op => refused.has(op))
 }
 
 function classifyWsReply(
