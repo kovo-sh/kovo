@@ -99,6 +99,7 @@ function factsOf(r: Render, atMs: number): ArmedVisitFacts {
   return {
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: first !== undefined,
+    renderedMarkupTruncated: false,
     callback:
       first === undefined
         ? null

@@ -86,6 +86,7 @@ import {
 } from './prove-browser-exec-live-witness.ts'
 import {
   kernelReasonFacts,
+  probeNonceReflectionOf,
   recordNavigationSubresources,
 } from './prove-browser-exec-reason-facts.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
@@ -396,7 +397,7 @@ function sealBrowserExecNavigations(
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
   const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
   const twinFired = cleanTwinFiredGapOf(round)
-  const nonceReflection = probe.renderedMarkupCarriesNonce ? 'live_markup' : 'absent'
+  const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming
   return { kind: 'armed', request, path, receipt, reasonFacts, twinFired, nonceReflection }
 }
