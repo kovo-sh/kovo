@@ -138,7 +138,7 @@ export function guestSqlOf(sql: ForkSqlState, images: GuestImages): ForkSqlState
   const helperImage = guestImageOf(images, SQLITE_HELPER_IMAGE)
   const known = (conn: DbConnection): DbConnection =>
     conn.engine === 'sqlite' ? { ...conn, helperImage } : conn
-  return { kind: 'sql', connections: [known(first), ...rest.map(known)] }
+  return { ...sql, connections: [known(first), ...rest.map(known)] }
 }
 
 class PodTransfer {

@@ -85,7 +85,7 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
       ['/data/app.sqlite'],
     )
     assert.deepEqual(found.unreachable, [])
-    assert.equal(selectForkDbConnections(found.conns).kind, 'selected')
+    assert.equal(selectForkDbConnections({ conns: found.conns, gaps: [] }).kind, 'selected')
   })
 })
 

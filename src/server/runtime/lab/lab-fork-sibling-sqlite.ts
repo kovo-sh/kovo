@@ -147,5 +147,8 @@ export function launchedForkSql(
   const clone = siblings.find(({ live }) => live.id === sql.live.id)
   if (clone === undefined) throw new Error(`lab fork: no clone of ${sql.live.name} runs`)
   const { container } = clone
-  return { kind: 'sql', connections: [{ engine: 'sqlite', container, file: sql.file }] }
+  return {
+    ...{ kind: 'sql', gaps: [] },
+    connections: [{ engine: 'sqlite', container, file: sql.file }],
+  }
 }

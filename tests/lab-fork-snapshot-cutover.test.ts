@@ -133,7 +133,7 @@ function kvmHost(
   )
   const sql: ForkSqlState =
     stack === 'sqlite'
-      ? { kind: 'sql', connections: [{ engine: 'sqlite', container: 'guest-app', file }] }
+      ? { kind: 'sql', connections: [{ engine: 'sqlite', container: 'guest-app', file }], gaps: [] }
       : { kind: 'none' }
   const calls = {
     ...{ eligible: 0, captured: 0, restored: 0 },

@@ -278,6 +278,7 @@ test('a fork whose backend clone does not run has no database to answer with', (
   assert.deepEqual(launchedForkSql(sql, { siblings }), {
     kind: 'sql',
     connections: [{ engine: 'sqlite', container: 'clone-1', file: LIVE.file }],
+    gaps: [],
   })
   assert.throws(() => launchedForkSql(sql, { siblings: [] }), /no clone of app-a-backend-1 runs/)
 })
@@ -337,6 +338,7 @@ test('the pod mounts the volume on the clone of the backend, and its database is
   assert.deepEqual(pod.sql, {
     kind: 'sql',
     connections: [{ engine: 'sqlite', container: clone, file: LIVE.file }],
+    gaps: [],
   })
 })
 
