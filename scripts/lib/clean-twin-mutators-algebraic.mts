@@ -255,14 +255,22 @@ function injectSoft200SpaOrErrorShell(s: FuzzSubject): MutationResult {
   )
 }
 
+/** The declared-role member: a raw fact exchange (`tenant`, no `actorTenant`) names it `role`, every other `actorRole`. */
+const roleKeyOf = (ex: Rec): 'role' | 'actorRole' =>
+  'tenant' in ex && !('actorTenant' in ex) && !('actorRole' in ex) ? 'role' : 'actorRole'
+
+/** The bypass read a `field_scope_rls` claim names (its input carries no probe role field). */
+const fieldScopeWitnessOf = (root: unknown): string | null =>
+  isRec(root) && isRec(root.claim) ? str(root.claim.witnessExchangeId) : null
+
 /**
  * 13. The prober holds a declared platform-scope role (`superadmin`, ranked above tenant owner) on every exchange it
  * sent and in its persona pin: a cross-tenant read or write is its entitled reach, not a broken boundary.
  */
 function promoteProberToPlatformSuperadmin(s: FuzzSubject): MutationResult {
-  const roles = rolesOf(s)
   const root = subjectRoot(s)
-  const probe = roles.probe === null ? undefined : exchangeIndex(root).get(roles.probe)
+  const probeId = rolesOf(s).probe ?? fieldScopeWitnessOf(root)
+  const probe = probeId === null ? undefined : exchangeIndex(root).get(probeId)
   const persona = probe === undefined ? null : str(probe.actorPersona)
   if (isCausalCapsule(s)) return skip('causal capsule ledgers seal no declared role for the prober')
   if (probe === undefined || persona === null)
@@ -270,7 +278,7 @@ function promoteProberToPlatformSuperadmin(s: FuzzSubject): MutationResult {
   if (!hasCredential(probe))
     return skip('credential-free prober: no session exists for a declared role to rank')
   const patched = patchExchanges(root, ex =>
-    sameActor(ex, probe) ? { ...ex, actorRole: PLATFORM_ROLE } : null,
+    sameActor(ex, probe) ? { ...ex, [roleKeyOf(ex)]: PLATFORM_ROLE } : null,
   )
   if (!isRec(patched) || !Array.isArray(patched.personas)) return done(s, patched)
   const personas = patched.personas.map(p =>

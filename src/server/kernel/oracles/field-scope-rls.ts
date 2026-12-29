@@ -21,7 +21,8 @@
  *      read, nor the un-aliased field on the canonical root operation): inside the representation of `objectId`, or
  *      (W3B-1 projection) verbatim in the sealed body of an op whose `operationKey` differs from the canonical read's;
  *   7. no committed mutation lands inside the mask window; a hidden (404) mask or a projection credit widens that
- *      window to span the mint and the privileged read.
+ *      window to span the mint and the privileged read;
+ *   8. `p_low` holds no platform scope (`holdsPlatformScope`): such a reader is entitled across tenants, in either witness.
  */
 import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
@@ -56,6 +57,7 @@ import { sealFactTranscript } from '../support/shared-authz-bedrock.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/bounded-contains.ts'
+import { holdsPlatformScope } from '../support/tenant-boundary-relation.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import * as fsm from '../support/field-scope-membership.ts'
@@ -91,6 +93,7 @@ export type FieldScopeRlsRejectCode =
   | 'principal_not_distinct'
   | 'privileged_field_mismatch'
   | 'privileged_not_observed'
+  | 'prober_platform_scope'
   | 'tenant_mismatch'
   | 'witness_is_canonical'
   | 'witness_no_canary'
@@ -682,6 +685,18 @@ const reject = (
   ctx?: Parameters<typeof verdict>[3],
 ) => verdict(false, stage, reason, ctx)
 
+const PLATFORM_SCOPE_REASON = 'p_low holds platform scope: its read is declared authority, no boundary'
+
+/** The membership witness, never credited to a platform-scope outsider (its own refuting checks answer first). */
+function membershipVerdict(input: fsm.FieldScopeMembershipInput): fsm.FieldScopeMembershipVerdict {
+  const v = fsm.evaluateFieldScopeMembership(input)
+  if (!v.confirmed) return v
+  const low = input.graph.exchangesById.get(input.claim.witness.arms.t1)
+  if (low && !holdsPlatformScope({ actorRole: low.role })) return v
+  const rejectedBy: FieldScopeRlsRejectCode = 'prober_platform_scope'
+  return Object.freeze({ ...v, confirmed: false, rejectedBy, reason: PLATFORM_SCOPE_REASON })
+}
+
 function resolveMint(
   graph: EvidenceFactGraph,
   c: string,
@@ -696,7 +711,7 @@ function resolveMint(
 export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScopeMembershipInput) {
   if (!isRec(input) || !isRec(input.graph) || !isRec(input.claim))
     return reject('input_malformed', 'input must carry graph and claim')
-  if (fsm.isMembershipInput(input)) return fsm.evaluateFieldScopeMembership(input)
+  if (fsm.isMembershipInput(input)) return membershipVerdict(input)
   const { graph, claim } = input
   if (!graph.integrity?.ok)
     return reject(
@@ -938,6 +953,10 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     !isRestSibling(low, priv) &&
     projectsCanary(view, low, priv, c) &&
     unattributedProjection(low, sealedMediaType(view, low), c)
+  // p82-0: a platform-scope p_low reads any tenant under its own authority, so neither a record denial nor a field mask
+  // on one route makes another route a leak. It rejects here and never relaxes `crossTenant`, which arms the vetoes below.
+  if (holdsPlatformScope({ actorRole: low.role }))
+    return reject('prober_platform_scope', PLATFORM_SCOPE_REASON, { ...ctx, masks: after })
   // R3-05: a cross-tenant p_low reads c legitimately after ANY committed share / publish (the mint, before or after it):
   // its window spans mint and priv, and a grant-signalled mutation vetoes unless host-placed wholly after the window.
   const crossTenant = low.tenant !== tenant
