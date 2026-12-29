@@ -75,6 +75,8 @@ export interface AuthWireObserver {
   snapshot(): AuthWireObservation
   /** The host is about to type a value: later answers may be answers to it (`SettledExchanges.sinceTyped`). */
   observeTyping(): void
+  /** The browser dropped a request because the network changed (`SettledExchanges.sinceNetworkChange`). */
+  observeNetworkChange(): void
   settleCustody(): Promise<SettledExchanges>
 }
 
@@ -178,6 +180,7 @@ export function createAuthWireObserver(p: {
     observeRouted: observe,
     observeRefusedWrite: (request, headers) => custody?.onRefused(request, headers),
     observeTyping: () => custody?.onTyped(),
+    observeNetworkChange: () => custody?.onNetworkChange(),
     snapshot: () => ({
       requestOrigins,
       headersByOrigin,

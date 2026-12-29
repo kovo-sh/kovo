@@ -75,7 +75,8 @@ type PageSession = Pick<PlaywrightCdpSession, 'send'>
 /**
  * The page behind `session` had its turn: what it had to do by now is done, and the session has told all that it asked for.
  * Kovo's clock runs on while a busy machine gives the page, the browser or Kovo itself no processor, so time that passed
- * without a word shows nothing until this resolves. It needs no limit: a page that goes elsewhere or is closed ends it.
+ * without a word shows nothing until this resolves. A page that goes elsewhere or is closed ends it, but one that never gives up its main thread, or has
+ * replaced `setTimeout`, never does: every caller waits for it within its own time limit.
  */
 export async function pageTurn(session: PageSession): Promise<void> {
   // Behind every timer of the page that is due.
