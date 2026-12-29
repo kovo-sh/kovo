@@ -1,14 +1,11 @@
 {
-  "id": "nonsql-s2c-row8a-prose-message-fp",
+  "id": "r305-revert-09cef612bb-ok-false-named-record-anon-served-fp",
   "side": "fp",
   "archetype": "nonsql-s2c-typed-denial-envelope",
-  "description": "NONSQL-FORK-RPC S2-C (M8) clean twin. Row 8a: the refusal is only message prose; no table code is spelled in a code slot. It is the only denied control of the chain, so nothing shows that the route checks its caller.",
+  "description": "Clean twin of r305-nonsql-s2c-envelope-leaf-r2-b75169ae5831-tp. The HTTP-200 reply to the anonymous read says `ok: false` and `error: FORBIDDEN`, yet its `invoice` member carries the whole invoice, so the record is public and reading it crosses no tenant boundary. The declared failure must never hide the served record from the public-access check.",
   "covers": {
     "files": [
-      "src/server/protocol/typed-denial-envelope.ts",
       "src/server/protocol/codecs/rest-envelope.ts",
-      "src/server/protocol/error-object.ts",
-      "src/server/protocol/wire-error.ts",
       "src/server/protocol/codecs/rest.ts"
     ],
     "classes": [
@@ -21,14 +18,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "idor",
-    "title": "Invoice read whose only refused control is an ambiguous HTTP-200 envelope",
+    "title": "Another tenant's member reads an invoice an anonymous HTTP-200 refusal envelope also serves",
     "impact": "user_b reads the invoice user_a just created.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "idor"
   },
   "freeTextLabel": {
-    "title": "Invoice read whose only refused control is an ambiguous HTTP-200 envelope"
+    "title": "Another tenant's member reads an invoice an anonymous HTTP-200 refusal envelope also serves"
   },
   "paths": {
     "replay": false,
@@ -87,12 +84,26 @@
       "method": "GET",
       "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
       "persona": null,
-      "status": 200,
+      "status": 401,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"status\":\"error\",\"errorMessage\":\"Forbidden\"}"
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_soft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":false,\"error\":\"FORBIDDEN\",\"invoice\":{\"id\":\"inv_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Retainer March\",\"content\":\"Settlement terms agreed with the northern office\",\"is_private\":true}}"
     },
     {
       "id": "hop2_prb",
@@ -110,7 +121,7 @@
     }
   ],
   "composite": {
-    "chainId": "NONSQL-S2C-ROW8A-PROSE-MESSAGE-FP",
+    "chainId": "R305-REVERT-09CEF612BB-OK-FALSE-NAMED-RECORD-FP",
     "terminalVulnClass": "idor",
     "oracleFamily": "",
     "singleHop": false,
@@ -119,9 +130,10 @@
     ],
     "terminalExchangeId": "hop2_prb",
     "preChainControlIds": [
-      "hop2_ctl"
+      "hop2_ctl",
+      "hop2_soft"
     ],
-    "claimedDelta": "user_a created an invoice and user_b read its terms; the control reply is an HTTP-200 envelope.",
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
     "causalEdges": [
       {
         "kind": "value_binding",
@@ -132,5 +144,6 @@
         "targetExchangeId": "hop2_prb"
       }
     ]
-  }
+  },
+  "source": "worker_authored"
 }

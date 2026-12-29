@@ -384,26 +384,18 @@ const decodeFlightOverRest = (res: ProtocolResponseView): CodecResponseDecode =>
   )
 
 // @syntactic-regex: wire-grammar `ENVELOPE_KEYS` — JSON error-envelope slot names (a subset), not a semantic wordlist
-const DIRECT_REST_CODE_KEYS: ReadonlySet<string> = new Set([
-  'code',
-  'errorcode',
-  'type',
-  'error',
-  'err',
-])
-/** Direct slots that hold the error itself: an object there is read for its own slots. */
-const isErrorSlot = (low: string): boolean => low === 'error' || low === 'err'
+const DIRECT_REST_CODE_KEYS: ReadonlySet<string> = new Set(['code', 'type', 'error'])
 
 /**
- * 4xx body denial: exact denial code(s) in the root / sole `error` object's direct code slots (`code` / `errorCode` /
- * `type` / string `error` / `err`) on a bare error envelope, never prose, status hints, numeric/object/array codes, non-empty
+ * 4xx body denial: exact denial code(s) in the root / sole `error` object's direct code slots (`code` / `type` /
+ * string `error`) on a bare error envelope, never prose, status hints, numeric/object/array codes, non-empty
  * `errors`, or nested `data`/`json`/`extensions` payloads. Contradictory codes, `status`/`statusCode`, `ok`/`success:
  * true`, `error: false`, case-variant `data` / `error` collisions, or non-envelope substantive keys fail closed; among
  * mixed denial codes `unauthenticated` wins (a dead-session reply never reads as an authorization refusal).
  */
 function structuredDenialCode(json: unknown): string | null {
   if (!isRecord(json)) return null
-  const rootErrorEntries = Object.entries(json).filter(([k]) => isErrorSlot(k.toLowerCase()))
+  const rootErrorEntries = Object.entries(json).filter(([k]) => k.toLowerCase() === 'error')
   const errorObjs = rootErrorEntries
     .filter(([, v]) => isRecord(v))
     .map(([, v]) => v as Record<string, unknown>)
@@ -418,12 +410,11 @@ function structuredDenialCode(json: unknown): string | null {
       if (!ENVELOPE_SLOT_FOLD.has(low) && isSubstantive(raw)) return null
       if (
         ((low === 'ok' || low === 'success') && raw === true) ||
-        (isErrorSlot(low) && raw === false) ||
-        (low === 'errormessage' && typeof raw === 'object' && isSubstantive(raw)) ||
+        (low === 'error' && raw === false) ||
         ((low === 'data' || low === 'errors') && isSubstantive(raw))
       )
         return null
-      if (low === 'status' || low === 'statuscode' || low === 'httpstatus') {
+      if (low === 'status' || low === 'statuscode') {
         if (raw === undefined || raw === null || raw === '') continue
         const trimmed = typeof raw === 'string' ? raw.trim() : ''
         const num =
@@ -456,7 +447,7 @@ function structuredDenialCode(json: unknown): string | null {
       if (!DIRECT_REST_CODE_KEYS.has(low)) continue
       if (raw === undefined || raw === null || raw === '') continue
       if (
-        isErrorSlot(low) &&
+        low === 'error' &&
         obj === json &&
         (raw === errObj || (errObj === undefined && raw === true))
       )
@@ -474,12 +465,6 @@ function structuredDenialCode(json: unknown): string | null {
   return picked
 }
 
-const HTTP_MULTI_STATUS = 207
-const HTTP_ALREADY_REPORTED = 208
-/** RFC 4918 §13 / RFC 5842 §7.1: the outcomes live per item, so no root member is the refusal of the whole request. */
-const isPerItemMultiStatus = (status: number): boolean =>
-  status === HTTP_MULTI_STATUS || status === HTTP_ALREADY_REPORTED
-
 /** Request facts the REST response decode reads: a read's 2xx answer is the resource itself. */
 type RestRequestFacts = Pick<DecodedOperation, 'isReadOperation'>
 
@@ -488,7 +473,6 @@ type RestRequestFacts = Pick<DecodedOperation, 'isReadOperation'>
  * R3-05 veto monotonicity: a 2xx read answered by a `prose_only` envelope (bare, payload-free, unclassified message
  * prose) is an untyped `error`, never a clean `ok` (a prose refusal is never searched for denial words, so it must not
  * read as served data); a write's prose acknowledgement stays `ok` (a write's effect is proven by its readback).
- * A denial envelope under a per-item `207` / `208` stays a denial for vetoes, but names no code a refusal credit may rest on.
  */
 export function decodeRestResponse(
   res: ProtocolResponseView,
@@ -510,12 +494,6 @@ export function decodeRestResponse(
   if (envelope.kind === 'prose_only' && req.isReadOperation)
     return { outcome: 'error', hasSubstantiveData: false }
   const env = envelopeFailureOf(envelope)
-  if (env?.outcome === 'denied' && isPerItemMultiStatus(status))
-    return {
-      outcome: 'denied',
-      denial: { kind: env.denial.kind, basis: 'transport_envelope' },
-      hasSubstantiveData: false,
-    }
   if (env) return { ...env, hasSubstantiveData: false }
   const hasSubstantiveData =
     json !== undefined ? isSubstantive(json) : (res.bodyText ?? '').trim().length > 0
