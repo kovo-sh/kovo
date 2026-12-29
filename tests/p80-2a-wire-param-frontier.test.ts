@@ -278,9 +278,11 @@ describe('the open work of one route', () => {
       },
       readback,
     )
-    const proved = ledger.snapshot().operations.flatMap(o =>
-      o.proofs.map(p => [o.identity.operation.template, p.wireObservedServedIdParams]),
-    )
+    const proved = ledger
+      .snapshot()
+      .operations.flatMap(o =>
+        o.proofs.map(p => [o.identity.operation.template, p.wireObservedServedIdParams]),
+      )
     assert.deepEqual(proved, [['/api/email', []]])
   })
 
