@@ -68,6 +68,7 @@ import { buildLab } from './lab-boot-build.mjs'
 import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
+import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -335,7 +336,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const before = await containerStops(engine, project)
-  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  let deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
@@ -354,6 +355,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return failed('start', seeded.fixBy, [], seeded.reason)
+  // From here on containers change: until the lab is ready again nobody copies it.
+  const uncopied = await takeLabOut(engine, input.home, project)
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
@@ -389,7 +392,10 @@ async function bootLab(ctx, input, secrets, egress) {
   // Another lab may have started meanwhile.
   const still = await beside()
   if (still.kind === 'refused') return failed('start', 'kovo', [], still.reason + (await stop()), still.fixes)
+  const askedAt = ctx.now()
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
+  // Turning local labs on restarts Kovo, which may download its images first: that uses up none of the lab's time.
+  deadline += ctx.now() - askedAt
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)
   // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
   const networks = new Map(targets.map(t => [t.network.name, t.alias]))
@@ -537,8 +543,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
+  const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
+    ...noCopies,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

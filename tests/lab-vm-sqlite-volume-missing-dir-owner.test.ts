@@ -85,7 +85,7 @@ describe('the SQLite volume of a pod', () => {
       },
     }
     const app = { image: 'app-a:1', relayImage: 'relay:1', containerName: 'fork-1' }
-    const bound = await importDatabases(transfer, SQLITE, app)
+    const { bound } = await importDatabases(transfer, SQLITE, app)
     assert.ok(bound?.volume.kind === 'clone')
     const { live, cloneName, layout } = bound.volume
     const mount = ['--mount', 'type=volume,source=app-a_data,target=/data']

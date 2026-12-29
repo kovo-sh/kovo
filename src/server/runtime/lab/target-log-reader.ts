@@ -40,6 +40,8 @@ import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
 import { inspectEngineContainers } from './lab-engine-list.ts'
+import { portClaimantsAmong } from './lab-netns-owner.ts'
+import type { PortClaimant } from './lab-netns-owner.ts'
 import {
   createLogLineStream,
   createTargetLogSanitizer,
@@ -333,25 +335,38 @@ interface OriginPublisher {
   readonly labels: Record<string, unknown>
   /** Whether it answers at every address `origin` dials. */
   readonly owns: boolean
+  /** `unattested`: it runs in the network of another container, which is not known to publish the port. */
+  readonly netns: PortClaimant<never>['netns']
 }
 
-/** Every {@link OriginPublisher} of `origin`; an engine fault rejects. */
+/**
+ * Every {@link OriginPublisher} of `origin`, without the containers that only run in the network of another one
+ * (`lab-netns-owner.ts`); an engine fault rejects.
+ */
 export async function originPublishers(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly OriginPublisher[]> {
-  const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
-  const holders: OriginPublisher[] = []
-  for (const line of await inspectEngineContainers(exec, 'running', format, signal)) {
-    const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
+  const format =
+    '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}},{{json .Name}},{{json .HostConfig.NetworkMode}}]'
+  const lines = await inspectEngineContainers(exec, 'running', format, signal)
+  const listed = lines.map(line => {
+    const [id, ports, labels, name, networkMode] = JSON.parse(line) as unknown[]
     if (typeof id !== 'string')
       throw new Error('container engine: an inspected container has no Id')
-    const { kind } = originPublicationOf(ports, origin)
-    if (kind !== 'none')
-      holders.push({ id, labels: (labels ?? {}) as Record<string, unknown>, owns: kind === 'owns' })
-  }
-  return holders
+    return {
+      ...{ id, name: typeof name === 'string' ? name : '', networkMode },
+      labels: (labels ?? {}) as Record<string, unknown>,
+      publication: originPublicationOf(ports, origin).kind,
+    }
+  })
+  return portClaimantsAmong(listed, c => c.publication !== 'none').map(
+    ({ container: { id, labels, publication }, netns }) => ({
+      ...{ id, labels, netns },
+      owns: publication === 'owns',
+    }),
+  )
 }
 
 /** The compose projects a container's labels name (Compose's own, or podman's), once each. */
@@ -365,7 +380,8 @@ export function composeProjectsOf(labels: Readonly<Record<string, unknown>>): st
  * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
  * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
  * No holder, several holders, one that answers at only some of the addresses `origin` dials (`localhost` is both loopback
- * families), or a holder in several projects is `unresolved` (fail closed, never guessed).
+ * families), one in the network of a container that is not known to publish the port, or a holder in several projects is
+ * `unresolved` (fail closed, never guessed).
  */
 export async function resolveAttachContainersByOrigin(
   exec: DbPlantExecutor,
@@ -382,6 +398,11 @@ export async function resolveAttachContainersByOrigin(
     const count = holder === undefined ? 0 : others.length + 1
     return { kind: 'unresolved', detail: `${count} running containers publish port ${port}` }
   }
+  if (holder.netns === 'unattested')
+    return {
+      kind: 'unresolved',
+      detail: `port ${port} is published in the network of a container that is not known to publish it`,
+    }
   if (!holder.owns)
     return {
       kind: 'unresolved',

@@ -275,6 +275,7 @@ const NO_VOLUME = (name: string): string =>
 /** A frozen live server (`LIVE_DB`) with no mounts of its own spec: the engine's `inspect` still answers its volume. */
 const LIVE_SERVER: ClonedServerS0 = {
   volume: 'kovo-lab-pgs0-1',
+  layout: 'volume_root',
   digest: sha256OfParts(['kovo-lab-pgs0-1']),
   adapter: PG_ADAPTER,
   spec: {

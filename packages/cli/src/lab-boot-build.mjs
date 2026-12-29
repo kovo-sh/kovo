@@ -57,7 +57,6 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   const { stage, onDownload, outOfMemory } = plan
   const { repoDir, shown, project, git, prepared } = files
   const labRoot = source.path
-  const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
   const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages },
     missing => stage(baseImagesLabel(baseImages.refs, missing)),
     ref => onDownload(`pulling the base image ${ref}: the connection failed, trying again`, null),
@@ -88,7 +87,8 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
     project, externalServices, reach, fakedHosts: [...faked], net,
-    deadline: gateDeadline,
+    // From here on, with every image on this computer: a long download uses up none of the gate's time to start.
+    deadline: ctx.now() + LAB_BOOT_WAIT_MS,
   })
   if (gate?.kind === 'failed') {
     rmSync(pulled.dir, { recursive: true, force: true })

@@ -12,6 +12,7 @@ import {
   scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
+import { inspectGate } from './lab-copy-gate.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
@@ -321,6 +322,25 @@ export function localLabCheck(home) {
   return check('local-lab', 'Local lab targets', false, PASS, consent.kind === 'enabled'
     ? `enabled by consent (${consent.file})`
     : 'not enabled (`kovo lab boot` enables it when you test an app in a local lab)')
+}
+
+/** The lab copy gate; no row while this Kovo has none. */
+async function copyGateChecks(home, config, probes) {
+  const gate = await inspectGate(home, probes.docker, config.project)
+  if (gate === null) return []
+  const row = (required, status, detail, hint) => [check('lab-copy-gate', 'Private copies of labs', required, status, detail, hint)]
+  switch (gate.kind) {
+    case 'ok':
+      return row(false, PASS, 'the lab copy gate runs, closed off from everything but the Kovo server')
+    case 'not_running':
+      return row(false, WARN, `the lab copy gate does not run: ${gate.why}. Scans run without copies`,
+        'Look for `lab-copy-gate` in `kovo logs`, then run `kovo up`.')
+    case 'open':
+      return row(true, FAIL, `the lab copy gate is not closed off: ${gate.problems.join('; ')}`,
+        'Remove what changes it from compose.override.yml, then run `kovo up`.')
+    default:
+      throw new Error(`unhandled copy gate: ${JSON.stringify(gate)}`)
+  }
 }
 
 /**
@@ -744,7 +764,8 @@ export async function runDoctor(ctx, flags) {
   // After the Docker probes: resolving the runtime may just have started the engine.
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
-      ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...keptDataChecks(await keptData(ctx))],
+      ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
+      ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)
