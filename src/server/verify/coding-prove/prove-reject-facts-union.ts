@@ -6,6 +6,7 @@
  * kernel classifier: arms carry the host-observed comparisons the kernel's verdict already rests on.
  */
 import type {
+  CanaryEchoFacts,
   FieldScopeClaimGapFacts,
   GrantVetoFacts,
   GrantWindowIntruderFacts,
@@ -79,6 +80,7 @@ export type RoundRejectFacts =
   | UnbornAddressGapFacts
   | SessionCookieCustodyGapFacts
   | GrantWindowIntruderFacts
+  | CanaryEchoFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']

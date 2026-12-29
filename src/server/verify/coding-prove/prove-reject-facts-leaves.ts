@@ -134,6 +134,8 @@ export function rejectFactsWithLeaves(
       return { ...facts, probePath: leaf(facts.probePath) }
     case 'grant_window_intruder':
       return { ...facts, intruders: facts.intruders.map(i => ({ ...i, path: leaf(i.path) })) }
+    case 'canary_echo_exchanges':
+      return { ...facts, echoes: facts.echoes.map(e => ({ ...e, path: leaf(e.path) })) }
     case 'mutation_canary_unstored':
     case 'session_cookie_custody_gap':
     case 'policy_effect_sealed':
