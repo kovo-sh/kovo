@@ -21,6 +21,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -156,6 +157,24 @@ describe('per-analyser derivation cache files', () => {
     for (const n of [1, 3, 4]) assert.equal(existsSync(at(n)), true, `analyser ${n} kept`)
     assert.equal(readdirSync(join(env.KOVO_CACHE_DIR, 'test-impact-repo-guards')).length, 3)
     assert.deepEqual(readRepoGuardCache(at(2), id(2)), {}, 'a pruned analyser re-derives')
+  })
+
+  test('the read-only directory fills in entries the own file lacks; a write leaves it and never copies it', t => {
+    const own = repoGuardCachePath(id(1), { KOVO_CACHE_DIR: tempDir(t, 'kovo-guard-cache-own-') })
+    const hostDir = tempDir(t, 'kovo-guard-cache-host-')
+    const host = repoGuardCachePath(id(1), { KOVO_CACHE_DIR: hostDir })
+    const env = { KOVO_TEST_IMPACT_READ_CACHE_DIR: hostDir }
+    writeRepoGuardCache(host, id(1), { 'tests/a.test.ts': entry('host'), 'tests/b.test.ts': entry('host') })
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(host, old, old)
+    assert.equal(Object.keys(readRepoGuardCache(own, id(1), env)).length, 2)
+    writeRepoGuardCache(own, id(1), { 'tests/a.test.ts': entry('own') })
+    assert.deepEqual(readRepoGuardCache(own, id(1), {}), { 'tests/a.test.ts': entry('own') })
+    assert.deepEqual(readRepoGuardCache(own, id(1), env), {
+      'tests/a.test.ts': entry('own'),
+      'tests/b.test.ts': entry('host'),
+    })
+    assert.equal(statSync(host).mtimeMs, old.getTime(), 'neither written nor touched')
   })
 
   test('a file holding another analyser fails closed', t => {

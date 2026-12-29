@@ -576,6 +576,15 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
 const graphs = importGraphSession()
 
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
+  // Reads (never writes) what this host's gates already derived for the same content; a miss computes. The fixture cases
+  // above and below keep this file's empty cache directory.
+  before(() => {
+    const host = process.env.KOVO_HOST_CACHE_DIR
+    if (host) process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR = host
+  })
+  after(() => {
+    delete process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR
+  })
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
   const selectedShards = (
