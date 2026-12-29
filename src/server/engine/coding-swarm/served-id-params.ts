@@ -50,7 +50,8 @@ function servedUrlsOf(fact: HostExchangeFact, url: URL, isJson: boolean): readon
 export type ServedIdParamsOf = (exchangeId: string) => readonly string[]
 
 /** One parameter with its value, as one comparable key. */
-const pairOf = (name: string, value: string): string => new URLSearchParams([[name, value]]).toString()
+const pairOf = (name: string, value: string): string =>
+  new URLSearchParams([[name, value]]).toString()
 
 /**
  * The reader of one run's fact log. It folds each exchange once, in host order, so a reading never changes later. A value
