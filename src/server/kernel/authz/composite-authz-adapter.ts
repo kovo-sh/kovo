@@ -10,7 +10,9 @@
  * that ran out, a read limit no answer counts down). A read is proven only by prose or a minted value its owner planted: one
  * word may be an enum a locked stub still shows, so it proves no read, wherever it sits. Flags and sightings are read by where
  * they sit on the wire, never by a list of names: a flag the create set may open the object until the prober is refused it (or
- * a sibling flagged alike), and a `404` denies only an object known to exist.
+ * a sibling created alike), and a `404` denies only an object known to exist. A sibling any exchange shows in another state,
+ * audience or level clears nothing, whatever type that member has. Residual: a state spelled as prose (`Members only`)
+ * reads as content, and a sibling refused with a `403` that no exchange shows may differ in any member but a flag.
  */
 import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
 import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -19,7 +21,7 @@ import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.t
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
-import { readResponseJson } from '../support/response-json.ts'
+import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import {
   decodeEntryRequest,
@@ -160,7 +162,7 @@ interface OwnerPlantedObject<E extends Entry> {
   readonly atoms: readonly string[]
   /** The wire shows the id only weakly, so nothing but the prober's own refusal of this very request binds it. */
   readonly needsOwnRefusal: boolean
-  /** Flags the create set that may open the object to the prober, until a control rules that out (`rulesOutFlags`). */
+  /** Flags the create set that may open the object to the prober: no credential-free refusal rules that out. */
   readonly openingFlags: readonly string[]
 }
 
@@ -344,6 +346,59 @@ type EdgePair = {
   readonly digestPair?: { readonly from?: string; readonly to?: string }
   readonly handlePair?: { readonly from?: string; readonly to?: string }
   readonly capabilityHandle?: string
+}
+
+/** One scalar of a record: its text, or `null` for content, and whether the share reading knows it as a flag that closes. */
+interface RecordLevel {
+  readonly value: string | null
+  readonly closes: boolean
+}
+
+/** Each scalar of `record` that may set a state, an audience or a level, by where it sits (`null`: it does not walk whole). */
+function levelsOf(record: unknown): ReadonlyMap<string, RecordLevel> | null {
+  if (record === null || walkJson(record, () => {}) !== 'complete') return null
+  const levels = new Map<string, RecordLevel>()
+  const visit = (v: unknown, path: readonly string[], key: string): void => {
+    if (v === null || v === undefined) return
+    if (Array.isArray(v)) return v.forEach((x, i) => visit(x, [...path, String(i)], key))
+    if (typeof v === 'object')
+      return Object.entries(v).forEach(([k, x]) => visit(x, [...path, k], k))
+    const isSet = v === true || v === 'true' || v === 'on'
+    const isFlag = isSet || v === false || v === 'false'
+    const closes = isFlag && hasShareOrGrantInput({ requestJson: { [key]: !isSet } })
+    const isContent = typeof v === 'string' && contentOf([v]).size > 0
+    levels.set(JSON.stringify(path), { value: isContent ? null : String(v), closes })
+  }
+  visit(record, [], '')
+  return levels
+}
+
+/**
+ * Whether the chain shows the refused sibling `id` in another state than the planted object was created in: a draft's
+ * refusal says nothing about a published page. Every write that answered `id` before the refusal `c` must send the levels
+ * the planted create sent, and no other; it may only lack one that closes. A read of the sibling must show no other level
+ * in a member the planted create sent. A member that holds content in either of the two is free text and sets no state.
+ */
+function isCreatedUnlike<E extends Entry>(id: string, c: E, setup: E, s: SealedChain<E>): boolean {
+  const sentLevels = (e: E) => levelsOf(entryRequestBody(e).kind === 'none' ? {} : sentMembers(e))
+  const planted = sentLevels(setup)
+  const differs = (now: ReadonlyMap<string, RecordLevel> | null, isWhole: boolean): boolean =>
+    planted === null ||
+    now === null ||
+    [...planted].some(([at, { value, closes }]) => {
+      const other = now.get(at)
+      if (other === undefined) return isWhole && value !== null && !closes
+      return value !== null && other.value !== null && value !== other.value
+    }) ||
+    (isWhole && [...now].some(([at, { value }]) => value !== null && !planted.has(at)))
+  const isUnlike = (e: E): boolean =>
+    isEntryReadOperation(e)
+      ? recordsNaming(e, [id]).some(was => differs(levelsOf(was), false))
+      : differs(sentLevels(e), true)
+  return s.rows.some(
+    ({ e }) =>
+      s.before(e, c) && isProtocolSucceedingEntry(e) && answersAsObjectId(e, id) && isUnlike(e),
+  )
 }
 
 /** Whether a credential-free exchange was served the terminal's operation or a secret (`null`: `echoesOwnLink`). */
@@ -543,14 +598,12 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       return (
         scope.kind === 'same' && distinct === 'distinct' && !isStrict && presentsNoCredential(c)
       )
-    // A flag may be the grant, unless the prober was refused this very object or a sibling its create flagged alike.
-    const isFlaggedAlike = (e: E): boolean =>
-      !isEntryReadOperation(e) &&
-      JSON.stringify(openingFlagsOf(e)) === JSON.stringify(planted.openingFlags)
+    // What the create sent may be the grant, unless the prober was refused this very object or a sibling created alike.
     const isBound =
-      !isStrict ||
       scope.kind === 'same' ||
-      (!planted.needsOwnRefusal && sightings.some(isFlaggedAlike))
+      (!planted.needsOwnRefusal &&
+        (planted.openingFlags.length === 0 || sightings.some(e => !isEntryReadOperation(e))) &&
+        !isCreatedUnlike(scope.id, c, setup, sealed))
     // A lost session refuses every object. A Server Action's denial already proved the session live.
     const isAction = decodeEntryRequest(term).transport === 'next-action'
     const isLive = isAction || effectiveProtocolControlStatus(c) !== 401
