@@ -6,6 +6,8 @@
  *     `isolateUnverified` path); a flake re-arm, an infra retry and a critical ticket keep batching as before;
  *   - speculation: the waiting tickets gate stacked on it, as on any head (most re-armed heads pass); if it fails
  *     again they are released uncharged and gate as the next head.
+ *   - a ticket whose pre-enqueue check never ran (no free node) shares a batch, one per batch, as the rider that leaves
+ *     first; a check that ran to no verdict still isolates its ticket.
  * Hermetic: temp queue dir and the real queue lib (real enqueue -> gate failure -> repair re-enqueue for the record).
  */
 import assert from 'node:assert/strict'
@@ -74,6 +76,7 @@ interface Row {
   readonly requeues?: readonly object[]
   readonly priority?: string
   readonly laneAdmission?: object
+  readonly preEnqueue?: object
 }
 
 function queueOf(t: TestContext, rows: readonly Row[]) {
@@ -105,6 +108,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
   return { dir, file, env }
 }
 
+const leadsOf = (got: readonly QueueClaim[]): string[] =>
+  got.filter(c => c.drumLead === true).map(c => c.branch)
+
 /** One real claim; returns the claimed branches and the queue's log lines. */
 function claim(f: ReturnType<typeof queueOf>) {
   const lines: string[] = []
@@ -115,7 +121,7 @@ function claim(f: ReturnType<typeof queueOf>) {
   }) as typeof process.stderr.write
   try {
     const got = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 }) as QueueClaim[]
-    return { branches: got.map(c => c.branch), lines }
+    return { branches: got.map(c => c.branch), leads: leadsOf(got), lines }
   } finally {
     process.stderr.write = write
   }
@@ -466,4 +472,35 @@ test('the batch pass rate is counted per claimed batch, through the real queue, 
     ticket(at(90), 'GATE_FAILED'),
   ]
   assert.deepEqual(batchPassRate(history, NOW), { p: 2 / 3, samples: 3 })
+})
+
+test('one ticket no node checked shares a batch as its only rider; a second one waits', t => {
+  const neverRan = {
+    kind: 'unverified',
+    diagnostic: 'unplaced local_disabled (pick: pool_saturated); remote wait deadline',
+  }
+  const noVerdict = { kind: 'unverified', diagnostic: 'timeout pre-enqueue fanout: timed out' }
+  const f = queueOf(t, [
+    { branch: 'agents/u1', preEnqueue: neverRan },
+    { branch: 'agents/v1' },
+    { branch: 'agents/u2', preEnqueue: neverRan },
+    { branch: 'agents/hung', preEnqueue: noVerdict },
+    { branch: 'agents/v2' },
+  ])
+  const c = claim(f)
+  assert.deepEqual(c.branches, ['agents/u1', 'agents/v1', 'agents/v2'], c.lines.join(''))
+  assert.deepEqual(c.leads, ['agents/v1', 'agents/v2'], 'the unchecked ticket is ejected first')
+  assert.ok(
+    c.lines.some(l =>
+      l.includes(
+        'LEFT_QUEUED branches=agents/u2,agents/hung reasons=second_never_checked,pre_enqueue_no_verdict',
+      ),
+    ),
+    c.lines.join(''),
+  )
+  // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.
+  const solo = (row: object) =>
+    claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
+  assert.deepEqual(solo({ preEnqueue: noVerdict }), ['agents/x'])
+  assert.deepEqual(solo({ preEnqueue: neverRan, requeues: REARMED }), ['agents/x'])
 })

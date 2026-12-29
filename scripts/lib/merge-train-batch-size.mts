@@ -29,8 +29,10 @@
  * failure whatever its own verdict (residual: the record has no timestamp; the repaired head's settle time is
  * the one windowed). The claimed lane's bound uses that lane's p; an empty lane window adds no bound.
  *
- * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is never grouped:
- * `isolateUnverified` claims it alone when it leads, else leaves it queued. It never holds the train: while it gates,
+ * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is not grouped:
+ * `isolateUnverified` claims it alone when it leads, else leaves it queued. The exception is a check that never ran for
+ * want of a node (`checkNeverRan`): ONE such ticket may share a batch, as a rider that leaves first if the gate is red
+ * (15 of 16 landed without a gate failure while a full pool made each gate alone, 2026-12-29). It never holds the train: while it gates,
  * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
  * discarded if it fails. A ticket whose
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
@@ -45,7 +47,7 @@
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
-import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
+import { checkNeverRan, isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import {
@@ -56,7 +58,13 @@ import {
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { sameGateLane } from './merge-train-lane-hint.mts'
-import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
+import {
+  entryPriority,
+  isKernelTicket,
+  isPiggybackLead,
+  type LaneSelection,
+  type QueuedTicket,
+} from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
 /** Rolling window the first-try pass rate is measured over. */
@@ -735,16 +743,20 @@ function lastGateHadNoVerdict(t: { readonly requeues?: unknown }): boolean {
 /** Why a claim isolates a ticket (closed). */
 type SoloReason =
   | { readonly kind: 'pre_enqueue_no_verdict' }
+  | { readonly kind: 'second_never_checked' }
   | { readonly kind: 'critical_gate_no_verdict' }
   | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
 
-/** Why a claim isolates `t` wherever it stands (null: it groups): no pre-enqueue verdict, or re-armed after a failure. */
+/**
+ * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, or it was
+ * re-armed after a failure. One ticket whose check never ran groups (`isolateUnverified` leaves a second one queued).
+ */
 function soloReason(t: {
   readonly preEnqueue?: unknown
   readonly requeues?: unknown
   readonly priority?: unknown
 }): SoloReason | null {
-  if (isUnverifiedTicket(t)) return { kind: 'pre_enqueue_no_verdict' }
+  if (isUnverifiedTicket(t) && !checkNeverRan(t)) return { kind: 'pre_enqueue_no_verdict' }
   if (entryPriority(t) === 'critical') return null
   const g = gateFailureStanding(t)
   return g.kind === 'rearmed_after_failure' ? g : null
@@ -765,6 +777,8 @@ function soloDetail(r: SoloReason): string {
   switch (r.kind) {
     case 'pre_enqueue_no_verdict':
       return 'reason=pre_enqueue_no_verdict (pre-enqueue check reached no verdict)'
+    case 'second_never_checked':
+      return 'reason=second_never_checked (one ticket no node checked per batch)'
     case 'critical_gate_no_verdict':
       return 'reason=critical_gate_no_verdict (its last gate reached no verdict)'
     case 'rearmed_after_failure':
@@ -788,6 +802,7 @@ export function mayJoinRetest(
   return (
     entryPriority(e) !== 'critical' &&
     soloReason(e) === null &&
+    !isUnverifiedTicket(e) &&
     kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
     sameGateLane([...kept, e]).includes(e)
   )
@@ -796,7 +811,7 @@ type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknow
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
- * an unverified ticket, or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
+ * an unverified ticket (but the first whose check never ran), or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
  * no verdict (`leadSoloReason`).
  */
@@ -818,7 +833,12 @@ export function isolateUnverified<
           ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} ${soloDetail(why)}`
           : null,
     }
-  const reasons = tickets.map(t => ({ t, why: soloReason(t) }))
+  const shared = tickets.find(t => checkNeverRan(t) && soloReason(t) === null)
+  const reasons = tickets.map(t => {
+    const why: SoloReason | null = soloReason(t)
+    const second = why === null && t !== shared && checkNeverRan(t)
+    return { t, why: second ? ({ kind: 'second_never_checked' } as const) : why }
+  })
   const left = reasons.filter(r => r.why !== null)
   return {
     tickets: reasons.filter(r => r.why === null).map(r => r.t),
@@ -827,6 +847,22 @@ export function isolateUnverified<
         `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)`
       : null,
   }
+}
+
+/**
+ * The claimed tickets that lead ahead of the riders merge-batch ejects first on a red gate (`isPiggybackLead`). The
+ * one ticket no node checked never leads a non-P0 batch: it is the likeliest culprit, so the checked ones re-gate
+ * without it. A P0 batch's leads are its `critical` tickets (never flagged here).
+ */
+export function batchLeads<T extends QueuedTicket & { readonly preEnqueue?: unknown }>(
+  ready: readonly T[],
+  sel: LaneSelection<T>,
+): ReadonlySet<T> {
+  const leads = ready.filter(e => isPiggybackLead(sel, e))
+  const rider = ready.find(e => checkNeverRan(e))
+  if (rider === undefined || ready.some(e => entryPriority(e) === 'critical')) return new Set(leads)
+  const others = (leads.length > 0 ? leads : ready).filter(e => e !== rider)
+  return new Set(others)
 }
 
 /**

@@ -442,7 +442,7 @@ export function runPlacedPreEnqueueCheck(
               warmBuildInfo,
               tests: pinned,
             })
-      if (p.where === 'unplaced') return unplaced(p.reason)
+      if (p.where === 'unplaced') return deferToMergeGate('unplaced', p.reason, stats) // nothing ran
       if (p.where === 'local') return local(p.why)
       const fanout = runsTests(env)
       // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
