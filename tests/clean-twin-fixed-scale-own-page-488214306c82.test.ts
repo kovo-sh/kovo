@@ -106,6 +106,10 @@ const SAME: readonly (readonly [unknown, string])[] = [
   [0.1, 'a=0.1000000000000000055'],
   ['12.50', 'a=12.5'],
   ['1.0', 'a=1'],
+  // A BigInt literal counts in full: a JSON writer sends such an ID as a string.
+  ['9007199254740993', 'a=9007199254740993n'],
+  ['-9007199254740993', 'a=-9007199254740993n'],
+  ['9007199254740993', 'a=0x20000000000001n'],
 ]
 for (const [value, script] of SAME)
   test(`clean twin: ${script} holds ${JSON.stringify(value)}`, () =>
@@ -116,6 +120,7 @@ const DIFFERENT: readonly (readonly [unknown, string])[] = [
   [-12.5, 'a=12.50'],
   // As doubles these two IDs are equal.
   ['1844674407370955121', 'a=1844674407370955123'],
+  ['1844674407370955121', 'a=1844674407370955123n'],
 ]
 for (const [value, script] of DIFFERENT)
   test(`TP: ${script} does not hold ${JSON.stringify(value)}`, () =>
@@ -123,3 +128,6 @@ for (const [value, script] of DIFFERENT)
 
 test('a long digit run is read in linear time', () =>
   assert.deepEqual(left('Kestrel 5512', `a="${'1'.repeat(500_000)}x"`), ['kestrel 5512']))
+
+test('a long BigInt literal is read in full without stalling', () =>
+  assert.deepEqual(left('Kestrel 5512', `a=0x${'f'.repeat(500_000)}n`), ['kestrel 5512']))

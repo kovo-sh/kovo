@@ -119,20 +119,23 @@ function endsAsToken(text: string, token: string): boolean {
  */
 const NUMERALS =
   // @syntactic-regex: wire-grammar RFC 8259 §6 number and ECMA-262 NumericLiteral
-  /(?<![\p{L}\p{N}])(?:0x[\da-f]+|0o[0-7]+|0b[01]+|(?:0|[1-9]\d*|\d+(?=\.\d))(?:\.\d*)?(?:e[+-]?\d+)?)n?(?![\p{L}\p{N}])|(?<![\p{N}.])\.\d+(?:e[+-]?\d+)?(?![\p{L}\p{N}])/giu
+  /(?<![\p{L}\p{N}])(?:(?<bigint>0x[\da-f]+|0o[0-7]+|0b[01]+|0|[1-9]\d*)n|0x[\da-f]+|0o[0-7]+|0b[01]+|(?:0|[1-9]\d*|\d+(?=\.\d))(?:\.\d*)?(?:e[+-]?\d+)?)(?![\p{L}\p{N}])|(?<![\p{N}.])\.\d+(?:e[+-]?\d+)?(?![\p{L}\p{N}])/giu
 
 /**
- * Every number a text spells, as the double a JSON leaf reads (`1240.50` and `1.2405e3` are `1240.5`). A `-` before one
- * may be a sign or a dash, so both readings count.
+ * Every number a text spells, as the double a JSON leaf reads (`1240.50` and `1.2405e3` are `1240.5`). An ECMA-262 BigInt
+ * literal also counts in full: `9007199254740993n` is the ID a JSON writer sends as a string, not the double beside it.
+ * A `-` before a number may be a sign or a dash, so both readings count.
  */
 function numbersIn(text: string): ReadonlySet<string> {
   const out = new Set<string>()
   for (const m of text.matchAll(NUMERALS)) {
-    // `text` is lower-cased; an ECMA-262 BigInt literal ends in `n`.
-    const digits = m[0].endsWith('n') ? m[0].slice(0, -1) : m[0],
-      number = normVal(String(Number(digits)))
-    out.add(number)
-    if (text[m.index - 1] === '-') out.add(`-${number}`)
+    const bigint = m.groups?.bigint,
+      numbers = [normVal(String(Number(bigint ?? m[0])))]
+    if (bigint !== undefined) numbers.push(BigInt(bigint).toString())
+    for (const number of numbers) {
+      out.add(number)
+      if (text[m.index - 1] === '-') out.add(`-${number}`)
+    }
   }
   return out
 }
