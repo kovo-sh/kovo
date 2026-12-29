@@ -12,6 +12,10 @@ import type { AddressInfo } from 'node:net'
 import { after, before } from 'node:test'
 import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+} from '../../src/server/core/http/auth-custody-facts.ts'
 import type { ForkNeed, TemplateClone } from '../../src/server/core/ports/fork-entropy.ts'
 import type {
   LabForkOutcome,
@@ -146,6 +150,8 @@ export interface AuthzLoopbackRound {
   readonly listing?: Listing
   /** One fresh copy of another app on 127.0.0.1 (the finance-report app unless given). */
   readonly serve?: () => Promise<AppCopy>
+  /** Principals the operator's vault sign-ins attest (the in-process cell declares static personas, which attest none). */
+  readonly attestedPrincipals?: readonly string[]
 }
 
 const cloneOf = (cloneId: string): TemplateClone => ({
@@ -204,6 +210,20 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
             ),
     },
   )
+  if (round.attestedPrincipals !== undefined) {
+    const facts = freezeObservedAuthCustodyFacts({
+      attestedPrincipalValues: round.attestedPrincipals.map(attestPrincipalValue),
+      ...{
+        verifiedLoginTargets: [],
+        idpOrigins: [],
+        authLifecycleNamespaces: [],
+        publicRoutes: [],
+      },
+    })
+    const factLog = rt.cell.seam.swarmRuntime?.factLog
+    assert.ok(factLog, 'the run has a fact log')
+    Object.defineProperty(factLog, 'authCustody', { value: () => ({ kind: 'observed', facts }) })
+  }
   try {
     if (round.earlier !== undefined)
       await rt.kernel.runProofScript({ oracle, script: round.earlier })
