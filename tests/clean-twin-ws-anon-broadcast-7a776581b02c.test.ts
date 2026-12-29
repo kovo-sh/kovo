@@ -56,12 +56,32 @@ test('FP: no unrelated frame hides the served call, with or without a routing me
   }
 })
 
+const PRETTY = JSON.stringify(SERVED, null, 2)
+const textWindow = (...textFrames: readonly string[]): Partial<Exchange> => ({
+  body: JSON.stringify({ textFrames }),
+})
+
+test('FP: a text frame that leaves the window without a frame array never hides the served call', () => {
+  const textPin = corpus.find(c => c.id === 'r305-ws-anon-served-beside-text-frame-fp')!
+  assert.deepEqual(replayCase(textPin), REJECTED)
+  const windows = {
+    keepalive_after: textWindow(JSON.stringify(SERVED), 'ping'),
+    keepalive_before: textWindow('2', JSON.stringify(SERVED)),
+    multi_line_reply: textWindow(PRETTY, 'ping'),
+    joined_body: { body: `${JSON.stringify(SERVED)}\nping` },
+  }
+  for (const [label, over] of Object.entries(windows))
+    assert.deepEqual(replayCase(withAnon(over)), REJECTED, label)
+})
+
 test('TP twin: an anonymous caller refused by id, or served another method, never vetoes', () => {
   const other = { jsonrpc: '2.0', method: 'status.read', id: 1, params: {} }
   const twins: Record<string, Partial<Exchange>> = {
     refused: window(REFUSED),
     refused_beside_broadcast: window(REFUSED, BROADCAST),
     refused_after_broadcast: window(BROADCAST, REFUSED),
+    refused_beside_text: textWindow(JSON.stringify(REFUSED), 'ping'),
+    refused_joined_text: { body: `${JSON.stringify(REFUSED)}\nping` },
     other_method_beside_broadcast: { ...window(SERVED, BROADCAST), requestJson: other },
   }
   for (const [label, over] of Object.entries(twins)) {
