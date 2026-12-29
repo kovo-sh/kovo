@@ -160,6 +160,8 @@ export interface ProofNavigatedTarget {
   readonly method: string
   /** The request's pathname (no query). */
   readonly path: string
+  /** The multiplexed operation it ran (`gql:mutation:x`; `null`: plain REST, or a request plane the log cut). */
+  readonly protocolOp: string | null
   /** The victim persona whose browser sent it (`null`: the page carried none). */
   readonly persona: string | null
 }

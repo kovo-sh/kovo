@@ -1,8 +1,9 @@
 /**
- * The three readings of one browser context's wire log (`layer: verify`). `wireLog()` is a page session's only wire
- * accessor, so every reader says here what a log that is not whole means to it.
+ * The three readings of one browser context's wire log, and the one of its header lines (`layer: verify`). `wireLog()` is
+ * a page session's only wire accessor, so every reader says here what a log that is not whole means to it.
  */
 import type {
+  CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
@@ -56,4 +57,20 @@ export function unseenSinceOf(log: CrossSiteWireLog): number {
     default:
       return assertNever(log, 'CrossSiteWireLog')
   }
+}
+
+/** A lossless header record (a repeated request header name has two readings: `null`, fail closed). */
+export function headerRecord(
+  h: CrossSiteRecordedHeaders,
+  joinRepeats: boolean,
+): Record<string, string> | null {
+  if (h.kind !== 'lossless') return null
+  const out = new Map<string, string>()
+  for (const line of h.lines) {
+    const name = line.name.toLowerCase()
+    const prior = out.get(name)
+    if (prior !== undefined && !joinRepeats) return null
+    out.set(name, prior === undefined ? line.value : `${prior}, ${line.value}`)
+  }
+  return Object.fromEntries(out)
 }

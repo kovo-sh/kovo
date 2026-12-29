@@ -18,6 +18,7 @@ import type {
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -42,6 +43,7 @@ export type VerdictTargetRoute =
       readonly origin: string
       readonly method: string
       readonly path: string
+      readonly protocolOp: string | null
       readonly exchangeId: null
     }
   | { readonly kind: 'unattributed'; readonly gap: TargetRouteGap }
@@ -74,13 +76,17 @@ export function verdictTargetRouteOf(
 /** A receipt's `navigatedTarget` stamp (`null`: absent or malformed). */
 export function navigatedTargetIn(raw: unknown): ProofNavigatedTarget | null {
   if (raw === null || typeof raw !== 'object') return null
-  const { origin, method, path, persona } = raw as Record<string, unknown>
+  const { origin, method, path, protocolOp, persona } = raw as Record<string, unknown>
   const url = typeof origin === 'string' ? URL.parse(origin) : null
   if (typeof origin !== 'string' || url === null || url.origin !== origin) return null
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
   if (typeof method !== 'string' || method === '') return null
   if (typeof path !== 'string' || !path.startsWith('/')) return null
-  return { origin, method, path, persona: typeof persona === 'string' ? persona : null }
+  if (protocolOp !== null) {
+    if (typeof protocolOp !== 'string' || protocolOp === '') return null
+    if (protocolOpIdOf(protocolOp) !== protocolOp) return null
+  }
+  return { origin, method, path, protocolOp, persona: typeof persona === 'string' ? persona : null }
 }
 
 /** The cross-site request a verdict's settlement stamped: on the confirming round's receipt, else on the rejection. */
@@ -99,13 +105,14 @@ export function outcomeTargetRouteOf(
     return verdictTargetRouteOf(factLog, probeExchangeId)
   const target = navigatedTargetOf(outcome)
   if (target === null) return { kind: 'unattributed', gap: 'no_navigated_request' }
-  const { origin, method, path } = target
+  const { origin, method, path, protocolOp } = target
   return {
     kind: 'attributed',
     source: 'navigated_request',
     origin,
     method,
     path,
+    protocolOp,
     exchangeId: null,
   }
 }
@@ -125,7 +132,7 @@ export function withAttestedProbe(
     case 'navigated_request': {
       const probeOrigin = route.origin
       return verdict.confirmed
-        ? { ...verdict, probeOrigin, probeMethod: route.method }
+        ? { ...verdict, probeOrigin, probeMethod: route.method, probeProtocolOp: route.protocolOp }
         : { ...verdict, probeOrigin }
     }
     default:

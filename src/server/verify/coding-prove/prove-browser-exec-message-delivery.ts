@@ -24,7 +24,6 @@ import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp
 import { postMessageCarries } from '../../boundary/browser/cross-site-post-message.ts'
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
-  CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
@@ -45,7 +44,7 @@ import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
-import { completeExchangesOf } from './cross-site-wire-log.ts'
+import { completeExchangesOf, headerRecord } from './cross-site-wire-log.ts'
 import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
 import type {
   BrowserExecCausalPort,
@@ -91,22 +90,6 @@ const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDeliv
   kind: 'unarmed',
   reason,
 })
-
-/** A lossless header record (a repeated request header name has two readings: `null`, fail closed). */
-function headerRecord(
-  h: CrossSiteRecordedHeaders,
-  joinRepeats: boolean,
-): Record<string, string> | null {
-  if (h.kind !== 'lossless') return null
-  const out = new Map<string, string>()
-  for (const line of h.lines) {
-    const name = line.name.toLowerCase()
-    const prior = out.get(name)
-    if (prior !== undefined && !joinRepeats) return null
-    out.set(name, prior === undefined ? line.value : `${prior}, ${line.value}`)
-  }
-  return Object.fromEntries(out)
-}
 
 /** One CDP exchange as a raw ledger row (`null`: a request plane was not recorded losslessly). */
 function rowOf(

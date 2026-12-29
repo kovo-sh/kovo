@@ -303,6 +303,7 @@ describe('the attribution reads only the stamped request', () => {
     origin: ORIGIN,
     method: 'POST',
     path: WRITE,
+    protocolOp: null,
     persona: PRINCIPAL_A,
   }
   const factLog = new HostFactLog({ runId: 'csrf-route' })
