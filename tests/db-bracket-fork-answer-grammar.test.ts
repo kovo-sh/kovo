@@ -281,6 +281,20 @@ describe('the tokens of one answer', () => {
       )
   })
 
+  test('a wordy key counts where the request sends a value, never as the name of a JSON member', () => {
+    for (const code of ['qzkvtrwpsm', 'QZKVTRWP', 'qzkvt', 'qz-kv-tr'])
+      for (const over of [true, null, {}, { uses: 1 }, 'editor']) {
+        const told = newTokens(JSON.stringify({ codes: { [code]: over } }), '')
+        const q = encodeURIComponent(code)
+        for (const by of [sent({}, `?share=${q}`), sent({}, `?share=v1.${q}`), sent({}, `?${q}`)])
+          assert.equal(composedAround(by, told), true, code)
+        assert.equal(composedAround(sent({ share: [code] }), told), true, code)
+        for (const flag of [true, null, {}, ''])
+          assert.equal(composedAround(sent({ [code]: flag }), told), false, code)
+        assert.equal(composedAround(sent({ [code]: 7 }), told), false, code)
+      }
+  })
+
   test('a value behind a backslash is read whole', () => {
     const told = newTokens(JSON.stringify({ path: 'team\\qzkvt' }), '')
     assert.equal(composedAround(sent({}, '?share=v1.qzkvt'), told), true)

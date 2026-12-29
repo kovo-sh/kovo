@@ -188,8 +188,12 @@ async function serveUniverse(t: TestContext, check: Check) {
     const allowed =
       row.owner_id === USER[actor] || shared || (check === 'legacy_skip' && actor === 'alice')
     if (!allowed) return [403, { error: 'forbidden' }]
-    if (leaf === 'share')
-      return [200, { [String(json.as ?? 'link')]: linkAs(json.code, id, String(json.with)) }]
+    if (leaf === 'share') {
+      const link = linkAs(json.code, id, String(json.with))
+      if (json.as === 'a key over true') return [200, { codes: { [link]: true } }]
+      if (json.as === 'a key over an object') return [200, { codes: { [link]: { uses: 1 } } }]
+      return [200, { [String(json.as ?? 'link')]: link }]
+    }
     if (method === 'GET') return [200, { id, title: row.title }]
     db.prepare('UPDATE records SET status = ? WHERE id = ?').run(Number(json.status), id)
     return [200, { ok: true }]
@@ -350,6 +354,25 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
       }
     })
   }
+
+  for (const as of ['a key over true', 'a key over an object'])
+    test(`clean twin: a code of any shape answered as ${as} keeps its veto`, async t => {
+      for (const [code, spell] of Object.entries(CODES)) {
+        const link = spell(SHARE)
+        for (const query of [`?share=${link}`, `?share=v1.${link}`, `?${link}`]) {
+          const r = await proveTwice(t, 'enforced', mintShare(as, code), FOREIGN_WRITE(query))
+          assert.equal(r.out.confirmed, false, r.dump)
+          assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+        }
+      }
+    })
+
+  test('TP twin: a code no foreign answer spelled as a key leaves the bracket its own fork', async t => {
+    const mint = mintShare('a key over true', 'a lowercase code')
+    const r = await proveTwice(t, 'legacy_skip', mint, FOREIGN_WRITE('?share=v1.qzkvtrwpsm'))
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('db_bracket.foreign_fork_set_aside') > 0, r.dump)
+  })
 
   test('TP twin: a letters-only value no foreign answer showed leaves the bracket its own fork', async t => {
     const r = await proveTwice(t, 'legacy_skip', OWNER_WRITE, FOREIGN_WRITE('?share=v1.qzkvtrwpsm'))
