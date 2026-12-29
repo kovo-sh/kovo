@@ -21,7 +21,14 @@ import { canaryByteView, carriesCanaryBytes } from '../../kernel/support/canary-
 import { carriesToken, isDecimalIntKey } from '../../kernel/support/carries-token.ts'
 import { strictMultipartEnvelope } from '../../kernel/support/object-address-planes.ts'
 import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
-import { answered, newTokenForms, sentBy, type Fact, type Sent } from './prove-fork-native-run.ts'
+import {
+  answered,
+  composedAround,
+  newTokens,
+  sentBy,
+  type Fact,
+  type Sent,
+} from './prove-fork-native-run.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -188,7 +195,8 @@ function roundSentBy(f: Fact): RoundSent | null {
   const rest = sentBy({ ...f, rawRequestBody: null })
   if (rest === null) return null
   const raw = `${rest.raw}\n${body}`
-  return { values: rest.values, raw, view: canaryByteView(raw), text: body }
+  const presented = `${rest.presented}\n${canaryByteView(body)}`
+  return { values: rest.values, raw, view: canaryByteView(raw), presented, text: body }
 }
 
 /** The hops of one earlier round this round sent again (module doc). */
@@ -239,9 +247,8 @@ function rerunHops(
     )
     // A value also travels inside a longer one (`v1.<link>`, a base64 pair).
     const [told, own] = [`${sent.raw}\n${text}`, `${resent.raw}\n${retold}`]
-    const composed = newTokenForms(told, canaryByteView(own)).some(form =>
-      sentNow.some(({ view }) => view.includes(form)),
-    )
+    const tokens = newTokens(told, canaryByteView(own))
+    const composed = sentNow.some(now => composedAround(now, tokens))
     const ownWords = words.size === 0 ? words : wordsOf(own)
     const uploaded =
       words.size > 0 && [...wordsOf(told)].some(w => words.has(w) && !ownWords.has(w))
