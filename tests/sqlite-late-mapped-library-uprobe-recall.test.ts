@@ -76,7 +76,10 @@ function sqliteElf(): Buffer {
 const signal = () => AbortSignal.timeout(10_000)
 
 /** A collector over this process's cgroup; `mapLate` starts the process that maps the second SQLite library. */
-async function lateLab(t: TestContext) {
+async function lateLab(
+  t: TestContext,
+  mapped: 'before_attach' | 'on_demand' = 'on_demand',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-late-sqlite-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const library = join(dir, 'late-sqlite')
@@ -88,6 +91,7 @@ async function lateLab(t: TestContext) {
     while (!readFileSync(`/proc/${child.pid}/maps`, 'utf8').includes(library))
       await new Promise(resolve => setTimeout(resolve, 2))
   }
+  if (mapped === 'before_attach') await mapLate()
   const daemon = await loopbackSensorDaemon(t)
   const attachment = await attachLabEbpfSensors(
     new LabPhysicalSensorJournal(1 << 20, () => 1, processHostOrderClock()),
@@ -183,9 +187,8 @@ describe(
   'a SQLite library mapped after the first witnessed statement',
   { skip: process.platform !== 'linux' },
   () => {
-    it('control: mapped before the first statement, its interpolated slot confirms', async t => {
-      const lab = await lateLab(t)
-      await lab.mapLate()
+    it('control: mapped before the attach, its interpolated slot confirms', async t => {
+      const lab = await lateLab(t, 'before_attach')
       lab.prepareEarly('SELECT 1')
       await lab.log()
       const out = await prove(t, lab, INTERPOLATED)
