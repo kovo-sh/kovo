@@ -118,6 +118,7 @@ export function createInflightLedger(deps = {}) {
           requiredCap: job.requiredCap,
           gateDemand,
           lightweight: !!job.lightweight,
+          cpuFloor: !!job.cpuFloor, // a resumed session on its pinned node: never waits for CPU headroom alone
           priority: job.priority ?? 'normal', // a critical job takes the P0 preemption path
         })
         if (d.action === 'place' || !CAPACITY_WAIT_REASONS.includes(d.reason)) return d

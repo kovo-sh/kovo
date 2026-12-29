@@ -601,7 +601,9 @@ export function selectNodeForProfile(
       const ramFit = remoteRamFit === true || hv.freeRamGb >= Math.min(needRamGb, hv.usableRamGb)
       const minResourceRatio =
         remoteRamFit === true ? Math.min(hv.freeCpuRatio, hv.ioCeiling) : hv.effectiveFreeRatio
-      const cpuShortOnly = ramFit && Math.min(hv.freeRamRatio, hv.ioCeiling) >= minRatio
+      // The remote worker RAM budget already judged free RAM and memory pressure against the floor.
+      const ramRatio = remoteRamFit === true ? 1 : hv.freeRamRatio
+      const cpuShortOnly = ramFit && Math.min(ramRatio, hv.ioCeiling) >= minRatio
       return {
         coresFit,
         cpuShortOnly,

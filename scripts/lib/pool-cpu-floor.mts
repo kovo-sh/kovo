@@ -2,7 +2,8 @@
  * pool-cpu-floor: the capacity wait of one pick, and the ONE rule that turns such a wait into a place on its best node.
  *
  *  - `capacityWait` (pool-headroom `selectNodeForProfile`, no admitted node fits): the wait names the freest node. For a
- *    `cpuFloor` profile (pool-profiles: `merge-train-check`) whose node(s) are short of CPU only, it also carries
+ *    `cpuFloor` profile (pool-profiles: `merge-train-check`; or one run-batch job's `cpuFloor`: a session resumed on
+ *    its pinned node) whose node(s) are short of CPU only, it also carries
  *    `cpuFloor`, the least loaded of them. Refused nodes (lifecycle, offline, capability, disk, `io` PSI) never become
  *    rows, and a row short of RAM or under its memory / IO pressure ceilings is not `cpuShortOnly`, so neither is a pick.
  *  - `placeOnFloor` (pool-scheduler `selectNode`): places that node with reason `floor`. It runs once, on the decision
@@ -15,7 +16,7 @@
  */
 
 /** Decision reason of a place made below the CPU headroom floor. */
-const CPU_FLOOR_REASON = 'floor'
+export const CPU_FLOOR_REASON = 'floor'
 
 type FloorNode = { readonly name: string; readonly local?: boolean; readonly host?: string }
 type RowHeadroom = { readonly effectiveFreeRatio: number; readonly freeCores: number }

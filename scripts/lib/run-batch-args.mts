@@ -40,12 +40,13 @@ Run jobs in parallel; print ONE summary table when all are done (one coordinator
 Options:
   --job '<name>=<cmd>'   A job (bash -c <cmd>, cwd = current dir). Repeatable.
   --jobs-file <path>     JSON array of {"name", "cmd", "cwd"?, "kind"?, "remoteCmd"?, "remoteBundle"?,
-                         "remoteBranch"?, "remoteBaseRef"?, "remoteExtraRefs"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?, "priority"?,
+                         "remoteBranch"?, "remoteBaseRef"?, "remoteExtraRefs"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?, "cpuFloor"?, "priority"?,
                          "nodes"?, "spill"?}.
                          nodes: pool node names the job may run on. spill {afterMs, cmd, kind, nodes, from, to}: once the
                          job's nodes stayed out of headroom > afterMs (kovo-dispatch: ${CODEX_SPILL_SATURATED_MS / 1000}s), run it as cmd/kind on
                          spill.nodes if one admits it (CODEX_HEADROOM_SPILL, lib/codex-headroom-spill.mts).
-                         lightweight (thin driver, e.g. kovo-dispatch --mode ops) never waits on pool capacity.
+                         lightweight (thin driver, e.g. kovo-dispatch --mode ops) never waits on pool capacity;
+                         cpuFloor (a session resumed on its pinned node) never waits for CPU headroom alone.
                          priority (critical|high|normal|low or p0..p3; default normal): admission order when saturated.
                          remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
                          otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
@@ -92,6 +93,7 @@ export class BatchUsageError extends Error {}
 type RawJob = Readonly<Record<string, unknown>>
 type ParsedJob = BundleJob & {
   readonly lightweight?: true
+  readonly cpuFloor?: true
   readonly priority?: string
   readonly nodes?: readonly string[]
   readonly spill?: HeadroomSpill
@@ -155,6 +157,8 @@ function addJob(jobs: ParsedJob[], job: RawJob | null | undefined): void {
   if (job.lightweight !== undefined && typeof job.lightweight !== 'boolean') {
     throw new BatchUsageError(`job "${job.name}" has a non-boolean lightweight`)
   }
+  if (job.cpuFloor !== undefined && typeof job.cpuFloor !== 'boolean')
+    throw new BatchUsageError(`job "${job.name}" has a non-boolean cpuFloor`)
   if (job.repoDir !== undefined && (typeof job.repoDir !== 'string' || !job.repoDir.trim())) {
     throw new BatchUsageError(`job "${job.name}" has an invalid repoDir`)
   }
@@ -172,6 +176,7 @@ function addJob(jobs: ParsedJob[], job: RawJob | null | undefined): void {
     ...(job.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir as string } : {}),
     ...(job.repoDir ? { repoDir: resolve(job.repoDir) } : {}),
     ...(job.lightweight ? { lightweight: true } : {}),
+    ...(job.cpuFloor ? { cpuFloor: true } : {}),
     ...jobPriorityField(named, BatchUsageError),
     ...parseNodeScopeFields(named, Object.keys(JOB_PROFILES), BatchUsageError),
   })
