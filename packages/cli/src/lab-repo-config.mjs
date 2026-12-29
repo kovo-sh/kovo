@@ -33,6 +33,7 @@ import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored, unlessGone } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
+import { collidedVolume } from './lab-shared-volumes.mjs'
 import { printedCommand } from './user-command.mjs'
 
 /**
@@ -222,7 +223,8 @@ export function labCompose(engine, { repo, project, args, env }, call = { args, 
 }
 
 /**
- * Which container Docker refused, read before anything is hidden: a value can be the name of a container, or a port.
+ * Which container Docker refused, read before anything is hidden: a value can be the name of a container, or a port,
+ * or a word in a path.
  * @param {import('./lab-network.mjs').RunResult | null} result @param {(text: string) => string} hidden @param {string} project
  * @param {{ services: Record<string, any> } | undefined} model @returns {import('./lab-boot-diagnostics.mjs').Refusal}
  */
@@ -231,7 +233,8 @@ function refusal(result, hidden, project, model) {
     ? { kind: /** @type {const} */ ('none') }
     : refusedContainer(result.stderr, project, model)
   if (refused.kind === 'none' || model === undefined) return { kind: 'none', port: null }
-  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error) }
+  const collidedIn = collidedVolume(project, model, refused.error)
+  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error), collidedIn }
 }
 
 /**

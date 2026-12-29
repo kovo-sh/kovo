@@ -24,6 +24,7 @@ import {
 } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { createApart, emptyAgain } from './lab-shared-volumes.mjs'
 import { calledReadyTooEarly, logsOfStart } from './lab-start-logs.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { migrationFacts } from './lab-supabase-migrations.mjs'
@@ -52,7 +53,10 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *
  * `compose up --wait` can report a one-shot that exited 0 as a failure, and then gives up on containers it was starting. So
  * what is left is started again without the one-shots that are done, as long as another one got done since the last call.
- * @param {{ now: () => number }} ctx
+ *
+ * Services that share a new volume are created one after another (`lab-shared-volumes.mjs`). When two collide in one all the same,
+ * nothing has started yet: Kovo empties the volume and starts once more.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx
  * @param {{ attempt: UpAttempt, engine: import('./lab-network.mjs').LabEngine,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, lab: import('./lab-egress.mjs').LabCompose, override: string,
  *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean, seeded: Set<string> }} start `model`: with the services
@@ -68,17 +72,16 @@ export async function bringLabUp(ctx, start) {
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const declared = Object.keys(model.services ?? {})
-  const refusable = { services: model.services ?? {} }
+  const refusable = { services: model.services ?? {}, volumes: model.volumes ?? {} }
   const compose = (args, input) => lab(['-f', '-', ...args], { input: Buffer.from(input), model: refusable })
   /** `up` of these services alone, in order: `--no-deps` keeps compose from starting the others. */
   const upOnly = (args, names) => compose([...args, '--no-deps', ...names], withHandedOnWaits(override, model, names))
   const all = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
   /** Everything but the seeds that are done, Kovo's own services too: a boot's `model` lacks those only the override has. */
-  const upWithout = (/** @type {string[]} */ args) => {
-    if (seeded.size === 0) return compose(args, override)
-    const every = new Set([...declared, ...Object.keys(readOverride(override).services)])
-    return upOnly(args, [...every].filter(name => !seeded.has(name)).sort())
-  }
+  const added = readOverride(override).services
+  const every = new Set([...declared, ...Object.keys(added)])
+  let starting = [...every].filter(name => !seeded.has(name)).sort()
+  const upWithout = (/** @type {string[]} */ args) => (seeded.size === 0 ? compose(args, override) : upOnly(args, starting))
   let first = () => upWithout(all)
   let refilled = false
   /** @type {import('./lab-oneshot.mjs').RefillDoubt[]} */
@@ -101,11 +104,22 @@ export async function bringLabUp(ctx, start) {
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
     for (const name of refill.services) unfinished.add(name)
     finished = new Set([...seeded, ...before.map(s => s.service).filter(name => !unfinished.has(name))])
-    const left = declared.filter(name => !finished.has(name)).sort()
-    if (finished.size > 0) first = () => upOnly(LAB_UP_ARGS, left)
+    if (finished.size > 0) {
+      starting = declared.filter(name => !finished.has(name)).sort()
+      first = () => upOnly(LAB_UP_ARGS, starting)
+    }
   }
   const unawaited = new Set([...labelled].filter(name => !declared.some(s => Object.hasOwn(model.services?.[s]?.depends_on ?? {}, name))))
-  let up = await first()
+  const needs = (/** @type {string} */ name) => Object.keys({ ...model.services?.[name]?.depends_on, ...added[name]?.depends_on })
+  const create = (/** @type {string[]} */ names) => upOnly(['up', '--no-start', '--no-build'], names)
+  const startAll = async () => {
+    await createApart(engine, { project: boot.project, model, needs, starting, create })
+    return first()
+  }
+  let up = await startAll()
+  const { refused } = up
+  if (refused?.kind === 'refused' && refused.collidedIn !== null && (await emptyAgain(ctx, engine, refused.collidedIn, deadline)))
+    up = await startAll()
   for (let done = 0; up.code !== 0; ) {
     const read = await serviceStates(lab)
     const states = read.some(s => oneShots.has(s.service)) ? await statesOfStart(engine, boot, read, finished) : read
@@ -155,6 +169,13 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     const oom = await outOfMemory([refused.error], null)
     if (oom.kind === 'out_of_memory') return known('start', oom.fixBy, down, oom.hint)
     const names = refused.services.join(' or ')
+    if (refused.collidedIn !== null) {
+      const hint = `The lab did not start${again}: Docker was filling the new volume ${refused.collidedIn} for two containers at the ` +
+        `same time, they got in each other's way, and Docker refused ${names}. That is a fault in Docker which usually passes, not a ` +
+        `mistake in the lab file: change nothing there. ${tryThenUpdate(ctx, retry)} If the app then misses files that are in its ` +
+        'image, run `kovo lab down --json` (it deletes the lab\'s data) and boot again.'
+      return known('start', 'kovo', down, hint)
+    }
     const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
     if (refused.services.some(name => Object.hasOwn(model.services, name)))
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
