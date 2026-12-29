@@ -148,9 +148,7 @@ export function countReviewedLeads(
   runId: string,
 ): { judged: number; sourceEvidenced: number } {
   return {
-    judged: db
-      .listPolicyCorroboratedAssessmentsForRun(runId)
-      .filter(isStandingAssessment).length,
+    judged: db.listPolicyCorroboratedAssessmentsForRun(runId).filter(isStandingAssessment).length,
     sourceEvidenced: db
       .listSourceEvidencedFindingsForRun(runId)
       .filter(f => isStandingSourceEvidence(f) && f.operatorDisposition === 'open').length,
