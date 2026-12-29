@@ -14,7 +14,7 @@ import type {
 } from '../../kernel/index.ts'
 import type { AddressCarrier } from '../../kernel/support/object-address-planes.ts'
 
-type ClosedTags<T extends string> = Readonly<Record<T, true>>
+export type ClosedTags<T extends string> = Readonly<Record<T, true>>
 
 /** The union arm `v` names, or `unrecognized` (absent, not a string, or no arm of the union). */
 export const closedTagOf = <T extends string>(

@@ -34,6 +34,7 @@ import {
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { type KisArm, kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import { type ClosedTags, closedTagOf } from './kis-closed-tags.ts'
 import { sanitizeCausalLeaves, wireCopyRecordsOf } from './kis-causal-leaves.ts'
 import {
   capsuleShieldedCanariesOf,
@@ -255,33 +256,31 @@ interface ExchangePlanes {
 const targetsOf = ({ path, pathAndQuery }: ExchangePlanes): string[] =>
   [path, pathAndQuery].filter(t => typeof t === 'string')
 
-/** Whether {@link sanitizeExchangePlanes} rewrites a plane or keeps it as it is: a new plane compiles only once classified. */
-const PLANE_POLICY = {
-  path: 'sanitized',
-  pathAndQuery: 'sanitized',
-  query: 'sanitized',
-  queryPairs: 'sanitized',
-  requestHeaders: 'sanitized',
-  requestBody: 'sanitized',
-  requestJson: 'sanitized',
-  responseHeaders: 'sanitized',
-  responseBody: 'sanitized',
-  responseJson: 'sanitized',
-  responseBinary: 'sanitized',
-  responseBodyBase64: 'sanitized',
-  responseBodyTruncated: 'own',
-  credentialFingerprint: 'sanitized',
-  absentAnonControls: 'sanitized',
-} as const satisfies Record<keyof ExchangePlanes, 'sanitized' | 'own'>
-const SANITIZED_PLANES: ReadonlySet<string> = new Set(
-  Object.entries(PLANE_POLICY).flatMap(([plane, policy]) =>
-    policy === 'sanitized' ? [plane] : [],
-  ),
-)
+/** The planes {@link sanitizeExchangePlanes} keeps as they are. */
+type OwnPlane = 'responseBodyTruncated'
+/** Every plane it rewrites: one added to {@link ExchangePlanes} compiles only once it is listed here or as an own one. */
+const SANITIZED_PLANES: ClosedTags<Exclude<keyof ExchangePlanes, OwnPlane>> = {
+  path: true,
+  pathAndQuery: true,
+  query: true,
+  queryPairs: true,
+  requestHeaders: true,
+  requestBody: true,
+  requestJson: true,
+  responseHeaders: true,
+  responseBody: true,
+  responseJson: true,
+  responseBinary: true,
+  responseBodyBase64: true,
+  credentialFingerprint: true,
+  absentAnonControls: true,
+}
 
 /** An arm without the planes {@link sanitizeExchangePlanes} rewrites: its ids, actors, order stamps and custody. */
 const ownFieldsOf = (arm: ExchangePlanes): object =>
-  Object.fromEntries(Object.entries(arm).filter(([k]) => !SANITIZED_PLANES.has(k)))
+  Object.fromEntries(
+    Object.entries(arm).filter(([k]) => closedTagOf(SANITIZED_PLANES, k) === 'unrecognized'),
+  )
 
 /**
  * Every host record kept as it is beside the sanitized wire planes: claims, personas, canaries, each arm's own fields and

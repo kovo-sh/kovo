@@ -27,10 +27,9 @@ import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { isJsonText } from './kis-wire-fidelity.ts'
 
-type Family<F extends KisCausalProofInput['family']> = Extract<
-  KisCausalProofInput,
-  { readonly family: F }
->
+type Family<F extends KisCausalProofInput['family']> = KisCausalProofInput & {
+  readonly family: F
+}
 type Ledger = KisCausalProofInput['ledger']
 type LedgerArm = Ledger[number]
 
@@ -341,44 +340,67 @@ export function wireCopyRecordsOf(c: KisCausalProofInput): readonly object[] {
   return c.family === 'stream_wire_event' && c.kind === 'event_plane' ? [c.event] : []
 }
 
+/** What the leaves of one request are sanitized against. */
+interface LeafContext {
+  readonly pairs: readonly ArmPair[]
+  readonly arms: ArmsById
+  readonly seal: CausalLeafSeal
+}
+
+/** Its arms are cited by exchange id: beside the ledger it holds codec paths, host mints and host custody. */
+const citesOnly = (c: KisCausalProofInput): KisCausalProofInput => c
+
+/** One row per causal family: a family added to the kernel union compiles only once its leaves are classified here. */
+const LEAVES: {
+  readonly [F in KisCausalProofInput['family']]: (
+    c: Family<F>,
+    ctx: LeafContext,
+  ) => KisCausalProofInput
+} = {
+  mixed_op_race: (c, { arms, seal }) => ({
+    ...c,
+    race: {
+      ...c.race,
+      invariant: sealInvariant(c.race.invariant, arms, seal),
+      otherWrites: c.race.otherWrites.map(w => sealRequestText(w, arms, seal)),
+    },
+  }),
+  stream_wire_event: (c, { arms, seal }) => sealStreamLeaves(c, arms, seal),
+  browser_exec: (c, { seal }) => ({
+    ...c,
+    sinkCustody: sanitizeSinkCustody(c.sinkCustody, seal.text),
+  }),
+  blind_exec: (c, { pairs, seal }) => sealBlindExec(c, pairs, seal.text),
+  oob_custody: citesOnly,
+  tenancy_canary: citesOnly,
+  field_scope_rls: citesOnly,
+  tenancy_numeric_delta: citesOnly,
+  intra_tenant_rbac: citesOnly,
+  repeated_transition: citesOnly,
+  small_domain_transition: citesOnly,
+  sensitive_disclosure: citesOnly,
+  temporal_revocation: citesOnly,
+  jwt_oauth_bypass: citesOnly,
+  missing_authentication: citesOnly,
+  exported_artifact_read: citesOnly,
+}
+
+const sealFamily = <F extends KisCausalProofInput['family']>(
+  family: F,
+  c: Family<F>,
+  ctx: LeafContext,
+): KisCausalProofInput => LEAVES[family](c, ctx)
+
 /** The leaves of `c`, whose ledger is already sanitized (`rawLedger`: the same arms as recorded, in the same order). */
 export function sanitizeCausalLeaves(
   rawLedger: Ledger,
   c: KisCausalProofInput,
   seal: CausalLeafSeal,
 ): KisCausalProofInput {
+  // A recorded capsule is untyped JSON: a family without a row is refused, never stored unsanitized.
+  if (!Object.hasOwn(LEAVES, c.family))
+    throw new TypeError(`KIS sanitize: unknown causal family ${JSON.stringify(c.family)}`)
   const pairs = rawLedger.map((raw, i): ArmPair => ({ raw, sealed: c.ledger[i]! }))
   const arms: ArmsById = new Map(pairs.map(p => [p.raw.exchangeId, p]))
-  switch (c.family) {
-    case 'mixed_op_race': {
-      const race = {
-        ...c.race,
-        invariant: sealInvariant(c.race.invariant, arms, seal),
-        otherWrites: c.race.otherWrites.map(w => sealRequestText(w, arms, seal)),
-      }
-      return { ...c, race }
-    }
-    case 'stream_wire_event':
-      return sealStreamLeaves(c, arms, seal)
-    case 'browser_exec':
-      return { ...c, sinkCustody: sanitizeSinkCustody(c.sinkCustody, seal.text) }
-    case 'blind_exec':
-      return sealBlindExec(c, pairs, seal.text)
-    // These cite their arms by exchange id: beside the ledger they hold codec paths, host mints and host custody.
-    case 'oob_custody':
-    case 'tenancy_canary':
-    case 'field_scope_rls':
-    case 'tenancy_numeric_delta':
-    case 'intra_tenant_rbac':
-    case 'repeated_transition':
-    case 'small_domain_transition':
-    case 'sensitive_disclosure':
-    case 'temporal_revocation':
-    case 'jwt_oauth_bypass':
-    case 'missing_authentication':
-    case 'exported_artifact_read':
-      return c
-    default:
-      return assertNever(c, 'CausalProofRequest')
-  }
+  return sealFamily(c.family, c, { pairs, arms, seal })
 }
