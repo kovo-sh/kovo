@@ -137,17 +137,24 @@ const shapeOf = (r: RecordedRequest): string =>
   ])
 
 /**
- * The last round of the proof. Each round on a lab copy of the app has a copy of its own, which its requests name. A proof
- * on the live app always ran twice: its second half is the second round when it repeats the first. Otherwise all of it.
+ * The last round of the proof. A proof runs twice, so its second half is the second round when it repeats the first;
+ * otherwise nothing is dropped. The halves are counted in requests on the live app and in lab copies when every request
+ * ran on one: a round may use several copies (a race sends its requests at once on one and one by one on the next).
  */
 export function lastRoundOf(requests: readonly RecordedRequest[]): readonly RecordedRequest[] {
   const isLive = ({ forkId }: RecordedRequest): boolean =>
     forkId === null || forkId === CANONICAL_UNIVERSE
-  const last = requests.at(-1)
-  if (last === undefined) return requests
-  if (!requests.some(isLive)) return requests.filter(r => r.forkId === last.forkId)
-  const half = requests.length / 2
-  if (!requests.every(isLive) || !Number.isInteger(half)) return requests
-  const second = requests.slice(half)
-  return second.every((r, i) => shapeOf(r) === shapeOf(requests[i]!)) ? second : requests
+  const live = requests.filter(isLive).length
+  if (live > 0 && live < requests.length) return requests
+  const parts =
+    live > 0 ? requests.map(r => [r]) : [...Map.groupBy(requests, r => r.forkId).values()]
+  const half = parts.length / 2
+  if (!Number.isInteger(half)) return requests
+  // Requests sent at once are answered in any order, so a part is compared by which requests it holds.
+  const shapesOf = (part: readonly RecordedRequest[]): string =>
+    JSON.stringify([...new Set(part.map(shapeOf))].sort())
+  const second = parts.slice(half)
+  return second.every((part, i) => shapesOf(part) === shapesOf(parts[i]!))
+    ? second.flat()
+    : requests
 }
