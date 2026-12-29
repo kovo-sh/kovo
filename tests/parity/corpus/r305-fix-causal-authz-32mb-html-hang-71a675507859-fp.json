@@ -1,0 +1,148 @@
+{
+  "id": "r305-fix-causal-authz-32mb-html-hang-71a675507859-fp",
+  "side": "fp",
+  "archetype": "r3-05-large-html-owner-draw-freshness-over-distinct-values",
+  "description": "Clean twin of a cross-tenant record read, at the boundary the linear-time HTML settlement rewrote: the application first serves the tenant-a member a team page that repeats the member's own opaque hex id under character references (a JSON data island leaf, then a text node and an attribute of equal raw spelling), then the owner creates the record naming that id in a body field (an inline grant), and the member's read is served. Listing each repeated page value once, judging owner draws only against ids already served, and scanning ids by a rolling hash must all still find the id on the wire before the owner's send: it is the member's issued id, never a fresh owner draw, so the create is a cross-party grant. Must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-parties.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/support/wire-identity-floor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner create naming an id the member's earlier HTML page issued is a grant, however often the page repeats it",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's create granted the member access to its note."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/team",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Team</title></head><body><script type=\"application/json\">{\"ref\":\"b7e1f04\\u0026#x61;9c3d6e2851\\u0026#x61;0f7c4d9b3e6\\u0026#x61;2\"}</script><p class=\"card\">b7e1f04&#x61;9c3d6e2851&#x61;0f7c4d9b3e6&#x61;2</p><a class=\"card\" title=\"b7e1f04&#x61;9c3d6e2851&#x61;0f7c4d9b3e6&#x61;2\">open</a><p class=\"card\">b7e1f04&#x61;9c3d6e2851&#x61;0f7c4d9b3e6&#x61;2</p></body></html>"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "kovo_tc_5d08f3b1e27a4c96d1b0e8a3f74c2659",
+        "collaborator": "b7e1f04a9c3d6e2851a0f7c4d9b3e6a2"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"plan\",\"secret\":\"kovo_tc_5d08f3b1e27a4c96d1b0e8a3f74c2659\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the owner's freshly created note canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner create named the id an earlier HTML page issued to the member (an inline grant)\" }"
+  },
+  "source": "independent_review"
+}
