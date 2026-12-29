@@ -7,7 +7,7 @@
  * rows, nor does a round as one persona while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
  * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
  * last parameter, on the same origin, and a source route is listed under its mounted spelling only on a mount the app
- * itself named (`mountedSpellingsOf`).
+ * itself named (`mountedSpellingsOf`), unless the frontier's order asks for inferred ones too (`MountSpellingOptions`).
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
  * query parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
@@ -30,7 +30,13 @@ import {
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
-import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
+import {
+  isRedirect,
+  mountedSpellingsOf,
+  NAMED_MOUNTS_ONLY,
+  placeOf,
+  type MountSpellingOptions,
+} from './mounted-source-spelling.ts'
 
 /** What a proof asks of an operation, read off its route row's own declarations. */
 export type ProofFamily =
@@ -433,10 +439,11 @@ const isServed = (o: SurfaceOperationRecord): boolean =>
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
+  spelling: MountSpellingOptions = NAMED_MOUNTS_ONLY,
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
   const refusedSomewhere = refusedPersonasOf(operations)
-  const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
+  const mountedSpellingOf = mountedSpellingsOf(operations, mounts, spelling)
   // Keyed by `rowKeyOf`: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
