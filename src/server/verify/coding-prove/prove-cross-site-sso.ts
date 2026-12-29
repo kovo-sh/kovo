@@ -25,6 +25,8 @@ import {
   type SsoExchange,
   type SsoLoginCsrfInput,
 } from '../../kernel/oracles/browser-sso.ts'
+import { losslessBodyText } from '../../kernel/support/browser-stack-custody.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type {
   CrossSiteHostSpan,
@@ -530,28 +532,40 @@ function preCallbackCookieCustodyOf(
   }
 }
 
-/** The control context's own readback of `url` before its tampered callback, when it made one. */
-function controlPreCallbackOf(
+/**
+ * What the control context may cite from before its tampered callback: its own readback of `url`, which vouches for the
+ * cookies that readback presented, and `none`, under which the kernel accepts only a post readback whose every cookie the
+ * tampered callback minted. That holds whatever the context held earlier, so an unprovable pre-callback custody does not
+ * void it. A readback that already showed a canary, or whose body is unreadable, is contrary evidence: never left out.
+ */
+function controlPreCallbacksOf(
   session: CrossSiteOriginPageSession,
   rpOrigin: string,
   url: string,
   callback: CrossSiteWireExchange,
-): ControlPreCallback {
-  const pre = witnessedExchangesOf(session.wireLog())
+  canaries: readonly string[],
+): readonly ControlPreCallback[] {
+  const pres = witnessedExchangesOf(session.wireLog())
     .map(e => e.exchange)
-    .findLast(
+    .filter(
       ex =>
         ex.sealed &&
         ex.method === 'GET' &&
         ex.url === url &&
         ex.hostSpan.done < callback.hostSpan.sent,
     )
-  if (pre === undefined) return { kind: 'none' }
-  return {
+  const pre = pres.at(-1)
+  if (pre === undefined) return [{ kind: 'none' }]
+  const tested: ControlPreCallback = {
     kind: 'tested',
     preReadback: wireExchangeToSso(pre),
     preCallbackSetCookies: preCallbackCookieCustodyOf(session, rpOrigin, pre, callback),
   }
+  const withheld = pres.every(ex => {
+    const text = losslessBodyText(wireExchangeToSso(ex).responseEntity)
+    return text !== null && !canaries.some(c => carriesCanaryBytes(text, c))
+  })
+  return withheld ? [tested, { kind: 'none' }] : [tested]
 }
 
 interface AttackerCallbackCandidate {
@@ -689,18 +703,22 @@ export function judgeCrossSiteSso3B(
                 ex.url === pre.url &&
                 ex.hostSpan.sent > ctlCb.hostSpan.done,
             )
+            const ctlPres = controlPreCallbacksOf(
+              ctlPage.session,
+              core.targetOrigin,
+              pre.url,
+              ctlCb,
+              canaries,
+            )
             for (const ctlPost of ctlPosts) {
-              controls.push({
-                browserContextId: ctlPage.session.browserContextId,
-                preCallback: controlPreCallbackOf(
-                  ctlPage.session,
-                  core.targetOrigin,
-                  pre.url,
-                  ctlCb,
-                ),
-                callbackNavigation: wireExchangeToSso(ctlCb),
-                postReadback: wireExchangeToSso(ctlPost),
-              })
+              for (const preCallback of ctlPres) {
+                controls.push({
+                  browserContextId: ctlPage.session.browserContextId,
+                  preCallback,
+                  callbackNavigation: wireExchangeToSso(ctlCb),
+                  postReadback: wireExchangeToSso(ctlPost),
+                })
+              }
             }
           }
           const controlList = controls.length > 0 ? controls : [null]
