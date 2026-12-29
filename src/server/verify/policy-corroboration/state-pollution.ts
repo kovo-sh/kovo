@@ -265,7 +265,9 @@ function windowGrantsOf(
   const { own, foreign } = restingReadsOf(snapshot, probe)
   const movedBy = (g: KisFact): readonly KisFact[] =>
     foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes) !== null)
-  const rests = restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => movedBy(c.grant)))])
+  const rests = restsOnMoved(snapshot, probe, [
+    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
+  ])
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
     const others = own.filter(r => r !== g)
     const reachedOwn = forkScopeClauseOf(g, others, routes)
