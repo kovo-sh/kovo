@@ -287,8 +287,7 @@ function answerOf(f: Fact): Answer {
 const repeats = (sent: Sent, { own, valueText, keys, tokens }: Answer): boolean =>
   [...sent.values].some(
     v => !own?.values.has(v) && (keys.has(v.toLowerCase()) || carriesCanaryBytes(valueText, v)),
-  ) ||
-  composedAround(sent, tokens)
+  ) || composedAround(sent, tokens)
 
 /** The foreign hops whose answer may have reached the round. */
 function reaching(foreign: readonly Fact[], round: readonly Fact[]): ReadonlySet<Fact> {
