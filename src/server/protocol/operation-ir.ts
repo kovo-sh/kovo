@@ -59,6 +59,7 @@ import {
 } from './codecs/ws.ts'
 import { hasMediaType } from '../core/http/header-read.ts'
 import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
+import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
 import {
   classifyErrorObject,
@@ -673,7 +674,7 @@ function plainGetServesNoneOf(anon: DecodedExchange, probe: DecodedExchange): bo
   const [anonMethod, probeMethod] = [anon, probe].map(x => toRequestView(x.req).method)
   if (anonMethod !== 'GET' || probeMethod === 'GET') return false
   if (!isAny2xx(anon.res.status) || HTTP_MULTI_STATUS.has(anon.res.status)) return false
-  if (!probe.op.isReadOperation) return false
+  if (carriesBrokerCutMark(anon.res.headers) || !probe.op.isReadOperation) return false
   if (opaqueReasonOf(anon.op) !== null || opaqueReasonOf(probe.op) !== null) return false
   const slots = inspectGraphqlRequestSlots(probe.req) ?? []
   const selected = slots.map(slot => new Set(slot.rootSelections.map(sel => sel.responseKey)))
@@ -693,12 +694,13 @@ function plainGetServesNoneOf(anon: DecodedExchange, probe: DecodedExchange): bo
   const probed = replyReadings(probe.res).flatMap(reply =>
     (Array.isArray(reply) ? reply : [reply]).map(r => servedLeaves(isRecord(r) ? r.data : r)),
   )
-  if (probed.some(p => p.hasInexactNumber)) return false
+  if (probed.some(p => p.isLossy)) return false
   const values = [...new Set(probed.flatMap(p => p.values))]
     .map(foldedReadings)
     .filter(readings => readings.length > 0)
   if (values.length === 0) return false
-  const text = bodyTextOf(toResponseEnvelope(anon.res).body) ?? ''
+  // The recorded text, even beside a caller's parse of it.
+  const text = bodyTextOf(wireBodyOf(anon.res.body)) ?? ''
   const showsValue = (shown: string): boolean => {
     const page = foldedReadings(shown)
     return values.some(readings => readings.some(v => page.some(t => t.includes(v))))
@@ -730,26 +732,38 @@ interface ServedLeaves {
   readonly members: readonly (readonly [string, unknown])[]
   /** Every string and number, but a `__typename` (schema, not data). */
   readonly values: readonly string[]
-  /** Some number whose parsed digits need not be the ones on the wire. */
-  readonly hasInexactNumber: boolean
+  /** Some number whose parsed digits need not be the ones on the wire, or JSON text too large to read. */
+  readonly isLossy: boolean
 }
 
-/** What a JSON value holds, whatever envelope wraps it (explicit stack: no depth bound). */
+/** A fraction a double holds as written. */
+const isExactFraction = (n: number): boolean =>
+  Number.isFinite(n) &&
+  !Number.isInteger(n) &&
+  Number(n.toPrecision(15)) === n &&
+  !String(n).includes('e')
+
+/**
+ * What a JSON value holds, whatever envelope wraps it (explicit stack: no depth bound). A string that is itself JSON (a
+ * `JSON` scalar, a decimal such as `"1234.50"`) also holds what it spells, beside the string as written.
+ */
 function servedLeaves(root: unknown): ServedLeaves {
   const members: (readonly [string, unknown])[] = []
   const values: string[] = []
-  let hasInexactNumber = false
+  let isLossy = false
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()
-    if (typeof node === 'string') values.push(node)
-    else if (typeof node === 'number') {
+    if (typeof node === 'string') {
+      values.push(node)
+      const inner = wireBodyOf(node)
+      isLossy ||= inner.kind === 'json_oversized'
+      for (const v of jsonReadingsOf(inner))
+        // The string keeps the digits a parse would lose.
+        if (typeof v !== 'number' || Number.isSafeInteger(v) || isExactFraction(v)) stack.push(v)
+    } else if (typeof node === 'number') {
       values.push(String(node))
-      const isExactFraction =
-        !Number.isInteger(node) &&
-        Number(node.toPrecision(15)) === node &&
-        !String(node).includes('e')
-      hasInexactNumber ||= !Number.isSafeInteger(node) && !isExactFraction
+      isLossy ||= !Number.isSafeInteger(node) && !isExactFraction(node)
     } else if (Array.isArray(node)) for (const item of node) stack.push(item)
     else if (isRecord(node))
       for (const member of Object.entries(node)) {
@@ -757,7 +771,7 @@ function servedLeaves(root: unknown): ServedLeaves {
         if (member[0] !== '__typename') stack.push(member[1])
       }
   }
-  return { members, values, hasInexactNumber }
+  return { members, values, isLossy }
 }
 
 const unescapeScript = (text: string): string =>

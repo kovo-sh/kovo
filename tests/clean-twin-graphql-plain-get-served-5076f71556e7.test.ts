@@ -108,3 +108,26 @@ test('FP: no escape, layout or wire number spelling hides a served value', () =>
   assert.equal(overlaps(reply('application/json', '{"inv_7":{"n":1}}'), { note: 'inv_7' }), true)
   assert.equal(overlaps(html('Invoice'), { __typename: 'Invoice', note: 'q4-77' }), false)
 })
+
+test('FP: a string that is itself JSON shows what it spells, in any order or layout', () => {
+  const record = JSON.stringify({ id: 'rec-1', balanceCents: 440000 })
+  const json = (body: string) => reply('application/json', body)
+  assert.equal(overlaps(json('{"balanceCents":440000,"owner":"x","id":"rec-1"}'), record), true)
+  assert.equal(overlaps(html('<td>rec-1</td><td>$4,400.00</td>'), record), true)
+  assert.equal(overlaps(json('{"total":1234.5}'), { total: '1234.50' }), true)
+  // JSON text too large to read is undecided.
+  assert.equal(overlaps(html('nothing'), `[${'1,'.repeat(150_000)}1]`), true)
+  // TP twins: an unrelated page, also beside a digit string no double holds.
+  assert.equal(overlaps(html('<div id="graphiql"></div>'), record), false)
+  assert.equal(overlaps(html('nothing'), { id: '1234567890123456789' }), false)
+})
+
+test('FP: a broker-cut page, or a parse beside the recorded text, never hides what was served', () => {
+  const page = html('<script>end="</html>"</script>')
+  const cut = { ...page, headers: { ...page.headers, 'X-Kovo-Truncated': '1' } }
+  assert.equal(overlaps(page, { note: 'q4-77' }), false)
+  assert.equal(overlaps(cut, { note: 'q4-77' }), true)
+  const body = '{"account":9007199254740993}'
+  const parsed = { ...reply('application/json', body), json: JSON.parse(body) }
+  assert.equal(overlaps(parsed, { note: '9007199254740993' }), true)
+})
