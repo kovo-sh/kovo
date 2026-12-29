@@ -15,7 +15,7 @@ import {
   labDown,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
-import { startBuildGate } from '../packages/cli/src/lab-egress.mjs'
+import { startBuildGate } from '../packages/cli/src/lab-egress-build-gate.mjs'
 import { readEngine } from '../packages/cli/src/stack-owner.mjs'
 import { quoteWindowsArg } from '../packages/cli/src/windows-command-line.mjs'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
