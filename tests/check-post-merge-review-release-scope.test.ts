@@ -126,6 +126,25 @@ test('a missing or unreadable ledger never passes, and the output names its path
   assert.equal(f.check('--ledger', typo).code, 0, 'a ledger that is there and holds nothing passes')
 })
 
+test('--dry-run is a usage error in every mode that would run for real, and nothing is written', t => {
+  const f = fixture(t)
+  f.file(p0('open', f.m[3], f.m[4]))
+  const before = readFileSync(f.ledger, 'utf8')
+  const run = (...args: string[]) =>
+    f.checkWith({ KOVO_POST_MERGE_P0_AUTODISPATCH: '0' }, f.repo, ...args)
+  const close = ['--close', 'open', '--by', f.m[4]]
+  for (const mode of [close, ['--dispatch-open'], ['--fail-on-open'], ['--list-open']]) {
+    const { code, json, stderr } = run(...mode, '--dry-run')
+    assert.deepEqual([code, json], [2, null], stderr)
+    assert.match(stderr, /--dry-run requires --replay-errors/)
+    assert.equal(readFileSync(f.ledger, 'utf8'), before)
+  }
+  assert.equal(run('--replay-errors', '--dry-run').json.dryRun, true, 'the one mode that has it')
+  assert.equal(readFileSync(f.ledger, 'utf8'), before)
+  assert.equal(run(...close).code, 0, 'and --close without it closes')
+  assert.notEqual(readFileSync(f.ledger, 'utf8'), before)
+})
+
 test('a P0 whose reviewed range is outside the release is excluded and reported', t => {
   const f = fixture(t)
   f.file(p0('after-cut', f.m[2], f.m[4]), p0('kernel', f.m[2], f.m[4], { landed: [f.m[3]] }))

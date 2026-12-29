@@ -111,6 +111,7 @@ interface Opts {
   json: boolean
   /** --fail-on-open only: wait for the reviews pending at gate start, ignore reviews started later. */
   snapshotPendingWait: boolean
+  /** --replay-errors only: print the plan and write nothing. */
   dryRun: boolean
   concurrency: number
   /** Merge-train queue file for --replay-errors ('' = merge-train-queue-store.mts queuePath(env)). */
@@ -170,6 +171,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   if (o.snapshotPendingWait && o.mode !== 'fail')
     throw new Error('--snapshot-pending-wait requires --fail-on-open')
   if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
+  if (o.dryRun && o.mode !== 'replay') throw new Error('--dry-run requires --replay-errors')
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
   if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
     throw new Error(
