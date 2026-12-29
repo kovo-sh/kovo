@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
+import { proofSettlementStateOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import {
   liveIntakeHintOf,
@@ -150,7 +151,11 @@ async function openRound(round: AuthzLoopbackRound) {
   // The `diagnosis:` line says the effect is sealed exactly when the hint says it qualifies.
   const isSealed = /already sealed for Tier-2/.test(rejectHintOf(out)?.diagnosis ?? '')
   assert.equal(isSealed, (out.hint ?? '').includes(QUALIFIES), why)
-  return { hint: out.hint ?? '', stored: settled(capsule), count, why }
+  const stored = settled(capsule)
+  // The surface ledger holds the round as sealed exactly when the review admits its capsule.
+  const verdict = stored.kind === 'live_effect' ? 'policy_sealed' : 'kernel_judged'
+  assert.deepEqual(proofSettlementStateOf(out), { kind: verdict, outcome: 'open' }, why)
+  return { hint: out.hint ?? '', stored, count, why }
 }
 
 describe('an open policy tells the prover what the Tier 2 review will make of its round', () => {

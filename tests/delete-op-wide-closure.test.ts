@@ -118,7 +118,11 @@ describe('an effect_policy_open settlement', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop(OP, 'bob', 200)
-    const outcome = policyOpen(['cy'])
+    const witness = { kind: 'typed_fact', fact: { kind: 'policy_effect_sealed', effect: 'delta' } }
+    const outcome: ProofScriptOutcome = {
+      ...policyOpen(['cy']),
+      rejectionFacts: { witness, contractGaps: [], truncation: { truncated: false } },
+    }
     const record = (o: ProofScriptOutcome) => {
       const [method = '', path = ''] = OP.split(' ')
       const { kind } = s.ledger.recordProve({

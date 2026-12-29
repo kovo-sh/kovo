@@ -54,7 +54,7 @@ const UNREAD = [
   'modules/Billing/Refund.php',
 ]
 const FINISH = { disposition: 'verified', summary: 'done' }
-const SEALED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 
 const opOf = (op: string) => {
