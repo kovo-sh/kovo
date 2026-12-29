@@ -67,13 +67,13 @@ export function plainGetServesNoneOf(anon: AnsweredExchange, probe: AnsweredExch
   if (values.length === 0) return false
   // The recorded text, even beside a caller's parse of it.
   const text = bodyTextOf(wireBodyOf(anon.res.body)) ?? ''
-  const showsValue = (shown: string): boolean => showsAnyOf(shown, values.flat())
+  const folded = values.flat()
   const served = anon.replies
   if (served.length === 0)
     return (
       hasMediaType(lowerHeaders(anon.res.headers), 'text/html') &&
       text.toLowerCase().includes('</html') &&
-      !showsValue(servedMarkup(text))
+      !showsAnyOf(text, servedMarkup(text), folded)
     )
   const fields = new Set(
     slots.flatMap(s => s.rootSelections.flatMap(r => [r.field, r.responseKey])),
@@ -81,11 +81,11 @@ export function plainGetServesNoneOf(anon: AnsweredExchange, probe: AnsweredExch
   return served.every(v => {
     if (!isRecord(v)) return false
     const { values: shown, members } = servedLeaves(v)
-    const names = members.map(([name]) => name)
+    const json = [text, ...members.map(([name]) => name), ...shown].join('\n')
     // The wire text too: a number past the safe integers keeps its digits only there.
     return (
       !members.some(([name, held]) => fields.has(name) && isSubstantive(held)) &&
-      !showsValue([text, ...names, ...shown].join('\n'))
+      !showsAnyOf(json, json, folded)
     )
   })
 }
@@ -95,9 +95,39 @@ export function plainGetServesNoneOf(anon: AnsweredExchange, probe: AnsweredExch
 const OTHER_CONTENT: ReadonlySet<string> = new Set(['svg', 'math', 'select'])
 
 /**
- * An HTML document without what is never record content: the text of its `<style>` elements and the values of its `lang`
- * attributes (WHATWG HTML §4.2.6, §3.2.6.2). Everything else stays as written, a `<style>` that is never closed, or that
- * only a comment or a script spells, included; so does all that follows a start tag of {@link OTHER_CONTENT}.
+ * The quoted strings of a stylesheet (CSS Syntax §4.3.5), one per line: the text a stylesheet itself can print
+ * (`content: "Balance $44"`; `attr()` prints an attribute, which the markup keeps, and `counter()` only counts). A comment
+ * holds no string; a line end or the end of the sheet ends an unclosed one.
+ */
+function stylesheetStrings(css: string): string {
+  let strings = ''
+  let quote = ''
+  for (let i = 0; i < css.length; i += 1) {
+    const c = css[i]!
+    if (quote === '') {
+      if (c === '"' || c === "'") quote = c
+      else if (c === '\\') i += 1
+      else if (css.startsWith('/*', i)) {
+        const end = css.indexOf('*/', i + 2)
+        if (end === -1) break
+        i = end + 1
+      }
+    } else if (c === quote || c === '\n') {
+      quote = ''
+      strings += '\n'
+    } else {
+      strings += c
+      if (c === '\\' && i + 1 < css.length) strings += css[(i += 1)]!
+    }
+  }
+  return strings
+}
+
+/**
+ * An HTML document without what holds a short value by chance: the text of its `<style>` elements, but for
+ * {@link stylesheetStrings}, and the values of its `lang` attributes (WHATWG HTML §4.2.6, §3.2.6.2). Everything else stays
+ * as written, a `<style>` that is never closed, or that only a comment or a script spells, included; so does all that
+ * follows a start tag of {@link OTHER_CONTENT}.
  */
 function servedMarkup(html: string): string {
   let kept = ''
@@ -115,7 +145,7 @@ function servedMarkup(html: string): string {
       cut(lang.at, lang.value.length, isQuoted ? '' : '""')
     }
     if (token.kind === 'rawText' && token.name === 'style' && token.terminated)
-      cut(token.textStart, token.text.length, ' ')
+      cut(token.textStart, token.text.length, `\n${stylesheetStrings(token.text)}\n`)
   }
   return kept + html.slice(from)
 }
@@ -207,9 +237,9 @@ function foldedReadings(text: string): readonly string[] {
 /**
  * Whether a text shows one of the folded values. A long value counts wherever its letters and digits stand. One of at
  * most four ASCII letters and digits also turns up by chance inside version numbers, words and file names, so it counts
- * only where it stands on its own ({@link standsAlone}).
+ * only where it stands on its own ({@link standsAlone}), and only in `prose`: the text without what holds one by chance.
  */
-function showsAnyOf(text: string, values: readonly string[]): boolean {
+function showsAnyOf(text: string, prose: string, values: readonly string[]): boolean {
   // @syntactic-regex: wire-grammar Unicode Basic Latin — a folded value of one to four letters and digits
   const isShort = (v: string): boolean => /^[a-z0-9]{1,4}$/.test(v)
   const long = values.filter(v => !isShort(v))
@@ -219,7 +249,7 @@ function showsAnyOf(text: string, values: readonly string[]): boolean {
   }
   const short = [...new Set(values.filter(isShort))]
   if (short.length === 0) return false
-  const pieces = pageTexts(text)
+  const pieces = pageTexts(prose)
   return short.some(v => pieces.some(piece => standsAlone(piece, v)))
 }
 
