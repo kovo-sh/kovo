@@ -949,9 +949,13 @@ for (const [what, [files, itself, refused]] of Object.entries(TEXTS))
     assert.ok(read.hint.includes(`: ${refused}: The file is not saved as UTF-8`), read.hint)
   })
 
-for (const reads of ['the app', 'a copy'] as const)
+for (const [reads, named] of [
+  ['the app', 'relative'],
+  ['a copy', 'relative'],
+  ['the app', 'absolute'],
+] as const)
   test(
-    `Compose gets the files that Kovo judged while the app is worked on: ${reads}`,
+    `Compose gets the files that Kovo judged while the app is worked on: ${reads}, by ${named} paths`,
     it,
     async t => {
       const labFile = `include: [{ path: ../more/lab.yml, project_directory: .. }]
@@ -970,6 +974,16 @@ services:
       }
       const lab = appLab(t, labFile, files, reads)
       const { bound, onDownload, root, repo, home } = lab
+      if (named === 'absolute') {
+        const more = `services: { more: { image: b, env_file: ${repo}/conf/app.env } }`
+        const extended = `{ image: c, extends: { file: ${repo}/conf/base.yml, service: base } }`
+        lab.write(SHOWN, `${labFile.replaceAll('../', `${repo}/`)}  extended: ${extended}\n`)
+        lab.write('more/lab.yml', more)
+        const base = "services: { base: { environment: { IN: '${HERE}/x:${HERE}/y' } } }"
+        lab.write('conf/base.yml', base)
+        cpSync(join(repo, 'conf/base.yml'), join(lab.beside, 'base.yml'))
+        lab.write('.kovo/.env', `OWN=1\nHERE=${repo}\n`)
+      }
       const exchanged = { on: false, seen: 0 }
       /** While Compose reads the app, its folder `conf` is another one. Then it is back, and a file is saved in it. */
       const compose = async (args: string[], options?: Options) => {

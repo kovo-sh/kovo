@@ -13,7 +13,12 @@ import test, { describe } from 'node:test'
 import { labDown, labDownAll } from '../packages/cli/src/lab-down.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { PROJECT_LABEL } from '../packages/cli/src/lab-network.mjs'
-import { stopAndKeepLabs, stopLab, stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
+import {
+  restLab,
+  stopAndKeepLabs,
+  stopLab,
+  stopRunningLabs,
+} from '../packages/cli/src/lab-stop.mjs'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { stopLeftLabs } from '../packages/cli/src/setup-app.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -99,7 +104,7 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
       const path = join(tmpdir(), 'shop')
       const pc = engine(t, { lab: labProjectName(path) })
       const said = []
-      const deps = { stopLab, labEngine: () => pc.port }
+      const deps = { restLab, labEngine: () => pc.port }
       const state = { ...loadSetupState(pc.home, pc.ctx.now()), leftLabs: [path] }
       const next = await duringStart(pc, () =>
         stopLeftLabs(pc.ctx, pc.home, state, deps, text => said.push(text)),

@@ -162,6 +162,8 @@ function usersDocker(lab, { finished }) {
       ...{ Id: c.name, Name: `/${c.name}`, Image: '', Ref: 'app:1', Labels: c.labels, Created: '' },
       Mounts: c.volumes.map(Name => ({ Type: 'volume', Name })),
       Networks: Object.fromEntries(c.networks.map(n => [n, {}])),
+      ...{ id: c.name, policy: { Name: 'no', MaximumRetryCount: 0 } },
+      state: { Status: c.running ? 'running' : 'exited', ExitCode: 0, Error: '', StartedAt: '' },
     }),
     volume: v => ({ Name: v.name, Labels: v.labels, CreatedAt: '' }),
     network: n => ({ Name: n.name, Labels: n.labels }),

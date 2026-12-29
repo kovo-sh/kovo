@@ -7,7 +7,6 @@ import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
-import { clearStoppedByDown } from './lab-folders.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { outsideRequest, proxyUse } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
@@ -135,8 +134,9 @@ function assertNoScan(scans, app) {
 }
 
 /**
- * Stop the labs of the apps the user moved on from, once the sandbox runs. One that does not stop is tried again by the next
- * setup call. @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * Stop the labs of the apps the user moved on from, once the sandbox runs, so that Docker does not start them again by itself: that
+ * would keep a lab whose folder lies inside or around one of theirs from starting. No user stopped them, so choosing such an app again
+ * starts its lab without a question. One that does not stop is tried again by the next setup call. @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {typeof import('./setup-deps.mjs').setupDeps} deps @param {(text: string) => void} say
  * @returns {Promise<import('./setup-state.mjs').SetupState>}
  */
@@ -144,13 +144,11 @@ export async function stopLeftLabs(ctx, home, state, deps, say) {
   let next = state
   for (const path of state.leftLabs ?? []) {
     const project = labProjectName(path)
-    const stop = await deps.stopLab(ctx, deps.labEngine(ctx, home), home, project)
+    const stop = await deps.restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
     if (stop.kind === 'failed') {
       say(`Kovo could not stop the lab of ${path} (${redactText(stop.reason)}); the next \`kovo setup --json\` tries again.`)
       continue
     }
-    // `kovo down` may have stopped it before: it does not come back by itself any more.
-    clearStoppedByDown(home, project)
     if (stop.kind === 'stopped' || readLabRecord(home, project) !== null)
       say(`The lab of ${path} is stopped, and its data was kept.`)
     saveSetupState(home, (next = withoutLeftLab(next, path)))
