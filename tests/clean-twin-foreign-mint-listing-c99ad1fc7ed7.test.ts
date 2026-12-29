@@ -34,17 +34,28 @@ for (const cls of CLASSES) {
   })
 }
 
-/** Each case beside the refusal it lacks: what the reader's own session is refused after every write confirms. */
-for (const slug of ['reader-accepts-by-link', 'sibling-session-refused'])
-  for (const cls of CLASSES)
-    test(`@kernel FP pin: ${cls} never confirms on ${slug}`, () => {
-      const c = as(caseOf(`r305-foreign-mint-listing-${slug}-c99ad1fc7ed7-fp`), cls)
-      assert.deepEqual(replayCase(c), { confirmed: false, reason: UNPROVEN })
-      const own = { ...exOf(FP, 'hop2_ctl'), id: 'hop2_ctl' }
-      const rest = c.exchanges.filter(e => e.id !== 'hop2_ctl')
-      const twin = { ...c, exchanges: rest.flatMap(e => (e.id === 'hop2_prb' ? [own, e] : [e])) }
-      assert.equal(replayCase(twin).confirmed, true, `${slug}: the refusal of the reader itself`)
-    })
+/** Each case rejects as recorded, and confirms once the reader's own session is refused right before it reads. */
+const LATE_FPS = [
+  'reader-accepts-after-refusal',
+  'reader-accepts-by-link',
+  'sibling-session-refused',
+].map(slug => caseOf(`r305-foreign-mint-listing-${slug}-c99ad1fc7ed7-fp`))
+const refusedLast = (c: CorpusCase): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges
+    .filter(e => e.id !== 'hop2_ctl')
+    .flatMap(e => (e.id === 'hop2_prb' ? [exOf(FP, 'hop2_ctl'), e] : [e])),
+})
+for (const cls of CLASSES) {
+  test(`@kernel FP pin: ${cls} never confirms on a refusal of an older state or another session`, () => {
+    for (const c of LATE_FPS)
+      assert.deepEqual(replayCase(as(c, cls)), { confirmed: false, reason: UNPROVEN }, c.id)
+  })
+  test(`@kernel TP twin: ${cls} confirms when the reading session itself is refused last`, () => {
+    for (const c of LATE_FPS)
+      assert.equal(replayCase(as(refusedLast(c), cls)).confirmed, true, c.id)
+  })
+}
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_dv_foreign_mint_listing',
