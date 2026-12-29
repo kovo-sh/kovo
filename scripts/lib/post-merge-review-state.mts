@@ -10,6 +10,7 @@
  *      │     ──review_skipped────────────▶ skipped        (only a started attempt: a skip-only id is coverage)
  *      │     ──review_error──────────────▶ errored        (carries that attempt's approval-gate failures)
  *      │     ──review_error{orphaned}────▶ orphaned
+ *   errored | orphaned ──review_skipped{closed_on_main}──▶ skipped   (its closer landed by another branch)
  *   any ──review_started─────────────────▶ started        (a new attempt in flight: never re-dispatched meanwhile)
  *
  * `review_started` always opens a new attempt, whatever the previous outcome: an in-flight id blocks re-dispatch of
@@ -128,7 +129,10 @@ export function foldReviewStates(records: readonly LedgerRecord[]): Map<string, 
       }
     else if (r.kind === 'review_skipped') {
       // A skip ends only an attempt in flight; a skip-only id (merge-batch intentional skip) is coverage, no review.
-      if (cur?.attempt.kind !== 'started') continue
+      // `closed_on_main` also ends an attempt that errored: its closer landed by another branch.
+      const ends: readonly ReviewAttempt['kind'][] =
+        r.reason === 'closed_on_main' ? ['started', 'errored', 'orphaned'] : ['started']
+      if (!cur || !ends.includes(cur.attempt.kind)) continue
       attempt = { kind: 'skipped', range, startedAt, reason: r.reason, outcomeAt: r.ts }
     } else if (r.kind === 'review_done') {
       const verdict = APPROVING_VERDICTS.has(r.verdict) ? 'approved' : 'rejected'

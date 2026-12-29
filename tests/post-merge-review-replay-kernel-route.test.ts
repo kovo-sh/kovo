@@ -10,6 +10,7 @@
  *   (d) an env with no reviewer route is refused up front (real process): the ledger is byte-identical.
  *   (e) the merge train's refusal of an approved closer reaches the next attempt's reviewer (2026-12-28: five approved
  *       closers in a row wrote the same refused corpus case, since each retry started without the refusal).
+ *   (f) an errored review whose closer landed by another branch is over: it no longer blocks a release or replays.
  * Spawn is injected (no reviewer, pool or network); the kernel preflight reads a `systemctl` PATH shim.
  */
 import assert from 'node:assert/strict'
@@ -35,8 +36,10 @@ import {
   foldLedger,
   ledgerPath,
   readLedger,
+  reviewBlindness,
   reviewIdFor,
 } from '../scripts/lib/post-merge-review-ledger.mts'
+import { settleReviewsClosedOnMain } from '../scripts/lib/post-merge-review-closed-on-main.mts'
 import { closerRefusalLines } from '../scripts/lib/post-merge-review-kernel-settle.mts'
 import { foldReviewStates } from '../scripts/lib/post-merge-review-state.mts'
 
@@ -252,4 +255,71 @@ test('(e) a refused closer names its failing test to the next attempt; an infra 
   const next = foldReviewStates([started!, refused, retry]).get(KERNEL_ID)?.attempt
   assert.equal(next?.kind, 'started')
   assert.deepEqual(next?.kind === 'started' && next.priorGateFailures, gateFailures)
+})
+
+// ── (f) an errored review main already closed ──
+
+const closedRange = (id: string) => ({
+  reviewId: `kernel-${id}`,
+  base: 'a'.repeat(40),
+  head: 'b'.repeat(40),
+  landed: ['c'.repeat(40)],
+})
+const startedRow = (id: string, ts: string): LedgerRecord => ({
+  kind: 'review_started',
+  ...closedRange(id),
+  ts,
+  backstopSec: 60,
+  reviewer: { kind: 'opus' },
+})
+const erroredRow = (id: string, ts: string): LedgerRecord => ({
+  kind: 'review_error',
+  ...closedRange(id),
+  ts,
+  reason: 'enqueue refused',
+  errorClass: 'review_failed',
+  gateFailures: [],
+})
+const at = (min: number) => `2026-12-20T10:0${min}:00.000Z`
+
+test('only an errored review that main closed is settled, once, and a new attempt still opens', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'closed-on-main-'))
+  try {
+    const ledger = join(dir, 'reviews.jsonl')
+    const ids = ['r-landed', 'r-open', 'r-reopened', 'r-running']
+    appendLedger(ledger, [
+      ...ids.map(id => startedRow(id, at(0))),
+      ...ids.slice(0, 3).map(id => erroredRow(id, at(1))),
+    ])
+    const scan = {
+      open: [{ reviewId: 'r-open' }, { reviewId: 'r-reopened' }],
+      closed: [{ reviewId: 'r-landed' }, { reviewId: 'r-reopened' }, { reviewId: 'r-running' }],
+    }
+    const said: string[] = []
+    const settle = () => settleReviewsClosedOnMain(ledger, scan, l => void said.push(l))
+    assert.deepEqual(settle(), ['kernel-r-landed'])
+    assert.deepEqual(settle(), [], 'a settled review is not settled again')
+    assert.equal(said.length, 1)
+    const { records } = readLedger(ledger)
+    assert.deepEqual(
+      reviewBlindness(records).errored.map(r => r.reviewId),
+      ['kernel-r-open', 'kernel-r-reopened'],
+    )
+    assert.equal(foldReviewStates(records).get('kernel-r-running')?.attempt.kind, 'started')
+    const again = foldReviewStates([...records, startedRow('r-landed', at(5))])
+    assert.equal(again.get('kernel-r-landed')?.attempt.kind, 'started')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('any other skip still leaves an errored review errored', () => {
+  const skip = {
+    kind: 'review_skipped',
+    ...closedRange('r-a'),
+    reason: 'range_settled',
+    ts: at(2),
+  } as const
+  const states = foldReviewStates([startedRow('r-a', at(0)), erroredRow('r-a', at(1)), skip])
+  assert.equal(states.get('kernel-r-a')?.attempt.kind, 'errored')
 })
