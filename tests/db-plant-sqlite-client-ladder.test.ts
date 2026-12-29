@@ -197,9 +197,11 @@ describe(
       for (const run of runs.slice(1)) assert.equal(run[run.indexOf('--user') + 1], owned)
       for (const run of runs) {
         assert.equal(run[run.indexOf('--network') + 1], 'none')
-        assert.equal(run[run.indexOf('--volumes-from') + 1], 'app')
+        const access = run.includes('write') ? 'app' : 'app:ro'
+        assert.equal(run[run.indexOf('--volumes-from') + 1], access)
         assert.ok(run.includes('--rm') && run.includes('--read-only'))
       }
+      assert.ok(runs.some(run => run.includes('write')) && runs.some(run => run.includes('read')))
     })
 
     it("runs the helper by the connection's own ref of it, never by the pinned one", async () => {
