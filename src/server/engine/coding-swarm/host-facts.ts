@@ -49,12 +49,12 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
   active_children: 'running sub-workers',
   open_leads:
-    'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: the ones with a verified --at whose route ' +
+    'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
     'answered 2xx',
   unproved_source_routes:
     'kovo-board route operations with no access prove yet, or none yet as some persona they answered 2xx',
   unproved_cross_persona_2xx:
-    'the same operations, from any source, that answered two or more personas 2xx in one state',
+    'the same operations, from any source, that answered 2+ personas 2xx in one state',
   unproved_single_persona_2xx:
     "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
     'untried_by_others: no other persona was answered there',
@@ -69,7 +69,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
   idle_worker_slots: 'area workers you can still spawn',
   max_children: 'live sub-worker ceiling',
-  lab_copy: 'the first lab copy, until it is ready or given up (never reads none)',
+  lab_copy: 'first lab copy, while being prepared',
   uncollected_reports: 'reports wait_for_workers has not delivered',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
@@ -80,18 +80,16 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
   persona_login_redirect: 'the same, by redirects to a sign-in page',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
-  board_leads: 'kovo-board lead notes posted',
+  board_leads: 'kovo-board lead notes',
   refused_writes: 'refused shared-explore writes no isolated round has sent',
   anchored_dirs:
-    'source directories a verified file:line names (kovo-board route, lead --at) / all checkout directories with ' +
-    'live code',
+    'source directories a verified file:line names (kovo-board route, lead --at) / all with live code',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
-  live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',
+  live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
-  unanchored_sibling_files:
-    'files with no registered route beside a file that has one (kovo-board route)',
+  unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
   unvisited_graph_dirs:
     'code-graph directories no verified file:line names a file of / all indexed (omitted: no graph)',
   unvisited_graph_files: 'the same, by file',
