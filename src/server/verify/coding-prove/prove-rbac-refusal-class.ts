@@ -115,12 +115,23 @@ const sessionLiveAfter = (
       isHttp2xx(e.status),
   )
 
+/** Some exchange of the round, whoever sent it, was answered `2xx` on the refused hop's operation. */
+const operationServed = (
+  refused: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): boolean => {
+  const operation = proveOperationKeyOf(refused)
+  return exchanges.some(
+    e => isHttp2xx(e.status) && e.origin === refused.origin && proveOperationKeyOf(e) === operation,
+  )
+}
+
 /**
  * Whether the decisive probe's answer shows the target deciding this actor's access, for a kernel that rejects every
- * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included: another tenant's
- * object is hidden from both), and a `401` whose credential is served a later read are decisions; any other `4xx` /
- * `5xx` is none, and neither is a login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the
- * kernel's own reading of it.
+ * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included) on an operation the
+ * round saw served, and a `401` whose credential is served a later read are decisions. A `404` / `410` on an operation
+ * nobody was served is none: the object or the route may simply not exist. Neither is any other `4xx` / `5xx`, nor a
+ * login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the kernel's own reading of it.
  */
 export function accessDecisionOf(
   probe: RecordedProveExchange,
@@ -130,7 +141,7 @@ export function accessDecisionOf(
   const { status } = probe
   const observed =
     (status >= 200 && status < 400) ||
-    HIDDEN_OBJECT_STATUSES.includes(status) ||
+    (HIDDEN_OBJECT_STATUSES.includes(status) && operationServed(probe, exchanges)) ||
     status === HTTP_FORBIDDEN ||
     (status === HTTP_UNAUTHORIZED && sessionLiveAfter(probe, exchanges))
   return observed ? 'observed' : 'unobserved'

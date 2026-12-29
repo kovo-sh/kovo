@@ -401,7 +401,10 @@ export function rolePremiseGapKeptOpen(outcome: ProveOutcomeEvidence): boolean {
 /** A kernel's one code for a non-ok decisive probe: it says the target refused, only the recorded answer says why. */
 export const isProbeRefusalCode = (code: string): boolean => reasonClassOf(code) === 'probe_refusal'
 
-/** A probe refusal whose host-recorded answer decided no access: a flaky endpoint is no enforced control. */
+/**
+ * A probe refusal whose host-recorded answer decided no access: a flaky endpoint, or a `404` / `410` on an operation the
+ * round never saw served, is no enforced control.
+ */
 const probeRefusalUndecided = (outcome: ProveOutcomeEvidence): boolean =>
   outcome.decisive?.probe?.accessDecision === 'unobserved' &&
   [outcome.reasonCode, outcome.failedStage].some(c => reasonClassOf(c) === 'probe_refusal')
