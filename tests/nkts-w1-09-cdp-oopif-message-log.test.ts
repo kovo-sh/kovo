@@ -41,6 +41,7 @@ const cdpSession = (over: Partial<CdpWitnessSession> = {}): CdpWitnessSession =>
   targetId: 'T-1',
   url: `${TARGET}/embed`,
   frameId: 'F-1',
+  run: 'paused',
   send: async () => ({}),
   on: () => undefined,
   ...over,

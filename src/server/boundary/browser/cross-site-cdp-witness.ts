@@ -504,6 +504,8 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
       await installListeners(session.send)
       if (session.frameId !== null) attachedFrames.add(session.frameId)
     } catch (err) {
+      // Detached while still paused: it never ran a script, so it received no message and no click.
+      if (session.run === 'never_ran') return
       // The frame still runs with its requests on the ledger; it just never reports a message or a click.
       const detail = err instanceof Error ? err.message : String(err)
       keep(gaps, { kind: 'frame_uninstrumented', targetId, url, detail })
