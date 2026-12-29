@@ -1,11 +1,12 @@
 /**
- * `kovo lab stop` on a real engine, for a lab with one service per restart policy that notes each of its starts in the lab's volume:
+ * A lab that rests starts only through Kovo, on a real engine, for a lab with one service per restart policy that notes each of its
+ * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, and after a stop by something else beside a nested lab:
  *
- * - the containers and the volume stay, and a restart of the engine or of another container starts none of them;
+ * - the containers and the volume stay, and no restart or crash of the engine and no `docker start` starts one of them;
  * - control: after a plain `docker stop`, a restart of the engine starts `always` and `on-failure` again;
- * - the next start of the lab brings back the same containers, with their policies and data;
- * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app, and then a lab in a folder inside
- *   this one's may start, which it may not after a plain `docker stop`.
+ * - the next start through Kovo brings back the same containers, with their policies and data;
+ * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app;
+ * - then a lab in a folder inside this one's may start, which it may not after a plain `docker stop`.
  *
  * The engine that restarts is one of its own, without rights on this computer and without a network: the test starts it in namespaces
  * of its own (Linux with `dockerd`, `unshare` and a systemd user session; elsewhere that test is skipped and says so).
@@ -29,7 +30,7 @@ const { containerStops }: any = await cli('lab-boot-diagnostics.mjs')
 const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
 const { labProjectName }: any = await cli('lab-engine.mjs')
 const { rememberLabFolder }: any = await cli('lab-folders.mjs')
-const { beginStart, restLab }: any = await cli('lab-stop.mjs')
+const { beginStart, restLab, stopRunningLabs }: any = await cli('lab-stop.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
 const { mayRunHere }: any = await cli('nested-labs.mjs')
 const { stopLeftLabs }: any = await cli('setup-app.mjs')
@@ -38,7 +39,9 @@ const { initialSetupState }: any = await cli('setup-state.mjs')
 const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
 type Res = { code: number; stdout: string; stderr: string }
 type Options = { input?: Buffer }
-type Engine = { env: NodeJS.ProcessEnv; image: string; restart: (() => Promise<void>) | null }
+/** `restart`: an orderly one; `crash`: the engine and all it runs are killed, and it starts again. */
+type Again = { restart: () => Promise<void>; crash: () => Promise<void> }
+type Engine = { env: NodeJS.ProcessEnv; image: string; again: Again | null }
 
 const execFileAsync = promisify(execFile)
 /** One command run to its end, whatever its exit code. */
@@ -67,7 +70,7 @@ const APP =
   "require('fs').appendFileSync('/data/' + process.env.NAME, 'started\\n'); setInterval(() => {}, 1000)"
 const LOCKED = { cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], network_mode: 'none' }
 
-async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
+async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   const docker = (args: string[], options?: Options) => run('docker', args, env, options)
   const ask = async (...args: string[]) => {
     const res = await docker(args)
@@ -195,10 +198,9 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
     await delay(3_000)
   }
 
-  let runs = 1
-  if (restart !== null) {
+  if (again !== null) {
     await ask('stop', '-t', '0', ...Object.values<string>(ids))
-    await engineRestarts(restart)
+    await engineRestarts(again.restart)
     const back = await running()
     t.diagnostic(`control: after a plain stop, the engine started ${back.join(' and ')} again`)
     assert.deepEqual(back, ['always', 'failing'])
@@ -210,38 +212,76 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
   await ask('stop', '-t', '0', ...Object.values<string>(ids))
   assert.equal(await innerMayStart(), false, 'control: a plain stop keeps the policies')
   await start()
-  for (const [round, stop] of [labStop, setupMovesOn, labStop].entries()) {
-    await stop()
-    assert.deepEqual(await running(), [])
-    assert.equal(await innerMayStart(), true)
-    if (restart !== null) await engineRestarts(restart)
+  const setPolicies = async (policyOf: (name: string) => string) => {
+    for (const name of SERVICES) await ask('update', '--restart', policyOf(name), ids[name])
+  }
+  const own = (name: string) => POLICIES[name as keyof typeof POLICIES]
+  /** Each leaves the lab at rest, and says which restart policies its containers have then. */
+  const stops: Record<string, () => Promise<Record<string, string>>> = {
+    'kovo lab stop': async () => {
+      await labStop()
+      return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
+    },
+    'a switch of setup to another app': async () => {
+      await setupMovesOn()
+      return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
+    },
+    'kovo down': async () => {
+      const down = await stopRunningLabs(clock, engine, home, false)
+      const stopped = { name: repo, stop: { kind: 'stopped' }, returns: false }
+      assert.deepEqual(down, { kind: 'done', labs: [stopped] })
+      return policies
+    },
+    'a stop by an older Kovo, and the start of a lab in the folder around': async () => {
+      await ask('stop', '-t', '0', ...Object.values<string>(ids))
+      await setPolicies(() => 'unless-stopped')
+      const outer = { ...clock, platform: 'linux' }
+      assert.deepEqual(await mayRunHere(outer, engine, home, top), { kind: 'free' })
+      return Object.fromEntries(SERVICES.map(name => [name, 'unless-stopped:0']))
+    },
+  }
+  for (const [how, stop] of Object.entries(stops)) {
+    const atRest = await starts()
+    const resting = await stop()
+    assert.deepEqual([await running(), await each(POLICY)], [[], resting], how)
+    const byHand = async () => {
+      for (const name of SERVICES) {
+        const res = await docker(['start', ids[name]])
+        assert.notEqual(res.code, 0, `${name} after ${how}`)
+        assert.match(res.stderr, /network kovo:start-this-lab-with-kovo-lab-boot not found/)
+      }
+      const whole = await docker(['compose', '-p', project, 'start'])
+      assert.notEqual(whole.code, 0, `compose start after ${how}`)
+    }
+    if (again !== null) for (const ends of [again.restart, again.crash]) await engineRestarts(ends)
     await ask('restart', '-t', '0', neighbour)
     await delay(1_000)
-    assert.deepEqual(await running(), [])
-    assert.deepEqual(new Set(Object.values(await each(POLICY))), new Set(['no:0']))
-    const before = await starts()
+    assert.deepEqual(await running(), [], how)
+    await byHand()
+    // Docker has written down that they did not start.
+    if (again !== null) await engineRestarts(again.crash)
+    assert.deepEqual([await running(), await starts()], [[], atRest], how)
+    // Asked last: a lab that may start makes the ones beside it start only through Kovo.
+    assert.equal(await innerMayStart(), true, how)
+    if (how.startsWith('a stop')) await setPolicies(own)
     await start()
     assert.deepEqual(await running(), SERVICES)
     assert.deepEqual([await each('{{.Id}}'), await each(POLICY)], [ids, policies])
     assert.deepEqual(
       await starts(),
-      before.map(count => String(Number(count) + 1)),
+      atRest.map(count => String(Number(count) + 1)),
     )
-    runs = round + 1
+    t.diagnostic(`after ${how}: nothing but the next start through Kovo started it`)
   }
-  const what = restart === null ? 'another container' : 'the engine and of another container'
-  t.diagnostic(
-    `${runs} times: a restart of ${what} started nothing, and the next start all with its data`,
-  )
 }
 
 test(
-  'kovo lab stop holds when another container restarts, and the next start has the data',
+  'a resting lab starts only through Kovo, with the same containers and data',
   { skip },
   async t => {
     const pulled = await run('docker', ['pull', '--quiet', GATE_IMAGE], process.env)
     assert.equal(pulled.code, 0, pulled.stderr)
-    await stopAndStart(t, { env: process.env, image: GATE_IMAGE, restart: null })
+    await stopAndStart(t, { env: process.env, image: GATE_IMAGE, again: null })
   },
 )
 
@@ -266,7 +306,7 @@ const SPACES = [
 const SCOPE = ['--user', '--scope', '--quiet', '-p', 'Delegate=yes', 'unshare', ...SPACES]
 
 test(
-  'kovo lab stop holds when the engine restarts, and the next start has the data',
+  'a resting lab starts only through Kovo, also when the engine restarts or crashes',
   { skip },
   async t => {
     const can = spawnSync('systemd-run', [...SCOPE, 'dockerd', '--version'], { encoding: 'utf8' })
@@ -320,10 +360,19 @@ test(
       assert.equal(done.code, 0, done.stderr)
     }
     const image = (await run('docker', ['images', '-aq', '--no-trunc'], env)).stdout.trim()
-    const restart = async () => {
-      await end()
-      own = await begin()
+    const again: Again = {
+      restart: async () => {
+        await end()
+        own = await begin()
+      },
+      crash: async () => {
+        if (own === null) return
+        // With `unshare` goes the first process of its namespace, and with that all the others.
+        process.kill(own.pid as number, 'SIGKILL')
+        await own.ended
+        own = await begin()
+      },
     }
-    await t.test('stop, restart, start', nested => stopAndStart(nested, { env, image, restart }))
+    await t.test('stop, restart, start', nested => stopAndStart(nested, { env, image, again }))
   },
 )

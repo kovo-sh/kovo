@@ -23,7 +23,7 @@ const SETUP = ['setup', '--json', '--skip-model-key', '--app-folder']
 /** Setup on an engine that keeps one container for each lab. `policy`: of every lab file. */
 function computer(t, policy) {
   const h = harness(t)
-  /** @type {Map<string, { id: string, running: boolean, policy: string }>} */
+  /** @type {Map<string, { id: string, running: boolean, policy: string, missing?: string }>} `missing`: a network Docker lacks */
   const labs = new Map()
   const asked = args => [...labs.values()].filter(({ id }) => args.includes(id))
   const docker = async args => {
@@ -35,14 +35,20 @@ function computer(t, policy) {
     if (args[0] === 'container' && args[1] === 'inspect')
       return ok(
         asked(args)
-          .map(({ id, running, policy: Name }) => {
+          .map(({ id, running, policy: Name, missing }) => {
             const state = { Status: running ? 'running' : 'exited', ExitCode: 137, Error: '' }
             const at = { StartedAt: '2026-12-29T10:00:00Z' }
             const restart = { Name, MaximumRetryCount: 0 }
-            return `${JSON.stringify({ id, policy: restart, state: { ...state, ...at } })}\n`
+            const networks = missing === undefined ? {} : { [missing]: { NetworkID: '' } }
+            const joins = { mode: 'default', networks }
+            return `${JSON.stringify({ id, policy: restart, state: { ...state, ...at }, ...joins })}\n`
           })
           .join(''),
       )
+    if (args[0] === 'network' && args[1] === 'connect')
+      for (const one of asked(args)) one.missing = args[2]
+    if (args[0] === 'network' && args[1] === 'disconnect')
+      for (const one of asked(args)) delete one.missing
     if (args[0] === 'update') for (const one of asked(args)) one.policy = args[2]
     if (args[0] === 'stop') for (const one of asked(args)) one.running = false
     return ok()

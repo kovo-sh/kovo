@@ -46,7 +46,7 @@ export function engine(t, { lab = LAB, others = {}, installed = labsScript } = {
   for (const folder of [p.bin, p.run]) mkdirSync(folder, { recursive: true })
   writeFileSync(join(dir, 'docker.cjs'), FAKE_DOCKER, { mode: 0o755 })
   const docker = `#!/bin/sh
-if [ "$1 $2 $3" = 'ps -aq --filter' ]; then echo "\${'$'}{4#id=}"; exit; fi
+case "$1 $2 $4" in 'ps -aq id='*) echo "\${'$'}{4#id=}"; exit;; esac
 if [ "$1" = stop ]; then exit; fi
 if [ "$1" = start ]; then
   shift
