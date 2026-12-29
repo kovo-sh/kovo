@@ -14,8 +14,10 @@
  * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
  * fact can never be flipped until the same conviction passes.
  *
- * A rejection repeated word for word in a later turn, with no `bash` call since the first, is zero progress: the model
- * neither read more nor fixed what it was told, so the conversation ends `unfinished`.
+ * The same arguments sent again in the next verdict turn, with no `bash` call in between, and rejected word for word as
+ * before are zero progress: the model neither read more nor changed anything, so the conversation ends `unfinished`.
+ * Changed arguments that earn the same text are progress: a rejection names only the first fault, so a verdict with
+ * several is often corrected in steps.
  *
  * A structurally valid verdict that the host gate would settle `abstain.span_unverified` (every other condition met,
  * one or more cited spans fail to resolve at the pinned intake commit) is answered once with a tool result naming each
@@ -24,6 +26,7 @@
  * the conversation unconditionally: `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
  * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
  */
+import { isDeepStrictEqual } from 'node:util'
 import {
   checkSubmitVerdictCall,
   type AttorneyBrief,
@@ -55,7 +58,7 @@ export interface CitationSource {
   readonly liveness: SourceLiveness
 }
 
-/** One submission's answer; `unfinished`: it ends the conversation without a verdict (a rejection repeated verbatim). */
+/** One submission's answer; `unfinished`: it ends the conversation without a verdict (a rejected call repeated). */
 type VerdictSubmission =
   | SubmitVerdictCall
   | { readonly kind: 'unfinished'; readonly invocation: AttorneyInvocation }
@@ -76,6 +79,21 @@ export interface VerdictSubmissions {
 type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readonly detail: string }
 
 type OneShot = 'available' | 'spent'
+
+/** One rejected call: what was sent, and the text it got back. */
+interface Rejection {
+  readonly args: unknown
+  readonly toolResult: string
+}
+
+/** The arguments as compared between calls: key order and spacing never matter; undecodable JSON is its own text. */
+function comparedArgumentsOf(rawArguments: string): unknown {
+  try {
+    return JSON.parse(rawArguments)
+  } catch {
+    return rawArguments // `checkSubmitVerdictCall` reports the syntax error to the model
+  }
+}
 
 /** The one-shot retry text when the host gate would abstain ONLY for unverified spans; else `null`. */
 function spanRetryTextOf(
@@ -158,8 +176,8 @@ export function createVerdictSubmissions(
   let acquittalQuestion: OneShot = 'available'
   let admission: Admission = { kind: 'none' }
   /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
-  let turnRejection: string | null = null
-  let standingRejection: string | null = null
+  let turnRejection: Rejection | null = null
+  let standingRejection: Rejection | null = null
   const unfinished = (): AttorneyInvocation =>
     lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
   const read = (rawArguments: string) => {
@@ -220,9 +238,13 @@ export function createVerdictSubmissions(
     submit: (turnToolCalls, rawArguments) => {
       const call = check(turnToolCalls, rawArguments)
       if (call.kind === 'accepted') return call
-      if (call.toolResult === standingRejection)
+      const rejection: Rejection = {
+        args: comparedArgumentsOf(rawArguments),
+        toolResult: call.toolResult,
+      }
+      if (isDeepStrictEqual(rejection, standingRejection))
         return { kind: 'unfinished', invocation: unfinished() }
-      turnRejection = call.toolResult
+      turnRejection = rejection
       return call
     },
     turnEnded: explored => {
