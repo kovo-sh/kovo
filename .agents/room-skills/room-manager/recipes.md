@@ -27,7 +27,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode 
 # (Bash,Read,Grep,Glob — no Edit/Write, local current checkout (remote if the pool registry parks `local`), no commits; never merges, incompatible with --kernel-review)
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode ops --out "$OUT"
 
-# Manual R3-05 kernel review in a FRESH Opus session (read-only; run from branch worktree). Normal landings need none: --kernel-review reviews the branch before it is enqueued
+# Manual extra kernel review in a FRESH Opus session (read-only; run from branch worktree). Normal landings need none: --kernel-review reviews the branch before it is enqueued
 node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" --mode review --out "$OUT"
 
 # Parallel wave / DAG: ONE background task, ONE summary table (auto-merge and `--hold` as above)
