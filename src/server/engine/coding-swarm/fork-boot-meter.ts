@@ -127,7 +127,7 @@ export class ForkBootMeter {
     if (universe.kind !== 'bound') return universe
     const { port } = universe
     return {
-      kind: 'bound',
+      ...universe,
       port: {
         forkability: signal => port.forkability(signal),
         fork: async <N extends ForkNeed>(

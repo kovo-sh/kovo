@@ -9,7 +9,8 @@
  * back to the canonical origin before redirect handling reads it.
  *
  * The dial itself is the shared `createLoopbackTargetDial` (`core/ports/universe-dial.ts`): both ends are loopback
- * origins (`127.0.0.1`, `[::1]`, `localhost`) of one scheme with an explicit port; anything else fails closed. The socket
+ * origins (`127.0.0.1`, `[::1]`, `localhost`) of one scheme with an explicit port, or the canonical one is an installed lab
+ * and the fork a copy its gate made; anything else fails closed. The socket
  * goes to the address the host bound the forwarder on, never to a resolution of its name. The forwarder is dial-only: a
  * hop addressing it directly is denied.
  */
@@ -90,6 +91,7 @@ function readdressed(
 ): URL | null {
   if (!isHopOn(url, scheme, from)) return null
   const out = new URL(url.href)
+  out.port = '' // setting a host without a port (an installed lab on port 80) keeps the old one
   out.host = to
   return out
 }

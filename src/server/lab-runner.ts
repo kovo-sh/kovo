@@ -285,12 +285,12 @@ export class LabRunner extends LabRunnerBase {
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
     discover: (origin, signal, peers) => discoverAttachLiveDbs(this.forkExec, origin, signal, peers),
   })
-  /** The run's fork port: its booted / adopted lab's, else (attach scope, no lab booted) the attached stack's. */
+  /** The run's fork port: its booted / adopted lab's, else (no lab booted) the attached stack's or the installed lab's. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
     if (scope.kind === 'no_lab') return noLabForkPort()
     const lab = (): LabForkPort => this.forks.portFor(this.labLogRunIdFor(runId) ?? runId)
     if (scope.kind === 'lab') return lab()
-    const port = (): LabForkPort => (this.labLogRunIdFor(runId) ? lab() : this.attachForks.portFor(runId, scope.origin))
+    const port = (): LabForkPort => (this.labLogRunIdFor(runId) ? lab() : this.attachForks.scopedPortFor(runId, scope))
     return { forkability: s => port().forkability(s), fork: (s, need) => port().fork(s, need), prewarm: s => port().prewarm(s) }
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */

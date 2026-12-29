@@ -481,7 +481,10 @@ interface ProveForkUnavailable {
  * `fork_unavailable`; only an attested target ever takes twins or a guarded principal write live.
  */
 export type ProveForkUniversePort =
+  /** Forks of a target on a loopback address. */
   | { readonly kind: 'bound'; readonly port: ProveForkPort }
+  /** Copies of an installed lab, which answers under its own name on the lab's network. */
+  | { readonly kind: 'bound'; readonly copies: 'installed_lab'; readonly port: ProveForkPort }
   | {
       readonly kind: 'no_lab'
       readonly reason: string

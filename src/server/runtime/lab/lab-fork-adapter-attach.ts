@@ -17,6 +17,8 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { installedLabOf } from '../../core/ports/universe-dial.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { attachPrimaryData, buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
@@ -42,6 +44,8 @@ import type {
   LabForkCoordinatorDeps,
   LabForkPort,
 } from './lab-fork-coordinator.ts'
+import { InstalledLabCopies, LAB_COPY_GATE_ENV } from './lab-fork-adapter-installed.ts'
+import type { InstalledLab } from './lab-fork-adapter-installed.ts'
 import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
 import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
 import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
@@ -60,18 +64,31 @@ import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-lo
 
 /**
  * Which stack a run's fork / physical-sensor bindings target: the lab this runner booted or adopted for it (`lab`),
- * a running loopback target attached by `--origin` (`attach_origin`), or none (`no_lab`: a remote target, a fact of the
+ * a running loopback target attached by `--origin` (`attach_origin`), a lab `kovo lab boot` started beside a gate that
+ * makes copies of it (`installed_lab`), or none (`no_lab`: a remote target or a lab without a gate, a fact of the
  * run's own binding). A booted lab always wins over an origin.
  */
 export type LabRunAttachScope =
   | { readonly kind: 'lab' }
   | { readonly kind: 'attach_origin'; readonly origin: string }
+  | ({ readonly kind: 'installed_lab' } & InstalledLab)
   | { readonly kind: 'no_lab' }
 
-/** `attach_origin` iff the run booted no lab and `origin` is an attachable loopback origin (the DB snapshot's rule). */
-export function labRunAttachScope(booted: boolean, origin: string): LabRunAttachScope {
+/**
+ * `attach_origin` iff the run booted no lab and `origin` is an attachable loopback origin (the DB snapshot's rule).
+ * `installed_lab` iff `origin` names the app of a lab `kovo lab boot` started and this server was given a gate; `reads` are
+ * the harmless reads the run knows of it.
+ */
+export function labRunAttachScope(
+  booted: boolean,
+  origin: string,
+  reads: readonly string[] = ['/'],
+): LabRunAttachScope {
   if (booted) return { kind: 'lab' }
-  return isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : { kind: 'no_lab' }
+  if (isAttachableOrigin(origin)) return { kind: 'attach_origin', origin }
+  const gate = runtimeConfigEnv()[LAB_COPY_GATE_ENV]?.trim() ?? ''
+  const lab = gate === '' ? null : installedLabOf(origin)
+  return lab === null ? { kind: 'no_lab' } : { kind: 'installed_lab', origin, lab, gate, reads }
 }
 
 /**
@@ -88,6 +105,7 @@ export async function labSensorContainers(
   if (booted.length > 0) return booted
   switch (scope.kind) {
     case 'lab':
+    case 'installed_lab':
     case 'no_lab':
       return booted
     case 'attach_origin': {
@@ -150,9 +168,12 @@ export class AttachLabForks {
   readonly #origins = new Map<string, string>()
   /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
   readonly #bridgePeers = new Map<string, ReadonlySet<string>>()
+  /** The copies of labs `kovo lab boot` started: their gate makes them, so none of the engine work here applies. */
+  readonly #installed: InstalledLabCopies
 
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
+    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs)
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {
@@ -173,6 +194,21 @@ export class AttachLabForks {
       },
       deps,
     )
+  }
+
+  /** The run's port on the target of `scope`. */
+  scopedPortFor(
+    runId: string,
+    scope: Extract<LabRunAttachScope, { readonly origin: string }>,
+  ): LabForkPort {
+    switch (scope.kind) {
+      case 'attach_origin':
+        return this.portFor(runId, scope.origin)
+      case 'installed_lab':
+        return this.#installed.portFor(runId, scope)
+      default:
+        return assertNever(scope)
+    }
   }
 
   /** The run's port on the stack at `origin`; one its launcher declared a host process has no stack to fork. */
@@ -198,14 +234,18 @@ export class AttachLabForks {
   }
 
   disposeRun(runId: string): Promise<void> {
-    return this.#forks.disposeRun(runId).finally(() => this.#forget(runId))
+    return this.#forks
+      .disposeRun(runId)
+      .finally(() => this.#forget(runId))
+      .finally(() => this.#installed.disposeRun(runId))
   }
 
   disposeAll(): Promise<void> {
-    return this.#forks.disposeAll().finally(() => {
+    const attached = this.#forks.disposeAll().finally(() => {
       for (const runId of new Set([...this.#origins.keys(), ...this.#bridgePeers.keys()]))
         this.#forget(runId)
     })
+    return attached.finally(() => this.#installed.disposeAll())
   }
 
   /** Forget a run that has not started again meanwhile. */

@@ -15,7 +15,10 @@ import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { DbPlantExecutor } from '../runtime/lab/db-plant.ts'
-import { bindForkDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
+import {
+  bindForkDbSnapshotPort,
+  bindLabCopySnapshotPort,
+} from '../runtime/lab/lab-db-snapshot-binding.ts'
 import type {
   ForkDbExecutor,
   LabForkOutcome,
@@ -34,6 +37,7 @@ import type { RunSession, TurnSource } from './run-session.ts'
 /** The run's fork universe as the session holds it: the prove-host port plus the lab router's `forkability` and standby `prewarm`. */
 type RunForkUniverse =
   | { readonly kind: 'bound'; readonly port: DbBoundForkPort }
+  | { readonly kind: 'bound'; readonly copies: 'installed_lab'; readonly port: DbBoundForkPort }
   | Exclude<ProveForkUniversePort, { readonly kind: 'bound' }>
 
 /** Binds the snapshot port over one fork's own databases, for as long as the fork lives. */
@@ -84,12 +88,20 @@ function guestQueriesReported(exec: ForkDbExecutor): DbPlantExecutor {
  */
 export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
   const { sql, lifetime } = fork
-  if (sql.kind === 'none') return { kind: 'unavailable', reason: 'fork_without_database' }
-  const { connections: conns, dbExecutor } = sql
-  const exec = forkBoundExecutor(guestQueriesReported(dbExecutor), lifetime)
-  const port = bindForkDbSnapshotPort({ exec, conns })
-  if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
-  return port
+  switch (sql.kind) {
+    case 'none':
+      return { kind: 'unavailable', reason: 'fork_without_database' }
+    case 'copy_rows': // its gate reads them, and each read ends with the copy
+      return bindLabCopySnapshotPort(sql.read)
+    case 'bound': {
+      const exec = forkBoundExecutor(guestQueriesReported(sql.dbExecutor), lifetime)
+      const port = bindForkDbSnapshotPort({ exec, conns: sql.connections })
+      if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
+      return port
+    }
+    default:
+      return assertNever(sql)
+  }
 }
 
 /** A lab fork as the prove host checks it out: the lab's universe plus the snapshot port over its own databases. */
@@ -152,7 +164,10 @@ export function runForkUniverseBinding(
     if (scope.kind !== 'no_lab') return { kind: 'unavailable', reason }
     return { kind: 'no_lab', reason, forkability: noLabForkPort().forkability }
   }
-  return { kind: 'bound', port: forkDbBound(source.forkPortFor(runId, scope), forkDb) }
+  const port = forkDbBound(source.forkPortFor(runId, scope), forkDb)
+  return scope.kind === 'installed_lab'
+    ? { kind: 'bound', copies: scope.kind, port }
+    : { kind: 'bound', port }
 }
 
 export interface RunForkPrewarmHandle {

@@ -9,7 +9,14 @@
 import { posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, LabCopyAnswer, LabCopyDatabase } from '../../../domain/lab-copies.ts'
-import { SQLITE_SIDE_FILES, answering, serverDigest, serverRows, sqliteRows } from './databases.ts'
+import {
+  SQLITE_SIDE_FILES,
+  answering,
+  seesEveryDatabase,
+  serverDigest,
+  serverRows,
+  sqliteRows,
+} from './databases.ts'
 import type { ServerLogin } from './databases.ts'
 import { isMissing } from './engine.ts'
 import type { Frozen, FrozenPart } from './freeze.ts'
@@ -251,14 +258,22 @@ async function sqliteCopyRows(
   }
 }
 
-export function readCopy(
+export async function readCopy(
   shop: Workshop,
   copy: Copy,
   signal: AbortSignal,
-): Promise<LabCopyDatabase[]> {
+): Promise<Extract<LabCopyAnswer, { readonly kind: 'rows' }>> {
   const { database } = copy
-  if (database.kind === 'sqlite') return sqliteCopyRows(shop, copy, database.files, signal)
+  if (database.kind === 'sqlite') {
+    const databases = await sqliteCopyRows(shop, copy, database.files, signal)
+    return { kind: 'rows', databases, everyDatabase: true }
+  }
   const { container, login } = database
   const ask = () => serverRows(shop.engine, container, login, 'text', signal)
-  return answering(ask, OF_THE_COPY, shop.log, signal)
+  // Many tables are read one statement after the other. With the app standing still, all of them are of one moment.
+  const databases = await shop.whilePaused([copy.app], async pause => {
+    if ((await shop.state(copy.app)).running) await pause([copy.app])
+    return answering(ask, OF_THE_COPY, shop.log, signal)
+  })
+  return { kind: 'rows', databases, everyDatabase: seesEveryDatabase(login) }
 }

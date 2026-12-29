@@ -25,7 +25,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
-import { forkServableOrigin } from '../../core/ports/universe-dial.ts'
+import { forkServableOrigin, installedLabOf } from '../../core/ports/universe-dial.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type {
   ForkHopSession,
@@ -256,11 +256,13 @@ type PageCore = ExploreForkCore & Pick<ProveHostCore, 'allowedOrigins'>
 
 /**
  * Whether the round's fork can carry a whole page: a page may read every origin the run approved, while a fork's
- * forwarder serves the target's one, on a loopback host with an explicit port.
+ * forwarder serves the target's one, on a loopback host with an explicit port or under the name of its installed lab.
  */
-function forkCarriesPages({ targetOrigin, allowedOrigins }: PageCore): boolean {
+function forkCarriesPages({ targetOrigin, allowedOrigins, forkUniverse }: PageCore): boolean {
   const { origin } = new URL(targetOrigin)
-  return forkServableOrigin(origin) && [...allowedOrigins].every(o => o === origin)
+  const servable =
+    'copies' in forkUniverse ? installedLabOf(origin) !== null : forkServableOrigin(origin)
+  return servable && [...allowedOrigins].every(o => o === origin)
 }
 
 /**

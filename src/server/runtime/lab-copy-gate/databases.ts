@@ -60,6 +60,15 @@ const SERVERS: Readonly<Record<ServerEngine, ServerEntry>> = {
   },
 }
 
+const ROOT = 'root'
+
+/** Whether `user` of a server is shown every database on it. Else there may be some that no answer names. */
+function seesAll(engine: ServerEngine, user: string): boolean {
+  const { databases } = DRIVERS[engine].catalog
+  return databases.kind === 'server_catalog' && (databases.login === 'own' || user === ROOT)
+}
+export const seesEveryDatabase = ({ engine, user }: ServerLogin): boolean => seesAll(engine, user)
+
 /** The server whose settings a container carries. One that only claims to be it fails the first question asked. */
 export function serverEngineOf(env: ReadonlyMap<string, string>): ServerEngine | null {
   const keys = [...env.keys()]
@@ -109,13 +118,16 @@ async function smallFile(
   return null
 }
 
-/** The lab's own login, by the `<KEY>` / `<KEY>_FILE` settings of the official images. */
-export async function serverLoginOf(
+/**
+ * The lab's own logins, by the `<KEY>` / `<KEY>_FILE` settings of the official images. The one that sees every database of
+ * the server comes first; its password may have been changed since, so the app's is another try.
+ */
+export async function serverLoginsOf(
   engine: Engine,
-  database: Original,
+  database: Pick<Original, 'id' | 'env'>,
   kind: ServerEngine,
   signal: AbortSignal,
-): Promise<ServerLogin> {
+): Promise<readonly [ServerLogin, ...ServerLogin[]]> {
   const { prefixes, databaseKey, defaultUser } = SERVERS[kind]
   const setting = async (suffix: string): Promise<string | null> => {
     for (const prefix of prefixes) {
@@ -130,17 +142,24 @@ export async function serverLoginOf(
   const name = await setting(databaseKey)
   const user = (await setting('USER')) ?? defaultUser
   const password = await setting('PASSWORD')
+  const logins: ServerLogin[] = []
   if (user !== null && (password !== null || defaultUser !== null)) {
     const login = { user: plainName(user), database: plainName(name ?? user) }
-    return { engine: kind, ...login, password }
+    logins.push({ engine: kind, ...login, password })
   }
-  const root = await setting('ROOT_PASSWORD')
-  if (name === null || root === null)
-    throw new Refused(
-      'database_not_answering',
-      'The settings of the database name no login and database Kovo could use.',
-    )
-  return { engine: kind, user: 'root', database: plainName(name), password: root }
+  if (name !== null && !seesAll(kind, user ?? '')) {
+    const mayBeEmpty =
+      (await setting('ALLOW_EMPTY_PASSWORD')) ?? (await setting('ALLOW_EMPTY_ROOT_PASSWORD'))
+    const root = (await setting('ROOT_PASSWORD')) ?? (mayBeEmpty === null ? null : '')
+    if (root !== null)
+      logins.unshift({ engine: kind, user: ROOT, database: plainName(name), password: root })
+  }
+  const [first, ...rest] = logins
+  if (first !== undefined) return [first, ...rest]
+  throw new Refused(
+    'database_not_answering',
+    'The settings of the database name no login and database Kovo could use.',
+  )
 }
 
 /** Runs the readers' `exec` commands through the API, in the one container they are for. */
@@ -203,7 +222,8 @@ async function databaseRows(
     ask(reads.foreignKeys, 'foreignKeys'),
     ask(reads.uniqueKeys, 'uniqueKeys'),
   ])
-  const graph = buildSchemaGraph(conn.engine, { columns, primaryKeys, foreignKeys, uniqueKeys })
+  const answers = { columns, primaryKeys, foreignKeys, uniqueKeys }
+  const graph = buildSchemaGraph(conn.engine, answers)
   const tables = [...graph.tables].flatMap(([table, { columns }]) => {
     const [first, ...rest] = columns.keys()
     if (first === undefined) return []
@@ -213,7 +233,7 @@ async function databaseRows(
   })
   const rows = await readSelectMany(sql, graph, tables, query, signal, cells)
   return {
-    name,
+    ...{ engine: conn.engine, name, catalog: answers },
     tables: tables.map(({ table, columns }, at) => ({
       name: table,
       columns,

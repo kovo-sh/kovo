@@ -27,6 +27,7 @@ import { channel } from 'node:diagnostics_channel'
 import { availableParallelism } from 'node:os'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { ReadLabCopy } from './lab-copy-rows.ts'
 import type {
   AttachForkVolumeMount,
   AttachMount,
@@ -130,6 +131,8 @@ export type BoundForkSql =
       /** Runs the fork's DB commands on the engine its containers live on. */
       readonly dbExecutor: ForkDbExecutor
     }
+  /** A copy of an installed lab: the server has no engine to run a client on, and its gate reads every row for it. */
+  | { readonly kind: 'copy_rows'; readonly read: ReadLabCopy }
 
 /** One live fork universe as its caller holds it: its own primary container, DB fork and host loopback origin. */
 export type LabForkUniverse = PooledFork<LaunchedForkUniverse>

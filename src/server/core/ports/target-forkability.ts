@@ -9,7 +9,10 @@ declare const S0_ATTESTED: unique symbol
 
 /** Why the target can never be forked: a fact of its own topology, the same at every checkout. */
 export type StandingUnforkableReason =
-  /** ONLY the static run-open binding of a remote / declared host-process run (never a runtime `template_retargeting`). */
+  /**
+   * ONLY the static run-open binding of a remote / declared host-process run (never a runtime `template_retargeting`), or
+   * an installed lab whose gate gave the run no copy at its start: the run goes on as it would without a gate.
+   */
   | 'run_has_no_lab'
   | 'engine_unforkable'
   | 'db_connections_ambiguous'
