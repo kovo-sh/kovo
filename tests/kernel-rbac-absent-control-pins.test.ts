@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import { absentObjectRefusalScopedOut } from '../src/server/kernel/fact-graph/rest-veto-scope.ts'
 import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,
@@ -63,8 +65,13 @@ describe('absent-object controls in the RBAC oracles', () => {
   })
 
   test('TP twin: a raw reserved character in the project id beside encoded absent ids confirms', () => {
-    const confirming = rawIdPins.filter(p => p.side === 'tp')
-    assert.equal(confirming.length, 1)
-    for (const pin of confirming) assert.equal(judge(pin).confirmed, true, pin.id)
+    const pin = rawIdPins.find(p => p.side === 'tp')
+    assert.ok(pin?.oracle === 'resource_scoped_rbac')
+    assert.equal(judge(pin).confirmed, true)
+    const { transcript, absentAnonRefusalPairs = [] } = pin.input
+    const graph = buildEvidenceFactGraph({ exchanges: transcript, absentAnonRefusalPairs })
+    const soft = graph.exchangesById.get(absentAnonRefusalPairs[0]?.targetAnonExchangeId ?? '')
+    assert.ok(soft)
+    assert.equal(absentObjectRefusalScopedOut(graph, soft, '').kind, 'scoped_out')
   })
 })
