@@ -200,6 +200,9 @@ export function runReviewPass(
   const escalate = scope.pass === 'delta' ? deltaEscalation(rev) : null
   if (escalate) return { detail: `delta review escalated: ${escalate}`, rejection: null, escalate }
   const rejection = reviewerRejection(rev, truncated)
+  // Without its verdict line the host never saw the findings, so the rejection stands: it is no unreproduced claim.
+  if (rejection && verdict.kind !== 'verdict')
+    return failed(persisted(`reviewer rejected, verdict line ${verdict.kind}`, rejection))
   if (rejection) return rejected(rejection, `reviewer rejected: ${firstLine(rejection)}`)
   if (verdict.kind === 'invalid') return failed(verdict.detail)
   if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'reject') {

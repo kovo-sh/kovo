@@ -75,6 +75,35 @@ test('a reviewer that passes a change with a reproduced FP is overruled', t => {
   assert.match(r.reason ?? '', /host-verified blocking finding/)
 })
 
+test('a long review never loses its findings: the FP it reproduced blocks whether it rejects or passes', t => {
+  const prose = Array.from({ length: 60 }, (_, i) => `audited rule ${i}: ${'x'.repeat(80)}`)
+  for (const verdict of ['reject', 'pass'] as const) {
+    const s = kernelRepo(t)
+    s.write(ORACLE, PLANTED_FP)
+    s.commit('feat: equal texts confirm')
+    const line = verdictLine(verdict, [finding('new_oracle_fp', OWN_PAGE)])
+    const message = [...(verdict === 'reject' ? ['KERNEL_REVIEW_REJECT'] : []), ...prose, line]
+    const { r, log, prompts } = s.review([() => (s.pin(), message.join('\n'))], NO_REPAIR)
+    assert.equal(r.ok, false, log)
+    assert.match(r.reason ?? '', /reviewer rejected: |host-verified blocking finding/)
+    assert.doesNotMatch(log, /KERNEL_REVIEW_UNREPRODUCED_REJECT|KERNEL_REVIEW_PASS/)
+    assert.equal(prompts.length, 1)
+  }
+})
+
+test('a rejection without a readable verdict line stands: no follow-up session may pass it', t => {
+  const s = kernelRepo(t)
+  s.write(ORACLE, HARMLESS)
+  s.commit('feat')
+  const { r, log, prompts } = s.review(
+    [() => 'KERNEL_REVIEW_REJECT\nan own page confirms'],
+    NO_REPAIR,
+  )
+  assert.equal(r.ok, false, log)
+  assert.match(r.reason ?? '', /reviewer rejected, verdict line absent/)
+  assert.equal(prompts.length, 1)
+})
+
 test('a reproduced FP blocks under any class name: calling its app contrived does not make it a note', t => {
   const s = kernelRepo(t)
   s.write(ORACLE, PLANTED_FP)
