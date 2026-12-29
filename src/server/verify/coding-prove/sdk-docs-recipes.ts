@@ -1,5 +1,5 @@
 /**
- * Worked multi-step recipes of the topic pages (`layer: verify`), as script lines `sdk-docs-pages.ts` fences verbatim.
+ * Worked multi-step recipes of the topic pages (`layer: verify`), as script lines the topic modules fence verbatim.
  * `tests/psdk2-na-4clusters-dx-pins.test.ts` runs each one through the production prove host on a loopback app: it
  * confirms on the vulnerable build and rejects on the clean twin.
  */

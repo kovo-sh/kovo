@@ -25,7 +25,10 @@ import {
   renderV2MinimalSnippet,
   type V2MinimalSnippetId,
 } from '../src/server/verify/coding-prove/prove-sdk-hints.ts'
+import * as browserTopics from '../src/server/verify/coding-prove/sdk-docs-browser-topics.ts'
+import { memberOf, modeOf, routeOf } from '../src/server/verify/coding-prove/sdk-docs-page-kit.ts'
 import { SDK_DOCS_PAGES } from '../src/server/verify/coding-prove/sdk-docs-pages.ts'
+import * as requestTopics from '../src/server/verify/coding-prove/sdk-docs-request-topics.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -259,6 +262,21 @@ describe('one source per page and per script', () => {
         assert.ok(markdown.includes(`\`\`\`ts\n${renderV2MinimalSnippet(id)}\`\`\``), id)
     }
     assert.ok(SDK_DOCS_PAGES.some(p => p.snippets.length > 0))
+  })
+
+  it('every topic the request and browser modules export is the body of exactly one page', () => {
+    const bodies = SDK_DOCS_PAGES.map(p => p.lines)
+    for (const [name, lines] of Object.entries({ ...requestTopics, ...browserTopics }))
+      assert.equal(bodies.filter(body => body === lines).length, 1, name)
+  })
+
+  it('a page naming a member, route or mode the host registries lack throws instead of rendering a gap', () => {
+    assert.throws(() => memberOf('no_such_member'), /has no member kovo\.no_such_member/)
+    assert.throws(() => routeOf('no_such_route'), /has no route no_such_route/)
+    assert.throws(
+      () => modeOf('compute_expr', 'no_such_mode'),
+      /has no mode compute_expr\/no_such_mode/,
+    )
   })
 
   // A structural pin instead of a line ceiling (`.agents/rules/runtime-caps.md` item 1): the hub cannot grow back.
