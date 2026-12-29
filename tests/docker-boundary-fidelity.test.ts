@@ -416,6 +416,7 @@ describe(
       const pool = createWorkerShellPool({
         ...{ backend, assignmentId: randomUUID(), runId: fidelityRun, reposDir: null, capacity: 1 },
         onCloseFailed: error => void closeFailures.push(error),
+        onSlowStart: () => undefined,
       })
       const counts: string[] = []
       const box = createAttorneySandbox(

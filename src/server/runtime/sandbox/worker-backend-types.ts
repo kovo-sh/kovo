@@ -163,6 +163,8 @@ export interface WorkerSessionOptions {
   cpus?: number
   pidsLimit?: number
   tmpfsMb?: number
+  /** Called once when the engine takes longer than usual to create the container; without it, the server log says so. */
+  onSlowStart?: () => void
 }
 
 export type DoodScratchConfig =
