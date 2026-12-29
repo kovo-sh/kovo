@@ -8,12 +8,13 @@ import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import { labsToBringBack, markKeptByUninstall, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { labBootedAt, loadSetupState } from './setup-state.mjs'
 
 /**
- * @typedef {import('./lab-network.mjs').LabEngine['docker']} Docker
- * @typedef {Pick<import('./lab-network.mjs').LabEngine, 'docker' | 'compose'>} Engine
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {Pick<LabEngine, 'docker' | 'compose'> & Partial<Pick<LabEngine, 'sandbox'>>} Engine
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
  * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
@@ -26,8 +27,9 @@ const JOB_PREFIX = 'lab-'
 const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length)}`
 
 /**
- * Stop one lab: first a boot or restore under way, which would start containers again, then its containers, a service before
- * those it depends on. A shutdown of the computer stops it the same way (`runtime/linux-lab-shutdown.mjs`).
+ * Stop one lab: first a boot or restore under way, and what a start of Kovo's Docker still has to start of it, which would start
+ * containers again. Then its containers, a service before those it depends on. A shutdown of the computer stops it the same way
+ * (`runtime/linux-lab-shutdown.mjs`).
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
  */
 export async function stopLab(ctx, engine, home, project) {
@@ -39,6 +41,8 @@ export async function stopLab(ctx, engine, home, project) {
     return { kind: 'failed', reason: `its background job (process ${ended.record.pid}) is still running` }
   // It was stopped on purpose: nobody has to read how it ended.
   if (ended.kind === 'ended') forgetEnded(home, job, ended.record, ctx.now())
+  // When this fails, what runs stops all the same, and the answer is that failure.
+  const starts = await takeOffStartList(engine, home, project)
   const ids = []
   // The last two run only when a build ended halfway: its gate, and its builder, which has a name and no label.
   const parts = [PROJECT_LABEL, RELAY_LABEL, BUILD_LABEL].map(label => `label=${label}=${project}`)
@@ -47,12 +51,16 @@ export async function stopLab(ctx, engine, home, project) {
     if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
     ids.push(...listed.stdout.split(/\s+/).filter(Boolean))
   }
-  if (ids.length === 0) return { kind: ended.kind === 'ended' ? 'stopped' : 'not_running' }
+  if (ids.length === 0) {
+    if (starts.kind === 'failed') return starts
+    return { kind: ended.kind === 'ended' || starts.kind === 'taken_off' ? 'stopped' : 'not_running' }
+  }
   // Compose knows the order from the containers' labels, and gives each its own stop time. `docker stop` ends all at once, so it is
   // only for what is not one of the lab's services, and for what Compose could not stop: then it says why.
   await stopInOrder(engine, project)
   const stopped = await docker(['stop', ...new Set(ids)])
-  return stopped.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: lastLine(stopped) }
+  if (stopped.code !== 0) return { kind: 'failed', reason: lastLine(stopped) }
+  return starts.kind === 'failed' ? starts : { kind: 'stopped' }
 }
 
 /** @type {Record<'running' | 'all', string[][]>} `all`: also a stopped lab, and one of which only the data is left */
@@ -60,19 +68,22 @@ const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
 
 /**
  * The labs on the engine, and those that are being started.
- * @param {Clock} ctx @param {Docker} docker @param {string} home @param {'running' | 'all'} which
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {'running' | 'all'} which
  * @returns {Promise<{ kind: 'read', projects: string[] } | { kind: 'failed', reason: string }>}
  */
-async function findLabs(ctx, docker, home, which) {
+async function findLabs(ctx, engine, home, which) {
   const jobs = runningJobs(home, ctx.now()).filter(name => name.startsWith(JOB_PREFIX))
   const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(JOB_PREFIX.length)}`))
   for (const list of LISTINGS[which]) {
     for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
-      const listed = await docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
+      const listed = await engine.docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
       if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
       for (const name of listed.stdout.split(/\s+/)) if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
     }
   }
+  const toStart = await labsToStart(engine, home)
+  if (toStart.kind === 'failed') return toStart
+  for (const project of toStart.projects) projects.add(project)
   return { kind: 'read', projects: [...projects].sort() }
 }
 
@@ -96,7 +107,7 @@ export function labFolder(ctx, home, project) {
  * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopRunningLabs(ctx, engine, home, ownEngine) {
-  const running = await findLabs(ctx, engine.docker, home, 'running')
+  const running = await findLabs(ctx, engine, home, 'running')
   if (running.kind === 'failed') return running
   /** @type {StoppedLab[]} */
   const labs = []
@@ -117,7 +128,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
  * @returns {Promise<{ kind: 'done', labs: KeptLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
-  const found = await findLabs(ctx, engine.docker, home, 'all')
+  const found = await findLabs(ctx, engine, home, 'all')
   if (found.kind === 'failed') return found
   /** @type {KeptLab[]} */
   const labs = []

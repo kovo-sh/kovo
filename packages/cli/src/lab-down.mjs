@@ -8,6 +8,7 @@ import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
 import { kovoContainer, lastLine, leaveLabNetworks, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord, recordPath } from './lab-record.mjs'
+import { takeOffStartList } from './lab-start-list.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -26,6 +27,8 @@ export async function labDown(engine, home, project, buildCache) {
   if (!project.startsWith(LAB_PROJECT_PREFIX))
     return { kind: 'failed', project, reason: `${project} is not a Kovo lab.` }
   const removed = []
+  // Kovo's Docker may just be starting this lab again. A container that is removed never starts, so a failure here holds up nothing.
+  await takeOffStartList(engine, home, project)
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'found') {
     const left = await leaveLabNetworks(engine, kovo.id, project)

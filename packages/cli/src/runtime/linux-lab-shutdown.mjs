@@ -39,11 +39,38 @@ export const guestLabsScript = (labsToStart, stopTimes) => stopAndStart({ docker
 /** `docker inspect` of what stops: a line per container for `readStopTimes` (`stop-wait.mjs`). */
 export const STOP_TIME_FORMAT = '{{json .Config.StopTimeout}}'
 
+/** How long a stop waits for the one container of the lab that is just starting. After that it says that it could not stop the lab. */
+export const START_TURN_MS = 120_000
+
+/** The lines that come in are the new list. Whatever cuts this off, the old or the new one is whole. Only for the holder of `turn`. */
+const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$again"; }'
+/**
+ * Whoever changes the list, or starts a container on it, has the turn: file 8. A start takes it for one container at a time, so what
+ * is off the list when somebody else has the turn does not start any more, and what has started runs.
+ */
+const TURN = 'exec 8>"$again.turn"'
+
+/**
+ * A script that takes containers off the list of those to start: they were stopped on purpose. Once it has ended well, none of them
+ * is starting, and none starts later. A start under way goes on with the others.
+ * @param {string} labsToStart @param {string[]} ids
+ */
+export const takeOffScript = (labsToStart, ids) => `again=${shQuote(labsToStart)}
+${SAVE}
+${TURN}
+flock 8
+[ -e "$again" ] || exit 0
+grep -vxF ${ids.map(id => `-e ${shQuote(id)}`).join(' ')} "$again" | save || exit
+[ -s "$again" ] || rm -f "$again"
+`
+
 /**
  * Before the first lab stops, both files are whole, and the list is on the disk: whatever cuts the stop off, the next start finds it.
  * A start takes each container off the list only once it runs, so one that is cut off loses none, and the stop after it keeps the
  * rest. A container that cannot start stays on the list for the next start of the engine, as Docker's own restart policy has it:
  * `resume`, which goes on with a start that was cut off, leaves it alone.
+ * A lab that is stopped on purpose leaves the list first ({@link takeOffScript}), also while a start runs: so that looks at the list
+ * again before each container.
  * A stop does not wait for a start that still runs, only for the one container that is starting. No start begins during a stop.
  * The first `docker` has no time limit: nothing here tells a Docker that never answers from a slow one, and a busy computer that
  * shuts down is slow. A limit would then take the orderly stop from a database, and gain nothing: the engine that hangs does not
@@ -56,11 +83,11 @@ ${environment}docker=${shQuote(p.docker)}
 again=${shQuote(p.labsToStart)}
 times=${shQuote(p.stopTimes)}
 label=${PROJECT_LABEL}
-# The lines that come in are the new list. Whatever cuts this off, the old or the new one is whole.
-save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$again"; }
+${SAVE}
 # Is it sure that this container does not exist any more? A Docker that does not answer says nothing.
 gone() { found=$("$docker" ps -aq --filter "id=$1") && [ -z "$found" ]; }
 exec 9>"$again.lock"
+${TURN}
 case $1 in
   start | resume)
     flock -n 9
@@ -69,11 +96,16 @@ case $1 in
     [ "$1" = start ] || [ ! -e "$times.tried" ] || exit 0
     rm -f "$times" "$times.new" "$times.tried"
     for id in $(cat "$again" 2>/dev/null); do
+      flock 8
       # A stop has begun.
       [ ! -e "$times.new" ] || exit 0
-      "$docker" start "$id" || gone "$id" || continue
-      grep -vxF "$id" "$again" | save
+      # Not when its lab was stopped meanwhile.
+      if grep -qxF "$id" "$again" 2>/dev/null && { "$docker" start "$id" || gone "$id"; }; then
+        grep -vxF "$id" "$again" | save
+      fi
+      flock -u 8
     done
+    flock 8
     if [ -s "$again" ]; then : >"$times.tried"; else rm -f "$again"; fi
     ;;
   stop)
@@ -89,6 +121,7 @@ case $1 in
     { date +%s; [ -z "$all" ] || "$docker" inspect --format '${STOP_TIME_FORMAT}' $all; } >"$times.new"
     mv "$times.new" "$times"
     # What the last start did not get to counts as running.
+    flock 8
     left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086
     {
@@ -97,6 +130,7 @@ case $1 in
       [ -z "$left" ] || echo "$left"
     } | save
     [ -s "$again" ] || rm -f "$again"
+    flock -u 8
     # Each in the order of its services, as \`kovo down\` does it, whatever a .env in this folder says.
     export COMPOSE_DISABLE_ENV_FILE=1
     for lab in $labs; do "$docker" compose -p "$lab" stop & done
