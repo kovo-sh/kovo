@@ -11,7 +11,6 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
-import { fillFormFields } from '../../protocol/request-body-encoder.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
@@ -20,7 +19,7 @@ import {
   KIS_SECRET_SCAN_WINDOW_BYTES,
 } from '../../run-safety-budgets.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
+import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
 import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
@@ -310,45 +309,35 @@ export interface BodyTextSeal {
   readonly leaf: (value: string) => string
 }
 
-/** The body codec whose fields {@link sealBodyTextFields} rewrites when the text is no JSON document. */
-export type BodyFieldShape = 'form_urlencoded' | 'opaque'
-
 /** Whether the whole text is one JSON document. */
-export const isJsonText = (text: string): boolean => tryParseJson(text) !== undefined
+export const isJsonText = DIRECT_TEXT_WORK.isJson
 
 /**
- * A recorded text body with each field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
- * document's strings and named numbers (never a member name), or a urlencoded form's pairs.
+ * A recorded JSON document ({@link isJsonText}) with each field `seal` rewrites replaced in place, every other byte
+ * verbatim: its strings and named numbers, never a member name.
  */
-export function sealBodyTextFields(
-  text: string,
-  shape: BodyFieldShape,
-  seal: BodyTextSeal,
-): string {
-  if (isJsonText(text)) {
-    const decoded = (raw: string): string =>
-      raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw
-    const leaf = (raw: string): string => {
-      const value = decoded(raw)
-      const sealed = seal.leaf(value)
-      return sealed === value ? `"${raw}"` : JSON.stringify(sealed)
-    }
-    return text.replace(
-      // @syntactic-regex: wire-grammar JSON
-      JSON_STRING_TOKEN_RE,
-      (token: string, name: string, colon?: string, value?: string, number?: string) => {
-        if (colon === undefined) return leaf(name)
-        const recorded =
-          value !== undefined ? decoded(value) : number !== undefined ? Number(number) : null
-        if (recorded === null) return token
-        const sealed = seal.field(decoded(name), recorded)
-        if (sealed !== null && sealed !== recorded)
-          return `"${name}"${colon}${JSON.stringify(sealed)}`
-        return value === undefined ? token : `"${name}"${colon}${leaf(value)}`
-      },
-    )
+export function sealJsonTextFields(text: string, seal: BodyTextSeal): string {
+  const decoded = (raw: string): string =>
+    raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw
+  const leaf = (raw: string): string => {
+    const value = decoded(raw)
+    const sealed = seal.leaf(value)
+    return sealed === value ? `"${raw}"` : JSON.stringify(sealed)
   }
-  return shape === 'form_urlencoded' ? fillFormFields(text, seal.field) : text
+  return text.replace(
+    // @syntactic-regex: wire-grammar JSON
+    JSON_STRING_TOKEN_RE,
+    (token: string, name: string, colon?: string, value?: string, number?: string) => {
+      if (colon === undefined) return leaf(name)
+      const recorded =
+        value !== undefined ? decoded(value) : number !== undefined ? Number(number) : null
+      if (recorded === null) return token
+      const sealed = seal.field(decoded(name), recorded)
+      if (sealed !== null && sealed !== recorded)
+        return `"${name}"${colon}${JSON.stringify(sealed)}`
+      return value === undefined ? token : `"${name}"${colon}${leaf(value)}`
+    },
+  )
 }
 
 /** The raw `"name":"value"` members of a JSON text whose name `named` accepts, each exactly as spelled. */
@@ -361,7 +350,7 @@ export const jsonStringMembers = (json: string, named: (name: string) => boolean
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 
 /** UTF-8 bytes of a recorded text body, else of a base64 body (`null`: no body recorded). */
-export function recordedBodyBytes(text: unknown, base64?: unknown): number | null {
+function recordedBodyBytes({ text, base64 }: RecordedBodyPlanes): number | null {
   if (typeof text === 'string') return utf8Bytes(text)
   return typeof base64 === 'string' ? Buffer.from(base64, 'base64').length : null
 }
@@ -414,13 +403,23 @@ function declaredLengthPatch(
   return { contentLength: String(shifted >= 0 ? shifted : after + (before - declared)), markCut }
 }
 
+/** One recorded body: its text, else its base64 bytes. */
+export interface RecordedBodyPlanes {
+  readonly text: unknown
+  readonly base64?: unknown
+}
+
 /** {@link declaredLengthPatch} applied to recorded headers (multi-valued entries keep their arity). */
 export function syncDeclaredLength(
   headers: WireHeadersLike,
-  before: number | null,
-  after: number | null,
+  recorded: RecordedBodyPlanes,
+  sealed: RecordedBodyPlanes,
   response: boolean,
 ): WireHeadersLike {
+  // The same bytes have the same length: nothing to measure.
+  if (recorded.text === sealed.text && recorded.base64 === sealed.base64) return headers
+  const before = recordedBodyBytes(recorded)
+  const after = recordedBodyBytes(sealed)
   if (before === null || after === null) return headers
   const { contentLength, markCut } = declaredLengthPatch(headers, before, after, response)
   if (contentLength === null && !markCut) return headers
