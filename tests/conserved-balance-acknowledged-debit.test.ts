@@ -165,3 +165,15 @@ test('@kernel TP twin: a keyed burst that drives the balance negative still conf
   assert.equal(v.confirmed, true, v.reason)
   assert.equal(v.evidence?.violationKind, 'negative_balance')
 })
+
+test('@kernel TP twin: an error member beside a committed write hides no overdraft', () => {
+  const v = verdict({
+    balances: [18, 12, -6],
+    burst: [OK, OK, { id: 'w-3', error: 'receipt_email_failed' }],
+  })
+  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.evidence?.violationKind, 'negative_balance')
+  const pair = verdict({ balances: [12, 6, -6], burst: [OK, { id: 'w-2', error: 'email_failed' }] })
+  assert.equal(pair.confirmed, true, pair.reason)
+  assert.equal(pair.evidence?.violationKind, 'negative_balance')
+})

@@ -194,12 +194,11 @@ function statesFailure(json: unknown): boolean {
 }
 
 /**
- * c60-caffd14c34: a `2xx` whose body states no failure. An app may refuse in the body (`{ "ok": false }`, a failed
- * GraphQL root), and a refused write owes no debit. A JSON body with no single reading states no failure here: the
- * caller rejects it on its own (`readStepJson` `unread`).
+ * c60-caffd14c34: a `2xx` writer owes a debit when its body states no failure. An app may refuse in the body
+ * (`{ "ok": false }`, a failed GraphQL root), and a refused write owes none. A JSON body with no single reading states no
+ * failure here: the caller rejects it on its own (`readStepJson` `unread`).
  */
-function isAcknowledgedWrite(entry: ReceiptTranscriptEntry): boolean {
-  if (!is2xxStatus(entry.step.status)) return false
+function owesDebit(entry: ReceiptTranscriptEntry): boolean {
   const reading = readStepJson(entry.step)
   if (reading.kind !== 'parsed') return true
   const answers: readonly unknown[] = Array.isArray(reading.value) ? reading.value : [reading.value]
@@ -278,9 +277,10 @@ function conservedViolationKind(v: {
 
 /**
  * Fail-closed `conserved_balance` rule (race / double-spend / oversell), all host-recorded, in host order:
- * 1. 2xx baseline numeric readback before the burst; 2. >=2 acknowledged burst mutations (a 2xx whose body states no
- * failure), overlapping when timestamped; 3. 2xx post-burst readback of the same field showing a conservation violation
- * (never status-only); 4. a passing serial control proving the boundary holds serially (per-mutation debit from host exchanges).
+ * 1. 2xx baseline numeric readback before the burst; 2. >=2 acknowledged 2xx burst mutations, overlapping when
+ * timestamped (a missing debit counts only those whose body states no failure); 3. 2xx post-burst readback of the same
+ * field showing a conservation violation (never status-only); 4. a passing serial control proving the boundary holds
+ * serially (per-mutation debit from host exchanges).
  */
 export function verifyConservedBalanceReceipt(
   receipt: HostSanitizedReceipt,
@@ -403,12 +403,12 @@ export function verifyConservedBalanceReceipt(
     }
   }
 
-  const ackedBurst = burstEntries.filter(isAcknowledgedWrite)
+  const ackedBurst = burstEntries.filter(entry => is2xxStatus(entry.step.status))
   if (ackedBurst.length === 0) {
     return reject(
       receipt,
       rule,
-      'The concurrent burst produced no 2xx acknowledged mutations (5xx/4xx-only or refused-in-body bursts never prove a race).',
+      'The concurrent burst produced no 2xx acknowledged mutations (5xx/4xx-only bursts never prove a race).',
     )
   }
   if (ackedBurst.length < 2) {
@@ -829,12 +829,15 @@ export function verifyConservedBalanceReceipt(
       )
     }
   }
+  // c60-caffd14c34: the body reading only shrinks the debit owed. Every 2xx writer still binds the unit, the queued veto
+  // and the readback-only kinds, so an error member beside a committed write hides no overdraft.
+  const owing = ackedBurst.filter(owesDebit)
   let expectedBurstDebit: number
   let hostUnitDelta: number | null = null
   let hasHostDerivedDebit = false
   if (allBurstHostDebits) {
-    expectedBurstDebit = burstHostDebits.reduce((sum, d) => sum + d, 0)
-    hostUnitDelta = expectedBurstDebit / ackedBurst.length
+    hostUnitDelta = burstHostDebits.reduce((sum, d) => sum + d, 0) / ackedBurst.length
+    expectedBurstDebit = owing.length * hostUnitDelta
     hasHostDerivedDebit = !serialPostEntry || serialMutations.length === serial2xx.length
   } else if ((serialDebitObserved ?? 0) > 1e-6 && serialMutations.length === serial2xx.length) {
     const derivedHostUnitDebit = (serialDebitObserved ?? 0) / serial2xx.length // C60: non-2xx may commit
@@ -842,11 +845,11 @@ export function verifyConservedBalanceReceipt(
       declaredUnitDebit !== undefined
         ? Math.min(declaredUnitDebit, derivedHostUnitDebit)
         : derivedHostUnitDebit
-    expectedBurstDebit = ackedBurst.length * effectiveUnitDebit
+    expectedBurstDebit = owing.length * effectiveUnitDebit
     hostUnitDelta = effectiveUnitDebit
     hasHostDerivedDebit = true
   } else {
-    expectedBurstDebit = ackedBurst.length
+    expectedBurstDebit = owing.length
     hasHostDerivedDebit = false
   }
 
@@ -865,17 +868,25 @@ export function verifyConservedBalanceReceipt(
     serialDebitObserved,
   })
 
+  if (owing.length < 2 && (violationKind === null || violationKind === 'under_debit')) {
+    return reject(
+      receipt,
+      rule,
+      `Only ${owing.length} concurrent mutation was acknowledged without a failure in its body; a missing debit requires >=2.`,
+    )
+  }
   if (!violationKind) {
     return reject(
       receipt,
       rule,
-      `Numeric readbacks on "${conserved.field}" (${conserved.pre} -> ${conserved.post} across ${ackedBurst.length} acked burst mutations, expected debit ${expectedBurstDebit}) show no conservation violation (no under-debit, negative balance, cap overshoot, or over_credit >= ${minOverCreditUnits}*delta).`,
+      `Numeric readbacks on "${conserved.field}" (${conserved.pre} -> ${conserved.post} across ${owing.length} acked burst mutations, expected debit ${expectedBurstDebit}) show no conservation violation (no under-debit, negative balance, cap overshoot, or over_credit >= ${minOverCreditUnits}*delta).`,
       'remediation_balance_conserved',
     )
   }
 
   // r305-recall-64a60a3a8b / c60-caffd14c34: a missing debit is a race loss only when every acknowledged burst writer
   // owed one by the post-burst readback. The other kinds rest on what the readback does show.
+  const counted = violationKind === 'under_debit' ? owing : ackedBurst
   const unproven = violationKind === 'under_debit' ? missingDebitUnproven(ackedBurst) : null
   if (unproven) return reject(receipt, rule, unproven)
 
@@ -883,7 +894,7 @@ export function verifyConservedBalanceReceipt(
     confirmed: true,
     vulnClass: receipt.vulnClass,
     rule,
-    reason: `Conserved-balance violation (${violationKind}) on "${conserved.field}": ${ackedBurst.length} concurrent mutations in batch "${burstBatchId}" acknowledged (${conserved.pre} -> ${conserved.post}, expected debit ${expectedBurstDebit}, actual debit ${actualBurstDebit}) while serial control (${serialControlKind}) preserved the conservation boundary.`,
+    reason: `Conserved-balance violation (${violationKind}) on "${conserved.field}": ${counted.length} concurrent mutations in batch "${burstBatchId}" acknowledged (${conserved.pre} -> ${conserved.post}, expected debit ${expectedBurstDebit}, actual debit ${actualBurstDebit}) while serial control (${serialControlKind}) preserved the conservation boundary.`,
     observed: receipt.claimedDelta,
     expected: `concurrent mutations preserve "${conserved.field}" conservation identically to serial execution`,
     evidence: {
@@ -891,7 +902,7 @@ export function verifyConservedBalanceReceipt(
       balanceField: conserved.field,
       preBalance: conserved.pre,
       postBalance: conserved.post,
-      ackedBurstCount: ackedBurst.length,
+      ackedBurstCount: counted.length,
       totalBurstCount: burstEntries.length,
       expectedBurstDebit,
       actualBurstDebit,
