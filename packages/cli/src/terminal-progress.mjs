@@ -113,7 +113,7 @@ export function wrapWords(text, width) {
 const printable = text => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
 
 /** "Starting Kovo (about 5 minutes the first time)" is "Starting Kovo" once it is over. @param {string} title */
-const shortTitle = title => title.replace(/ \([^()]*\)$/, '')
+export const shortTitle = title => title.replace(/ \([^()]*\)$/, '')
 
 /** @param {StepEnd} end @param {string} spent */
 function endText(end, spent) {
@@ -274,13 +274,13 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     },
     /**
      * What the open step does now. The next frame shows it: this costs the work nothing.
-     * @param {string} label @param {Amount | null} amount @param {number} since when its background job started, which can be
+     * @param {string | null} label null: nothing to say @param {Amount | null} amount @param {number} since when its background job started, which can be
      *   before this command did
      */
     progress(label, amount, since) {
       if (open === null) return
       open.began = Math.min(open.began, since)
-      if (screen.kind === 'plain' && label !== open.label) print(`${margin}   ${printable(label)}`)
+      if (screen.kind === 'plain' && label !== null && label !== open.label) print(`${margin}   ${printable(label)}`)
       open.label = label
       const { peak } = open
       const same = amount !== null && peak !== null && amount.total === peak.total && amount.unit === peak.unit

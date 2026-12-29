@@ -13,6 +13,7 @@ import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
+import { leavingMachineAsFound, machineStopText } from './sandbox-stop.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -155,8 +156,12 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
-    const result = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
-    if (result.kind === 'failed') return emit('error', redactText(result.reason), result, retry)
+    const { result, machine } = await leavingMachineAsFound(ctx, home, () =>
+      deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep'))
+    const offAgain = machine?.kind === 'stopped' ? ` ${machine.machine} was off before, and is off again.` : ''
+    const left = machine === null || machine.kind === 'stopped' ? null : machineStopText(machine, ctx)
+    const warnings = left === null ? [] : [{ code: 'machine_left_on', message: left }]
+    if (result.kind === 'failed') return emit('error', `${redactText(result.reason)}${offAgain}`, result, retry, warnings)
     markRead(home, labJobName(repo), ctx.now(), isStop)
     const stopped =
       stop.kind === 'stopped'
@@ -165,12 +170,12 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     const removed = result.removed.length
       ? `Removed the lab (${result.removed.join(', ')}).`
       : stopped === '' ? 'No lab was running for this app.' : 'It had started no lab containers yet.'
-    const message = `${stopped}${removed}`
-    if (!flags.purge) return emit('ok', message, result)
+    const message = `${stopped}${removed}${offAgain}`
+    if (!flags.purge) return emit('ok', message, result, [], warnings)
     // The keys of the Clerk development app Kovo created for the lab (`lab-clerk.mjs`); a plain down keeps them for reuse.
     const purged = purgeLabClerk(home, project)
       ? ' Deleted the keys of the Clerk development app Kovo created for this lab (the unclaimed app stays at Clerk, unused).'
       : ''
-    return emit('ok', `${message}${purged}`, result)
+    return emit('ok', `${message}${purged}`, result, [], warnings)
   })
 }

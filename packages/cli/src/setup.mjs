@@ -1,7 +1,6 @@
 // Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
-import { JOB_STARTING } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
@@ -22,7 +21,6 @@ import {
   recordDriver,
   reset,
   saveSetupState,
-  SETUP_STEPS,
   statusData,
   STEP_COMMANDS,
   stoppedData,
@@ -48,11 +46,11 @@ import {
   handleRestart,
   notifyStopped,
   setupSurface,
-  stepNumber,
   WINDOW_MARGIN,
   windowOutput,
   withChat,
 } from './setup-windows.mjs'
+import { shownSteps } from './setup-shown-steps.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
 import {
   completed,
@@ -101,15 +99,6 @@ import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { otherKovoWarnings } from './which-kovo.mjs'
 import { explicitApp, setupDeps } from './setup-deps.mjs'
 
-/** Step progress lines; `model_key` depends on the key source (`modelKeyProgress`). */
-const progress = {
-  preflight: 'Checking this computer (about 5 seconds)',
-  runtime: 'Preparing the sandbox (a few seconds to several minutes)',
-  start: 'Starting Kovo (about 5 minutes the first time, mostly loading the images; faster later)',
-  app: 'Choosing the app (about a minute, plus time to clone if needed)',
-  lab_boot: 'Starting the app in the lab (typically a few minutes)',
-  ready: 'Finishing setup (a few seconds)',
-}
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
@@ -139,15 +128,18 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     })
     ctx = {
       ...inWindow({ ...base, err: screen.kind === 'console' ? steps.note : base.err }),
-      onJobProgress: ({ progress, startedAt }) => {
-        // A job that has not published progress yet has nothing to show under its step line.
-        if (progress.label === JOB_STARTING.label && progress.step === JOB_STARTING.step) return
-        steps.progress(progress.label, 'amount' in progress ? progress.amount : null, startedAt)
-      },
+      onJobProgress: job => shown.job(job),
     }
     const { ask } = deps
     deps.ask = question => steps.pausedFor(() => ask(question))
     const home = resolveHome(ctx)
+    const shown = shownSteps({
+      lines: steps,
+      keyTitle: () => modelKeyProgress(modelKeySource(ctx, home, flags)),
+      plainLine: (head, title) => (windowed ? `${WINDOW_MARGIN}${head} ${title}` : `[kovo] ${title}`),
+      isOpen: step => !isPassed(loadSetupState(home, base.now()).steps[step]),
+      now: base.now,
+    })
     /** @type {{ code: string, message: string }[]} */
     let others = []
     const say = (status, message, data = {}, fixes = [], warnings = []) => plainEmit(status, message, data, fixes, [...warnings, ...others])
@@ -210,30 +202,19 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       )
     }
     const window = surface.kind === 'resume_window'
-    let shown = null
     /** `print`: false for a step that is skipped or already answered (only steps that run are printed). */
     const show = (step, print) => {
       lock.setStep(step)
-      if (!print) return
       // The window re-polls a running job: a step that is shown goes on.
-      if (shown === step) return
-      shown = step
-      const title = step === 'model_key' ? modelKeyProgress(modelKeySource(ctx, home, flags)) : progress[step]
-      const head = stepNumber(SETUP_STEPS, step)
-      steps.begin({ head, title, line: window ? `${WINDOW_MARGIN}${head} ${title}` : `[kovo] ${title}` })
+      if (!print || !shown.show(step)) return
       if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
-    }
-    /** The step that is shown is over. @param {import('./terminal-progress.mjs').StepEnd} how */
-    const endStep = how => {
-      steps.end(how)
-      shown = null
     }
     let stop = null
     const recordEmit = (status, message, data = {}, ...rest) => {
       stop = { status, message, data }
       // The window has no agent to call back: it keeps polling a running job and prints its progress instead.
       if (window && data.next?.kind === 'running') return AGENT_EXIT_CODES[status]
-      endStep(stepEndOf(status, data))
+      shown.end(stepEndOf(status, data))
       return emit(status, message, data, ...rest)
     }
     try {
@@ -241,12 +222,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       do {
         stop = null
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        code = await runSetup(ctx, flags, deps, home, surface.kind, { show, over: step => shown === step && endStep('done') }, report)
+        code = await runSetup(ctx, flags, deps, home, surface.kind, { show, over: shown.over }, report)
       } while (window && stop?.data?.next?.kind === 'running')
       if (window && stop) await notifyStopped(ctx, deps, stop, home)
       return code
     } catch (error) {
-      endStep('failed')
+      shown.end('failed')
       if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} }, home)
       throw error
     } finally {
@@ -268,8 +249,7 @@ function stepEndOf(status, data) {
 /**
  * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
  * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean) => void,
- *   over: (step: import('./setup-state.mjs').SetupStep) => void }} lines the steps as the user sees them; `over`: this one is done, if
- *   it is the one that is shown
+ *   over: (step: import('./setup-state.mjs').SetupStep) => void }} lines the steps as the user sees them (`setup-shown-steps.mjs`)
  */
 async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordEmit) {
   const interactive = surface === 'terminal'
@@ -625,7 +605,6 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
           break
         }
         workerWarnings = worker.warnings
-        // Bringing Kovo and its lab back for the check has shown their steps instead.
         show(step, true)
         if (worker.warnings.length === 0) await deps.removeOlderImages(local, home)
         // Setup ends in the chat: no browser opens and no sign-in link is spent (`kovo login` mints one on request).
@@ -642,7 +621,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (step === 'model_key' && outcome.kind !== 'done' && kept === null && keyReceived(home)) continue
     state = advance(home, step, outcome, ctx.now())
     appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
-    if (outcome.kind === 'done' || outcome.kind === 'skipped') over(step)
+    // The last step stays open until this call answers: the lab may still have to come back.
+    if ((outcome.kind === 'done' && step !== 'ready') || outcome.kind === 'skipped') over(step)
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') dropPendingKey(home, kept)

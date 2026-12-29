@@ -281,7 +281,7 @@ export async function browserSignIn(ctx, home, options) {
     const steps = remoteKeySteps(ctx)
     return {
       kind: 'remote',
-      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${steps}`,
+      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${WHY} ${steps}`,
       action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
       command: keyPromptCommand(ctx),
     }

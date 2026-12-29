@@ -9,7 +9,7 @@
 // `setup-job-report.mjs` says what a job reports.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
+import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, JOB_STARTING, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
@@ -350,6 +350,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
       const read = []
+      let last = JOB_STARTING
+      const onStage = progress => onProgress((last = progress))
       const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
@@ -367,8 +369,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         engine: deps.labEngine(ctx, home),
         rpc: serverRpc(ctx, home, deps),
         home,
-        enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
-        onProgress,
+        enableLocalLab: () => {
+          onProgress({ label: 'restarting Kovo to switch on local labs', step: last.step, total: last.total })
+          return enableLocalLabAnswering(ctx, home, deps)
+        },
+        onProgress: onStage,
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
