@@ -43,6 +43,36 @@
       "body": "not found"
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/me/subscription",
+      "path": "/me/subscription",
+      "status": 200,
+      "body": {
+        "user_id": "u-e",
+        "plan": "pro",
+        "active": true
+      }
+    },
+    {
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/me/subscription",
+      "path": "/me/subscription",
+      "status": 200,
+      "body": {
+        "user_id": "u-f",
+        "plan": "free",
+        "active": true
+      }
+    }
+  ],
   "truthCitations": [
     {
       "path": "visitors.go",
