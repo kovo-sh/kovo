@@ -17,10 +17,12 @@
  *     (frame-busting) navigation of the embedder (no dwell time is imposed);
  *   - state change: the stability readback equals the before readback and the after readback differs;
  *   - negative control `unauthFramedTwin`: a distinct unauthenticated context's framed, trusted, single click leaves
- *     the protected state unchanged. A missing twin fails closed. The twin is bound to principal_b's click: it framed
- *     the identical target document URL and its host-recorded `actionSite` (embedder document URL, dispatched point,
- *     canonical action transcript) equals principal_b's, so a control that framed or clicked anything else (a decoy
- *     document, another control, a different embedder page) never vouches for a public action;
+ *     the protected state unchanged, starting from principal_b's own pre-state (equal `beforeReadback` digests: on
+ *     another one it may only re-apply an already-set value). A missing twin fails closed. The twin is bound to
+ *     principal_b's click: it framed the identical target document URL and its host-recorded `actionSite` (embedder
+ *     document URL, dispatched point, canonical action transcript) equals principal_b's, so a control that framed or
+ *     clicked anything else (a decoy document, another control, a different embedder page) never vouches for a public
+ *     action;
  *   - a page behind a sign-in wall never loads for the twin, so there is nothing to click (`document_refused`): the
  *     server answered the twin's credential-free, cross-site iframe load of the identical URL with `401` / `403` or a
  *     redirect away from it (`redirect-away-target.ts`; never one from or to the root path, or one that keeps the last
@@ -497,6 +499,13 @@ export function evaluateBrowserClickjacking(
     return reject(
       'clickjacking_unauth_twin_changed_state',
       'an unauthenticated framed click also changed the protected state (no victim authority is exercised)',
+    )
+  }
+  // An idempotent public action re-applied to the state it already set also reads "unchanged".
+  if (twin.beforeReadback.stateDigest !== before) {
+    return reject(
+      'clickjacking_unauth_twin_invalid',
+      "twin did not start on the victim's pre-state (twin before digest differs from the victim before digest)",
     )
   }
   return {

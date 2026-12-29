@@ -1,7 +1,8 @@
 /**
  * Clean-twin `browser_clickjacking` corpus seeds (pure read of the parity corpus, no seam pool): every TP
- * `browserClickjackingPins` input of `tests/parity/corpus/*.json` the untouched kernel still confirms. Family BK
- * (`clean-twin-mutators-r305-bk-root-path-bounce.mts`) rewrites them in its scoped lane.
+ * `browserClickjackingPins` input of `tests/parity/corpus/*.json` the untouched kernel still confirms. Families BK
+ * (`clean-twin-mutators-r305-bk-root-path-bounce.mts`) and DT
+ * (`clean-twin-mutators-r305-dt-clickjacking-twin-pre-state-a316122738.mts`) rewrite them in their scoped lane.
  */
 import {
   evaluateBrowserClickjacking,
