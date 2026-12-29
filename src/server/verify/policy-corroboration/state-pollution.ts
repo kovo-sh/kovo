@@ -43,6 +43,7 @@ import {
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
+import { perFact } from './per-fact-memo.ts'
 import {
   claimReferencedIds,
   mayNameSameObject,
@@ -128,10 +129,11 @@ export function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolea
   return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
 }
 
-const sealedFactOf = (f: KisFact) => {
+/** The kernel's own reading of `f` alone. Every later capsule of a run carries its earlier writes, so each is read once. */
+const sealedFactOf = perFact(f => {
   const exchange = toOracleExchange(f)
   return buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
-}
+})
 
 /** `f` is a share or an effective grant, or the host cannot tell (fail closed). */
 export function isGrantOnWire(f: KisFact): boolean {
