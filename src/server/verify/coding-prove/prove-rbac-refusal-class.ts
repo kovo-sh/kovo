@@ -122,8 +122,7 @@ const operationServed = (
 ): boolean => {
   const operation = proveOperationKeyOf(refused)
   return exchanges.some(
-    e =>
-      isHttp2xx(e.status) && e.origin === refused.origin && proveOperationKeyOf(e) === operation,
+    e => isHttp2xx(e.status) && e.origin === refused.origin && proveOperationKeyOf(e) === operation,
   )
 }
 
