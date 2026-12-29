@@ -435,6 +435,10 @@ export async function liveWitnessNavigationsOf(
     return { kind: 'reflected', probe: reflected.probe, twin, executedElsewhere }
   }
   return (
-    executedSelection() ?? { kind: 'none', silent: silentProbe && pairOf(silentProbe), controlPages }
+    executedSelection() ?? {
+      kind: 'none',
+      silent: silentProbe && pairOf(silentProbe),
+      controlPages,
+    }
   )
 }
