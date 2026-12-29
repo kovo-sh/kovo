@@ -107,6 +107,18 @@ function parseImageRef(ref) {
   return { registry, key: digest === null && tag === 'latest' ? short : full }
 }
 
+/**
+ * The reference to ask a registry itself about an image: Docker Hub answers at another host than the one in its names. Null for one
+ * with a digest, or that Kovo cannot read. @param {string} ref @returns {string | null}
+ */
+export function registryRef(ref) {
+  const parsed = parseImageRef(ref)
+  if (parsed === null || parsed.key.includes('@')) return null
+  const { registry, key } = parsed
+  const tagged = key.slice(key.lastIndexOf('/') + 1).includes(':') ? key : `${key}:latest`
+  return registry === DOCKER_HUB ? `registry-1.docker.io/${key.includes('/') ? '' : 'library/'}${tagged}` : tagged
+}
+
 /** One name for every spelling of an image reference (`app` is `docker.io/library/app:latest`). @param {string} ref */
 export const imageKey = ref => parseImageRef(ref)?.key ?? ref
 

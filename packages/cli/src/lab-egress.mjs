@@ -16,6 +16,7 @@
 //            which relays them to the service, because Docker maps no port for a container that is only on internal
 //            networks. The computer has no address on a lab network, and Kovo proves that before the app starts
 //            (`lab-host-wall.mjs`).
+//            Node as PID 1 ignores the stop signal, so Kovo's own containers run under the engine's init (`init: true`).
 //   build    images build with a buildx builder (docker-container driver, `lab-build.mjs`) on a sealed build network,
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
 //            that gate, which allows package registries, `buildHosts` and listed hosts only. A lab with no `buildHosts`
@@ -78,7 +79,10 @@ import { GATE_IMAGE } from './node-image.mjs'
  *   | { kind: 'failed', reason: string }} BuildGate `proxy`: the gate's proxy URL on the build network; `allow`: the hosts
  *   it lets out by name
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
- * @typedef {(args: string[], options?: object) => Promise<RunResult>} LabCompose compose bound to the lab project
+ * @typedef {import('./lab-network.mjs').RunOptions & { model?: { services: Record<string, any> } }} LabComposeOptions `model`: the lab
+ *   file as compose reads it, to learn which container Docker refused
+ * @typedef {RunResult & { refused: import('./lab-boot-diagnostics.mjs').Refusal }} LabComposeResult
+ * @typedef {(args: string[], options?: LabComposeOptions) => Promise<LabComposeResult>} LabCompose compose bound to the lab project
  */
 
 /** Compose service and network Kovo adds to every lab; a lab file may not use either name. */
@@ -442,6 +446,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   const config = gateConfig({ kind: 'runtime' }, externalServices, internal, addresses, relays, fakes)
   out[EGRESS_SERVICE] = {
     image: GATE_IMAGE,
+    init: true,
     user: 'node',
     read_only: true,
     cap_drop: ['ALL'],
@@ -488,13 +493,15 @@ export const readOverride = recorded =>
   )
 
 /**
- * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today.
+ * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today, and with an init
+ * for the gate: an older Kovo ran it without one, and then each stop of the lab waited until Docker killed it.
  * @param {string} recorded @param {(services: Record<string, any>) => void} revise changes its services in place first
  * @returns {string}
  */
 export function currentOverride(recorded, revise = () => {}) {
   const doc = readOverride(recorded)
   revise(doc.services)
+  if (doc.services[EGRESS_SERVICE] !== undefined) doc.services[EGRESS_SERVICE].init = true
   closeToHost(doc)
   return overrideYaml(doc)
 }
@@ -541,6 +548,7 @@ function trustDelivery(transparent, out) {
   }
   out[TRUST_SERVICE] = {
     image: GATE_IMAGE,
+    init: true,
     network_mode: 'none',
     cap_drop: ['ALL'],
     security_opt: ['no-new-privileges:true'],
@@ -580,7 +588,7 @@ export async function startBuildGate(ctx, engine, { project, externalServices, r
   const config = gateConfig(phase, outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
-    'run', '-d', '--name', name, '--label', `${BUILD_LABEL}=${project}`, '--network', network, '--ip', net.gate,
+    'run', '-d', '--init', '--name', name, '--label', `${BUILD_LABEL}=${project}`, '--network', network, '--ip', net.gate,
     '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--sysctl', `${LOW_PORTS_SYSCTL}=0`, '-e', `${GATE_CONFIG_ENV}=${JSON.stringify(config)}`,
     '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-e', GATE_SOURCE,

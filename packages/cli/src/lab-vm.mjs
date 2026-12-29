@@ -184,7 +184,7 @@ async function clearRelays(docker, project) {
  */
 async function startRelay(docker, project, port, image) {
   const started = await docker([
-    'run', '-d', '--rm', '--name', `${project}-kovo-relay-${port}`, '--label', `${RELAY_LABEL}=${project}`,
+    'run', '-d', '--rm', '--init', '--name', `${project}-kovo-relay-${port}`, '--label', `${RELAY_LABEL}=${project}`,
     '--network', 'host', '--user', '0:0', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'NET_BIND_SERVICE',
     '--security-opt', 'no-new-privileges', '--entrypoint', 'node', image, '-e', RELAY_SCRIPT, GUEST_NIC, String(port),
   ])

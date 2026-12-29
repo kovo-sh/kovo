@@ -127,8 +127,6 @@ export function templatesService(templates, { mounted, literal }) {
     labels,
     service: {
       image: GATE_IMAGE,
-      // Node as PID 1 ignores the signal that stops it.
-      init: true,
       labels,
       cap_add: ['DAC_OVERRIDE'],
       volumes: [...new Set(files.map(f => f.path))].map(path => mounted(path, target(path))),

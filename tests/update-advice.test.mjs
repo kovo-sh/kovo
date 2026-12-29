@@ -22,6 +22,7 @@ import {
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { failedUpAnswer } from './helpers/compose-answer.mjs'
 import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -166,21 +167,20 @@ test('the notice of a new release names the command for this install, and a git 
 
 // ---- The messages ----
 
-const FAILED = { code: 1, stdout: '', stderr: '' }
-
 /** The hint for a helper of Kovo's own that broke: its container refused by Docker, or stopped with `log`. */
 async function helperHint(t, ctx, attempt, { stderr = '', stopped = null, log = '' }) {
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const row = { Service: stopped, State: 'exited', Health: '', ExitCode: 1 }
+  const model = { services: { web: { image: 'app-a' } } }
   const why = await diagnoseFailedUp(
     ctx,
     { docker: async () => ok() },
     {
       ...{ attempt, home: temp(t), repo: temp(t), shown: '.kovo/lab.compose.yml', override: '{}' },
-      model: { services: { web: { image: 'app-a' } } },
+      model,
       lab: async args =>
         args.includes('ps') ? ok(stopped === null ? '' : JSON.stringify(row)) : ok(log),
-      up: { ...FAILED, stderr },
+      up: await failedUpAnswer(stderr, 'p', model),
       boot: { project: 'p', before: { kind: 'known', rows: [] } },
       secrets: { lab: [], clerk: [], clerkFrom: '' },
       signIn: { kind: 'on' },

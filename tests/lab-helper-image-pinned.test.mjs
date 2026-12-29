@@ -26,6 +26,7 @@ import {
   writeEmulateBuildContext,
 } from '../packages/cli/src/lab-emulate-layer.mjs'
 import { diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
+import { failedUpAnswer } from './helpers/compose-answer.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OLD_TAG = 'node:22-bookworm-slim'
@@ -169,18 +170,19 @@ async function diagnose(
   const root = temp(t)
   const context = join(root, 'shop', EMULATE_CONTEXT)
   const web = { image: 'app-a', ports: [{ target: 3000, published: '8080' }] }
+  const model = {
+    services: { web, emulate: { build: { context, dockerfile: 'Dockerfile' }, ...emulate } },
+  }
   const failure = {
     ...{ attempt: 'boot', home: join(root, 'home'), repo: join(root, 'shop'), shown: LAB_FILE },
-    model: {
-      services: { web, emulate: { build: { context, dockerfile: 'Dockerfile' }, ...emulate } },
-    },
+    model,
     override: '{}',
     lab: async args => {
       if (args.includes('ps')) return ok(states.map(s => JSON.stringify(s)).join('\n'))
       if (args.includes('logs')) return ok(logs[args.at(-1)] ?? '')
       return assert.fail(args.join(' '))
     },
-    up: no(stderr),
+    up: await failedUpAnswer(stderr, PROJECT, model),
     boot: { project: PROJECT, before: { kind: 'known', rows: [] } },
     secrets: { lab: [], clerk: [], clerkFrom: '' },
     signIn: { kind: signIn },

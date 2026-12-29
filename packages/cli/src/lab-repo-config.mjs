@@ -21,21 +21,27 @@
 //
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join, posix, win32 } from 'node:path'
+import { basename, join, posix, relative, sep, win32 } from 'node:path'
+import { composeErrorTeller, hidingInBuildLine, isBuildLog } from './compose-errors.mjs'
 import { composeHiding, quotableSecrets } from './compose-secrets.mjs'
 import { dotenvEntries, dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
+import { refusedContainer, refusedPort } from './lab-boot-diagnostics.mjs'
 import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
+import { PROJECT_LABEL } from './lab-network.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
+import { printedCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
  * @typedef {{ name: string, host: string, mode: 'test' }} ExternalService a real third-party host the lab app calls
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
  * @typedef {{ name: string, why: string }} NotCovered a service the app uses and the lab does not have; `why`: one word
+ * @typedef {{ repo: string, project: string, args: string[], env: Record<string, string> }} BoundLab `repo`: its folder on this
+ *   computer; `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
  * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
  *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key
@@ -168,42 +174,94 @@ export function labEnvProblem(repo) {
   return null
 }
 
-/** Everything of `.kovo/.env` that Compose's own words can hold. @param {string} repo @returns {LabSecret[]} */
+/**
+ * Everything of the lab's env files that Compose's own words can hold: `.kovo/.env`, and the app's own `.env`, which is no part of
+ * the repo either. `.env.example` is: what it holds is no secret. @param {string} repo
+ */
 function composeSecrets(repo) {
-  const files = LAB_ENV_FILES.map(rel => hostPath(repo, rel)).filter(isFile)
-  return quotableSecrets(labSecretsToHide(repo), files.flatMap(file => parseDotenv(readFileSync(file, 'utf8'))))
+  const read = rel => (isFile(hostPath(repo, rel)) ? readFileSync(hostPath(repo, rel), 'utf8') : '')
+  const secrets = [LAB_ENV_FILE, '.env'].flatMap(from => dotenvValuesToHide(read(from)).map(secret => ({ ...secret, from })))
+  return quotableSecrets(secrets, LAB_ENV_FILES.flatMap(rel => parseDotenv(read(rel))))
 }
 
 /**
  * Compose bound to a lab and its env files ({@link composeHiding}): the only way Kovo runs it with them (guard:
  * `cli-lab-compose-one-path`). What a call that worked prints (the lab's model, its containers, its logs) comes as it is: whoever
- * shows logs hides the secrets in them ({@link scrubLabSecrets}).
+ * shows logs hides the secrets in them ({@link scrubLabSecrets}). An error comes as `compose-errors.mjs` tells it. Nobody gets the
+ * raw text: what Kovo reads in it, it reads in here. The lines of a build keep their step (`hidingInBuildLine`), and with the option
+ * `model` (the lab file as Compose reads it) the answer says which container Docker refused (`refused`).
  * @param {Pick<import('./lab-network.mjs').LabEngine, 'compose'>} engine
- * @param {{ repo: string, project: string, args: string[], env: Record<string, string> }} lab `repo`: its folder on this computer;
- *   `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file
- * @returns {import('./lab-egress.mjs').LabCompose}
+ * @param {BoundLab} lab @returns {import('./lab-egress.mjs').LabCompose}
  */
 export function labCompose(engine, { repo, project, args, env }) {
-  return composeHiding((command, options) => engine.compose([...args, ...command], { ...options, env }), {
+  /** @type {(command: string[], options: import('./lab-egress.mjs').LabComposeOptions) => Promise<import('./lab-network.mjs').RunResult>} */
+  const run = (command, { model: _model, ...options }) => engine.compose([...args, ...command], { ...options, env })
+  return composeHiding(run, {
     problem: () => labEnvProblem(repo)?.replace(/\.$/, '') ?? null,
     secrets: () => composeSecrets(repo),
-    hide: secrets => composeWords(project, secrets),
+    hide: (secrets, command) => {
+      const whole = labSecretScrub(secrets)
+      // What the app printed, whole values hidden: a log is no error of Compose, and a word of a value is everywhere in one.
+      if (command.includes('logs')) return text => whole(String(text ?? ''))
+      const tell = composeErrorTeller(composeCall({ repo, project, args }, command), secrets)
+      const line = hidingInBuildLine(whole)
+      return text => (command.includes('build') && isBuildLog(String(text ?? '')) ? text.split('\n').map(line).join('\n') : tell(text))
+    },
     // A line of a running build has the words of the build's progress (`lab-build-progress.mjs`).
-    hideLine: secrets => valueMask(secrets.map(secret => secret.value)),
+    hideLine: secrets => {
+      const mask = valueMask(secrets.map(secret => secret.value))
+      const container = new RegExp(`(${project}[\\w.-]*)`)
+      // Kovo reads there which container Compose waits for (`tellingStops`).
+      return hidingInBuildLine(text => text.split(container).map((part, i) => (i % 2 === 1 ? part : mask(part))).join(''))
+    },
+    facts: (result, hidden, { model }) => ({ refused: refusal(result, hidden, project, model) }),
   })
 }
 
 /**
- * Hides these secrets in Compose's words. The names Compose itself makes up stay whole (`<project>-db-1`, `service:db:1`): they are
- * the app folder's and the service's name, no secret, but either can be a value too (`DB_HOST=db`), and Kovo reads there which
- * container failed.
- * @param {string} project @param {LabSecret[]} secrets @returns {(text: string) => string}
+ * Which container Docker refused, read before anything is hidden: a value can be the name of a container, or a port.
+ * @param {import('./lab-network.mjs').RunResult | null} result @param {(text: string) => string} hidden @param {string} project
+ * @param {{ services: Record<string, any> } | undefined} model @returns {import('./lab-boot-diagnostics.mjs').Refusal}
  */
-function composeWords(project, secrets) {
-  const hide = labSecretScrub(secrets.map(secret => ({ ...secret, from: LAB_ENV_FILE })))
-  // The project is lowercase letters, digits and dashes (`labProjectName`). Every second part of the split is a name.
-  const names = new RegExp(`(${project}[\\w.-]*|^\\s*service:\\S+:\\d+)`, 'm')
-  return text => String(text ?? '').split(names).map((part, i) => (i % 2 === 1 ? part : hide(part))).join('')
+function refusal(result, hidden, project, model) {
+  const refused = result === null || result.code === 0 || model === undefined
+    ? { kind: /** @type {const} */ ('none') }
+    : refusedContainer(result.stderr, project, model)
+  if (refused.kind === 'none' || model === undefined) return { kind: 'none', port: null }
+  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error) }
+}
+
+/**
+ * What Docker says about pulling an image of the lab, told like an error of Compose: `.kovo/.env` can name the image.
+ * @param {Pick<BoundLab, 'repo' | 'project' | 'args'>} lab @returns {(text: string) => string}
+ */
+export const labPullText = lab => text => composeErrorTeller(composeCall(lab, ['pull']), composeSecrets(lab.repo))(text)
+
+/** For the user's own terminal: what shows the text that Kovo holds back. @param {string} project @param {string[]} args @param {string[]} command */
+function showsText(project, args, command) {
+  if (command.includes('pull')) return printedCommand('docker', ['compose', ...args, 'pull'])
+  if (!command.includes('up')) return printedCommand('docker', ['compose', ...args, 'config', '--quiet'])
+  // Never `up` itself: without Kovo's part it would start the app with an open network.
+  const containers = printedCommand('docker', ['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
+  return `docker inspect --format '{{.Name}} {{.State.Error}}' $(${containers})`
+}
+
+/**
+ * What an error of Compose is about, for the words Kovo finds for it. @param {Pick<BoundLab, 'repo' | 'project' | 'args'>} lab
+ * @param {string[]} command @returns {import('./compose-errors.mjs').ComposeCall}
+ */
+function composeCall({ repo, project, args }, command) {
+  const files = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
+  const given = args[args.indexOf('-f') + 1] ?? ''
+  // The engine may read the app folder at another path.
+  const [file] = [given, join(repo, LAB_DIR, basename(given.replaceAll('\\', '/')))].filter(isFile)
+  return {
+    project,
+    file: file === undefined ? LAB_FILE : relative(repo, file).split(sep).join('/'),
+    text: file === undefined ? '' : readFileSync(file, 'utf8'),
+    paths: [repo, ...files],
+    command: showsText(project, args, command),
+  }
 }
 
 /** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */

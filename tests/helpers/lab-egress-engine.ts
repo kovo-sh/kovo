@@ -100,7 +100,7 @@ export interface EgressFakeOptions {
   buildxVersion?: Res
   /** The answer to `docker buildx inspect --bootstrap <builder>` after a failed build (default: the builder is usable). */
   builderInspect?: Res
-  /** The answer to `docker image inspect` of a base image (default: the engine does not have it). */
+  /** The answer to `docker image inspect` of a base image (default: the engine has only what was pulled). */
   baseImage?: (ref: string) => Res
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
@@ -160,6 +160,7 @@ function hostWallAnswer(args: string[], options: EgressFakeOptions): Res | null 
 
 export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {}): Engine {
   const calls = options.calls ?? []
+  const pulled = new Set<string>()
   const listening = `${JSON.stringify({ kovoEgress: 'listening', phase: 'build' })}\n`
   return {
     ...engine,
@@ -192,13 +193,20 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(options.buildxVersion ?? ok('github.com/docker/buildx v0.39.1\n'))
       if (args[0] === 'image' && args[1] === 'inspect' && args[3] === '{{json .}}')
         return (
-          options.baseImage?.(args[4]) ?? {
-            code: 1,
-            stdout: '[]\n',
-            stderr: `Error response from daemon: No such image: ${args[4]}\n`,
-          }
+          options.baseImage?.(args[4]) ??
+          (pulled.has(args[4])
+            ? ok(`${JSON.stringify({ Id: savedDigest(args[4]) })}\n`)
+            : {
+                code: 1,
+                stdout: '[]\n',
+                stderr: `Error response from daemon: No such image: ${args[4]}\n`,
+              })
         )
-      if (args[0] === 'pull') return mine(options.pull?.(args[1]) ?? ok())
+      if (args[0] === 'pull') {
+        const res = options.pull?.(args[1]) ?? ok()
+        if (res.code === 0) pulled.add(args.at(-1) ?? '')
+        return mine(res)
+      }
       if (args[0] === 'save' && args[1] === '-o') {
         writeFileSync(args[2], savedImage(args[3]))
         return mine(ok())

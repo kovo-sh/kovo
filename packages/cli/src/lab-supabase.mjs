@@ -260,6 +260,8 @@ const bucketRequest = ({ id, public: open, fileSizeLimit, allowedMimeTypes }) =>
 function supabaseServices(supabase, { origin, inRepo, networks }) {
   const joined = aliases => Object.fromEntries(networks.map(key => [key, aliases.length === 0 ? {} : { aliases }]))
   const hardened = {
+    // The engine's own init is PID 1 and hands on the stop signal, which a program as PID 1 can ignore (`lab-ext.mjs`).
+    init: true,
     cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, tmpfs: ['/tmp'], networks: joined([]),
   }
   const healthy = test => ({ test, ...LAB_EXT_HEALTH_TIMING })

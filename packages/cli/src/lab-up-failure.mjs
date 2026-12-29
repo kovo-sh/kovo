@@ -9,7 +9,6 @@ import { updateKovo } from './install-behind.mjs'
 import {
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
-  refusedContainer,
   sandboxHost,
   stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
@@ -23,7 +22,6 @@ import {
 } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { migrationFacts } from './lab-supabase-migrations.mjs'
 import { appendSetupLog } from './setup-log.mjs'
@@ -34,7 +32,7 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * @typedef {import('./install-behind.mjs').InstallCtx} InstallCtx
  * @typedef {'boot' | 'restart'} UpAttempt
  * @typedef {{ attempt: UpAttempt, home: string, repo: string, shown: string, model: { services: Record<string, any> },
- *   override: string, lab: import('./lab-egress.mjs').LabCompose, up: RunResult,
+ *   override: string, lab: import('./lab-egress.mjs').LabCompose, up: import('./lab-egress.mjs').LabComposeResult,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, secrets: import('./lab-boot.mjs').LabBootSecrets,
  *   signIn: { kind: string }, supabase: Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }> }} FailedUp
  *   `shown`: the lab file's repo-relative path; `model`: the lab file's own services, without the ones Kovo's `override` adds
@@ -58,7 +56,7 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
  *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
  *   seeds not to run again (`settleOnceSeeds`)
- * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: RunResult }>} `up`: the compose call that
+ * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
  *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
  */
 export async function bringLabUp(ctx, start) {
@@ -66,7 +64,8 @@ export async function bringLabUp(ctx, start) {
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const declared = Object.keys(model.services ?? {})
-  const compose = (args, input) => lab(['-f', '-', ...args], { input: Buffer.from(input) })
+  const refusable = { services: model.services ?? {} }
+  const compose = (args, input) => lab(['-f', '-', ...args], { input: Buffer.from(input), model: refusable })
   /** `up` of these services alone, in order: `--no-deps` keeps compose from starting the others. */
   const upOnly = (args, names) => compose([...args, '--no-deps', ...names], withHandedOnWaits(override, model, names))
   const all = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
@@ -90,7 +89,7 @@ export async function bringLabUp(ctx, start) {
     // Should this restart fail before the seed runs, its old end is still before the emptied service's start, so the next
     // one runs it.
     const refill = await oneShotsToRefill(engine, boot.project, model)
-    if (refill.kind === 'unknown') return { kind: 'failed', up: refill.said }
+    if (refill.kind === 'unknown') return { kind: 'failed', up: { ...refill.said, refused: { kind: 'none', port: null } } }
     refilled = refill.services.length > 0
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
     for (const name of refill.services) unfinished.add(name)
@@ -143,7 +142,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   const outOfMemory = (texts, stops) => diagnoseOutOfMemory(engine, { what: 'The lab', texts, boot: stops, host: sandboxHost(home) })
 
   // Docker refused one container: compose stopped there, so every other container's state says nothing about why.
-  const refused = refusedContainer(up.stderr, boot.project, model)
+  const { refused } = up
   if (refused.kind === 'refused') {
     const down = refused.services.map(name => ({ name, healthy: false, logTail: boundedLogTail(up.stderr) }))
     const oom = await outOfMemory([refused.error], null)
@@ -152,7 +151,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
     if (refused.services.some(name => Object.hasOwn(model.services, name)))
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
-    const port = refused.services.includes(EGRESS_SERVICE) ? refusedLabPort(model, refused.error, secrets.lab) : null
+    const port = refused.services.includes(EGRESS_SERVICE) ? refused.port : null
     if (port !== null) {
       const hint = `${said} ${port.service} publishes port ${port.published} in ${shown}, and Docker could not open it on this ` +
         `computer: publish another port there, or stop what uses this one, ${retry}.`
@@ -271,24 +270,6 @@ export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, m
   if (oom.kind === 'out_of_memory') return { kind: 'stopped', fixBy: oom.fixBy, services, hint: oom.hint }
   const { again, retry } = WORDS[attempt]
   return { kind: 'stopped', services, ...blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
-}
-
-/**
- * The published lab port Docker names in its error: the gate publishes the lab's ports, so a port it cannot open is one the
- * lab file asked for. @param {FailedUp['model']} model @param {string} error
- * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets a port of `.kovo/.env` (`"${WEB_PORT}:3000"`) is hidden in `error`
- * @returns {{ service: string, published: string } | null}
- */
-function refusedLabPort(model, error, secrets) {
-  const hide = labSecretScrub(secrets.map(secret => ({ ...secret, from: LAB_ENV_FILE })))
-  const named = new Set([...error.matchAll(/:(\d+)(?!\d)/g)].map(m => m[1]))
-  for (const service of Object.keys(model.services).sort())
-    for (const port of model.services[service].ports ?? []) {
-      const published = String(port?.published ?? '')
-      const hidden = hide(published)
-      if (named.has(published) || (hidden !== published && error.includes(`:${hidden}`))) return { service, published }
-    }
-  return null
 }
 
 /**

@@ -293,10 +293,13 @@ const UNFINISHED = new Set(['Creating', 'Recreate', 'Starting'])
 
 /**
  * The services whose container Docker refused to create or start, with Docker's own error.
+ * @typedef {RefusedContainer & { port: { service: string, published: string } | null }} Refusal `port`: the one in the error, when the
+ *   lab file publishes it
  * @typedef {{ kind: 'none' } | { kind: 'refused', services: string[], error: string }} RefusedContainer `services` has
  *   more than one name only when compose was busy with several and did not say which one was refused
- * @param {string} stderr of `docker compose up` @param {string} project
- * @param {{ services: Record<string, { container_name?: string }> }} model @returns {RefusedContainer}
+ * @param {string} stderr of `docker compose up` as Compose printed it, which only `labCompose` has (`lab-repo-config.mjs`): with the
+ *   lab's secrets hidden, the name of a container can be hidden too
+ * @param {string} project @param {{ services: Record<string, { container_name?: string }> }} model @returns {RefusedContainer}
  */
 export function refusedContainer(stderr, project, model) {
   const lines = stderr.split(/\r?\n/).map(line => line.trim())
@@ -319,6 +322,21 @@ export function refusedContainer(stderr, project, model) {
   }
   const services = [...last].filter(([, event]) => UNFINISHED.has(event)).map(([name]) => serviceOf(name)).sort()
   return services.length === 0 ? { kind: 'none' } : { kind: 'refused', services, error }
+}
+
+/**
+ * The published lab port Docker names in its error: Kovo's gate publishes the lab's ports, so a port it cannot open is one the
+ * lab file asked for. @param {{ services: Record<string, any> }} model @param {string} error as {@link refusedContainer} gives it
+ * @returns {{ service: string, published: string } | null}
+ */
+export function refusedPort(model, error) {
+  const named = new Set([...error.matchAll(/:(\d+)(?!\d)/g)].map(m => m[1]))
+  for (const service of Object.keys(model.services).sort())
+    for (const port of model.services[service].ports ?? []) {
+      const published = String(port?.published ?? '')
+      if (named.has(published)) return { service, published }
+    }
+  return null
 }
 
 /** @param {LabEngine} engine @returns {Promise<SandboxMemory>} */

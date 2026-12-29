@@ -179,6 +179,7 @@ export function startRevival(poll) {
 export const setupLabBoot = (state, repo) =>
   labBootTask(repo, {
     composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
+    force: false,
   })
 
 /** @typedef {Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} AskFirst its files changed since it last booted */
