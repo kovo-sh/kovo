@@ -155,7 +155,9 @@ function kovo(t, engine, { copies = false, hadGate = copies, labs = [] } = {}) {
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const calls = []
   const said = []
-  const runner = fittingRunner(async (_command, args) => {
+  const runner = fittingRunner(async (command, args) => {
+    // Compose's files, on their way into the distro: this Docker reads them here.
+    if (command === 'wsl') return ok()
     const isCompose = args[0] === 'compose'
     const words = isCompose ? args.slice(args.lastIndexOf('-f') + 2) : args
     calls.push(`${isCompose ? 'compose ' : ''}${words.join(' ')}`)
@@ -367,7 +369,8 @@ test('the restart a lab boot needs turns private copies neither on nor off', asy
     t.after(() => rmSync(home, { recursive: true, force: true }))
     if (had) writeFileSync(stackPaths(home).copies, 'services: {}\n')
     const ups = []
-    const runner = async (_command, args) => {
+    const runner = async (command, args) => {
+      if (command === 'wsl') return ok()
       if (args[0] === 'version')
         return ok(JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }))
       if (args[0] === 'inspect')

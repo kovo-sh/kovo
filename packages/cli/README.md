@@ -123,6 +123,9 @@ to the scanned environment, and calls `kovo_verify_fix`. `KOVO_MCP_POLL_MS` sets
 `kovo up` and `kovo upgrade` never touch the Docker volumes, `.env`, or `compose.override.yml` in the Kovo
 home. If you edit one of the CLI-managed stack files, it is backed up before the CLI resyncs it.
 
+The sandbox Kovo installs on macOS and Windows shares no folders with your computer, so `compose.override.yml` cannot
+mount one there. On Windows it also cannot name other files, such as an `env_file`.
+
 ## Upgrading
 
 ```sh

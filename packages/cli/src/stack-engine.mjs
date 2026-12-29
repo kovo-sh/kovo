@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
+import { isAbsolute, relative } from 'node:path'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -17,6 +18,8 @@ import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { isMarkedOff, machineHere } from './runtime/own-machine.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { distroStopped } from './runtime/windows.mjs'
+import { giveFiles } from './runtime/windows-files.mjs'
+import { wslenvWithoutPaths, wslFailure } from './runtime/windows-host.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
@@ -174,7 +177,7 @@ function runtimeEnv(runtime, env) {
   if (runtime.engine === 'wsl-kovo') {
     const names = STACK_SETTINGS.filter(name => env[name] !== undefined)
     const windowsOnly = new Set([...names, 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'])
-    const forwarded = (env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
+    const forwarded = wslenvWithoutPaths(env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
     return { ...env, WSLENV: [...forwarded, ...names].join(':') }
   }
   if (!('dockerHost' in runtime) || runtime.dockerHost === null) return env
@@ -229,10 +232,33 @@ function composeProjectArgs(config) {
   return args
 }
 
+/**
+ * Run compose. Kovo's WSL distro, where it runs on Windows, sees no file of this computer ({@link giveCompose}).
+ * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
+ */
 export async function runCompose(ctx, config, args, options = {}) {
   const runtime = await stackRuntime(ctx, config)
-  const [command, ...argv] = runtime.composeArgv(args)
+  const notGiven = runtime.engine === 'wsl-kovo' ? await giveCompose(ctx, config, args) : null
+  if (notGiven !== null) {
+    const stderr = `Kovo could not copy its files into its WSL distro: ${wslFailure(notGiven)}`
+    if (String(options.stdio).startsWith('inherit')) ctx.err(`[kovo] ${stderr}`)
+    return { ...notGiven, stderr }
+  }
+  const [command, ...argv] = runtime.composeArgv(args, config.home)
   return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+}
+
+/**
+ * Give Kovo's WSL distro what compose reads from the Kovo home: the files the command names, and for Kovo's own stack those that
+ * compose looks for itself. One that is not there goes there too: compose would still read an old `.env`.
+ * @param {string[]} args @returns {ReturnType<typeof giveFiles>}
+ */
+async function giveCompose(ctx, { home }, args) {
+  const named = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
+  const own = args[args.indexOf('--project-directory') + 1] === home ? [stackPaths(home).seccomp, stackPaths(home).env] : []
+  const names = [...named, ...own].filter(file => isAbsolute(file)).map(file => relative(home, file).replaceAll('\\', '/'))
+    .filter(name => !name.startsWith('../') && !isAbsolute(name))
+  return names.length === 0 ? null : giveFiles(runtimeCommandContext(ctx), home, [...new Set(names)])
 }
 
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */

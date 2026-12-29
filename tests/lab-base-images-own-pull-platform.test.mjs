@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-images.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
 import { pulledImages } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -87,7 +88,8 @@ function computer(t, { has, runs = [ARM], only, savesPlatform = true } = {}) {
     const where = { root: '/repo', hostRoot: '/repo', secrets: [] }
     const plan = planBaseImages({ services }, where)
     assert.equal(plan.kind, 'planned', JSON.stringify(plan))
-    const result = await stageBaseImages(labEngine(ctx, home), { home, project: 'lab', plan })
+    const staging = { home, project: 'lab', plan, files: FILES_HERE }
+    const result = await stageBaseImages(labEngine(ctx, home), staging)
     /** Which platform's image each service builds on. */
     const builtOn = {}
     if (result.kind === 'staged')

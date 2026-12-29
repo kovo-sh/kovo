@@ -185,7 +185,7 @@ export async function labBoot(ctx, input) {
   try {
     return await bootAndReport(ctx, input)
   } finally {
-    dropLabModel(input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, labProjectName(input.repo))
   }
 }
 

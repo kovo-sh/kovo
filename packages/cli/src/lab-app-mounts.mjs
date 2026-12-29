@@ -26,6 +26,9 @@ import { labCompose } from './lab-repo-config.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
 import { canonicalPath, containment, stepsWithin } from './path-containment.mjs'
 import { writePrivateFile } from './private-file.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
+import { takeFiles } from './runtime/windows-files.mjs'
+import { wslFailure } from './runtime/windows-host.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 
 /**
@@ -53,11 +56,19 @@ const apiOf = (/** @type {string} */ root) => (/^[A-Za-z]:[\\/]/.test(root) ? wi
 /** What {@link holdLabModel} writes starts with this. @param {string} project */
 const heldName = project => `${project}.checked-`
 
-/** The held files have the values of the app's env files, so they go when the start is over. @param {string} home @param {string} project */
-export function dropLabModel(home, project) {
+/**
+ * The held files have the values of the app's env files, so they go when the start is over, also from Kovo's WSL distro where Compose
+ * got them.
+ * @param {object} ctx whose engine started the lab @param {string} home @param {string} project
+ */
+export async function dropLabModel(ctx, home, project) {
   const folder = join(home, 'labs')
   if (!existsSync(folder)) return
-  for (const name of readdirSync(folder)) if (name.startsWith(heldName(project))) rmSync(join(folder, name), { force: true })
+  const held = readdirSync(folder).filter(name => name.startsWith(heldName(project))).map(name => join(folder, name))
+  for (const file of held) rmSync(file, { force: true })
+  const host = runtimeCommandContext(ctx)
+  const left = await takeFiles(host, held)
+  if (left !== null) host.log(`windows: the checked lab file is left in the distro: ${wslFailure(left)}`)
 }
 
 /**

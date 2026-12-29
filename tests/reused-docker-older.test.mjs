@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { startLabBuild } from '../packages/cli/src/lab-build.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { copyRepo } from '../packages/cli/src/lab-server-copy.mjs'
 import * as tools from '../packages/cli/src/runtime/docker-tools.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -72,6 +73,7 @@ const startBuild = engine =>
     fakedHosts: [],
     net: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
     deadline: 0,
+    files: FILES_HERE,
   })
 
 function tempRepo(t) {

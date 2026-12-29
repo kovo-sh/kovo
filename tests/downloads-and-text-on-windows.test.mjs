@@ -21,6 +21,7 @@ import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-im
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { diagnoseRegistryFault } from '../packages/cli/src/lab-boot-diagnostics.mjs'
 import { BUILDKIT_IMAGE } from '../packages/cli/src/lab-build.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { planLabSubnets } from '../packages/cli/src/lab-dns.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
 import { pullServiceImages } from '../packages/cli/src/lab-service-images.mjs'
@@ -348,7 +349,7 @@ test("a lab's base image is downloaded again after a connection that failed, and
     const model = { services: { web: { build: { dockerfile_inline: dockerfile } } } }
     const plan = planBaseImages(model, { root: '/repo', hostRoot: '/repo', secrets: [] })
     assert.equal(plan.kind, 'planned', JSON.stringify(plan))
-    const where = { home: tempDir(t), project: 'kovo-lab-app-a', plan }
+    const where = { home: tempDir(t), project: 'kovo-lab-app-a', plan, files: FILES_HERE }
     const onRetry = ref => seen.retried.push(ref)
     const { reason } = await stageBaseImages(engine, where, () => {}, onRetry)
     return { reason, ...seen }

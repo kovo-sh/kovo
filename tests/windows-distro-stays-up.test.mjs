@@ -213,7 +213,9 @@ test('a new distro has no boot command, and the CLI starts its engine', async t 
 
   const got = await windows.install(host.ctx)
   assert.equal(got.kind, 'ready', got.reason)
-  assert.equal(host.read('etc/wsl.conf'), '[interop]\nappendWindowsPath = false\n')
+  const conf = host.read('etc/wsl.conf')
+  assert.doesNotMatch(conf, /\[boot\]|command/)
+  assert.match(conf, /\n\[interop\]\nenabled = false\nappendWindowsPath = false\n$/)
   assert.deepEqual(host.lines('engine-starts'), [''], 'one start, and not by the boot command')
   assert.equal(host.owner(), 'cli')
 })
