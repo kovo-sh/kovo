@@ -1,7 +1,7 @@
 /**
  * The one record of what a sign-in's browsers did, in order: each opening of the sign-in page, every request that Kovo itself
  * refused (its egress proxy, its router, the judge of the page's writes in `form-login-write-guard.ts`), where the windows
- * went and what the lab's provider answered. Nothing is taken out of it: what a control led to that the sign-in did not go
+ * went and what the lab's provider answered. Nothing is taken out of it while a sign-in goes on: what a control led to that the sign-in did not go
  * through stays, marked as that. `sign-in-cause.ts` chooses the cause from it once the sign-in has failed.
  *
  * A sign-in page whose script Kovo refused renders no form, which looks exactly like a wrong sign-in URL: naming the refused
@@ -144,6 +144,8 @@ export interface SignInBlockRecorder {
   /** The sign-in page is opened in a new browser; the returned call tells how that went. */
   openPage(): (opening: PageOpening) => void
   onProvider(answer: Exclude<ProviderAnswer, 'not_asked'>): void
+  /** The network of the computer changed under the sign-in, which now begins anew: what it saw so far says nothing of it. */
+  startOver(): void
   /**
    * Returns a call for a control the sign-in did not go through: what was refused since, and until the page is opened again,
    * cost it nothing.
@@ -314,6 +316,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       return tell
     },
     onProvider: answer => note({ kind: 'provider', answer }),
+    startOver() {
+      record.length = 0
+      attempt = newAttempt()
+    },
     checkpoint() {
       const started = newAttempt()
       attempt = started

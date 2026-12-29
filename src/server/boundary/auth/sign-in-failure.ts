@@ -32,6 +32,7 @@ import {
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
 import { coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
   mayHideControls,
@@ -69,6 +70,8 @@ interface FailedSignIn {
   readonly codeTyped: boolean
   /** The account's mail came. */
   readonly mailed: boolean
+  /** The browser dropped a request of it because the network of the computer changed. */
+  readonly networkChanged: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
   readonly secretsIn: (exchanges: readonly CapturedExchange[]) => readonly string[]
@@ -204,6 +207,12 @@ export function describeCause(
       return { code: 'AUTH_FAILED', message: labAppNotRunningMessage(cause.app) }
     case 'page_unanswered':
       return { code: 'AUTH_FAILED', message: beside.unansweredPage ?? inFull(own) }
+    // What the sign-in itself says may blame the account or Kovo; only the browser's own error does neither.
+    case 'network_changed': {
+      const said = networkChangedMessage(loginUrl)
+      const message = stop.kind === 'browser_error' ? `${said} ${own}` : said
+      return { code: 'AUTH_FAILED', message }
+    }
     case 'rate_limited':
       return {
         code: 'RATE_LIMITED',
@@ -278,6 +287,7 @@ const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl, cover, codeTyped, mailed } = failed
+  const { networkChanged } = failed
   const opening = blocks.opening()
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
   const navigation =
@@ -306,6 +316,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
     errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
     blockedRequests: blocks.blockedRequests(everywhere),
+    networkChanged,
     limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
     secret: await typedSecretAnswer({
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },

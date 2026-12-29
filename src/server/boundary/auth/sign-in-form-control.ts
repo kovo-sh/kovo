@@ -36,6 +36,8 @@ export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
     | { readonly kind: 'one_button'; readonly shown: (page: AuthBrowserPage) => Promise<boolean> }
   /** Kovo presses a control it does not know on a local lab only: elsewhere it may act on somebody's live site. */
   readonly pressesControls: boolean
+  /** Resolves once the page has to be opened again (`sign-in-network-change.ts`): nobody waits for its form then. */
+  readonly pageLost: Promise<void>
   /** What the sign-in says when it has no form. */
   readonly noForm: string
 }
@@ -310,11 +312,11 @@ export async function reachSignInForm<Tab extends SignInTab>(
   first: Tab,
   search: FormSearch<Tab>,
 ): Promise<ReachedForm<Tab>> {
-  const { loginUrl, timeoutMs, blocks, starts, handOff, pressesControls } = search
+  const { loginUrl, timeoutMs, blocks, starts, handOff, pressesControls, pageLost } = search
   const deadlineMs = Date.now() + timeoutMs
   const { page, activity } = first
   const itself = { tab: first, by: 'itself' } as const
-  const started = firstReached(page, starts, timeoutMs)
+  const started = Promise.race([firstReached(page, starts, timeoutMs), pageLost])
   if (handOff.kind === 'one_button') {
     // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
     const loaded = page.waitForLoadState?.('networkidle', { timeout: timeoutMs })
