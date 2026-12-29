@@ -97,6 +97,9 @@ export function kernelReviewerLine(
   return `[kovo-dispatch] KERNEL_REVIEW_MODEL_SELECTED model=${r.model} reason=${r.reason} ${at} job=${stream}`
 }
 
+/** What the host runs a repro against, named alike wherever the brief compares HEAD with the tree before the change. */
+const REPRO_BASE = 'the merge-base'
+
 /** The focused R3-05 independent-review brief (no secrets, no raw probe strings). */
 export function buildKernelReviewPrompt({
   stream,
@@ -151,7 +154,7 @@ export function buildKernelReviewPrompt({
     ...BLOCKING_CRITERIA_LINES,
     ...FINDING_TAXONOMY_LINES,
     ...P0_BAR_LINES,
-    ...reproScriptLines('the merge-base'),
+    ...reproScriptLines(REPRO_BASE),
     '',
     '## Required',
     `1. Audit ALL ${n} numbered files above against the oracle spec, implementation AND interface/type-only`,
@@ -162,7 +165,7 @@ export function buildKernelReviewPrompt({
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
     '   Pin its rejecter signature in `tests/parity/pin-signatures/<case-id>.json` (`{ "id", "signature" }`).',
-    ...pinContractLines(base).map(l => `   ${l}`),
+    ...pinContractLines(REPRO_BASE).map(l => `   ${l}`),
     '3. If you find a blocking defect, fix it minimally inside the touched kernel files and pin it with the case.',
     ...DEFAULT_REPAIR_LINES.map(l => `   ${l}`),
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',

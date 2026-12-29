@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
 import { gateSessionFindings, type ReproGateOutcome } from './kernel-review-repro-gate-cli.mts'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
+import { refreshTpBaseline } from './kernel-review-tp-baseline.mts'
 import {
   KERNEL_REVIEW_MODEL,
   type KernelReviewer,
@@ -219,8 +220,13 @@ export function runReviewPass(
   if (post) return failed(post)
   // A green guard and an already-reviewed verdict attest nothing new: a commit landed meanwhile was never audited.
   if (head() !== passDeps.attestedHead) return failed('branch moved after the reviewer attestation')
+  // Read before the host's baseline commit, which is bookkeeping: it never counts as the review commit of this pass.
+  const reviewedBefore = scope.pass === 'delta' && head() === scope.eligibility.prior.to
+  const sessionCommitted = head() !== before
+  const stale = refreshTpBaseline(job, passDeps, headMoved)
+  if (stale) return failed(stale)
+  const unreviewed = sessionCommitted ? before : passDeps.attestedHead
   if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'pass') {
-    const reviewedBefore = scope.pass === 'delta' && head() === scope.eligibility.prior.to
     const hostFailure = hostReviewCommit(
       job,
       verdict.verdict,
@@ -235,7 +241,7 @@ export function runReviewPass(
   // closed here or after the gates, never folded in (QA-A0D3863D2).
   const reviewed = passDeps.attestedHead
   if (head() !== reviewed) return failed('branch moved after the reviewer attestation')
-  if (freshHead && (!reviewed || reviewed === before))
+  if (freshHead && (!reviewed || reviewed === unreviewed))
     return failed('fresh reviewer made no new review commit')
   const delta =
     scope.pass === 'delta'

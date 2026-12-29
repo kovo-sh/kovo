@@ -124,6 +124,7 @@ export function kernelRepo(t: TestContext) {
         return node([join(REPO_ROOT, args[0]), ...args.slice(1)], opts)
       if (args.includes('train-parity')) return node([...args, '--script', CHECKER], opts)
       if (args[0]?.endsWith('kernel-review-repro-gate-cli.mts')) return node(args, opts)
+      if (args.includes('--update-baseline')) return node(args, opts) // the repo's own (planted) fuzzer
       if (args[0]?.endsWith('dispatch-worker.mjs')) {
         prompts.push(readFileSync(args[args.indexOf('--prompt-file') + 1]!, 'utf8'))
         const session = sessions[prompts.length - 1]

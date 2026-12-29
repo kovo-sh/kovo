@@ -42,7 +42,8 @@ export const P0_BAR_LINES: readonly string[] = Object.freeze([
   '  MUST include the violating sequence the base confirms.',
   '- A speculative critique ("could fail if upstream violated its sealed contract"), or an invariant gap with no such sequence,',
   '  is a P1 advisory, never P0: it does not reject the diff.',
-  '- A diff that only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample.',
+  '- A diff that only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample',
+  '  or a `lost_real_catch` repro (a real violation the base confirms and HEAD does not).',
   '  Deleting a guard is not dead-code deletion when a benign transcript reaches it: test that transcript first.',
 ])
 /** The pins a passing review leaves: both sides of a tightened boundary, and the corpus case contract. */
