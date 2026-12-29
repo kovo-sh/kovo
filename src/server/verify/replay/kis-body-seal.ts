@@ -15,13 +15,14 @@ import {
   type SealedCredentialText,
   sealedCredentialText,
 } from './kis-value-seal.ts'
-import { isJsonText, jsonStringMembers, sealBodyTextFields } from './kis-wire-fidelity.ts'
+import { fillFormFields } from '../../protocol/request-body-encoder.ts'
+import { jsonStringMembers, sealJsonTextFields } from './kis-wire-fidelity.ts'
 
 /** The numeric value of a credential field, sealed as its decimal text; a short key's number is a counter, never one. */
 export const isCredentialNumber = (k: string, v: unknown): v is number =>
   typeof v === 'number' && isKisCredentialKey(k) && !isShortCredentialKey(k)
 
-type FieldSeal = Pick<CapsuleValueSeal, 'sealSlot' | 'sealText'>
+type FieldSeal = Pick<CapsuleValueSeal, 'sealSlot' | 'sealText' | 'texts'>
 
 /** The recorded `Content-Type` alone, as a single-value header bag (a repeated one is its RFC 9110 combination). */
 const contentTypeOf = (h: WireHeadersLike | null | undefined): NonNullable<HeaderBag> =>
@@ -44,7 +45,7 @@ function sealDeclaredFields(
   declared: NonNullable<HeaderBag>,
   seal: FieldSeal,
 ): SealedCredentialText {
-  const { sealSlot, sealText } = seal
+  const { sealSlot, sealText, texts } = seal
   const field = (name: string, value: string | number): string | null =>
     typeof value === 'string'
       ? isKisCredentialKey(name)
@@ -53,8 +54,8 @@ function sealDeclaredFields(
       : isCredentialNumber(name, value)
         ? sealSlot(String(value))
         : null
-  if (isJsonText(text))
-    return sealedCredentialText(sealBodyTextFields(text, 'opaque', { field, leaf: sealText }))
+  if (texts.isJson(text))
+    return sealedCredentialText(sealJsonTextFields(text, { field, leaf: sealText }))
   // A part that is no credential field is a body of its own (a JSON or form document, or plain text).
   const multipart = sealMultipartBody(text, declared, part =>
     part.name !== null && isKisCredentialKey(part.name)
@@ -71,11 +72,7 @@ function sealDeclaredFields(
     case 'unreadable':
       return sealedCredentialText(sealSlot(text))
     case 'not_multipart':
-      return sealText(
-        isFormBody(declared, text)
-          ? sealBodyTextFields(text, 'form_urlencoded', { field, leaf: sealText })
-          : text,
-      )
+      return sealText(isFormBody(declared, text) ? fillFormFields(text, field) : text)
     default:
       return assertNever(multipart, 'MultipartSeal')
   }
@@ -94,9 +91,12 @@ export function sanitizeBodyText(
   headers: WireHeadersLike | null | undefined,
   seal: CapsuleValueSeal,
 ): string {
-  const isJson = isJsonText(text)
-  if (!isJson && isFormBody(contentTypeOf(headers), text)) return redactFormText(text, seal)
-  const sealed = sealCredentialFields(text, headers, seal)
-  // A sealed member holds no credential byte: kept whole, `redact()` cannot cut its name and break the document.
-  return seal.redact(sealed, isJson ? jsonStringMembers(sealed, isKisCredentialKey) : [])
+  const declared = contentTypeOf(headers)
+  const isJson = seal.texts.isJson(text)
+  if (!isJson && isFormBody(declared, text)) return redactFormText(text, seal)
+  return seal.rewrite({ kind: 'body', declared: JSON.stringify(declared) }, text, own => {
+    const sealed = sealDeclaredFields(text, declared, own)
+    // A sealed member holds no credential byte: kept whole, `redact()` cannot cut its name and break the document.
+    return own.redact(sealed, isJson ? jsonStringMembers(sealed, isKisCredentialKey) : [])
+  })
 }

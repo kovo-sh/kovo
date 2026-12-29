@@ -31,7 +31,6 @@ import {
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
-import { resolvedOpIdOf } from '../../replay/live-kis-sink.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
@@ -101,8 +100,8 @@ function readingOf(
             exchanges: round.rawExchanges,
             priorRunGrants: priorRun().map(kisFactOf),
           }
-          const opId = resolvedOpIdOf(() => snapshot(input, outcome, meta))
-          return snapshot(input, outcome, { ...meta, opId })
+          // The snapshot port names the operation (`resolvedOpIdOf`), over the run's shared redaction work.
+          return snapshot(input, outcome, meta)
         },
       },
     }
