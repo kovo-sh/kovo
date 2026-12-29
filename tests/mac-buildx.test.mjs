@@ -45,6 +45,7 @@ function fakeMac({
   contextHost = null,
   engines = {},
   userBuildx = false,
+  userSays = { compose: '2.40.0\n', buildx: BUILDX_OK },
   present = [],
   fetchBytes = bytesFor,
 } = {}) {
@@ -121,10 +122,12 @@ function fakeMac({
         : { code: 1, stdout: '', stderr: 'Cannot connect' }
     if (rest[0] === 'compose')
       return !kovoConfig || files.has(paths.compose)
-        ? ok('2.40.0\n')
+        ? ok(kovoConfig ? '5.8.1\n' : userSays.compose)
         : { code: 1, stdout: '', stderr: 'unknown command: docker compose' }
     if (rest[0] === 'buildx')
-      return (kovoConfig ? files.has(paths.buildx) : userBuildx) ? ok(BUILDX_OK) : NO_BUILDX
+      return (kovoConfig ? files.has(paths.buildx) : userBuildx)
+        ? ok(kovoConfig ? BUILDX_OK : userSays.buildx)
+        : NO_BUILDX
     return ok()
   }
 
@@ -278,6 +281,44 @@ test('a reused Docker Desktop client whose buildx runs is left alone', async () 
   assert.deepEqual(mac.fetched, [])
   assert.deepEqual(mac.writes, [])
 })
+
+for (const [what, userSays] of Object.entries({
+  'buildx is too old': {
+    compose: '2.26.1\n',
+    buildx: 'github.com/docker/buildx v0.12.1 30feaa1\n',
+  },
+  'Compose is too old': { compose: '2.23.3\n', buildx: BUILDX_OK },
+  'buildx is too old for its Compose': {
+    compose: '2.40.3\n',
+    buildx: 'github.com/docker/buildx v0.13.1 7884339\n',
+  },
+})) {
+  test(`a reused client whose ${what} runs with Kovo's own Compose and buildx on the same engine`, async () => {
+    const host = `unix://${HOME}/engines/team/docker.sock`
+    const mac = fakeMac({
+      contextHost: host,
+      engines: { [host]: true },
+      userBuildx: true,
+      userSays,
+    })
+    assert.equal((await macos.detect(mac.ctx)).kind, 'missing')
+    const result = await fakeInstall(mac.ctx)
+    assert.equal(result.kind, 'ready', JSON.stringify(result))
+    assert.equal(result.dockerHost, host)
+    assert.deepEqual(result.composeArgv(['up']), [
+      ...[
+        'env',
+        `DOCKER_CONFIG=${mac.paths.dockerConfig}`,
+        'docker',
+        '--host',
+        host,
+        'compose',
+        'up',
+      ],
+    ])
+    for (const path of mac.writes) assert.ok(path.startsWith(mac.paths.root), path)
+  })
+}
 
 test('a buildx download that fails its SHA-256 check fails closed and installs nothing', async () => {
   const sock = `unix://${HOME}/.docker/run/docker.sock`

@@ -391,6 +391,7 @@ async function bootWith(t, repo, services) {
       let rest = args.slice(args.lastIndexOf('-f') + 2)
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (rest[0] === 'config') return { code: 0, stdout: JSON.stringify(model), stderr: '' }
+      if (rest[0] === 'version') return { code: 0, stdout: '5.8.1\n', stderr: '' }
       return assert.fail(`no compose ${rest.join(' ')} before the vendor check`)
     },
   }

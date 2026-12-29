@@ -33,12 +33,13 @@ import { toWslPath } from './runtime/windows-engine.mjs'
  *   builds: string[], names: ReturnType<typeof import('./lab-image-names.mjs').labImageNames>, sidecars: string[],
  *   externalServices: import('./lab-boot-result.mjs').ExternalService[], faked: Set<string>,
  *   fakedHosts: Awaited<ReturnType<typeof import('./lab-vendors.mjs').fakedVendorHosts>>,
- *   net: Parameters<typeof startLabBuild>[2]['net'],
+ *   net: Parameters<typeof startLabBuild>[2]['net'], composeVersion: string,
  *   stage: (label: string) => LabProgress, onDownload: import('./lab-own-images.mjs').OnDownload,
  *   outOfMemory: (what: string, texts: string[], boot: import('./lab-boot-diagnostics.mjs').BootStops | null) =>
  *     ReturnType<typeof import('./lab-boot-diagnostics.mjs').diagnoseOutOfMemory>,
  * }} LabBuildPlan what the boot settled before it builds: `builds` are the services to build, `sidecars` those that are
- *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network; `stage` publishes the
+ *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network,
+ *   `composeVersion` as Compose prints it; `stage` publishes the
  *   next stage of the boot, `onDownload` a download within the stage that runs, and `outOfMemory` says whether the
  *   sandbox ran out of memory
  */
@@ -54,7 +55,7 @@ import { toWslPath } from './runtime/windows-engine.mjs'
 export async function buildLab(ctx, input, plan, secrets, egress) {
   const { engine } = input
   const { files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts, net } = plan
-  const { stage, onDownload, outOfMemory } = plan
+  const { composeVersion, stage, onDownload, outOfMemory } = plan
   const { repoDir, shown, project, git, prepared } = files
   const labRoot = source.path
   const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages },
@@ -86,14 +87,14 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   }
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, reach, fakedHosts: [...faked], net,
+    project, externalServices, reach, fakedHosts: [...faked], net, composeVersion,
     // From here on, with every image on this computer: a long download uses up none of the gate's time to start.
     deadline: ctx.now() + LAB_BOOT_WAIT_MS,
   })
   if (gate?.kind === 'failed') {
     rmSync(pulled.dir, { recursive: true, force: true })
     const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
-    return failed('build', 'kovo', logs, gate.reason)
+    return failed('build', gate.fixBy, logs, gate.reason)
   }
   // The base images' layouts as named build contexts (`lab-base-images.mjs`), the Dockerfiles with their ignore files and the
   // lab's own names for what is built (`lab-image-names.mjs`), on stdin like the `up` override.

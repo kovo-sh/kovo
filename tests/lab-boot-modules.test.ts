@@ -83,7 +83,7 @@ test('the copy in the server replaces the old one and belongs to the server user
     calls.map(c => c.line),
     [
       ...['exec kovo1 id -u', 'exec kovo1 id -g', `exec kovo1 rm -rf ${dest}`],
-      ...[`exec kovo1 mkdir -p ${dest}/local`, `cp -a - kovo1:${dest}/local`],
+      ...[`exec kovo1 mkdir -p ${dest}/local`, `cp - kovo1:${dest}/local`],
     ],
   )
   assert.match(calls.at(-1)!.input!.toString('latin1'), /_my_app\/main\.js/)
