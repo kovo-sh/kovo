@@ -10,6 +10,9 @@
  *   - `access_number`: `access_level` is `3` on the sibling, `1` on the object;
  *   - `default_state`: the sibling alone sends `status`; the object takes the open default;
  *   - `owner_read`: the owner's read alone shows the sibling as a draft, no create of it is recorded.
+ *   - `answered_state`: both creates send the same, and only their answers show the two states;
+ *   - `answered_read`: as `owner_read`, and the object's create only answers its state;
+ *   - `other_endpoint`: the sibling is created alike, but through another endpoint, and refused with a `403`.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -27,7 +30,15 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DS_VARIANTS = {
-  refuseSiblingInOtherState: ['lifecycle_word', 'access_number', 'default_state', 'owner_read'],
+  refuseSiblingInOtherState: [
+    'lifecycle_word',
+    'access_number',
+    'default_state',
+    'owner_read',
+    'answered_state',
+    'answered_read',
+    'other_endpoint',
+  ],
 } as const
 type V = (typeof R305_DS_VARIANTS)['refuseSiblingInOtherState'][number]
 
@@ -37,7 +48,12 @@ const STATES: { readonly [K in V]: { readonly hidden: Rec; readonly open: Rec } 
   access_number: { hidden: { access_level: 3 }, open: { access_level: 1 } },
   default_state: { hidden: { status: 'draft' }, open: {} },
   owner_read: { hidden: { status: 'draft' }, open: { status: 'published' } },
+  answered_state: { hidden: { status: 'draft' }, open: { status: 'published' } },
+  answered_read: { hidden: { status: 'draft' }, open: { status: 'published' } },
+  other_endpoint: { hidden: {}, open: {} },
 }
+const isUnsent = (v: V): boolean => v === 'answered_state' || v === 'answered_read'
+const isOnlyRead = (v: V): boolean => v === 'owner_read' || v === 'answered_read'
 export const R305_DS_SIBLING = 'kovo_ds_sibling'
 
 const refuseSiblingInOtherState =
@@ -71,13 +87,14 @@ const refuseSiblingInOtherState =
     const record = parseObject(setup.body) ?? {}
     const planted: Rec = {
       ...setup,
-      requestJson: { ...setup.requestJson, ...open },
+      requestJson: { ...setup.requestJson, ...(isUnsent(v) ? {} : open) },
       body: JSON.stringify({ ...record, ...open }),
     }
     const created: Rec = {
       ...setup,
       id: R305_DS_SIBLING,
-      requestJson: { ...setup.requestJson, ...hidden },
+      ...(v === 'other_endpoint' ? { pathAndQuery: `${String(setup.pathAndQuery)}/drafts` } : {}),
+      requestJson: { ...setup.requestJson, ...(isUnsent(v) ? {} : hidden) },
       body: JSON.stringify({ ...record, ...hidden, id: olderId }),
     }
     const { requestJson: _sent, ...bodiless } = created
@@ -85,10 +102,12 @@ const refuseSiblingInOtherState =
     const refusal: Rec = {
       ...terminal,
       ...{ id: control.id, arm: control.arm, role: control.role, pathAndQuery: olderPath },
-      ...{ status: 404, body: '{"error":"not_found"}' },
+      ...(v === 'other_endpoint'
+        ? { status: 403, body: '{"error":"forbidden"}' }
+        : { status: 404, body: '{"error":"not_found"}' }),
     }
     const swap = (x: Rec): readonly Rec[] => {
-      if (x === setup) return [v === 'owner_read' ? seen : created, planted]
+      if (x === setup) return [isOnlyRead(v) ? seen : created, planted]
       return [x === control ? refusal : x]
     }
     return done(s, { ...c, exchanges: xs.flatMap(swap) })
