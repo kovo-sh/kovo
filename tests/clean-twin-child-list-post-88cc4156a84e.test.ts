@@ -29,7 +29,10 @@ interface Pin {
 const pinsOf = (id: string): readonly Pin[] =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
     .refusedThenDonePins
-const PINS = pinsOf('r305-rtd-removal-child-list-post-88cc4156a84e-fp')
+const PINS = [
+  ...pinsOf('r305-rtd-removal-child-list-post-88cc4156a84e-fp'),
+  ...pinsOf('r305-rtd-removal-child-post-answer-88cc4156a84e-fp'),
+]
 
 for (const p of PINS)
   test(`${p.side === 'tp' ? 'TP twin' : 'FP pin'}: ${p.id}`, () => {

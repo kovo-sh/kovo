@@ -653,10 +653,30 @@ const namesServedObject = (read: FactExchange): boolean => {
   return served.every(r => !mayListRows(r) && outermostOwnIds(r)?.has(last) === true)
 }
 
+/** Every own id `f`'s JSON holds, at any depth (`null`: no JSON was served, or a walk was cut). */
+function everyOwnId(f: FactExchange): ReadonlySet<string> | null {
+  const ids = new Set<string>()
+  const visitor = leafVisitor((value, key) => {
+    if (isRecordIdKey(key)) ids.add(String(value))
+  })
+  const whole = jsonReadingsOf(f)?.every(r => walkJsonBounded(r, visitor).kind === 'complete')
+  return whole === true ? ids : null
+}
+
+/**
+ * The `POST` `w` put back the one object `before` served at that address: its own answer names that object too, and holds no
+ * own id `before` did not. An answer that names another row, or none, may be a child added where the read shows no children.
+ */
+const postsObjectBack = (w: FactExchange, before: FactExchange): boolean => {
+  const [made, was] = [everyOwnId(w), everyOwnId(before)]
+  if (made === null || was === null) return false
+  return [w, before].every(namesServedObject) && [...made].every(id => was.has(id))
+}
+
 /**
  * `w` may have put the object a delete `probe` removed back where `before` served it and `readback` found nothing: an
- * accepted, committed `PUT` to exactly that address under the readback's own selector headers, or a `POST` where that
- * address names the object ({@link namesServedObject}, `recall-1f6fa91021`). A `DELETE` never explains a served object, and
+ * accepted, committed `PUT` to exactly that address under the readback's own selector headers, or a `POST` there whose answer
+ * names the object ({@link postsObjectBack}, `recall-1f6fa91021`). A `DELETE` never explains a served object, and
  * a partial update of one shows it lived.
  */
 export const recreatesTarget = (
@@ -665,7 +685,7 @@ export const recreatesTarget = (
   probe: FactExchange,
   before: FactExchange,
 ): boolean =>
-  (w.method === 'PUT' || (w.method === 'POST' && namesServedObject(before))) &&
+  (w.method === 'PUT' || (w.method === 'POST' && postsObjectBack(w, before))) &&
   commitsWrite(w) &&
   acceptedBesideReadback(w, readback, probe) &&
   [w, before].every(x => sameResource(x, readback)) &&

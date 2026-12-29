@@ -8,7 +8,8 @@
  * variant per place the rows are served:
  *   - `beside_object`: a list beside the object;
  *   - `first_child`: that list, empty until the `POST`;
- *   - `inside_object`: a member of the object itself.
+ *   - `inside_object`: a member of the object itself;
+ *   - `unlisted`: nowhere, so only the `POST`'s own answer names the child.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'same_tenant_refused_then_done', input }`, replayed by
@@ -28,7 +29,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DP_VARIANTS = {
-  appendChildAtObject: ['beside_object', 'first_child', 'inside_object'],
+  appendChildAtObject: ['beside_object', 'first_child', 'inside_object', 'unlisted'],
 } as const
 type V = (typeof R305_DP_VARIANTS)['appendChildAtObject'][number]
 
@@ -39,6 +40,7 @@ const SERVED: { readonly [K in V]: (object: Rec, rows: readonly Rec[], added: Re
   beside_object: (object, rows) => ({ object, children: rows }),
   first_child: (object, rows, added) => ({ object, children: rows.filter(r => r === added) }),
   inside_object: (object, rows) => ({ ...object, children: rows }),
+  unlisted: object => object,
 }
 
 const answering = (ex: Rec, json: Rec): Rec => ({

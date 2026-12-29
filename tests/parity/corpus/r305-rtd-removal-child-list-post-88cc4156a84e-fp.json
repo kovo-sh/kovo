@@ -1647,9 +1647,9 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"c2\"}",
+            "responseBody": "{\"id\":\"i2\"}",
             "responseJson": {
-              "id": "c2"
+              "id": "i2"
             }
           },
           {
