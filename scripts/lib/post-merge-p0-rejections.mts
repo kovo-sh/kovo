@@ -6,12 +6,12 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { reviewRejectsDir } from './kernel-review-reject-log.mts'
+import { reviewRejectsDir, reviewRejectStream } from './kernel-review-reject-log.mts'
 import { p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import type { LedgerRecord } from './post-merge-review-ledger.mts'
 
 export interface P0Rejection {
-  /** The saved file's name: `<stream>-<short head>.md`. */
+  /** The saved file's name: `<stream>-<short head>.md`, or `<stream>-unknown-head.md` when git could not resolve the head. */
   readonly name: string
   readonly text: string
 }
@@ -40,8 +40,10 @@ export function p0Rejections(
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw err
   }
-  const isOurs = (name: string): boolean =>
-    name.endsWith('.md') && streams.includes(name.slice(0, name.lastIndexOf('-')))
+  const isOurs = (name: string): boolean => {
+    const stream = reviewRejectStream(name)
+    return stream !== null && streams.includes(stream)
+  }
   return names
     .filter(isOurs)
     .map(name => ({ name, at: statSync(join(dir, name)).mtimeMs }))
