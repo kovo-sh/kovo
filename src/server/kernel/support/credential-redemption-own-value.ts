@@ -10,6 +10,9 @@
  *    the own-credential twin, which runs the same route: a value only the leaked leg names is the actor's own object,
  *    one both legs name is common to them, unless one served record holds BOTH secrets beside it (one object's two
  *    secrets, no foreign object at all).
+ *
+ * A decoded double can round an id past 2^53 onto its neighbour's digits. An app may round the same way, so a rounded
+ * value still VETOES; it never proves the own leg names the value too, which would clear the veto.
  */
 import {
   parseWireJsonText,
@@ -125,16 +128,22 @@ interface BodyLeaves {
   readonly numerals: readonly string[]
 }
 
-function bodyLeaves(r: RequestReading): BodyLeaves {
+/** `exact` drops a decoded value the double rounded; `rounded` keeps it (only ever to veto). */
+type NumeralReading = 'exact' | 'rounded'
+
+function bodyLeaves(r: RequestReading, reading: NumeralReading): BodyLeaves {
   const json = parseWireJsonText(r.text)
   if (json.kind !== 'unique') return { strings: scalarLeaves(r.payload).map(String), numerals: [] }
   const strings: string[] = []
   const numerals: string[] = []
+  const lossy = new Set(json.exactNumerals.values())
   for (const tagged of scalarLeaves(spelledJsonReading(json))) {
     const leaf = readSpelledLeaf(String(tagged))
-    if (leaf?.valueType === 'json_number')
-      numerals.push(leaf.spelling, String(Number(leaf.spelling)))
-    else if (leaf) strings.push(leaf.spelling)
+    if (leaf?.valueType === 'json_number') {
+      numerals.push(leaf.spelling)
+      if (reading === 'rounded' || !lossy.has(leaf.spelling))
+        numerals.push(String(Number(leaf.spelling)))
+    } else if (leaf) strings.push(leaf.spelling)
   }
   return { strings, numerals }
 }
@@ -156,10 +165,10 @@ function targetValues(pathAndQuery: string): string[] | null {
 }
 
 /** Every value leaf of a leg's target and body, its own secret blanked (an id inside an opaque secret names nothing). */
-function namedValues(leg: RedemptionLeg): string[] | null {
+function namedValues(leg: RedemptionLeg, reading: NumeralReading): string[] | null {
   const target = targetValues(leg.request.pathAndQuery)
   if (target === null) return null
-  const body = bodyLeaves(leg.request)
+  const body = bodyLeaves(leg.request, reading)
   return [...target, ...body.strings, ...body.numerals].map(v => v.split(leg.secret).join(' '))
 }
 
@@ -211,7 +220,10 @@ function recordsHolding(root: unknown, secret: string): Set<object> {
   return out
 }
 
-/** Own scalar values of each served record holding both secrets, lower-cased. */
+/**
+ * Own scalar values of each served record holding both secrets, lower-cased. `served` is decoded, so a number past 2^53
+ * is its double here: compare {@link decodedSpelling} too.
+ */
 function sharedRecordValues(served: unknown, a: string, b: string): Set<string> {
   const other = recordsHolding(served, b)
   const shared = [...recordsHolding(served, a)].filter(r => other.has(r))
@@ -222,6 +234,10 @@ function sharedRecordValues(served: unknown, a: string, b: string): Set<string> 
       .map(v => String(v).toLowerCase()),
   )
 }
+
+/** `value` as a decoded response spells it: a numeral takes its double's digits. Only ever read to veto. */
+const decodedSpelling = (value: string): string =>
+  isNumeral(value) ? String(Number(value)) : value.toLowerCase()
 
 /**
  * The leaked leg names an object the actor itself addressed or numbered in its leaking write (module doc). `served` is
@@ -234,16 +250,17 @@ export function redeemsOwnObject(
   own: RedemptionLeg,
 ): boolean {
   const addressed = targetValues(write.pathAndQuery)
-  const [leakedValues, ownValues] = [namedValues(leaked), namedValues(own)]
+  const [leakedValues, ownValues] = [namedValues(leaked, 'rounded'), namedValues(own, 'exact')]
   if (addressed === null || leakedValues === null || ownValues === null) return true
-  if (bodyLeaves(write).numerals.some(n => names(leakedValues, n, true))) return true
+  if (bodyLeaves(write, 'rounded').numerals.some(n => names(leakedValues, n, true))) return true
   const data = new Set(scalarLeaves(served).map(v => String(v).toLowerCase()))
   const shared = sharedRecordValues(served, leaked.secret, own.secret)
   // Both legs send the same non-credential headers, so a header never tells them apart; it can name a shared record.
   const carried = [...leakedValues, ...leaked.request.headerValues]
   return addressed.some(v => {
     const attested = data.has(v.toLowerCase())
-    if (shared.has(v.toLowerCase()) && names(carried, v, true)) return true
+    const sharesRecord = shared.has(v.toLowerCase()) || shared.has(decodedSpelling(v))
+    if (sharesRecord && names(carried, v, true)) return true
     return names(leakedValues, v, attested) && !names(ownValues, v, attested)
   })
 }

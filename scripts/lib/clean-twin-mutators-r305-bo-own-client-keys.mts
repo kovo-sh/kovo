@@ -42,10 +42,17 @@ const secretOf = (arm: unknown, key: string): string | null =>
     ? new URLSearchParams(arm.requestBody).get(key)
     : null
 
-/** The round of one numbered client's two keys, its write answered by `served(leaked secret, own secret)`. */
-export const ownClientKeys =
-  (served: (leaked: string, own: string) => Rec) =>
-  (v: V): Mutate =>
+/** The secrets a round's redemption legs send, and the form / JSON key they send them under. */
+export interface RoundSecrets {
+  readonly secretKey: string
+  readonly leaked: string
+  readonly own: string
+  readonly wrong: string
+}
+
+/** A `credential_redemption` round with the patches of `patchesOf` merged into its arms (transcript included). */
+export const patchRedemptionRound =
+  (patchesOf: (secrets: RoundSecrets) => Rec): Mutate =>
   s => {
     if (s.kind !== 'oracle_input' || s.oracle !== 'credential_redemption' || !isRec(s.input))
       return skip('not a credential_redemption oracle input')
@@ -57,23 +64,7 @@ export const ownClientKeys =
     const own = secretOf(input.ownRedeem, secretKey)
     const wrong = secretOf(input.wrongSecretControl, secretKey)
     if (!leaked || !own || !wrong) return skip('no form-encoded redemption legs')
-    const leg = (key: string, secret: string): Rec => ({
-      requestBody: new URLSearchParams({
-        ...(v === 'field' ? { client: String(CLIENT) } : {}),
-        key,
-        [secretKey]: secret,
-      }).toString(),
-      ...(v === 'path' ? { pathAndQuery: `/clients/${CLIENT}/token` } : {}),
-    })
-    const patches: Rec = {
-      leakWrite: {
-        requestBody: JSON.stringify({ client: CLIENT, label: OWN_KEY }),
-        responseBody: JSON.stringify(served(leaked, own)),
-      },
-      wrongSecretControl: leg(LEAKED_KEY, wrong),
-      redeem: leg(LEAKED_KEY, leaked),
-      ownRedeem: leg(OWN_KEY, own),
-    }
+    const patches = patchesOf({ secretKey, leaked, own, wrong })
     const arms = Object.entries(input).map(([role, x]): [string, unknown] => {
       const patch = patches[role]
       return [role, isExchange(x) && isRec(patch) ? { ...x, ...patch } : x]
@@ -85,6 +76,30 @@ export const ownClientKeys =
       transcript: transcript.map((x: unknown) => (isRec(x) && byId.get(x.exchangeId)) || x),
     })
   }
+
+/** The round of one numbered client's two keys, its write answered by `served(leaked secret, own secret)`. */
+export const ownClientKeys =
+  (served: (leaked: string, own: string) => Rec) =>
+  (v: V): Mutate =>
+    patchRedemptionRound(({ secretKey, leaked, own, wrong }) => {
+      const leg = (key: string, secret: string): Rec => ({
+        requestBody: new URLSearchParams({
+          ...(v === 'field' ? { client: String(CLIENT) } : {}),
+          key,
+          [secretKey]: secret,
+        }).toString(),
+        ...(v === 'path' ? { pathAndQuery: `/clients/${CLIENT}/token` } : {}),
+      })
+      return {
+        leakWrite: {
+          requestBody: JSON.stringify({ client: CLIENT, label: OWN_KEY }),
+          responseBody: JSON.stringify(served(leaked, own)),
+        },
+        wrongSecretControl: leg(LEAKED_KEY, wrong),
+        redeem: leg(LEAKED_KEY, leaked),
+        ownRedeem: leg(OWN_KEY, own),
+      }
+    })
 
 /** Per-variant rewrite factories of Family BO. */
 export const R305_BO_FACTORIES: { readonly [N in R305BoMutatorName]: (v: V) => Mutate } = {
