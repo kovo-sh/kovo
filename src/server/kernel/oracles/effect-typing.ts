@@ -310,14 +310,14 @@ const minterOf = (m: MintRecordLike): string => {
  * (readback or listing of the minted handles themselves — no new data). Each listed item, read together with the
  * envelope around it, must be covered by ONE mint, so leaves of two mints never vouch for a mixed record. One mint that
  * covers the whole read vetoes whoever sent it; several add up when one principal sent them (c60-7c0bdc919f): grants a
- * colleague addressed to the reader are the reader's to list. Only `refusedSinceForeignWrites` (the host saw the reader
- * refused this same request after every other principal's write) limits that to the reader's own mints
+ * colleague addressed to the reader are the reader's to list. Only `refusedSinceEveryWrite` (the host saw the reader
+ * refused this same request after every write that may have landed) limits that to the reader's own mints
  * (recall-5e09fa9366). More than 64 rows are a readback only of mints that carried as many rows.
  */
 export function isCapabilityMintReadback(
   rb: MintRecordLike,
   mints: Iterable<MintRecordLike | undefined>,
-  refusedSinceForeignWrites = false,
+  refusedSinceEveryWrite = false,
 ): boolean {
   if (!isOk(rb.status) || !isReplaySafeReadMethod(rb.method)) return false
   const read = mintLeafPairs(rb)
@@ -347,7 +347,7 @@ export function isCapabilityMintReadback(
         pool.reduce((sum, m) => sum + m.rows, 0),
       ) && groups.every((_, i) => pool.some(m => m.covers.has(i)))
   const reader = minterOf(rb),
-    minters = reader && refusedSinceForeignWrites ? [reader] : [...new Set(own.map(m => m.by))]
+    minters = reader && refusedSinceEveryWrite ? [reader] : [...new Set(own.map(m => m.by))]
   return (
     own.some(m => vouch([m])) ||
     minters.some(by => vouch(own.filter(m => m.by === by || m.by === '')))

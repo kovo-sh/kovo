@@ -117,11 +117,11 @@ function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
 
 /**
  * Whether a declared control shows `read`'s own principal refused the same request on the state `read` was served from:
- * sent after every write another principal may have landed before `read`, and done before `read` was sent. A refusal
- * that predates such a write proves nothing: the write may be what entitled the reader. A `401` refuses the credential,
- * not the principal.
+ * sent after every write that may have landed before `read`, and done before `read` was sent. A refusal that predates
+ * such a write proves nothing: the write may be what entitled the reader, whoever sent it (a grant by a colleague, or
+ * the reader accepting one). A `401` refuses the credential, not the principal.
  */
-function refusedSinceForeignWrites(
+function refusedSinceEveryWrite(
   c: ReceiptCtx,
   attackerTenants: ReadonlySet<string>,
   read: Ex,
@@ -153,7 +153,7 @@ function refusedSinceForeignWrites(
     )
   if (refusals.length === 0) return false
   const writes = [...c.exMap.values()].filter(
-    e => e !== read && !isReader(e) && !follows(e, read) && isMutationPossiblyLanded(e),
+    e => e !== read && !follows(e, read) && isMutationPossiblyLanded(e),
   )
   return refusals.some(ctl => writes.every(w => follows(ctl, w)))
 }
@@ -230,7 +230,7 @@ export function verifyTerminalImpactGate(
     return failUnproven(MA_PROOF_REQUIRED)
   const citedSteps = c.chainExs.map(e => e.step),
     isMintReadback = (e: Ex): boolean =>
-      isCapabilityMintReadback(e.step, citedSteps, refusedSinceForeignWrites(c, attackerTenants, e))
+      isCapabilityMintReadback(e.step, citedSteps, refusedSinceEveryWrite(c, attackerTenants, e))
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>

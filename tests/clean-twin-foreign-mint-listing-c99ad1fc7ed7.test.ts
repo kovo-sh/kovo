@@ -1,7 +1,7 @@
 /**
  * @kernel R3-05 rule 8 closed loop for P0 kernel-r305-qa-05f3-effect-t-a1a6139e5580-p0-c42989aedd: a member listing two
  * grants a colleague had shared with them confirmed on a refusal that predated the grants. The finding stands only when
- * the member was refused after every write of another principal.
+ * the member was refused after every write that may have landed, their own included.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
