@@ -18,7 +18,7 @@ import {
 } from './pool-headroom.mjs'
 import { billedProfile, inflightWeight } from './pool-headroom.mjs'
 import { drainUnhealthyGateNodes, dropUnhealthyNodes } from './gate-worker-health.mts'
-import { selectWithPlacementSpread } from './pool-placement-spread.mts'
+import { liveGateLeases, selectWithPlacementSpread } from './pool-placement-spread.mts'
 import type { Inflight, PoolNode } from './pool-placement-spread.mts'
 import { partitionByCapability } from './pool-capabilities.mts'
 import { withCodexSoftAffinity } from './codex-headroom-spill.mts'
@@ -90,9 +90,15 @@ export function admissionFloor(jobKind: string | JobProfile): number {
   return isGatePriorityKind(jobKind) ? GATE_PRIORITY_ADMISSION_RATIO : STANDARD_ADMISSION_RATIO
 }
 
-/** Node-role split (pool-profiles `partitionByNodeRole`) of `nodes` for a job of resolved `profile`. */
-function partitionByJobRole<N extends PlacementNode>(nodes: readonly N[], profile: JobProfile) {
-  return partitionByNodeRole(nodes, profile.workloadClass ?? 'worker')
+/** Node-role split (pool-profiles `partitionByNodeRole`) of `nodes` for a `jobKind` job of resolved `profile`. */
+function partitionByJobRole<N extends PlacementNode>(
+  nodes: readonly N[],
+  jobKind: unknown,
+  profile: JobProfile,
+  inflightByNode: Readonly<Record<string, NodeInflight>>,
+) {
+  const workloadClass = profile.workloadClass ?? 'worker'
+  return partitionByNodeRole(nodes, { jobKind, workloadClass }, inflightByNode)
 }
 
 /**
@@ -120,16 +126,19 @@ export function gateHostNodes<N extends PlacementNode>(
 }
 
 /**
- * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined / drained hosts for a gate class. Every
+ * The nodes whose role admits `jobKind` (GATE-NODE a) under the live leases `inflightByNode` (pool-headroom
+ * `leaseInflight`; `{}`: the nodes that could ever take it), minus quarantined / drained hosts for a gate class. Every
  * placement path that skips `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
  * filters its candidates through this first.
  */
 export function roleAdmittedNodes<N extends PlacementNode>(
   nodes: readonly N[],
   jobKind: string,
+  inflightByNode: Readonly<Record<string, NodeInflight>>,
 ): readonly N[] {
   const profile = resolveProfile(jobKind)
-  return gateHostNodes(partitionByJobRole(nodes, profile).admitted, profile, process.env)
+  const { admitted } = partitionByJobRole(nodes, jobKind, profile, inflightByNode)
+  return gateHostNodes(admitted, profile, process.env)
 }
 
 /**
@@ -174,26 +183,25 @@ export function selectNode(
   const placeable = all.filter(n => !isBrokerNode(n))
   const parked = all.filter(isBrokerNode).map(n => ({ node: n.name, reason: BROKER_NODE_REASON }))
   const { capable: capableAny, rejected: incapable } = partitionByCapability(placeable, requiredCap)
-  // Node roles (pool-profiles NODE_ROLES, GATE-NODE a): a merge_checks_first node refuses every non-merge class.
-  const roles = partitionByJobRole(capableAny, profile)
+  // Node roles (pool-profiles NODE_ROLES, GATE-NODE a): what a merge_checks_first node admits, holds or refuses.
+  const roles = partitionByJobRole(capableAny, jobKind, profile, inflightByNode)
   // Codex soft affinity (lib/codex-headroom-spill.mts): for a non-Codex job the codex-reserved nodes rank as if they
   // carried CODEX_SOFT_AFFINITY_LEASES more leases, so free non-attested nodes win and a loaded one spills (rank only).
   const capable = withCodexSoftAffinity(roles.admitted, { jobKind, requiredCap })
-  const rejected = [...parked, ...incapable, ...roles.refused]
+  const rejected = [...parked, ...incapable, ...roles.refused, ...roles.waiting]
+  // A node that takes the job once its gate ends is worth a re-poll: never a refusal, never `no_eligible_node`.
+  const [held] = roles.waiting
+  if (capable.length === 0 && held)
+    return { action: 'wait', reason: held.reason, bestHeadroom: null, bestNode: null, rejected }
   // Every capable node refused by role is permanent (no re-probe heals it): refuse so pollers stop instead of waiting.
   if (capable.length === 0 && roles.refused.length > 0)
     return { action: 'refuse', reason: roles.refused[0].reason, rejected }
   const tiered = { ...rest, minHeadroom, gateDemand }
   // rank-only spread
-  const pick = (ns: readonly PlacementNode[]) =>
-    selectWithPlacementSpread(
-      [...ns],
-      profile,
-      jobKind,
-      inflightByNode,
-      tiered,
-    ) as PlacementDecision
-  const decide = (cands: readonly PlacementNode[]) => {
+  const pickAs = (prof: JobProfile) => (ns: readonly PlacementNode[]) =>
+    selectWithPlacementSpread([...ns], prof, jobKind, inflightByNode, tiered) as PlacementDecision
+  const decide = (cands: readonly PlacementNode[], prof: JobProfile = profile) => {
+    const pick = pickAs(prof)
     const base = pick(cands)
     // Gate kinds score `local` minus its coordinator reserve (non-pool cores) against every admitted remote.
     const scored = isGatePriorityKind(jobKind)
@@ -205,11 +213,21 @@ export function selectNode(
       ? rankGateRemotes(cands, scored, inflightByNode, pick, rankOpts)
       : scored
   }
-  // Merge checks try the idle (no live gate lease) merge_checks_first nodes first; the full capable set decides when
+  // Merge checks try the idle (no live merge-gate lease) merge_checks_first nodes first; the full capable set decides when
   // none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
   const first = idlePreferredGateNodes(roles.preferred, inflightByNode)
   const roleFirst = first.length > 0 && first.length < capable.length ? decide(first) : null
-  const d = roleFirst?.action === 'place' ? roleFirst : placeOnFloor(decide(capable), capable)
+  // A pre-queue check running on such a node yields its CPU to the merge check (advisory lane), so its load never sends
+  // the merge check elsewhere: short of CPU only, the node still takes it (reason `floor`).
+  const shared = first.filter(n => liveGateLeases(inflightByNode[n.name]) > 0)
+  const besideCheck =
+    roleFirst?.action !== 'place' && shared.length > 0
+      ? placeOnFloor(decide(shared, { ...profile, cpuFloor: true }), shared)
+      : null
+  const placedFirst = [roleFirst, besideCheck].find(p => p?.action === 'place')
+  const chosen = placedFirst ?? placeOnFloor(decide(capable), capable)
+  const d =
+    held && chosen.reason === 'no_eligible_node' ? { ...chosen, reason: held.reason } : chosen
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
