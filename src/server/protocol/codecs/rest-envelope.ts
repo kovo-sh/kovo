@@ -11,7 +11,7 @@
  */
 import { isBareEnvelope, isEmptyMember } from '../../core/http/wire-failure-token.ts'
 import type { OutcomeFacts, TargetOutcome } from '../operation-types.ts'
-import { type EnvelopeHit, hitFacts } from '../wire-error.ts'
+import { type EnvelopeHit, hitFacts } from '../error-object.ts'
 
 /** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
 export type EnvelopeOutcomeSource = 'envelope' | 'frame'
@@ -50,10 +50,14 @@ export interface EnvelopeClassifiers {
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'status',
   'statusCode',
+  'httpStatus',
   'code',
+  'errorCode',
   'message',
   'msg',
+  'errorMessage',
   'error',
+  'err',
   'errors',
   'error_description',
   'detail',
@@ -77,7 +81,7 @@ export const ENVELOPE_SLOT_FOLD: ReadonlyMap<string, string> = new Map(
   [...ENVELOPE_KEYS].map(k => [k.toLowerCase(), k]),
 )
 /** Case- and `_` / `-`-insensitive member name (`correlation_id`, `Trace-Id`, `requestId` -> `correlationid`, ...). */
-const foldMemberSeparators = (k: string): string =>
+export const foldMemberSeparators = (k: string): string =>
   k.toLowerCase().replaceAll('_', '').replaceAll('-', '')
 const ENVELOPE_SEPARATOR_FOLD: ReadonlySet<string> = new Set(
   [...ENVELOPE_KEYS].filter(k => k !== 'data').map(foldMemberSeparators),
@@ -110,6 +114,8 @@ type ErrorEnvelopeKind = Exclude<EnvelopeOutcome['kind'], 'mixed'>
 /**
  * Kind of a JSON object as an error envelope (`success:false`, `ok:false`, truthy `error` other than `0`/`"0"`, non-empty
  * `errors`). `status` / `code` / `message` markers count only on a bare envelope, so `{ id, owner, status: "denied" }` stays ok;
+ * `errorCode` / `errorMessage` / `httpStatus` read as `code` / `message` / `statusCode`, and `err` counts beside a record only
+ * when it carries a recognized error (a record may hold an `err` scalar of its own);
  * a bare `{ code: 40001, msg }` with no substantive `data` is `opaque_error` ({@link isHttpErrorFamilyCode}): always
  * `error`, never classified, so its `type` / `status` / `detail` / `reason` siblings cannot mint a 2xx denial (R3-05).
  */
@@ -126,21 +132,23 @@ function errorEnvelopeKind(
   )
   if (Array.isArray(json.errors) && json.errors.length > 0)
     return kind(bare || json.errors.some(e => cls.recognizedError(e)))
+  if (!FALSY_ERROR_VALUES.includes(json.err) && !isEmptyMember(json.err))
+    if (bare || cls.recognizedError(json.err)) return 'classified'
   if (!bare) return 'none'
-  if (
-    (typeof json.status === 'number' && json.status >= 400) ||
-    (typeof json.statusCode === 'number' && json.statusCode >= 400)
-  )
-    return 'classified'
+  const statuses = [json.status, json.statusCode, json.httpStatus]
+  if (statuses.some(status => typeof status === 'number' && status >= 400)) return 'classified'
   if (
     typeof json.status === 'string' &&
     (cls.code(json.status) !== null || cls.failureToken(json.status))
   )
     return 'classified'
   if (cls.substantive(json.data)) return 'none'
-  if ((cls.code(json.code) ?? cls.text(json.message ?? json.msg)) !== null) return 'classified'
-  if (![json.message, json.msg].some(m => typeof m === 'string' && m.trim() !== '')) return 'none'
-  return isHttpErrorFamilyCode(json.code) ? 'opaque_error' : 'prose_only'
+  const codes = [json.code, json.errorCode]
+  const prose = [json.message, json.msg, json.errorMessage]
+  if (codes.some(c => cls.code(c) !== null)) return 'classified'
+  if (cls.text(prose.find(m => m !== undefined && m !== null)) !== null) return 'classified'
+  if (!prose.some(m => typeof m === 'string' && m.trim() !== '')) return 'none'
+  return codes.some(isHttpErrorFamilyCode) ? 'opaque_error' : 'prose_only'
 }
 
 /**
@@ -182,6 +190,7 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
       const hit = cls.worstErrorHit([
         env,
         env.error,
+        env.err,
         ...(Array.isArray(env.errors) ? env.errors : []),
       ])
       // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
@@ -196,22 +205,23 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
 }
 
 /** The members that carry the refusal hit itself (its error object / error list), never a served record. */
-const isFailureCarrier = (k: string): boolean => k === 'error' || k === 'errors'
+const isFailureCarrier = (k: string): boolean => k === 'error' || k === 'errors' || k === 'err'
 /**
  * The envelope carries a record: a substantive `data` payload member; a substantive structured (object / array) value
  * under any other envelope-grammar member but the failure carriers (c60-dc4b0b2759: `details` / `detail` / `reason` /
  * ... may hold the served record whatever the envelope declares: the grammar names a member, never makes a structured
- * value metadata); or, unless the envelope declares its own failure (`ok: false` / `success: false`: its other members
- * are that failure's metadata, e.g. a lockout countdown or a challenge nonce), a substantive member outside the
- * envelope grammar (scalar separator metadata such as `request_id` excluded).
+ * value metadata); a substantive structured value under a member the grammar does not name, whatever the envelope declares
+ * (`{ ok: false, error: 'FORBIDDEN', user: { .. } }` served the user); or, unless the envelope declares its own failure
+ * (`ok: false` / `success: false`: its other scalars are that failure's metadata, e.g. a lockout countdown or a challenge
+ * nonce), a substantive scalar outside the envelope grammar (separator metadata such as `request_id` excluded).
  */
 const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): boolean => {
   if (cls.substantive(env.data)) return true
   const declared = env.success === false || env.ok === false
   return Object.entries(env).some(([k, v]) => {
     if (isFailureCarrier(k) || !cls.substantive(v)) return false
-    if (ENVELOPE_KEYS.has(k)) return typeof v === 'object' && v !== null
-    return !declared && !isScalarEnvelopeMetadata(k, v)
+    if (typeof v === 'object' && v !== null) return true
+    return !declared && !ENVELOPE_KEYS.has(k) && !isScalarEnvelopeMetadata(k, v)
   })
 }
 
@@ -232,7 +242,7 @@ const dropsRecord = (
   })
 
 const slotOf = (k: string): string | undefined => ENVELOPE_SLOT_FOLD.get(k.toLowerCase())
-/** An error / error-list member name in any case (`Error`, `ERRORS`). */
+/** An error / error-list member name in any case (`Error`, `ERRORS`, `err`). */
 export const isErrorMember = (k: string): boolean => isFailureCarrier(slotOf(k) ?? k)
 /** The record carries a live error member (`error` / `Errors`: any case, neither falsy nor empty). */
 const declaresError = (rec: Record<string, unknown>): boolean =>
