@@ -102,18 +102,23 @@ const ALNUM_RUN = /[A-Za-z0-9]+/g
 /** The shortest value the credential-carrier scan compares: a shorter one coincides with unrelated text. */
 const MIN_CREDENTIAL_CHARS = 8
 
+/** `text` with every (nested) percent escape of a printable ASCII octet decoded. */
+const percentDecoded = (text: string): string =>
+  text.replace(NESTED_PERCENT_ESCAPE, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+
 /**
  * c60-6e3b2aa8fedc: the values a longer response literal embeds (a URL query value or path segment, a scheme-prefixed
  * value), read raw and percent-decoded. Each alphanumeric run of an unreserved run opens one candidate: the shortest
  * text from there that ends with a run and is long enough to compare. Any longer value opening there starts with it,
- * so a sent text holding none of the candidates holds no value delimited inside the literal.
+ * so a sent text holding none of the candidates holds no unreserved value delimited inside the literal. A value with
+ * any other spelling (base64 `+` and `/`, spaced groups, no delimiter) is matched from the probe's side instead
+ * (`presented` in `outOfBandCredential`).
  */
 function embeddedValues(literal: string): string[] {
-  const decoded = literal.replace(NESTED_PERCENT_ESCAPE, (_, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  )
   const out: string[] = []
-  for (const [text] of `${literal}\n${decoded}`.matchAll(UNRESERVED_RUN)) {
+  for (const [text] of `${literal}\n${percentDecoded(literal)}`.matchAll(UNRESERVED_RUN)) {
     const runs = [...text.matchAll(ALNUM_RUN)].map(m => [m.index, m.index + m[0].length] as const)
     runs.forEach(([start], i) => {
       for (let j = i; j < runs.length; j += 1) {
@@ -230,8 +235,16 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     const carried = (v: string): boolean =>
       v.trim().length >= MIN_CREDENTIAL_CHARS &&
       carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim())
+    // Whole values the probe presents (body fields, path segments): a literal holding one may be where it was read.
+    const presented = [
+      ...requestBodyFields(step).map(([, v]) => (v ?? '').trim()),
+      ...raw.split('/').map(percentDecoded),
+    ].filter(v => v.length >= MIN_CREDENTIAL_CHARS)
     // A literal of an unseen response, or a value embedded in one, that the probe carries: an unseen credential value.
-    const unseenCarried = (v: string): boolean => carried(v) || embeddedValues(v).some(carried)
+    const unseenCarried = (v: string): boolean =>
+      carried(v) ||
+      embeddedValues(v).some(carried) ||
+      presented.some(p => v.includes(p) || percentDecoded(v).includes(p))
     if (
       others.some(
         e => unseenResponse(e.step) && (responseSecrets(e.step) ?? []).some(unseenCarried),

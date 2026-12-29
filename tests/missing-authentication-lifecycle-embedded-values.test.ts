@@ -80,6 +80,28 @@ test('FP: a value embedded in a longer literal of an unread response vetoes the 
   assert.match(vetoOf(`${LINK}/j?t=v1.k7Q-w92-LmX`, 'k7Q-w92-LmX') ?? '', /unread/)
 })
 
+test('FP: an embedded value outside the unreserved alphabet, or with no delimiter, vetoes the probe that presents it', () => {
+  const base64 = 'aB3x+dE5fG/hJ7k9Q'
+  const spaced = 'ab3x de5f hj7k'
+  for (const [literal, sent] of [
+    [`Ticket ${base64}`, base64],
+    [`${LINK}/j?t=${base64}`, base64],
+    [`${LINK}/j?t=${encodeURIComponent(base64)}`, base64],
+    [`Code: ${spaced}`, spaced],
+    [`${LINK}/j?t=%E2%80%94${T}`, T],
+  ] as const) {
+    assert.match(vetoOf(literal, sent) ?? '', /unread/, literal)
+    assert.match(
+      vetoOf(literal, 'hi', `/api/notes/${encodeURIComponent(sent)}`) ?? '',
+      /unread/,
+      literal,
+    )
+    assert.equal(vetoOf(literal, 'zQ8w+rT2yU/iO4p6S'), null, literal)
+  }
+  // A link to the probed route itself is no presented value.
+  assert.equal(vetoOf(`${LINK}/api/notes`, 'hello'), null)
+})
+
 test('TP twin: an unread response the probe presents no value of leaves the probe anonymous', () => {
   for (const literal of [
     `${LINK}/j?t=${T}`,
