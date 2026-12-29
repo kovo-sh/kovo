@@ -107,29 +107,41 @@ function legacyVerdictOf(
   }
 }
 
+const legacyProofFields = {
+  ...proofFields,
+  outcome: z.enum([
+    'confirmed',
+    'enforced_control',
+    'not_applicable',
+    'blocked_missing_prereq',
+    'transient_error',
+    'open',
+  ]),
+  receiptId: text.nullable(),
+}
+const settledProofSchema = z.strictObject({
+  ...legacyProofFields,
+  settlement: legacySettlementSchema,
+})
+
 /** A version-3 proof spelled its verdict in three fields; ones that disagree refuse the row. */
-const legacyProofSchema = z
-  .strictObject({
-    ...proofFields,
-    outcome: z.string(),
-    settlement: legacySettlementSchema,
-    receiptId: text.nullable(),
-  })
-  .transform(({ outcome, settlement, receiptId, ...proof }, ctx) => {
-    const verdict = legacyVerdictOf(settlement, receiptId)
-    const agrees =
-      verdict !== null &&
-      surfaceOutcomeOf(verdict) === outcome &&
-      (verdict.kind === 'confirmed') === (receiptId !== null)
-    if (agrees) return { ...proof, attestedOwners: [], verdict }
-    ctx.addIssue({ code: 'custom', message: 'verdict fields disagree' })
-    return z.NEVER
-  })
+function liftLegacyProof(
+  { outcome, settlement, receiptId, ...proof }: z.infer<typeof settledProofSchema>,
+  ctx: z.RefinementCtx,
+) {
+  const verdict = legacyVerdictOf(settlement, receiptId)
+  const agrees =
+    verdict !== null &&
+    surfaceOutcomeOf(verdict) === outcome &&
+    (verdict.kind === 'confirmed') === (receiptId !== null)
+  if (agrees) return { ...proof, attestedOwners: [], verdict }
+  ctx.addIssue({ code: 'custom', message: 'verdict fields disagree' })
+  return z.NEVER
+}
+const legacyProofSchema = settledProofSchema.transform(liftLegacyProof)
 
 /** The settlement a version-2 outcome names. Its `open` never said whether a kernel judged the round: read as unjudged. */
-function settlementOfOutcome(
-  outcome: ObligationOutcome,
-): z.infer<typeof legacySettlementSchema> {
+function settlementOfOutcome(outcome: ObligationOutcome): z.infer<typeof legacySettlementSchema> {
   switch (outcome) {
     case 'confirmed':
     case 'enforced_control':
@@ -147,20 +159,10 @@ function settlementOfOutcome(
 
 /** A version-2 proof is a version-3 one saved before it named its settlement. */
 const unsettledProofSchema = z
-  .strictObject({
-    ...proofFields,
-    outcome: z.enum([
-      'confirmed',
-      'enforced_control',
-      'not_applicable',
-      'blocked_missing_prereq',
-      'transient_error',
-      'open',
-    ]),
-    receiptId: text.nullable(),
-  })
-  .transform(p => ({ ...p, settlement: settlementOfOutcome(p.outcome) }))
-  .pipe(legacyProofSchema)
+  .strictObject(legacyProofFields)
+  .transform((p, ctx) =>
+    liftLegacyProof({ ...p, settlement: settlementOfOutcome(p.outcome) }, ctx),
+  )
 
 const operationFields = {
   origin: text,
