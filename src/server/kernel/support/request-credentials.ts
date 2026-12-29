@@ -257,18 +257,19 @@ export const repeatsHeaderName = (raw: {
  * compares equal, not even to the same placeholder.
  */
 export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
-  // c60-fce987ea7f G10: a case-variant repeat (`X-Org` + `x-org`) is two readings, never folded last-wins: it binds
-  // only a raw-identical repeat on the other side.
-  if (repeatsHeaderName(a) || repeatsHeaderName(b)) return rawNonCredPlane(a) === rawNonCredPlane(b)
   const am = nonCredPlane(a),
     bm = nonCredPlane(b)
+  // Masked first: a repeat elsewhere on the plane never makes a hidden value comparable.
   if (am === null || bm === null) return false
+  // c60-fce987ea7f G10: a case-variant repeat (`X-Org` + `x-org`) is two readings, never folded last-wins: it binds
+  // only the same repeat in the same order on the other side.
+  if (repeatsHeaderName(a) || repeatsHeaderName(b)) return rawNonCredPlane(a) === rawNonCredPlane(b)
   return am.size === bm.size && [...am].every(([k, v]) => bm.get(k) === v)
 }
 
 /**
  * The folded non-credential, non-volatile header plane (lowercase name -> trimmed value) apart from `skip`; `null` =
- * unreadable (a masked / redacted value). Callers reject a repeated header name before folding.
+ * unreadable (a masked / redacted value). Callers compare a repeated header name by {@link rawNonCredPlane}, never by fold.
  */
 function nonCredPlane(
   ex: HeaderPlane,
@@ -286,8 +287,9 @@ function nonCredPlane(
 }
 
 /**
- * The raw (unfolded) non-credential, non-volatile header entries apart from `skip`, raw names kept and sorted, as one
- * comparable key.
+ * The raw (unfolded) non-credential, non-volatile header entries apart from `skip`, raw names kept, as one comparable
+ * key. Different names compare in any order; repeats of one name keep their recorded order (RFC 9110 5.3: a first-wins
+ * and a last-wins server each read another value once it changes).
  */
 function rawNonCredPlane(
   ex: HeaderPlane,
@@ -295,11 +297,9 @@ function rawNonCredPlane(
 ): string {
   const isAuth = exchangeAuthHeaderPredicate(ex)
   const kept = Object.entries(ex.requestHeaders)
-    .filter(([k]) => {
-      const lk = k.trim().toLowerCase()
-      return lk !== '' && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk)
-    })
-    .map(([k, v]) => [k, v.trim()] as const)
+    .map(([k, v]) => [k.trim().toLowerCase(), k, v.trim()] as const)
+    .filter(([lk]) => lk !== '' && !isAuth(lk) && !isVolatileTransportHeader(lk) && !skip(lk))
+  // The sort is stable and keys on the folded name alone, so repeats of one name stay as recorded.
   return JSON.stringify(kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 }
 
@@ -447,8 +447,8 @@ function cookiePlanesBind(
  * caller's anti-forgery carrier and request-initiator context), the control carries exactly the probe's non-credential,
  * non-volatile headers with the same values. It never adds one (an extra selector or mode header may be what refused
  * it) nor swaps one; only an anonymous control (no credential header) may drop one (it sheds every custody carrier).
- * A repeated header name binds only a raw-identical repeat (an anonymous control may drop the whole name); a masked /
- * redacted value fails closed.
+ * A repeated header name binds only the same repeat in the same order (an anonymous control may drop the whole name); a
+ * masked / redacted value fails closed.
  */
 export function nonCredHeadersCover(
   probe: HeaderPlane,
@@ -456,14 +456,14 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
+  const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
+  if (p === null || c === null) return false
   if (repeatsHeaderName(probe) || repeatsHeaderName(control)) {
     // rk2: an anonymous control may drop a whole header name (every repeat of it), never fold or swap one it carries.
     const carried = new Set(Object.keys(control.requestHeaders).map(k => k.trim().toLowerCase()))
     const dropped = (lk: string): boolean => anonymous && !carried.has(lk)
     return rawNonCredPlane(probe, lk => skip(lk) || dropped(lk)) === rawNonCredPlane(control, skip)
   }
-  const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
-  if (p === null || c === null) return false
   if (![...c.keys()].every(k => p.has(k))) return false
   return [...p].every(([lk, v]) => {
     const cv = c.get(lk)
