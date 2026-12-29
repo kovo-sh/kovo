@@ -53,6 +53,11 @@ function appServing(...mounts: string[]) {
   const personas = ['mia', 'max'].map(id => ({ id, authenticated: true }))
   return {
     send,
+    /** A spec the app serves names `op`: on record, though nobody sent it. */
+    name: (op: string) => {
+      const out = ledger.recordDiscovery({ source: 'served_spec', origin: APP, ...splitOp(op) })
+      assert.equal(out.kind, 'recorded')
+    },
     judge,
     spellings: () => {
       const { operations, mounts: observed } = ledger.snapshot()
@@ -111,7 +116,10 @@ describe('(b) two mounts, sent under one', () => {
   it('lists only the mount it was not sent under, and never counts the route as done', () => {
     const app = appServing('/a', '/b')
     assert.deepEqual(app.spellings(), [ON_A, ON_B])
-    assert.deepEqual(opsOf(app.unsent()), [ON_A, ON_B])
+    // Neither mount has the `DELETE` on record yet: one open route, as spelled.
+    assert.deepEqual(opsOf(app.unsent()), [SPELLED])
+    assert.deepEqual(opsOf(app.unproved().sourceRoutes), [SPELLED])
+    assert.deepEqual(app.report().notRequested, [SPELLED])
 
     app.send('DELETE /a/items/7', 'mia', 204)
     assert.deepEqual(opsOf(app.unsent()), [ON_B])
@@ -128,6 +136,7 @@ describe('(b) two mounts, sent under one', () => {
 
   it('a refused collection opens the item of its own mount alone', () => {
     const app = appServing('/a', '/b')
+    app.name(ON_A)
     app.send('GET /a/items', 'max', 403)
     const rows = app.unproved().deleteBesideCollection403
     assert.deepEqual(
@@ -148,6 +157,7 @@ it('(c) two mounts, sent under both: nothing is left unsent and both count', () 
 describe('(d) each mount keeps its own personas', () => {
   it('an unsent write names who its own mount served', () => {
     const app = appServing('/a', '/b')
+    app.name(ON_A)
     app.send('GET /b/items/7', 'max', 200)
     assert.deepEqual(
       app.unsent().map(r => [r.op, r.sibling2xxPersonas]),

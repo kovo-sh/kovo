@@ -148,7 +148,7 @@ describe('(a) a mount pair a lab fork answered', () => {
     assert.deepEqual(served, [AS_SPELLED])
   })
 
-  it('joins each of two mounts only where one universe answered both halves', () => {
+  it('joins the one of two mounts a universe answered both halves of, and neither when both fit unsent', () => {
     const twoMounts = (alsoAsked: readonly SightingUniverse[]) =>
       spelledAs(({ ledger, answer }) => {
         ledger.recordMount({ kind: 'served_spec', origin: A, path: '/v2' })
@@ -157,7 +157,7 @@ describe('(a) a mount pair a lab fork answered', () => {
         answer('GET /v2/items/7', 200, FORK)
       })
     assert.deepEqual(twoMounts([]), [MOUNTED])
-    assert.deepEqual(twoMounts([FORK]), [MOUNTED, 'DELETE /v2/items/:id'])
+    assert.deepEqual(twoMounts([FORK]), [AS_SPELLED])
   })
 })
 

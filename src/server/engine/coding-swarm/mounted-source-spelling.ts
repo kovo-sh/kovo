@@ -24,6 +24,13 @@ export interface MountedSpelling {
   readonly record: SurfaceOperationRecord | null
 }
 
+/**
+ * Whether the open-work lists name a route once, as spelled: no mount serves it, or several do and none has the operation
+ * on record yet. Once one has, each mount is a row of its own, so the ones left stay open.
+ */
+export const standsAsSpelled = (mounted: readonly MountedSpelling[]): boolean =>
+  mounted.length !== 1 && mounted.every(m => m.record === null)
+
 /** A path template or operation key on its origin. */
 export const placeOf = (origin: CanonicalOrigin, spelling: string): string =>
   `${origin} ${spelling}`

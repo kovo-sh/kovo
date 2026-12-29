@@ -30,7 +30,12 @@ import {
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
-import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
+import {
+  isRedirect,
+  mountedSpellingsOf,
+  placeOf,
+  standsAsSpelled,
+} from './mounted-source-spelling.ts'
 
 /** What a proof asks of an operation, read off its route row's own declarations. */
 export type ProofFamily =
@@ -452,10 +457,10 @@ export function unprovedOperationsOf(
     const mounted = spellingsOf(o)
     const own = servedIdVariantsOf(o)
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
-    const named =
-      mounted.length === 0
-        ? [{ operation, variants: own }]
-        : mounted.map(m => ({ operation: m.operation, variants: servedIdVariantsOf(m.record) }))
+    const asSpelled = standsAsSpelled(mounted)
+    const named = asSpelled
+      ? [{ operation, variants: own }]
+      : mounted.map(m => ({ operation: m.operation, variants: servedIdVariantsOf(m.record) }))
     if (o.sources.length > 0 || isServed(o))
       for (const { operation: at, variants } of named)
         for (const variant of variants) {
@@ -483,7 +488,7 @@ export function unprovedOperationsOf(
         const otherPersonas = personasAnswered(answers, () => true).filter(p => !served.includes(p))
         const rows = isCrossPersonaSignal(answers, served) ? signalled : oneSided
         rows.push({ ...row, access, personas: served, otherPersonas, refusedElsewhere })
-      } else if (personaCoverageOf(live) === 'redirect_only' && mounted.length === 0)
+      } else if (personaCoverageOf(live) === 'redirect_only' && asSpelled)
         redirectOnly.push({
           ...{ ...row, access, personas: personasDrawing(live, isRedirect) },
           locations: locationsOf(live),
