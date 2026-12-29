@@ -4,6 +4,8 @@
  *
  * Calls that make, pause or remove something take no signal. The engine finishes such a call whether or not anyone still
  * listens, so giving up on it would leave something behind that nobody removes; callers look at their signal in between.
+ * The one exception is `commit`, which can take minutes: a gate that is told to stop hangs up on it. The engine then ends
+ * it too, and the image of one that does not carries the gate's labels, so the next clean-up finds it.
  */
 import { createHash } from 'node:crypto'
 import http from 'node:http'
@@ -112,6 +114,17 @@ export class Engine {
 
   post(path: readonly string[], json?: unknown, query?: Query): Promise<unknown> {
     return this.#call({ method: 'POST', path, query, json })
+  }
+
+  /** The files of a container, without its mounts and without pausing it, as the image `repo`. */
+  async commit(
+    container: string,
+    repo: string,
+    labels: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const query = { container, repo, tag: 'latest', pause: '0' }
+    await this.#call({ method: 'POST', path: ['commit'], query, json: { Labels: labels }, signal })
   }
 
   /** Settles once a container does not run, however long that takes. */

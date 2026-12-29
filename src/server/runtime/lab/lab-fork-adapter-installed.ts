@@ -197,6 +197,11 @@ class FrozenLab {
     const answer = await this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal)
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
+    if (answer.startsEmpty.length > 0)
+      console.warn(
+        `[lab] copies of ${this.#at.lab} start without what its app keeps only in memory, in ` +
+          JSON.stringify(answer.startsEmpty),
+      )
     this.#originals = [before, await this.#readOriginal(signal)]
     return this.#make(answer.frozen, signal)
   }
@@ -219,12 +224,12 @@ class FrozenLab {
     return forkRefusal(COPY_FAILED, this.#refuse(made.reason))
   }
 
-  /** The gate's answer to one `copy`. While memory is short, a copy that is given back is another try. */
+  /** The gate's answer to one `copy`. While memory or disk is short, a copy that is given back is another try. */
   async #copied(frozen: FrozenId, signal: AbortSignal): Promise<LabCopyAnswer> {
     for (;;) {
       const [given, givenBack] = [this.#given, this.#givenBack.promise]
       const answer = await this.#inTime(signal, bound => this.#ask({ kind: 'copy', frozen }, bound))
-      if (answer.kind !== 'too_little_memory') return answer
+      if (answer.kind !== 'too_little_memory' && answer.kind !== 'too_little_disk') return answer
       if (given === this.#given) {
         if (this.#running.size === 0) return answer
         await untilAborted(givenBack, signal)

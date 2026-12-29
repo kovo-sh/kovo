@@ -3,6 +3,7 @@
  * whose balance `POST /spend` lowers by ten, kept in the database `DB` names. It speaks just enough of each server's own
  * protocol to need no package. `GET /reach` tries every way out it is given. With `SILENT_AGAIN` set, a second start on the
  * same files (a copy) takes connections and never answers one; with `ANOTHER_AGAIN`, it answers a read in other words.
+ * `GET /lock` begins a change that keeps everyone else out of the table, and `GET /unlock` drops it.
  *
  * With `SHOP` set it is a shop with wallets too, for one signed-in customer: an order takes ten from a wallet that holds as
  * much. `racy` looks and takes in two steps, so orders at once overspend; `repaired` lets one order at a time through.
@@ -12,12 +13,13 @@ const net = require('node:net'),
   { randomBytes } = require('node:crypto'),
   fs = require('node:fs')
 const { DB, FILE, OWN } = process.env
-const talk = (port, onData) =>
+const talk = (port, onData, held) =>
   new Promise((resolve, reject) => {
     const socket = net.connect(port, 'db')
     let bytes = Buffer.alloc(0)
     const done = (err, value) => {
-      socket.destroy()
+      if (held === undefined || err) socket.destroy()
+      else held.socket = socket
       err ? reject(err) : resolve(value)
     }
     socket
@@ -35,31 +37,35 @@ const talk = (port, onData) =>
       socket.on('connect', () => socket.write(Buffer.concat([head, text])))
     }
   })
-const postgres = sql => {
+const postgres = (sql, held) => {
   let asked = false,
     value = null
-  return talk(5432, (b, socket, done) => {
-    while (b.length >= 5 && b.length >= 1 + b.readUInt32BE(1)) {
-      const size = 1 + b.readUInt32BE(1),
-        type = String.fromCharCode(b[0]),
-        body = b.subarray(5, size)
-      if (type === 'E') done(new Error(body.toString()))
-      if (type === 'D') value = body.subarray(6, 6 + body.readInt32BE(2)).toString()
-      if (type === 'Z' && asked) done(null, value)
-      if (type === 'Z' && !asked) {
-        asked = true
-        const q = Buffer.from(sql + '\0'),
-          h = Buffer.alloc(5)
-        h[0] = 81
-        h.writeUInt32BE(4 + q.length, 1)
-        socket.write(Buffer.concat([h, q]))
+  return talk(
+    5432,
+    (b, socket, done) => {
+      while (b.length >= 5 && b.length >= 1 + b.readUInt32BE(1)) {
+        const size = 1 + b.readUInt32BE(1),
+          type = String.fromCharCode(b[0]),
+          body = b.subarray(5, size)
+        if (type === 'E') done(new Error(body.toString()))
+        if (type === 'D') value = body.subarray(6, 6 + body.readInt32BE(2)).toString()
+        if (type === 'Z' && asked) done(null, value)
+        if (type === 'Z' && !asked) {
+          asked = true
+          const q = Buffer.from(sql + '\0'),
+            h = Buffer.alloc(5)
+          h[0] = 81
+          h.writeUInt32BE(4 + q.length, 1)
+          socket.write(Buffer.concat([h, q]))
+        }
+        b = b.subarray(size)
       }
-      b = b.subarray(size)
-    }
-    return b
-  })
+      return b
+    },
+    held,
+  )
 }
-const mysql = sql => {
+const mysql = (sql, held) => {
   let step = 'hello',
     value = null
   const send = (socket, seq, body) => {
@@ -68,37 +74,46 @@ const mysql = sql => {
     h[3] = seq
     socket.write(Buffer.concat([h, body]))
   }
-  return talk(3306, (b, socket, done) => {
-    while (b.length >= 4 && b.length >= 4 + b.readUIntLE(0, 3)) {
-      const size = 4 + b.readUIntLE(0, 3),
-        body = b.subarray(4, size)
-      if (body[0] === 255) done(new Error(body.toString('latin1')))
-      else if (step === 'hello') {
-        const head = Buffer.alloc(32)
-        head.writeUInt32LE(0x8 | 0x200 | 0x8000 | 0x80000, 0)
-        head[8] = 45
-        send(socket, 1, Buffer.concat([head, Buffer.from('root\0\0app\0')]))
-        step = 'login'
-      } else if (step === 'login') {
-        if (body[0] === 254) send(socket, b[3] + 1, Buffer.alloc(0))
-        else if (body[0] === 0) {
-          send(socket, 0, Buffer.from('\x03' + sql))
-          step = 'answer'
+  return talk(
+    3306,
+    (b, socket, done) => {
+      while (b.length >= 4 && b.length >= 4 + b.readUIntLE(0, 3)) {
+        const size = 4 + b.readUIntLE(0, 3),
+          body = b.subarray(4, size)
+        if (body[0] === 255) done(new Error(body.toString('latin1')))
+        else if (step === 'hello') {
+          const head = Buffer.alloc(32)
+          head.writeUInt32LE(0x8 | 0x200 | 0x8000 | 0x80000, 0)
+          head[8] = 45
+          send(socket, 1, Buffer.concat([head, Buffer.from('root\0\0app\0')]))
+          step = 'login'
+        } else if (step === 'login') {
+          if (body[0] === 254) send(socket, b[3] + 1, Buffer.alloc(0))
+          else if (body[0] === 0) {
+            send(socket, 0, Buffer.from('\x03' + sql))
+            step = 'answer'
+          }
+        } else if (step === 'answer') {
+          if (body[0] === 0) done(null, null)
+          else step = 'column'
+        } else if (step === 'column') step = 'columnsEnd'
+        else if (step === 'columnsEnd') step = 'row'
+        else if (step === 'row') {
+          value = body.subarray(1).toString()
+          done(null, value)
         }
-      } else if (step === 'answer') {
-        if (body[0] === 0) done(null, null)
-        else step = 'column'
-      } else if (step === 'column') step = 'columnsEnd'
-      else if (step === 'columnsEnd') step = 'row'
-      else if (step === 'row') {
-        value = body.subarray(1).toString()
-        done(null, value)
+        b = b.subarray(size)
       }
-      b = b.subarray(size)
-    }
-    return b
-  })
+      return b
+    },
+    held,
+  )
 }
+const lock = {}
+const LOCK = {
+  postgres: 'BEGIN; LOCK TABLE account IN ACCESS EXCLUSIVE MODE',
+  mysql: 'LOCK TABLES account WRITE',
+}[DB]
 let sqlite = null
 if (DB === 'sqlite') {
   const { DatabaseSync } = require('node:sqlite')
@@ -172,6 +187,10 @@ http
         const tries = searchParams.getAll('at').map(async at => [at, await reach(...at.split('|'))])
         return res.end(JSON.stringify(Object.fromEntries(await Promise.all(tries))))
       }
+      if (pathname === '/lock')
+        return res.end(JSON.stringify({ locked: (await run(LOCK, lock)) ?? true }))
+      if (pathname === '/unlock')
+        return res.end(JSON.stringify({ locked: lock.socket.destroy() === null }))
       const sold = await shop(req.method, pathname, req.headers.authorization)
       if (sold !== null) {
         res.writeHead(sold[0], { 'content-type': 'application/json' })
