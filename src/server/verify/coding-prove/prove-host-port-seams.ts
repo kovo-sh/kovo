@@ -105,7 +105,7 @@ export type ProveKernelSnapshotPort =
         runGrantCustody: RunGrantIsolationCustody,
         personaIdentities: ProberIdentitiesByPersona,
       ) => void
-      /** Every projector-settled round whose family has a KIS codec (`header_contract`, `query_differential`). */
+      /** Every projector-settled round whose family has a KIS codec (`query_differential`, `field_scope_rls`, ...). */
       readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
       /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
       readonly onCausalProofEvaluated: (
