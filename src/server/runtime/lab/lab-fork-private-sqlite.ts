@@ -204,8 +204,7 @@ export async function withoutPrivateSiblingSqlite(
     else if (isPrimary(conn.container) && ownsSqliteFile(app, conn.file))
       leaveOut('primary_sqlite_unobserved', app.id, conn.file)
     else if (sibling === undefined) kept.push(conn)
-    else if (sibling.dialable)
-      leaveOut('sibling_private_sqlite_unobserved', sibling.id, conn.file)
+    else if (sibling.dialable) leaveOut('sibling_private_sqlite_unobserved', sibling.id, conn.file)
   }
   return { conns: kept, gaps: [...gaps.values()] }
 }

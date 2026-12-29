@@ -527,9 +527,7 @@ test('bootedLabForks forks a server DB beside SQLite of its primary, and records
     template: templateOf({ DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, [], { kind: 'none' }),
     networkModes: { [PRIMARY.id]: 'kovo-lab-runfork-0011aabb' },
   })
-  const outcome = await h.router
-    .portFor('run-fork-a')
-    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const { connections, gaps } = databasesOf(outcome.fork)
