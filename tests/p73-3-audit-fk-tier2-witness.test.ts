@@ -21,7 +21,7 @@ import type {
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { captureDbMutationDelta } from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
-import { withRowUniverses } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
+import { withRowUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -90,7 +90,8 @@ function capsuleOf(o: BracketScenario): KernelInputSnapshotV1 {
   )
   assert.ok(read.ok, JSON.stringify(read))
   // As the intake does: every broker row of this round ran on the live target.
-  return withRowUniverses(read.snapshot, () => CANONICAL_UNIVERSE)
+  const facts = read.snapshot.facts.map(f => withRowUniverse(f, () => CANONICAL_UNIVERSE))
+  return { ...read.snapshot, facts }
 }
 const pollutionOf = (s: KernelInputSnapshotV1) =>
   statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null

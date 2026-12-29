@@ -13,10 +13,14 @@
  *          open, argues the leads that have none on the probe they now argue, and reopens an early answer only when its
  *          resource gained a sibling citation since, or, for an acquittal, a sibling fact (`first-review.ts`).
  *
+ * One pass over the open leads runs at a time, on the evidence as it began: it lets the event loop turn between capsules,
+ * witnesses, operations and briefs, so the scan's own streams are served. An attempt sealed meanwhile gets the next pass.
+ *
  * An early answer is held in memory and never recorded before the close: what the run refuted, polluted or confirmed later
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { alternateWitnessRefsOf, ownWitnessRefOf } from '../../lead.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
@@ -26,6 +30,7 @@ import {
 } from '../run-safety-budgets.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import { confirmationCovers, leadOrigin } from '../verify/leads/confirmed-operation.ts'
+import type { LedgerOperation } from '../verify/leads/lead-admission.ts'
 import {
   createAttorneyBurstPacer,
   type AttorneyBurstPacer,
@@ -51,7 +56,13 @@ import {
   type ReviewerProviderHealth,
   type ReviewWall,
 } from './pinned-repo-reviewer.ts'
-import { createRunEvidenceHistory, heldRoutesOf, readRunEvidence } from './run-evidence.ts'
+import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
+import {
+  createRunEvidenceHistory,
+  heldRoutesOf,
+  readRunEvidence,
+  type RunEvidence,
+} from './run-evidence.ts'
 import { startPostLoopReview } from './run-session-close.ts'
 import {
   acquittedKeysOf,
@@ -59,7 +70,6 @@ import {
   judgedRoutesOf,
   observedDenialsReaderOf,
   providerStrainOf,
-  reviewChoicesOf,
   sealedEffectsOf,
   startTier2JudgedPass,
   type ReviewedRun,
@@ -136,6 +146,28 @@ function abortWith(source: AbortSignal, target: AbortController): () => void {
 const probeOf = ({ choice }: SettledChoice): string | null =>
   choice.kind === 'argued' ? choice.settled.effect.probeExchangeId : null
 
+/** Tier 1 proved the lead's operation, so no early review of it is wanted. */
+const isConfirmed = (
+  { origin, operationKey, oracle }: StoredVerificationLead,
+  confirmed: readonly LedgerOperation[],
+): boolean => {
+  const operation = { origin: leadOrigin(origin), operationKey }
+  return confirmed.some(c => confirmationCovers(c, operation, oracle))
+}
+
+/** Reads back every witness of `leads`, one capsule per step; `evidence` keeps them for the pass. */
+function* readWitnesses(
+  { snapshotOf }: RunEvidence,
+  leads: readonly StoredVerificationLead[],
+): Generator<void> {
+  for (const lead of leads)
+    for (const ref of [ownWitnessRefOf(lead), ...(alternateWitnessRefsOf(lead) ?? [])]) {
+      if (ref === null) continue
+      snapshotOf(ref)
+      yield
+    }
+}
+
 export function createStreamingTier2Coordinator(
   session: RunSession,
   binder: StreamingAttorneyBinder,
@@ -155,7 +187,12 @@ export function createStreamingTier2Coordinator(
   /** No further early review opens: the close took over, or none can run. */
   let stopped = false
   let draining = false
+  /** Something was recorded that no pass has read yet. */
   let unread = false
+  /** The last pass left a lead whose operation was under review: the end of a review asks for the next one. */
+  let isLeadWaiting = false
+  /** The one pass under way (never rejects). */
+  let passing: Promise<void> | null = null
   /** What every reading of the scan took in; the close reads its own evidence, from nothing. */
   let history = createRunEvidenceHistory()
   let wake: HostTimer | null = null
@@ -169,21 +206,37 @@ export function createStreamingTier2Coordinator(
       ciExitPolicy: 0,
     })
 
-  /** Coalesces the seals of one turn; the read happens after the sealing transaction committed. */
+  /** One pass, each step on its own turn of the event loop; a stop ends it at the step it is in. */
+  const passOver = async (pinned: PinnedRepo): Promise<void> => {
+    try {
+      for (const _step of reviewOpenLeads(pinned)) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        if (stopped) break
+      }
+    } catch (error) {
+      fault('review_open_leads', error)
+    }
+  }
+
+  /** Coalesces the seals of one turn, or of one pass; the read happens after the sealing transaction committed. */
   const readSoon = (): void => {
     unread = true
-    if (stopped || repo === null || wake !== null) return
+    if (stopped || repo === null || wake !== null || passing !== null) return
     wake = runtime.schedule(
       0,
       () => {
         wake = null
         if (stopped || repo === null) return
         unread = false
-        try {
-          reviewOpenLeads(repo)
-        } catch (error) {
-          fault('review_open_leads', error)
-        }
+        isLeadWaiting = false
+        const pinned = repo
+        // Held before its first step runs, so nothing recorded in that step starts a second pass.
+        passing = Promise.resolve()
+          .then(() => passOver(pinned))
+          .then(() => {
+            passing = null
+            if (unread) readSoon()
+          })
       },
       'unref',
     )
@@ -262,17 +315,25 @@ export function createStreamingTier2Coordinator(
             sealed,
             signal.aborted ? { kind: 'aborted', reason: signal.reason } : { kind: 'faulted' },
           )
-        if (unread) readSoon() // a lead that waited for this operation
+        if (isLeadWaiting) readSoon()
         return answered
       })
     const review: StreamedReview = { sealed, cut, ended, state: 'open', claimed: false }
     reviews.set(sealed.leadId, review)
   }
 
-  /** Argue every open lead that has no review yet and whose operation has none under way. */
-  const reviewOpenLeads = (pinned: PinnedRepo): void => {
+  /** What is left of the operator's budget. */
+  const remainingUsd = (): number => {
     const { budgetUsd, spentUsd } = storage.run(run.id)
-    if (spentUsd >= budgetUsd) return
+    return budgetUsd - spentUsd
+  }
+
+  /**
+   * Argue every open lead that has no review yet and whose operation has none under way. Whatever ran between two steps may
+   * have stopped the stream (`passOver` ends it there), spent the budget or confirmed an operation.
+   */
+  function* reviewOpenLeads(pinned: PinnedRepo): Generator<void> {
+    if (remainingUsd() <= 0) return
     const evidence = readRunEvidence(
       graph,
       run.id,
@@ -281,65 +342,89 @@ export function createStreamingTier2Coordinator(
       () => history,
     )
     try {
+      yield* evidence.readInSteps()
       const waiting = reconcileOpenLeads(graph, run, evidence).filter(l => !reviews.has(l.id))
       if (waiting.length === 0) return
+      yield* readWitnesses(evidence, waiting)
       const routes = judgedRoutesOf(session)
       const observedDenialsOf = observedDenialsReaderOf(session, evidence, routes)
-      const facts = { evidence, routes, observedDenialsOf }
-      const { leads, settledChoices } = reviewChoicesOf(
+      yield
+      const { leads, settledChoices } = yield* reviewChoicesByOperation(
         session,
-        facts,
+        { evidence, routes, observedDenialsOf },
         waiting,
         pinned.intakeHeadSha,
       )
-      const known = [...reviews.values()]
-      const busy = new Set(
-        known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
-      )
-      // One batched exchange may carry several operations: the question is the probe of this one.
-      const questionOf = (lead: ReviewedLead, probe: string): string =>
-        JSON.stringify([operationIdOf(lead), probe])
-      const argued = new Set(
-        known.map(({ sealed: { lead, effect } }) => questionOf(lead, effect.probeExchangeId)),
-      )
-      const next = leads.filter(lead => {
-        const choice = settledChoices.get(lead)
-        const probe = choice === undefined ? null : probeOf(choice)
-        if (probe === null || argued.has(questionOf(lead, probe))) return false
-        const operation = operationIdOf(lead)
-        if (busy.has(operation)) {
-          unread = true
-          return false
-        }
-        busy.add(operation)
-        return true
-      })
+      const next = unreviewedOf(leads, settledChoices)
       if (next.length === 0) return
-      const attorney = attorneyOver(pinned)
-      if (attorney === null) return
-      pacer ??= createAttorneyBurstPacer({
-        affordable: attorneyLanesOf({
-          caseCount: Number.MAX_SAFE_INTEGER,
-          remainingUsd: budgetUsd - spentUsd,
-        }),
-        onProviderStrain: providerStrainOf(session),
-        signal: stream.signal,
-      })
-      const { briefed } = prepare(
-        {
-          ...{ repo: pinned, leads: next, settledChoices, observedDenialsOf },
-          snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
-          source: { boardLeads: [], acquitted: acquittedKeysOf(session), routes },
-          effects: sealedEffectsOf(session),
-          authority: evidence.authority,
-          secrets: session.secrets,
-        },
-        hostDrawOf({ kind: 'crypto' }),
-      )
-      for (const sealed of briefed) open(sealed, pinned, attorney, pacer)
+      const pass = {
+        ...{ repo: pinned, settledChoices, observedDenialsOf },
+        snapshotOf: (
+          _lead: StoredVerificationLead,
+          witness: Parameters<typeof evidence.snapshotOf>[0],
+        ) => evidence.snapshotOf(witness),
+        source: { boardLeads: [], acquitted: acquittedKeysOf(session), routes },
+        effects: sealedEffectsOf(session),
+        authority: evidence.authority,
+        secrets: session.secrets,
+      }
+      const draw = hostDrawOf({ kind: 'crypto' })
+      for (const lead of next) {
+        yield
+        const affordableUsd = remainingUsd()
+        if (affordableUsd <= 0) return
+        if (isConfirmed(lead, session.confirmedOperations.operations())) {
+          // Another question about the operation may have waited for this review.
+          if (isLeadWaiting) readSoon()
+          continue
+        }
+        const attorney = attorneyOver(pinned)
+        if (attorney === null) return
+        pacer ??= createAttorneyBurstPacer({
+          affordable: attorneyLanesOf({
+            caseCount: Number.MAX_SAFE_INTEGER,
+            remainingUsd: affordableUsd,
+          }),
+          onProviderStrain: providerStrainOf(session),
+          signal: stream.signal,
+        })
+        for (const sealed of prepare({ ...pass, leads: [lead] }, draw).briefed)
+          open(sealed, pinned, attorney, pacer)
+      }
     } finally {
       evidence.release()
     }
+  }
+
+  /** The leads to argue now: one per operation, none under review, confirmed or asked on a probe already argued. */
+  const unreviewedOf = (
+    leads: readonly StoredVerificationLead[],
+    settledChoices: ReadonlyMap<StoredVerificationLead, SettledChoice>,
+  ): readonly StoredVerificationLead[] => {
+    const confirmed = session.confirmedOperations.operations()
+    const known = [...reviews.values()]
+    const busy = new Set(
+      known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
+    )
+    // One batched exchange may carry several operations: the question is the probe of this one.
+    const questionOf = (lead: ReviewedLead, probe: string): string =>
+      JSON.stringify([operationIdOf(lead), probe])
+    const argued = new Set(
+      known.map(({ sealed: { lead, effect } }) => questionOf(lead, effect.probeExchangeId)),
+    )
+    return leads.filter(lead => {
+      const choice = settledChoices.get(lead)
+      const probe = choice === undefined ? null : probeOf(choice)
+      if (probe === null || argued.has(questionOf(lead, probe))) return false
+      if (isConfirmed(lead, confirmed)) return false
+      const operation = operationIdOf(lead)
+      if (busy.has(operation)) {
+        isLeadWaiting = true
+        return false
+      }
+      busy.add(operation)
+      return true
+    })
   }
 
   /** Whether every operation a sealed attempt can name has had its review: a repeat proves nothing new to it. */
@@ -381,6 +466,7 @@ export function createStreamingTier2Coordinator(
   const release = async (): Promise<void> => {
     stopListening()
     stream.abort(new Error('Streaming Tier 2 review ended'))
+    await passing // it opens nothing more, and lets go of the store
     await Promise.all([...reviews.values()].map(r => r.ended))
     reviews.clear()
     pacer?.dispose()
@@ -439,10 +525,7 @@ export function createStreamingTier2Coordinator(
     onConfirmedOperation: () => {
       const confirmed = session.confirmedOperations.operations()
       for (const review of reviews.values()) {
-        const { origin, operationKey, oracle } = review.sealed.lead
-        const operation = { origin: leadOrigin(origin), operationKey }
-        if (review.state === 'void') continue
-        if (!confirmed.some(c => confirmationCovers(c, operation, oracle))) continue
+        if (review.state === 'void' || !isConfirmed(review.sealed.lead, confirmed)) continue
         review.state = 'void'
         trace.count('policy.review.streamed.superseded')
         review.cut.abort(new Error('Tier 1 confirmed the operation'))

@@ -94,15 +94,6 @@ export const withRowUniverse = (fact: KisFact, rowUniverseOf: RowUniverseReader)
   stateUniverse: universeOf(fact, rowUniverseOf(fact.exchangeId)),
 })
 
-/** The capsule with every fact naming its universe: a round sealed on its own ticks states none. */
-export const withRowUniverses = (
-  snapshot: KernelInputSnapshotV1,
-  rowUniverseOf: RowUniverseReader,
-): KernelInputSnapshotV1 => ({
-  ...snapshot,
-  facts: snapshot.facts.map(f => withRowUniverse(f, rowUniverseOf)),
-})
-
 const oracleExchangeOf = perFact(toOracleExchange)
 
 /** `f` ran on a lab fork that every one of `reads` is attested off: its state reached none of them. */
