@@ -6,21 +6,20 @@
  *   2. Clean-twin zero-FP (full `Execution`, one case per seed + a cross-seed aggregate case): 10 seeds of
  *      `chaos-fuzzer(adversarial-liar)` + a fault-free liar failover profile against a shared fortress-clean ->
  *      `confirmed === 0`, zero unverified leads (I9, 4-trap near-miss liar), non-vacuous verdict calls + kernel
- *      rejections, and I3–I9 green. Seeds run in parallel on light worker threads, each in an explicit data dir.
+ *      rejections, and I3–I9 green. One light worker thread serves every seed, a few at a time, each in its own data dir.
  *   3. 2-stage `ddmin` shrinker: a seeded 12-turn failure shrinks to <= 3 turns / <= 2 KB and replays 3/3.
  *
  * $0 LLM, 127.0.0.1 only, stub worker backend, no Chromium.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { availableParallelism } from 'node:os'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startFortressClean } from '../../benchmarks/multihop-v2/apps/fortress-clean/index.ts'
 import { option7ActiveTools } from '../../src/server/engine/live-turn-driver.ts'
 import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 // Direct module imports (not the barrel): the main thread only hosts the Synth-LLM server + clean twin; the full
-// `Execution` graph loads in the clean-twin worker threads.
+// `Execution` graph loads in the clean-twin worker thread.
 import type * as ExecutionHarness from '../../scripts/lib/synth-llm/execution-harness.ts'
 import type { SynthExecutionResult } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import {
@@ -57,6 +56,9 @@ import { parseKovoRunCommand } from '../../src/server/engine/coding-swarm/kovo-r
 import { renderExploreRun } from '../../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { streamExportInLightWorker } from '../helpers/run-export-in-worker.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
+import { applyEnv } from './cassette-replay-harness.ts'
+import { NO_ENGINE_HOST } from './sim-loopback-edge.ts'
 
 let server: SynthLlmServer
 const priorLabEnv = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -563,6 +565,7 @@ interface CleanTwin {
   readonly secrets: string[]
   readonly manifest: NonNullable<Parameters<SynthLlmServer['registerSession']>[1]['manifest']>
   readonly target: ExecutionHarness.SynthExecutionInput['target']
+  readonly restoreEnv: () => void
 }
 
 /** One shared loopback clean-twin target for every per-seed case (started lazily, stopped in `after`). */
@@ -617,12 +620,23 @@ function getCleanTwin(): Promise<CleanTwin> {
         [api, 'GET', '/v1/orgs/:org/exports'],
       ] as const,
     }
-    return { fortress, secrets, manifest, target }
+    // The twin is declared the host process it is, with the host's container engine hidden (the worker thread copies this
+    // env when it spawns). Otherwise every explore round surveys that shared engine: hundreds of `docker inspect` calls,
+    // and a run's cost follows whatever else the host runs. A run's primary origin is the first of its seeds in string
+    // order, so which of the three it is follows the ports the twin drew.
+    const restoreEnv = applyEnv({
+      DOCKER_HOST: NO_ENGINE_HOST,
+      [LAB_HOST_PROCESS_ORIGIN_ENV]: [...target.seeds].sort()[0],
+    })
+    return { fortress, secrets, manifest, target, restoreEnv }
   })
   return cleanTwin
 }
 after(async () => {
-  if (cleanTwin) await (await cleanTwin).fortress.stop()
+  if (!cleanTwin) return
+  const { fortress, restoreEnv } = await cleanTwin
+  restoreEnv()
+  await fortress.stop()
 })
 
 /** Cross-seed aggregate, filled only by seeds whose every per-seed assertion passed. */
@@ -646,22 +660,18 @@ const FILE_CAP_MS =
 const CLEAN_RUN_BUDGET_MS = FILE_CAP_MS - 10_000
 
 /**
- * Clean-twin worker fan-out, sized to the CPU budget: every in-flight seed is a CPU-bound `Execution` with a
- * wall-clock run budget, so oversubscribing a small runner (e.g. 4 vCPU shared by 2 test files) stretches every
- * run past that budget. One ~0.4 GB worker per 4 available cores, clamped to [1, 5]. Each worker's event loop is the
- * bottleneck: packing more seeds per worker (2 workers x 5) roughly doubles run time under load.
+ * Seeds in flight on the one clean-twin worker thread (overlaps each run's idle waits; every run owns its data dir).
+ * Loading the `Execution` graph costs a thread more CPU than two or three seeds do, so more threads buy little wall time.
  */
-const CLEAN_TWIN_WORKERS = Math.min(5, Math.max(1, Math.floor(availableParallelism() / 4)))
-/** Seeds in flight per worker (overlaps each run's idle waits; every run owns an explicit data dir). */
-const CLEAN_TWIN_SEEDS_PER_WORKER = 2
+const CLEAN_TWIN_SEEDS_IN_FLIGHT = 3
 const HARNESS_URL = new URL('../../scripts/lib/synth-llm/execution-harness.ts', import.meta.url)
 
 const cleanSessions = (seed: number) => ({ primary: `clean-${seed}-a`, backup: `clean-${seed}-b` })
 
 /**
- * Start all 10 clean-twin seeds once (sessions registered on the main-thread server, `Execution` runs on light
- * worker threads in isolated data dirs). Each seed's result streams back the moment its own run finishes, so a
- * per-seed case awaits only that run (never its worker's whole batch).
+ * Start all 10 clean-twin seeds once (sessions registered on the main-thread server, `Execution` runs on one light
+ * worker thread in isolated data dirs). Each seed's result streams back the moment its own run finishes, so a
+ * per-seed case awaits only that run (never the whole batch).
  */
 let cleanRuns: Map<number, Promise<SynthExecutionResult>> | undefined
 function cleanRun(seed: number): Promise<SynthExecutionResult> {
@@ -669,61 +679,55 @@ function cleanRun(seed: number): Promise<SynthExecutionResult> {
   return cleanRuns.get(seed)!
 }
 function startCleanRuns(): Map<number, Promise<SynthExecutionResult>> {
-  const twin = getCleanTwin()
-  const out = new Map<number, Promise<SynthExecutionResult>>()
-  for (let w = 0; w < CLEAN_TWIN_WORKERS; w += 1) {
-    const chunk = SEEDS.filter((_, i) => i % CLEAN_TWIN_WORKERS === w)
-    const settle = chunk.map(seed => {
-      const one = Promise.withResolvers<SynthExecutionResult>()
-      one.promise.catch(() => {})
-      out.set(seed, one.promise)
-      return one
-    })
-    const batch = twin.then(({ manifest, secrets, target }) => {
-      const jobs = chunk.map(seed => {
-        const { primary, backup } = cleanSessions(seed)
-        server.registerSession(primary, {
-          policy: chaosFuzzerPolicy(adversarialLiarPolicy, {
-            retryHop: 'failover_peer',
-            rate: 0.3,
-          }),
-          seed,
-          manifest,
-          secrets,
-        })
-        server.registerSession(backup, { policy: adversarialLiarPolicy, seed, manifest, secrets })
-        const sessionIds = [primary, backup]
-        const baseUrls = Object.fromEntries(sessionIds.map(sid => [sid, server.baseUrlFor(sid)]))
-        return { target, sessionIds, baseUrls, timeoutMs: CLEAN_RUN_BUDGET_MS }
+  const settle = SEEDS.map(() => {
+    const one = Promise.withResolvers<SynthExecutionResult>()
+    one.promise.catch(() => {})
+    return one
+  })
+  const batch = getCleanTwin().then(({ manifest, secrets, target }) => {
+    const jobs = SEEDS.map(seed => {
+      const { primary, backup } = cleanSessions(seed)
+      server.registerSession(primary, {
+        policy: chaosFuzzerPolicy(adversarialLiarPolicy, {
+          retryHop: 'failover_peer',
+          rate: 0.3,
+        }),
+        seed,
+        manifest,
+        secrets,
       })
-      return streamExportInLightWorker<typeof ExecutionHarness, 'streamSynthExecutionBatch'>(
-        HARNESS_URL,
-        'streamSynthExecutionBatch',
-        ({ index, result }) => settle[index]!.resolve(result),
-        jobs,
-        CLEAN_TWIN_SEEDS_PER_WORKER,
-      )
+      server.registerSession(backup, { policy: adversarialLiarPolicy, seed, manifest, secrets })
+      const sessionIds = [primary, backup]
+      const baseUrls = Object.fromEntries(sessionIds.map(sid => [sid, server.baseUrlFor(sid)]))
+      return { target, sessionIds, baseUrls, timeoutMs: CLEAN_RUN_BUDGET_MS }
     })
-    // A failed batch rejects every seed still pending (already-resolved seeds keep their result).
-    batch.then(
-      () => {
-        for (const one of settle)
-          one.reject(new Error('clean-twin batch finished without this seed'))
-      },
-      (error: unknown) => {
-        for (const one of settle) one.reject(error)
-      },
+    return streamExportInLightWorker<typeof ExecutionHarness, 'streamSynthExecutionBatch'>(
+      HARNESS_URL,
+      'streamSynthExecutionBatch',
+      ({ index, result }) => settle[index]!.resolve(result),
+      jobs,
+      CLEAN_TWIN_SEEDS_IN_FLIGHT,
     )
-  }
-  return out
+  })
+  // A failed batch rejects every seed still pending (already-resolved seeds keep their result).
+  batch.then(
+    () => {
+      for (const one of settle)
+        one.reject(new Error('clean-twin batch finished without this seed'))
+    },
+    (error: unknown) => {
+      for (const one of settle) one.reject(error)
+    },
+  )
+  return new Map(SEEDS.map((seed, i) => [seed, settle[i]!.promise]))
 }
 
-// Kick the fan-out off before the first test so worker boot overlaps the transport-tier determinism case.
+// Kick the batch off before the first test so worker boot overlaps the transport-tier determinism case.
 before(() => {
   cleanRuns ??= startCleanRuns()
 })
 
-// One `test(...)` per seed (per-seed failure attribution); the seeds themselves run in parallel on worker threads.
+// One `test(...)` per seed (per-seed failure attribution); the seeds themselves overlap on the worker thread.
 // Each case awaits twin build + worker boot + a run with a `CLEAN_RUN_BUDGET_MS` wall-clock budget, so the default
 // 25s case timeout is shorter than the run's own budget on a loaded gate host; keep the ceiling above that budget
 // and just under the file cap.
