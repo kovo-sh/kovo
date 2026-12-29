@@ -1491,7 +1491,7 @@ run_docker_fidelity() {
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
-    local rev hits hit suite images suite_rc i ended suites=()
+    local rev hits hit suite images suite_rc i alive ended suites=()
     local -A suite_images=() running=()
     # The base's suites too: a diff that deletes or untags one still answers for it.
     for rev in "$base_sha" "$tip_sha"; do
@@ -1520,8 +1520,14 @@ run_docker_fidelity() {
       running["$!"]="$suite"
     done
     while (( ${#running[@]} > 0 )); do
+      # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
+      alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
+      for i in "${!running[@]}"; do
+        [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
+      done
+      [[ -n "$ended" ]] || { sleep 0.1; continue; }
       suite_rc=0
-      wait -n -p ended "${!running[@]}" || suite_rc=$?
+      wait "$ended" || suite_rc=$?
       suite="${running[$ended]}"
       unset "running[$ended]"
       (( suite_rc != 0 )) || continue
