@@ -92,6 +92,15 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /^The app closed the connection before it answered GET/,
     advice: [/^The sign-in page did not load.*The account is not the problem$/, AGAIN],
   },
+  network_changed: {
+    seen: {
+      ...{ ...STAYED, networkChanged: true, errorResponses: [refusal()] },
+      blockedRequests: [blocked({ refusedBy: 'write_gate' })],
+    },
+    code: 'AUTH_FAILED',
+    message: /^The network of this computer changed during the sign-in .* Try again\.$/,
+    advice: [/^The network of this computer changed .*secret and --login-url are not/, AGAIN],
+  },
   page_unreadable: {
     seen: { inputs: null, stop: { kind: 'browser_error', message: 'Target closed' } },
     code: 'AUTH_FAILED',
@@ -312,6 +321,15 @@ describe('the order of the causes', () => {
       kindOf({ ...STAYED, blockedRequests: [blocked({})], errorResponses }),
       'error_answer',
     )
+  })
+
+  test('a change of the network explains no refused address, no code Kovo lacks and no rate limit', () => {
+    const [networkChanged, refused] = [true, blocked({ refusedBy: 'write_gate' })]
+    assert.equal(kindOf({ networkChanged, blockedRequests: [refused] }), 'network_changed')
+    const elsewhere = blocked({ refusedBy: 'origin_limit' })
+    assert.equal(kindOf({ networkChanged, blockedRequests: [elsewhere] }), 'origin_not_allowed')
+    assert.equal(kindOf({ networkChanged, stop: told('MFA_REQUIRED') }), 'code_step')
+    assert.equal(kindOf({ networkChanged, limited: LIMITED }), 'rate_limited')
   })
 
   test('a refusal that stopped the sign-in goes before one the page may have waited for', () => {

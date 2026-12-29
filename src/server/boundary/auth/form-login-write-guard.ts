@@ -221,6 +221,7 @@ export class SignInCustodyGate {
   #provider: ProviderAnswer = { kind: 'none' }
   /** The sign-in's page is on an origin that is not the app's. */
   #away = false
+  #wrote = false
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
   /** Values an identity provider or a URL fragment gave the page. */
@@ -396,9 +397,20 @@ export class SignInCustodyGate {
     return CONTINUE
   }
 
+  /** Whether any write was let go, whoever's it was: it may have changed something. */
+  wroteAnything(): boolean {
+    return this.#wrote
+  }
+
   /** Whether `request` may leave now; a held one is answered once it may, or never may. */
   async onBeforeRequest(request: SignInRequest): Promise<SignInRequestRuling> {
     const read = isReplaySafeReadMethod(request.method)
+    const ruling = await this.#rule(request, read)
+    if (!read && ruling.kind === 'continue') this.#wrote = true
+    return ruling
+  }
+
+  async #rule(request: SignInRequest, read: boolean): Promise<SignInRequestRuling> {
     if (request.target === 'page_navigation') this.#observeNavigation(request, read)
     // A fragment arrives with the navigation, before any script of the page it opens.
     if (request.target === 'page_navigation' || request.target === 'foreign_navigation')

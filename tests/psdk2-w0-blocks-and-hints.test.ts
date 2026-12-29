@@ -35,6 +35,7 @@ import {
   testForkSql,
 } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { loopTurnGap } from './helpers/loop-turn-gap.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -101,7 +102,7 @@ async function startCopy(t: TestContext, twin: Twin) {
       const at = Number(id!.slice(1)) - 1
       if (action === undefined) return json(200, { id, balance: wallets[at] })
       if (wallets[at]! < 10) return json(409, { error: 'insufficient' })
-      if (!isClean) await new Promise<void>(r => setTimeout(r, 25))
+      if (!isClean) await loopTurnGap(25)
       wallets[at]! -= 10
       return json(200, { ok: true })
     }
@@ -173,38 +174,44 @@ before(async () => {
   }
 })
 
-describe('each worked example, verbatim: the vulnerable app confirms, its clean twin rejects', () => {
-  const cases = [
-    { id: 'math_expression', oracle: 'compute_expr', reason: 'causal_effect_unwitnessed' },
-    { id: 'stored_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
-    { id: 'stored_form_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
-    { id: 'race_balance', oracle: 'economic_conservation', reason: 'burst_conserved' },
-  ] as const
-  it('covers every example', () => {
-    assert.deepEqual(cases.map(c => c.id).sort(), Object.keys(REJECT_EXAMPLES).sort())
-  })
-  for (const { id, oracle, reason } of cases)
-    for (const as of [oracle, 'universal'])
-      it(`${id} as ${as}`, async t => {
-        const browser = oracle === 'xss_stored'
-        if (browser && browserGap !== null) return t.skip(browserGap)
-        const script = REJECT_EXAMPLES[id]
-        assert.equal(scriptCallsKovoProve(script), true, 'the example routes as a proof')
-        const vulnerable = await labOf(t, 'vulnerable', { browser })
-        const hit = await vulnerable.prove(as, script)
-        assert.deepEqual([hit.confirmed, hit.oracle], [true, oracle], JSON.stringify(hit))
-        assert.equal(diagnosisOf(textOf(hit)), undefined)
+// Every case owns its loopback apps, store, broker, browser and runtime, so the cases of a suite run side by side: most of
+// a proof's wall time is spent waiting for its run's snapshot thread, which loads its modules anew for each run.
+describe(
+  'each worked example, verbatim: the vulnerable app confirms, its clean twin rejects',
+  { concurrency: true },
+  () => {
+    const cases = [
+      { id: 'math_expression', oracle: 'compute_expr', reason: 'causal_effect_unwitnessed' },
+      { id: 'stored_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
+      { id: 'stored_form_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
+      { id: 'race_balance', oracle: 'economic_conservation', reason: 'burst_conserved' },
+    ] as const
+    it('covers every example', () => {
+      assert.deepEqual(cases.map(c => c.id).sort(), Object.keys(REJECT_EXAMPLES).sort())
+    })
+    for (const { id, oracle, reason } of cases)
+      for (const as of [oracle, 'universal'])
+        it(`${id} as ${as}`, async t => {
+          const browser = oracle === 'xss_stored'
+          if (browser && browserGap !== null) return t.skip(browserGap)
+          const script = REJECT_EXAMPLES[id]
+          assert.equal(scriptCallsKovoProve(script), true, 'the example routes as a proof')
+          const vulnerable = await labOf(t, 'vulnerable', { browser })
+          const hit = await vulnerable.prove(as, script)
+          assert.deepEqual([hit.confirmed, hit.oracle], [true, oracle], JSON.stringify(hit))
+          assert.equal(diagnosisOf(textOf(hit)), undefined)
 
-        const clean = await labOf(t, 'clean', { browser })
-        const out = await clean.prove(as, script)
-        assert.deepEqual(rejectionOf(out), [false, reason], JSON.stringify(out))
-        for (const { live } of [vulnerable, clean]) assert.deepEqual(live.hits, [])
-        const calls = clean.counters()['coding_prove.sdk.primitive_calls.probe'] ?? 0
-        assert.ok(calls > 0, 'the probe block ran')
-      })
-})
+          const clean = await labOf(t, 'clean', { browser })
+          const out = await clean.prove(as, script)
+          assert.deepEqual(rejectionOf(out), [false, reason], JSON.stringify(out))
+          for (const { live } of [vulnerable, clean]) assert.deepEqual(live.hits, [])
+          const calls = clean.counters()['coding_prove.sdk.primitive_calls.probe'] ?? 0
+          assert.ok(calls > 0, 'the probe block ran')
+        })
+  },
+)
 
-describe('a round without kovo.sync runs its blocks on one fork', () => {
+describe('a round without kovo.sync runs its blocks on one fork', { concurrency: true }, () => {
   // The member's write is tried twice, so a refusal that still applied it shows on the wire.
   const SETTINGS = `
     const alice = kovo.user('alice'), bob = kovo.user('bob')
@@ -255,7 +262,7 @@ const PREVIEW = `
   const render = (name, text) =>
     alice.fetch('/fixture-a/preview', { method: 'POST', body: new URLSearchParams({ name, text }) })`
 
-describe('a misused block fails closed', () => {
+describe('a misused block fails closed', { concurrency: true }, () => {
   const PROBE_POST =
     "await kovo.probe(async () => { await open('posts/' + (await save(payload))) })"
   const RACE = 'await kovo.probe(w => kovo.sync([withdraw(w), withdraw(w)]), { observe })'
@@ -322,7 +329,7 @@ describe('a misused block fails closed', () => {
   })
 })
 
-describe('kovo.control receives what kovo.setup returned', () => {
+describe('kovo.control receives what kovo.setup returned', { concurrency: true }, () => {
   // The probe sends the same `name`, so a control that got any other value would not pair with it.
   const scriptOf = (control: string) => `${PREVIEW}
     await kovo.setup(async () =>
@@ -377,7 +384,7 @@ describe('an unknown kovo.probe option is refused before the round', () => {
   })
 })
 
-describe('a typed host fact is explained in plain English', () => {
+describe('a typed host fact is explained in plain English', { concurrency: true }, () => {
   const cases = [
     {
       name: 'another form field differs',
