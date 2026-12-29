@@ -6,7 +6,8 @@
 //   one rests   its containers start only through Kovo, which looks at its folder before each start, whoever stopped it
 //               (`startOnlyThroughKovo`)
 //   two run     an older Kovo could start both: the next setup, boot or restore stops the inner one, or the later one of one folder
-//   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone
+//   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone. When the
+//               path leads elsewhere (`ledElsewhere`), Kovo does not start it either, whoever asks: that is the lab of another app
 //
 // The Kovo VM on Linux and on a Mac has its copy of an app at the app's own path, so all of this counts there too. Kovo's WSL distro has
 // each copy in a folder of its own, side by side: there two labs are always apart.
@@ -16,7 +17,7 @@ import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs
 import { readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
-import { hasOtherFolder, startedLabFile } from './lab-folders.mjs'
+import { hasOtherFolder, labsToBringBack, ledElsewhere, startedLabFile } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
@@ -34,7 +35,7 @@ import { assertNever } from './util.mjs'
  * @typedef {'apart' | 'same' | 'inside' | 'around'} Lies
  * @typedef {{ kind: 'stands', since: string } | { kind: 'starting', at: number } | { kind: 'rests' }} Stand `stands`: it runs, or
  *   something starts it by itself; `starting`: so far only its background job runs
- * @typedef {{ kind: 'other_folder' } | { kind: 'no_lab_file', file: string } | { kind: 'inside' | 'same', other: string }} Why
+ * @typedef {{ kind: 'other_folder' } | { kind: 'led_elsewhere', now: string } | { kind: 'no_lab_file', file: string } | { kind: 'inside' | 'same', other: string }} Why
  * @typedef {{ repo: string, job: 'end' | 'ours' }} Target the lab a command is about. `ours`: this process is the lab's background job
  * @typedef {{ project: string, repo: string, why: Why }} Due a lab that has to stop
  * @typedef {import('./lab-shared-names.mjs').StartCheck} StartCheck
@@ -121,6 +122,8 @@ async function labsDue(ctx, engineOf, home, target) {
     const isTarget = repo === target?.repo
     // What a job is starting right now, it has looked at itself.
     if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
+    const led = ledElsewhere(home, project, repo)
+    if (led !== null) return [{ project, repo, why: { kind: 'led_elsewhere', now: led.now } }]
     if (hasOtherFolder(home, project, repo)) return [{ project, repo, why: { kind: 'other_folder' } }]
     // The file it runs from, not the one that a command names.
     const started = isTarget ? startedLabFile(home, project) : null
@@ -161,6 +164,8 @@ function whyText(why) {
   switch (why.kind) {
     case 'other_folder':
       return 'the folder at that path is not the one the lab was started with'
+    case 'led_elsewhere':
+      return `that path leads to ${why.now} now, and led elsewhere when the lab was started`
     case 'no_lab_file':
       return `its lab file ${why.file} is not there any more`
     case 'inside':
@@ -278,6 +283,40 @@ export async function mayRunHere(ctx, engine, home, repo) {
   return { kind: 'free' }
 }
 
+/** Why Kovo does not start the lab of a path that leads elsewhere now. @param {string} repo @param {import('./lab-folders.mjs').LedElsewhere} led */
+export const elsewhereText = (repo, { then, now }) =>
+  `Kovo does not start the lab of ${repo}: that path leads to ${now} now, and led ` +
+  `${then === null ? 'to another folder' : `to ${then}`} when the lab was last started. The data and the results of this lab belong to ` +
+  'the app it was started with. Put the folder back, or name the other folder itself.'
+
+/** The command that names the other folder; none when nothing is there. @param {Pick<Ctx, 'platform'>} ctx @param {string} now */
+const elsewhereFixes = (ctx, now) =>
+  existsSync(now)
+    ? [{ text: 'Or start a lab of its own for the other folder', command: kovoCommand(['lab', 'boot', '--repo', now, '--json'], ctx) }]
+    : []
+
+/**
+ * The refusal of a lab whose path leads elsewhere now; null when it may start. It changes nothing.
+ * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo @returns {Extract<StartCheck, { kind: 'refused' }> | null}
+ */
+export function refusedElsewhere(ctx, home, repo) {
+  const led = ledElsewhere(home, labProjectName(repo), repo)
+  return led === null ? null : { kind: 'refused', reason: elsewhereText(repo, led), fixes: elsewhereFixes(ctx, led.now) }
+}
+
+/**
+ * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off because their path leads elsewhere now. These
+ * come back with a later start, once the folder is back.
+ * @param {string} home @returns {{ starting: string[], off: { repo: string, reason: string }[] }} app folders
+ */
+export function labsComingBack(home) {
+  const labs = labsToBringBack(home).map(({ project, repo }) => ({ repo, led: ledElsewhere(home, project, repo) }))
+  return {
+    starting: outerFirst(labs.flatMap(({ repo, led }) => (led === null ? [repo] : []))),
+    off: labs.flatMap(({ repo, led }) => (led === null ? [] : [{ repo, reason: elsewhereText(repo, led) }])),
+  }
+}
+
 /**
  * Start a lab when it may run here. What had to stop first is in the result, whatever that is.
  * @template {import('./lab-boot-result.mjs').LabBootResult} R
@@ -286,9 +325,11 @@ export async function mayRunHere(ctx, engine, home, repo) {
  * @param {(refused: Extract<StartCheck, { kind: 'refused' }>) => R} refused @param {() => Promise<R>} start @returns {Promise<R>}
  */
 export async function startApart(ctx, { engine, home, repo, otherFolder }, refused, start) {
+  const elsewhere = refusedElsewhere(ctx, home, repo)
   const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
   /** @returns {Promise<R>} */
   const run = async () => {
+    if (elsewhere !== null) return refused(elsewhere)
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
     if (otherFolder === 'refuse' && hasOtherFolder(home, labProjectName(repo), repo)) {
       const text = 'Start the lab with the folder that is there now'
@@ -325,5 +366,5 @@ function withSaid(result, said) {
 }
 
 /** App folders, a folder before those inside it: of two that come back at once, the first one runs. @param {string[]} repos */
-export const outerFirst = repos =>
+const outerFirst = repos =>
   repos.map(repo => ({ repo, depth: folderOf(repo).real.length })).sort((a, b) => a.depth - b.depth).map(({ repo }) => repo)

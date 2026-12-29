@@ -2,7 +2,7 @@
 // as a project, and an app flag that names another app than the chosen one changes the app.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { appFolders, knownFolder } from './app-folder.mjs'
+import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
@@ -99,7 +99,7 @@ const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github'
  */
 export async function changeApp(ctx, home, state, choice, flags, deps) {
   const old = /** @type {SetupApp} */ (state.app)
-  const known = path => knownFolder(home, appFolders(state), path)
+  const known = path => (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(state), path)
   if (await matches(ctx, choice, old, deps.gitTopLevel, known)) return { kind: 'same' }
   if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
   const picked = await deps.pickApp(ctx, flags, deps, false)

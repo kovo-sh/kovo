@@ -591,7 +591,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         let task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped' && (await mayStart(repo))) task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped') {
-          outcome = labStopped(repo)
+          outcome = labStopped(local, home, repo)
           break
         }
         if (task.kind === 'ask') {
@@ -684,7 +684,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (stopped !== null) return stopped
   }
   if (rests !== null) {
-    const { message, next, live: stopped, fixes } = labStoppedAnswer(rests)
+    const { message, next, live: stopped, fixes } = labStoppedAnswer(local, home, rests)
     return emit('needs_human', message, { ...stoppedData(state, next), live: stopped }, [...fixes, ...skippedFixes(state)], workerWarnings)
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.

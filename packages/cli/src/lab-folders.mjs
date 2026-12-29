@@ -11,12 +11,14 @@
 //                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
 //                              replaces the lab
 //   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
-//                              later. A lab that an older Kovo started has none, or one without the lab file, until its next start
+//                              later. A lab that an older Kovo started has none, or one without the lab file or the real path, until
+//                              its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { canonicalPath, pathWithin } from './path-containment.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
@@ -132,7 +134,37 @@ function folderMark(repo) {
  */
 export function recordStart(home, project, repo, labFile) {
   const mark = folderMark(repo)
-  if (typeof mark !== 'string') writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, labFile }), 0o600)
+  if (typeof mark === 'string') return
+  writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, real: leadsTo(repo), labFile }), 0o600)
+}
+
+/** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */
+function leadsTo(path) {
+  const at = canonicalPath(path)
+  if (at.kind === 'resolved') return at.path
+  return at.reason === 'dangling symlink' ? resolve(dirname(at.path), readlinkSync(at.path)) : null
+}
+
+/** @param {string} a @param {string} b both with every link followed */
+const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b, a, process.platform)
+
+/** @typedef {{ then: string | null, now: string }} LedElsewhere real paths; `then` is null when an older Kovo did not write it down */
+
+/**
+ * Where the path of the lab leads now, when that is not where it led at the last start; else null. A folder that was made anew at the
+ * same real path is none of these ({@link hasOtherFolder}). Without the real path of the last start, a path counts that is itself a link
+ * to another folder now.
+ * @param {string} home @param {string} project @param {string} repo @returns {LedElsewhere | null}
+ */
+export function ledElsewhere(home, project, repo) {
+  const path = file(home, `${project}${STARTED_IN}`)
+  if (!existsSync(path)) return null
+  const now = leadsTo(repo)
+  if (now === null) return null
+  const then = JSON.parse(readFileSync(path, 'utf8')).real ?? null
+  if (then !== null) return isSamePath(then, now) ? null : { then, now }
+  const isLink = lstatSync(repo, { throwIfNoEntry: false })?.isSymbolicLink() === true
+  return isLink && hasOtherFolder(home, project, repo) ? { then, now } : null
 }
 
 /**

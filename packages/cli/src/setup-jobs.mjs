@@ -17,13 +17,13 @@ import {
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
-import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
+import { clearKeptByUninstall, clearStoppedByDown } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
-import { outerFirst } from './nested-labs.mjs'
+import { labsComingBack } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -36,7 +36,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { labJobName } from './setup-job-poll.mjs'
+import { appRepo, labJobName } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -239,7 +239,10 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
-      await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
+      const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
+      // Of its own app's lab setup speaks itself.
+      const others = off.filter(({ repo }) => repo !== appRepo(loadSetupState(home, ctx.now()))).map(({ reason }) => reason)
+      if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
     }
     // The lab's job goes on from here and checks at its own end.
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
@@ -311,13 +314,14 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
 }
 
 /**
- * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip`. How it ends
- * stays in the job's record for the next command that asks about that lab.
+ * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip` and those that stay off
+ * (`labsComingBack`). How it ends stays in the job's record for the next command that asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
- * @returns {Promise<string[]>} the app folders whose lab is starting
+ * @returns {Promise<ReturnType<typeof labsComingBack>>}
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const repos = outerFirst(labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip))
+  const { starting, off } = labsComingBack(home)
+  const repos = starting.filter(repo => repo !== skip)
   for (const repo of repos) {
     // From before the lab was stopped.
     dropOutdatedReady(home, labJobName(repo), ctx.now())
@@ -325,7 +329,7 @@ export async function startStoppedLabs(ctx, home, deps, skip) {
       spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
     })
   }
-  return repos
+  return { starting: repos, off }
 }
 
 /** `labSource` for a lab job, with the copy as its progress. */

@@ -91,7 +91,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     /** Labs that the next `kovo setup` stops, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
     /** What there is to say of setup's lab when the user stopped it. */
-    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(state.app.path) : null
+    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(ctx, home, state.app.path) : null
     if (isPassed(state.steps.start) && !state.restartPending) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
@@ -103,7 +103,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
       if (health.ok) labSays = await labsDueWarnings(ctx, () => deps.labEngine(ctx, home), home, labRecorded(state))
       const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
-      if (live?.kind === 'stopped') rests = labStoppedAnswer(live.repo)
+      if (live?.kind === 'stopped') rests = labStoppedAnswer(ctx, home, live.repo)
       else if (live !== null && live.kind !== 'live') {
         const command = STEP_COMMAND_RESUME
         const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
@@ -156,7 +156,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           'setup to check it.',
         { ...data, complete: false, next },
         [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
-        [...labSays, ...(rests === null ? [] : [{ code: 'lab_stopped', message: rests.message }])],
+        [...labSays, ...(rests === null ? [] : [{ code: rests.live.kind, message: rests.message }])],
       )
     }
     const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
