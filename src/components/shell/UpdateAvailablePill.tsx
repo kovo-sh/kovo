@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { cn } from '../../lib/cn.ts'
+import { isWindows } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.tsx'
 import { copyText } from '../ui/state-panel.tsx'
+import { upgradeCommands } from './upgrade-commands.ts'
 
 /**
  * Client-safe mirror of `KovoUpdateStatus` (src/server/app/update-check.ts). Kept structural so the
@@ -20,28 +22,7 @@ export interface ShellUpdateStatus {
 
 export const DISMISSED_UPDATE_KEY = 'kovo:dismissedUpdateVersion'
 
-/**
- * Host-side upgrade commands. Kovo never updates itself from inside the container and never
- * suggests piping a remote script into a shell.
- */
-export const UPGRADE_COMMANDS = [
-  {
-    id: 'cli',
-    label: 'CLI',
-    recommended: true,
-    command: 'npx @kovo-sh/cli@latest upgrade',
-    help: 'Run on the machine hosting Kovo. Refreshes the stack files, pulls the pinned images, and keeps your .env and data volumes.',
-  },
-  {
-    id: 'compose',
-    label: 'Docker Compose',
-    recommended: false,
-    command: 'docker compose up -d --pull always',
-    help: 'Run in the directory that holds your docker-compose.yml. Your data volumes are kept.',
-  },
-] as const
-
-type CommandId = (typeof UPGRADE_COMMANDS)[number]['id']
+type CommandId = ReturnType<typeof upgradeCommands>[number]['id']
 
 const withV = (version: string) => `v${version.replace(/^v/, '')}`
 
@@ -140,7 +121,8 @@ export function UpdateKovoDialog({
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
   }, [])
 
-  const active = UPGRADE_COMMANDS.find(c => c.id === tab) ?? UPGRADE_COMMANDS[0]
+  const commands = upgradeCommands(isWindows() ? 'win32' : 'other')
+  const active = commands.find(c => c.id === tab) ?? commands[0]
   const latest = withV(status.latestVersion)
   const versionLabel = [status.currentVersion ? withV(status.currentVersion) : null, latest].filter(Boolean).join(' → ')
 
@@ -159,8 +141,8 @@ export function UpdateKovoDialog({
   function onTabKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
     event.preventDefault()
-    const i = UPGRADE_COMMANDS.findIndex(c => c.id === tab)
-    const next = UPGRADE_COMMANDS[(i + (event.key === 'ArrowRight' ? 1 : UPGRADE_COMMANDS.length - 1)) % UPGRADE_COMMANDS.length]!
+    const i = commands.findIndex(c => c.id === tab)
+    const next = commands[(i + (event.key === 'ArrowRight' ? 1 : commands.length - 1)) % commands.length]!
     setTab(next.id)
     setCopyFailed(false)
     document.getElementById(`${tabsId}-tab-${next.id}`)?.focus()
@@ -237,7 +219,7 @@ export function UpdateKovoDialog({
 
           <div className="flex flex-col gap-2">
             <div role="tablist" aria-label="Upgrade method" className="flex gap-1 rounded-control bg-sunk p-0.5" onKeyDown={onTabKey}>
-              {UPGRADE_COMMANDS.map(c => {
+              {commands.map(c => {
                 const selected = c.id === tab
                 return (
                   <button

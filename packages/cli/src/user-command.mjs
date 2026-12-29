@@ -139,9 +139,6 @@ export function fullPathKovo(ctx, args = '') {
 /** A program by its path; the PowerShell form when no single one does. @param {string} path */
 export const windowsProgram = path => (WINDOWS_WORD.test(path) ? path : `& ${powerShellString(path)}`)
 
-/** npm's own programs. PowerShell takes `npx.ps1` before `npx.cmd`. @param {{ platform: string }} ctx @param {'npm' | 'npx'} program */
-export const npmProgram = (ctx, program) => (ctx.platform === 'win32' ? `${program}.cmd` : program)
-
 const NPX_CMD = "Type `.cmd` with npx and npm on Windows: PowerShell's default settings do not run them without it."
 
 /**

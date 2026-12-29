@@ -98,6 +98,18 @@ const isFound = ({ sources, answers }: SurfaceOperationRecord): boolean =>
   sources.some(s => s !== 'wire_index') ||
   (sources.length > 0 && !(answers.length > 0 && answers.every(a => a.status === 404)))
 
+/**
+ * The surface as if the run had never paused. `mountedSpellingsOf` takes only an answer of this session as the live target's word,
+ * since work goes on from what is true now; a report speaks of the whole run. Another run's answers stay that run's.
+ */
+const asOneSession = ({ operations, mounts }: RestorableSurface): RestorableSurface => ({
+  operations: operations.map(o => ({
+    ...o,
+    answers: o.answers.map(a => (isOwnFact(a) ? { ...a, phase: 'live' as const } : a)),
+  })),
+  mounts,
+})
+
 /** Whether a proof of this run came to a judgment on it, whatever it was (`host_unarmed`: none did). */
 const isProved = ({ proofs }: SurfaceOperationRecord): boolean =>
   proofs.some(p => isOwnFact(p) && p.verdict.kind !== 'host_unarmed')
@@ -145,9 +157,10 @@ function requestedKeysOf(
 
 /** The routes the run found, requested and proved, and the names of those it never requested, by path. */
 function coverageSurfaceOf(
-  surface: RestorableSurface,
+  saved: RestorableSurface,
   { observed, secrets }: Pick<RunCoverageSummaryInput, 'observed' | 'secrets'>,
 ): RunCoverageSurface {
+  const surface = asOneSession(saved)
   const countedAs = countedRouteOf(surface)
   const requestedKeys = requestedKeysOf(surface.operations, observed)
   const found = [...new Set(surface.operations.filter(isFound).map(countedAs))]

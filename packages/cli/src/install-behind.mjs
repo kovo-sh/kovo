@@ -4,7 +4,7 @@
 // `kovo setup` or `kovo status` envelope after the install says so, since an agent never reads the installer's stderr.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { npmProgram } from './user-command.mjs'
+import { npmProgram } from './npm-program.mjs'
 import { commandOnPath } from './util.mjs'
 import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun, isPlaced } from './version.mjs'
 

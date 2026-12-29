@@ -22,6 +22,7 @@ import {
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { upgradeCommands } from '../src/components/shell/upgrade-commands.ts'
 import { failedUpAnswer } from './helpers/compose-answer.mjs'
 import { withCause } from './helpers/sign-in-cause.ts'
 
@@ -327,4 +328,16 @@ test('no message or guide page offers `kovo setup` or `kovo upgrade` as the way 
     const found = wrong.exec(joined(readFileSync(join(ROOT, file), 'utf8')))
     assert.equal(found, null, `${file}: ${found?.[0]}`)
   }
+})
+
+test("the dashboard's update hint names npx.cmd to a browser on Windows, and npx to every other", () => {
+  const cliOn = platform => upgradeCommands(platform).find(({ id }) => id === 'cli')
+  assert.equal(cliOn('win32').command, 'npx.cmd @kovo-sh/cli@latest upgrade')
+  assert.match(cliOn('win32').help, /runs Linux or macOS, type npx without \.cmd/)
+  assert.equal(cliOn('other').command, 'npx @kovo-sh/cli@latest upgrade')
+  assert.doesNotMatch(cliOn('other').help, /\.cmd/)
+  // The dialog has no command of its own beside these.
+  const dialog = readFileSync(join(ROOT, 'src/components/shell/UpdateAvailablePill.tsx'), 'utf8')
+  assert.doesNotMatch(dialog, /@kovo-sh\/cli/)
+  assert.match(dialog, /upgradeCommands\(isWindows\(\) \? 'win32' : 'other'\)/)
 })

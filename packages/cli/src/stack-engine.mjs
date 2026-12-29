@@ -1,15 +1,13 @@
 // The engine and compose calls behind every stack command: settings, runtime, docker-proxy socket, and their failures.
 // The per-operation caches (runtime, socket, published VM port) live here only.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
-import { composeHiding, quotableSecrets } from './compose-secrets.mjs'
+import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
-import { dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
-import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
@@ -19,6 +17,7 @@ import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
+import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
 import {
   DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
 } from './stack-files.mjs'
@@ -78,12 +77,6 @@ export function composeEnv(ctx, config, dockerSock) {
     KOVO_WORKER_SCRATCH_VOLUME: config.scratchVolume,
   }
 }
-
-/** The settings of the stack's own compose file, and so no secrets. */
-const STACK_SETTINGS = Object.freeze([
-  'KOVO_VERSION', 'KOVO_IMAGE', 'KOVO_WORKER_IMAGE', 'KOVO_PORT', 'KOVO_BIND_HOST', 'KOVO_DOCKER_SOCK',
-  'KOVO_PUBLIC_ORIGIN', 'KOVO_TELEMETRY', 'KOVO_WORKER_SCRATCH_VOLUME', 'DO_NOT_TRACK',
-])
 
 /** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
 const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
@@ -236,43 +229,22 @@ export async function runCompose(ctx, config, args, options = {}) {
   return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
 }
 
-/**
- * Why compose would refuse the `.env` of the Kovo home, or null. Asked before compose runs: its own message quotes the text around
- * the problem, which can be a part of a secret, and `kovo down` hands it the terminal. @param {string} home @returns {string | null}
- */
-function stackEnvProblem(home) {
-  const file = stackPaths(home).env
-  const refusal = existsSync(file) ? readDotenv(readFileSync(file, 'utf8')).refusal : null
-  return refusal === null ? null : `Docker Compose cannot read Kovo's settings: ${dotenvProblemText(refusal, file)}, then retry`
-}
-
-/**
- * Everything of the `.env` of the Kovo home that Compose's own words can hold. A plain value of Kovo's own settings stays readable
- * (`port 8000 is already allocated`). @param {string} home @returns {import('./compose-secrets.mjs').Secret[]}
- */
-function stackSecrets(home) {
-  const file = stackPaths(home).env
-  if (!existsSync(file)) return []
-  const text = readFileSync(file, 'utf8')
-  const secrets = dotenvValuesToHide(text).filter(({ name, value }) => value.includes('$') || !STACK_SETTINGS.includes(name))
-  return quotableSecrets(secrets, parseDotenv(text))
-}
-
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
 export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
 
 /**
  * A compose command on the stack. One that starts, stops or removes containers first makes sure that it reaches only Kovo's
  * own (`stack-guard.mjs`). `leftAlone`: what `up`, `stop` or `down` left because it is not Kovo's, as a sentence.
- * `dataLeft`: `down --volumes` left the data volume.
- * @returns {Promise<{ code: number, stdout: string, stderr: string, leftAlone?: string | null, dataLeft?: boolean }>}
+ * `dataLeft`: `down --volumes` left the data volume. `startFault`: read before a value is hidden, for {@link composeUpFailure}.
+ * @returns {Promise<{ code: number, stdout: string, stderr: string, startFault?: StartFault, leftAlone?: string | null, dataLeft?: boolean }>}
  */
 export async function compose(ctx, config, args, options = {}) {
   const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))
-  const { home } = config
+  const { home, project } = config
+  const runtime = await stackRuntime(ctx, config)
   const onFiles = (command, more) => {
     const streams = more.stdio === 'inherit'
-    const hide = secrets => labSecretScrub(secrets.map(secret => ({ ...secret, from: stackPaths(home).env })))
+    const about = { home, project, args: composeProjectArgs(config), command, ctx, runtime }
     const call = async (words, given) => {
       const result = await runCompose(ctx, config, [...composeProjectArgs(config), ...words], { ...given, env })
       // The terminal has it already.
@@ -286,7 +258,12 @@ export async function compose(ctx, config, args, options = {}) {
     }
     // Compose writes to the terminal itself only when it can say nothing secret there; else its errors pass through Kovo.
     const terminal = streams && stackSecrets(home).length > 0 ? { stdio: 'inherit-stdout', onLine: line => ctx.err(line) } : {}
-    const run = composeHiding(call, { problem, secrets: () => stackSecrets(home), hide, hideLine: hide, facts: () => ({}) })
+    const run = composeHiding(call, {
+      ...{ problem, secrets: () => stackSecrets(home) },
+      hide: secrets => stackErrorTeller(about, secrets),
+      hideLine: secrets => stackLineTeller(about, secrets),
+      facts: result => ({ startFault: result === null ? 'other' : startFaultOf(result) }),
+    })
     return run(command, { ...more, ...terminal })
   }
   const run = () => onFiles(args, options)
@@ -357,14 +334,24 @@ export async function stoppedDistroError(ctx, config, failure) {
   })
 }
 
+/**
+ * Why no container starts at all, when it is this login. @typedef {'user_bus' | 'user_session' | 'other'} StartFault
+ * @param {{ stdout?: string, stderr?: string }} res @returns {StartFault}
+ */
+function startFaultOf(res) {
+  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
+  if (isUserBusFailure(text)) return 'user_bus'
+  return /\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text) ? 'user_session' : 'other'
+}
+
 /** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
 export async function composeUpFailure(ctx, res) {
-  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
-  if (isUserBusFailure(text)) {
+  const { startFault = startFaultOf(res) } = res
+  if (startFault === 'user_bus') {
     const remediation = [{ code: 'no_user_bus', message: USER_BUS_HINT, command: 'kovo setup --json' }]
     return new CliError(NO_USER_BUS, { hint: USER_BUS_HINT, remediation })
   }
-  if (!/\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text)) return dockerFailure('`docker compose up -d`', res)
+  if (startFault === 'other') return dockerFailure('`docker compose up -d`', res)
   const user = userInfo().username
   return noUserSessionError(user, await kvmGroupRoute({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp }, user))
 }

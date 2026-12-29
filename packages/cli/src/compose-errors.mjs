@@ -12,12 +12,14 @@ import { labSecretScrub } from './lab-secret-scrub.mjs'
  * @typedef {object} ComposeCall what Compose ran on
  * @property {string} project the compose project
  * @property {string} file the lab file as the user knows it, relative to the app folder @property {string} text what is in it
+ * @property {string} called what a sentence calls that file: `the lab file`
  * @property {string[]} paths the paths Compose was given and the app folder: no secret, whatever they are called
  * @property {string} command for the user's own terminal: prints the text that is held back
  */
 
 /** What stands in for a value. @param {Secret} secret */
 const placeholder = ({ name, from }) => `[${name} from ${from}]`
+const HELD_BACK = 'the text of Docker Compose is held back because it quotes a secret'
 /** Around text that is Compose's or the lab file's own, while a message is read. Neither is in any output. */
 const [OPEN, CLOSE] = ['\ue000', '\ue001']
 const OWN = new RegExp(`${OPEN}([^${CLOSE}]*)${CLOSE}`, 'g')
@@ -116,17 +118,22 @@ function pieceFinder(secrets) {
 
 /**
  * The names in a message that come from no value: those Compose makes up (`<project>-db-1`, `service:db:1`), and where the lab file
- * has the problem, when all of that stands in the lab file as a key. A name can be a value as well (`DB_HOST=db`).
- * @param {ComposeCall} call @returns {(text: string) => { text: string, own: boolean }[]}
+ * has the problem, when all of that stands in the lab file as a key. A name can be a value as well (`DB_HOST=db`). When a value has
+ * the project's name in it (`kovo-harbor`), only the names of the file's own keys count behind that.
+ * @param {ComposeCall} call @param {Secret[]} secrets @returns {(text: string) => { text: string, own: boolean }[]}
  */
-function ownNames({ project, text, paths }) {
+function ownNames({ project, text, paths }, secrets) {
   const keys = new Set([...text.matchAll(/([\w.-]+)["']?\s*:(?=\s|$)/gm)].map(match => match[1]))
   const isKey = (/** @type {string} */ path) =>
     keys.has(path) || path.split(/[.[\]]+/).filter(Boolean).every(part => keys.has(part) || /^\d+$/.test(part))
+  const isInValue = secrets.some(({ value }) => value.toLowerCase().includes(project.toLowerCase()))
+  const behindProject = isInValue
+    ? `(?:[-_](?:${[...keys, 'default'].map(literal).join('|')})(?:-\\d+)?)?(?![\\w.-])`
+    : '[\\w.-]*'
   const files = unique(paths).filter(path => path.length > 1).sort((a, b) => b.length - a.length).map(literal)
   const pattern = new RegExp([
     ...files.map(file => `(${file}(?=[/\\\\:\\s"'.]|$))`),
-    `(${literal(project)}[\\w.-]*|^\\s*service:\\S+:\\d+|^time="[^"]*" level=\\w+ msg=|\\bKOVO_[A-Z0-9_]+\\b)`,
+    `(${literal(project)}${behindProject}|^\\s*service:\\S+:\\d+|^time="[^"]*" level=\\w+ msg=|\\bKOVO_[A-Z0-9_]+\\b)`,
     '((?<=\\.(?:env|ya?ml)["\']?: (?:yaml: )?|^yaml: )(?:[a-z ]+ )?line \\d+(?:, column \\d+)?)',
     '(?<=^(?:error while interpolating |validating \\S+: |\')?)(?:services|networks|volumes|secrets|configs)[.[](?<path>[\\w.[\\]-]*\\w)\\]?(?=[:\' ])',
     '(?<=^(?:service|network|volume) ")(?<name>[\\w.-]+)(?=")',
@@ -157,15 +164,15 @@ const unmarked = text => text.replaceAll(OPEN, '').replaceAll(CLOSE, '')
 
 /**
  * What Kovo understood of a message, in its own words. @param {string[]} lines marked
- * @param {(digits: string) => boolean} isFree no piece of a value
+ * @param {(digits: string) => boolean} isFree no piece of a value @param {string} called the lab file, in a sentence
  */
-function understood(lines, isFree) {
+function understood(lines, isFree, called) {
   const message = lines.join('\n')
   const status = /unexpected (?:http )?status\b[^\n]*?: (5\d\d)\b/i.exec(message)
   const exited = /exited \((\d+)\)/.exec(message)
   const lower = message.toLowerCase()
   return unique([
-    ...UNDERSTOOD.filter(([words]) => lower.includes(words.toLowerCase())).map(([, what]) => what),
+    ...UNDERSTOOD.filter(([words]) => lower.includes(words.toLowerCase())).map(([, what]) => what.replaceAll('the lab file', called)),
     ...(status === null || !isFree(status[1]) ? [] : [`the registry answered with an unexpected status: ${status[1]}`]),
     ...(exited === null || !isFree(exited[1]) ? [] : [`exited (${exited[1]})`]),
     ...(/\bcode:? 137\b/.test(message) ? ['exit code 137'] : []),
@@ -177,7 +184,7 @@ function understood(lines, isFree) {
  * @param {ComposeCall} call @param {Secret[]} secrets @returns {(text: string) => string}
  */
 export function composeErrorTeller(call, secrets) {
-  const split = ownNames(call)
+  const split = ownNames(call, secrets)
   const scrub = labSecretScrub(secrets, placeholder)
   const pieces = pieceFinder(secrets)
   const standIns = unique(secrets.map(placeholder))
@@ -205,9 +212,9 @@ export function composeErrorTeller(call, secrets) {
   const heldBack = lines => {
     const settings = settingsIn(lines)
     const where = unique(lines.flatMap(ownIn).map(own => shownName(own, call.paths))).filter(Boolean).join(', ')
-    const what = understood(lines, digits => pieces(digits).length === 0).join('; ') || 'Docker refused this'
+    const what = understood(lines, digits => pieces(digits).length === 0, call.called).join('; ') || 'Docker refused this'
     const quotes = [settings.map(placeholder).join(', '), ...usedAt(settings.map(({ name }) => name))].join('; ')
-    return `${where === '' ? '' : `${where}: `}${what} (the text of Docker Compose is held back because it quotes a secret: ${quotes}. ` +
+    return `${where === '' ? '' : `${where}: `}${what} (${HELD_BACK}: ${quotes}. ` +
       `To see it, run in your own terminal: \`${call.command}\`)`
   }
   /** Compose names no place for some problems (`invalid IP address: ...`): where the setting is used. @param {string} line marked */
@@ -235,6 +242,21 @@ export function composeErrorTeller(call, secrets) {
       else return [...told, heldBack(lines.slice(i))].join('\n')
     }
     return told.join('\n')
+  }
+}
+
+/**
+ * {@link composeErrorTeller} for the lines of a call that still runs. After a line that is held back comes null: what follows can be
+ * the rest of the same message. @param {(line: string) => ComposeCall} callOf @param {Secret[]} secrets
+ * @returns {(line: string) => string | null}
+ */
+export function composeLineTeller(callOf, secrets) {
+  let isHeld = false
+  return line => {
+    if (isHeld) return null
+    const told = composeErrorTeller(callOf(line), secrets)(line)
+    isHeld = told.includes(HELD_BACK)
+    return told
   }
 }
 

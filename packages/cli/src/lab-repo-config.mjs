@@ -258,6 +258,7 @@ function composeCall({ repo, project, args }, command) {
   return {
     project,
     file: file === undefined ? LAB_FILE : relative(repo, file).split(sep).join('/'),
+    called: 'the lab file',
     text: file === undefined ? '' : readFileSync(file, 'utf8'),
     paths: [repo, ...files],
     command: showsText(project, args, command),

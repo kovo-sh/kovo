@@ -1,6 +1,7 @@
 /** One thing the check page of an account says. Types alone and no import, so the CLI checks its own code against them. */
 export interface AppFact {
-  /** Where a JSON answer has it (`org.name`), `address` for where the page led to, null for a text of a page. */
+  /** Where a JSON answer has it (`org.name`, `[hidden]` for a key that may be a secret), `address` for where the page led to, null
+   *  for a text of a page. */
   readonly name: string | null
   /** As the app words it, the account's sign-in name shown as its handle; null for a value that may be a secret. */
   readonly text: string | null

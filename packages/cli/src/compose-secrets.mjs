@@ -13,7 +13,8 @@
  *   into a sentence of their own
  * @property {() => S[]} secrets everything in them that Compose's own words can hold
  * @property {(secrets: S[], command: string[]) => (text: string) => string} hide takes these secrets out of what Compose said
- * @property {(secrets: S[]) => (line: string) => string} hideLine the same for a line of a call that still runs
+ * @property {(secrets: S[]) => (line: string) => string | null} hideLine the same for a line of a call that still runs; null: a line to
+ *   leave out
  * @property {(result: ComposeResult | null, hidden: (text: string) => string, options: any) => F} facts what Kovo itself has to know of
  *   an answer, read here because a value can be the very word it looks for; `hidden` is for every text in it. Null: Compose was not asked
  */
@@ -70,7 +71,11 @@ export function composeHiding(run, { problem, secrets, hide, hideLine, facts }) 
     const before = secrets()
     const { onLine } = options
     const line = hideLine(before)
-    const watched = onLine === undefined ? {} : { onLine: (/** @type {string} */ text) => onLine(line(text)) }
+    const showLine = (/** @type {string} */ text) => {
+      const shown = line(text)
+      if (shown !== null) onLine?.(shown)
+    }
+    const watched = onLine === undefined ? {} : { onLine: showLine }
     const result = await run(command, { ...options, ...watched })
     // The user may have saved a file while Compose was at work.
     const since = result.code === 0 ? null : problem()

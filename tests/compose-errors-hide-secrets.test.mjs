@@ -143,10 +143,16 @@ function computer(t) {
     },
   })
   const state = { silent: false, breakAt: null, text: EARLY, quoted: 0, composed: [], terminal: '' }
+  /** What Compose says of Kovo's own stack instead of doing it: `state.says`. */
+  const refusedByCompose = args => {
+    const isAsked = ['up', 'down', 'ps', 'logs'].some(command => args.includes(command))
+    if (state.says === undefined || !isAsked || !args.includes('--project-directory')) return null
+    return { code: 1, stdout: '', stderr: state.says }
+  }
   const compose = (args, options) => {
     state.composed.push(args)
     if (state.breakAt !== null && args.includes(state.breakAt)) writeFileSync(envFile, state.text)
-    const quoted = quotedByCompose(args, options)
+    const quoted = quotedByCompose(args, options) ?? refusedByCompose(args)
     if (quoted !== null) {
       state.quoted++
       // As the real runner does it: what goes to the terminal, Kovo does not see.
@@ -366,6 +372,141 @@ for (const [what, text] of Object.entries(MALFORMED))
         }
       }
     })
+
+/** Made-up values of every shape a setting has. Each word with `zq` in it is a part of a secret. */
+const SHAPES = [
+  'zqplum',
+  'zqplum:zqorchid',
+  'zqplum:zqorchid:zqlantern',
+  'zqplum-zqorchid_zqlantern',
+  'postgres://zqplum:zqorchid@zqlantern:5432/zqfern',
+  'https://zqplum.example/zqorchid?zqlantern=zqfern&x=zqmoss#zqreed',
+  '12zqplum',
+  '5432:zqplum',
+  'zqplum99zqorchid',
+  'ZQPLUM/ZQORCHID',
+  'zqplum,zqorchid;zqlantern',
+  'zqplum$zqorchid-zqlantern',
+  'zqplum${X:-${zqorchid:-zqlantern}}',
+  'zqplum${NO:?zqorchid zqlantern}',
+  "'zqplum zqorchid'",
+  '"zqplum\\nzqorchid"',
+  '"zqplum\nzqorchid\nzqlantern"',
+  '{"zqplum":"zqorchid"}',
+  'kovo-zqplum',
+  'kovo-kovo-zqplum',
+  'KOVO.ZQPLUM',
+]
+/** What Docker Compose 5.6.1 says around a piece of a value, and a sentence that Kovo does not know. */
+const SAYINGS = [
+  piece => `invalid IP address: ${piece}`,
+  piece => `invalid hostPort: ${piece}`,
+  piece => `services.kovo.mem_limit unknown unit ${piece}`,
+  piece => `invalid reference format: ${piece}`,
+  piece => `service "kovo" depends on undefined service ${piece}`,
+  piece =>
+    `time="2026-12-28T10:00:00Z" level=warning msg="The \\"${piece}\\" variable is not set."`,
+  piece =>
+    `Error response from daemon: failed to start: exec: "${piece}": executable file not found`,
+  piece => ` Container kovo-kovo-1 Error ${piece}\nError response from daemon: ${piece}`,
+  piece => `a new kind of trouble with ${piece}\nand ${piece} after it`,
+]
+/** Every piece Compose can cut out of a value: from the start of one word to the end of another. */
+function cutsOf(value) {
+  const words = [...value.replaceAll('\\n', '\n').matchAll(/\p{L}+|\p{N}+/gu)]
+  const cuts = words.flatMap((from, i) =>
+    words.slice(i).map(to => from.input.slice(from.index, to.index + to[0].length)),
+  )
+  return [...new Set(cuts)].filter(cut => /zq/i.test(cut))
+}
+
+/** Compose on Kovo's own stack, with `envText` in its `.env`; `seen` is all that a user or an agent gets to see. */
+function ownStack(t) {
+  const pc = computer(t)
+  const state = { stderr: '', seen: '' }
+  const ctx = {
+    ...pc.ctx,
+    err: line => (state.seen += `${line}\n`),
+    stackRuntime: {
+      ...{ kind: 'ready', engine: 'docker', dockerHost: null },
+      ...{ dockerArgv: a => ['docker', ...a], composeArgv: a => ['compose', ...a] },
+    },
+    runner: async (command, args, options) => {
+      if (command !== 'compose') return pc.ctx.runner(command, args, options)
+      for (const line of state.stderr.split('\n')) options.onLine?.(line)
+      if (options.stdio === 'inherit') state.seen += state.stderr
+      return { code: 1, stdout: '', stderr: state.stderr }
+    },
+  }
+  const ask = async (args, options) => {
+    state.seen = ''
+    const { stderr } = await compose(ctx, resolveStackConfig(ctx, pc.home), args, options)
+    return state.seen + stderr
+  }
+  return { pc, state, ask, env: text => writeFileSync(join(pc.home, '.env'), text) }
+}
+
+test("no made-up value in Kovo's own .env shows a part of itself, wherever Compose cuts it", async t => {
+  const { state, ask, env } = ownStack(t)
+  let asked = 0
+  const shown = new Set()
+  for (const shape of SHAPES) {
+    env(`KOVO_PORT=8123\nAPP_PASSWORD=${shape}\n`)
+    for (const cut of cutsOf(shape))
+      for (const [i, say] of SAYINGS.entries()) {
+        state.stderr = say(cut)
+        for (const [args, options] of [
+          [['ps']],
+          [['ps'], { stdio: 'inherit' }],
+          [['logs'], { stdio: 'inherit' }],
+        ]) {
+          asked++
+          if (/zq/i.test(await ask(args, options)))
+            shown.add(`value ${SHAPES.indexOf(shape)}, saying ${i}, ${args}`)
+        }
+      }
+  }
+  assert.ok(asked > 783, `only ${asked} were asked`)
+  assert.deepEqual([...shown], [])
+})
+
+for (const args of [['up'], ['down'], ['status', '--url', 'http://127.0.0.1:8000'], ['logs']])
+  test(`kovo ${args[0]} tells a problem that quotes a part of a value in Kovo's own words`, async t => {
+    for (const json of [['--json'], []]) {
+      const pc = computer(t)
+      const env = join(pc.home, '.env')
+      writeFileSync(env, `APP_PASSWORD=${PARTS.join(':')}:x\n`)
+      writeFileSync(
+        join(pc.home, 'compose.override.yml'),
+        'services:\n  kovo:\n    ports: ["${APP_PASSWORD}:80"]\n',
+      )
+      pc.state.says = `invalid IP address: ${PARTS[0]}`
+      const { out } = await pc.kovo(...args, ...json)
+      const form = `kovo ${args[0]} ${json}`
+      assertHidden(form, out + pc.state.terminal)
+      assert.match(out, /a port mapping has something else where an IP address belongs/, form)
+      assert.ok(out.includes(`[APP_PASSWORD from ${env}]`), `${form} does not name the setting`)
+      assert.match(out, /compose\.override\.yml uses it in line 3/, form)
+      assert.match(out, /in your own terminal: `docker compose .*config --quiet`/, form)
+    }
+  })
+
+test('what Kovo itself reads in an error, and the names of its containers, survive the hiding', async t => {
+  const { state, ask, env } = ownStack(t)
+  env('PUID=1000\nDB=postgres://kovo:zqplum@db/kovo\n')
+  state.stderr = ' Container kovo-kovo-1 Error\nport 8123 is already allocated'
+  assert.equal(await ask(['ps']), state.stderr)
+  state.stderr = 'kovo-1  | zqplum at postgres://kovo:zqplum@db/kovo\nkovo-1  | user 7 of the db'
+  const logs = await ask(['logs'], { stdio: 'inherit' })
+  assert.match(logs, /^kovo-1  \| zqplum at \[DB from .*\]\nkovo-1  \| user 7 of the db\n$/)
+
+  const pc = computer(t)
+  writeFileSync(join(pc.home, '.env'), 'PUID=1000\n')
+  pc.state.says =
+    'mkdir /sys/fs/cgroup/user.slice/user-1000.slice/docker-1.scope: permission denied'
+  const { out } = await pc.kovo('up')
+  assert.match(out, /no systemd user session/)
+})
 
 test("a plain setting of Kovo's own stays readable in an error of Compose, and a file without a secret leaves it the terminal", async t => {
   const pc = computer(t)
