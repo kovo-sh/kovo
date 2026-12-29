@@ -1704,6 +1704,11 @@ const poolSource = filesStreamToken
       env: process.env,
       write: jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line),
       waitMs: null,
+      hostSlots: () => {
+        if (!testSlots) return null
+        const { capacity, minCapacity, rank } = testSlots.stats()
+        return { capacity, minCapacity, rank }
+      },
     })
   : poolMod.staticUnitSource(plannedUnits)
 let poolOutcome

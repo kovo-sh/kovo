@@ -13,8 +13,9 @@
  *     concurrent runner on one host holds `testSlotWeight` (its CPU/wall history, 1..4 cores) of the pid-claim slot
  *     files under `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-slots`, claimed all-or-none. The pool offers
  *     `floor(0.8 * cores)` slots minus the cores busy outside test children right now (lib/dynamic-test-slots.mts
- *     `hostTestSlots`); a runner keeps its released slots in custody (lib/test-slot-custody.mts) for its next file, so
- *     it claims host slots O(lanes), not O(files), and hands back the ones above a shrunken capacity;
+ *     `hostTestSlots`; for a landing merge gate, only the busy cores it does not outrank); a runner keeps its released
+ *     slots in custody (lib/test-slot-custody.mts) for its next file, so it claims host slots O(lanes), not O(files),
+ *     and hands back the ones above a shrunken capacity;
  *   - live unit-pool slots (GATE-SLOTS-6 a, GATE-LIVE-CLAMP a, `createLiveSlotSizer`): auto-sized runs re-size the
  *     pool from this node's current CPU use at every unit start; explicit operator budgets stay constant.
  */
@@ -367,6 +368,11 @@ function watchSlotDir(dir, onChange, onError) {
  * live capacity, and such a claim defers only to another reserved waiter (`head-reserved`), never to a `head` waiting
  * for shared capacity; shared claims defer to both. So a gate can always reach its reservation.
  *
+ * `sharedCapacity()` (a landing gate only, else null): the capacity the runners it outranks see, at most `capacity()`
+ * (dynamic-test-slots.mts `gateCpuRank`). The gate queues like every other runner, with one addition: while another
+ * runner waits as the `head`, it still takes the slots from `sharedCapacity()` up, which that runner cannot use. Once
+ * it holds as many slots as the others see, it also takes those first, to leave the others theirs for longest.
+ *
  * `release()` frees exactly the lease's slots once and returns how many it freed. A waiter wakes on the slot dir's `fs.watch` events (another
  * runner's release) or in-process releases, and at least every TEST_SLOT_WAKE_CEILING_MS. `stats()` is the wait
  * telemetry the runner prints (`watchErrors`: watcher failures, the ceiling alone wakes those waits).
@@ -376,6 +382,7 @@ export function createTestSlotPool({
   dir,
   slots,
   capacity = () => slots,
+  sharedCapacity = null,
   reservedSlots = 0,
   pid = process.pid,
   isAlive = ownerAlive,
@@ -426,10 +433,10 @@ export function createTestSlotPool({
     const holder = readLivePidLockHolder(headPaths[kind].pidFile, isAlive)
     return holder !== null && holder !== pid
   }
-  /** A `kind` claim of this pool must wait for another runner's head: reserved heads first, then shared ones. */
-  const outranked = kind =>
-    (headHeld !== 'reserved' && otherHeads('reserved')) ||
-    (kind === 'shared' && headHeld === null && otherHeads('shared'))
+  /** Another runner's reserved waiter comes before every claim of this pool. */
+  const reservedElsewhere = () => headHeld !== 'reserved' && otherHeads('reserved')
+  /** Another runner's shared waiter comes before this pool's shared claims. */
+  const sharedElsewhere = () => headHeld === null && otherHeads('shared')
   // The slot dir as this pool's last attempt left it: a watch event only wakes a waiter when ANOTHER runner changed
   // it (a release or claim), never for this pool's own all-or-none claim + rollback writes (a self-wake storm).
   const listing = () => readdirSync(dir).sort().join('\0')
@@ -446,21 +453,25 @@ export function createTestSlotPool({
   /**
    * Slot indices a claim may take, in order: a shared claim those below the live capacity, a reserved one every index.
    * While another runner waits for shared capacity, a reserved claim takes the indices that waiter cannot use first,
-   * else a gate would retake each slot it just yielded.
+   * else a gate would retake each slot it just yielded. So does a landing gate's claim beyond its share, `common`.
    */
-  const claimOrder = kind => {
-    const offered = capacityNow()
-    const all = Array.from({ length: slots }, (_, i) => i)
-    const below = all.slice(0, offered)
-    if (kind === 'shared') return below
-    return otherHeads('shared') ? [...all.slice(offered), ...below] : all
+  const claimOrder = (kind, { offered, common, beyondShare }) => {
+    const all = Array.from({ length: kind === 'shared' ? offered : slots }, (_, i) => i)
+    const aboveFirst = beyondShare || (kind === 'reserved' && otherHeads('shared'))
+    return aboveFirst ? [...all.slice(common), ...all.slice(0, common)] : all
   }
   // One attempt by this process's queue head: served -> drop the head claim; short -> claim the host-wide head.
   const attempt = weight => {
     const kind = held.size + weight <= reservedSlots ? 'reserved' : 'shared'
     if (headHeld !== null && headHeld !== kind) releaseHead()
-    if (outranked(kind)) return null
-    const got = tryAcquire(weight, claimOrder(kind))
+    if (reservedElsewhere()) return null
+    const waiter = kind === 'shared' && sharedElsewhere()
+    if (waiter && sharedCapacity === null) return null
+    const offered = capacityNow()
+    const common = sharedCapacity === null ? offered : Math.min(offered, sharedCapacity())
+    const beyondShare = sharedCapacity !== null && held.size + weight > common
+    const order = claimOrder(kind, { offered, common, beyondShare })
+    const got = tryAcquire(weight, waiter ? order.filter(i => i >= common) : order)
     if (got) releaseHead()
     else if (headHeld === null && acquirePidLock(headPaths[kind], { pid, isAlive })) headHeld = kind
     if (!got) lastListing = listing()
@@ -579,7 +590,7 @@ export function createTestSlotPool({
         .sort((a, b) => b - a)
         .slice(0, Math.max(0, held.size - reservedSlots))
     },
-    contendedByOther: () => outranked('shared'),
+    contendedByOther: () => reservedElsewhere() || sharedElsewhere(),
     slotFilesHeld: slotFilesPresent,
     releaseAll() {
       for (const index of [...held]) releaseIndex(index)
@@ -595,14 +606,26 @@ export function createTestSlotPool({
  * (lib/test-slot-custody.mts: a released lease parks with the runner and serves its next unit without touching the slot
  * dir, so a run claims host slots O(lanes), not O(files)). Every held slot is released on process exit (a SIGKILLed
  * runner's slots are reclaimed by dead-pid liveness instead). `null`: a runner nested in a plain `node --test` suite is
- * not metered (`isNestedInPlainTest`).
+ * not metered (`isNestedInPlainTest`). `stats().rank`: how a merge gate counted lower-priority load (else null).
  */
 export function createHostTestSlotPool(env = process.env) {
   if (isNestedInPlainTest(env)) return null
-  const { dir, slots, read, reservedSlots } = hostTestSlots(env)
-  const pool = createTestSlotPool({ dir, slots, capacity: () => read().slots, reservedSlots })
+  const { dir, slots, read, reservedSlots, sharedCapacity, rankStats } = hostTestSlots(env)
+  const capacity = () => read().slots
+  const pool = createTestSlotPool({ dir, slots, capacity, sharedCapacity, reservedSlots })
   process.on('exit', () => pool.releaseAll())
-  return createTestSlotCustody(pool)
+  const custody = createTestSlotCustody(pool)
+  return { ...custody, stats: () => ({ ...custody.stats(), rank: rankStats() }) }
+}
+
+/** `; ...` on how a merge gate's capacity counted lower-priority load ('' for every other run). */
+function rankNote(rank) {
+  if (!rank) return ''
+  if (rank.rule !== 'landing') return `; no landing-gate capacity: ${rank.why}`
+  return (
+    `; landing gate: ${rank.discountedCores} core(s) of lower-priority work not counted ` +
+    `(max ${rank.maxDiscountedCores}), capacity ${rank.sharedCapacity} (min ${rank.minSharedCapacity}) with them`
+  )
 }
 
 /** One-line slot telemetry: waits and the live capacity (`null` when nothing was ever acquired). Pure. */
@@ -612,7 +635,7 @@ export function formatTestSlotStats(stats) {
     `test-slots: ${stats.waited}/${stats.acquisitions} child spawn(s) waited for a host slot ` +
     `(total ${(stats.waitedMs / 1000).toFixed(1)}s, max ${(stats.maxWaitMs / 1000).toFixed(1)}s; ` +
     `${stats.slots} slot(s) in ${stats.dir}` +
-    `; live capacity ${stats.capacity} (min ${stats.minCapacity})` +
+    `; live capacity ${stats.capacity} (min ${stats.minCapacity})${rankNote(stats.rank)}` +
     `; ${stats.hostClaims} host slot claim(s)` +
     `${stats.heavy > 0 ? `; ${stats.heavy} weighted spawn(s), max weight ${stats.maxWeight}` : ''}` +
     `${stats.watchErrors > 0 ? `; ${stats.watchErrors} slot-dir watch error(s), woken by the ${TEST_SLOT_WAKE_CEILING_MS}ms ceiling` : ''})`

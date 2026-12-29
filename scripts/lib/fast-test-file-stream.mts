@@ -40,10 +40,12 @@
  * `liveClampMs` (slots above the allowance), `limitedMs` (slots under it, units queued but held back by the `limited`
  * cap) and `emptyQueueMs` (slots under it, nothing queued nor being pulled). The gate source
  * prints it once as `GATE_POOL_TIMING {json}` and stamps every marker with ` t=<ms since the first next()>` (the
- * pool's start), appended last so field-position parsers keep working. Telemetry only: it never steers the pool.
+ * pool's start), appended last so field-position parsers keep working. The record's `hostSlots` is the host slot pool
+ * at that moment (capacity now / lowest, and what a landing gate left out). Telemetry only: it never steers the pool.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import type { GateRankStats } from './dynamic-test-slots.mts'
 
 /** A planned unit: one warm or isolated file (fields read by the pool). */
 export interface PoolUnit {
@@ -444,6 +446,13 @@ const POLL_MS = 50
 /** Longest wait for the next batch: the coordinator delivers within seconds unless it died. */
 const BATCH_WAIT_MS = 600_000
 
+/** The runner's host slot pool in `GATE_POOL_TIMING` (run-fast-tests.d.mts TestSlotStats). */
+export interface HostSlotTelemetry {
+  readonly capacity: number
+  readonly minCapacity: number
+  readonly rank: GateRankStats | null
+}
+
 export interface GateBatchSourceOptions {
   readonly token: string
   /** The static head (`--file` / `--files-from`), already planned into units; no head when `headFiles` is 0. */
@@ -459,6 +468,8 @@ export interface GateBatchSourceOptions {
   readonly write: (line: string) => void
   /** Longest wait for the next batch (default BATCH_WAIT_MS). */
   readonly waitMs: number | null
+  /** The host slot pool when the pool drained; null: this runner is not metered. */
+  readonly hostSlots: () => HostSlotTelemetry | null
 }
 
 /** The merge gate's incremental batch stream as a pool source (see the header). */
@@ -531,7 +542,8 @@ export async function openGateBatchSource<R extends PoolResult>(
       closed = true
       for (const [id, files] of open) signal(`KILLED ${o.token} ${id} files=${files} rc=143`)
       open.clear()
-      o.write(`GATE_POOL_TIMING ${JSON.stringify({ token: o.token, ...timing })}`)
+      const record = { token: o.token, ...timing, hostSlots: o.hostSlots() }
+      o.write(`GATE_POOL_TIMING ${JSON.stringify(record)}`)
       rmSync(inbox, { recursive: true, force: true })
     },
   }

@@ -5,19 +5,21 @@
  *   b. `runUnitPool` pulls lookahead batches only up to the live allowance, leaving the rest with the source;
  *   c. `PoolTiming.blockedMs` splits into `liveClampMs` / `limitedMs` / `emptyQueueMs` while every existing
  *      `GATE_POOL_TIMING` field `merge-train-critpath.mts` parses stays;
- *   d. an auto-sized run's ceiling is core-based (`liveSlotCeiling`), so a load spike at start never limits it.
+ *   d. an auto-sized run's ceiling is core-based (`liveSlotCeiling`), so a load spike at start never limits it;
+ *   e. GATE-SLOTS a: a landing gate is not clamped by the work it outranks, and shares the host slot pool with runners
+ *      that see a smaller capacity without being held back by them; it queues like every other runner.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import {
   BUSY_EWMA_ALPHA,
   CPU_SAMPLE_MS,
   type CpuProbe,
-  type CpuTimes,
   createLiveSlotGovernor,
+  type LoadSample,
   parseProcStatCpu,
   planDynamicTestSlots,
   readProcStatCpu,
@@ -30,6 +32,9 @@ import {
   runUnitPool,
   staticUnitSource,
 } from '../scripts/lib/fast-test-file-stream.mts'
+import { readPidLockHolder } from '../scripts/lib/pid-claim.mts'
+import type { TestSlotCustody } from '../scripts/lib/test-slot-custody.mts'
+import { heldSlots, runner, tempDir } from './helpers/host-slot-runner.ts'
 
 const GIB = 1024 ** 3
 const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
@@ -54,7 +59,7 @@ const unit = (file: string, expectedMs = 1): PoolUnit => ({
 function scriptedHost(cores: number, load1: number) {
   const JIFFIES = 100 * cores // one second of all cores
   let at = 0
-  let times: CpuTimes = { busy: 0, total: 0 }
+  let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   let reads = 0
   const probe: CpuProbe = {
     cores: () => cores,
@@ -66,9 +71,14 @@ function scriptedHost(cores: number, load1: number) {
   return {
     probe,
     reads: () => reads,
-    window(busyCores: number) {
+    /** `outrankedCores`: how many of the busy cores this run outranks (a landing gate). */
+    window(busyCores: number, outrankedCores = 0) {
       at += CPU_SAMPLE_MS
-      times = { busy: times.busy + (busyCores / cores) * JIFFIES, total: times.total + JIFFIES }
+      times = {
+        busy: times.busy + (busyCores / cores) * JIFFIES,
+        total: times.total + JIFFIES,
+        outranked: times.outranked + (outrankedCores / cores) * JIFFIES,
+      }
     },
     advance(ms: number) {
       at += ms
@@ -146,6 +156,26 @@ test('a: the pool own in-flight units count once; no procfs falls back to load1 
     { busy: 170, total: 1010 },
   )
   assert.throws(() => parseProcStatCpu('intr 1 2 3\n'), /malformed \/proc\/stat/)
+})
+
+test('e: a landing gate is not clamped by the work it outranks, and still is by the rest', () => {
+  // The recorded node: 32 cores, 8 units of this gate, 13 cores of advisory + worker load, 4 of another gate.
+  const settle = (outranked: number) => {
+    const host = scriptedHost(32, 30)
+    const gov = createLiveSlotGovernor(25, host.probe)
+    gov(8)
+    for (let i = 0; i < 8; i++) (host.window(8 + 13 + 4, outranked), gov(8))
+    return gov(8)
+  }
+  const [landing, other] = [settle(13), settle(0)]
+  assert.equal(other.slots, 15)
+  assert.equal(other.discountedCores, 0)
+  assert.equal(landing.slots, 25)
+  assert.equal(Math.round(landing.discountedCores), 13)
+  assert.equal(Math.round(landing.freeCores), 28, 'the other gate still counts')
+  // Before the first window there is only load1, which names no slice: nothing is left out.
+  const warm = createLiveSlotGovernor(25, scriptedHost(32, 30).probe)(0)
+  assert.deepEqual([warm.source, warm.slots, warm.discountedCores], ['load1-warmup', 2, 0])
 })
 
 test('d: a load spike at start does not limit the run; a saturated host still shrinks it', () => {
@@ -276,6 +306,17 @@ test('c: GATE_POOL_TIMING keeps every critpath field and adds the blocked split'
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const token = `clamp${process.pid}-1`
   const lines: string[] = []
+  const hostSlots = {
+    capacity: 21,
+    minCapacity: 18,
+    rank: {
+      rule: 'landing',
+      discountedCores: 6.5,
+      maxDiscountedCores: 13,
+      sharedCapacity: 14,
+      minSharedCapacity: 6,
+    },
+  } as const
   const source = await openGateBatchSource<Result>({
     token,
     head: [unit('tests/c-head.test.ts')],
@@ -285,6 +326,7 @@ test('c: GATE_POOL_TIMING keeps every critpath field and adds the blocked split'
     env: {},
     write: line => void lines.push(line),
     waitMs: null,
+    hostSlots: () => hostSlots,
   })
   const inbox = join(root, '.kovo', 'gate-batches', token)
   mkdirSync(inbox, { recursive: true })
@@ -304,5 +346,81 @@ test('c: GATE_POOL_TIMING keeps every critpath field and adds the blocked split'
   for (const k of [...critpath, 'blockedMs', 'liveClampMs', 'limitedMs', 'emptyQueueMs'])
     assert.ok(typeof rec[k] === 'number' && Number.isFinite(rec[k]), `${k} in ${line}`)
   assert.equal(rec.token, token)
+  assert.deepEqual(rec.hostSlots, hostSlots)
   assertPartition(rec as unknown as PoolTiming)
 })
+
+/** A landing gate that sees 21 of 25 slots beside a runner that sees 8 (13 cores of lower-priority load). */
+const twoCapacities = (t: TestContext, dir: string, pid: number) => ({
+  gate: runner(t, {
+    ...{ dir, pid, slots: 25, reservedSlots: 8 },
+    ...{ capacity: () => 21, sharedCapacity: () => 8 },
+  }),
+  check: runner(t, { dir, pid: pid + 1, slots: 25, reservedSlots: 0, capacity: () => 8 }),
+})
+const many = (n: number, custody: TestSlotCustody) =>
+  Promise.all(Array.from({ length: n }, () => custody.acquire(1)))
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
+/** Resolves once runner `pid` waits as the host-wide head. */
+async function headIs(t: TestContext, dir: string, pid: number) {
+  while (readPidLockHolder(join(dir, 'head')) !== pid) {
+    t.signal.throwIfAborted()
+    await new Promise(res => setImmediate(res))
+  }
+}
+
+test('e: a landing gate takes its share as on any host, then the slots no other runner can use', async t => {
+  const dir = join(tempDir(), 'test-slots')
+  const o = { dir, slots: 25, capacity: () => 21 }
+  const gate = runner(t, { ...o, pid: 910_010, reservedSlots: 8, sharedCapacity: () => 14 })
+  const mine = await many(10, gate)
+  assert.deepEqual(heldSlots(dir), range(0, 10))
+  mine.push(...(await many(8, gate)))
+  assert.deepEqual(heldSlots(dir), range(0, 18))
+  mine[0].release()
+  gate.releaseParked()
+  const [next] = await many(1, gate)
+  assert.equal(next.index, 18, 'slot 0 stays free for the others')
+  for (const l of [...mine, next]) l.release()
+})
+
+test(
+  'e: a check that waits first never holds a landing gate at its reservation',
+  { timeout: 10_000 },
+  async t => {
+    const dir = join(tempDir(), 'test-slots')
+    const { gate, check } = twoCapacities(t, dir, 910_020)
+    const running = await many(8, check)
+    const waiting = check.acquire(4)
+    await headIs(t, dir, 910_021)
+    const mine = await many(13, gate)
+    assert.deepEqual(heldSlots(dir), range(0, 21), 'every slot the check cannot use')
+    // The slots that come free below 8 are the waiter's, though the gate wants more.
+    const extra = gate.acquire(1)
+    for (const l of running.slice(0, 4)) l.release()
+    const got = await waiting
+    assert.ok(got.indices.every(i => i < 8))
+    for (const l of [got, ...running.slice(4), ...mine]) l.release()
+    ;(await extra).release()
+  },
+)
+
+test(
+  'e: a landing gate beyond its share keeps its place as the head',
+  { timeout: 10_000 },
+  async t => {
+    const dir = join(tempDir(), 'test-slots')
+    const { gate, check } = twoCapacities(t, dir, 910_030)
+    const running = await many(1, check)
+    const mine = await many(20, gate)
+    const extra = gate.acquire(1)
+    await headIs(t, dir, 910_030)
+    let served = false
+    const waiting = check.acquire(1).then(l => ((served = true), l))
+    running[0].release()
+    const last = await extra
+    assert.deepEqual([last.index < 8, served], [true, false], "the freed slot is the gate head's")
+    for (const l of [...mine, last]) l.release()
+    ;(await waiting).release()
+  },
+)
