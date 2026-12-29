@@ -39,6 +39,7 @@ import type {
 import { startRealisticApp, briefingFor, gradeRun } from '../benchmarks/realistic-bench/run.ts'
 import { assertLocalLabAllowed } from '../benchmarks/realistic-bench/lib/safety.ts'
 import { endpointMatches } from '../benchmarks/realistic-bench/grader/match.ts'
+import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../src/server/core/ports/llm-spend.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
@@ -431,7 +432,10 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       runEndedAt: nowMs(),
       spentUsd: finalRun.spentUsd,
       budgetUsd: args.budgetUsd,
-      budgetExhausted: wait.timedOut || finalRun.status === 'budget_paused',
+      budgetExhausted:
+        wait.timedOut ||
+        finalRun.status === 'budget_paused' ||
+        storage.eventsOfKinds(runId, [MAIN_PART_STOPPED_AT_BUDGET_EVENT]).length > 0,
     })
 
     const gradeInput: GradeInput = {

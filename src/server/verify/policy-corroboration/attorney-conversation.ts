@@ -9,7 +9,11 @@ import type {
   Tier2JudgedPass,
   VerdictCorrection,
 } from './attorney-runner.ts'
-import { hostReviewFaultOf, type HostReviewFault, type ReviewWallEnd } from './host-review-fault.ts'
+import {
+  hostReviewFaultOf,
+  type HostReviewFault,
+  type ReviewLimitEnd,
+} from './host-review-fault.ts'
 import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-evidence-followup.ts'
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
@@ -38,7 +42,7 @@ export interface ReviewTally {
   readonly retried: () => void
 }
 
-export type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
+export type Adjudication = AdjudicatedOutcome | ReviewLimitEnd | HostReviewFault
 
 /**
  * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
@@ -77,6 +81,7 @@ async function assess(
   switch (spanClaim.kind) {
     case 'host_fault':
     case 'wall_exhausted':
+    case 'not_paid':
       return spanClaim
     case 'consistent':
     case 'contradicted':
@@ -160,6 +165,7 @@ async function converse(
     switch (invocation.kind) {
       case 'host_fault':
       case 'wall_exhausted':
+      case 'not_paid':
         return invocation
       case 'no_verdict':
         return assessed.at(-1)?.end ?? { kind: 'failed', detail: invocation.detail }
@@ -206,6 +212,7 @@ export async function adjudicate(
       return end
     case 'failed':
     case 'malformed':
+    case 'not_paid':
       return end
     default:
       return assertNever(retry.end, 'Adjudication')

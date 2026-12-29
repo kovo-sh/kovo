@@ -11,7 +11,7 @@ import { RunLimitError, runLimitErrorOf } from '../src/server/engine/run-limit-e
 import { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import {
   isWallExhaustedError,
-  orWallEnd,
+  orLimitEnd,
   ReviewWallExhaustedError,
 } from '../src/server/orchestration/review-failure.ts'
 import {
@@ -98,7 +98,7 @@ const refusing = (error: Error): SwarmLlmPort => ({
 const STAGES = {
   attorney: (error: Error): Tier2AttorneyBinder =>
     scripted(() =>
-      orWallEnd(async () => {
+      orLimitEnd(async () => {
         throw error
       }),
     ),

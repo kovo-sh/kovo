@@ -21,6 +21,9 @@ export class SwarmTurnRefusedError extends Error {
   override readonly name = 'SwarmTurnRefusedError'
 }
 
+/** The refusal of a turn whose most no longer fits the run's budget (its cause is the ledger's own error). */
+export class TurnOverBudgetError extends SwarmTurnRefusedError {}
+
 /** `true` when `err` is a run-level turn refusal (a graceful stop), never a worker failure; typed, never by name. */
 export function isRunRefusal(err: unknown): boolean {
   return err instanceof SwarmTurnRefusedError

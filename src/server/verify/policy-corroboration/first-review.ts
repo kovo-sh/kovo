@@ -18,7 +18,12 @@ import {
   type ConversationPass,
   type ReviewTally,
 } from './attorney-conversation.ts'
-import { leadFaulted, WALL_EXHAUSTED, type LeadJudgedOutcome } from './attorney-outcomes.ts'
+import {
+  leadFaulted,
+  NOT_PAID,
+  WALL_EXHAUSTED,
+  type LeadJudgedOutcome,
+} from './attorney-outcomes.ts'
 import type { BriefedCase } from './attorney-runner.ts'
 import { operationOf } from './prepared-pass.ts'
 import { inspectedSpansOf, isAcquittal, type AssessedReview } from './sibling-policy-reopen.ts'
@@ -44,6 +49,7 @@ export function assessedReviewOf(
   })
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted || outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
+  if (outcome.kind === 'not_paid') return unassessed(NOT_PAID)
   if (outcome.kind === 'host_fault') {
     checked(outcome)
     const { stage, detail } = outcome

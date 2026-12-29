@@ -34,6 +34,12 @@ export function buildReportHeaderLines(
       ? [
           `- **Execution metrics** ${body.metrics.turnsUsed} turns · ${body.metrics.requestsUsed} brokered requests · ${body.metrics.factsRecorded} facts` +
             ` · ${body.metrics.chainStepsCompleted} chain steps completed (${body.metrics.chainStepsUntested} untested) · $${body.metrics.spentUsd.toFixed(2)} USD`,
+          ...(body.metrics.judgingUsd === undefined
+            ? []
+            : [
+                `- **Cost** $${(body.metrics.spentUsd - body.metrics.judgingUsd).toFixed(2)} for the main part of the scan · ` +
+                  `$${body.metrics.judgingUsd.toFixed(2)} for judging what it found`,
+              ]),
         ]
       : []),
     '',

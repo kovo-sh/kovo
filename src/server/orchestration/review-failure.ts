@@ -2,11 +2,12 @@
 import type { ReviewFailureKind } from '../observability/post-loop-review.ts'
 import type { V9TerminationReason } from '../engine/live-bootstrap.ts'
 import { RunLimitError, runLimitErrorOf } from '../engine/run-limit-error.ts'
-import { isRunRefusal } from '../core/budgets/turn-gate.ts'
+import { isRunRefusal, TurnOverBudgetError } from '../core/budgets/turn-gate.ts'
 import { BudgetExceededError, ProviderFailureError } from '../runtime/llm/provider.ts'
 import {
+  REVIEW_UNPAID_END,
   REVIEW_WALL_END,
-  type ReviewWallEnd,
+  type ReviewLimitEnd,
 } from '../verify/policy-corroboration/host-review-fault.ts'
 
 /** The review pass's one registered wall ran out. */
@@ -26,18 +27,20 @@ export function isWallExhaustedError(error: unknown): boolean {
   return isRunRefusal(error) && error instanceof Error && isDurationLimit(error.cause)
 }
 
-/** `step`, ending `wall_exhausted` instead of throwing when the pass wall is what stopped it. */
-export async function orWallEnd<T>(step: () => Promise<T>): Promise<T | ReviewWallEnd> {
+/** `step`, ending `wall_exhausted` or `not_paid` instead of throwing when that limit is what stopped it. */
+export async function orLimitEnd<T>(step: () => Promise<T>): Promise<T | ReviewLimitEnd> {
   try {
     return await step()
   } catch (error) {
     if (isWallExhaustedError(error)) return REVIEW_WALL_END
+    if (error instanceof TurnOverBudgetError) return REVIEW_UNPAID_END
     throw error
   }
 }
 
 export function reviewFailureOf(error: unknown): ReviewFailureKind {
-  if (error instanceof BudgetExceededError) return 'failed_budget'
+  if (error instanceof BudgetExceededError || error instanceof TurnOverBudgetError)
+    return 'failed_budget'
   if (error instanceof ReviewWallExhaustedError) return 'failed_timeout'
   if (error instanceof RunLimitError)
     return error.code === 'run_duration_limit' ? 'failed_timeout' : 'interrupted'

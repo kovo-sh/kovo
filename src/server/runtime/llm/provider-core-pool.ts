@@ -40,6 +40,7 @@ import {
 import {
   buildProviderModel,
   openProfileStream,
+  pricesRoseSince,
   type OpenProfileStream,
   type ProfileStreamCall,
 } from './provider-core-stream.ts'
@@ -260,6 +261,8 @@ async function* runPoolAttempt(
   session: string | null,
   box: PoolCallBox,
   canFailover: (typed: ProviderFailureError) => boolean,
+  /** The call was refused at the prices known before, and is sent once more at those of now. */
+  isRepriced = false,
 ): AsyncGenerator<AssistantMessageEvent, PoolAttemptSettlement> {
   const { options } = ctx
   let opened: OpenProfileStream
@@ -312,6 +315,10 @@ async function* runPoolAttempt(
       throw box.thrown
     }
     const pastSafeWindow = emitted || attempt.outputStarted
+    if (!isRepriced && (await pricesRoseSince(candidate, attempt, options, ctx.testSeams))) {
+      release()
+      return yield* runPoolAttempt(ctx, call, candidate, session, box, canFailover, true)
+    }
     const typed = settleFailedAttempt(opened, failed.error, {
       emitted: pastSafeWindow,
       profileId: candidate.id,

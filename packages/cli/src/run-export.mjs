@@ -207,6 +207,7 @@ function buildFiles(input, repo) {
     exportedAt: new Date(input.nowMs).toISOString(),
     budgetUsd: run.budgetUsd ?? null,
     spentUsd: run.spentUsd ?? run.costUsd ?? null,
+    judgingUsd: run.judgingUsd ?? null,
     dashboardUrl: input.dashboardUrl,
     notCovered: gaps.kind === 'listed' ? gaps.services : null,
   })
@@ -320,12 +321,16 @@ function emptyLines(verified, live, runUrl) {
 function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions, live }) {
   const reportable = findings.filter(f => f.reportable)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
+  const costSplit = ({ spentUsd, judgingUsd }) =>
+    typeof spentUsd === 'number' && typeof judgingUsd === 'number'
+      ? ` (${money(spentUsd - judgingUsd)} main part, ${money(judgingUsd)} judging)`
+      : ''
   const lines = [
     `# Kovo scan report: ${runInfo.app.project ?? runInfo.id}`,
     '',
     `- **Run:** \`${runInfo.id}\` (${runInfo.status ?? 'unknown'})`,
     `- **Started:** ${runInfo.startedAt ?? 'unknown'}${runInfo.endedAt ? ` · **Ended:** ${runInfo.endedAt}` : ''}`,
-    `- **Spend:** ${money(runInfo.spentUsd)} of ${money(runInfo.budgetUsd)} budget`,
+    `- **Spend:** ${money(runInfo.spentUsd)} of ${money(runInfo.budgetUsd)} budget${costSplit(runInfo)}`,
     ...countLines(reportable, live),
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',

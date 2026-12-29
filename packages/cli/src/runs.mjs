@@ -203,6 +203,7 @@ export function summarizeRun(data, live, reportable) {
     capabilityTier: run.capabilityTier,
     budgetUsd: run.budgetUsd,
     spentUsd: run.spentUsd ?? run.costUsd,
+    judgingUsd: run.judgingUsd ?? null,
     totals: data?.projection?.totals,
     findings: {
       total: findings.length,
