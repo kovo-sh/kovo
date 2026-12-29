@@ -55,7 +55,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean, force: boolean,
  *   fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read
- *   the host path) and names that path: called once, after Kovo's last write to `.kovo/` (`lab-files.mjs`);
+ *   the host path) and names that path: called after Kovo's last write to `.kovo/` (`lab-files.mjs`), and again when a file of the
+ *   lab changed since (`lab-file-reads.mjs`);
  *   `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
  *   project setup already registered for this repo (reused when the lab record is gone), null when none;

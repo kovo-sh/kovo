@@ -79,7 +79,7 @@ import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { askComposeVersion, LAB_BOOT_WAIT_MS, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
@@ -250,8 +250,8 @@ async function bootLab(ctx, input, secrets, egress) {
   // that the containers may not have yet.
   const appFilesNow = appFiles(files.repoDir, files.composePath)
   const source = await input.labSource()
-  if (source.kind === 'blocked')
-    return failed('start', 'kovo', [], redactText(source.reason), normalizeRemediation(source.remediation))
+  const notCopied = ({ reason, remediation }) => failed('start', 'kovo', [], redactText(reason), normalizeRemediation(remediation))
+  if (source.kind === 'blocked') return notCopied(source)
   clearCopyDue(input.home, files.project)
   const labRoot = source.path
   const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
@@ -269,8 +269,14 @@ async function bootLab(ctx, input, secrets, egress) {
   const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return failed('validate', 'this_computer', [], compose.hint)
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
-  const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, {
+    home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload, clock: ctx,
+    onWait: label => input.onProgress({ label, step: 1, total: null }), copyAgain: input.labSource,
+  })
+  if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
+  // Nothing is wrong with the lab, so what runs of it goes on.
+  if (file.kind === 'still_changing') return failed('validate', 'this_computer', [], file.hint)
   if (file.kind === 'refused') return refuse(failed('validate', file.fixBy, file.services, file.hint))
   const text = readFileSync(composePath, 'utf8')
   const read = readLabModel(file.normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
@@ -385,7 +391,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const { override } = mounted
   const volumes = await existingLabVolumes(engine, project)
   const before = await containerStops(engine, project)
-  let deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  let deadline = ctx.now() + file.leftMs
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
