@@ -45,7 +45,7 @@ function labOnlyAddresses(result, openedPorts) {
   const appPort = Number(app.port || (app.protocol === 'https:' ? 443 : 80))
   return [
     ...(openedPorts.includes(appPort) ? [] : [`the app's lab address (${app.origin})`]),
-    ...result.vendors.flatMap(v => (v.vendor === SUPABASE_NAME ? [`the Supabase gateway (${v.url})`] : [])),
+    ...result.vendors.flatMap(v => (v.vendor === SUPABASE_NAME && v.use === 'fake' ? [`the Supabase gateway (${v.url})`] : [])),
     ...signInOrigins(result.vendors).map(({ label, origin }) => `the lab's fake ${label} (${origin})`),
   ]
 }

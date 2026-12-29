@@ -442,6 +442,7 @@ test('.kovo/lab.json external services reach the ready result and the server; a 
     kind: 'manifest',
     externalServices: [],
     buildHosts: { kind: 'unrecorded' },
+    notCovered: [],
   })
 })
 

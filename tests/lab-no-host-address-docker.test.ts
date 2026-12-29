@@ -252,6 +252,7 @@ test(
       deadline,
       model,
       recreate: true,
+      seeded: new Set(),
     })
     assert.equal(started.kind, 'up', JSON.stringify(started))
     for (const name of [front, `${project}_back`]) {

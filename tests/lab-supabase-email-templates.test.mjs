@@ -76,7 +76,7 @@ test('Auth waits for the files, which a hardened service of an image the lab has
   const [report] = supabaseReports(world.read())
   assert.deepEqual(
     report.settings.filter(s => s.name.startsWith('auth.email.template')),
-    [{ name: 'auth.email.template.recovery', value: RECOVERY.recovery, from: 'app' }],
+    [{ name: 'auth.email.template.recovery', value: RECOVERY.recovery, from: 'lab.json' }],
   )
 })
 

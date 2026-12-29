@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  migrationFacts,
   migrationFailureHint,
   missingObject,
   skippedMigrations,
@@ -30,8 +31,8 @@ const log = error => [
   `psql:/supabase/migrations/055_rules.sql:3: ERROR:  ${error}`,
   'LOCATION:  parserOpenTable, parse_relation.c:1449',
 ]
-const hintFor = (error, skipped) =>
-  migrationFailureHint('migration 055_rules.sql failed', log(error), skipped)
+const hintFor = (error, skipped, realtime = []) =>
+  migrationFailureHint('migration 055_rules.sql failed', log(error), { skipped, realtime })
 
 test('a missing object that a skipped migration creates names that migration', t => {
   const { repo, read } = lab(t, block({ skipMigrations: ['012'] }), FILES)
@@ -95,4 +96,52 @@ test("the app's migrations start only once Storage is healthy and its tables are
     assert.fail('no SQL is read'),
   )
   assert.equal(diagnosis.fixBy, 'kovo')
+})
+
+test('every migration the lab stops at for want of Realtime is named at once, with the setting that skips them', t => {
+  const sql = {
+    '010_plain.sql': `create table public.realtime_jobs (id int); -- realtime.messages
+      comment on table public.realtime_jobs is 'read by realtime.messages';
+      alter publication supabase_realtime add table public.realtime_jobs;`,
+    // Postgres looks into this body only when the trigger runs.
+    '020_trigger.sql': `create function public.tell() returns trigger language plpgsql as $$ begin
+      perform realtime.send('{}', 'x', 'y'); return null; end $$;`,
+    '030_guarded.sql': `do $$ begin if to_regclass('realtime.messages') is not null then
+        create policy a on realtime.messages for select using (true); end if; end $$;
+      drop policy if exists a on realtime.messages;`,
+    '035_alias.sql':
+      'create view public.v as select realtime.id from public.realtime_jobs realtime;',
+    '040_policy.sql': 'create policy b on "realtime"."messages" for select using (true);',
+    '055_rules.sql': 'alter table realtime.messages enable row level security;',
+    '060_topic.sql':
+      'create function public.topic() returns text language sql as $body$ select realtime.topic() $body$;',
+  }
+  const files = Object.fromEntries(
+    Object.entries({ '012_accounts.sql': SKIPPED, ...sql }).map(([name, text]) => [
+      `supabase/migrations/${name}`,
+      text,
+    ]),
+  )
+  const { repo, read } = lab(t, block({ skipMigrations: ['012'] }), files)
+  const facts = migrationFacts(repo, read())
+  assert.deepEqual(facts.realtime, ['040_policy.sql', '055_rules.sql', '060_topic.sql'])
+
+  const missing = '42P01: relation "realtime.messages" does not exist'
+  const hint = hintFor(missing, facts.skipped, facts.realtime)
+  assert.match(hint, /migration 055_rules\.sql failed/)
+  assert.match(hint, /would stop at 040_policy\.sql, 060_topic\.sql too/)
+  assert.ok(
+    hint.includes('`supabase.skipMigrations` in .kovo/lab.json to ["012","040","055","060"]'),
+    hint,
+  )
+
+  const owner = hintFor('42501: must be owner of schema realtime', [], [])
+  assert.match(owner, /no Supabase Realtime service yet.*to \["055"\]/)
+  // Another part of Supabase says nothing about these.
+  const storage = hintFor(
+    '42P01: relation "storage.vector_indexes" does not exist',
+    [],
+    facts.realtime,
+  )
+  assert.match(storage, /lab\.json to \["055"\]/)
 })

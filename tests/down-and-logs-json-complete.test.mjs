@@ -73,28 +73,46 @@ for (const [what, count, stuck] of [
 
 const NO_SHELL = process.platform === 'win32' ? 'the Docker stand-in is a shell script' : false
 
+/** The answer of `logs --json <argv>` when Docker prints what the `script` prints. */
+async function logsOf(t, script, argv) {
+  const at = stackHome(t)
+  const bin = join(at.root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'log.cjs'), script)
+  const shim = `#!/bin/sh\ncase "$*" in *" logs "*) exec "${process.execPath}" "${join(bin, 'log.cjs')}";; esac\n`
+  writeFileSync(join(bin, 'docker'), shim)
+  chmodSync(join(bin, 'docker'), 0o755)
+  const env = {
+    ...{ KOVO_HOME: at.home, KOVO_DOCKER_SOCK: '/run/d.sock' },
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+  }
+  return run(at, ['logs', '--json', ...argv], { env })
+}
+
 test(
   'logs --json holds the newest line of a log longer than the usual capture of 16 MiB',
   { skip: NO_SHELL },
   async t => {
-    const at = stackHome(t)
-    const bin = join(at.root, 'bin')
-    mkdirSync(bin)
     const script = `const line = 'kovo-1  | ' + 'x'.repeat(1014) + '\\n'
 for (let i = 0; i < 17 * 1024; i++) require('node:fs').writeSync(1, line)
 require('node:fs').writeSync(1, 'kovo-1  | the newest line\\n')`
-    writeFileSync(join(bin, 'log.cjs'), script)
-    const shim = `#!/bin/sh\ncase "$*" in *" logs "*) exec "${process.execPath}" "${join(bin, 'log.cjs')}";; esac\n`
-    writeFileSync(join(bin, 'docker'), shim)
-    chmodSync(join(bin, 'docker'), 0o755)
-    const env = {
-      ...{ KOVO_HOME: at.home, KOVO_DOCKER_SOCK: '/run/d.sock' },
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
-    }
-    const { code, stdout } = await run(at, ['logs', '--json', '--tail', '1000000'], { env })
+    const { code, stdout } = await logsOf(t, script, ['--tail', '1000000'])
     assert.equal(code, 0, stdout.slice(0, 500))
     const { lines } = JSON.parse(stdout).data
     assert.ok(lines.at(-1) === 'kovo-1  | the newest line', 'the newest line is the last one')
     assert.equal(lines.length, 17 * 1024 + 1)
+  },
+)
+
+test(
+  'logs --json answers when Docker prints more than one text can hold (512 MiB)',
+  { skip: NO_SHELL },
+  async t => {
+    const flood = `const line = Buffer.alloc(2 ** 20, 'x'); line[line.length - 1] = 10
+for (let i = 0; i < 600; i++) require('node:fs').writeSync(1, line)
+require('node:fs').writeSync(1, 'kovo-1  | the newest line\\n')`
+    const { code, stdout } = await logsOf(t, flood, ['--tail', '1', '--service', 'kovo'])
+    assert.equal(code, 0, stdout.slice(0, 500))
+    assert.deepEqual(JSON.parse(stdout).data.lines, ['kovo-1  | the newest line'])
   },
 )

@@ -37,7 +37,7 @@ interface ReportsModule {
     ctx: object,
     states: object[],
     logTail: (service: string) => Promise<string[]>,
-    skipped: () => object[],
+    facts: () => { skipped: object[]; realtime: string[] },
   ): Promise<Diagnosis>
   supabaseReports(supabase: object): { vendor: string; url: string; note: string }[]
 }
@@ -66,7 +66,7 @@ const failed = (service: string, log: string[]): Promise<Diagnosis> =>
     INSTALL,
     [{ service, state: 'exited', exitCode: 1 }],
     async () => log,
-    () => [],
+    () => ({ skipped: [], realtime: [] }),
   )
 
 test('lab-supabase.mjs re-exports the moved public members themselves', () => {

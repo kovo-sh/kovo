@@ -77,7 +77,9 @@ async function prove({
       project: 'kovo-lab-app-a',
       url: 'http://app-a-supabase:8000',
       keys: KEYS,
-      account: emailSignIn ? { kind: 'on', email, password } : { kind: 'off', email },
+      account: emailSignIn
+        ? { kind: 'on', email, password, name: `the seeded account ${email}` }
+        : { kind: 'off', email, name: `the seeded account ${email}` },
       hooks,
       deadline: NOW + budgetMs,
     },
@@ -103,7 +105,7 @@ test('controls that work and forgeries that are refused prove the stack; no toke
     'the database role supabase_admin',
     "the lab's anon key where service_role is needed",
     "a signed-in user's token where service_role is needed",
-    "a seeded account's token signed with",
+    'a token of the seeded account ada@app-a.test signed with',
     'with a wrong password',
     "an upload with a service_role token signed with the Supabase CLI's public secret",
     "the lab's anon key creating a bucket",

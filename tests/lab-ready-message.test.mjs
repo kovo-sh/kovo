@@ -14,6 +14,7 @@ const load = file => import(pathToFileURL(join(SRC, file)).href)
 const { JOB_SCHEMA, publishJob } = await load('background-job.mjs')
 const { LAB_MAIL_REPORT } = await load('lab-ext.mjs')
 const { signInReports } = await load('lab-idp.mjs')
+const { notCoveredReports } = await load('lab-repo-config.mjs')
 const { supabaseReports } = await load('lab-supabase.mjs')
 const { labJobName } = await load('setup-jobs.mjs')
 const { cmdLabBoot } = await load('setup-lab-commands.mjs')
@@ -135,4 +136,15 @@ test('a lab with no reachable published port gets no line', async t => {
       message,
     )
   }
+})
+
+test('each service the lab leaves out is named as untested, with why, and is no address to open', async t => {
+  const left = notCoveredReports([
+    { name: 'WhatsApp', why: 'off' },
+    { name: 'supabase', why: 'hosted' },
+  ])
+  const message = await readyMessage(t, left, [published(3000)])
+  assert.ok(message.includes(' WhatsApp is not in the lab (off), so untested.'), message)
+  assert.ok(message.includes(' supabase is not in the lab (hosted), so untested.'), message)
+  assert.ok(!message.includes(ONLY_IN_LAB), message)
 })

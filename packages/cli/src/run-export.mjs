@@ -5,7 +5,7 @@
 //                   + the routes Kovo found and never sent a request to
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
-//   run.json        id, app, start/end, budget, spend, status
+//   run.json        id, app, start/end, budget, spend, status, and what of the app the lab leaves out (`notCovered`)
 //
 // Full evidence (raw exchanges, transcripts) stays in the server. Every file passes the CLI redactor, so no
 // credential, cookie or auth header reaches the repo. Each file is written through tmp + fsync + rename.
@@ -16,7 +16,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
-import { ensureLabGitignore } from './lab-repo-config.mjs'
+import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
 
 /**
@@ -88,14 +88,27 @@ async function resolveRepo(input, projectId) {
   if (state.app !== null && state.app.kind !== 'url') candidates.push(state.app.path)
   const gitRepo = await gitTopLevel({ cwd: input.cwd })
   if (gitRepo !== null) candidates.push(knownFolder(input.home, appFolders(state), gitRepo))
-  for (const repo of candidates) {
-    const booted = labProjectId(state, repo) === projectId || readLabRecord(input.home, labProjectName(repo))?.projectId === projectId
-    if (booted && isDir(repo)) return { kind: 'repo', repo }
-  }
+  const booted = candidates.find(repo => isLabOf(input, repo, projectId) && isDir(repo))
+  if (booted !== undefined) return { kind: 'repo', repo: booted }
   const why = state.app?.kind === 'url'
     ? 'The app is a running URL, so there is no local repo to write results into.'
     : 'No local repo Kovo booted is linked to this run\'s project.'
   return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo runs export\` to write them into a repo.` }
+}
+
+/** Whether the lab Kovo booted from this repo registered the project. @param {RunExportInput} input @param {string} repo @param {string} projectId */
+const isLabOf = ({ home, nowMs }, repo, projectId) =>
+  labProjectId(loadSetupState(home, nowMs), repo) === projectId || readLabRecord(home, labProjectName(repo))?.projectId === projectId
+
+/**
+ * What of the app the lab leaves out, as `.kovo/lab.json` lists it. @param {RunExportInput} input @param {string} repo
+ * @param {string} projectId @returns {{ kind: 'listed', services: import('./lab-repo-config.mjs').NotCovered[] } | { kind: 'unread', reason: string }}
+ */
+function leftOut(input, repo, projectId) {
+  // `--repo` can name the folder of an app that was tested somewhere else.
+  if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [] }
+  const manifest = readLabManifest(repo)
+  return manifest.kind === 'invalid' ? { kind: 'unread', reason: manifest.reason } : { kind: 'listed', services: manifest.notCovered }
 }
 
 function isDir(path) {
@@ -114,6 +127,7 @@ function buildFiles(input, repo) {
     .filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
     .map(f => ({ ...findingDetail(f, data, run.id), reportable: reportableIds.has(f.id) }))
     .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
+  const gaps = leftOut(input, repo, String(run.projectId ?? ''))
   const runInfo = redactDeep({
     schema: EXPORT_SCHEMA,
     id: run.id,
@@ -127,10 +141,11 @@ function buildFiles(input, repo) {
     budgetUsd: run.budgetUsd ?? null,
     spentUsd: run.spentUsd ?? run.costUsd ?? null,
     dashboardUrl: input.dashboardUrl,
+    notCovered: gaps.kind === 'listed' ? gaps.services : null,
   })
   const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
   return {
-    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data)), { max: Number.POSITIVE_INFINITY }),
+    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data), gaps), { max: Number.POSITIVE_INFINITY }),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
     'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
@@ -162,6 +177,17 @@ function fenced(lang, text) {
   return `\`\`\`${lang}\n${String(text).replace(/```/g, "'''")}\n\`\`\``
 }
 
+/** @param {ReturnType<typeof leftOut>} gaps @returns {string[]} */
+function gapLines(gaps) {
+  if (gaps.kind === 'unread') return ['', `Kovo could not read which services the lab leaves out: ${gaps.reason}`]
+  if (gaps.services.length === 0) return []
+  return [
+    '', '## Not tested', '',
+    'The lab does not have these services of the app, so this scan says nothing about the code that needs them:', '',
+    ...gaps.services.map(({ name, why }) => `- ${name} (${why})`),
+  ]
+}
+
 /** @param {RouteSurface} surface */
 function routeLines(surface) {
   if (surface.kind === 'not_recorded') return ['Routes: this report does not record which routes Kovo found.']
@@ -171,7 +197,8 @@ function routeLines(surface) {
   ]
 }
 
-function reportMarkdown(runInfo, findings, surface) {
+/** @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps */
+function reportMarkdown(runInfo, findings, surface, gaps) {
   const reportable = findings.filter(f => f.reportable)
   const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -191,6 +218,7 @@ function reportMarkdown(runInfo, findings, surface) {
   const leads = findings.length - reportable.length
   if (leads > 0) lines.push('', `${leads} unverified lead(s) Kovo did not confirm are listed in findings.json (\`reportable: false\`).`)
   if (reportable.length === 0) lines.push('', 'Kovo verified no findings in this run.')
+  lines.push(...gapLines(gaps))
   reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1)))
   if (surface.kind === 'recorded' && surface.notRequested.length > 0) {
     lines.push('', `## Found but not requested (${surface.notRequested.length})`, '', ...surface.notRequested.map(name => `- ${name}`))

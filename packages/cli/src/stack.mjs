@@ -460,9 +460,11 @@ export async function cmdLogs(ctx, flags, emit = null) {
   const args = ['logs']
   if (emit !== null) {
     if (flags.follow) throw new CliError('--follow never ends, so it cannot answer with --json.', { exitCode: 8, hint: 'kovo logs --json' })
-    const shown = String(tail ?? LAB_BOOT_LOG_TAIL_LINES)
-    const res = await compose(ctx, config, ['logs', '--no-color', '--tail', shown, ...(flags.service ? [flags.service] : [])], {
-      whole: true,
+    const shown = tail ?? LAB_BOOT_LOG_TAIL_LINES
+    const services = flags.service ? [flags.service] : []
+    // Compose prints that many lines of each container, one container after another or mixed.
+    const res = await compose(ctx, config, ['logs', '--no-color', '--tail', String(shown), ...services], {
+      newestLines: shown * (services.length || SERVICES.length),
     })
     if (res.code !== 0) throw dockerFailure('`docker compose logs`', res)
     // As one text: a private key spans lines.

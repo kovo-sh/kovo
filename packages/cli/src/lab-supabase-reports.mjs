@@ -17,10 +17,10 @@ import { ERROR_MARK, NO_STORAGE_TABLES, OTHER_SCHEMA } from './lab-supabase-scri
  * that failed or never got ready. @param {import('./install-behind.mjs').InstallCtx} ctx
  * @param {ReturnType<typeof import('./stack.mjs').parseComposePs>} states `compose ps --all`
  * @param {(service: string) => Promise<string[]>} logTail
- * @param {() => import('./lab-supabase-migrations.mjs').SkippedMigration[]} skipped `skippedMigrations`, read only when needed
+ * @param {() => import('./lab-supabase-migrations.mjs').MigrationFacts} facts `migrationFacts`, read only when needed
  * @returns {Promise<SupabaseStartDiagnosis>}
  */
-export async function diagnoseSupabaseStart(ctx, states, logTail, skipped) {
+export async function diagnoseSupabaseStart(ctx, states, logTail, facts) {
   const of = name => states.find(s => s.service === name)
   // Docker's own code for a container it could not start: its log, if any, is from an earlier run.
   const neverRan = name => of(name)?.state === 'exited' && of(name)?.exitCode === 128
@@ -65,7 +65,7 @@ export async function diagnoseSupabaseStart(ctx, states, logTail, skipped) {
       if (what === NO_STORAGE_TABLES) return kovoFault()
       if (what === OTHER_SCHEMA)
         return recreate("The lab's Supabase database was made with other `supabase.schemaFiles` than .kovo/lab.json asks for now.")
-      return report('compose_file', schemaFileFailureHint(what, tail) ?? migrationFailureHint(what, tail, skipped()))
+      return report('compose_file', schemaFileFailureHint(what, tail) ?? migrationFailureHint(what, tail, facts()))
     case SEED:
       return report(
         'compose_file',

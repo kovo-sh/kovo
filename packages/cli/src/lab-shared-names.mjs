@@ -8,10 +8,11 @@ import { redactText } from './fix-prompt.mjs'
 import { labDnsNames } from './lab-compose-policy.mjs'
 import { labAlias } from './lab-engine.mjs'
 import {
-  containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, lastLine, leaveLabNetworks, PROJECT_LABEL,
+  containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, leaveLabNetworks, PROJECT_LABEL,
 } from './lab-network.mjs'
 import { labRecords } from './lab-record.mjs'
 import { labFolder } from './lab-stop.mjs'
+import { inspected } from './stack-owner.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**
@@ -24,24 +25,36 @@ import { kovoCommand } from './user-command.mjs'
  * @typedef {{ kind: 'free' } | { kind: 'refused', reason: string, fixes: { text: string, command: string }[] }} StartCheck
  */
 
-/** The names of each lab's running containers that Kovo can look up now. @param {LabEngine} engine @param {string} kovoId
- * @returns {Promise<{ kind: 'read', names: Map<string, Set<string>> } | { kind: 'failed', reason: string }>} by compose project */
+const RUNNING = Object.freeze(['ps', '-q', '--no-trunc', '--filter', `label=${PROJECT_LABEL}`])
+const DESCRIBE = Object.freeze([
+  'container', 'inspect', '--format',
+  `{"Project":{{json (index .Config.Labels "${PROJECT_LABEL}")}},"Networks":{{json .NetworkSettings.Networks}}}`,
+])
+
+/**
+ * The names of each lab's running containers that Kovo can look up now. Labs stop at any time: a container that is gone since
+ * the listing has no name any more. @param {LabEngine} engine @param {string} kovoId
+ * @returns {Promise<{ kind: 'read', names: Map<string, Set<string>> } | { kind: 'failed', reason: string }>} by compose project
+ */
 async function visibleNames(engine, kovoId) {
-  const format = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
-  const listed = await engine.docker(['ps', '--filter', `label=${PROJECT_LABEL}`, '--format', format])
-  if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
-  const rows = listed.stdout.split(/\r?\n/).map(line => line.trim().split(' '))
-  const containers = rows.filter(([, project]) => project?.startsWith(LAB_PROJECT_PREFIX))
+  /** @type {{ Project: string, Networks: Record<string, any> | null }[]} */
+  let containers
+  try {
+    containers = await inspected(engine.docker, 'running containers', [...RUNNING], [...DESCRIBE])
+  } catch (error) {
+    return { kind: 'failed', reason: String(error?.message ?? error) }
+  }
+  const theirs = containers.filter(({ Project }) => Project.startsWith(LAB_PROJECT_PREFIX))
   /** @type {Map<string, Set<string>>} */
   const names = new Map()
-  if (containers.length === 0) return { kind: 'read', names }
-  const [kovo, ...theirs] = await Promise.all([kovoId, ...containers.map(([id]) => id)].map(id => containerNetworks(engine, id)))
-  if (kovo === null || theirs.includes(null)) return { kind: 'failed', reason: "Kovo could not inspect the labs' networks" }
-  containers.forEach(([, project], i) => {
-    const seen = Object.entries(theirs[i] ?? {}).filter(([network]) => Object.hasOwn(kovo, network))
+  if (theirs.length === 0) return { kind: 'read', names }
+  const kovo = await containerNetworks(engine, kovoId)
+  if (kovo === null) return { kind: 'failed', reason: "Kovo could not inspect its own container's networks" }
+  for (const { Project, Networks } of theirs) {
+    const seen = Object.entries(Networks ?? {}).filter(([network]) => Object.hasOwn(kovo, network))
     const own = seen.flatMap(([, endpoint]) => endpointNames(endpoint)).map(name => String(name).toLowerCase())
-    names.set(project, new Set([...(names.get(project) ?? []), ...own]))
-  })
+    names.set(Project, new Set([...(names.get(Project) ?? []), ...own]))
+  }
   return { kind: 'read', names }
 }
 

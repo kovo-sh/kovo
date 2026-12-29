@@ -10,6 +10,8 @@
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
 //            boot envelope, and its `buildHosts` (bare host names the image builds may reach, never the running lab;
 //            absent until the first image build, which Kovo then writes them from: `lab-build-hosts.mjs`)
+//   gaps     reads the services of the app the lab leaves out (`notCovered`), which the ready message and the scan's report
+//            name as untested
 //   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
 //            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
 //            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
@@ -33,13 +35,14 @@ import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
  * @typedef {{ name: string, host: string, mode: 'test' }} ExternalService a real third-party host the lab app calls
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
+ * @typedef {{ name: string, why: string }} NotCovered a service the app uses and the lab does not have; `why`: one word
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
  * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
  *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key
  * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: RecordedBuildHosts,
- *   warnings: LabWarning[] }
+ *   notCovered: NotCovered[], warnings: LabWarning[] }
  *   | { kind: 'refused', fixBy: 'compose_file' | 'this_computer', hint: string }} LabRepoPreflight
- * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts }
+ * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts, notCovered: NotCovered[] }
  *   | { kind: 'invalid', reason: string }} LabManifest
  */
 
@@ -99,8 +102,8 @@ export async function prepareLabRepo(repo, git) {
   if (manifest.kind === 'invalid') return { kind: 'refused', fixBy: 'compose_file', hint: manifest.reason }
   const vendorKeys = await committedVendorKeyWarnings(repo, git)
   if (vendorKeys.kind === 'failed') return { kind: 'refused', fixBy: vendorKeys.fixBy, hint: vendorKeys.reason }
-  const { externalServices, buildHosts } = manifest
-  return { kind: 'prepared', secrets, externalServices, buildHosts, warnings: vendorKeys.warnings }
+  const { externalServices, buildHosts, notCovered } = manifest
+  return { kind: 'prepared', secrets, externalServices, buildHosts, notCovered, warnings: vendorKeys.warnings }
 }
 
 /**
@@ -212,13 +215,14 @@ function readLabEnv(repo) {
 /**
  * `.kovo/lab.json` `externalServices` (absent file: none). Every entry needs a name, a bare host name and
  * `mode: 'test'`; anything else is refused so the boot envelope never shows a guess. `buildHosts` lists bare host
- * names the image builds may reach (a build-time download the app never makes at runtime).
+ * names the image builds may reach (a build-time download the app never makes at runtime). `notCovered` lists the services the
+ * lab leaves out, each with one word why.
  * @param {string} repo
  * @returns {LabManifest}
  */
 export function readLabManifest(repo) {
   const file = hostPath(repo, LAB_MANIFEST)
-  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: { kind: 'unrecorded' } }
+  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: { kind: 'unrecorded' }, notCovered: [] }
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
   let parsed
   try {
@@ -239,14 +243,38 @@ export function readLabManifest(repo) {
       return invalid(`${at}.mode must be "test": a lab only uses real services with test-mode keys`)
     externalServices.push({ name: entry.name.trim(), host: entry.host.toLowerCase(), mode: 'test' })
   }
-  if (parsed.buildHosts === undefined) return { kind: 'manifest', externalServices, buildHosts: { kind: 'unrecorded' } }
+  const left = parsed.notCovered ?? []
+  if (!Array.isArray(left)) return invalid('needs `notCovered` to be an array')
+  /** @type {NotCovered[]} */
+  const notCovered = []
+  for (const [i, entry] of left.entries()) {
+    const at = `notCovered[${i}]`
+    if (typeof entry?.name !== 'string' || !/^\S.*$/.test(entry.name.trim())) return invalid(`${at} needs a \`name\` on one line`)
+    if (typeof entry.why !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(entry.why))
+      return invalid(`${at}.why must be one word, such as "off" or "unsupported"`)
+    const name = entry.name.trim()
+    if (notCovered.some(s => s.name === name)) return invalid(`notCovered lists ${name} twice`)
+    notCovered.push({ name, why: entry.why })
+  }
+  if (parsed.buildHosts === undefined)
+    return { kind: 'manifest', externalServices, buildHosts: { kind: 'unrecorded' }, notCovered }
   const hosts = parsed.buildHosts
   if (!Array.isArray(hosts)) return invalid('needs `buildHosts` to be an array of bare host names')
   for (const [i, host] of hosts.entries())
     if (!isHostName(host)) return invalid(`buildHosts[${i}] must be a bare host name such as downloads.example.com`)
   const recorded = [...new Set(hosts.map(h => h.toLowerCase()))].sort()
-  return { kind: 'manifest', externalServices, buildHosts: { kind: 'recorded', hosts: recorded } }
+  return { kind: 'manifest', externalServices, buildHosts: { kind: 'recorded', hosts: recorded }, notCovered }
 }
+
+/**
+ * The services the lab leaves out, as the ready message lists them beside the lab's fakes.
+ * @param {NotCovered[]} services @returns {import('./lab-vendors.mjs').VendorReport[]}
+ */
+export const notCoveredReports = services =>
+  services.map(({ name, why }) => ({
+    vendor: name, use: 'not_covered', decidedBy: 'lab.json', untested: [name], routes: [],
+    note: `${name} is not in the lab (${why}), so untested`,
+  }))
 
 /**
  * `.kovo/lab.json` as an object ({} when absent).

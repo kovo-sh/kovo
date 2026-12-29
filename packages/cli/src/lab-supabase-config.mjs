@@ -19,8 +19,9 @@ import { containment, repoFile } from './path-containment.mjs'
 
 /**
  * @typedef {import('./lab-idp.mjs').LabSignIn} LabSignIn
- * @typedef {{ name: string, value: unknown, from: 'app' | 'cli-default' }} SettingReport one Supabase setting the lab runs
- *   with: `app`, from `.kovo/lab.json`; `cli-default`, what the Supabase CLI uses when the app sets nothing
+ * @typedef {{ name: string, value: unknown, from: 'lab.json' | 'cli-default' }} SettingReport one Supabase setting the lab runs
+ *   with: `lab.json`, what `.kovo/lab.json` says, which Kovo does not compare with the app; `cli-default`, what the Supabase CLI
+ *   uses when nothing is set
  * @typedef {{ version: string, file: string }} Migration `file`: its name in `<dir>/migrations`
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
  * @typedef {{ kind: 'none' | 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative; `none`: it does not exist
@@ -149,6 +150,8 @@ const HOOKS = Object.freeze({
   passwordVerificationAttempt: 'GOTRUE_HOOK_PASSWORD_VERIFICATION_ATTEMPT',
   mfaVerificationAttempt: 'GOTRUE_HOOK_MFA_VERIFICATION_ATTEMPT',
 })
+/** Those of them that a sign-in by password runs. */
+export const PASSWORD_SIGN_IN_HOOKS = Object.freeze([HOOKS.customAccessToken, HOOKS.passwordVerificationAttempt])
 const HOOK_URI = /^pg-functions:\/\/postgres\/[A-Za-z_][A-Za-z0-9_]*\/[A-Za-z_][A-Za-z0-9_]*$/
 /** The CLI's own rule for a migration's file name. */
 const MIGRATION_FILE = /^([0-9]+)_.*\.sql$/
@@ -209,13 +212,13 @@ export function readLabSupabase(repo, signIn, alias) {
   /** @type {SupabaseOn['env']} */
   const env = { auth: {}, rest: {}, migrate: {}, storage: {} }
   for (const s of SETTINGS) {
-    const fromApp = given.has(s.path)
-    const value = fromApp ? given.get(s.path) : s.preset
+    const isGiven = given.has(s.path)
+    const value = isGiven ? given.get(s.path) : s.preset
     if (!TYPES[s.type].ok(value)) return invalid(`.${s.path} must be ${TYPES[s.type].says}`)
-    settings.push({ name: s.path, value, from: fromApp ? 'app' : 'cli-default' })
+    settings.push({ name: s.path, value, from: isGiven ? 'lab.json' : 'cli-default' })
     env[s.target][s.env] = s.write(value)
   }
-  settings.push({ name: 'postgres', value: postgres, from: block.postgres === undefined ? 'cli-default' : 'app' })
+  settings.push({ name: 'postgres', value: postgres, from: block.postgres === undefined ? 'cli-default' : 'lab.json' })
 
   const redirectPaths = given.get('auth.redirectPaths') ?? []
   if (!isTextList(redirectPaths) || !redirectPaths.every(isAppPath))
@@ -351,10 +354,9 @@ export function labSupabaseAccounts(manifest) {
 /** @returns {{ kind: 'accounts', accounts: SupabaseAccount[] } | { kind: 'invalid', why: string }} */
 function readAccounts(raw) {
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why: `.accounts${why}` })
-  if (!Array.isArray(raw) || raw.length === 0)
+  if (!Array.isArray(raw))
     return invalid(
-      ' must list at least one test account (`email` and a made-up lab `password`): Kovo creates them, and proves with one ' +
-        "that the lab's Supabase works",
+      " must list the test accounts Kovo creates (`email` and a made-up lab `password`), or be [] when the app's own seed makes them all",
     )
   /** @type {SupabaseAccount[]} */
   const accounts = []
@@ -489,8 +491,10 @@ function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations
   ]
   /** @type {SettingReport[]} */
   const settings = [
-    ...(fromFiles ? [{ name: 'schemaFiles', value: schema.files, from: /** @type {const} */ ('app') }] : []),
-    ...(migrationsAfter === undefined ? [] : [{ name: 'migrationsAfter', value: migrationsAfter, from: /** @type {const} */ ('app') }]),
+    ...(fromFiles ? [{ name: 'schemaFiles', value: schema.files, from: /** @type {const} */ ('lab.json') }] : []),
+    ...(migrationsAfter === undefined
+      ? []
+      : [{ name: 'migrationsAfter', value: migrationsAfter, from: /** @type {const} */ ('lab.json') }]),
   ]
   const makesTables = fromFiles || migrations.length > 0
   const sql = { kind: /** @type {const} */ ('sql'), schemaFiles: schema.files, migrations, skipped, settings, untested, notes }
