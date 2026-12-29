@@ -5,6 +5,7 @@
 //   docker/chromium-seccomp.json  bundled Chromium userns seccomp profile (CLI-managed)
 //   compose.kovo-cli.yml          generated image pins for this CLI version (CLI-managed)
 //   compose.kovo-local-lab.yml    local-lab consent overlay, written once by `kovo lab boot` (CLI-managed)
+//   compose.kovo-lab-copies.yml   the lab copy gate, only in Kovo's own tests (`lab-copy-gate.mjs`; CLI-managed)
 //   compose.override.yml          optional user customizations (never touched; auto-included)
 //   .env                          optional user settings/secrets (never touched)
 //   kovo-cli.json                 non-secret CLI state (tag, port, bind, compose project, managed file hashes)
@@ -22,6 +23,7 @@ import { CLI_VERSION } from './version.mjs'
 const ASSETS_DIR = fileURLToPath(new URL('../assets/', import.meta.url))
 export const BUNDLED_COMPOSE = join(ASSETS_DIR, 'docker-compose.yml')
 export const BUNDLED_SECCOMP = join(ASSETS_DIR, 'chromium-seccomp.json')
+export const BUNDLED_COPIES = join(ASSETS_DIR, 'docker-compose-copies.yml')
 
 export const COMPOSE_FILE = 'docker-compose.yml'
 export const SECCOMP_FILE = join('docker', 'chromium-seccomp.json')
@@ -32,6 +34,10 @@ export const DEFAULT_PORT = 8000
 export const DEFAULT_BIND = '127.0.0.1'
 export const DEFAULT_PROJECT = 'kovo'
 export const SERVICES = Object.freeze(['kovo', 'docker-proxy'])
+/** What `docker-compose-copies.yml` adds, by compose key: the gate; its network with the server, and the server's with the copies; the record of the labs, and the gate's journal. */
+export const COPY_GATE_SERVICE = 'lab-copy-gate'
+export const COPIES_NETWORKS = Object.freeze(['lab_copies_gate', 'lab_copies_reach'])
+export const COPIES_VOLUMES = Object.freeze(['lab_copies_record', 'lab_copies_state'])
 /** The volume with Kovo's database and the saved sign-ins (`kovo_data` of the compose file). @param {string} project */
 export const dataVolumeName = project => `${project}_kovo_data`
 /** The volume the scan workers share with the server. Its name on a stack called `kovo` has no project in front. @param {string} project */
@@ -46,6 +52,7 @@ export function stackPaths(home) {
     seccomp: join(home, SECCOMP_FILE),
     pin: join(home, PIN_FILE),
     localLab: join(home, LOCAL_LAB_FILE),
+    copies: join(home, 'compose.kovo-lab-copies.yml'),
     userOverride: join(home, USER_OVERRIDE_FILE),
     state: join(home, STATE_FILE),
     env: join(home, '.env'),

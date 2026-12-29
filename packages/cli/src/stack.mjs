@@ -39,7 +39,8 @@ import {
 
 export { STATE_FILE, readState }
 export {
-  BUNDLED_COMPOSE, BUNDLED_SECCOMP, COMPOSE_FILE, DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
+  BUNDLED_COMPOSE, BUNDLED_COPIES, BUNDLED_SECCOMP, COMPOSE_FILE, COPIES_NETWORKS, COPIES_VOLUMES, COPY_GATE_SERVICE, DEFAULT_BIND,
+  DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
   SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
   recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
