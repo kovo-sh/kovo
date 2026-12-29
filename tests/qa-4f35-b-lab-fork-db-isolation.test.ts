@@ -8,6 +8,8 @@
  * under its live name, so the user-named default lands on the clone's own copy too.
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
+ * - Beside a server DB, a SQLite file is left out only when fresh inspects prove its container shares no mount and no
+ *   network namespace with the primary; a shared, joined or unreadable one stays ambiguous.
  * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
  *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
@@ -29,6 +31,7 @@ import {
   rewriteForkDbEnv,
   selectForkDbConnections,
 } from '../src/server/runtime/lab/lab-fork-db-env.ts'
+import { withoutPrivateSiblingSqlite } from '../src/server/runtime/lab/lab-fork-private-sqlite.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -305,4 +308,157 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
     ),
     { kind: 'discovered', conns: [] },
   )
+})
+
+const SIDECAR = { name: 'sidecar-a', id: '5'.repeat(64) }
+const SIDECAR_DB: DbConnection = { engine: 'sqlite', container: SIDECAR.id, file: '/state/s.db' }
+const AMBIGUOUS = { kind: 'unavailable', reason: 'db_connections_ambiguous' } as const
+type Inspected = Readonly<Record<string, unknown>>
+
+const volumeAt = (name: string) => ({
+  ...{ Type: 'volume', Name: name, Destination: '/state', RW: true },
+  Source: `/var/lib/docker/volumes/${name}/_data`,
+})
+const bindOf = (source: string) => ({ Type: 'bind', Source: source, Destination: '/state' })
+const inspectedAs = ({ id, name }: typeof PRIMARY, mode: unknown, mounts: unknown): Inspected => ({
+  ...{ Id: id, Name: `/${name}`, HostConfig: { NetworkMode: mode }, Mounts: mounts },
+})
+
+/** The adapters' selection over an engine that inspects the primary and the sidecar as given (`null`: it faults). */
+async function selectedBeside(
+  conns: readonly DbConnection[],
+  sidecar: Inspected | null,
+  primary: Inspected | null = inspectedAs(PRIMARY, 'app-a_default', [volumeAt('app-data')]),
+) {
+  const calls: (readonly string[])[] = []
+  const run: DbPlantExecutor['run'] = async argv => {
+    calls.push(argv)
+    assertSandboxRuleArgv(argv, 'lab')
+    const doc = argv.at(-1) === PRIMARY.id ? primary : sidecar
+    if (doc === null) throw new Error('engine: inspect failed')
+    return `${JSON.stringify(doc)}\n`
+  }
+  const input = { primary: PRIMARY, conns, signal: AbortSignal.timeout(2_000) }
+  const live = await withoutPrivateSiblingSqlite({ run }, input)
+  return { selection: selectForkDbConnections(live), calls }
+}
+
+const selects = (...connections: [DbConnection, ...DbConnection[]]) => ({
+  ...{ kind: 'selected', sql: { kind: 'sql', connections } },
+})
+
+test('beside a server DB, SQLite private to an unrelated sidecar is no candidate of the fork', async () => {
+  const mariadb: DbConnection = { ...LIVE, engine: 'mariadb' }
+  const byName: DbConnection = { ...SIDECAR_DB, container: SIDECAR.name, file: '/state/t.db' }
+  for (const server of [LIVE, mariadb])
+    for (const [mode, mounts] of [
+      ['app-a_default', [volumeAt('sidecar-data')]],
+      ['none', []],
+      ['host', null],
+      ['bridge', [bindOf('/srv/sidecar')]],
+    ] as const) {
+      const sidecar = inspectedAs(SIDECAR, mode, mounts)
+      const { selection } = await selectedBeside([SIDECAR_DB, server, byName], sidecar)
+      assert.deepEqual(selection, selects(server), mode)
+    }
+  // A path that only starts with the same letters is another directory.
+  const { selection } = await selectedBeside(
+    [LIVE, SIDECAR_DB],
+    inspectedAs(SIDECAR, 'bridge', [bindOf('/srv/app-b')]),
+    inspectedAs(PRIMARY, 'bridge', [bindOf('/srv/app')]),
+  )
+  assert.deepEqual(selection, selects(LIVE))
+})
+
+test('beside a server DB, sidecar SQLite on a mount of the primary stays ambiguous', async () => {
+  for (const [ofPrimary, ofSidecar] of [
+    [volumeAt('shared'), volumeAt('shared')],
+    [bindOf('/srv/data'), bindOf('/srv/data')],
+    [bindOf('/srv'), bindOf('/srv/data/')],
+    [bindOf('/srv/data/sub'), bindOf('/srv/data')],
+    [bindOf('/var/lib/docker/volumes/sidecar-data/_data'), volumeAt('sidecar-data')],
+  ]) {
+    const { selection } = await selectedBeside(
+      [LIVE, SIDECAR_DB],
+      inspectedAs(SIDECAR, 'bridge', [volumeAt('other'), ofSidecar]),
+      inspectedAs(PRIMARY, 'bridge', [ofPrimary]),
+    )
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify([ofPrimary, ofSidecar]))
+  }
+})
+
+test('beside a server DB, SQLite of a container in the network namespace of the primary stays ambiguous', async () => {
+  const joining = ({ id }: typeof PRIMARY) => `container:${id}`
+  const third = `container:${'7'.repeat(64)}`
+  for (const [ofPrimary, ofSidecar] of [
+    ['app-a_default', joining(PRIMARY)],
+    ['app-a_default', `container:${PRIMARY.name}`],
+    [joining(SIDECAR), 'app-a_default'],
+    [third, third],
+    ['app-a_default', third],
+    [third, 'app-a_default'],
+    ['host', 'host'],
+    ['app-a_default', 'ns:/run/netns/a'],
+  ]) {
+    const { selection } = await selectedBeside(
+      [LIVE, SIDECAR_DB],
+      inspectedAs(SIDECAR, ofSidecar, []),
+      inspectedAs(PRIMARY, ofPrimary, []),
+    )
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify([ofPrimary, ofSidecar]))
+  }
+})
+
+test('beside a server DB, SQLite of a container the engine does not settle stays ambiguous', async t => {
+  const warn = t.mock.method(console, 'warn', () => undefined)
+  const apart = inspectedAs(SIDECAR, 'bridge', [])
+  const unreadable: readonly (Inspected | null)[] = [
+    null,
+    { ...apart, HostConfig: {} },
+    { ...apart, HostConfig: null },
+    inspectedAs(SIDECAR, '', []),
+    inspectedAs(SIDECAR, 7, []),
+    inspectedAs(SIDECAR, 'bridge', 'none'),
+    inspectedAs(SIDECAR, 'bridge', [{ Type: 'volume', Destination: '/state' }]),
+    inspectedAs(SIDECAR, 'bridge', [{ Type: 'bind', Destination: '/state' }]),
+    { ...apart, Id: '6'.repeat(64), Name: '/other' },
+  ]
+  for (const sidecar of unreadable) {
+    const { selection } = await selectedBeside([LIVE, SIDECAR_DB], sidecar)
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify(sidecar))
+  }
+  assert.equal(warn.mock.callCount(), unreadable.length, 'each unread container is reported')
+  for (const primary of [null, inspectedAs(PRIMARY, undefined, [])])
+    assert.deepEqual(
+      (await selectedBeside([LIVE, SIDECAR_DB], apart, primary)).selection,
+      AMBIGUOUS,
+    )
+  const renamed = inspectedAs({ ...PRIMARY, name: 'replaced' }, 'bridge', [])
+  assert.deepEqual((await selectedBeside([LIVE, SIDECAR_DB], apart, renamed)).selection, AMBIGUOUS)
+})
+
+test("the primary's own SQLite, and SQLite without a server DB, are candidates as before", async () => {
+  const joined = inspectedAs(SIDECAR, `container:${PRIMARY.id}`, [])
+  const apart = inspectedAs(SIDECAR, 'bridge', [])
+  for (const sidecar of [joined, apart]) {
+    const sole = await selectedBeside([SIDECAR_DB], sidecar)
+    assert.deepEqual(sole.selection, selects(SIDECAR_DB), 'a sole sibling SQLite DB is selected')
+    assert.deepEqual(sole.calls, [], 'nothing is inspected without a server DB')
+  }
+  for (const container of [PRIMARY.id, PRIMARY.name]) {
+    const own: DbConnection = { engine: 'sqlite', container, file: '/data/app.db' }
+    const other: DbConnection = { ...own, file: '/data/b.db' }
+    const ambiguous: readonly (readonly DbConnection[])[] = [
+      [LIVE, own],
+      [LIVE, own, SIDECAR_DB],
+      [own, other],
+      [own, SIDECAR_DB],
+    ]
+    for (const conns of ambiguous)
+      assert.deepEqual((await selectedBeside(conns, apart)).selection, AMBIGUOUS)
+  }
+  // A short id is the primary once the engine says so.
+  const short: DbConnection = { ...SIDECAR_DB, container: PRIMARY.id.slice(0, 12) }
+  const asPrimary = inspectedAs(PRIMARY, 'bridge', [])
+  assert.deepEqual((await selectedBeside([LIVE, short], asPrimary)).selection, AMBIGUOUS)
 })

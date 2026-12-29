@@ -273,7 +273,8 @@ export type LabForkDbSelection =
  * The live DBs a fork redirects: none when none was discovered, a single discovered DB, else every discovered DB when
  * all are server engines (each server is cloned whole, so whichever database a client names is the fork's own; no env
  * value is ever read to choose). A SQLite DB among several (a code-configured SQLite file is reachable without any
- * env value) or a repeated `(server, database)` is ambiguous.
+ * env value) or a repeated `(server, database)` is ambiguous. The adapters first leave out each SQLite file private to a
+ * sibling (`lab-fork-private-sqlite.ts`).
  */
 export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
   const [first, ...rest] = conns
