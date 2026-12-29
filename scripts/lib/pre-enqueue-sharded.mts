@@ -38,6 +38,7 @@ import {
   PLAN_SCRIPT,
   type ShardPlan,
 } from './pre-enqueue-plan-overlap.mts'
+import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
   headroomRetryPick,
   withCriticalWaitScope,
@@ -123,6 +124,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const { spawnShardProcess } = await import('./remote-sharded-gate.mts')
   const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-pre-enqueue-shards-'))
   const stopped = new AbortController()
+  const line = joinShardLine(shardLineBoard(process.env), process.env, say)
   const handles = new Set<ShardHandle>()
   const pendingLeases = new Set<string>()
   const work: Promise<unknown>[] = []
@@ -325,7 +327,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       `PRE_ENQUEUE_PLAN_READY selected=${tests.length} plan_ms=${planMs} ` +
         `checks=${checksExited ? 'settled' : 'running'} wall_ms=${Math.round(performance.now() - fanStart)}`,
     )
-    const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, say)
+    const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, line, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     const earlyFailure = failedWith(selected, 1, clock)
     if (earlyFailure) return earlyFailure
@@ -353,7 +355,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
           slots,
           pollMs: lib.placementTunables().pollSec * 1000,
           probe: async taken => {
-            const next = (await placePreEnqueuePeers(lib, pool, taken, 1, say)).picks[0]
+            const next = (await placePreEnqueuePeers(lib, pool, taken, 1, line, say)).picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
             return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }
@@ -362,8 +364,10 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
             pendingLeases.delete(id)
             work.push(onShardLease(id, async () => undefined))
           },
+          done: line.leave,
         }
       : null
+    if (!late) line.leave()
     const stream = runStreamedShards({
       gate,
       shards,
@@ -456,6 +460,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       },
     })
   } finally {
+    line.leave()
     cancel()
     await Promise.allSettled(work)
     process.removeListener('SIGTERM', cancel)

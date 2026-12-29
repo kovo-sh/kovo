@@ -59,7 +59,8 @@ const laneRank = (lane: string): number => {
   const i = (TICKET_PRIORITIES as readonly string[]).indexOf(lane)
   return i === -1 ? TICKET_PRIORITIES.length : i
 }
-const inLine = (a: BoardWaiter, b: BoardWaiter): number =>
+/** Line order of two waiters: critical lane first, then oldest. */
+export const inLine = (a: BoardWaiter, b: BoardWaiter): number =>
   laneRank(a.priority) - laneRank(b.priority) ||
   a.since - b.since ||
   (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0)
