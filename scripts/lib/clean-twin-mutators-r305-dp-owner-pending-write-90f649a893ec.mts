@@ -6,6 +6,7 @@
  * taken as finished, whatever its answer said. The mutant takes a confirming composite corpus case whose terminal is a
  * `PUT` / `PATCH` read back through a `POST`, reduces the terminal's answer to a bare ack, and has the reader send the
  * same write first of all. Each variant is one answer that leaves the effect open:
+ *   - `acknowledged`: a whole `200` whose effect no baseline shows yet;
  *   - `accepted`: `202 Accepted` queues it;
  *   - `bad_gateway`, `unavailable`, `gateway_timeout`: the gateway gave up while the upstream may still run.
  * Every mutant must reject.
@@ -16,6 +17,7 @@ import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-muta
 import { done, isRec, skip, type FuzzSubject, type MutationResult } from './clean-twin-subject.mts'
 
 const PENDING_STATUS = {
+  acknowledged: 200,
   accepted: 202,
   bad_gateway: 502,
   unavailable: 503,
@@ -23,7 +25,13 @@ const PENDING_STATUS = {
 } as const
 type V = keyof typeof PENDING_STATUS
 export const R305_DP_PENDING_WRITE_VARIANTS = {
-  leaveOwnerWritePending: ['accepted', 'bad_gateway', 'unavailable', 'gateway_timeout'],
+  leaveOwnerWritePending: [
+    'acknowledged',
+    'accepted',
+    'bad_gateway',
+    'unavailable',
+    'gateway_timeout',
+  ],
 } as const
 export type R305DpPendingWriteMutatorName = keyof typeof R305_DP_PENDING_WRITE_VARIANTS
 
