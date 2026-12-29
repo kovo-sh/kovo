@@ -73,7 +73,13 @@ import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import { capacityWait } from './pool-cpu-floor.mts'
 import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
 import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
-import { dropForeignOverloaded, foreignLoadCheck } from './pool-shard-floor-foreign.mts'
+import {
+  CHECKS_OVER_CAPACITY_REASON,
+  checkFloorLoad,
+  dropForeignOverloaded,
+  foreignLoadCheck,
+  rankCheckFloor,
+} from './pool-shard-floor-foreign.mts'
 import { billedProfile } from './pool-headroom-cost.mts'
 import {
   GATE_PRIORITY_ADMISSION_RATIO,
@@ -319,10 +325,75 @@ export function selectShardFloorNode(
   inflightByNode,
   { lastPlacedAt, cleanHeldShards, fitHeldShards },
 ) {
-  // Required held-shard counts (every caller computes both): an omitted count is a contract error, never a silent 0.
-  for (const [k, v] of Object.entries({ cleanHeldShards, fitHeldShards }))
+  requireHeldCounts('selectShardFloorNode', { cleanHeldShards, fitHeldShards })
+  const { rows, rejected, floorChecks } = floorRows(nodes, inflightByNode, {
+    lastPlacedAt,
+    cleanHeldShards,
+  })
+  const judged = rows.map(r => ({ ...r, foreign: shardForeignLoadCheck(r.node) }))
+  const { rows: fit, skipped: foreignSkips } = dropForeignOverloaded(judged, fitHeldShards)
+  for (const c of foreignSkips) rejected.push({ node: c.node, reason: 'foreign_load' })
+  const extra = { floorChecks, foreignSkips }
+  if (fit.length === 0)
+    return floorWait(rejected, foreignSkips.length ? 'foreign_load' : null, extra)
+  fit.sort(
+    (a, b) =>
+      a.gates - b.gates ||
+      b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
+      a.placedAt - b.placedAt,
+  )
+  return floorPlace(fit[0], rejected, { ...extra, foreignLoad: fit[0].foreign })
+}
+
+/**
+ * A pre-queue check's floor pick (pre-enqueue-shard-run `floorPick`): the gate pick's admission, then the node running
+ * the fewest checks (`checksByNode`, pool-shard-floor-foreign `countChecks`), ties to the least loaded, among those one
+ * more shard keeps at or under one runnable task per core. None left: a `checks_over_capacity` wait (`overCapacity`).
+ */
+export function selectCheckFloorNode(
+  nodes,
+  inflightByNode,
+  { lastPlacedAt, cleanHeldShards, checksByNode },
+) {
+  requireHeldCounts('selectCheckFloorNode', { cleanHeldShards })
+  const { rows, rejected, floorChecks } = floorRows(nodes, inflightByNode, {
+    lastPlacedAt,
+    cleanHeldShards,
+  })
+  const judged = rows.map(r => ({ ...r, check: checkFloorRow(r, checksByNode) }))
+  const { fit, over } = rankCheckFloor(judged)
+  for (const c of over) rejected.push({ node: c.node, reason: CHECKS_OVER_CAPACITY_REASON })
+  const extra = { floorChecks, overCapacity: over }
+  if (fit.length === 0)
+    return floorWait(rejected, over.length ? CHECKS_OVER_CAPACITY_REASON : null, extra)
+  // The balancer weight of a floor pick leaves out load that does not yield (`shardPickCapacity`), as for a gate.
+  const foreignLoad = shardForeignLoadCheck(fit[0].node)
+  return floorPlace(fit[0], rejected, { ...extra, foreignLoad, check: fit[0].check })
+}
+
+/** One admitted node's whole load for one billed check shard (`checkFloorLoad`). */
+function checkFloorRow({ node, h, launchCores }, checksByNode) {
+  const sampled = measuredBusyCores(node) !== null || finite(node.load1) !== null
+  return checkFloorLoad({
+    node: node.name,
+    nproc: node.nproc,
+    usableCores: h.usableCores,
+    liveCores: sampled ? dualHorizonCpuLoad(node) : null,
+    launchCores,
+    running: checksByNode.get(node.name),
+    shardCores: JOB_PROFILES['pre-enqueue-check'].cores,
+  })
+}
+
+/** Required held-shard counts (every caller computes them): an omitted count is a contract error, never a silent 0. */
+function requireHeldCounts(who, counts) {
+  for (const [k, v] of Object.entries(counts))
     if (!Number.isInteger(v) || v < 0)
-      throw new TypeError(`selectShardFloorNode: ${k} must be a held-shard count`)
+      throw new TypeError(`${who}: ${k} must be a held-shard count`)
+}
+
+/** The nodes that can take one more billed merge-gate shard whatever their CPU load, with why the others cannot. */
+function floorRows(nodes, inflightByNode, { lastPlacedAt, cleanHeldShards }) {
   const prof = MERGE_GATE_PROFILE
   const needRamGb = Math.max(prof.ramGb, prof.headlessFloor.ramGb)
   const rejected = []
@@ -337,7 +408,8 @@ export function selectShardFloorNode(
       rejected.push({ node: node.name, reason: why })
       continue
     }
-    const h = computeHeadroom(node, inflightByNode?.[node.name])
+    const inflight = inflightByNode?.[node.name]
+    const h = computeHeadroom(node, inflight)
     const priority = priorityRefusal(node, prof, h, null)
     if (priority) {
       rejected.push(priority)
@@ -356,43 +428,35 @@ export function selectShardFloorNode(
       }
     }
     // Live gate leases (leaseInflight `gates`); pool-headroom cannot import pool-placement-spread (it loads us).
-    const gates = Math.max(0, Number(inflightByNode?.[node.name]?.gates) || 0)
-    const foreign = shardForeignLoadCheck(node)
-    rows.push({ node, h, gates, foreign, placedAt: Number(lastPlacedAt?.[node.name]) || 0 })
+    const gates = Math.max(0, Number(inflight?.gates) || 0)
+    const launchCores = Math.max(0, Number(inflight?.cores) || 0)
+    const placedAt = Number(lastPlacedAt?.[node.name]) || 0
+    rows.push({ node, h, gates, launchCores, placedAt })
   }
-  const { rows: fit, skipped: foreignSkips } = dropForeignOverloaded(rows, fitHeldShards)
-  for (const c of foreignSkips) rejected.push({ node: c.node, reason: 'foreign_load' })
-  if (fit.length === 0) {
-    const reason = foreignSkips.length
-      ? 'foreign_load'
-      : rejected.some(r => r.reason === 'gates_saturated')
-        ? 'gates_saturated'
-        : rejected.some(r => r.reason === 'insufficient_ram')
-          ? 'insufficient_ram'
-          : rejected.some(r => r.reason === 'straggler_floor')
-            ? 'straggler_floor'
-            : 'no_eligible_node'
-    const wait = { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected }
-    return { ...wait, floorChecks, foreignSkips }
-  }
-  fit.sort(
-    (a, b) =>
-      a.gates - b.gates ||
-      b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
-      a.placedAt - b.placedAt,
-  )
-  const best = fit[0]
+  return { rows, rejected, floorChecks }
+}
+
+/** A floor pick's wait: `loadReason` when load alone ruled nodes out, else the strongest refusal. */
+function floorWait(rejected, loadReason, extra) {
+  const reason =
+    loadReason ??
+    ['gates_saturated', 'insufficient_ram', 'straggler_floor'].find(why =>
+      rejected.some(r => r.reason === why),
+    ) ??
+    'no_eligible_node'
+  return { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected, ...extra }
+}
+
+function floorPlace({ node, h }, rejected, extra) {
   return {
     action: 'place',
-    node: best.node.name,
-    local: !!best.node.local,
-    ...(best.node.host ? { host: best.node.host } : {}),
-    effectiveFreeRatio: best.h.effectiveFreeRatio,
-    headroom: best.h,
+    node: node.name,
+    local: !!node.local,
+    ...(node.host ? { host: node.host } : {}),
+    effectiveFreeRatio: h.effectiveFreeRatio,
+    headroom: h,
     rejected,
-    floorChecks,
-    foreignSkips,
-    foreignLoad: best.foreign,
+    ...extra,
   }
 }
 
