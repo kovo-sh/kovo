@@ -207,9 +207,10 @@ function headerValueTokens(name: string, raw: string, origin: string): string[] 
 /**
  * R3-05 P0 14dbdd722d: an application header of the grant or its create (`X-Org: <slug>`, a tenant cookie, a `Location`
  * under the owner's slug) binds `C` to the owner like a path or body value does. `own` holds the write's path segments: a
- * URL-shaped value repeats them, and the path rule compares them. A response pair served identically on every exchange,
- * an anonymous one included, is a deployment constant: it binds only when the owner side carries its value outside its
- * response headers.
+ * URL-shaped value repeats them, and the path rule compares them. A response pair served identically on every
+ * exchange of the owner, the prober tenant and an anonymous caller is a deployment constant: it binds only when the owner
+ * side carries its value outside its response headers. An unrelated tenant's hop may lack the header (a proxy or a
+ * bodiless answer), but one serving another value shows the header varies by caller.
  */
 function headersReachOwner(
   x: Ex,
@@ -223,9 +224,20 @@ function headersReachOwner(
     sent = wireHeaderValues(f.requestHeaders),
     got = wireHeaderValues(f.responseHeaders)
   if (sent.malformed || got.malformed) return true
-  const served = all.map(y => wireHeaderValues(ctx.cv.fact(y).responseHeaders).values)
+  const served = all.map(y => ({
+    unrelated:
+      !isAnonExchange(y) &&
+      ![ctx.proberTenant, normStr(ctx.owner), ''].includes(normStr(y.actorTenant)),
+    heads: wireHeaderValues(ctx.cv.fact(y).responseHeaders),
+  }))
   const constant = (name: string, raw: string): boolean =>
-    all.some(isAnonExchange) && served.every(h => stableJson(h.get(name)) === stableJson([raw]))
+    all.some(isAnonExchange) &&
+    served.every(({ unrelated, heads }) => {
+      const got = heads.values.get(name)
+      return (
+        !heads.malformed && (got === undefined ? unrelated : stableJson(got) === stableJson([raw]))
+      )
+    })
   const tokens = (name: string, raw: string): string[] =>
     headerValueTokens(name, raw, f.origin).filter(v => !raw.includes('/') || !own.includes(v))
   const requestSide = other.map(y => ({ ...y, responseHeaders: {} }))

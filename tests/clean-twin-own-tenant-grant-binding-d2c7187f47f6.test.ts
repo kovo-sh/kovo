@@ -124,6 +124,47 @@ test('FP: a response header is a deployment constant only when every exchange se
       edited(TP, x => (x.id === without ? x : tag(x))),
     )
 })
+/** The TP round whose every hop serves `x-org: acme`, plus an unrelated tenant's read serving `heads`. */
+const withThirdTenant = (
+  heads: Record<string, string>,
+  ownerBody?: unknown,
+): TenancyCanaryInput => {
+  const c = load(TP)
+  const owner = c.exchanges.find(x => x.id === 'entitled')!
+  const tagged = c.exchanges.map(x => ({
+    ...x,
+    responseHeaders: { ...x.responseHeaders, 'x-org': 'acme' },
+    ...(ownerBody !== undefined && ['entitled', 'prb'].includes(x.id) ? respond(ownerBody) : {}),
+  }))
+  const third = {
+    ...owner,
+    ...{ id: 'third', pathAndQuery: '/api/ping', persona: 'principal_c', body: '{"ok":"pong"}' },
+    responseHeaders: { 'content-type': 'application/json', ...heads },
+  }
+  const persona = {
+    ...c.personas.find(p => p.handle === 'principal_b_owner')!,
+    ...{ handle: 'principal_c', tenant: 'tenant-c', headerValue: 'Bearer parity-third-c' },
+  }
+  const { seq, ...rest } = c.tenancyPin as { readonly seq: Record<string, number> }
+  return corpusTenancyInput({
+    ...c,
+    personas: [...c.personas, persona],
+    exchanges: [...tagged, third],
+    tenancyPin: { ...rest, seq: { ...seq, prb: 6, denied: 7, third: 5 } },
+  })
+}
+test('TP twin: an unrelated tenant hop without the constant response header still clears', () => {
+  clears('third lacks it', withThirdTenant({}))
+  clears('third serves it', withThirdTenant({ 'x-org': 'acme' }))
+})
+test('FP: a header an unrelated tenant is served another value of, or the owner object spells, vetoes', () => {
+  vetoes('varies by caller', withThirdTenant({ 'x-org': 'other-org' }))
+  const title = 'kovo_tc_7e3a9c1f5b2d8e4a6c0f9b3d1e7a5c28'
+  vetoes(
+    'owner data',
+    withThirdTenant({}, { id: 'db4', org: 'acme', tenant_id: 'tenant-b', title }),
+  )
+})
 test('FP: the served seat must be the teammate and nothing unattested', () => {
   const request = { requestJson: { invited_by: 'principal_a_mate' } }
   for (const body of [
