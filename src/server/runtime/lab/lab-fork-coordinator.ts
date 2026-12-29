@@ -500,7 +500,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       freezeOpaqueS0(metered, {
         ...{ runId, primary: target.primary, forkUser: target.forkUser, signal },
         ...{ mounts: admission.primaryMounts, siblings: plan.siblings },
-        ...{ primaryUser: target.primaryUser, networkName: target.networkName, mountCache: this.#mountCache },
+        ...{ networkName: target.networkName, mountCache: this.#mountCache },
+        primaryUser: target.primaryUser,
         sentinel: this.#deps.fsSentinelFor(runId),
         helperImage: relayImageOf(this.#deps.relayImage),
       }),

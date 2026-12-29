@@ -353,81 +353,100 @@ function copyRig(t: TestContext) {
 
 const REAL = { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 60_000 }
 
-test('live daemon: a root primary volume of 0700 / 0600 root files is copied to its fork user', REAL, async t => {
-  assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
-  const r = copyRig(t)
-  const live = await r.volume('secret-dir')
-  assert.ok(live.kind === 'volume')
-  const seeded = `type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`
-  const stat = `stat -c '%u %a' ${ROOT_ONLY_DIR}`
-  assert.equal(await r.sh(seeded, stat), '0 700')
-  await assert.rejects(r.sh(seeded, `ls ${ROOT_ONLY_DIR}`), /Permission denied/)
+test(
+  'live daemon: a root primary volume of 0700 / 0600 root files is copied to its fork user',
+  REAL,
+  async t => {
+    assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+    const r = copyRig(t)
+    const live = await r.volume('secret-dir')
+    assert.ok(live.kind === 'volume')
+    const seeded = `type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`
+    const stat = `stat -c '%u %a' ${ROOT_ONLY_DIR}`
+    assert.equal(await r.sh(seeded, stat), '0 700')
+    await assert.rejects(r.sh(seeded, `ls ${ROOT_ONLY_DIR}`), /Permission denied/)
 
-  const { volume } = await r.copy(live, 'root')
-  assert.equal(r.streamed(), 2, 'one reader and one writer')
-  const owner = DEFAULT_UNPRIVILEGED_LAB_USER.split(':')[0]
-  const clone = mountCloneValue(volume, ROOT_ONLY_DIR)
-  const file = `${ROOT_ONLY_DIR}/aux-cache`
-  assert.equal(await r.sh(clone, `${stat}; stat -c '%u %a' ${file}`), `${owner} 700\n${owner} 600`)
-  assert.ok(Number(await r.sh(clone, `cat ${file} | wc -c`)) > 0, 'its bytes are readable')
-  assert.equal(await r.sh(clone, `echo fork > ${file} && cat ${file}`), 'fork')
-  assert.equal(await r.sh(seeded, stat), '0 700', 'the live volume never changes')
-  assert.equal(await r.containers(), '')
-})
+    const { volume } = await r.copy(live, 'root')
+    assert.equal(r.streamed(), 2, 'one reader and one writer')
+    const owner = DEFAULT_UNPRIVILEGED_LAB_USER.split(':')[0]
+    const clone = mountCloneValue(volume, ROOT_ONLY_DIR)
+    const file = `${ROOT_ONLY_DIR}/aux-cache`
+    assert.equal(
+      await r.sh(clone, `${stat}; stat -c '%u %a' ${file}`),
+      `${owner} 700\n${owner} 600`,
+    )
+    assert.ok(Number(await r.sh(clone, `cat ${file} | wc -c`)) > 0, 'its bytes are readable')
+    assert.equal(await r.sh(clone, `echo fork > ${file} && cat ${file}`), 'fork')
+    assert.equal(await r.sh(seeded, stat), '0 700', 'the live volume never changes')
+    assert.equal(await r.containers(), '')
+  },
+)
 
-test('live daemon: the stream finishes what a denied copy left partial, links and modes included', REAL, async t => {
-  assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
-  const r = copyRig(t)
-  const live = await r.volume('mixed-dir')
-  assert.ok(live.kind === 'volume')
-  // The image's `/etc`: links and readable files beside `0600` and `0640` ones of root.
-  const seeded = `type=volume,source=${live.name},target=/etc`
-  await assert.rejects(r.sh(seeded, 'cat /etc/.pwd.lock'), /Permission denied/)
-  const { volume } = await r.copy(live, 'root')
-  assert.equal(r.streamed(), 2)
-  const tree = "cd /srv && find . -printf '%P %y %m %l\\n' | sort"
-  const before = await r.sh(`type=volume,source=${live.name},target=/srv,readonly`, tree)
-  assert.match(before, /^\.pwd\.lock f 600 $/m)
-  assert.match(before, / l 777 \S+$/m)
-  const clone = mountCloneValue(volume, '/srv')
-  assert.equal(await r.sh(clone, tree), before)
-  assert.equal(await r.sh(clone, 'find /srv ! -user 65534 -o -type f ! -readable'), '')
-})
+test(
+  'live daemon: the stream finishes what a denied copy left partial, links and modes included',
+  REAL,
+  async t => {
+    assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+    const r = copyRig(t)
+    const live = await r.volume('mixed-dir')
+    assert.ok(live.kind === 'volume')
+    // The image's `/etc`: links and readable files beside `0600` and `0640` ones of root.
+    const seeded = `type=volume,source=${live.name},target=/etc`
+    await assert.rejects(r.sh(seeded, 'cat /etc/.pwd.lock'), /Permission denied/)
+    const { volume } = await r.copy(live, 'root')
+    assert.equal(r.streamed(), 2)
+    const tree = "cd /srv && find . -printf '%P %y %m %l\\n' | sort"
+    const before = await r.sh(`type=volume,source=${live.name},target=/srv,readonly`, tree)
+    assert.match(before, /^\.pwd\.lock f 600 $/m)
+    assert.match(before, / l 777 \S+$/m)
+    const clone = mountCloneValue(volume, '/srv')
+    assert.equal(await r.sh(clone, tree), before)
+    assert.equal(await r.sh(clone, 'find /srv ! -user 65534 -o -type f ! -readable'), '')
+  },
+)
 
-test('live daemon: the root reader opens no host path, and nothing its primary could not read', REAL, async t => {
-  assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
-  const r = copyRig(t)
-  // No test may own a file as root here: a `0600` one of this user is as closed to the fork user.
-  const dir = realpathSync(scratchDir(t, 'kfro-'))
-  chmodSync(dir, 0o755)
-  const key = join(dir, 'secret-key')
-  writeFileSync(key, 'secret', { mode: 0o600 })
-  const bind: AttachMount = { kind: 'bind', source: key, target: '/srv/key', readOnly: false }
-  const options = ['type=none', 'o=bind', `device=${dir}`].flatMap(o => ['--opt', o])
-  const denied = (err: unknown): boolean => err instanceof LabVolumeCloneError
-  await together(
-    () => assert.rejects(r.copy(bind, 'root'), denied),
-    async () => assert.rejects(r.copy(await r.volume('bind-backed', ...options), 'root'), denied),
-    async () => {
-      const live = await r.volume('secret-dir')
-      assert.ok(live.kind === 'volume')
-      await r.sh(`type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`, ':')
-      await assert.rejects(r.copy(live, 'non_root'), denied)
-    },
-  )
-  assert.equal(r.streamed(), 0, 'no reader ever started')
-})
+test(
+  'live daemon: the root reader opens no host path, and nothing its primary could not read',
+  REAL,
+  async t => {
+    assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+    const r = copyRig(t)
+    // No test may own a file as root here: a `0600` one of this user is as closed to the fork user.
+    const dir = realpathSync(scratchDir(t, 'kfro-'))
+    chmodSync(dir, 0o755)
+    const key = join(dir, 'secret-key')
+    writeFileSync(key, 'secret', { mode: 0o600 })
+    const bind: AttachMount = { kind: 'bind', source: key, target: '/srv/key', readOnly: false }
+    const options = ['type=none', 'o=bind', `device=${dir}`].flatMap(o => ['--opt', o])
+    const denied = (err: unknown): boolean => err instanceof LabVolumeCloneError
+    await together(
+      () => assert.rejects(r.copy(bind, 'root'), denied),
+      async () => assert.rejects(r.copy(await r.volume('bind-backed', ...options), 'root'), denied),
+      async () => {
+        const live = await r.volume('secret-dir')
+        assert.ok(live.kind === 'volume')
+        await r.sh(`type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`, ':')
+        await assert.rejects(r.copy(live, 'non_root'), denied)
+      },
+    )
+    assert.equal(r.streamed(), 0, 'no reader ever started')
+  },
+)
 
-test('live daemon: an abort while the stream starts stays that abort and leaves no helper', REAL, async t => {
-  assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
-  const r = copyRig(t)
-  const live = await r.volume('secret-dir')
-  assert.ok(live.kind === 'volume')
-  await r.sh(`type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`, ':')
-  const caller = new AbortController()
-  const gone = new Error('caller gone')
-  r.onStream(() => r.streamed() === 2 && caller.abort(gone))
-  const within = AbortSignal.any([caller.signal, r.signal])
-  await assert.rejects(r.copy(live, 'root', within), gone)
-  assert.equal(await r.containers(), '')
-})
+test(
+  'live daemon: an abort while the stream starts stays that abort and leaves no helper',
+  REAL,
+  async t => {
+    assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
+    const r = copyRig(t)
+    const live = await r.volume('secret-dir')
+    assert.ok(live.kind === 'volume')
+    await r.sh(`type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`, ':')
+    const caller = new AbortController()
+    const gone = new Error('caller gone')
+    r.onStream(() => r.streamed() === 2 && caller.abort(gone))
+    const within = AbortSignal.any([caller.signal, r.signal])
+    await assert.rejects(r.copy(live, 'root', within), gone)
+    assert.equal(await r.containers(), '')
+  },
+)

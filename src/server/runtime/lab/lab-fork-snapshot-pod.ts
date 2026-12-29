@@ -364,7 +364,12 @@ async function importSiblings(
 ): Promise<void> {
   const users = new Map(s0.siblings.flatMap(s => s.mounts.map(m => [m.volume, s.user] as const)))
   for (const [volume, user] of users)
-    await transfer.volume({ volume, user, ...asMountClone(relayImage), mountedAt: VOLUME_READER_DIR })
+    await transfer.volume({
+      volume,
+      user,
+      ...asMountClone(relayImage),
+      mountedAt: VOLUME_READER_DIR,
+    })
 }
 
 /**
