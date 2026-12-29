@@ -131,8 +131,8 @@ export interface RouteRow {
    */
   readonly publicServe?: PublicServeDeclaration
   /**
-   * The route claims the attacker predicted an id. Every template clone of one VM snapshot draws the same ids, so such a
-   * claim is decided on an independent boot.
+   * The route credits an id or token the attacker sent although no answer showed it. Every template clone of one VM
+   * snapshot draws the same ids and tokens, so a sibling may have shown it: such a claim is decided on an independent boot.
    */
   readonly predictsTargetIds?: true
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */

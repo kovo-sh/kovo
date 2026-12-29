@@ -347,8 +347,9 @@ interface ConfirmedRound {
 
 /**
  * Whether a confirmed Round 1 is the verdict: its whole wire ran on one clean `S_0` fork, so no other traffic or stale
- * state could have made it confirm. On a template clone a predicted id still needs Round 2: the clone draws the same ids
- * as its siblings, whatever the target's own scheme. A verdict no route names is not known to be free of that claim.
+ * state could have made it confirm. On a template clone a predicted id or token still needs Round 2: the clone draws the
+ * same ones as its siblings, whatever the target's own scheme. A verdict no route names is not known to be free of that
+ * claim.
  */
 function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): boolean {
   if (attempt.out.forkIsolation === null) return false

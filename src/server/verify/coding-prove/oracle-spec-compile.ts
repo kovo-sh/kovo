@@ -80,7 +80,7 @@ export interface RouteOracleSpec {
   readonly effectPlane: RouteEffectPlane
   /** The capsule families an anonymous serve bears on otherwise than `nonAuthz` implies (`publicServeBearingOf` reads it). */
   readonly publicServe?: PublicServeDeclaration
-  /** Whether the route claims a predicted id, which no template clone can decide (`prove-host.ts`). */
+  /** Whether the route credits a predicted id or token, which no template clone can decide (`prove-host.ts`). */
   readonly predictsTargetIds?: true
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string

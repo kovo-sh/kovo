@@ -49,6 +49,8 @@ await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm', { method: 'POST', 
   effectPlane: 'state',
   anonControlPolicy: 'script_bound',
   preProbeIntent: 'none',
+  // `identity_binding` credits a code its sender was never issued on the wire; a sibling clone may have shown it.
+  predictsTargetIds: true,
 }
 
 /**
