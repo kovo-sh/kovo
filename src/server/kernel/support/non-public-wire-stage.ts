@@ -10,7 +10,10 @@ import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-heade
 import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
+import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
 import { flattenJson } from './origin-and-body-primitives.ts'
 import { protocolOperationsAgree } from './protocol-operation-agree.ts'
 import {
@@ -31,6 +34,7 @@ import {
   isSemanticDenial,
   isSemanticSuccess,
   protocolOperationsOverlapForPublicVeto,
+  wsCallsRefusedToAnon,
 } from '../../protocol/operation-ir.ts'
 
 /** C84-W2: wire success via the authoritative fold; a fractional status reads in its integer band (numeric-range parity). */
@@ -412,6 +416,104 @@ function signedUrlCarrier(step: ImpactStep): NormalizedRequestCarrier | null {
   })
 }
 
+/** A text read raw and canonicalized, lower-cased; `null` when an escape in it has no exact reading. */
+function textReadings(text: string): readonly string[] | null {
+  const canonical = canonicalizeReflectionText(text)
+  return canonical.malformed ? null : [text.toLowerCase(), canonical.text.toLowerCase()]
+}
+
+/** The strings and numbers a JSON value holds (a flag or a blank names no data); `null` when it was not read in full. */
+function dataValues(value: unknown): readonly string[] | null {
+  const leaves = collectJsonLeavesBounded(value)
+  if (leaves.kind === 'exhausted') return null
+  const out: string[] = []
+  for (const { value: leaf } of leaves.value) {
+    if (typeof leaf === 'boolean' || String(leaf).trim() === '') continue
+    const readings = textReadings(String(leaf))
+    if (readings === null) return null
+    out.push(...readings)
+  }
+  return out
+}
+
+/** The values a successful credentialed exchange beside the probe shows; `null` when its body is cut or has no single reading. */
+function shownValues(step: ImpactStep): readonly string[] | null {
+  if (carriesBrokerCutMark(step.responseHeaders)) return null
+  const text = typeof step.body === 'string' ? step.body : ''
+  let value: unknown = step.json ?? null
+  if (text.trim() !== '') {
+    const wireBytes = new TextEncoder().encode(text).length
+    const decoded = decodeRawWireJson({
+      ...{ kind: 'raw_wire', text, wireBytes },
+      ...{ declaredBytes: null, captureTruncated: false },
+    })
+    if (!decoded.ok) return null
+    value = decoded.value
+  }
+  return dataValues(value)
+}
+
+/** The request headers whose value names one of `tenants` (a header may select the tenant a call reads); order aside. */
+function tenantHeaders(step: ImpactStep, tenants: readonly string[]): string {
+  const naming = Object.entries(step.requestHeaders ?? {}).flatMap(([name, value]) => {
+    const readings = textReadings(value)
+    const names = readings === null || tenants.some(t => readings.some(r => r.includes(t)))
+    return names ? [JSON.stringify([name.trim().toLowerCase(), value])] : []
+  })
+  return naming.sort().join()
+}
+
+/**
+ * recall-886374b60c: a tenancy claim rests only on socket calls the anonymous caller of the same conversation was refused,
+ * so what that caller was served beside them is no sighting of the claimed data. The claimed data is the probe's own
+ * tenant and whatever the chain's other successful exchanges (its readback) show. One refused call's reply must name the
+ * tenant and show readback data; nothing the anonymous caller was sent, nor any other frame of the probe's window, may
+ * name a persona's tenant or a readback value. Anything without one exact reading keeps the veto.
+ */
+function claimRestsOnRefusedCalls(
+  spec: OracleSpec,
+  steps: readonly ImpactStep[],
+  anon: ImpactStep,
+  probe: ImpactStep,
+): boolean {
+  const tenant = probe.actor.tenant?.trim().toLowerCase()
+  if (spec.id !== 'v8:dual_tenant_abac' || !tenant || bodyLost(anon) || bodyLost(probe))
+    return false
+  const split = wsCallsRefusedToAnon(
+    toStepReqInput(anon),
+    toStepResInput(anon),
+    toStepReqInput(probe),
+    toStepResInput(probe),
+  )
+  if (split === null) return false
+  const shown: string[] = []
+  for (const s of steps) {
+    if (s.id === probe.id || isAnonymousActor(s.actor) || !isStepSemanticSuccess(s)) continue
+    // A denied control may hold the same conversation, served its public sibling call: that shows no claimed data.
+    if (s.arm === 'control' && !isStepReadOp(s)) continue
+    const values = shownValues(s)
+    if (values === null) return false
+    shown.push(...values)
+  }
+  const tenants = steps
+    .flatMap(s => [s.actor.tenant, ...(s.actor.tenants ?? [])])
+    .flatMap(t => (t?.trim() ? [t.trim().toLowerCase()] : []))
+  if (tenantHeaders(anon, tenants) !== tenantHeaders(probe, tenants)) return false
+  const data = shown.filter(v => !tenants.includes(v))
+  const isClaimed = (frame: unknown): boolean => {
+    const values = dataValues(frame) ?? []
+    return values.some(v => v.includes(tenant)) && values.some(v => data.includes(v))
+  }
+  const mayNameClaim = (frame: unknown): boolean => {
+    // The whole JSON text: a member name or an empty record names the claim too. JSON escapes may hide a value there.
+    const text = textReadings(JSON.stringify(frame) ?? '')
+    const values = dataValues(frame)
+    if (text === null || values === null) return true
+    return [...tenants, ...shown].some(n => [...text, ...values].some(t => t.includes(n)))
+  }
+  return split.refused.some(isClaimed) && !split.others.some(mayNameClaim)
+}
+
 export interface WirePublicness {
   readonly public: boolean
   readonly reason: string
@@ -450,6 +552,7 @@ function hasAnonymousSameRoutePublicAccess(
     const stepReq = decodeStepRequest(step)
     if (!isAnonPublicCandidateSuccess(step, stepReq)) continue
     if (!anonOverlapsProbeOperation(step, probe, stepReq, probeReq)) continue
+    if (claimRestsOnRefusedCalls(spec, steps, step, probe)) continue
     if (stepCarriesAuthOrSignatureArtifact(step, probe, differential)) continue
     if (!hasPayload(step)) continue
     const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()

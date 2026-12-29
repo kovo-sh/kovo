@@ -505,31 +505,46 @@ const refutesTotal = (o: object, cents: number | undefined): boolean =>
   })
 /**
  * recall-35a8b89733: whether order reads name two currencies, or one that is not text. An unset (`null`) currency names none.
- * `unit` is as often the measure of a line item (`each`), so it names a currency only in reads where a record of the
- * compared money (one holding a paid amount or a refund total, or a refund record) shows one. Then every `unit` counts.
+ * `unit` is as often the measure of a line item (`each`). It is one only in a list row that neither holds nor encloses a
+ * paid amount or a refund total, and never inside a refund member. Any other `unit` names a currency, and then every
+ * `unit` counts.
+ * R3-05 review (0d4f7ef035c1): a refund member may wrap its rows (`refunds.data[]`) or its money (`refunds[].amount`), and
+ * a tender row or an order its money (`payments[].total`) or itself (`{ unit, order }`), so each is read at every depth.
+ * Stated limit (recall): a unit of measure on a refund's own line items, or outside a list, refuses the window too.
  */
 function namesTwoCurrencies(roots: readonly unknown[]): boolean {
   const currencies: unknown[] = [],
     units: unknown[] = [],
-    refunds = new Set<unknown>()
+    refunds: unknown[] = [],
+    rows = new Set<unknown>(),
+    ofMoney = new Set<unknown>()
   let unitIsMoney = false
   const onEntry = (k: string, v: unknown): 'descend' => {
-    if (ECON_KEYS.refundRecords.includes(k.toLowerCase()))
-      for (const row of Array.isArray(v) ? v : [v]) refunds.add(row)
+    if (ECON_KEYS.refundRecords.includes(k.toLowerCase())) refunds.push(v)
+    if (Array.isArray(v)) for (const row of v) rows.add(row)
     return 'descend'
   }
+  // Post-order: the members of `o` are in `ofMoney` before `o` is.
   const onObjectEnd = (o: object): void => {
-    const keys = Object.keys(o).map(k => k.toLowerCase())
-    const ofMoney =
-      refunds.has(o) || keys.some(k => ECON_KEYS.paid.includes(k) || ECON_KEYS.refTotal.includes(k))
-    if (ofMoney && keys.includes('unit')) unitIsMoney = true
-    for (const [k, v] of Object.entries(o)) {
-      if (k.toLowerCase() === 'unit') units.push(v)
-      else if (LEDGER_CURRENCY_KEYS.has(k.toLowerCase())) currencies.push(v)
+    for (const [key, v] of Object.entries(o)) {
+      const k = key.toLowerCase()
+      if (ECON_KEYS.paid.includes(k) || ECON_KEYS.refTotal.includes(k)) ofMoney.add(o)
+      if ([v].flat(Infinity).some(x => ofMoney.has(x))) ofMoney.add(o)
+      if (k === 'unit') units.push(v)
+      else if (LEDGER_CURRENCY_KEYS.has(k)) currencies.push(v)
     }
   }
   const visitor = leafVisitor(() => undefined, { onEntry, onObjectEnd })
   if (!roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')) return true
+  const onUnit = (k: string): 'descend' => {
+    if (k.toLowerCase() === 'unit') unitIsMoney = true
+    return 'descend'
+  }
+  const isMeasuredRow = (o: object): boolean => rows.has(o) && !ofMoney.has(o)
+  const inRefund = leafVisitor(() => undefined, { onEntry: onUnit }),
+    besideMoney = leafVisitor(() => undefined, { onEntry: onUnit, skipObject: isMeasuredRow })
+  if (walkJsonBounded(refunds, inRefund).kind !== 'complete') return true
+  if (!roots.every(root => walkJsonBounded(root, besideMoney).kind === 'complete')) return true
   const named = [...currencies, ...(unitIsMoney ? units : [])].filter(v => v !== null)
   return (
     named.some(v => typeof v !== 'string') ||

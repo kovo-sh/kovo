@@ -8,12 +8,16 @@
  * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus, or (fail
  * closed) through a `Supersedes-post-review: <review-id>` follow-up whose own review window contains every commit
  * of its review window, covers every kernel file of it, and whose own pending ids all closed (kernel-post-review-supersession.mts).
+ * A full-history scan of a branch that ran `git cherry-pick -x` also owes the reviews registered only on `main` for the
+ * commits it copied (kernel-post-review-picked.mts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isParityCorpusFile } from '../check-contract-change.ts'
+import { readCherryPicks } from './cherry-picks.mts'
 import { gateGitProbe, gateGitRead, GateGitReadError } from './gate-git.mts'
+import { mainOnlyRevs, pickedUnderReview } from './kernel-post-review-picked.mts'
 import {
   expeditedPostReviewId,
   isRejectingFpCase,
@@ -354,6 +358,47 @@ function resolvePostReviewWindow(
   return { args: ['HEAD'], label: 'full history of HEAD' }
 }
 
+interface PickedObligation {
+  reviewId: string
+  commit: ScannedCommit
+  /** Why git could not tell whether HEAD copied the reviewed code (it then counts as copied); '' when it did. */
+  unknown: string
+}
+
+/**
+ * The reviews `main` registered for commits HEAD holds only as cherry-picks, and the closers on `main` that HEAD
+ * picked. A closer is read from its original message: `-x` appends its line to the trailer paragraph, which then no
+ * longer parses as trailers. Nothing is read from `main` when HEAD has no picks.
+ */
+function readPickedObligations(
+  rootDir: string,
+  ledger: PostReviewLedger,
+): { pendings: PickedObligation[]; closers: Map<string, ScannedCommit[]> } {
+  const pendings = new Map<string, PickedObligation>()
+  const closers = new Map(ledger.closers)
+  const picks = readCherryPicks(rootDir, 'HEAD')
+  if (picks.sources.size === 0) return { pendings: [], closers }
+  const onHead = new Set(ledger.pendings.map(p => p.reviewId))
+  for (const { tip, logArgs } of mainOnlyRevs(rootDir)) {
+    const main = readPostReviewLedger(rootDir, logArgs)
+    for (const [reviewId, commits] of main.closers) {
+      const known = closers.get(reviewId) ?? []
+      const picked = commits.filter(
+        c => picks.sources.has(c.sha) && !known.some(k => k.sha === c.sha),
+      )
+      if (picked.length > 0) closers.set(reviewId, [...known, ...picked])
+    }
+    for (const { reviewId, commit } of main.pendings) {
+      const key = `${reviewId} ${commit.sha}`
+      if (onHead.has(reviewId) || pendings.has(key)) continue
+      const owed = pickedUnderReview(rootDir, picks, commit.sha, tip)
+      if (owed !== false)
+        pendings.set(key, { reviewId, commit, unknown: owed === true ? '' : owed })
+    }
+  }
+  return { pendings: [...pendings.values()], closers }
+}
+
 /** Scans the history window for post-review obligations and reports which remain open (see the module header). */
 export function scanPostReviewWindow(opts: ScanPostReviewsOptions): PostReviewScanResult {
   const startedAt = performance.now()
@@ -381,8 +426,13 @@ export function scanPostReviewWindow(opts: ScanPostReviewsOptions): PostReviewSc
     return done({ ok: false, window: '(unresolved)', ...empty, violations: [window.error] })
 
   let ledger: PostReviewLedger
+  let picked: ReturnType<typeof readPickedObligations>
   try {
     ledger = readPostReviewLedger(rootDir, window.args)
+    // A `--since` scan judges only the obligations registered in its own range.
+    picked = opts.since
+      ? { pendings: [], closers: ledger.closers }
+      : readPickedObligations(rootDir, ledger)
   } catch (err) {
     if (!(err instanceof GateGitReadError)) throw err
     return done({
@@ -392,13 +442,15 @@ export function scanPostReviewWindow(opts: ScanPostReviewsOptions): PostReviewSc
       violations: [`${err.message}; post-review scan fails closed`],
     })
   }
-  const { pendings, closers, malformed } = ledger
+  const { malformed } = ledger
+  const { closers } = picked
+  const pendings = [...ledger.pendings.map(p => ({ ...p, unknown: '' })), ...picked.pendings]
   const corpus = pendings.some(p => closers.has(p.reviewId))
     ? readCorpusAt(rootDir, 'HEAD', false)
     : new Map()
   const open: PostReviewEntry[] = []
   const closed: PostReviewEntry[] = []
-  for (const { reviewId, commit } of pendings) {
+  for (const { reviewId, commit, unknown } of pendings) {
     const { closedBy, closeFailures } = resolvePostReviewClosure(
       rootDir,
       commit.sha,
@@ -412,7 +464,12 @@ export function scanPostReviewWindow(opts: ScanPostReviewsOptions): PostReviewSc
       ageHours: Math.max(0, Math.round(((nowMs / 1000 - commit.committedAtSec) / 3600) * 10) / 10),
       closed: closedBy !== null,
       closedBy: closedBy?.sha ?? null,
-      closeFailures: closedBy ? [] : closeFailures,
+      closeFailures: closedBy
+        ? []
+        : [
+            ...closeFailures,
+            ...(unknown ? [`(none): cannot rule out a cherry-pick of its code: ${unknown}`] : []),
+          ],
       supersession: { kind: 'none' },
     }
     ;(closedBy ? closed : open).push(entry)

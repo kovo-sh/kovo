@@ -15,10 +15,10 @@ Extended VM architecture, scorecard template & troubleshooting: **[`reference.md
 
 Constants:
 
-- Repository: `kovo-sh/kovo` · Workflow: `release.yml` (`Release Kovo`), inputs `version` (`vX.Y.Z` / `-rc.N`), `ref` (`TARGET_SHA` on `main`), `publish_latest` (`true|false`, forced `false` for prereleases), `promote_from` (rc tag; promote-by-digest, leave `ref`=main), `publish_npm`.
+- Repository: `kovo-sh/kovo` · Workflow: `release.yml` (`Release Kovo`), inputs `version` (`vX.Y.Z` / `-rc.N`), `ref` (`TARGET_SHA` on `main` or a `release/v*` branch), `publish_latest` (`true|false`, forced `false` for prereleases), `promote_from` (rc tag; promote-by-digest, leave `ref`=main), `publish_npm`.
 - Jobs: `prepare` → `candidate-smoke` + `idp-shape-drift` (both skipped in promote mode) → `approve-and-tag` (`environment: release`) → `publish-containers` (or `promote-containers` in promote mode) → `publish-release` → `publish-cli`.
 - Pre-tag `candidate-smoke` builds `kovo-worker:release-candidate` and `kovo:release-candidate` locally (`load: true`, nothing pushed to GHCR, before any tag is pushed) and runs `scripts/docker-smoke.sh` + `scripts/docker-prod-smoke.sh`.
-- **Main-branch pre-smoke (`.github/workflows/candidate-smoke.yml`, `Candidate Container Smoke`):** runs the same steps on every `main` push with `contents: read` (no `packages: write`, no GHCR push) and `cancel-in-progress: true`. `prepare` outputs `candidate_smoke_passed`; if green on `TARGET_SHA`, inline `candidate-smoke` is skipped and approval opens in ~15s, else it falls back to running inline (`approve-and-tag` fails closed on failure/cancel).
+- **Main-branch pre-smoke (`.github/workflows/candidate-smoke.yml`, `Candidate Container Smoke`):** runs the same steps on every `main` and `release/v*` push with `contents: read` (no `packages: write`, no GHCR push) and `cancel-in-progress: true`. `prepare` outputs `candidate_smoke_passed`; if green on `TARGET_SHA`, inline `candidate-smoke` is skipped and approval opens in ~15s, else it falls back to running inline (`approve-and-tag` fails closed on failure/cancel).
 - Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
 
 ## Security hygiene (applies to every stage)
@@ -67,16 +67,20 @@ Constants:
 
 5. **Pick the version yourself; do not ask first.** Default: the next patch as `-rc.1` with `publish_latest=false`. Cut a minor, a direct final or a move of `:latest` without a smoke-tested rc only when the user asked for it. `release.yml` tags and publishes nothing before the GitHub `release` approval, so that approval is the user's one decision (Stage 3 card).
 
-### Release-ref policy: pinned green SHA + lazy hotfix branches
+### Release-ref policy: pinned green SHA + lazy release branches
 
 Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`) with no long-lived release branches up front. Only if a surgical patch is needed **after `main` has moved on**, branch lazily from the tag:
 
 ```bash
-git checkout -b release/vX.Y vX.Y.0
-git cherry-pick -x <fix-sha-already-on-main>
+git checkout -b release/vX.Y <last-released-tag>
+git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
+node scripts/check-kernel-review.ts --base <last-released-tag>
+git push origin release/vX.Y
 ```
 
-Land the fix on `main` first, then cherry-pick it. Today `release.yml`'s `prepare` job rejects commits that are not ancestors of `origin/main` (and `verify.yml` runs on `main` pushes/PRs), so the first real hotfix must extend both workflows for `release/*`.
+Land the fix on `main` first, then cherry-pick it. The branch name is `release/v…` with no further slash. Its tip becomes `TARGET_SHA` once `Verify Kovo` is green on it, and every other Stage 1 check still applies. Start `release.yml` from `main` as usual, with `publish_latest=false` when a newer version is already out.
+
+**Pick only commits whose post-merge reviews on `main` are finished, with no open P0.** A picked copy has a new SHA, so the review checks cannot match it to a finding or pending review on the original. For a kernel fix, pick its review commit too and keep it even when it comes out empty: it carries the `Reviewed-by:` trailer, and without it the kernel check above fails, as it would later in CI.
 
 ## Stage 2 — Trigger `.github/workflows/release.yml`
 

@@ -20,7 +20,10 @@
  *                                                                       `release/v*` branch: an open P0 filed against
  *                                                                       code git proves is not in <sha>'s history is
  *                                                                       excluded (EXCLUDED lines, `releaseScope` in
- *                                                                       JSON). One git cannot place still blocks
+ *                                                                       JSON). Code it cherry-picked (`-x`) counts
+ *                                                                       as in it. A closed P0 blocks too when <sha>
+ *                                                                       holds its code but not its fix
+ *                                                                       (fix_not_in_release). One git cannot place still blocks
  *                                                                       (unknown_ancestry), and so do review errors,
  *                                                                       pending reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
@@ -218,16 +221,20 @@ export function scanLedger(file: string, read = readLedger(file)) {
 
 type LedgerScan = ReturnType<typeof scanLedger>
 interface GateScan extends LedgerScan {
-  /** Present only with --commit. */
+  /** Present only with --commit. `blocking` also names the closed P0s whose fix the release lacks. */
   releaseScope?: {
     commit: string
     blocking: Array<{ id: string } & Exclude<ReleaseScopeVerdict, { kind: 'excluded' }>>
+    closedBlockingCount: number
     excludedCount: number
     excluded: LedgerScan['openP0']
   }
 }
 
-/** The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold. */
+/**
+ * The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold, plus
+ * the closed P0s whose code it may hold without their fix.
+ */
 function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read)
   if (!o.commit) return scan
@@ -236,20 +243,34 @@ function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
   const blocking: NonNullable<GateScan['releaseScope']>['blocking'] = []
   const excluded: LedgerScan['openP0'] = []
   for (const p0 of scan.openP0) {
-    const verdict = judge(findings.get(p0.id)!)
+    const verdict = judge.open(findings.get(p0.id)!)
     if (verdict.kind === 'excluded') excluded.push(p0)
     else blocking.push({ id: p0.id, ...verdict })
+  }
+  let closedBlockingCount = 0
+  for (const f of findings.values()) {
+    if (f.status !== 'closed' || f.severity !== 'P0') continue
+    const verdict = judge.closed(f)
+    if (verdict.kind === 'excluded') continue
+    closedBlockingCount += 1
+    blocking.push({ id: f.id, ...verdict })
   }
   const out = new Set(excluded.map(f => f.id))
   const openP0 = scan.openP0.filter(f => !out.has(f.id))
   const { malformed, reviewErrors, pending } = scan
   return {
     ...scan,
-    ok: openP0.length + malformed + reviewErrors.length + pending.length === 0,
+    ok: blocking.length + malformed + reviewErrors.length + pending.length === 0,
     openP0Count: openP0.length,
     openP0,
     open: scan.open.filter(f => !out.has(f.id)),
-    releaseScope: { commit: o.commit, blocking, excludedCount: excluded.length, excluded },
+    releaseScope: {
+      commit: o.commit,
+      blocking,
+      closedBlockingCount,
+      excludedCount: excluded.length,
+      excluded,
+    },
   }
 }
 
@@ -274,7 +295,11 @@ async function snapshotPendingScan(o: Opts) {
       )
     }
     const initial = new Set(initialPendingIds)
-    const blocking = scan.openP0Count > 0 || scan.reviewErrors.length > 0 || scan.malformed > 0
+    const blocking =
+      scan.openP0Count > 0 ||
+      (scan.releaseScope?.closedBlockingCount ?? 0) > 0 ||
+      scan.reviewErrors.length > 0 ||
+      scan.malformed > 0
     const orphanedSnapshotIds = findOrphanedReviews(read.records, Date.now(), logMtime)
       .map(r => r.reviewId)
       .filter(id => initial.has(id))
@@ -631,7 +656,10 @@ export async function main(
     out(
       `${TAG}: ${scan.openP0Count} open P0, ${scan.open.length} open total, ${scan.closedCount} closed, ` +
         `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending` +
-        (scope ? `, ${scope.excludedCount} open P0 excluded (not in ${scope.commit})` : ''),
+        (scope
+          ? `, ${scope.excludedCount} open P0 excluded (not in ${scope.commit}), ` +
+            `${scope.closedBlockingCount} closed P0 without a proven fix in it`
+          : ''),
     )
   }
   if (o.mode !== 'fail') return 0

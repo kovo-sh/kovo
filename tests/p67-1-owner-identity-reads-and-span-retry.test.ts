@@ -118,6 +118,7 @@ function shownOf(hits: readonly Hit[], round: readonly Hit[] = [READ]) {
     return { ...wire, ...position, ...row, status: 200 }
   })
   const observedDenials = siblingFactIndexOf({
+    identities: new Map(),
     ...{ rows, routes: ROUTES, personas: TENANTS, flips: authorityFlipReader(rows) },
     readExchange: id => facts.get(id) ?? null,
   })(lead)

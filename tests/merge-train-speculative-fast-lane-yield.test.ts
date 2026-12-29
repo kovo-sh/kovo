@@ -105,6 +105,7 @@ function rig(
     queue: {
       dequeueReadyBatch: () => queue.splice(0, 1),
       claimableTickets: () => queue,
+      fitsNextBatch: () => queue.length <= 1, // one ticket per claim
       criticalClaimable: () => false,
       batchPassRate: () => ({ p, samples: 10 }),
       releaseClaims: claims => void queue.unshift(...claims),

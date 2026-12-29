@@ -184,11 +184,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
     queue: {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: 4, max: 1 }) as QueueClaim[],
-      // A second ticket waits that no claim takes yet: a lone one never gates beside a running head.
-      claimableTickets: () => {
-        const waiting = q.claimableTickets(file) as { sha: string }[]
-        return waiting.length ? [...waiting, { sha: sha(9) }] : waiting
-      },
+      claimableTickets: () => q.claimableTickets(file),
+      fitsNextBatch: () => false, // more waits than one batch takes: the candidate gates beside the running head
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -351,6 +348,8 @@ test('a caller admit survives the cycle landing admission: the re-claim is exact
       queue: {
         dequeueReadyBatch: (o: Record<string, unknown>) =>
           q.dequeueReadyBatch({ ...o, env, now: () => NOW }) as Claim[],
+        fitsNextBatch: (o: Record<string, unknown>) =>
+          q.fitsNextBatch({ ...o, env, now: () => NOW }) as boolean,
         releaseClaims: (claims: readonly Claim[], o: Record<string, unknown>) =>
           q.releaseClaims(claims, { ...o, env }),
       },
@@ -376,4 +375,24 @@ test('a caller admit survives the cycle landing admission: the re-claim is exact
   const sibling = q.readQueue(file).entries.find((e: Claim) => e.branch === 'agents/sibling')
   assert.equal(sibling.state, 'queued')
   assert.equal(sibling.requeues, undefined)
+  // Whether the waiting tickets fit the next batch is asked of this cycle's own tickets, under the caller's `max`.
+  assert.equal(io.queue.fitsNextBatch({ file, max: 1 }), true, 'the lone sibling')
+  q.withQueue(file, (doc: { entries: object[] }) => {
+    const landing = { remoteGate: 'local', push: 'push', syncWarmFarm: false }
+    doc.entries.push({ ...sibling, branch: 'agents/other-landing', sha: shaE(4), landing })
+  })
+  assert.equal(
+    io.queue.fitsNextBatch({ file, max: 1 }),
+    true,
+    'another landing waits for its own cycle',
+  )
+  q.withQueue(file, (doc: { entries: object[] }) => {
+    doc.entries.push({ ...sibling, branch: 'agents/second', sha: shaE(5) })
+  })
+  assert.equal(
+    io.queue.fitsNextBatch({ file, max: 1 }),
+    false,
+    'one claim leaves the second behind',
+  )
+  assert.equal(io.queue.fitsNextBatch({ file }), true)
 })

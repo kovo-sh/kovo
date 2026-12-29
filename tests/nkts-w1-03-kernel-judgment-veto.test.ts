@@ -31,12 +31,15 @@ import {
 import { DIRECT_TEXT_WORK } from '../src/server/verify/replay/kis-text-work.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
+import { capsuleCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
 const ORACLE = 'tenancy_canary'
 const SAFE = CANARY_ABSENT
 const GAP = 'missing_role_restriction_premise'
+
+const NO_CUSTODY = capsuleCustodyOf(undefined, '', undefined)
 
 interface Shape {
   readonly code?: string
@@ -140,7 +143,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
     const s = kisPort(nth => (nth === 1 ? loss : 'keep'))
     s.port.onProjectorSettled(replayable())
     assert.equal(s.kept.length, 0)
-    s.captureHostGap({ ...round(), openClaim: null })
+    s.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
     assert.deepEqual(
       s.kept.map(k => k.custody),
       ['kernel_capsule_lost'],
@@ -158,7 +161,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
 test('the strongest custody of a round decides, and an unjudged round stays a host gap', () => {
   const saved = kisPort(() => 'keep')
   saved.port.onProjectorSettled(replayable())
-  saved.captureHostGap({ ...round(), openClaim: null })
+  saved.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     saved.kept.map(k => k.custody),
     [undefined],
@@ -173,7 +176,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   const direct = kisPort(() => 'keep')
   direct.port.onDirectKernelEvaluated(['p'])
-  direct.captureHostGap({ ...round(), openClaim: null })
+  direct.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     direct.kept.map(k => k.custody),
     ['kernel_direct'],
@@ -181,8 +184,8 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   // A host gap whose own capsule failed to save is still no kernel judgment, and speaks for no other round.
   const gap = kisPort(nth => (nth === 1 ? 'throw' : 'keep'))
-  gap.captureHostGap({ ...round(), openClaim: null })
-  gap.captureHostGap({ ...round(), openClaim: null })
+  gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     gap.kept.map(k => k.custody),
     ['host_gap'],

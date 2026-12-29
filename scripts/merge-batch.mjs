@@ -66,7 +66,7 @@ import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
 import { createPoolBusy } from './lib/merge-train-pool-busy.mts'
 import { verifyPremergeReview } from './lib/merge-train-git-facts.mts'
-import { claimableTickets, criticalClaimable, dequeueReadyBatch } from './lib/merge-train-queue.mjs'
+import { claimableTickets, criticalClaimable, dequeueReadyBatch, fitsNextBatch } from './lib/merge-train-queue.mjs'
 import { queuePath, readQueue, withQueue } from './lib/merge-train-queue-store.mts'
 import { applyBatchResults, markFailed, markLanded, releaseClaims } from './lib/merge-train-settlement.mts'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
@@ -312,7 +312,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     return o.dryRun ? settleAll() : rebaseConflictSiblings(claims, results, settleAll,
       { queue: { withQueue, markFailed }, repo, file: qo.file || queuePath(), mainSha: qo.mainSha, log: settle.log })
   }
-  const queue = { applyBatchResults: settleThenRebase, claimableTickets, criticalClaimable, dequeueReadyBatch: claim,
+  const queue = { applyBatchResults: settleThenRebase, claimableTickets, criticalClaimable, fitsNextBatch, dequeueReadyBatch: claim,
     batchPassRate: (file) => batchPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)()),
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }

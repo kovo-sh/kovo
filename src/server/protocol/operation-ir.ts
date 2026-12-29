@@ -56,6 +56,8 @@ import {
   decodeWsResponse,
   errorSignals,
   isWebSocketRequest,
+  type WsRefusedCallSplit,
+  wsRefusedCallSplit,
 } from './codecs/ws.ts'
 import { hasMediaType } from '../core/http/header-read.ts'
 import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
@@ -634,13 +636,9 @@ export function protocolOperationsOverlapForPublicVeto(
     if (stream.kind === 'flawed' || opaque) return true
     if (subOperationsMeet(anon, probe)) return true
   }
-  const views = (op: DecodedOperation, res: ProtocolResponseInput): readonly unknown[] => [
-    ...toResponseViews(res, toResponseEnvelope(res), op).map(v => v.json),
-    ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
-  ]
-  const probeReplies = views(probe, probeResInput)
-  return views(anon, anonResInput).some(anonJson =>
-    probeReplies.some(probeJson => {
+  const probeReplies = replyViews(probe, probeResInput)
+  return replyViews(anon, anonResInput).some(({ json: anonJson }) =>
+    probeReplies.some(({ json: probeJson }) => {
       if (probe.transport === 'graphql')
         return (
           samePath &&
@@ -810,11 +808,55 @@ function foldedReadings(text: string): readonly string[] {
   return [...new Set(folded)].filter(t => t !== '')
 }
 
+/**
+ * The JSON-RPC calls of one socket conversation that the probe was served and the anonymous caller was refused, apart
+ * from everything else either was sent ({@link wsRefusedCallSplit}); `null` when either window is not known in full,
+ * or when the two were opened on different targets (a templated path or a query may name another object).
+ */
+export function wsCallsRefusedToAnon(
+  anonReqInput: ProtocolRequestInput,
+  anonResInput: ProtocolResponseInput,
+  probeReqInput: ProtocolRequestInput,
+  probeResInput: ProtocolResponseInput,
+): WsRefusedCallSplit | null {
+  const anon = decodeProtocolRequest(anonReqInput),
+    probe = decodeProtocolRequest(probeReqInput)
+  if (anon.transport !== 'ws' || probe.transport !== 'ws') return null
+  if (anonReqInput.origin !== probeReqInput.origin || anonReqInput.path !== probeReqInput.path)
+    return null
+  if (opaqueReasonOf(anon) !== null || opaqueReasonOf(probe) !== null) return null
+  if (carriesBrokerCutMark(anonResInput.headers) || carriesBrokerCutMark(probeResInput.headers))
+    return null
+  return wsRefusedCallSplit(
+    {
+      framing: anon.framing,
+      request: wireBodyOf(anonReqInput.body),
+      replies: replyViews(anon, anonResInput),
+    },
+    {
+      framing: probe.framing,
+      request: wireBodyOf(probeReqInput.body),
+      replies: replyViews(probe, probeResInput),
+    },
+    error => typedErrorOutcome('jsonrpc', error) !== null,
+  )
+}
+
 /** Every JSON reading of a reply, a caller's pre-parsed fold beside both readings of a text that repeats a key. */
 const replyReadings = (res: ProtocolResponseInput): readonly unknown[] => [
   ...jsonReadingsOf(toResponseEnvelope(res).body),
   ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
 ]
+
+/** One codec view per JSON reading of a reply: {@link toResponseViews} beside both readings of a text a caller folded. */
+function replyViews(
+  op: DecodedOperation,
+  res: ProtocolResponseInput,
+): readonly ProtocolResponseView[] {
+  const views = toResponseViews(res, toResponseEnvelope(res), op)
+  const folded = res.json === undefined ? [] : repeatedKeyReadings(res.body)
+  return [...views, ...folded.map(json => ({ ...views[0]!, json }))]
+}
 
 /** Both JSON readings of a recorded text that repeats a key; none for any other body. */
 function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unknown[] {

@@ -83,7 +83,8 @@ export function briefOfCase(
   const offer: VerdictOffer = { labels: call.labels, ...premise }
   return {
     leadId: call.leadId,
-    system: defenseAttorneySystemPromptOf(offer.scope),
+    // A sealed live effect is always an access-control one (`LiveEffectByScope`).
+    system: defenseAttorneySystemPromptOf('access_control'),
     caseFile: projectDefenseCaseFile(doc),
     priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),
@@ -166,7 +167,7 @@ export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
         })
         break
       case 'review': {
-        const { lead, case: sealedCase, question, shownDenials } = entry
+        const { lead, case: sealedCase, question, shownDenials, shownIdentityKeys } = entry
         const probe = spanClaimProbeOf(sealedCase.doc)
         if (probe === null) {
           decided.push(PROBE_UNRESOLVED)
@@ -179,6 +180,7 @@ export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
           lead,
           question,
           shownDenials,
+          shownIdentityKeys,
           shown: {
             denials: sealedCase.doc.observedDenials.length,
             identityReads: sealedCase.doc.actorIdentity.length,

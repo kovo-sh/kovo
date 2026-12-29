@@ -14,6 +14,7 @@ import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/sea
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
 import { evidenceOf } from '../helpers/lead-witness.ts'
+import { capsuleCustodyOf } from '../../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -153,6 +154,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           reason: reasonCode,
           missingFact: null,
           openClaim: null,
+          custody: capsuleCustodyOf(undefined, '', undefined),
           facts: [
             {
               exchangeId: probe,

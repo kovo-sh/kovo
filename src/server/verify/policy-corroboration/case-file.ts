@@ -16,7 +16,12 @@ export type {
 export { projectDefenseCaseFile } from './case-text.ts'
 export type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 export { WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
-export { probeObjectSiblingDenied, shownDenialKeysOf, shownSiblingsOf } from './sibling-facts.ts'
+export {
+  probeObjectSiblingDenied,
+  shownDenialKeysOf,
+  shownIdentityKeysOf,
+  shownSiblingsOf,
+} from './sibling-facts.ts'
 export type {
   CaseLead,
   ObservedDenialFact,

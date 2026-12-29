@@ -33,7 +33,8 @@ Never use internal shorthand: `egress`, `taint`, `abstain`, `R3-05`, `close drai
 ## Evergreen and generated
 
 - No `src/...:line` anchors and no commit SHAs.
-- Generate anything that changes often straight from the TypeScript source, through one build script: SDK methods, mints and guides, reviewer prompts, supported languages, offline mock coverage, and vulnerability variants.
+- Generate anything that changes often straight from the TypeScript source with `npm run docs:build` (`scripts/build-docs.mts`): SDK methods, mints and guides, reviewer prompts, supported languages, offline mock coverage, and vulnerability variants.
+- Edit `docs/guide/content/*.md`, never the generated pages or `data/generated.json` in `docs/guide/`; rebuild and commit both together.
 - Keep no separate `.md` copy unless that Markdown compiles into the HTML.
 
 ## Structure and visual craft
@@ -48,4 +49,4 @@ Never use internal shorthand: `egress`, `taint`, `abstain`, `R3-05`, `close drai
 
 1. `node scripts/check-no-oss-vuln-leaks.mts` reports 0 hits; use generic synthetic app names only.
 2. No internal repo paths, commit SHAs or `$0` appear in the published pages.
-3. Look at headless Chromium screenshots in **both** light and dark mode. Check for leaked theme variables, overlapping buttons, broken inline code and clipped layouts.
+3. Preview with `npm run docs:dev` (`scripts/docs-dev.mts`, this machine only, with a comment queue at `/review`), and look at headless Chromium screenshots in **both** light and dark mode. Check for leaked theme variables, overlapping buttons, broken inline code and clipped layouts.

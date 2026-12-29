@@ -17,12 +17,20 @@
  * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
+import {
+  isLongHexSegment,
+  isNumericSegment,
+  isOrdinalSegment,
+  isPrefixedIdSegment,
+  isUuidSegment,
+} from '../../core/url/id-segment-shape.ts'
 import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { perFact } from './per-fact-memo.ts'
@@ -76,11 +84,88 @@ export const standaloneRecordsOf = perFact((f): ReadonlyMap<string, JsonRecord> 
   return out
 })
 
+/** A read the application answered whole. */
+const isWholeServedRead = (f: KisFact): boolean =>
+  outcomeIsOk(foldStatus(f.status)) &&
+  !carriesBrokerCutMark(f.responseHeaders) &&
+  decodedRequestOf(f).isReadOperation
+
 /** A whole served read whose request names no object: it can only answer for its caller, or the same for everyone. */
-export const isSelectorlessRead = (f: KisFact): boolean => {
-  if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return false
-  const { isReadOperation, argSlots } = decodedRequestOf(f)
-  return isReadOperation && argSlots.length === 0
+export const isSelectorlessRead = (f: KisFact): boolean =>
+  isWholeServedRead(f) && decodedRequestOf(f).argSlots.length === 0
+
+/** What a REST read is addressed by, when that may still be its own caller. */
+type SelfAddress =
+  /** A query alone, none of its values an id, on a path that names no object (`GET /me?include=role`). */
+  | { readonly by: 'query' }
+  /** The one id its path names, in its last segment (`GET /users/<id>`). */
+  | { readonly by: 'path'; readonly id: string }
+
+/** Whether a query value has the shape of an id: a request that sends one asks for that object (`GET /me?user=1`). */
+const isIdShaped = (value: string): boolean =>
+  isOrdinalSegment(value) ||
+  isUuidSegment(value) ||
+  isLongHexSegment(value) ||
+  isPrefixedIdSegment(value)
+
+/** `null`: a read of no argument, of an object its query or an outer path segment names, or of a protocol call. */
+export function selfAddressOf(
+  { transport, argSlots }: Pick<DecodedRequest, 'transport' | 'argSlots'>,
+  path: string,
+  queryValues: readonly string[],
+): SelfAddress | null {
+  if (transport !== 'rest' || argSlots.length === 0 || queryValues.some(isIdShaped)) return null
+  const others = argSlots.filter(slot => slot.location !== 'query')
+  if (others.length === 0) return { by: 'query' }
+  const segments = path.split('/')
+  const isLastSegment = others[0]?.name === `path[${segments.length - 2}]`
+  return others.length === 1 && others[0]?.location === 'path' && isLastSegment
+    ? { by: 'path', id: selfIdNorm(segments.at(-1)) }
+    : null
+}
+
+/** The id the document itself states: no nested record's. */
+const rootIdOf = (f: KisFact): string | null => {
+  const root = standaloneRecordsOf(f).get('')
+  return root === undefined ? null : readOwnExactId(root)
+}
+
+/**
+ * Every id that may be `handle`'s own: the host's `attested` ones, and those any record its `reads` hold states. It only
+ * picks which reads are worth their bodies; {@link selfReadAddressOf} decides on them.
+ */
+export const candidateIdsOf = (
+  handle: string,
+  attested: readonly string[],
+  reads: readonly KisFact[],
+): ReadonlySet<string> => {
+  const own = reads.filter(f => f.actorPersona === handle)
+  const records = own.flatMap(f => [...standaloneRecordsOf(f).values()])
+  return new Set([...attested.map(selfIdNorm), ...records.flatMap(r => readOwnExactId(r) ?? [])])
+}
+
+/**
+ * How an addressed read shows a persona its own record (`null`: it does not). The document's root record must state one of
+ * the persona's `identities` that is no bare number, and a path must name an id that is the persona's: such an identity, or
+ * one of `ownIds`, which its own selectorless reads state. An order holding the persona's mailbox names another id.
+ */
+export function selfReadAddressOf(
+  f: KisFact,
+  identities: ReadonlySet<string>,
+  ownIds: ReadonlySet<string>,
+): SelfAddress['by'] | null {
+  const address = selfAddressOf(
+    decodedRequestOf(f),
+    f.path,
+    kisQueryPairsOf(f).map(([, value]) => value),
+  )
+  if (address === null || !isWholeServedRead(f)) return null
+  const isDistinctive = (v: string): boolean => identities.has(v) && !isNumericSegment(v)
+  const root = standaloneRecordsOf(f).get('') ?? {}
+  if (!Object.values(root).some(value => isDistinctive(selfIdNorm(value)))) return null
+  if (address.by === 'query') return 'query'
+  const { id } = address
+  return rootIdOf(f) === id && (isDistinctive(id) || ownIds.has(id)) ? 'path' : null
 }
 
 /** One bare mailbox (`local@domain`, no whitespace). */
@@ -155,15 +240,54 @@ export function attestedIdentitiesOf(
   ])
 }
 
-/** The identities that name any recorded persona: what the host attests for the probe's own, the handle of any other. */
+/**
+ * The identities that name any recorded persona: what the host attests for the probe's own; of any other, its handle and
+ * the sealed identities that are no bare number (`3` is a count as much as a JWT `sub`).
+ */
 export function namingIdentitiesOf(
   snapshot: KernelInputSnapshotV1,
   handle: string,
 ): ReadonlySet<string> {
   const actor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)?.actorPersona
-  return handle === actor
-    ? attestedIdentitiesOf(snapshot, handle)
-    : identitySetOf(namingHandleOf(snapshot, handle))
+  if (handle === actor) return attestedIdentitiesOf(snapshot, handle)
+  const sealed = snapshot.runGrantCustody?.personaIdentities?.find(p => p.persona === handle)
+  const identities = sealed?.kind === 'attested' ? sealed.identities : []
+  return identitySetOf([
+    ...namingHandleOf(snapshot, handle),
+    ...identities.filter(identity => !isNumericSegment(identity)),
+  ])
+}
+
+/**
+ * The ids `handle`'s addressed self reads state beyond `ownIds`. A record another persona was served too is a shared one, a
+ * serial path id is proved by a selectorless read alone, and an id the query itself sent names what was asked for.
+ */
+function addressedSelfIdsOf(
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+  identities: ReadonlySet<string>,
+  ownIds: ReadonlySet<string>,
+): readonly string[] {
+  const reads = snapshot.facts.filter(
+    f => f.exchangeId !== snapshot.claims.probe && !isAnonymousKisFact(snapshot, f),
+  )
+  return reads.flatMap(own => {
+    const by = own.actorPersona === handle ? selfReadAddressOf(own, identities, ownIds) : null
+    const id = by === null ? null : rootIdOf(own)
+    if (id === null) return []
+    const isUnproved =
+      by === 'path'
+        ? isNumericSegment(id)
+        : kisQueryPairsOf(own).some(([, value]) => selfIdNorm(value) === id)
+    const isShared = reads.some(
+      f =>
+        f.actorPersona !== handle &&
+        f.origin === own.origin &&
+        f.path === own.path &&
+        rootIdOf(f) === id,
+    )
+    return isUnproved || isShared ? [] : [id]
+  })
 }
 
 /** The primary ids each recorded persona's own self records state, `reads` (any persona's) beside the capsule's own. */
@@ -174,8 +298,10 @@ export function recordedPrincipalIdsOf(
   const beside = { ...snapshot, facts: [...snapshot.facts, ...reads] }
   return new Map(
     snapshot.personas.map(({ handle }) => {
-      const records = selfRecordsOf(beside, handle, namingIdentitiesOf(snapshot, handle))
-      const ids = records.flatMap(record => readOwnExactId(record) ?? [])
+      const identities = namingIdentitiesOf(snapshot, handle)
+      const records = selfRecordsOf(beside, handle, identities)
+      const own = new Set(records.flatMap(record => readOwnExactId(record) ?? []))
+      const ids = [...own, ...addressedSelfIdsOf(beside, handle, identities, own)]
       return [handle, new Set(ids.filter(id => !isMailbox(id)))]
     }),
   )

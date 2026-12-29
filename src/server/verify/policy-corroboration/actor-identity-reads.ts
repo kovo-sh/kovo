@@ -5,6 +5,8 @@
  * server-rendered page), where either
  *   - it states one of the persona's attested identities (JSON: in a standalone record) and no other persona read it, or
  *   - another persona was answered a different document for the same request.
+ * A read addressed by a query alone, or by the persona's own id, counts when its root record states the persona's own
+ * identity (`selfReadAddressOf`); one a query addressed must also have been answered so to nobody else.
  * One read per request. A fork's state may have moved since it was copied, so the probe's own universe is preferred, then
  * the live target, then any other fork; within one, broker record order.
  */
@@ -14,14 +16,23 @@ import { boundedContains } from '../../kernel/support/bounded-contains.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isJsonText } from '../replay/kis-wire-fidelity.ts'
 import { sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
-import { isSelectorlessRead, namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
+import {
+  isSelectorlessRead,
+  namingIdentitiesOf,
+  selfReadAddressOf,
+  standaloneRecordsOf,
+} from './prober-recipient.ts'
 
-/** The whole request (it carries no query): one endpoint may multiplex many calls told apart by their body. */
-const requestKeyOf = (f: KisFact): string =>
-  JSON.stringify([f.method.toUpperCase(), f.path, f.requestBody ?? null])
+/** The whole request, its query in name order: one endpoint may multiplex many calls told apart by their body. */
+const requestKeyOf = (f: KisFact): string => {
+  // A stable sort: the copies of a repeated name keep their wire order.
+  const query = kisQueryPairsOf(f).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify([f.method.toUpperCase(), f.path, query, f.requestBody ?? null])
+}
 
 const answerOf = (f: KisFact): string => f.responseBody ?? JSON.stringify(f.responseJson)
 
@@ -47,16 +58,16 @@ function identityReadsOf(
   snapshot: KernelInputSnapshotV1,
   probe: PersonaProbe,
   persona: string,
+  ownIds: ReadonlySet<string>,
   reads: readonly KisFact[],
 ): readonly KisFact[] {
   const origin = normalizeOrigin(probe.origin)
   const probed = requestKeyOf(probe)
-  const documents = reads.filter(
-    f =>
-      normalizeOrigin(f.origin) === origin &&
-      requestKeyOf(f) !== probed &&
-      isSelectorlessRead(f) &&
-      (standaloneRecordsOf(f).size > 0 || plainTextOf(f) !== null),
+  const elsewhere = reads.filter(
+    f => normalizeOrigin(f.origin) === origin && requestKeyOf(f) !== probed,
+  )
+  const documents = elsewhere.filter(
+    f => isSelectorlessRead(f) && (standaloneRecordsOf(f).size > 0 || plainTextOf(f) !== null),
   )
   const attested = namingIdentitiesOf(snapshot, persona)
   // In running text a bare number is a count or a price as much as an id, so only a distinctive identity names anyone.
@@ -76,13 +87,24 @@ function identityReadsOf(
     const differing = others.filter(f => answerOf(f) !== answerOf(own))
     return differing.length > 0 || (others.length === 0 && namesPersona(own))
   }
+  const isSelfRead = (own: KisFact): boolean => {
+    if (isSelectorlessRead(own)) return documents.includes(own) && isPersonal(own)
+    const by = selfReadAddressOf(own, attested, ownIds)
+    if (by !== 'query') return by === 'path'
+    return !elsewhere.some(
+      f =>
+        f.actorPersona !== persona &&
+        requestKeyOf(f) === requestKeyOf(own) &&
+        answerOf(f) === answerOf(own),
+    )
+  }
   const picked = new Map<string, KisFact>()
-  const mine = documents
+  const mine = elsewhere
     .filter(f => f.actorPersona === persona)
     .toSorted((a, b) => universeRankOf(probe, a) - universeRankOf(probe, b))
   for (const read of mine) {
     const key = requestKeyOf(read)
-    if (!picked.has(key) && isPersonal(read)) picked.set(key, read)
+    if (!picked.has(key) && isSelfRead(read)) picked.set(key, read)
   }
   return [...picked.values()]
 }
@@ -91,8 +113,12 @@ function identityReadsOf(
 export const actorIdentityReadsOf = (
   snapshot: KernelInputSnapshotV1,
   probe: PersonaProbe,
+  principalIds: ReadonlyMap<string, ReadonlySet<string>>,
   reads: readonly KisFact[],
-): readonly KisFact[] => identityReadsOf(snapshot, probe, probe.actorPersona, reads)
+): readonly KisFact[] => {
+  const { actorPersona: actor } = probe
+  return identityReadsOf(snapshot, probe, actor, principalIds.get(actor) ?? new Set(), reads)
+}
 
 /** A recorded persona whose own self record states an id the probed record held, and the reads that show it to itself. */
 export interface OwnerIdentityFact {
@@ -118,11 +144,11 @@ export function ownerIdentityFactsOf(
     const [handle, ...others] = [...principalIds].flatMap(([h, ids]) => (ids.has(value) ? [h] : []))
     return handle === undefined || others.length > 0 ? null : handle
   }
-  return [...principalIds.keys()].flatMap(persona => {
+  return [...principalIds].flatMap(([persona, ownIds]) => {
     if (persona === probe.actorPersona) return []
     const named = references.filter(reference => namedBy(reference) === persona)
     if (named.length === 0) return []
-    const own = identityReadsOf(snapshot, probe, persona, reads)
+    const own = identityReadsOf(snapshot, probe, persona, ownIds, reads)
     return own.length === 0 ? [] : [{ persona, references: named, reads: own }]
   })
 }

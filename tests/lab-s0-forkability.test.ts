@@ -940,6 +940,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     t: TestContext,
     topology: ShimTopology,
     discover: (nth: number, shim: DockerShim) => LabForkLiveDbDiscovery = () => NO_CONNS,
+    mountArgs: string[] = [],
   ) {
     const shim = dockerShim(t, topology)
     const [{ name, id }] = topology.containers as [ShimContainer]
@@ -955,7 +956,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         runArgs: {
           ...{ containerName: name, networkName: topology.network, runId: RUN },
           ...{ serviceName: 'web', imageName: 'app-a:local', cmd: ['node', 'server.js'] },
-          ...{ internalPort: 3000, mountArgs: [], env: {}, extraEnv: {}, user: '1000:1000' },
+          ...{ internalPort: 3000, mountArgs, env: {}, extraEnv: {}, user: '1000:1000' },
           ...{ memoryLimit: '512m', cpus: '1', pidsLimit: 256 },
           resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
           networkIdentity: { kind: 'service_aliases' },
@@ -991,6 +992,17 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
     assert.equal(h.discoveries(), 1)
     assert.deepEqual(spawned(h.shim), [])
+  })
+
+  test('a lab Kovo booted without a database is refused for good over its own mounts: its labels list it whole', async t => {
+    const held = ['/state', '/state-ro,readonly'].flatMap(target => [
+      '--mount',
+      `type=volume,source=app-a_state,target=${target}`,
+    ])
+    const mounts = [{ kind: 'volume', name: 'app-a_state', target: '/state' }] as const
+    const web = bootedContainer('web', { mounts })
+    const h = bootedPort(t, bootedTopology(web), () => NO_CONNS, held)
+    assert.equal(standingOf(await h.port.forkability(t.signal)).reason, 'live_mount_shared')
   })
 
   /** A compose service of the booted lab; a `volumes` entry is `<name>:<target>[:ro]`. */

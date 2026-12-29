@@ -19,6 +19,7 @@ import {
   runGrantIsolationCustodyOf,
 } from './prove-prior-run-custody.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
@@ -173,6 +174,8 @@ export function judgeAnonymousPrivateRead<R>(
   port: JudgePort,
   input: HostTenancySettlementInput,
   veto: (verdict: AnonymousReadVerdict) => R | null,
+  /** Sealed in the capsule beside the kernel's input, never part of it (`sealedPersonaIdentitiesOf`). */
+  personaIdentities: ProberIdentitiesByPersona,
 ) {
   port.onCounter?.('coding_prove.projector.pure_settled.tenancy_canary')
   return judgeKernelWithKis(port, {
@@ -185,7 +188,12 @@ export function judgeAnonymousPrivateRead<R>(
         : {
             kind: 'codec',
             seal: snapshots =>
-              snapshots.onTenancyCanaryEvaluated(input, verdict, input.runGrantCustody),
+              snapshots.onTenancyCanaryEvaluated(
+                input,
+                verdict,
+                input.runGrantCustody,
+                personaIdentities,
+              ),
           },
   })
 }
