@@ -298,12 +298,15 @@ test('a boot and a restore show no part of a secret when the file breaks while t
       const pc = computer(t)
       Object.assign(pc.state, { breakAt, silent: breakAt === 'logs' })
       const result = await start(pc)
-      assert.equal(result.kind, 'failed')
-      assert.ok(pc.state.quoted > 0, `${name}: Compose never quoted the file at ${breakAt}`)
+      // Once the lab file is checked, Compose reads what Kovo kept of the env files: never the broken one.
+      const isRead = breakAt === 'config'
+      assert.equal(result.kind === 'failed' && result.stage === 'validate', isRead, result.hint)
+      assert.equal(pc.state.quoted > 0, isRead, `${name}: Compose quoted the file at ${breakAt}?`)
       assertHidden(`${name}, broken at ${breakAt}`, result)
-      assert.ok(
+      assert.equal(
         NAMES_THE_LINE.test(JSON.stringify(result)),
-        `${name} does not name the line at ${breakAt}`,
+        isRead,
+        `${name} names the line at ${breakAt}?`,
       )
       assertHomeClean(`${name}, broken at ${breakAt}`, pc.home)
     }

@@ -9,6 +9,9 @@
  * @typedef {ReadonlyMap<string, (value: unknown) => boolean>} Allowed the settings that may be given, with the values that are fine
  */
 
+/** The key Kovo gives the volume of the app's folder in a lab's model (`lab-app-mounts.mjs`); a lab file may not use it. */
+export const APP_FOLDER_VOLUME = 'kovo-app-folder'
+
 const always = () => true
 /** @param {string[]} keys @returns {[string, (value: unknown) => boolean][]} */
 const anyValue = keys => keys.map(key => [key, always])
