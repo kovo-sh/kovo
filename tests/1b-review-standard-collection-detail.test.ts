@@ -16,8 +16,12 @@ const NOT_GRANTS = PROMPT.slice(
 )
 
 const COLLECTION_RULE =
-  'a guarded detail or admin route does NOT by itself contradict a collection route whose own query enforces this ' +
-  "actor's tenant or team scope"
+  'a guarded (e.g. role-gated) detail or admin route does NOT by itself contradict a collection route whose own ' +
+  "query enforces this actor's tenant or team scope or the shared unassigned-record rule below"
+const CONTRADICTION_RULE =
+  'A sibling helper, query or owner rule for this resource that explicitly excludes this actor ' +
+  'class, or records of an owner class (e.g. a role check that withholds the records of higher-ranked owners), is a ' +
+  'contradicting restriction, whether or not the record has a group.'
 
 test('the standard keeps its sections in order: GRANTS, NOT GRANTS, UNASSIGNED RECORDS', () => {
   const at = [' GRANTS. Each makes', ' NOT GRANTS. ', ' UNASSIGNED RECORDS. '].map(heading => {
@@ -54,8 +58,33 @@ test('TP twin: a missing scope beside a restricting sibling is still no grant', 
   )
 })
 
+test('shared visibility: a route gate alone contradicts nothing, a higher-ranked-owner rule still does', () => {
+  const unassigned = PROMPT.slice(
+    PROMPT.indexOf(' UNASSIGNED RECORDS. '),
+    PROMPT.indexOf(' CREATES. '),
+  )
+  assert.ok(
+    NOT_GRANTS.includes(COLLECTION_RULE),
+    'the collection rule covers the shared unassigned-record scope',
+  )
+  assert.ok(
+    unassigned.includes(CONTRADICTION_RULE),
+    'owner-rank and same-resource exclusions still convict',
+  )
+  assert.ok(
+    !PROMPT.includes('A sibling that explicitly excludes this actor class'),
+    'no rule counts any gated route',
+  )
+  assert.ok(
+    unassigned.includes(
+      'or submit INSUFFICIENT_EVIDENCE on a case that turns on such a rule, read the whole policy',
+    ),
+    'the sibling helpers are read before an INSUFFICIENT_EVIDENCE too',
+  )
+})
+
 test('FactScope alone decides who reads the rule: a defect review does not', () => {
   const defect = flat(defenseAttorneySystemPromptOf('not_access_control'))
-  for (const text of [COLLECTION_RULE, 'NOT GRANTS.', 'empty-group'])
+  for (const text of [COLLECTION_RULE, CONTRADICTION_RULE, 'NOT GRANTS.', 'empty-group'])
     assert.ok(!defect.includes(text), text)
 })
