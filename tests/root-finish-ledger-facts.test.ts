@@ -230,6 +230,7 @@ describe('(c) finish facts name every unproved served write', () => {
         status,
         locationTemplate: null,
         wireObservedServedIdParams: [],
+        attestedOwners: [],
       }
       const universe = { kind: 'canonical' } as const
       const round = { universe, workerId: 'w1', roundId: id, liveExemplar: null }

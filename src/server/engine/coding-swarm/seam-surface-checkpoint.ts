@@ -27,6 +27,8 @@ const text = z.string().min(1)
 const phase = z.enum(['live', 'resumed', 'prior_run'])
 /** A row saved before it named its served-id parameters attests none. */
 const wireObservedServedIdParams = z.array(text).readonly().default([])
+/** A row saved before it named the object's owners attests none. */
+const attestedOwners = z.array(text).readonly().default([])
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -37,6 +39,7 @@ const legacyAnswerFields = {
   workerId: z.string(),
   roundId: z.string(),
   wireObservedServedIdParams,
+  attestedOwners,
 }
 const universeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('canonical') }),
@@ -71,8 +74,7 @@ const verdictSchema = z.discriminatedUnion('kind', [
 ])
 const proofSchema = z.strictObject({
   ...proofFields,
-  /** A row saved before proofs named the object's owners attests none. */
-  attestedOwners: z.array(text).readonly().default([]),
+  attestedOwners,
   verdict: verdictSchema,
 })
 

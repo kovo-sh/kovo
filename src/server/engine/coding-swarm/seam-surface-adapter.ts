@@ -28,11 +28,15 @@ import type {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreForeignCanaryHit,
+  ExploreScriptExchange,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
 import { frontierItemsOf, type FrontierItem } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
@@ -120,6 +124,8 @@ export class RunSurfaceAdapter {
   private readonly codeGraph: CodeGraphFrontier
   private readonly siblings: MethodSiblingFrontier
   private readonly personas: readonly string[]
+  /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
+  private readonly ranks: ReadonlyMap<string, number | null>
   private readonly graphql = new DeclaredGraphqlSurface()
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
@@ -143,6 +149,9 @@ export class RunSurfaceAdapter {
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.siblings = new MethodSiblingFrontier(o.personas)
     this.personas = o.personas.map(p => p.id)
+    this.ranks = new Map(
+      o.personas.map(p => [p.id, declaredPersonaRank({ ...p, role: p.role ?? null })]),
+    )
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
@@ -401,6 +410,7 @@ export class RunSurfaceAdapter {
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       personas: this.personas,
+      rankOf: persona => this.ranks.get(persona) ?? null,
     })
   }
 
@@ -452,7 +462,11 @@ export class RunSurfaceAdapter {
       )
       const { identity } = identified
       this.openExchangeAnomalies(ex, identity, fold)
-      const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
+      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
+      const by = {
+        ...{ persona, status, locationTemplate, attestedOwners },
+        ...{ workerId, roundId, exchangeId },
+      }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
       touched.add(identity.key)
@@ -497,8 +511,18 @@ export class RunSurfaceAdapter {
     const identified = this.ledger.identityOf(hopSpellingOf(hop))
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
     const locationTemplate = hop.redirectLocationTemplate
-    const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
+    // A proof hop is read for no canary here: its round's verdict names the owners (`SurfaceProve.attestedOwners`).
+    const by = {
+      ...{ persona, status, locationTemplate, attestedOwners: [] },
+      ...{ workerId, roundId, exchangeId },
+    }
     this.sight(identified.identity, by, hop)
+  }
+
+  /** The roster personas an answer's canary hits name (a seed several personas hold names each of them). */
+  private ownersOf(hits: readonly ExploreForeignCanaryHit[]): string[] {
+    const named = new Set(hits.flatMap(h => [h.persona, ...h.persona.split(',')]))
+    return this.personas.filter(id => named.has(id))
   }
 
   /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */

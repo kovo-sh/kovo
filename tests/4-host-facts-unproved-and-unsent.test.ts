@@ -50,6 +50,7 @@ function rootOver(dirs: readonly string[] = []) {
       status,
       locationTemplate: null,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
     }
     const round = { workerId: 'w1', roundId: id, liveExemplar: null, universe }
     assert.equal(

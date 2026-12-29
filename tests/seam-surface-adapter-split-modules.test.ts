@@ -37,6 +37,7 @@ function seededLedger(): RunSurfaceLedger {
     status: 200,
     locationTemplate: null,
     wireObservedServedIdParams: [],
+    attestedOwners: [],
     workerId: 'w1',
     roundId: 'r1',
     exchangeId: 'ex-1',

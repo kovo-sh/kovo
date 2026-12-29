@@ -212,6 +212,7 @@ function surfaceLedger() {
           status,
           locationTemplate,
           wireObservedServedIdParams: [],
+          attestedOwners: [],
         },
         exchangeId: `ex-${++exchanges}`,
         universe: { kind: 'canonical' },

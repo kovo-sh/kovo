@@ -181,7 +181,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      "locationTemplate, wireObservedServedIdParams, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
@@ -193,7 +193,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
-      'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], outstandingProofFamilies}], ' +
+      'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
+      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies}], " +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
@@ -215,8 +216,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'request has shown yet; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
       'graph; open_operations and source_dirs: the OP and DIR rows of kovo-board open, claimed ones included; ' +
-      "proberOwnerPairs: who sent a prove probe there and which persona the host recorded owning that round's object, " +
-      'whatever the verdict; ' +
+      "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
+      'in it, whatever the verdict; ' +
+      "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
+      'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
+      'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
+      'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected (a signed-out redirect alone ' +
+      'counts as unserved); ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
