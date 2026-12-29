@@ -6,8 +6,7 @@ import type { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
-import { LOCAL_NODE } from './agy-node-registry.mts'
-import type { KernelReviewer } from './kernel-review-spillover-fallback.mts'
+import { type KernelReviewer, neonNodes } from './kernel-review-spillover-fallback.mts'
 import { buildReviewerArgv } from './kovo-dispatch-kernel-review-brief.mts'
 import { tail } from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha } from './kovo-dispatch-kernel-review-lane.mts'
@@ -18,9 +17,12 @@ import {
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import {
+  type NodeSession,
+  type PostJobDeps,
   type PostJobRef,
   type PostJobSessionSpec,
   runPostJobSession,
+  runSessionOnNodes,
 } from './post-job-placement.mts'
 
 /** The finished job's fields the chain's sessions and guards read. */
@@ -58,14 +60,15 @@ type AuthorRevision =
 /** The `buildReviewerArgv` pin of a session that writes the fix instead of reviewing it. */
 export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
 
-/** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
-export function runPlacedSession(
+/** `run` one dispatch-worker session on the branch worktree; its prompt file lives as long as the call. */
+function withSessionSpec<T>(
   job: KernelReviewJob,
   prompt: string,
   tmpPrefix: string,
   { repoRoot, env, say, spawnSync, opts }: SessionDeps,
-  pin: SessionPin = {},
-): PlacedSession {
+  pin: SessionPin,
+  run: (session: PostJobSessionSpec, at: PostJobDeps) => T,
+): T {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
   try {
     const promptFile = join(tmp, 'prompt.md')
@@ -79,13 +82,41 @@ export function runPlacedSession(
       argv: at => buildReviewerArgv({ ...at, ...pin }),
       runLocal: () => spawnSync(process.execPath, buildReviewerArgv({ ...local, ...pin }), opts),
     }
-    // A neon review runs on exactly the AgY node selectKernelReviewer picked (the signed-in account its quota check
-    // counted; pool nodes may lack agy sign-in), never moved; a forced neon without a qualified node stays local.
-    const node = pin.reviewer?.kind === 'neon' ? (pin.reviewer.node ?? LOCAL_NODE) : null
-    return runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync }, node)
+    return run(session, { repoRoot, env: opts.env, say, spawnSync })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+}
+
+/** One Claude session, placed like a coding worker (POST-JOB-PLACEMENT). */
+export function runPlacedSession(
+  job: KernelReviewJob,
+  prompt: string,
+  tmpPrefix: string,
+  deps: SessionDeps,
+  pin: Omit<SessionPin, 'reviewer'> = {},
+): PlacedSession {
+  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, (session, at) =>
+    runPostJobSession(job, session, at),
+  )
+}
+
+/**
+ * One session of the chain's reviewer. Opus is placed like a coding worker; Neon waits for a node that can run it
+ * (`neonNodes`, read again on every pick) and is `unavailable` when none does.
+ */
+export function runReviewerSession(
+  job: KernelReviewJob,
+  prompt: string,
+  tmpPrefix: string,
+  deps: SessionDeps,
+  pin: SessionPin & { readonly reviewer: KernelReviewer },
+): NodeSession {
+  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, (session, at) =>
+    pin.reviewer.kind === 'neon'
+      ? runSessionOnNodes(job, session, at, () => neonNodes(deps.env))
+      : { kind: 'ran', result: runPostJobSession(job, session, at) },
+  )
 }
 
 /**

@@ -53,7 +53,7 @@ export interface FreshStateReadings<X extends RaceExchange, T extends { readonly
   readonly targetOf: (x: X | null | undefined) => T | null
   readonly isMutating: (t: T) => boolean
   /** Credit side: `x` is an accepted write over the sealed raw wire (a whole `2xx`, or a same-origin PRG bounce). */
-  readonly isAccepted: (x: X) => boolean
+  readonly writeCredited: (x: X) => boolean
   /** Credit side: `v` is a leaf of `x`'s attested response JSON (the response minted it). */
   readonly responseMints: (x: X, v: string) => boolean
   /** Veto side: `v` is a response leaf on any reading of `x` (broad by design; a superset of {@link responseMints}). */
@@ -243,7 +243,7 @@ export function freshStateTokens<
       !H.isMutating(st) ||
       st.origin !== armOrigin ||
       !timed(x) ||
-      !H.isAccepted(x) ||
+      !H.writeCredited(x) ||
       tok.length < MIN_WITNESS_CHARS
     )
       return 'fresh_state_unattested'

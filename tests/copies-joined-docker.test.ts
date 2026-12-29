@@ -3,7 +3,7 @@
  * switch, a small shop with Postgres that `kovo lab boot` starts, and a proof by the server's own modules inside its running
  * container. Orders at once overspend a wallet of the racy shop, which is confirmed on copies; its repaired twin never is, and
  * neither shop takes an order. Then a `kovo down` in the middle of a freeze, and a gate that is gone with all it knew: no lab
- * stays paused, and nothing of a copy is left.
+ * stays paused, nothing of its copies is left, and another Kovo's stay.
  *
  * What it does not run is `kovo down` for the labs and the machine: with `engine: 'wsl-kovo'` that stops every lab of this
  * computer's Docker. The part for the stack is the real one. Lab containers drop their capabilities (SANDBOX-RULE).
@@ -30,6 +30,8 @@ import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import type { LabCopyAnswer } from '../src/domain/lab-copies.ts'
+import { GATE_LABEL } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { LAB_COPY_GATE_ENV } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { startDriver } from './helpers/installed-lab-client.ts'
@@ -37,6 +39,7 @@ import type { Server } from './helpers/installed-lab-client.ts'
 import {
   NODE,
   docker,
+  expectKind,
   inspect,
   named,
   skip,
@@ -176,13 +179,9 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
         return process.pid
       }
     const flags = { json: true, repo, service: 'web', port: '3000' }
-    const start = () =>
-      answered(() => cmdLabBoot(context({ KOVO_PORT: port }), flags, { spawnJob }))
-    // Other tests use this Docker too: a boot ends when a network of theirs goes between its list and its look at each.
-    const { data, message } = await start().catch(err => {
-      if (/could not read the engine's networks: .* not found/.test(String(err))) return start()
-      throw err
-    })
+    const { data, message } = await answered(() =>
+      cmdLabBoot(context({ KOVO_PORT: port }), flags, { spawnJob }),
+    )
     assert.deepEqual(
       data.warnings.filter(({ code }: { code: string }) => code === 'lab_copies_not_ready'),
       [],
@@ -222,15 +221,19 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     return listed.split('\n').filter(name => name.includes(hash))
   }
 
+  /** What the running server gets for one request to the gate. */
+  async function ask(request: object): Promise<LabCopyAnswer> {
+    const js = `fetch(process.env.${LAB_COPY_GATE_ENV}, { method: 'POST', body: process.argv[1] })
+      .then(r => r.text()).then(t => process.stdout.write(t))`
+    return JSON.parse(await docker('exec', server, 'node', '-e', js, JSON.stringify(request)))
+  }
+
   /** Runs `body` in the middle of a freeze: the shop's database cannot finish its checkpoint, so the rest of the lab stays paused. */
   const inFreeze = (shop: Shop, body: () => Promise<void>): Promise<void> =>
     whileNoCheckpoint(shop.db, async () => {
-      const js = `fetch(process.env.${LAB_COPY_GATE_ENV}, { method: 'POST', body: process.argv[1] })
-        .then(r => r.text()).then(t => process.stdout.write(t))`
-      const asked = JSON.stringify({ kind: 'freeze', lab: shop.project })
       let over = ''
-      const freezing = docker('exec', server, 'node', '-e', js, asked).then(
-        answer => (over = answer),
+      const freezing = ask({ kind: 'freeze', lab: shop.project }).then(
+        answer => (over = JSON.stringify(answer)),
         err => (over = String(err)),
       )
       const app = await inspect(shop.app, '{{.Id}}')
@@ -313,13 +316,85 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     )
   })
 
+  const recorded = async ({ project, origin }: Shop): Promise<void> => {
+    const { recordLab } = await cli('lab-copy-gate.mjs')
+    const step = await recordLab(engine(), home, { project, service: 'web', origin })
+    assert.deepEqual(step, { kind: 'done' })
+  }
+
+  test('`kovo down` removes the copies of the labs of this home, and no other, when the gate is gone with its journal', async t => {
+    await up(ON)
+    const ours: string[] = []
+    for (const shop of [shops.racy, shops.repaired]) {
+      await recorded(shop)
+      const { frozen } = expectKind(await ask({ kind: 'freeze', lab: shop.project }), 'frozen')
+      const { copy } = expectKind(await ask({ kind: 'copy', frozen }), 'copied')
+      ours.push(frozen, copy)
+    }
+    const left = async (): Promise<string[]> => (await Promise.all(ours.map(named))).flat()
+    const pieces = await left()
+    for (const id of ours)
+      assert.ok(
+        pieces.some(name => name.includes(id)),
+        'the gate made it',
+      )
+
+    // Another Kovo, with a lab of its own and pieces of a copy of that, and something of nobody's with only the name.
+    const [other, id] = [`${tag}-2`, randomBytes(16).toString('hex')]
+    const label = 'com.docker.compose'
+    const labels = (...all: string[]): string[] => all.flatMap(label => ['--label', label])
+    const theirs = labels(`sh.kovo.lab-copy=kovo-lab-app-b-${hash}`, `${GATE_LABEL}=${other}_reach`)
+    await docker('volume', 'create', ...theirs, `kovo-copy-${id}-data0`)
+    await docker('network', 'create', '--internal', ...theirs, `kovo-copy-${id}-net`)
+    await docker('volume', 'create', `kovo-copy-${id}-by-hand`)
+    await docker(
+      ...['run', '--detach', '--pull=never', '--network', 'none', '--cap-drop', 'ALL'],
+      ...[
+        '--security-opt',
+        'no-new-privileges:true',
+        '--user',
+        'node',
+        '--name',
+        `${other}-kovo-1`,
+      ],
+      ...labels(`${label}.project=${other}`, `${label}.service=kovo`),
+      ...labels(`${label}.project.working_dir=/elsewhere/${hash}`),
+      ...['--volume', `${other}_kovo_data:/data`, NODE, 'node', '-e', 'setInterval(() => {}, 1e9)'],
+    )
+    const others = await named(id)
+    assert.equal(others.length, 3)
+
+    await docker('rm', '--force', gate)
+    await docker('volume', 'rm', `${tag}_lab_copies_record`, `${tag}_lab_copies_state`)
+    assert.deepEqual(
+      await left(),
+      pieces,
+      'nobody knows of the copies any more, and they are there',
+    )
+    await down()
+    assert.deepEqual(await left(), [])
+    t.diagnostic(`${pieces.length} pieces of ${ours.length / 2} copies removed`)
+    assert.deepEqual((await named(id)).sort(), others.sort())
+    assert.deepEqual(await named(`${tag}_lab_copies`), [])
+    for (const { app, db } of Object.values(shops))
+      for (const name of [app, db])
+        assert.equal(await inspect(name, '{{.State.Status}}'), 'running')
+
+    await docker('rm', '--force', `${other}-kovo-1`)
+    await docker(
+      'volume',
+      'rm',
+      `${other}_kovo_data`,
+      ...others.filter(name => !name.endsWith('-net')),
+    )
+    await docker('network', 'rm', `kovo-copy-${id}-net`)
+  })
+
   test('a start without the switch lets a lab go on whose gate is gone with its journal, and removes the pieces', async () => {
     await up(ON)
     // The lab ran on while Kovo was down, so its record has to be written again, as a boot does it.
-    const { recordLab } = await cli('lab-copy-gate.mjs')
-    const { project, origin, app, db } = shops.racy
-    const recorded = await recordLab(engine(), home, { project, service: 'web', origin })
-    assert.deepEqual(recorded, { kind: 'done' })
+    const { project, app, db } = shops.racy
+    await recorded(shops.racy)
     const id = randomBytes(16).toString('hex')
     const label = `sh.kovo.lab-copy=${project}`
     await inFreeze(shops.racy, async () => {

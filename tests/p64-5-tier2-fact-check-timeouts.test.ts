@@ -187,7 +187,7 @@ test('drivers of one pass share a substrate, so one stall preempts the silent si
       second: () => undefined,
     })
     const deps = isShared
-      ? { ...r.shared, substrate: createTurnDriverSubstrate(r.shared) }
+      ? { ...r.shared, substrate: createTurnDriverSubstrate(r.shared, 'judging') }
       : r.shared
     const driverOf = (firstEventTimeoutMs: number) =>
       createV9TurnDriver({ ...deps, turnTimeouts: { firstEventTimeoutMs } })

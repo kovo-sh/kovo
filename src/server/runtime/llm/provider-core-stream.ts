@@ -23,9 +23,11 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
 import {
+  callCeilingRates,
   compactWireSessionKey,
   maxCallCostUsd,
   providerId,
@@ -46,7 +48,7 @@ import {
 } from './llm-concurrency-governor.ts'
 import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import { makeFetch } from './provider-fetch-transport.ts'
-import { dearestListedRates } from './provider-routing.ts'
+import { cappedAt, dearestListedRates, listedRatesAfterRefusal } from './provider-routing.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
 import { providerWireFetch } from './provider-wire-fetch.ts'
@@ -168,6 +170,10 @@ export interface OpenProfileStream {
  */
 const WIRE_FRAMING_BYTES = 4_096
 
+/** What a request that carries `content` weighs before its body exists. */
+export const estimatedRequestBytes = (content: unknown): number =>
+  WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(content), 'utf8')
+
 /**
  * Set aside the most this attempt can cost, before it queues for a permit: waiting for money holds up no sibling and is
  * never provider time. `makeFetch` sizes the hold to the exact body.
@@ -187,10 +193,30 @@ async function reserveAttempt(
   const offline = defaultRuntimeEnv().env.KOVO_OFFLINE === '1'
   const listed = offline
     ? null
-    : await dearestListedRates(settings, options.spend.listedRates, wireFetch)
-  const requestBytes = WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(transcript), 'utf8')
+    : await dearestListedRates(settings, options.spend.prices, wireFetch)
+  const requestBytes = estimatedRequestBytes(transcript)
   const maxUsd = maxCallCostUsd(settings, requestBytes, policy.maxTokens, listed)
   return { hold: await options.spend.reserve(maxUsd, options.signal), listed }
+}
+
+/**
+ * Whether OpenRouter refused `attempt` because its prices rose past the cap of the call. They are looked up once more for
+ * it, so the same call opened again is set aside, and capped, at the prices of now. Callers send it again once.
+ */
+export async function pricesRoseSince(
+  settings: ProviderConfig,
+  { budget, failure, streamAccepted }: ProviderAttemptState,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+): Promise<boolean> {
+  const status = failure?.status ?? null
+  if (!options.spend || budget === null || status === null || streamAccepted) return false
+  const wireFetch = providerWireFetch(options, testSeams, OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS)
+  const { prices } = options.spend
+  const now = await listedRatesAfterRefusal(settings, status, budget.listed, prices, wireFetch)
+  if (now === null) return false
+  const [was, is] = [callCeilingRates(settings, budget.listed), callCeilingRates(settings, now)]
+  return is.inputPerMtok > was.inputPerMtok || is.outputPerMtok > was.outputPerMtok
 }
 
 /**
@@ -229,7 +255,9 @@ export async function openProfileStream(
       loopDelay,
       budget,
     }
-    const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt)
+    const capped =
+      budget === null ? settings : cappedAt(settings, callCeilingRates(settings, budget.listed))
+    const stream = startProtocolStream(capped, scenario, options, testSeams, call, attempt)
     return { stream, attempt, governor, release }
   } catch (error) {
     release()

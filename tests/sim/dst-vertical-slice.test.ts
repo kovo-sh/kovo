@@ -122,12 +122,13 @@ describe('the budget or the deadline ends a scan while three workers prove', () 
     assert.equal(s.confirmedRows.length, landed.length)
   })
 
-  test('a scan that reaches its budget pauses below it and cuts no proof short', async () => {
+  test('a scan that reaches its budget ends complete below it, says so, and cuts no proof short', async () => {
     for (const s of [await spentScan(), await otherScan()]) {
-      assert.equal(s.persisted.runStatus, 'budget_paused')
-      const paused = only(at(s, 'run.budget_paused'), 'budget pause')
-      assert.ok(paused >= tripOf(s))
-      const { detail } = s.persisted.events.find(e => e.kind === 'run.budget_paused')!
+      assert.equal(s.persisted.runStatus, 'complete')
+      assert.deepEqual(at(s, 'run.budget_paused'), [])
+      const stopped = only(at(s, 'run.main_part_stopped_at_budget'), 'stop of the main part')
+      assert.ok(stopped >= tripOf(s))
+      const { detail } = s.persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!
       assert.equal(Number(detail['spentUsd']).toFixed(2), '0.18')
       assert.ok(Number(detail['spentUsd']) + Number(detail['reservedUsd']) <= 0.426)
       const begun = new Set(

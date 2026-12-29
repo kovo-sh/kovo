@@ -3,160 +3,23 @@
  * whole output ceiling), and keeps its own bill: that bill, not Kovo's own count, is what must stay within the budget.
  */
 import assert from 'node:assert/strict'
-import { globSync, readFileSync, rmSync } from 'node:fs'
-import { test, type TestContext } from 'node:test'
+import { globSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
 import { resolveRunWallClockBudget } from '../src/server/run-safety-budgets.ts'
 import { createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge-llm.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
-import { checkRunLimit, assertRunLimit } from '../src/server/engine/live-egress.ts'
-import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import { disposeRunSpendHolds, runSpendMeter } from '../src/server/engine/llm-spend-ledger.ts'
-import type { V9LiveMetrics } from '../src/server/engine/live-bootstrap.ts'
 import { makeFreshProviderCall } from '../src/server/remediation/patch-workflow-generate.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
-import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { LlmCallOverBudgetError } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
-import { storeScratchDir } from './helpers/store-scratch-root.ts'
-import { openPrimedStore } from './helpers/store-template.ts'
-import { testRunHorizon } from './helpers/synth-turn-driver.ts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
-
-const ORIGIN = 'https://models.example.test'
-/** Float dust of a few hundred additions, far below a billable amount. */
-const DUST_USD = 1e-9
-
-const profile = (over: Partial<ResolvedModelProfile> = {}): ResolvedModelProfile => ({
-  id: 'cheap',
-  name: 'cheap',
-  endpoint: `${ORIGIN}/v1`,
-  model: 'priced-model',
-  protocol: 'responses',
-  key: 'inert-budget-fixture-key',
-  enabled: true,
-  priority: 100,
-  contextWindow: 128_000,
-  maxTokens: 2_000,
-  thinkingLevel: 'off',
-  roleAffinity: 'any',
-  inputCostPerMtok: 1,
-  cachedInputCostPerMtok: 0.1,
-  outputCostPerMtok: 10,
-  healthState: 'closed',
-  cooldownUntil: null,
-  lastError: null,
-  ...over,
-})
-
-type Answer =
-  | { readonly kind: 'served'; readonly shareOfMost?: number }
-  | { readonly kind: 'cut' }
-  | { readonly kind: 'http_error' }
-  /** Under way until the test ends: a process that died here never learns the charge. */
-  | { readonly kind: 'never_ends' }
-
-const sse = (events: readonly Record<string, unknown>[]): string =>
-  events.map(e => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('')
-
-/** A provider that charges the most each request allows, times `priceFactor` for an upstream dearer than the profile says. */
-function billingProvider(answerOf: (n: number, url: string) => Answer, priceFactor = 1) {
-  const bill = { usd: 0, calls: 0, atOnce: 0, mostAtOnce: 0 }
-  const fetchSeam: typeof fetch = async (input, init) => {
-    const n = (bill.calls += 1)
-    const answer = answerOf(n, String(input))
-    const body = String(init?.body)
-    const { max_output_tokens: maxOutput } = JSON.parse(body) as { max_output_tokens: number }
-    // 1.25 = the cache-write rate of a profile that states none.
-    const mostUsd = ((Buffer.byteLength(body) * 1.25 + maxOutput * 10) / 1e6) * priceFactor
-    bill.atOnce += 1
-    bill.mostAtOnce = Math.max(bill.mostAtOnce, bill.atOnce)
-    try {
-      await new Promise(resolve => setTimeout(resolve, 5))
-      if (answer.kind === 'http_error')
-        return Response.json({ error: { message: 'upstream failed' } }, { status: 500 })
-      const usd = answer.kind === 'served' ? mostUsd * (answer.shareOfMost ?? 1) : mostUsd
-      bill.usd += usd
-      if (answer.kind === 'never_ends') await new Promise(() => undefined)
-      const text = { type: 'output_text', text: 'done', annotations: [] }
-      const item = { type: 'message', id: `m${n}`, role: 'assistant', content: [text] }
-      const head = [
-        { type: 'response.created', response: { id: `r${n}` } },
-        { type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } },
-        { type: 'response.content_part.added', output_index: 0, item_id: item.id, part: text },
-        { type: 'response.output_text.delta', output_index: 0, item_id: item.id, delta: 'done' },
-      ]
-      const usage = { input_tokens: 10, output_tokens: 10, total_tokens: 20, cost: usd }
-      const tail = [
-        { type: 'response.output_item.done', output_index: 0, item },
-        {
-          type: 'response.completed',
-          response: { id: `r${n}`, status: 'completed', output: [item], usage },
-        },
-      ]
-      return new Response(sse(answer.kind === 'cut' ? head : [...head, ...tail]), {
-        headers: { 'content-type': 'text/event-stream' },
-      })
-    } finally {
-      bill.atOnce -= 1
-    }
-  }
-  return { bill, seams: { fetch: fetchSeam } }
-}
-
-async function runWith(t: TestContext, budgetUsd: number) {
-  const dir = storeScratchDir('kovo-hard-budget-')
-  const storage = openPrimedStore(dir)
-  const { runId } = await setupApprovedRun(storage, { budgetUsd })
-  t.after(() => {
-    disposeRunScope(runId)
-    if (storage.client.isOpen) storage.close()
-    rmSync(dir, { recursive: true, force: true })
-  })
-  return { dir, storage, runId }
-}
-
-function driverOn(
-  storage: Store,
-  runId: string,
-  seams: { fetch: typeof fetch },
-  pool: readonly ResolvedModelProfile[] = [profile()],
-) {
-  const metrics: V9LiveMetrics = {
-    ...{ probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0 },
-    ...{ startedAt: Date.now(), terminationReason: 'completed' },
-  }
-  const { signal } = new AbortController()
-  const deadlineMs = Date.now() + 600_000
-  const limits = { signal, storage, runtime: liveHostRuntime }
-  const driver = createV9TurnDriver({
-    ...{ runtime: liveHostRuntime, storage, signal, providerSeams: seams, pool, secrets: [] },
-    ...{ run: storage.run(runId), metrics, horizon: testRunHorizon(deadlineMs) },
-    maxTransportRetries: 0,
-    checkRunLimit: () => checkRunLimit(limits, runId, metrics, deadlineMs),
-    assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadlineMs),
-  })
-  /** One turn: `served`, `refused` (its most no longer fits) or `failed` (the provider). */
-  const turn = async (
-    branchId: string,
-    chars = 1_000,
-  ): Promise<'served' | 'refused' | 'failed'> => {
-    const request = {
-      ...{ asset: { assetId: 'a' }, branchId, turn: 0, toolNames: [], role: 'tactical' },
-      messages: [
-        { role: 'system', content: 'Verify the operation.' },
-        { role: 'user', content: 'x'.repeat(chars) },
-      ],
-    } as unknown as Option7TurnRequest
-    try {
-      return (await driver(request)).length > 0 ? 'served' : 'refused'
-    } catch (err) {
-      if (err instanceof LlmCallOverBudgetError) return 'refused'
-      return 'failed'
-    }
-  }
-  return { turn, metrics }
-}
+import {
+  billingProvider,
+  driverOn,
+  DUST_USD,
+  ORIGIN,
+  profile,
+  runWith,
+} from './helpers/billing-provider.ts'
 
 const count = <T>(all: readonly T[], one: T): number => all.filter(x => x === one).length
 
@@ -200,7 +63,7 @@ test('failover to a dearer model is reserved at the dearer price', async t => {
   const { storage, runId } = await runWith(t, 0.25)
   const { bill, seams } = billingProvider(
     (_n, url) => ({ kind: url.includes('/dear/') ? 'served' : 'http_error' }),
-    8,
+    () => 8,
   )
   const dear = profile({
     ...{ id: 'dear', name: 'dear', priority: 1, endpoint: `${ORIGIN}/dear/v1` },
@@ -214,7 +77,10 @@ test('failover to a dearer model is reserved at the dearer price', async t => {
 
 test('an OpenRouter model is reserved at the dearest upstream OpenRouter lists', async t => {
   const { storage, runId } = await runWith(t, 0.2)
-  const { bill, seams } = billingProvider(() => ({ kind: 'served' }), 4)
+  const { bill, seams } = billingProvider(
+    () => ({ kind: 'served' }),
+    () => 4,
+  )
   let lookups = 0
   const withListing: typeof fetch = async (input, init) => {
     if (!String(input).endsWith('/api/v1/models/vendor/priced-model/endpoints'))
@@ -279,7 +145,7 @@ test('a restart in the middle of calls: what they may still be charged stays set
 
 test('the safety judge and the patch author ask the same meter before they send', async t => {
   const { storage, runId } = await runWith(t, 0.01)
-  const spend = runSpendMeter(storage, runId, { turnsPerCall: 0 })
+  const spend = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 })
   const { bill, seams } = billingProvider(() => ({ kind: 'served' }))
   const judge = createSafetyJudgeLlmCall([profile()], {
     ...{ runId, signal: undefined, spend, fetch: seams.fetch },
@@ -311,16 +177,15 @@ test('every file that opens a model call hands over the meter of its run', () =>
   assert.deepEqual(charges, ['src/server/engine/llm-spend-ledger.ts'], 'one meter')
 })
 
-test('a run paused short of its budget says why, and only a raised budget resumes it', async t => {
+test('a run paused at its budget says why, and only a raised budget resumes it', async t => {
   const { storage, runId } = await runWith(t, 5)
-  storage.recordLlmSpend(runId, { usd: 4.97 })
-  storage.pauseAtUsdBudget(runId)
+  storage.recordLlmSpend(runId, { usd: 5 })
+  assert.equal(storage.checkBudgetExceeded(runId, 'session_ends'), true)
+  assert.equal(storage.run(runId).status, 'running', 'a live session still judges what it found')
+  assert.equal(storage.checkBudgetExceeded(runId), true)
   assert.equal(storage.run(runId).status, 'budget_paused')
   const said = storage.eventsAfter(runId, 0).find(e => e.kind === 'run.budget_paused')
-  assert.match(
-    String(said?.message),
-    /USD spend budget reached \(\$4\.97 \/ \$5\.00\); the rest cannot/,
-  )
+  assert.match(String(said?.message), /USD spend budget reached \(\$5\.00 \/ \$5\.00\)\./)
   const command = (input: object) =>
     storage.command({ requestId: crypto.randomUUID(), runId, ...input } as never)
   assert.throws(() => command({ action: 'resume' }), /Raise the run budget/)

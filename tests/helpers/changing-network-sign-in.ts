@@ -48,7 +48,46 @@ const ASKS_IN_VAIN = `<form id="login"><input name="username" autocomplete="user
     }
   </script>`
 
+/** Its server wants a token with the form. The page asks for it once the name is typed, and sends the form in any case. */
+const ASKS_FOR_TOKEN = `<form id="login"><input name="username" autocomplete="username">
+  <input name="password" type="password"><button type="submit">Go</button></form>
+  <script>
+    const form = document.getElementById('login')
+    let token = ''
+    document.querySelector('[name=username]').onchange = () =>
+      fetch('/token').then(answer => answer.text()).then(text => { token = text }).catch(() => {})
+    form.onsubmit = event => {
+      event.preventDefault()
+      const body = new URLSearchParams(new FormData(form))
+      if (token) body.set('token', token)
+      fetch('/login', { method: 'POST', body })
+    }
+  </script>`
+const noToken = (status: number, error: string) => ({
+  routes: {
+    'GET /login': { body: ASKS_FOR_TOKEN },
+    'GET /token': { body: 'token-1' },
+    'POST /login': { status, json: { error } },
+  },
+  dropped: 'GET /token',
+  timeoutMs: 5_000,
+})
+
 export const SCENES = {
+  token_dropped: noToken(403, 'invalid_form_token'),
+  /** The app looks at the password first. */
+  token_dropped_password_named: noToken(400, 'password_incorrect'),
+  /** The request with the password is lost itself, and the page sends it once more. */
+  password_sent_again: {
+    routes: {
+      'GET /login': {
+        body: `${FORM}${ON_SUBMIT("write('/login', fields).catch(() => write('/login', fields))")}`,
+      },
+      'POST /login': { status: 403, json: { error: 'no_entry' } },
+    },
+    dropped: 'POST /login',
+    timeoutMs: 5_000,
+  },
   page_dropped: {
     routes: { 'GET /login': { body: FORM }, 'POST /login': LANDED },
     dropped: 'GET /login',

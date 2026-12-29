@@ -25,6 +25,8 @@ import { dropLabModel, holdLabModel } from '../packages/cli/src/lab-app-mounts.m
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { filesInDistro } from '../packages/cli/src/lab-client-files.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
+import { dropEndedStarts, heldFolder } from '../packages/cli/src/lab-held-files.mjs'
+import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { runtimeCommandContext } from '../packages/cli/src/runtime/index.mjs'
 import { importRepo } from '../packages/cli/src/runtime/windows.mjs'
@@ -687,7 +689,8 @@ test(
     const model = image => ({ services: { web: { image } } })
     const envTexts = [Buffer.from('SECRET=one\n')]
     mkdirSync(join(c.home, 'labs'))
-    const inLabs = () => readdirSync(join(c.disk, c.home, 'labs'))
+    const labs = join(c.disk, c.home, 'labs')
+    const heldFiles = () => readdirSync(labs, { recursive: true }).filter(at => /[\\/]/.test(at))
     for (const start of ['first', 'second']) {
       read.length = 0
       const lab = { folder: '/var/lib/kovo/apps/shop/.kovo', model: model(start), envTexts }
@@ -701,9 +704,10 @@ test(
         seen,
         [start, start, 'changed'].map(image => [image, 'SECRET=one\n']),
       )
-      assert.equal(inLabs().length, 2)
+      assert.equal(heldFiles().length, 2)
+      assert.equal(readdirSync(labs).length, 1, 'all of it is in one folder')
       await dropLabModel(ctx, c.home, c.LAB)
-      assert.deepEqual([inLabs(), readdirSync(join(c.home, 'labs'))], [[], []])
+      assert.deepEqual([readdirSync(labs), readdirSync(join(c.home, 'labs'))], [[], []])
     }
     // The same file is not sent twice: two starts, each with a first and a changed one.
     const gave = c.world.commands.filter(command =>
@@ -712,6 +716,152 @@ test(
     assert.equal(gave.length, 4)
   },
 )
+
+test(
+  'the copies of what the lab file names are there for Compose too, and leave the distro with the end of the start',
+  POSIX,
+  async t => {
+    const c = pc(t, { older: false })
+    const dockerArgv = args => ['wsl', '-d', 'kovo', '--exec', 'docker', ...args]
+    const stackRuntime = { kind: 'ready', engine: ENGINE, dockerArgv, composeArgv: wslComposeArgv }
+    const ctx = { ...createContext(c.host), stackRuntime }
+    const folder = join(heldFolder(c.home, c.LAB), 'read-1')
+    const files = ['conf/app.env', 'more/lab.yml'].map(name => join(folder, name))
+    for (const file of files) put(file, 'A=1\n')
+    await labEngine(ctx, c.home).compose(['-f', '-', 'config'], { gives: { folder, files } })
+    for (const file of files) assert.equal(readFileSync(join(c.disk, file), 'utf8'), 'A=1\n')
+    await dropLabModel(ctx, c.home, c.LAB)
+    assert.deepEqual(
+      [readdirSync(join(c.disk, c.home, 'labs')), readdirSync(join(c.home, 'labs'))],
+      [[], []],
+    )
+  },
+)
+
+/** Every file below `dir`, by its path there. */
+const filesIn = dir =>
+  existsSync(dir)
+    ? readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
+        .sort()
+    : []
+
+/** Files of starts, as Kovo puts them down here and in the distro. */
+const OTHER = 'kovo-lab-other-12345678'
+const LIVE = [
+  `labs/${OTHER}.checked-${process.ppid}/env-0`,
+  `labs/${OTHER}.checked-${process.ppid}/model`,
+  `lab-images/${OTHER}/dockerfiles/web/Dockerfile`,
+].sort()
+
+/** A lab whose start was killed after Compose had read its files, beside the start of another one that is alive. */
+async function killedStart(t) {
+  const c = pc(t, { older: false })
+  const dockerArgv = args => ['wsl', '-d', 'kovo', '--exec', 'docker', ...args]
+  const stackRuntime = { kind: 'ready', engine: ENGINE, dockerArgv, composeArgv: wslComposeArgv }
+  const ctx = { ...c.ctx, stackRuntime }
+  const model = { services: { web: { image: 'app', environment: { KEY: 'one' } } } }
+  const lab = { folder: '/var/lib/kovo/apps/shop/.kovo', model, envTexts: [Buffer.from('KEY=one')] }
+  const bound = { repo: c.repo, project: c.LAB, args: [], env: {} }
+  mkdirSync(join(c.home, 'labs'))
+  await holdLabModel(labEngine(ctx, c.home), c.home, bound, lab).lab(['ps'])
+  // An older Kovo named them for the lab alone, and an earlier start had one more env file.
+  const ended = [`labs/${c.LAB}.checked-env-1`, `lab-images/${c.LAB}/dockerfiles/web/Dockerfile`]
+  for (const at of [...ended, ...LIVE])
+    for (const root of [c.home, join(c.disk, c.home)]) put(join(root, at), 'KEY=one')
+  // The command that was to put a file there was killed itself.
+  put(join(c.disk, c.home, '.given.4194305', '.env'), 'KEY=one')
+  publishJob(c.home, `lab-${OTHER.slice('kovo-lab-'.length)}`, {
+    ...{ schema: JOB_SCHEMA, pid: process.ppid, identity: null, startedAt: Date.now() },
+    ...{ kind: 'running', task: { kind: 'lab_boot', repo: join(c.homedir, 'other') } },
+    progress: { label: 'x', step: 1, total: null },
+  })
+  const left = () =>
+    [join(c.disk, c.home), c.home].map(root =>
+      filesIn(root)
+        .filter(at => /^(labs|lab-images|\.given)/.test(at))
+        .filter(at => /checked|images|given/.test(at)),
+    )
+  assert.ok(left().every(files => files.length > LIVE.length + ended.length))
+  return { ...c, ctx, left }
+}
+
+for (const [what, run] of [
+  [
+    'the next start of the lab',
+    ({ ctx, home, repo }) => labRestore(ctx, { home, repo, engine: labEngine(ctx, home) }),
+  ],
+  ['kovo lab down', ({ cli, repo }) => cli('lab', 'down', '--repo', repo, '--json')],
+])
+  test(
+    `${what} removes what a killed start left in the distro and here, and nothing of a start that is alive`,
+    POSIX,
+    async t => {
+      const c = await killedStart(t)
+      await run(c)
+      assert.deepEqual(c.left(), [LIVE, LIVE])
+      assert.ok(!c.world.commands.some(command => command.join(' ').includes('KEY=one')))
+    },
+  )
+
+for (const [what, args] of [
+  ['kovo down', ['down']],
+  ['kovo uninstall', ['uninstall', '--json']],
+])
+  test(`${what} removes what a killed start left in the distro and here`, POSIX, async t => {
+    const c = await killedStart(t)
+    // Nothing may end the process that stands for the other start: here it was killed too.
+    rmSync(join(c.home, 'run'), { recursive: true })
+    const { said } = await c.cli(...args)
+    assert.deepEqual(c.left(), [[], []], said)
+  })
+
+test(
+  'the start of another lab leaves the images of an ended one, whose own next start uses the same folder',
+  POSIX,
+  async t => {
+    const c = await killedStart(t)
+    await dropEndedStarts(c.ctx, c.home, 'kovo-lab-third-12345678')
+    const images = `lab-images/${c.LAB}/dockerfiles/web/Dockerfile`
+    assert.deepEqual(c.left(), [[...LIVE, images].sort(), [...LIVE, images].sort()])
+  },
+)
+
+test(
+  'what a killed start left goes also while a later start of the same lab is alive',
+  POSIX,
+  async t => {
+    const c = await killedStart(t)
+    const ended = `labs/${OTHER}.checked-4194305/env-0`
+    put(join(c.disk, c.home, ended), 'KEY=one')
+    await dropEndedStarts(c.ctx, c.home, c.LAB)
+    assert.deepEqual(c.left(), [LIVE, LIVE])
+  },
+)
+
+test(
+  'a file that is on its way into the distro stays, also when another command looks for what is left',
+  { skip: !existsSync('/proc/self/cwd') },
+  async t => {
+    const c = await killedStart(t)
+    // This process stands where the script that puts a file there does.
+    const cwd = process.cwd()
+    t.after(() => process.chdir(cwd))
+    process.chdir(join(c.disk, c.home))
+    const onItsWay = `.given.${process.pid}/.env`
+    put(join(c.disk, c.home, onItsWay), 'SETTING=one')
+    await dropEndedStarts(c.ctx, c.home, c.LAB)
+    assert.deepEqual(c.left()[0], [onItsWay, ...LIVE])
+  },
+)
+
+test('without a distro the files of a killed start go from this computer', POSIX, async t => {
+  const c = await killedStart(t)
+  const ctx = { ...c.ctx, platform: 'linux', runner: () => assert.fail('no command is needed') }
+  await dropEndedStarts(ctx, c.home, c.LAB)
+  assert.deepEqual(c.left()[1], LIVE)
+})
 
 test('nothing is written into a folder that the distro sees itself', POSIX, async t => {
   const [disk, folder] = [tempDir(t), tempDir(t, 'kovo-distro-')]

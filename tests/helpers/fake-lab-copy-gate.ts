@@ -30,6 +30,8 @@ export interface FakeGate {
   held(): readonly string[]
   /** The next request of `kind` is refused; `once: false` refuses all of them from now on. */
   refuse(kind: LabCopyRequest['kind'], refusal: LabCopyRefusalKind, once?: boolean): void
+  /** The next request of `kind` is done, and `text` comes back in place of its answer. */
+  garble(kind: LabCopyRequest['kind'], text: string): void
   /** What the lab's data holds from now on. */
   write(data: string): void
   /** How the copies answer from now on; the original stays as it is. */
@@ -65,6 +67,7 @@ export async function fakeLabCopyGate(
   const copies = new Map<CopyId, { app: DisposableListener; from: FrozenId; data: string }>()
   const refusals: { kind: LabCopyRequest['kind']; refusal: LabCopyRefusalKind; once: boolean }[] =
     []
+  const garbled: { kind: LabCopyRequest['kind']; text: string }[] = []
   const holds: { kind: string; arrived: () => void; go: Promise<void> }[] = []
   const app = await listenDisposable(t, (req, res) => original(req, res, data))
 
@@ -91,7 +94,8 @@ export async function fakeLabCopyGate(
       case 'freeze': {
         const mine = id(isFrozenId)
         frozen.set(mine, data)
-        return { kind: 'frozen', frozen: mine, pausedMs: 1, copiedBytes: 1, startsEmpty: [] }
+        const none = { startsEmpty: [], leftOut: [] }
+        return { kind: 'frozen', frozen: mine, pausedMs: 1, copiedBytes: 1, ...none }
       }
       case 'copy': {
         const held = frozen.get(request.frozen)
@@ -133,6 +137,7 @@ export async function fakeLabCopyGate(
     req.on('end', () => {
       turn = turn.then(async () => {
         if (gone) return
+        res.writeProcessing()
         const read = readLabCopyRequest(body)
         if (read.kind !== 'request') return void res.end(JSON.stringify(read))
         const { request } = read
@@ -142,6 +147,8 @@ export async function fakeLabCopyGate(
         held?.arrived()
         await held?.go
         const answer = await answered(request)
+        const bad = garbled.findIndex(one => one.kind === request.kind)
+        if (bad >= 0) return void res.end(garbled.splice(bad, 1)[0]?.text)
         if (!gone) return void res.end(JSON.stringify(answer))
         if (answer.kind === 'frozen') frozen.delete(answer.frozen)
         if (answer.kind === 'copied') await dropCopies(copy => copy === answer.copy)
@@ -153,6 +160,7 @@ export async function fakeLabCopyGate(
     asked,
     held: () => [...frozen.keys(), ...copies.keys()],
     refuse: (kind, refusal, once = true) => void refusals.push({ kind, refusal, once }),
+    garble: (kind, text) => void garbled.push({ kind, text }),
     write: now => void (data = now),
     copiesAnswer: answer => void (copyAnswer = answer),
     restart: async () => {

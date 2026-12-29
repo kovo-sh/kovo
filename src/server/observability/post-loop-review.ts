@@ -342,6 +342,8 @@ export type ReviewEnd =
   | { readonly kind: 'faulted' }
   /** The pass was aborted first; `reason` is its signal's. */
   | { readonly kind: 'aborted'; readonly reason: unknown }
+  /** The run's budget had no money left to start or to finish it. */
+  | { readonly kind: 'not_paid'; readonly error: Error }
 
 /** The hooks of one review pass. Each `run` is called once, at once, and its own value or promise is returned. */
 export interface ReviewTimeline {
@@ -607,6 +609,8 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
         return this.failureOf(end.reason) === 'failed_timeout'
           ? { kind: 'failed_timeout' }
           : { kind: 'interrupted' }
+      case 'not_paid':
+        return { kind: 'failed_budget', error: describeError(end.error, this.trace.scrub) }
       case 'faulted': {
         const error = threw === null ? new Error('The host error was not recorded.') : threw.error
         const kind = this.failureOf(error)

@@ -126,8 +126,7 @@ type ArmsView = ArmsViewOf<H.ProtocolExchange>
 /** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
 const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   decodeJson: (text: string): unknown => JSON.parse(text) as unknown,
-  isAccepted: H.isAccepted,
-  isStructuredFailure: H.isStructuredFailure,
+  accepted: H.accepted,
   writeAccepted,
   responseJsonReading: (view, r) => {
     const walk = view.walkPayload(r, 'response', null)
@@ -215,8 +214,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (sealedControlAccepted(unauth, av)) return fail('unauth_route', ev)
   if (!unauthControlDenied(unauth, valid, canary, 'anonymous'))
     return fail('unauth_control_not_denied', ev)
-  if (!sealedWriteAccepted(valid, av)) return fail('valid_control_failed', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(valid, av, 'credit')) return fail('valid_control_failed', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   const probeBody = av.requestPayload(probe)
   if (probeBody === UNOBSERVED) return fail('probe_canary_unobserved', ev)
   const probeCanaryPaths = H.leafPathsEqual(probeBody, canary)
@@ -418,8 +417,8 @@ export function evaluateAuthorityTwinMassAssign(
   if (!H.bodyHolds(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
   if (H.benignCarriesRestricted(benignBody, probeBody, wp, value, ma))
     return fail('benign_carries_restricted', ev)
-  if (!sealedWriteAccepted(benign, av)) return fail('benign_control_failed', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(benign, av, 'credit')) return fail('benign_control_failed', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   const readOk = (r: H.ProtocolExchange, data: unknown) =>
     sealedAccepted(r, av) && H.isSubstantiveObject(data)
   if (!readOk(before, beforeData) || !readOk(twin, twinData) || !readOk(after, afterData))
@@ -577,8 +576,7 @@ const competingMinter = (
     return (
       !av.precedes(x, input.factorlessProbe) ||
       // C-02: an earlier PRG login mints a session just as a `2xx` one does.
-      ((sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)) &&
-        (!t || H.isMutating(t) || !H.fingerprint(x)))
+      (sealedWriteAccepted(x, av, 'veto') && (!t || H.isMutating(t) || !H.fingerprint(x)))
     )
   })
 
@@ -683,7 +681,7 @@ export function evaluateStepUpFactorBypass(
     return fail('unauth_control_not_denied', ev)
   if (sealedControlAccepted(wrong, av)) return fail('wrong_factor_accepted', ev)
   if (!H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
-  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(probe, av, 'credit')) return fail('probe_rejected', ev)
   // R3-05 veto set: every exchange not provably after the probe (concurrent, straddling or unsealable included).
   const mayPrecede = (x: H.Arm): x is StepUpArm =>
     !!x && x.exchangeId !== probe.exchangeId && !av.precedes(probe, x)
@@ -707,7 +705,7 @@ export function evaluateStepUpFactorBypass(
     if (x.stepUpFactor === 'valid') return true
     const own = H.principal(x) === actor || (actorFp !== '' && H.fingerprint(x) === actorFp)
     const t = H.targetOf(x)
-    const accepted = sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)
+    const accepted = sealedWriteAccepted(x, av, 'veto')
     return own && (!t || H.isMutating(t)) && accepted
   })
   if (opener) return fail('grace_window_open', { ...ev, opener: opener.exchangeId })

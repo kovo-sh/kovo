@@ -29,6 +29,7 @@ import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
@@ -217,8 +218,10 @@ export function loopbackPortOpen(port) {
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
+  const project = labProjectName(input.repo)
+  await dropEndedStarts(ctx, input.home, project)
   const repo = resolve(input.repo)
-  const composeFile = readLabRecord(input.home, labProjectName(input.repo))?.restore?.composeFile ?? null
+  const composeFile = readLabRecord(input.home, project)?.restore?.composeFile ?? null
   const labFile = composeFile === null ? null : join(repo, composeFile)
   const at = { home: input.home, repo, labFile, otherFolder: /** @type {const} */ ('refuse') }
   try {
@@ -228,7 +231,7 @@ export async function labRestore(ctx, input) {
         restoreAndReport(ctx, input)))
     return result
   } finally {
-    await dropLabModel(ctx, input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, project)
   }
 }
 
@@ -309,7 +312,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
-  const file = await readLabFile(engine, { bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, { home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
   if (file.kind === 'refused') return refuse(fail('validate', file.fixBy, file.services, file.hint))
   const parseModel = normalized => {

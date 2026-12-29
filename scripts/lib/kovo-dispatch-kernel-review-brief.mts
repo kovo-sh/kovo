@@ -18,9 +18,9 @@ import {
   KERNEL_REVIEWER_SETTING,
   type KernelReviewer,
   type KernelReviewerSetting,
-  type SpilloverLadderDeps,
   settingReviewer,
 } from './kernel-review-spillover-fallback.mts'
+import type { AgyNodeRecord } from './agy-node-registry.mts'
 import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { type DeltaReviewEligibility, deltaReviewScopeLines } from './kernel-reviewer-sessions.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
@@ -47,13 +47,11 @@ export const DEFAULT_REVIEW_MODEL: KernelReviewerSetting = KERNEL_REVIEWER_SETTI
  */
 export function selectKernelReviewer(
   override: string | null | undefined,
-  nodes: SpilloverLadderDeps['nodes'],
+  nodes: () => readonly AgyNodeRecord[],
   setting: KernelReviewerSetting = KERNEL_REVIEWER_SETTING,
 ): KernelReviewer {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
-    throw new Error(
-      `invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`,
-    )
+    throw new Error(`invalid review model ${JSON.stringify(override)}: a job may only pin opus`)
   if (override == null) return settingReviewer(setting, nodes)
   const pinned = { sumPct: null, node: null }
   return { kind: 'opus', model: KERNEL_REVIEW_MODEL, reason: 'explicit_opus', ...pinned }

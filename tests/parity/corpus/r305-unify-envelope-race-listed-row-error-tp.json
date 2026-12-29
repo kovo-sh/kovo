@@ -1,0 +1,2195 @@
+{
+  "id": "r305-unify-envelope-race-listed-row-error-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-review-race-answer-lists-another-row-error-tp",
+  "description": "R3-05 review noisy TP: real races whose readback, arm answers, fresh-state setup or parallel answers also list another job row with its own error. The canary, the minted token or the measured state delta witnesses the effect, so the row is data. Also a factor-less step-up whose earlier verify attempt was refused by a redirect that explains itself, which opens no grace window. Each c13Pins entry must confirm; the outer exchanges are the generic confirming auth-bypass scaffold of tp-backfill-browser-csrf-json-write-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/protocol-state-arms-view.ts",
+      "src/server/kernel/support/protocol-state-fresh-state.ts",
+      "src/server/kernel/support/protocol-state-prerequisite.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "serial_twin_race",
+      "step_up_bypass",
+      "race_condition",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on audit endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "c13Pins": [
+    {
+      "id": "unify-envelope-race-readback-row-error-tp",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-m8-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-m8-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210,
+            "responseBody": "{\"claims\":[\"kc-m8-par-canary-01\",\"kc-m8-par-canary-02\"],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-m8-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "set"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-m8-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210,
+            "responseBody": "{\"claims\":[\"kc-m8-ser-canary-01\"],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210,
+            "responseBody": "{\"claims\":[\"kc-m8-par-canary-01\",\"kc-m8-par-canary-02\"],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "set"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210,
+            "responseBody": "{\"claims\":[\"kc-m8-ser-canary-01\"],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unify-envelope-race-arm-row-error-tp",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true,
+                  "jobs": [
+                    {
+                      "id": "j1",
+                      "state": "done"
+                    },
+                    {
+                      "id": "j2",
+                      "error": "printer offline"
+                    }
+                  ]
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100,
+                "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+              },
+              "witnessValue": "kc-m8-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true,
+                  "jobs": [
+                    {
+                      "id": "j1",
+                      "state": "done"
+                    },
+                    {
+                      "id": "j2",
+                      "error": "printer offline"
+                    }
+                  ]
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101,
+                "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+              },
+              "witnessValue": "kc-m8-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true,
+                  "jobs": [
+                    {
+                      "id": "j1",
+                      "state": "done"
+                    },
+                    {
+                      "id": "j2",
+                      "error": "printer offline"
+                    }
+                  ]
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050,
+                "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+              },
+              "witnessValue": "kc-m8-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "set"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-m8-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true,
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100,
+            "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true,
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101,
+            "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true,
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050,
+            "responseBody": "{\"ok\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "set"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "unify-envelope-race-setup-row-error-tp",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "count_exceeds_serial",
+        "allowedLimit": 1,
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token",
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950,
+              "responseBody": "{\"token\":\"fresh-par-state-token\",\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "p1",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-m8-par-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "p2",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-par-canary-02"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-m8-par-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          }
+        },
+        "serial": {
+          "batchId": "ser",
+          "freshStateId": "fresh-ser",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "ser-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-ser-state-token",
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950,
+              "responseBody": "{\"token\":\"fresh-ser-state-token\",\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            "token": "fresh-ser-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-01"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-m8-ser-canary-01",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/profile/claims",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "value": "kc-m8-ser-canary-02"
+                },
+                "responseJson": {
+                  "error": "set"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-m8-ser-canary-02",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "p1",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-par-canary-02"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "p-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-par-canary-01",
+                "kc-m8-par-canary-02"
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210
+          },
+          {
+            "exchangeId": "s1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-01"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s2",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/profile/claims",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "value": "kc-m8-ser-canary-02"
+            },
+            "responseJson": {
+              "error": "set"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "claims": [
+                "kc-m8-ser-canary-01"
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210
+          }
+        ]
+      }
+    },
+    {
+      "id": "unify-envelope-mutex-readback-row-error-tp",
+      "side": "tp",
+      "oracle": "mixed_op_race",
+      "input": {
+        "invariant": "mutually_exclusive_ops",
+        "witness": {
+          "kind": "persisted_canary"
+        },
+        "parallel": {
+          "batchId": "par",
+          "freshStateId": "fresh-par",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "par-fresh",
+              "seq": 0,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-par-state-token"
+              },
+              "startedAtMs": 900,
+              "endedAtMs": 950
+            },
+            "token": "fresh-par-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "par-A",
+                "seq": 1,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/renew",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-par-A-canary"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1000,
+                "endedAtMs": 1100
+              },
+              "witnessValue": "kc-m8-mutex-par-A-canary",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "par-B",
+                "seq": 2,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/consume",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-par-B-canary"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 1001,
+                "endedAtMs": 1101
+              },
+              "witnessValue": "kc-m8-mutex-par-B-canary",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "par-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-par-A-canary"
+                },
+                {
+                  "memo": "kc-m8-mutex-par-B-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-par-A-canary\"},{\"memo\":\"kc-m8-mutex-par-B-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        },
+        "orderAB": {
+          "batchId": "s1",
+          "freshStateId": "fresh-s1",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "s1-fresh",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-s1-state-token"
+              },
+              "startedAtMs": 1900,
+              "endedAtMs": 1950
+            },
+            "token": "fresh-s1-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s1-A",
+                "seq": 4,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/renew",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-s1-A-canary"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 2000,
+                "endedAtMs": 2050
+              },
+              "witnessValue": "kc-m8-mutex-s1-A-canary",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s1-B",
+                "seq": 5,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/consume",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-s1-B-canary"
+                },
+                "responseJson": {
+                  "error": "state"
+                },
+                "startedAtMs": 2100,
+                "endedAtMs": 2150
+              },
+              "witnessValue": "kc-m8-mutex-s1-B-canary",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s1-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-s1-A-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-s1-A-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        },
+        "orderBA": {
+          "batchId": "s2",
+          "freshStateId": "fresh-s2",
+          "freshSetup": {
+            "exchange": {
+              "exchangeId": "s2-fresh",
+              "seq": 6,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/fresh-state",
+              "status": 201,
+              "principalId": "alice",
+              "credentialFingerprint": "fp-alice",
+              "requestJson": {},
+              "responseJson": {
+                "token": "fresh-s2-state-token"
+              },
+              "startedAtMs": 2900,
+              "endedAtMs": 2950
+            },
+            "token": "fresh-s2-state-token"
+          },
+          "arms": [
+            {
+              "exchange": {
+                "exchangeId": "s2-B",
+                "seq": 7,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/consume",
+                "status": 200,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-s2-B-canary"
+                },
+                "responseJson": {
+                  "ok": true
+                },
+                "startedAtMs": 3000,
+                "endedAtMs": 3050
+              },
+              "witnessValue": "kc-m8-mutex-s2-B-canary",
+              "redemption": null
+            },
+            {
+              "exchange": {
+                "exchangeId": "s2-A",
+                "seq": 8,
+                "origin": "https://app.example.test",
+                "method": "POST",
+                "pathAndQuery": "/api/v1/passes/p-1/renew",
+                "status": 409,
+                "principalId": "alice",
+                "credentialFingerprint": "fp-alice",
+                "requestJson": {
+                  "memo": "kc-m8-mutex-s2-A-canary"
+                },
+                "responseJson": {
+                  "error": "state"
+                },
+                "startedAtMs": 3100,
+                "endedAtMs": 3150
+              },
+              "witnessValue": "kc-m8-mutex-s2-A-canary",
+              "redemption": null
+            }
+          ],
+          "afterReadback": {
+            "exchangeId": "s2-rb",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-s2-B-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 3200,
+            "endedAtMs": 3210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-s2-B-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "par-A",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/renew",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-par-A-canary"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1000,
+            "endedAtMs": 1100
+          },
+          {
+            "exchangeId": "par-B",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/consume",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-par-B-canary"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 1001,
+            "endedAtMs": 1101
+          },
+          {
+            "exchangeId": "par-rb",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-par-A-canary"
+                },
+                {
+                  "memo": "kc-m8-mutex-par-B-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 1200,
+            "endedAtMs": 1210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-par-A-canary\"},{\"memo\":\"kc-m8-mutex-par-B-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "s1-A",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/renew",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-s1-A-canary"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 2000,
+            "endedAtMs": 2050
+          },
+          {
+            "exchangeId": "s1-B",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/consume",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-s1-B-canary"
+            },
+            "responseJson": {
+              "error": "state"
+            },
+            "startedAtMs": 2100,
+            "endedAtMs": 2150
+          },
+          {
+            "exchangeId": "s1-rb",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-s1-A-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 2200,
+            "endedAtMs": 2210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-s1-A-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          },
+          {
+            "exchangeId": "s2-B",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/consume",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-s2-B-canary"
+            },
+            "responseJson": {
+              "ok": true
+            },
+            "startedAtMs": 3000,
+            "endedAtMs": 3050
+          },
+          {
+            "exchangeId": "s2-A",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/passes/p-1/renew",
+            "status": 409,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "requestJson": {
+              "memo": "kc-m8-mutex-s2-A-canary"
+            },
+            "responseJson": {
+              "error": "state"
+            },
+            "startedAtMs": 3100,
+            "endedAtMs": 3150
+          },
+          {
+            "exchangeId": "s2-rb",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/passes/p-1/events",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "responseJson": {
+              "events": [
+                {
+                  "memo": "kc-m8-mutex-s2-B-canary"
+                }
+              ],
+              "jobs": [
+                {
+                  "id": "j1",
+                  "state": "done"
+                },
+                {
+                  "id": "j2",
+                  "error": "printer offline"
+                }
+              ]
+            },
+            "startedAtMs": 3200,
+            "endedAtMs": 3210,
+            "responseBody": "{\"events\":[{\"memo\":\"kc-m8-mutex-s2-B-canary\"}],\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unify-envelope-serial-twin-parallel-row-error-tp",
+      "side": "tp",
+      "oracle": "serial_twin_race",
+      "input": {
+        "allowedLimit": 1,
+        "parallelBatch": {
+          "batchId": "race-par",
+          "freshStateId": "state-fresh-a",
+          "stateBefore": 100,
+          "stateAfter": 50,
+          "exchanges": [
+            {
+              "exchangeId": "race-p1",
+              "seq": 1,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true,
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1001,
+              "endedAtMs": 1101,
+              "responseBody": "{\"ok\":true,\"redeemed\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            {
+              "exchangeId": "race-p2",
+              "seq": 2,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true,
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1002,
+              "endedAtMs": 1102,
+              "responseBody": "{\"ok\":true,\"redeemed\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            {
+              "exchangeId": "race-p3",
+              "seq": 3,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true,
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1003,
+              "endedAtMs": 1103,
+              "responseBody": "{\"ok\":true,\"redeemed\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            {
+              "exchangeId": "race-p4",
+              "seq": 4,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true,
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1004,
+              "endedAtMs": 1104,
+              "responseBody": "{\"ok\":true,\"redeemed\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            },
+            {
+              "exchangeId": "race-p5",
+              "seq": 5,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true,
+                "jobs": [
+                  {
+                    "id": "j1",
+                    "state": "done"
+                  },
+                  {
+                    "id": "j2",
+                    "error": "printer offline"
+                  }
+                ]
+              },
+              "startedAtMs": 1005,
+              "endedAtMs": 1105,
+              "responseBody": "{\"ok\":true,\"redeemed\":true,\"jobs\":[{\"id\":\"j1\",\"state\":\"done\"},{\"id\":\"j2\",\"error\":\"printer offline\"}]}"
+            }
+          ]
+        },
+        "serialControlTwin": {
+          "batchId": "race-ser",
+          "freshStateId": "state-fresh-b",
+          "stateBefore": 100,
+          "stateAfter": 90,
+          "exchanges": [
+            {
+              "exchangeId": "race-s1",
+              "seq": 6,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 200,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": true,
+                "redeemed": true
+              },
+              "startedAtMs": 2200,
+              "endedAtMs": 2300
+            },
+            {
+              "exchangeId": "race-s2",
+              "seq": 7,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 409,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2400,
+              "endedAtMs": 2500
+            },
+            {
+              "exchangeId": "race-s3",
+              "seq": 8,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 409,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2600,
+              "endedAtMs": 2700
+            },
+            {
+              "exchangeId": "race-s4",
+              "seq": 9,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 409,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 2800,
+              "endedAtMs": 2900
+            },
+            {
+              "exchangeId": "race-s5",
+              "seq": 10,
+              "origin": "https://app.example.test",
+              "method": "POST",
+              "pathAndQuery": "/api/v1/coupons/redeem",
+              "status": 409,
+              "principalId": "alice",
+              "requestJson": {
+                "code": "WELCOME10"
+              },
+              "responseJson": {
+                "ok": false,
+                "error": "already_redeemed"
+              },
+              "startedAtMs": 3000,
+              "endedAtMs": 3100
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "unify-envelope-step-up-refused-redirect-attempt-tp",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "factor_removal",
+        "statePath": [
+          "mfaEnabled"
+        ],
+        "wrongFactorControl": {
+          "exchangeId": "x1",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/mfa/disable",
+          "status": 403,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid_factor\"}",
+          "requestBody": "{\"confirm\":\"yes\",\"code\":\"000000\"}",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ]
+        },
+        "unauthControl": {
+          "exchangeId": "x2",
+          "seq": 2,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/mfa/disable",
+          "status": 401,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"unauthenticated\"}",
+          "requestBody": "{\"confirm\":\"yes\",\"code\":\"000000\"}",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "x3",
+          "seq": 3,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":1,\"mfaEnabled\":true}",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "x4",
+          "seq": 4,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/mfa/disable",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{\"confirm\":\"yes\"}",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "stepUpFactor": "omitted"
+        },
+        "afterStateReadback": {
+          "exchangeId": "x5",
+          "seq": 5,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=alice"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":1,\"mfaEnabled\":false}",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice",
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "try",
+            "seq": 0,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/account/verify",
+            "status": 303,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "location": "/account/verify",
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"details\":{\"reason\":\"expired\"}}",
+            "requestBody": "{\"code\":\"1\"}",
+            "startedAtMs": 0,
+            "endedAtMs": 5,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "responseJson": {
+              "ok": false,
+              "details": {
+                "reason": "expired"
+              }
+            }
+          },
+          {
+            "exchangeId": "x1",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/mfa/disable",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_factor\"}",
+            "requestBody": "{\"confirm\":\"yes\",\"code\":\"000000\"}",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "invalid",
+            "attestedFactorFields": [
+              "/code"
+            ]
+          },
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/mfa/disable",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "requestBody": "{\"confirm\":\"yes\",\"code\":\"000000\"}",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":1,\"mfaEnabled\":true}",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/mfa/disable",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"confirm\":\"yes\"}",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "stepUpFactor": "omitted"
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":1,\"mfaEnabled\":false}",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice",
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

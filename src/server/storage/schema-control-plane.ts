@@ -283,6 +283,8 @@ export const runs = sqliteTable(
     spentUsd: real('spent_usd').default(0).notNull(),
     /** Set aside for model calls under way and for ended calls whose charge is not known (`engine/llm-spend-ledger.ts`). */
     reservedUsd: real('reserved_usd').default(0).notNull(),
+    /** The share of `spentUsd` that judging the findings cost; the rest is the main part of the scan. */
+    judgingUsd: real('judging_usd').default(0).notNull(),
     spentTokens: integer('spent_tokens').default(0).notNull(),
     spentRequests: integer('spent_requests').default(0).notNull(),
     turnsUsed: integer('turns_used').default(0).notNull(),

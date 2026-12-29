@@ -436,7 +436,11 @@ test('kovo lab stop keeps the containers, and nothing starts them by itself unti
   for (const [policy, retries] of [['always'], ['unless-stopped'], ['on-failure', 3]]) {
     lab.policy(policy, retries)
     writeFileSync(join(pc.home, 'labs', `${lab.project}.stopped-by-down`), lab.repo)
+    // What a start that was killed left of the lab file.
+    const left = join(pc.home, 'labs', `${lab.project}.checked-1`)
+    mkdirSync(left)
     const stopped = await pc.lab('lab', 'stop', '--app-folder', lab.repo)
+    assert.ok(!existsSync(left))
     assert.deepEqual([stopped.status, stopped.data.lab], ['ok', { kind: 'stopped' }])
     assert.match(stopped.data.message, /data were kept/)
     assert.equal(lab.isRunning(), false)

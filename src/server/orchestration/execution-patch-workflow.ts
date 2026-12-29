@@ -248,7 +248,7 @@ async function runPatchWorkflowOnce(
         host.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false
           ? 'offline_only'
           : 'allow_public',
-      spend: runSpendMeter(host.storage, run.id, { turnsPerCall: 0 }),
+      spend: runSpendMeter(host.storage, run.id, { part: 'main', turnsPerCall: 0 }),
       onCounter: counter =>
         host.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, {
           counter,

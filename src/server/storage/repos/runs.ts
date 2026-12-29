@@ -58,6 +58,7 @@ import type { RunsFacadeHost } from './runs-host.ts'
 import { VerificationLeadsRepository } from './verification-leads.ts'
 import { internalLeadCustodyOf } from '../../../lead.ts'
 import {
+  budgetGapsOf,
   buildReportCoverage, reportChainStepMetrics, reportOwaspCoverage, reportPatchProposals, runDetailExchangeColumns, runDetailFindings,
   includedReportFindings, runDetailPaging, selectReportFindings, type RetainedAccessVerification,
 } from './runs-report.ts'
@@ -610,6 +611,7 @@ export class RunsRepository extends RunsScopeRepository {
 
     const { chainStepsCompleted, chainStepsUntested } = reportChainStepMetrics(snapshot, run, gaps)
     if (!scope.length) gaps.push('No approved hosts in this report.')
+    gaps.push(...budgetGapsOf(this.session, run.id))
 
     const threatModelEntries = snapshot.threatModel?.entries.filter(e => approvedOrigins.has(e.origin))
     const owaspCoverage = reportOwaspCoverage(snapshot, run, approvedOrigins)
@@ -641,6 +643,7 @@ export class RunsRepository extends RunsScopeRepository {
         chainStepsCompleted,
         chainStepsUntested,
         spentUsd: Number(run.spentUsd.toFixed(4)),
+        judgingUsd: Number(run.judgingUsd.toFixed(4)),
         spentTokens: run.spentTokens,
       },
       coverage,

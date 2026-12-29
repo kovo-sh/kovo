@@ -67,6 +67,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
 import { dropLabModel, holdLabModel, mountAppPaths, refusedMount } from './lab-app-mounts.mjs'
 import { planLabBaseImages } from './lab-base-images.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildLab } from './lab-boot-build.mjs'
 import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
@@ -185,10 +186,12 @@ export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
+  const project = labProjectName(input.repo)
+  await dropEndedStarts(ctx, input.home, project)
   try {
     return await bootAndReport(ctx, input)
   } finally {
-    await dropLabModel(ctx, input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, project)
   }
 }
 
@@ -266,7 +269,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed('validate', 'this_computer', [], hint)
   }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
-  const file = await readLabFile(engine, { bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
   if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
   if (file.kind === 'refused') return refuse(failed('validate', file.fixBy, file.services, file.hint))
   const text = readFileSync(composePath, 'utf8')

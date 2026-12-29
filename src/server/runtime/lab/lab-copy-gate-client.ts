@@ -26,6 +26,16 @@ export class LabCopyGateAway extends Error {
   }
 }
 
+/** The gate runs and did answer, so what it was asked may be done or not. `what` never quotes the answer: it may hold rows. */
+export class LabCopyAnswerUnreadable extends Error {
+  constructor(what: string) {
+    super('The part of Kovo that makes private copies of a lab gave an answer Kovo cannot read.', {
+      cause: new Error(what),
+    })
+    this.name = 'LabCopyAnswerUnreadable'
+  }
+}
+
 /** Every way the gate says no (a kind without an entry fails `tsc`). */
 const REFUSALS = Object.keys({
   malformed_request: true,
@@ -79,6 +89,7 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
       pausedMs: z.number(),
       copiedBytes: z.number(),
       startsEmpty: z.array(z.string()),
+      leftOut: z.array(z.string()),
     }),
     z.object({
       kind: z.literal('copied'),
@@ -93,7 +104,12 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
   z.object({ kind: z.enum(REFUSALS), reason: z.string() }),
 ])
 
-function bodyOf(gate: string, body: string, signal: AbortSignal): Promise<string> {
+function bodyOf(
+  gate: string,
+  body: string,
+  signal: AbortSignal,
+  begins: () => void,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const asked = request(gate, { method: 'POST', signal, agent: false }, response => {
       const chunks: Buffer[] = []
@@ -101,25 +117,45 @@ function bodyOf(gate: string, body: string, signal: AbortSignal): Promise<string
       response.on('error', reject)
       response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
     })
+    asked.on('information', ({ statusCode }) => {
+      if (statusCode === 102) begins()
+    })
     asked.on('error', reject)
     asked.end(body)
   })
 }
 
+function answerIn(text: string): LabCopyAnswer {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new LabCopyAnswerUnreadable('it is not JSON')
+  }
+  const read = answer.safeParse(raw)
+  if (read.success) return read.data
+  const faults = read.error.issues.map(({ code, path }) => `${code} at /${path.join('/')}`)
+  throw new LabCopyAnswerUnreadable(`it is not in the form of an answer: ${faults.join(', ')}`)
+}
+
 /**
- * What the gate at `gate` answers. Rejects with {@link LabCopyGateAway} when no whole answer came, and with the signal's
- * reason when nobody waits any more.
+ * What the gate at `gate` answers; `begins` is called when the request has its turn there. Rejects with
+ * {@link LabCopyGateAway} when no whole answer came, with {@link LabCopyAnswerUnreadable} when one came that is none, and
+ * with the signal's reason when nobody waits any more.
  */
 export async function askLabCopyGate(
   gate: string,
   asked: LabCopyRequest,
   signal: AbortSignal,
+  begins: () => void,
 ): Promise<LabCopyAnswer> {
   signal.throwIfAborted()
+  let text: string
   try {
-    return answer.parse(JSON.parse(await bodyOf(gate, JSON.stringify(asked), signal)))
+    text = await bodyOf(gate, JSON.stringify(asked), signal, begins)
   } catch (err) {
     signal.throwIfAborted()
     throw new LabCopyGateAway(err)
   }
+  return answerIn(text)
 }

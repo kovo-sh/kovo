@@ -33,7 +33,9 @@
  * by same-directory rename (`atomicWriteJsonSync`), so concurrent gates never read a torn entry and sibling worktrees
  * of one tree share it. A hit refreshes mtime; after a write only the newest `GRAPH_CACHE_RETAINED` entries stay (the
  * `git-bundle-cache.mts` retention rule). Every lookup emits one `test-impact: graph_cache` stderr line; the
- * selection itself stays byte-identical cold vs warm.
+ * selection itself stays byte-identical cold vs warm. A lookup its own store cannot answer falls back to the read-only
+ * directory `KOVO_TEST_IMPACT_READ_CACHE_DIR` (`readOnlyCacheDir`; a hit says `source=read-only`), which is never written,
+ * touched or pruned.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -56,6 +58,7 @@ import { atomicWriteJsonSync } from './atomic-json.mts'
 import { GRAPH_CODE_ROOTS } from './test-impact-routes.mts'
 import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
 import { guardAnalyzerId as analyzerIdAt } from './test-impact-repo-guards-analyzer.mts'
+import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
@@ -370,30 +373,32 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
     let missWhy = `inputs=${components.map(([label, id]) => `${label}:${id.slice(0, 12)}`).join(',')}`
     const store = (value: T, outcome: 'miss' | 'extended'): T =>
       publish(slot, key, path, t0, missWhy, codec, value, outcome)
-    if (existsSync(path)) {
+    // Read per lookup: a suite turns the read-only directory on for its real-repo cases alone.
+    const shared = readOnlyCacheDir(CACHE_DIR, dir, env)
+    for (const from of shared ? [path, join(shared, `${key}.json`)] : [path]) {
+      if (!existsSync(from)) continue
       let value: T | undefined
       try {
-        const entry = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null
+        const entry = JSON.parse(readFileSync(from, 'utf8')) as Record<string, unknown> | null
         if (entry?.schema === SCHEMA && entry.key === key) value = codec.decode(entry.value)
       } catch (err) {
         say(
           `slot=${slot} outcome=corrupt key=${key.slice(0, 12)} error=${JSON.stringify(String(err))}`,
         )
       }
-      const stale = value === undefined ? [] : codec.changed(value)
-      if (value !== undefined && stale.length === 0) {
-        touch(path)
+      if (value === undefined) continue
+      const stale = codec.changed(value)
+      if (stale.length === 0) {
+        if (from === path) touch(path)
+        const source = from === path ? '' : ' source=read-only'
         say(
-          `slot=${slot} outcome=hit key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}`,
+          `slot=${slot} outcome=hit key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}${source}`,
         )
         return value
       }
-      if (stale.length > 0)
-        missWhy += ` changed=${JSON.stringify(dirtyReason('prior entry inputs', stale))}`
-      if (value !== undefined) {
-        const extension = codec.extend(value, stale)
-        if (extension.kind === 'extended') return store(extension.value, 'extended')
-      }
+      missWhy += ` changed=${JSON.stringify(dirtyReason('prior entry inputs', stale))}`
+      const extension = codec.extend(value, stale)
+      if (extension.kind === 'extended') return store(extension.value, 'extended')
     }
     return store(compute(), 'miss')
   }

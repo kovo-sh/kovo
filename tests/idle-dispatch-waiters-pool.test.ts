@@ -2,7 +2,8 @@
  * Waiting post-job placements ask the pool one at a time (real waiter processes, a stub scheduler on disk):
  *  - 20 idle waiters run no pick; a release runs exactly ONE, whose refusal answers all of them;
  *  - a freed slot goes to the critical, then oldest waiter, and a SIGKILLed head is passed over;
- *  - a release journaled while a pick runs is probed again, never lost.
+ *  - a release journaled while a pick runs is probed again, never lost;
+ *  - a Neon review, which only some nodes can run, keeps its place without holding up a node it cannot use.
  * Plus the two in-process waits beside it: run-batch's release wait and the merge lock poll.
  */
 import assert from 'node:assert/strict'
@@ -41,16 +42,21 @@ const RELEASE = `${JSON.stringify({ v: 1, ts: 1, type: 'release', node: 'kovo-wo
 
 /**
  * The stub scheduler: every `pick` is logged as `<waiter>`, takes `slow` seconds when that file exists, and takes the
- * one free slot (the `slot` file; `mv` is the atomic claim) or answers `pool_saturated`.
+ * first free slot of the nodes it names, else of any node (the `slot.<node>` file; `mv` is the atomic claim), or answers
+ * `pool_saturated`.
  */
 const STUB = `#!/bin/sh
 cd "$1" || exit 1
 [ "$3" = pick ] || { echo '{}'; exit 0; }
-won=no
-mv slot "taken.$2" 2>/dev/null && won=yes
-echo "$2" >> picks.log
+who=$2
+won=
+shift 3
+for n in "\${@:-kovo-worker-1 kovo-worker-2}"; do
+  for m in $n; do [ -z "$won" ] && mv "slot.$m" "taken.$who" 2>/dev/null && won=$m; done
+done
+echo "$who" >> picks.log
 [ -e slow ] && sleep "$(cat slow)"
-if [ $won = yes ]; then echo '{"action":"place","node":"kovo-worker-1","leaseId":"L1"}'
+if [ -n "$won" ]; then echo '{"action":"place","node":"'"$won"'","leaseId":"L1"}'
 else echo '{"action":"wait","reason":"pool_saturated"}'; fi
 `
 
@@ -63,29 +69,41 @@ function pool(t: TestContext, name: string) {
   const events = join(dir, 'state', 'pool-events.jsonl')
   writeFileSync(events, '')
   writeFileSync(join(dir, 'picks.log'), '')
-  const nodes = { nodes: [{ name: 'local', disabled: true }, 'kovo-worker-1'] }
+  const nodes = { nodes: [{ name: 'local', disabled: true }, 'kovo-worker-1', 'kovo-worker-2'] }
   writeFileSync(join(dir, 'state', 'compute-pool.json'), JSON.stringify(nodes))
   const waiter = join(dir, 'waiter.mts')
   writeFileSync(
     waiter,
     `import { spawnSync } from 'node:child_process'
-const [stub, dir, name] = process.argv.slice(2)
-const { withPostJobPlacement } = await import(${JSON.stringify(join(LIB, 'post-job-placement.mts'))})
+const [stub, dir, name, ...only] = process.argv.slice(2)
+const { runPostJobSession, runSessionOnNodes, withPostJobPlacement } = await import(${JSON.stringify(join(LIB, 'post-job-placement.mts'))})
 const repoRoot = ${JSON.stringify(REPO_ROOT)}
-const run = (_cmd, args) => spawnSync(stub, [dir, name, args[1]], { encoding: 'utf8' })
+const named = args => args.filter((_, i) => args[i - 1] === '--node-name')
+const run = (cmd, args) => {
+  if (cmd === 'git') return { status: 0, stdout: '0'.repeat(40), stderr: '' }
+  if (args[1] === 'remote-exec') say('RAN remote')
+  return spawnSync(stub, [dir, name, args[1], ...named(args)], { encoding: 'utf8' })
+}
 const job = { stream: name, branch: 'agents/x', localWorktree: repoRoot }
 const say = line => process.stdout.write(line + '\\n')
-withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: process.env, say, spawnSync: run }, p => say('RAN ' + p.where))
+const deps = { repoRoot, env: process.env, say, spawnSync: run }
+const session = { prompt: 'p', argv: () => ['x'], runLocal: () => say('RAN local') }
+if (only[0] === 'any') runPostJobSession(job, session, deps)
+else if (only.length) runSessionOnNodes(job, session, deps, () => only)
+else withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', deps, p => say('RAN ' + p.where))
 `,
   )
-  const start = (who: string, lane = 'normal') => {
+  const start = (who: string, lane = 'normal', only: readonly string[] = []) => {
     const env = {
       HOME: dir,
       PATH: process.env.PATH,
       KOVO_STATE_DIR: join(dir, 'state'),
       KOVO_JOB_PRIORITY: lane,
     }
-    const run = startForTest(t, process.execPath, [waiter, stub, dir, who], { cwd: dir, env })
+    const run = startForTest(t, process.execPath, [waiter, stub, dir, who, ...only], {
+      cwd: dir,
+      env,
+    })
     return {
       ...run,
       who,
@@ -94,10 +112,10 @@ withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: proces
       placed: () => run.output().includes('RAN remote'),
     }
   }
-  const waitingInOrder = async (...specs: (readonly [string, string])[]) => {
+  const waitingInOrder = async (...specs: (readonly [string, string, (readonly string[])?])[]) => {
     const out = []
-    for (const [who, lane] of specs) {
-      const w = start(who, lane)
+    for (const [who, lane, only] of specs) {
+      const w = start(who, lane, only)
       await until(`${who} waits`, 20_000, w.waiting)
       out.push(w)
     }
@@ -110,7 +128,7 @@ withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', { repoRoot, env: proces
     waitingInOrder,
     picks,
     release: () => appendFileSync(events, RELEASE),
-    freeSlot: () => writeFileSync(join(dir, 'slot'), ''),
+    freeSlot: (node = 'kovo-worker-1') => writeFileSync(join(dir, `slot.${node}`), ''),
   }
 }
 
@@ -152,6 +170,25 @@ describe('idle post-job placements', () => {
     crit2!.child.kill('SIGKILL')
     await gone
     await free(old!)
+  })
+
+  it('a Neon review takes its turn on its own nodes and never holds up another one', async t => {
+    const p = pool(t, 'scoped')
+    const [neon, opus, late] = await p.waitingInOrder(
+      ['neon', 'normal', ['kovo-worker-1']],
+      ['opus', 'normal', ['any']],
+      ['opus-late', 'normal', ['any']],
+    )
+    const free = async (node: string, to: { who: string; placed: () => boolean }) => {
+      p.freeSlot(node)
+      p.release()
+      const ms = await until(`${to.who} placed`, 10_000, to.placed)
+      assert.ok(ms < 3_000, `${to.who} placed after ${ms} ms`)
+    }
+    await free('kovo-worker-2', opus!) // a node the older Neon review cannot use
+    assert.ok(!neon!.placed() && !late!.placed())
+    await free('kovo-worker-1', neon!) // its own node: before the younger session that could use it too
+    assert.ok(!late!.placed())
   })
 
   it('a release that lands during a pick is probed again', async t => {

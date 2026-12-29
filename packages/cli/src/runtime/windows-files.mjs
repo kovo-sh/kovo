@@ -19,13 +19,27 @@ import { DISTRO, run } from './windows-host.mjs'
 const ATTACHED = 'KOVO_DRIVE_ATTACHED'
 const ENDS_WHERE_ATTACHED = `if mountpoint -q "$1"; then cat >/dev/null; echo ${ATTACHED}; exit 0; fi`
 
-/** Put the files `$3...` into the folder `$2`, each in one step: a command may read them now. One that the archive does not have goes. */
-const GIVE_FILES = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; to=$2; shift 2; new=$to/.given.$$; mkdir -p "$new"; `
-  + 'trap \'rm -rf "$new"\' EXIT; tar -xf - -C "$new"; '
+/**
+ * Put the files `$3...` into the folder `$2`, each in one step: a command may read them now. One that the archive does not have goes.
+ * The process stands in the folder before it makes its own in there: so {@link GIVEN_BY_STARTS} knows that it is alive.
+ */
+const GIVE_FILES = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; to=$2; shift 2; new=$to/.given.$$; `
+  + 'mkdir -p "$to"; cd "$to"; mkdir -p "$new"; trap \'rm -rf "$new"\' EXIT; tar -xf - -C "$new"; '
   + 'for f; do if [ -e "$new/$f" ]; then mkdir -p "$(dirname "$to/$f")"; mv -f "$new/$f" "$to/$f"; else rm -f "$to/$f"; fi; done'
 
 /** Make the folder `$2` what the archive has. */
 const GIVE_FOLDER = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; rm -rf "$2"; mkdir -p "$2"; tar -xf - -C "$2"`
+
+/**
+ * What starts of labs have put into the Kovo home `$1`, one name on each line. A folder of {@link GIVE_FILES} whose command was killed
+ * on the way goes at once: its name has the process, which stands in the home for as long as it lives.
+ */
+const GIVEN_BY_STARTS = 'cd "$1" 2>/dev/null || exit 0; here=$(pwd -P); for f in .given.*; do [ -d "$f" ] || continue; '
+  + '[ "$(readlink "/proc/${f##*.}/cwd")" = "$here" ] || rm -rf "$f"; done; '
+  + 'for f in labs/*.checked-* lab-images/*; do if [ -e "$f" ]; then echo "$f"; fi; done'
+
+/** Remove what the lines of the input name in the folder `$1`. */
+const TAKE_NAMED = 'set -e; cd "$1"; while read -r f; do rm -rf "$f"; done'
 
 /** Where the distro would have the drive of a path, by {@link toWslPath}. @param {string} path */
 const driveOf = path => /^\/mnt\/[a-z](?=\/)/.exec(path)?.[0] ?? path
@@ -37,7 +51,10 @@ export const runInDistro = (ctx, argv) => run(ctx, 'wsl', asRoot(argv))
 
 const archive = (folder, files) => repoTar(folder, files, { prefix: '.', uid: 0, gid: 0 })
 
-/** What the distro has of this process: a digest of each file, '' for one that is gone, by the path there. @type {Map<string, string>} */
+/**
+ * What the distro has of this process, by the path there: a digest of each file, '' for one that is gone, null while it is on its way
+ * or when that failed. @type {Map<string, string | null>}
+ */
 const given = new Map()
 
 /** A new distro has nothing yet. */
@@ -57,26 +74,45 @@ export async function giveFiles(ctx, folder, names) {
     return { name, path: `${to}/${name}`, digest: isHere ? createHash('sha256').update(readFileSync(file)).digest('hex') : '' }
   })
   if (now.every(({ path, digest }) => given.get(path) === digest)) return null
+  for (const { path } of now) given.set(path, null)
   const input = archive(folder, now.filter(({ digest }) => digest !== '').map(({ name }) => name))
   const result = await run(ctx, 'wsl', asRoot(['sh', '-c', GIVE_FILES, 'sh', driveOf(to), to, ...names]), { input })
   if (result.code !== 0) return result
   // A distro that reads the files themselves has got none.
-  if (!result.stdout.includes(ATTACHED)) for (const { path, digest } of now) given.set(path, digest)
+  const isAttached = result.stdout.includes(ATTACHED)
+  for (const { path, digest } of now) {
+    if (isAttached) given.delete(path)
+    else given.set(path, digest)
+  }
   return null
 }
 
 /**
- * Remove files from the distro that {@link giveFiles} gave it in this process; without one it runs nothing.
- * @param {Exec} ctx @param {string[]} files on this computer @returns {Promise<ExecResult | null>} the command that failed
+ * Remove a folder from the distro that {@link giveFiles} gave it in this process; without one it runs nothing.
+ * @param {Exec} ctx @param {string} folder on this computer @returns {Promise<ExecResult | null>} the command that failed
  */
-export async function takeFiles(ctx, files) {
-  const there = files.map(toWslPath).filter(path => given.has(path))
+export async function takeGiven(ctx, folder) {
+  const there = [...given.keys()].filter(path => path.startsWith(`${toWslPath(folder)}/`))
   if (there.length === 0) return null
-  const taken = await runInDistro(ctx, ['rm', '-f', ...there])
+  const taken = await takeFolder(ctx, folder)
   if (taken.code !== 0) return taken
   for (const path of there) given.delete(path)
   return null
 }
+
+/**
+ * What starts of labs have put into the Kovo home of the distro (`../lab-held-files.mjs`), whichever process ran them.
+ * @param {Exec} ctx @param {string} home on this computer
+ * @returns {Promise<{ kind: 'listed', names: string[] } | { kind: 'failed', result: ExecResult }>} the names in it, with `/`
+ */
+export async function givenByStarts(ctx, home) {
+  const result = await runInDistro(ctx, ['sh', '-c', GIVEN_BY_STARTS, 'sh', toWslPath(home)])
+  return result.code === 0 ? { kind: 'listed', names: result.stdout.split(/\r?\n/).filter(Boolean) } : { kind: 'failed', result }
+}
+
+/** Remove some of them. @param {Exec} ctx @param {string} home @param {string[]} names @returns {Promise<ExecResult>} */
+export const takeFromHome = (ctx, home, names) =>
+  run(ctx, 'wsl', asRoot(['sh', '-c', TAKE_NAMED, 'sh', toWslPath(home)]), { input: names.map(name => `${name}\n`).join('') })
 
 /** Give the distro a folder of small files. @param {Exec} ctx @param {string} folder on this computer @returns {Promise<ExecResult>} */
 export function giveFolder(ctx, folder) {

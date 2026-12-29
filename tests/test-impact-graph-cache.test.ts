@@ -9,13 +9,23 @@
  *  4. The machinery slot keys on the selector's `scripts/` subtree: identical machinery hits across different trees.
  *  4b. The guards slot keys on the guard analyser's code and revalidates the scan's recorded tree inputs: an edit to a
  *     file the scan never read keeps the hit; an edit to one it read misses, naming the changed input.
+ *  4c. `KOVO_TEST_IMPACT_READ_CACHE_DIR` answers a lookup the own store cannot, and is never written or touched; the
+ *     hermetic test env names the host's cache dir but never turns that fallback on.
  *  5. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
  *  6. The real gate plan (`worker-gate.sh --print-plan`, the merge-train coordinator's plan call) keeps its stdout one
  *     JSON plan and carries every graph_cache lookup line on stderr (forwarded by remote-sharded-gate.mts).
  */
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -24,6 +34,7 @@ import { promisify } from 'node:util'
 import { buildImportGraph, type ImportGraph } from '../scripts/lib/test-impact-graph.ts'
 import { treeGraphCache } from '../scripts/lib/test-impact-graph-cache.mts'
 import { repoGuardTests, type RepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
+import { buildHermeticTestEnv } from '../scripts/runtime-profile.ts'
 import { gateLaneFixture } from './helpers/gate-lane-fixture.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -356,6 +367,55 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     )
     assert.match(machinery(gitFixture(t)).stderr, /outcome=bypass reason=".*no scripts\/ subtree/)
     assert.equal(scans, 4)
+  })
+
+  test('the read-only directory answers a miss of the own store and is never written or touched', t => {
+    const root = gitFixture(t)
+    const [host, own] = [cacheDir(t), cacheDir(t)]
+    const names = (store: string) => readdirSync(join(store, 'test-impact-graph-cache'))
+    let builds = 0
+    const graph = () =>
+      captureStderr(() =>
+        treeGraphCache(
+          { ...process.env, KOVO_CACHE_DIR: own, KOVO_TEST_IMPACT_READ_CACHE_DIR: host },
+          root,
+        ).graph(root, [ARGS, ROOTS], () => {
+          builds++
+          return buildImportGraph(root, ROOTS, false, new Set(), true)
+        }),
+      )
+    const built = lookups(root, host).graph()
+    const [entry] = names(host)
+    const path = join(host, 'test-impact-graph-cache', entry!)
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(path, old, old)
+
+    const read = graph()
+    assert.equal(builds, 0, 'the host entry is read, not rebuilt')
+    assert.match(read.stderr, /slot=graph outcome=hit .* source=read-only\n/)
+    assert.equal(ordered(read.value), ordered(built))
+    assert.equal(statSync(path).mtimeMs, old.getTime(), 'a read-only hit leaves the mtime')
+
+    write(root, 'src/a.ts', 'export const a = 7\n')
+    git(root, 'commit', '-qam', 'a tree the host never saw')
+    assert.match(graph().stderr, /slot=graph outcome=miss/)
+    assert.equal(builds, 1, 'a miss in both computes')
+    assert.deepEqual(names(host), [entry], 'the computed entry never lands in the host directory')
+    assert.equal(names(own).length, 1)
+    const again = graph().stderr
+    assert.match(again, /slot=graph outcome=hit/)
+    assert.doesNotMatch(again, /source=read-only/)
+  })
+
+  test('hermetic test env: the host cache dir is named, the read-only fallback stays off', () => {
+    const env = buildHermeticTestEnv('/sandbox/kf-1', {
+      baseEnv: { HOME: '/h', KOVO_TEST_IMPACT_READ_CACHE_DIR: '/h/x' },
+    })
+    assert.equal(env.KOVO_CACHE_DIR, '/sandbox/kf-1/c')
+    assert.equal(env.KOVO_HOST_CACHE_DIR, '/h/.cache/kovo')
+    assert.equal(env.KOVO_TEST_IMPACT_READ_CACHE_DIR, undefined)
+    const moved = buildHermeticTestEnv('/sandbox/kf-1', { baseEnv: { KOVO_CACHE_DIR: '/moved' } })
+    assert.equal(moved.KOVO_HOST_CACHE_DIR, '/moved')
   })
 
   test('real CLI: test-impact.ts selects byte-identically cold vs warm over a git fixture', t => {

@@ -15,9 +15,10 @@ import { readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { hasOtherFolder, wasStarted } from './lab-folders.mjs'
+import { labJobOf } from './lab-held-files.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labsToStart } from './lab-start-list.mjs'
-import { jobOf, labContainers, restLab } from './lab-stop.mjs'
+import { labContainers, restLab } from './lab-stop.mjs'
 import { stepsWithin } from './path-containment.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { startedEngine } from './stack-started.mjs'
@@ -82,7 +83,7 @@ function isUp({ policy, state }) {
 
 /** The lab's background job at work, else null. @param {Ctx} ctx @param {string} home @param {string} project */
 function jobAt(ctx, home, project) {
-  const name = jobOf(project)
+  const name = labJobOf(project)
   return runningJobs(home, ctx.now()).includes(name) ? (readJob(home, name)?.startedAt ?? null) : null
 }
 

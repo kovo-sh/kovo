@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import ts from 'typescript-v6'
 import { isObjectScopedRequest } from '../src/server/kernel/invariants/oracle-invariants-2.ts'
 import {
-  isAccepted,
+  accepted,
   isSemanticRefusal,
   readPath,
   type ProtocolExchange,
@@ -99,7 +99,7 @@ test('semantic refusal preserves the recorded outcome polarity used by serial ra
   }
   const structuredFailure = { ...exchange, responseJson: { ok: false } }
   assert.equal(isSemanticRefusal(structuredFailure), true)
-  assert.equal(isAccepted(structuredFailure), false)
+  assert.equal(accepted(structuredFailure, 'credit'), false)
 })
 
 type Exchange = CorpusFile['exchanges'][number]

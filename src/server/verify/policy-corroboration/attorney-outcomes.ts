@@ -3,6 +3,7 @@
  * about each.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { TurnOverBudgetError } from '../../core/budgets/turn-gate.ts'
 import type { ReviewEnd, SettledReview } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { SealedAcquittalKey } from './acquittal-cache.ts'
@@ -40,13 +41,17 @@ export type LeadJudgedOutcome =
       readonly detail: string | null
     }
   | { readonly kind: 'suspected'; readonly reason: 'snapshot_unresolved' }
-  | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
+  | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' | 'not_paid' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault'; readonly fault: LeadFault }
 
 /** A case that settled `abstain`. */
 export type AbstainedOutcome = Extract<LeadJudgedOutcome, { kind: 'abstain' }>
 
 export const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
+/** The run's budget had no money left to judge the case, or to finish judging it. */
+export const NOT_PAID: LeadJudgedOutcome = { kind: 'unsettled', reason: 'not_paid' }
+export const unpaidError = (): Error =>
+  new TurnOverBudgetError('The budget had no money left to judge this case.')
 export const leadFaulted = (fault: LeadFault): LeadJudgedOutcome => ({
   ...{ kind: 'faulted', reason: 'lead_fault', fault },
 })
@@ -126,7 +131,9 @@ export function reviewEndOf(outcome: LeadJudgedOutcome, signal: AbortSignal): Re
     case 'suspected':
       return settled({ kind: 'skipped', reason: outcome.reason, detail: null })
     case 'unsettled':
-      return { kind: 'aborted', reason: signal.reason }
+      return outcome.reason === 'not_paid'
+        ? { kind: 'not_paid', error: unpaidError() }
+        : { kind: 'aborted', reason: signal.reason }
     case 'faulted':
       return { kind: 'faulted' }
     default:

@@ -5,6 +5,7 @@ import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
 import { settleBefore } from './nested-labs.mjs'
@@ -161,8 +162,12 @@ export async function cmdLabStop(ctx, flags, overrides = {}) {
     const lab = await resolveLabRepo(ctx, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, ctx.now()))
     const { repo } = lab
     const emit = labScopedEmit(plainEmit, lab)
-    const { result, machine } = await leavingMachineAsFound(ctx, home, () =>
-      restLab(ctx, deps.labEngine(ctx, home), home, labProjectName(repo), 'end'))
+    const project = labProjectName(repo)
+    const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
+      const stop = await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+      await dropEndedStarts(ctx, home, project)
+      return stop
+    })
     const offAgain = machine?.kind === 'stopped' ? ` ${machine.machine} was off before, and is off again.` : ''
     const left = machine === null || machine.kind === 'stopped' ? null : machineStopText(machine, ctx)
     const warnings = left === null ? [] : [{ code: 'machine_left_on', message: left }]
@@ -190,8 +195,11 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
-    const { result, machine } = await leavingMachineAsFound(ctx, home, () =>
-      deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep'))
+    const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
+      const down = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
+      await dropEndedStarts(ctx, home, project)
+      return down
+    })
     const offAgain = machine?.kind === 'stopped' ? ` ${machine.machine} was off before, and is off again.` : ''
     const left = machine === null || machine.kind === 'stopped' ? null : machineStopText(machine, ctx)
     const warnings = left === null ? [] : [{ code: 'machine_left_on', message: left }]

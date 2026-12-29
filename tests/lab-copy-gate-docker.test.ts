@@ -73,16 +73,21 @@ describe('the lab copy gate with Postgres', { skip }, () => {
       ...{ freeMemory, freeDisk, log: () => {} },
     })
     const never = new AbortController().signal
-    return (request: unknown) => gate.answer(JSON.stringify(request), never)
+    return (request: unknown) => gate.answer(JSON.stringify(request), never, () => {})
   }
 
   test('an app with Postgres: copied, changed, read and removed', async t => {
-    const lab = await rig.startLab('pg', POSTGRES_LAB)
+    const app = [...POSTGRES_LAB.app, '--env', 'CACHE=/tmp/own.db']
+    const lab = await rig.startLab('pg', { ...POSTGRES_LAB, app })
     await refusesWhileLocked(t, rig, lab)
+    // Damaged on purpose, as the fixture of a package: no data of the app, so it refuses nothing and is named.
+    const [fixture, damaged] = ['/tmp/fixture.db', `'SQLite format 3\\0' + 'x'.repeat(4080)`]
+    const write = `require('node:fs').writeFileSync(process.argv[1], ${damaged})`
+    await docker('exec', lab.app, 'node', '-e', write, fixture)
     await wholeRound(t, rig, {
-      ...{ lab, uid: 1000, database: 'app', port: 5432 },
+      ...{ lab, uid: 1000, database: 'app', port: 5432, leftOut: [fixture] },
       also: async (copied, _rows, read) => {
-        // The app of a copy may keep a file of its own beside its server.
+        // The app of a copy may keep a file of its own beside its server, where its settings say.
         const js = `new (require('node:sqlite').DatabaseSync)('/tmp/own.db').exec('CREATE TABLE seen (id); INSERT INTO seen VALUES (7)')`
         await docker('exec', `${copied}-app`, 'node', '-e', js)
         const own = (await read()).find(db => db.name === '/tmp/own.db')
@@ -219,9 +224,9 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     await rig.drop(brokenLab, [app])
     const noJournal = await rig.idle('memjournal', [
       '--env',
-      'DB=/a.db?_pragma=journal_mode(MEMORY)',
+      'DB=file:/a.db?_pragma=journal_mode(MEMORY)',
     ])
-    await docker('exec', noJournal, 'node', '-e', sqlite('/root/a.db'))
+    await docker('exec', noJournal, 'node', '-e', sqlite('/a.db'))
     const noJournalLab = rig.record('memjournal', noJournal)
     assert.equal(await kind(freezeOf(noJournalLab)), 'data_unsafe_to_copy')
     await rig.drop(noJournalLab, [noJournal])
