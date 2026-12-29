@@ -210,14 +210,14 @@ test('a block another network took meanwhile is no failure, and any other error 
       response.writeHead(status).end('{}')
     })
   })
-  await makeClosedNetwork(engine, 'one')
+  await makeClosedNetwork(engine, 'one', {})
   assert.equal(made.length, 1)
   assert.notEqual(made[0], taken[0])
 
   taken = []
   let calls = 0
   refuse = () => (calls++, 500)
-  await assert.rejects(makeClosedNetwork(engine, 'two'), /500/)
+  await assert.rejects(makeClosedNetwork(engine, 'two', {}), /500/)
   assert.equal(calls, 1)
 })
 

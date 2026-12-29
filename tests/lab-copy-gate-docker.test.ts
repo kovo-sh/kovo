@@ -27,6 +27,8 @@ import {
 } from './helpers/lab-copy-gate-rig.ts'
 import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
 
+const { removeCopyPieces } = await import('../packages/cli/src/lab-copy-leftovers.mjs' as string)
+
 const POSTGRES = 'postgres:16-alpine'
 const REDIS = 'redis:7-alpine'
 
@@ -98,6 +100,33 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     const all = { kind: 'remove', what: { kind: 'lab', lab: lab.name } }
     expectKind(await rig.ask(all), 'removed')
     assert.deepEqual(rig.journal(lab.name, [lab.app, db]), { paused: [], made: [] })
+    assert.deepEqual(await live(lab), { uid: 1000, balance: '100' })
+    await rig.drop(lab.name, lab.containers, lab.network)
+  })
+
+  test('what a gate leaves that is gone with its journal is found and removed by the command', async () => {
+    const lab = await rig.startLab('lost', POSTGRES_LAB)
+    // Its journal is one nobody reads again, as when its volume is lost.
+    const lost = gateHere('lost', readFileSync(rig.recordFile, 'utf8'), () => Infinity)
+    const { frozen } = expectKind(await lost({ kind: 'freeze', lab: lab.name }), 'frozen')
+    const { copy } = expectKind(await lost({ kind: 'copy', frozen }), 'copied')
+    const left = async () => [...(await named(frozen)), ...(await named(copy))]
+    const before = await left()
+    for (const suffix of ['data0', 'keeper', 'app', 'database'])
+      assert.ok(before.includes(`kovo-copy-${frozen}-${suffix}`), before.join())
+    for (const suffix of ['data0', 'net', 'egress', 'app', 'database'])
+      assert.ok(before.includes(`kovo-copy-${copy}-${suffix}`), before.join())
+
+    const run = (args: string[]) =>
+      docker(...args).then(
+        stdout => ({ code: 0, stdout, stderr: '' }),
+        (err: unknown) => ({ code: 1, stdout: '', stderr: String(err) }),
+      )
+    const remove = (of: string) => removeCopyPieces(run, async (one: string) => one === of)
+    assert.deepEqual(await remove(`${lab.name}-other`), { kind: 'done' })
+    assert.deepEqual(await left(), before, 'the pieces of another lab stay')
+    assert.deepEqual(await remove(lab.name), { kind: 'done' })
+    assert.deepEqual(await left(), [])
     assert.deepEqual(await live(lab), { uid: 1000, balance: '100' })
     await rig.drop(lab.name, lab.containers, lab.network)
   })
