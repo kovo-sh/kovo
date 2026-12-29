@@ -18,7 +18,7 @@ import { kovoBeside, readEngine } from './stack-owner.mjs'
  * @typedef {{ kind: 'done' } | { kind: 'failed', reason: string }} Cleared
  */
 
-/** On everything the gate makes (`src/server/runtime/lab-copy-gate/`), with the lab's compose project as its value. */
+/** On everything the gate makes (`labelsOf` in `src/server/runtime/lab-copy-gate/workshop.ts`), with the lab's compose project as its value. */
 export const LAB_COPY_LABEL = 'sh.kovo.lab-copy'
 /** Every name the gate gives (`Workshop`): its prefix, 32 hex digits it drew, and what the thing is. */
 const COPY_NAME = /^kovo-copy-[0-9a-f]{32}-[a-z0-9-]+$/

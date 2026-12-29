@@ -47,7 +47,11 @@ export function freeBlocks(networks: readonly unknown[]): string[] {
 }
 
 /** No way out, not even to the machine the engine runs on (as `lab-host-wall.mjs` makes them). */
-export async function makeClosedNetwork(engine: Engine, name: string): Promise<void> {
+export async function makeClosedNetwork(
+  engine: Engine,
+  name: string,
+  Labels: Readonly<Record<string, string>>,
+): Promise<void> {
   const freeNow = async (): Promise<string[]> => freeBlocks(asList(await engine.get(['networks'])))
   for (let free = await freeNow(); ;) {
     if (free.length === 0) throw new Error('no block of the lab bridge pool is free')
@@ -55,6 +59,7 @@ export async function makeClosedNetwork(engine: Engine, name: string): Promise<v
     try {
       await engine.post(['networks', 'create'], {
         ...{ Name: name, Driver: 'bridge', Internal: true, EnableIPv6: false },
+        Labels,
         Options: { 'com.docker.network.bridge.inhibit_ipv4': 'true' },
         IPAM: { Config: [{ Subnet }] },
       })
