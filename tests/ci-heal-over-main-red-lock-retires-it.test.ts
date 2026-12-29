@@ -85,6 +85,8 @@ function setup(t: TestContext, healFile: string, checks: readonly string[] = [])
   }
   for (const d of ['scripts/lib', 'tests']) mkdirSync(join(repo, d), { recursive: true })
   git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 't') // the train's own commits run without this helper's env, and a gate worker has no identity
+  git('config', 'user.email', 't@example.invalid')
   writeFileSync(join(repo, 'scripts/kovo-dispatch.mjs'), '') // the heal worker: its branch is already committed
   writeFileSync(
     join(repo, 'scripts/kernel-manifest.json'),
