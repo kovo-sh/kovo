@@ -278,7 +278,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
 
 test('selection: every sibling of one server is ONE tuple (never ambiguous)', async () => {
   const conns = [appConn('app'), { ...appConn('app'), database: 'postgres' }]
-  assert.deepEqual(selectForkDbConnections(conns), {
-    ...{ kind: 'selected', sql: { kind: 'sql', connections: conns } },
+  assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), {
+    ...{ kind: 'selected', sql: { kind: 'sql', connections: conns, gaps: [] } },
   })
 })

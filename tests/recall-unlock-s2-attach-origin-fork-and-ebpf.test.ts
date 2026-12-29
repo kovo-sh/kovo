@@ -988,7 +988,7 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
 })
 
-test('attach fork: only SQLite of a sidecar the primary cannot reach leaves its server DB unambiguous', async t => {
+test('attach fork: SQLite of a sidecar forks beside the server DB, as a standing gap when the primary may dial it', async t => {
   const shape = { env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'], user: 'node', mounts: [] }
   const appPort = await healthServer(t)
   const sidecar = '5'.repeat(64)
@@ -996,10 +996,14 @@ test('attach fork: only SQLite of a sidecar the primary cannot reach leaves its 
     LIVE_PG,
     { engine: 'sqlite', container: sidecar, file: '/state/s.db' },
   ]
-  for (const [mode, kind] of [
-    ['bridge', 'forked'],
-    ['app-a_backend', 'unavailable'],
-    [`container:${PRIMARY_ID}`, 'unavailable'],
+  const unobserved = {
+    ...{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved' },
+    detail: `sqlite@${sidecar.slice(0, 12)}: /state/s.db`,
+  }
+  for (const [mode, kind, gaps] of [
+    ['bridge', 'forked', []],
+    ['app-a_backend', 'forked', [unobserved]],
+    [`container:${PRIMARY_ID}`, 'unavailable', []],
   ] as const) {
     const base = fakeEngine(t, { ...shape, networks: ['app-a_backend'] }, appPort)
     const docker: typeof base.docker = async (args, signal, role) => {
@@ -1018,6 +1022,7 @@ test('attach fork: only SQLite of a sidecar the primary cannot reach leaves its 
     const run = h.router.portFor('run-attach-sidecar', ORIGIN)
     const outcome = await run.fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, kind, JSON.stringify(outcome))
+    if (outcome.kind === 'forked') assert.deepEqual(databasesOf(outcome.fork).gaps, gaps, mode)
     assert.equal(base.pg.clones.length, kind === 'forked' ? 1 : 0)
     await h.router.disposeRun('run-attach-sidecar')
   }

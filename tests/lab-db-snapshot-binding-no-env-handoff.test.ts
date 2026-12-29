@@ -5,7 +5,10 @@
  * Introspect-first discovery: a web container configured with `POSTGRES_HOST=db` declares a server engine in its env
  * but is no DB server, so it neither aborts the binding nor a fork's discovery, while the real MySQL server is expanded
  * to its sibling `billing` database under the admin login. Clean twins: a verified server whose listing fails, a server
- * that is only starting, and an unreadable process list all still refuse. Hermetic; synthetic names only.
+ * that is only starting, and an unreadable process list all still refuse.
+ *
+ * A fork that left out the SQLite file of a sidecar its app may dial names that gap on every whole-lab read, and still
+ * answers the reads its own server holds. Hermetic; synthetic names only.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,9 +16,12 @@ import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createSqlClient } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import type { LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import * as binding from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
@@ -219,5 +225,57 @@ describe('introspect-first lab DB discovery', () => {
     }
     assert.match(frames[0]!, /START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY/)
     assert.ok(!frames.some(frame => frame.includes('DELETE')))
+  })
+})
+
+describe('a fork that left out the private SQLite of a sidecar', () => {
+  const SIDECAR_GAP: LabDbGap = {
+    permanence: 'standing',
+    reason: 'sibling_private_sqlite_unobserved',
+    detail: 'sqlite@555555555555: /state/s.db',
+  }
+  /** A fork's port as a run binds it, over the clone of its one database server. */
+  const forkPort = (gaps: readonly LabDbGap[]) => {
+    const { exec } = lab()
+    const billing: DbConnection = {
+      ...{ engine: 'mysql', container: DB, user: 'root', database: 'billing' },
+      auth: { kind: 'password_env', password: ROOT_PW },
+    }
+    const port = labForkDbSnapshots({
+      lifetime: openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] })),
+      sql: {
+        ...{ kind: 'bound', connections: [billing], gaps },
+        dbExecutor: { ...exec, endpoint: { kind: 'host' } },
+      },
+    })
+    return port.kind === 'bound' ? port : assert.fail('unbound port')
+  }
+  const targets = [{ table: 'invoices', pk: '1', owner: null }]
+  const ownership = { personas: [] }
+
+  test('refuses every whole-lab read by that name, and answers the ones its server holds', async () => {
+    const port = forkPort([SIDECAR_GAP])
+    const named = `sibling_private_sqlite_unobserved: ${SIDECAR_GAP.detail}`
+    const reason = `database_unverified; ${named}`
+    assert.deepEqual(await port.captureScope(signal), { kind: 'refused', reason })
+    assert.deepEqual(await port.scanGrantRows(0, signal), { kind: 'refused', reason })
+    const digest = await port.digestScope(signal)
+    assert.ok(digest.kind !== 'attested', JSON.stringify(digest))
+    assert.deepEqual([digest.reason, digest.detail], ['database_unverified', named])
+
+    const captured = await port.capture(targets, ownership, signal)
+    assert.equal(captured.capture.kind, 'complete', JSON.stringify(captured.capture))
+    const planted = await port.capturePlant(0, targets, ownership, signal)
+    assert.equal(planted.capture.kind, 'complete', JSON.stringify(planted.capture))
+    // A table no verified database holds may be the sidecar's.
+    const elsewhere = [{ table: 'grants', pk: '1', owner: null }]
+    const missing = await port.capture(elsewhere, ownership, signal)
+    assert.deepEqual(missing.capture, { kind: 'refused', reason })
+  })
+
+  test('clean twin: a fork that left nothing out reads its whole lab', async () => {
+    const port = forkPort([])
+    assert.equal(loneScopeOf(await port.captureScope(signal)).capture.kind, 'complete')
+    assert.equal((await port.digestScope(signal)).kind, 'attested')
   })
 })

@@ -154,7 +154,7 @@ async function attestBootedLab(
   const live = await withoutPrivateSiblingSqlite(exec, { primary, conns: discovery.conns, signal })
   const selected = selectForkDbConnections(live)
   if (selected.kind === 'unavailable') {
-    const holders = live.map(conn => conn.container)
+    const holders = live.conns.map(conn => conn.container)
     return ambiguousDbFinding(exec, { runId, primary, holders, signal })
   }
   const { sql } = selected

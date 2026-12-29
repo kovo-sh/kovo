@@ -61,7 +61,7 @@ export const NO_SIBLINGS = { siblings: [], helperImage: 'kovo-relay:local', env:
 
 /** A fake fork's own databases, on an engine that runs nothing. */
 export const testForkSql = (...connections: NonEmptySqlMembers): BoundForkSql => ({
-  ...{ kind: 'bound', connections },
+  ...{ kind: 'bound', connections, gaps: [] },
   dbExecutor: {
     endpoint: { kind: 'host' },
     run: argv => Promise.reject(new Error(`test fork: no engine to run ${argv.join(' ')}`)),

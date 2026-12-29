@@ -311,7 +311,7 @@ const forkDbSnapshots = (connections: LabUniverseMembers, lifetime: ForkLifetime
   labForkDbSnapshots({
     lifetime,
     sql: {
-      ...{ kind: 'bound', connections },
+      ...{ kind: 'bound', connections, gaps: [] },
       dbExecutor: {
         ...createLabDbExecutor(process.env, lifetime.signal),
         endpoint: { kind: 'host' },

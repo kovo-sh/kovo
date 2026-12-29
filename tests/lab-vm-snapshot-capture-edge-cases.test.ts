@@ -200,7 +200,11 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     })
     assert.equal(guestImageOf(map, SQLITE_HELPER_IMAGE), GUEST_ID)
     const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
-    const sql = guestSqlOf({ kind: 'sql', connections: [live] }, map)
+    const reason = 'sibling_private_sqlite_unobserved'
+    const detail = 'sqlite@sidecar-a: /state/s.db'
+    const gaps = [{ permanence: 'standing', reason, detail }] as const
+    const sql = guestSqlOf({ kind: 'sql', connections: [live], gaps }, map)
+    assert.deepEqual(sql.kind === 'sql' && sql.gaps, gaps, 'a clone keeps what its fork left out')
     const [conn] = sql.kind === 'sql' ? sql.connections : assert.fail(sql.kind)
     const runs: string[][] = []
     const plant = createDbPlant(conn, {
@@ -231,7 +235,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     assert.deepEqual([told?.image, others], [SQLITE_HELPER_IMAGE, []])
     assert.match(told?.detail ?? '', /No such image/)
     const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
-    const sql = { kind: 'sql', connections: [live] } as const
+    const sql = { kind: 'sql', connections: [live], gaps: [] } as const
     assert.equal(guestSqlOf(sql, map), sql)
     assert.deepEqual(guestSqlOf({ kind: 'none' }, map), { kind: 'none' })
     await assert.rejects(staged(t, app, { images: cachedImages, cachedImages }), /No such image/)
@@ -270,7 +274,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
       ...{ scratchDir: scratch(t, '/var/tmp'), signal: t.signal },
     })
     const live = { engine: 'sqlite', container: app, file: '/data/app.db' } as const
-    const sql = guestSqlOf({ kind: 'sql', connections: [live] }, map)
+    const sql = guestSqlOf({ kind: 'sql', connections: [live], gaps: [] }, map)
     const [conn] = sql.kind === 'sql' ? sql.connections : assert.fail(sql.kind)
     assert.ok(conn.engine === 'sqlite')
     assert.match(conn.helperImage ?? '', /^sha256:[0-9a-f]{64}$/)

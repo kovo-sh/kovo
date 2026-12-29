@@ -20,6 +20,7 @@ import { DEFAULT_LAB_MEMORY_LIMIT, mirrorContainerQuotas } from './lab-runner-bo
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
+import type { LabDbGap } from './lab-db-anchor.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import type {
   FrozenStateDigest,
@@ -28,14 +29,19 @@ import type {
   Sha256Hex,
 } from './lab-s0-universe.ts'
 
+/** The live databases of cloned servers, beside those left out of every fork. */
+export interface LiveSqlMembers {
+  readonly live: NonEmptySqlMembers
+  readonly gaps: readonly LabDbGap[]
+}
+
 /** The SQL part of `S_0`: every live server's frozen volume, the one frozen SQLite file, or no database at all. */
 export type SqlS0 =
   | { readonly kind: 'none' }
-  | {
+  | (LiveSqlMembers & {
       readonly kind: 'cloned_server'
-      readonly live: NonEmptySqlMembers
       readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-    }
+    })
   | { readonly kind: 'sqlite'; readonly s0: FrozenSqliteS0 }
 
 /** What a run's forks are made from. */

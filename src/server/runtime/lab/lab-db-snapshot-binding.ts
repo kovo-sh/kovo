@@ -161,13 +161,18 @@ type DbSnapshotPortBound = Extract<DbSnapshotPort, { readonly kind: 'bound' }>
 export const bindLabDbSnapshotPort = (args: LabDbSnapshotBindingArgs): DbSnapshotPort =>
   bindSnapshotPort(engineSource(args, 'live'))
 
-/** The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. */
+/**
+ * The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. `gaps` names the
+ * databases the fork left out: any of them refuses every whole-lab read, and no read of a verified table.
+ */
 export const bindForkDbSnapshotPort = (args: {
   readonly exec: DbPlantExecutor
   readonly conns: readonly DbConnection[]
+  readonly gaps: readonly LabDbGap[]
 }): DbSnapshotPort => {
-  const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns: args.conns, gaps: [] })
-  return bindSnapshotPort(engineSource({ exec: args.exec, connections }, 'fork_clones'))
+  const { exec, conns, gaps } = args
+  const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns, gaps })
+  return bindSnapshotPort(engineSource({ exec, connections }, 'fork_clones'))
 }
 
 /** The bound snapshot port over one copy of an installed lab: the gate reads its rows, so no client of ours ever runs. */

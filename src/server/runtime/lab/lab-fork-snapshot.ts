@@ -366,14 +366,15 @@ function openRelays(
 
 /**
  * The digest of every database of the pod: a template is captured only once they all answer it, and its read sessions end
- * before the machine stops. It binds nothing: what a template is bound to was minted by the freeze.
+ * before the machine stops. It binds nothing: what a template is bound to was minted by the freeze. No gap: it asks for
+ * the pod's own databases only, whatever the fork left out.
  */
 async function frozenDbDigestOf(
   engine: VmGuestEngine,
   conns: NonEmptySqlMembers,
   signal: AbortSignal,
 ): Promise<string> {
-  const port = bindForkDbSnapshotPort({ exec: createGuestDbExecutor(engine), conns })
+  const port = bindForkDbSnapshotPort({ exec: createGuestDbExecutor(engine), conns, gaps: [] })
   if (port.kind !== 'bound') throw new Error(`S_0 digest: ${port.reason}`)
   try {
     const read = await port.digestScope(signal)

@@ -79,18 +79,18 @@ const CLONE_MOUNT = `type=volume,source=${CLONE.volumeName},target=/app/data`
 
 test('selectForkDbConnections selects every Postgres DB of every server, never reading the env', () => {
   const DB2_APP = pg('appdb', 'kovo-lab-db2-0011aabbcc')
-  assert.deepEqual(selectForkDbConnections([MAINT, APP, REPORTS]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [MAINT, APP, REPORTS], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [MAINT, APP, REPORTS] },
+    sql: { kind: 'sql', connections: [MAINT, APP, REPORTS], gaps: [] },
   })
   // Two servers holding the same database name: each server's own proxy routes its own name.
-  assert.deepEqual(selectForkDbConnections([APP, DB2_APP]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [APP, DB2_APP], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [APP, DB2_APP] },
+    sql: { kind: 'sql', connections: [APP, DB2_APP], gaps: [] },
   })
   const ambiguous = { kind: 'unavailable', reason: 'db_connections_ambiguous' } as const
   // A SQLite file among several (reachable without any env value).
-  assert.deepEqual(selectForkDbConnections([APP, LIVE_SQLITE]), ambiguous)
+  assert.deepEqual(selectForkDbConnections({ conns: [APP, LIVE_SQLITE], gaps: [] }), ambiguous)
 })
 
 test('rewriteForkDbEnv keeps the env verbatim for every (live_i -> fork_i) pair of every server', () => {
@@ -479,7 +479,7 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
 })
 
-test('bootedLabForks forks a server DB beside SQLite private to a sidecar, and refuses one it may reach', async t => {
+test('bootedLabForks forks a server DB beside SQLite private to a sidecar, records one it may dial, and refuses one it may read', async t => {
   const container = 'sidecar-a'
   const sidecar = idOf(container)
   const sqlite: DbConnection = { engine: 'sqlite', container: sidecar, file: '/state/s.db' }
@@ -496,21 +496,28 @@ test('bootedLabForks forks a server DB beside SQLite private to a sidecar, and r
       .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     return { h, outcome }
   }
-  const { h, outcome } = await forkBeside('none')
-  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
-  if (outcome.kind !== 'forked') return
-  const [clone] = h.engine.clones
-  assert.ok(clone && h.engine.clones.length === 1)
-  assert.deepEqual(databasesOf(outcome.fork).connections, [
-    { ...APP, container: clone[clone.indexOf('--name') + 1] },
-  ])
-  await h.router.disposeRun('run-fork-a')
-  for (const mode of [`container:${PRIMARY.id}`, 'kovo-lab-runfork-0011aabb']) {
-    const reached = await forkBeside(mode)
-    assert.equal(reached.outcome.kind, 'unavailable', mode)
-    assert.deepEqual(reached.h.engine.clones, [], 'nothing is cloned')
-    await reached.h.router.disposeRun('run-fork-a')
+  const unobserved = {
+    ...{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved' },
+    detail: `sqlite@${sidecar.slice(0, 12)}: /state/s.db`,
   }
+  for (const [mode, left] of [
+    ['none', []],
+    ['kovo-lab-runfork-0011aabb', [unobserved]],
+  ] as const) {
+    const { h, outcome } = await forkBeside(mode)
+    assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+    if (outcome.kind !== 'forked') return
+    const [clone] = h.engine.clones
+    assert.ok(clone && h.engine.clones.length === 1)
+    const { connections, gaps } = databasesOf(outcome.fork)
+    assert.deepEqual(connections, [{ ...APP, container: clone[clone.indexOf('--name') + 1] }])
+    assert.deepEqual(gaps, left, mode)
+    await h.router.disposeRun('run-fork-a')
+  }
+  const joined = await forkBeside(`container:${PRIMARY.id}`)
+  assert.equal(joined.outcome.kind, 'unavailable')
+  assert.deepEqual(joined.h.engine.clones, [], 'nothing is cloned')
+  await joined.h.router.disposeRun('run-fork-a')
 })
 
 test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {

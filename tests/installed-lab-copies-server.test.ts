@@ -222,6 +222,7 @@ test('the rows of a copy tell its readers what a client in its container would',
       readSession: HERMETIC_READS,
     },
     conns: [{ engine: 'sqlite', container: 'app', file }],
+    gaps: [],
   })
   assert.ok(copy.kind === 'bound' && client.kind === 'bound')
 

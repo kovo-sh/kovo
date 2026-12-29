@@ -13,6 +13,7 @@ import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
+import type { ForkDbCandidates } from './lab-fork-private-sqlite.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 
 export type LabForkDbEnvRefusal = 'db_env_unrewritable' | 'sqlite_tmpfs_unshareable'
@@ -274,12 +275,16 @@ export type LabForkDbSelection =
  * all are server engines (each server is cloned whole, so whichever database a client names is the fork's own; no env
  * value is ever read to choose). A SQLite DB among several (a code-configured SQLite file is reachable without any
  * env value) or a repeated `(server, database)` is ambiguous. The adapters first leave out each SQLite file private to a
- * sibling (`lab-fork-private-sqlite.ts`).
+ * sibling (`lab-fork-private-sqlite.ts`), and `gaps` names those a whole-lab read of the fork must refuse for.
  */
-export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
+export function selectForkDbConnections({ conns, gaps }: ForkDbCandidates): LabForkDbSelection {
   const [first, ...rest] = conns
-  if (first === undefined) return { kind: 'selected', sql: { kind: 'none' } }
-  if (rest.length === 0) return { kind: 'selected', sql: { kind: 'sql', connections: [first] } }
+  if (first === undefined)
+    return gaps.length === 0
+      ? { kind: 'selected', sql: { kind: 'none' } }
+      : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+  if (rest.length === 0)
+    return { kind: 'selected', sql: { kind: 'sql', connections: [first], gaps } }
   const keys = new Set<string>()
   for (const conn of conns) {
     if (!isClonedServerEngine(conn))
@@ -287,7 +292,7 @@ export function selectForkDbConnections(conns: readonly DbConnection[]): LabFork
     keys.add(JSON.stringify([conn.container, conn.database]))
   }
   return keys.size === conns.length
-    ? { kind: 'selected', sql: { kind: 'sql', connections: [first, ...rest] } }
+    ? { kind: 'selected', sql: { kind: 'sql', connections: [first, ...rest], gaps } }
     : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
 }
 
