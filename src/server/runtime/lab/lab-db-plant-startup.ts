@@ -61,7 +61,6 @@ import {
   dbUnreachable,
   declaredServerEngine,
   type ContainerMeta,
-  dsnAliasAnchors,
   expandServerSiblingDatabases,
   inspectContainerMeta,
   type LabDbGap,
@@ -71,6 +70,7 @@ import {
   serverConnection,
   shortId,
 } from './lab-db-anchor.ts'
+import { dsnAliasAnchors } from './lab-db-anchor-peers.ts'
 import type { CredentialPrincipal } from './lab-db-plant-credential-principal.ts'
 import {
   type IdentityOutcome,
