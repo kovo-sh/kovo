@@ -39,6 +39,7 @@ import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts
 import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
+import { kvmGuestShape } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import { captureTemplate } from '../src/server/runtime/lab/vm/vm-template-builder.ts'
 import {
   VM_RAM_STAGE,
@@ -200,8 +201,8 @@ test(
         frozen = await dbDigest(engine, signal)
       },
       guest: {
-        ...{ shape: { cpus: 2, memoryMiB: 1536 }, ...VM_GUEST_PORTS },
-        agentKey,
+        shape: kvmGuestShape(ports.host.arch, { cpus: 2, memoryMiB: 1536 }),
+        ...{ ...VM_GUEST_PORTS, agentKey },
       },
       target,
     })
@@ -288,7 +289,8 @@ test(
     t.after(() => scope.dispose())
     const { ports, agentKey, left, record } = await hostPorts(scope)
     const guest = {
-      ...{ shape: { cpus: 1, memoryMiB: 512 }, ...VM_GUEST_PORTS },
+      shape: kvmGuestShape(ports.host.arch, { cpus: 1, memoryMiB: 512 }),
+      ...VM_GUEST_PORTS,
       agentKey: randomBytes(32), // not the guest's: its replies never verify
     }
     const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1') }

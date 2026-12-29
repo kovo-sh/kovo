@@ -118,14 +118,18 @@ function nameReader(persona: ResolvedPersona) {
   const { handle, privilege, roleLabel, tenantRef } = persona
   const signIn = persona.loginConfig?.email?.trim() ?? ''
   const [local = ''] = signIn.split('@')
-  const labels = [privilege, roleLabel, tenantRef].map(label => spaced(label ?? '').trim())
+  const labels = [privilege, roleLabel, tenantRef].map(label => spaced(label ?? ''))
   // An account called `admin` is no way to tell its name from its role.
   const names = [local, handle]
-    .map(name => spaced(name).trim())
-    .filter(name => name !== '')
-    .filter(
-      name => !labels.some(label => label !== '' && (label.includes(name) || name.includes(label))),
-    )
+    .map(spaced)
+    .filter(name => name.trim() !== '' && !labels.includes(name))
+  /** Whether `text` has the name anywhere but in a label: the tenant `user-ada` does not name `ada`, `Signed in as ada` does. */
+  const isNamedBy = (text: string, name: string): boolean => {
+    let rest = spaced(text)
+    for (const label of labels.filter(label => label.includes(name)))
+      while (rest.includes(label)) rest = rest.replace(label, ' | ')
+    return rest.includes(name)
+  }
   const placeholder = `[persona:${handle}:secret]`
   return (said: string): { readonly text: string; readonly raw: string; readonly own: boolean } => {
     const raw = signIn === '' ? said : said.replaceAll(placeholder, signIn)
@@ -140,7 +144,7 @@ function nameReader(persona: ResolvedPersona) {
     return {
       text,
       raw,
-      own: text !== said || names.some(name => spaced(raw).includes(` ${name} `)),
+      own: text !== said || names.some(name => isNamedBy(raw, name)),
     }
   }
 }

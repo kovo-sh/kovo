@@ -10,6 +10,7 @@ import {
 } from './lab-proxy-spec.ts'
 import { LAB_BRIDGE_POOL_CIDR } from './sandbox-rule-dns.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
+import { LOGGED } from './sandbox-rule-log-driver.ts'
 
 // ===========================================================================
 // Writable database overlays & container run argv
@@ -322,6 +323,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   for (const alias of aliases) args.push('--network-alias', alias)
   if (input.resolver.kind === 'lab_sinkhole') args.push('--dns', input.resolver.ip)
   args.push('--user', containerUser, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges')
+  args.push(...LOGGED)
   if (input.readOnly !== false) args.push('--read-only')
   args.push('--tmpfs', '/tmp:rw,nosuid,nodev,size=64m')
   for (const spec of input.writableTmpfs ?? []) args.push('--tmpfs', spec)

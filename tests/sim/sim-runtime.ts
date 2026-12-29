@@ -67,6 +67,13 @@ export interface SimRuntime extends HostRuntime {
 
 const eventLoopTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
+/**
+ * A turn that blocks in the loop's poll phase, where real I/O is still served as it lands, for at most the 1 ms a timer
+ * can wait. An immediate never lets the loop block: a settle spinning on them takes a whole core from the very worker
+ * thread it waits for, which on a loaded host multiplies the wait.
+ */
+const blockingTurn = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 1))
+
 const isTimer = (resource: string): boolean => resource === 'Timeout'
 
 /**
@@ -157,11 +164,12 @@ export function createSimRuntime(seed: number): SimRuntime {
     if (baseline === null) throw new Error('SimRuntime: settled before run()')
     const startedMs = performance.now()
     let idleTurns = 0
+    let busy = false
     while (idleTurns < QUIESCENT_TURNS) {
-      await eventLoopTurn()
+      await (busy ? blockingTurn() : eventLoopTurn())
       stats.turns += 1
       const { timers, others } = resourcesBeyond(baseline)
-      const busy = others > 0
+      busy = others > 0
       if (busy) stats.busyTurns += 1
       idleTurns = busy ? 0 : idleTurns + 1
       if (idleTurns === QUIESCENT_TURNS && timers !== attributed.size)

@@ -761,7 +761,7 @@ export function saveKernelInputSnapshot(
   // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`), so the per-capsule
   // ceiling bounds the persisted post-CAS `snapshot_json` bytes; the run store admits the capsule's full persisted bytes
   // (JSON + bodies new to the run) against the run's storage ceiling BEFORE writing (`KisRunStorageRefusal`).
-  const { tree, exchanges } = externalizeKisExchanges(recordKernelCall(clean))
+  const { tree, exchanges } = externalizeKisExchanges(recordKernelCall(clean), texts.digested)
   const snapshotJson = JSON.stringify({
     ...(tree as Record<string, unknown>),
     codec: KIS_CAS_CODEC,

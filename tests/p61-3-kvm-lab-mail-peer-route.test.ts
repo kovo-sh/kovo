@@ -573,8 +573,10 @@ for (const oobState of ['idle', 'active'] as const)
     ]
     const sidecar = (name: string, alias: string, ...rest: string[]) =>
       podman('run', '--detach', '--name', name, '--network-alias', alias, ...hardened, ...rest)
+    // Its log is read below: in a file of its own, no other output on the host can crowd it out.
+    const ownLog = ['--log-driver', 'k8s-file']
     const peers = await Promise.all([
-      sidecar(mail, 'sidecar-mail', '--expose', '1025', image, 'python3', '/mail.py'),
+      sidecar(mail, 'sidecar-mail', ...ownLog, '--expose', '1025', image, 'python3', '/mail.py'),
       sidecar(idp, 'sidecar-idp', '--expose', '9000', image, 'python3', '/idp.py'),
       sidecar(oob, 'sidecar-oob', '--volume', `${oobDir}:/run/oob`, ...oobRuns),
     ])

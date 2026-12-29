@@ -37,7 +37,11 @@ const host: Parameters<typeof eligibleOn>[0] = {
   vm: {
     kind: 'kvm_snapshot',
     ...{ qemu: launcher, qemuImg: launcher, socat: launcher },
-    ...{ firmwareDir: '/fw', guestImage: { path: '/guest.qcow2', sha256: 'a'.repeat(64) } },
+    ...{ arch: 'x86_64', firmwareDir: '/fw' },
+    guestImage: {
+      ...{ path: '/guest.qcow2', sha256: 'a'.repeat(64) },
+      boot: { kind: 'boot_sector' },
+    },
   },
   agentKey: Buffer.alloc(32, 7),
 }

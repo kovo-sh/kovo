@@ -62,6 +62,7 @@ import type { DockerRunner } from './lab-proxy-spec.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import type { Sha256Hex } from './lab-s0-universe.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
+import { LOGGED, UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { sha256OfFile } from './vm/vm-template-store.ts'
 
@@ -477,7 +478,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     const argv = [
       ...['run', '--rm', '--pull=never', '--name', init, '--network', 'none', '--user', spec.user],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
-      ...['--tmpfs', '/tmp', ...labels],
+      ...['--tmpfs', '/tmp', ...labels, ...UNLOGGED],
       ...restore.env.flatMap(entry => ['--env', entry]),
       ...['--mount', `type=volume,source=${volume},target=${spec.dataMount}`, ...binds],
       ...['--entrypoint', 'sh', '--', spec.image, '-c', restore.script],
@@ -578,6 +579,7 @@ function clonedServerRunArgs(
     ...spec.aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--user', spec.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', ...tmpfs, ...labelArgs(io, input.runId, adapter.names.cloneRole)],
+    ...LOGGED,
     ...['--mount', `type=volume,source=${input.volume},target=${spec.dataMount}`],
     ...['--entrypoint', entrypoint, '--', spec.image, ...args],
   ]

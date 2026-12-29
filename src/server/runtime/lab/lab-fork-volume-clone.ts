@@ -43,6 +43,7 @@ import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
+import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -257,6 +258,7 @@ async function runCloneHelper(
   const argv = [
     ...['run', '--rm', '--pull=never', '--name', name, '--network', 'none', '--user', into.user],
     ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...labels],
+    ...UNLOGGED,
     ...['--entrypoint', 'sh'],
     ...['--mount', `${source},target=${LAB_VOLUME_CLONE_SOURCE},readonly`],
     ...['--mount', volumeMount(into.volumeName, into.dataDir)],

@@ -7,12 +7,13 @@
  *
  * Every remembered value is a pure function of its source, so a memo changes no output. Synchronous, zero I/O of its own.
  */
+import { isStringOneByteRepresentation } from 'node:v8'
 import { redact } from '../../redact.ts'
 import { KIS_TEXT_MEMO_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { tryParseJson } from '../coding-prove/prove-handle-subst.ts'
 import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 import { sealedSpansOf } from './kis-fingerprint.ts'
-import { VerifiedKisBody } from './kis-v3-store-codec.ts'
+import { type KisBodyDigester, VerifiedKisBody } from './kis-v3-store-codec.ts'
 
 export interface KisTextWork {
   /** `redact()` with no named secret. */
@@ -30,6 +31,8 @@ export interface KisTextWork {
     source: string | object,
     read: () => readonly string[],
   ) => readonly string[]
+  /** The SHA-256 of a body a capsule cites: the same bodies are cited again by every later proof of the run. */
+  readonly digested: KisBodyDigester
   /**
    * One stored `kis_exchanges` body, through `read` until it was digest-verified once: a row is content-addressed and
    * never rewritten. An absent or corrupt body is never remembered.
@@ -50,14 +53,21 @@ export const DIRECT_TEXT_WORK: KisTextWork = Object.freeze({
   ],
   isJson: (text: string) => tryParseJson(text) !== undefined,
   credentials: (_grain: string, _source: string | object, read: () => readonly string[]) => read(),
+  digested: VerifiedKisBody.of,
   storedBody: (_runId: string, sha256: string, read: () => string | null) => {
     const body = read()
     return body === null ? null : VerifiedKisBody.verify(sha256, body)
   },
 })
 
-const BYTES_PER_CHAR = 2
-const bytesOf = (text: string): number => text.length * BYTES_PER_CHAR
+/** Below this, looking a text up saves nothing worth the entry it would hold. */
+const MEMO_MIN_TEXT_BYTES = 16
+/** Whether working `text` anew costs about as much as remembering it. */
+export const isTrivialText = (text: string): boolean => text.length < MEMO_MIN_TEXT_BYTES
+
+/** What the engine holds for `text`: one byte per character, two once any character is outside Latin-1. */
+const bytesOf = (text: string): number =>
+  isStringOneByteRepresentation(text) ? text.length : text.length * 2
 const listBytesOf = (texts: readonly string[]): number =>
   texts.reduce((n, text) => n + bytesOf(text), 0)
 
@@ -72,7 +82,8 @@ interface Known {
 /**
  * {@link DIRECT_TEXT_WORK} remembered per source, for the lifetime of its one owner (a run's kernel-snapshot port). It
  * admits values until it holds `maxBytes`, then works new ones from scratch: a run's history is re-read in the same order
- * by every proof, so evicting an old text would only lose the next proof's first hit.
+ * by every proof, so evicting an old text would only lose the next proof's first hit. Room goes to costly work alone: a
+ * trivial text is never held, and a cheap reading never makes the memo hold a source it does not hold already.
  */
 export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisTextWork {
   let held = 0
@@ -83,6 +94,8 @@ export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisText
   }
   const texts = new Map<string, Known>()
   const objects = new WeakMap<object, Known>()
+  /** By content: a capsule's body and the row read back for it are one entry, charged once. */
+  const digests = new Map<string, VerifiedKisBody>()
   const bodies = new Map<string, VerifiedKisBody>()
   const knownOf = (source: string | object): Known | undefined =>
     typeof source === 'string' ? texts.get(source) : objects.get(source)
@@ -97,8 +110,16 @@ export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisText
     if (typeof source === 'string') texts.set(source, known)
     else objects.set(source, known)
   }
+  const digested: KisBodyDigester = body => {
+    const hit = digests.get(body)
+    if (hit !== undefined) return hit
+    const found = DIRECT_TEXT_WORK.digested(body)
+    if (admits(bytesOf(body))) digests.set(body, found)
+    return found
+  }
   return {
     redact: text => {
+      if (isTrivialText(text)) return DIRECT_TEXT_WORK.redact(text)
       const hit = knownOf(text)?.redacted
       if (hit !== undefined) return hit
       const redacted = DIRECT_TEXT_WORK.redact(text)
@@ -106,6 +127,7 @@ export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisText
       return redacted
     },
     keptRuns: text => {
+      if (isTrivialText(text)) return DIRECT_TEXT_WORK.keptRuns(text)
       const hit = knownOf(text)?.keptRuns
       if (hit !== undefined) return hit
       const runs = DIRECT_TEXT_WORK.keptRuns(text)
@@ -113,11 +135,9 @@ export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisText
       return runs
     },
     isJson: text => {
-      const hit = knownOf(text)?.isJson
-      if (hit !== undefined) return hit
-      const isJson = DIRECT_TEXT_WORK.isJson(text)
-      remember(text, 0, k => (k.isJson = isJson))
-      return isJson
+      const known = knownOf(text)
+      if (known === undefined) return DIRECT_TEXT_WORK.isJson(text)
+      return (known.isJson ??= DIRECT_TEXT_WORK.isJson(text))
     },
     credentials: (grain, source, read) => {
       const hit = knownOf(source)?.credentials?.get(grain)
@@ -128,13 +148,15 @@ export function kisTextMemo(maxBytes: number = KIS_TEXT_MEMO_MAX_BYTES): KisText
       )
       return found
     },
+    digested,
     storedBody: (runId, sha256, read) => {
       const key = `${runId}\0${sha256}`
       const hit = bodies.get(key)
       if (hit !== undefined) return hit
-      const verified = DIRECT_TEXT_WORK.storedBody(runId, sha256, read)
-      if (verified !== null && admits(bytesOf(key) + bytesOf(verified.body)))
-        bodies.set(key, verified)
+      const body = read()
+      if (body === null) return null
+      const verified = VerifiedKisBody.verify(sha256, body, digested)
+      if (digests.has(verified.body) && admits(bytesOf(key))) bodies.set(key, verified)
       return verified
     },
   }

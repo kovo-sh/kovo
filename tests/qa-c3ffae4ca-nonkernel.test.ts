@@ -54,7 +54,8 @@ function labExec(file: string, statements: string[]): DbPlantExecutor {
       if (argv[0] === 'inspect')
         return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
       assertSandboxRuleArgv(argv, 'lab')
-      if (argv[2] === 'od') return execFileSync('od', argv.slice(3), { encoding: 'utf8' })
+      if (argv[2] === 'od' || argv[2] === 'test')
+        return execFileSync(argv[2], argv.slice(3), { encoding: 'utf8' })
       const db = new DatabaseSync(argv.at(-2)!)
       try {
         const sql = argv.at(-1)!

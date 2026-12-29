@@ -1,5 +1,7 @@
 /**
- * The clean-twin fuzzer's worker pool (`scripts/lib/clean-twin-worker-pool.mts`), structurally (no timing):
+ * The clean-twin fuzzer's worker pool (`scripts/lib/clean-twin-worker-pool.mts`), structurally (no timing). Every
+ * "pool equals in-thread" case computes its lane twice, so it runs on the smallest recorded subjects: the equality is
+ * about the partition, and the fuzzers' own suites judge the whole corpus. The pool's threads work while this one does.
  * - the fuzz lane on the pool is exactly one `fuzzCleanTwins` pass over the same fixtures;
  * - a job that throws rejects with `PoolJobThrew` (a deterministic fault, CLI exit 2) and its worker keeps serving;
  * - the TP-invariance run split by side on the pool is exactly one in-thread `runFuzz`;
@@ -99,7 +101,11 @@ writeFileSync(
 
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
-const { causal } = loadAllCorpusSeeds()
+const bySize = <T extends { readonly subject: unknown }>(seeds: readonly T[]): T[] => {
+  const size = new Map(seeds.map(s => [s, JSON.stringify(s.subject).length]))
+  return seeds.toSorted((a, b) => size.get(a)! - size.get(b)!)
+}
+const causal = bySize(loadAllCorpusSeeds().causal)
 const SAMPLED = { kind: 'sampled', seed: 1 } as const
 /** The fixtures of a one-fixture fuzz job: 1 while the pool still serves. */
 const servesOne = async (): Promise<number> =>
@@ -113,10 +119,9 @@ test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same
   const again = { fixture: 'again', subject: first.subject }
   const copy = { fixture: 'copy', subject: structuredClone(first.subject) }
   const fixtures = [first, again, ...rest, copy]
-  assert.deepEqual(
-    (await runFuzzShards(pool, fixtures, SAMPLED)).fuzz,
-    fuzzCleanTwins(fixtures, evaluateFuzzSubject),
-  )
+  const pooled = runFuzzShards(pool, fixtures, SAMPLED)
+  const whole = fuzzCleanTwins(fixtures, evaluateFuzzSubject)
+  assert.deepEqual((await pooled).fuzz, whole)
   // A baseline that does not confirm keeps its own name under both fixtures too.
   const refused = { kind: 'kis', snapshot: { facts: [], claims: {} } } as const
   const misses = [
@@ -148,24 +153,27 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
 })
 
 test('the Tier-B check on the pool, one job per seed, equals one in-thread tierBCheck over the same seeds', async () => {
-  const seeds = modelSeedsOf(causal).slice(0, 2)
-  const report = await runTierBShards(pool, seeds, 'sampled')
-  assert.deepEqual(report, tierBCheck(seeds, IN_MEMORY_EVALUATORS))
+  const seeds = bySize(modelSeedsOf(causal)).slice(0, 2)
+  const pooled = runTierBShards(pool, seeds, 'sampled')
+  const whole = tierBCheck(seeds, IN_MEMORY_EVALUATORS)
+  const report = await pooled
+  assert.deepEqual(report, whole)
   assert.ok(report.seeds === 2 && report.checked > 0)
+  assert.deepEqual(report.unrealizedAxioms, [])
   // A full plan also judges the stored bytes.
-  assert.deepEqual(
-    await runTierBShards(pool, seeds.slice(0, 1), 'full'),
-    tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS),
-  )
+  const pooledFull = runTierBShards(pool, seeds.slice(0, 1), 'full')
+  const wholeFull = tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS)
+  assert.deepEqual(await pooledFull, wholeFull)
   assert.deepEqual(await runTierBShards(pool, [], 'full'), tierBCheck([], MODEL_EVALUATORS))
 })
 
 test('the TP-invariance run on the pool, one job per side, equals one in-thread runFuzz over the same fixtures', async () => {
   const all = discoverFixtures(loadCorpus(REPO))
-  const fixtures = (['tp', 'fp'] as const).flatMap(s => all.filter(f => f.side === s).slice(0, 4))
+  const fixtures = (['tp', 'fp'] as const).flatMap(s => all.filter(f => f.side === s).slice(0, 2))
   const opts = { combos: true, exhaustive: false, seed: GATE_SEED }
-  const pooled = await runFuzzOnPool(pool, fixtures, opts)
+  const pooling = runFuzzOnPool(pool, fixtures, opts)
   const whole = runFuzz(fixtures, kernelEvaluate, opts)
+  const pooled = await pooling
   /** The run with its rows in one fixed order: the pool lists one side after the other. */
   const ordered = (run: FuzzRun) => ({
     ...run,

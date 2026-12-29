@@ -2,7 +2,8 @@
  * PREENQUEUE-GATE-RESERVE a (lib/pool-gate-reserve-demand.mts): a pre-enqueue check borrows a live merge-gate lease's
  * reserved cores only while no merge gate is waiting; a queued ticket counts only while it could claim a gate now (a
  * free train pipeline slot, narrowed to claimable queued tickets). A missing / unreadable queue, an uncountable claim
- * group, a coding worker and the merge_checks_first kovo-worker-3 keep the reservation. Real process: `node scripts/pool-scheduler.mjs pick` against
+ * group and a coding worker keep the reservation; the merge_checks_first kovo-worker-3 holds a check back while it runs a
+ * gate, whatever the train holds. Real process: `node scripts/pool-scheduler.mjs pick` against
  * a fixed pool (KOVO_POOL_PROBE_FIXTURE, no ssh), a temp lease ledger and a temp merge-train queue dir
  * (KOVO_STATE_DIR); the coding-worker rule also runs in process against `gateReserveInflight` directly.
  */
@@ -213,7 +214,7 @@ test('real process: an emergency ticket or an uncountable claim group keeps the 
   )
 })
 
-test('real process: the merge_checks_first kovo-worker-3 refuses a pre-enqueue check whatever the train holds', t => {
+test('real process: the merge_checks_first kovo-worker-3 holds a pre-enqueue check while it runs a gate, whatever the train holds', t => {
   const GATE_NODE = 'kovo-worker-3'
   const { pick, writeQueue } = fixture(t, GATE_NODE)
   const gate = pick('merge-gate', '--lease-pid', String(process.pid))
@@ -221,8 +222,11 @@ test('real process: the merge_checks_first kovo-worker-3 refuses a pre-enqueue c
   for (const states of [[], ['queued']]) {
     writeQueue(queue(states))
     const check = pick('pre-enqueue-check', '--dry-run')
-    assert.equal(check.decision.action, 'refuse', `train ${states}`)
-    assert.equal(check.decision.reason, 'node_role_gate_only')
+    assert.equal(check.decision.action, 'wait', `train ${states}`)
+    assert.equal(check.decision.reason, 'node_gate_running')
+    const coding = pick('coding-worker', '--dry-run')
+    assert.equal(coding.decision.action, 'refuse', `train ${states}`)
+    assert.equal(coding.decision.reason, 'node_role_gate_only')
   }
 })
 

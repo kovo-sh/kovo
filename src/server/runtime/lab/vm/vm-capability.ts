@@ -1,17 +1,19 @@
 /**
  * Can this host fork labs from a VM snapshot? Either `kvm_snapshot` (Linux) or `hvf_snapshot` (Apple Silicon) with every
  * pinned artifact resolved, or `cold_docker_only` with the one typed reason; there is no software-emulation (TCG)
- * fallback. The probe only opens `/dev/kvm`, stats the artifacts and hashes the guest image: it starts none of them and
- * downloads nothing. On Apple Silicon, which has no such device, it also reads one `sysctl`.
+ * fallback. The probe only opens `/dev/kvm`, stats the artifacts and hashes the guest image (and the kernel and initrd
+ * beside it, if it boots by them): it starts none of them and downloads nothing. On Apple Silicon, which has no such
+ * device, it also reads one `sysctl`.
  */
-import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
+import { constants } from 'node:fs'
 import { access, open } from 'node:fs/promises'
 import { channel } from 'node:diagnostics_channel'
 import { join } from 'node:path'
 import { assertNever } from '../../../../shared/run-status.ts'
 import type { VmAccel, VmArch } from '../sandbox-rule-vm.ts'
 import { runHostToolCapture } from './vm-guest-engine.ts'
+import { vmGuestImageProblem } from './vm-guest-image.ts'
+import type { VmGuestImageFiles } from './vm-guest-image.ts'
 import type { VmLauncher } from './vm-machine-spec.ts'
 
 const CHANNELS = {
@@ -31,12 +33,14 @@ export type ColdDockerOnlyReason =
   | 'guest_image_missing'
 
 interface SnapshotArtifacts {
+  /** The CPU of this host, and so of every guest on it. */
+  readonly arch: VmArch
   readonly qemu: VmLauncher
   readonly qemuImg: VmLauncher
   readonly socat: VmLauncher
   /** QEMU's data directory (SeaBIOS, option ROMs). */
   readonly firmwareDir: string
-  readonly guestImage: { readonly path: string; readonly sha256: string }
+  readonly guestImage: VmGuestImageFiles
 }
 
 export type HostVmCapability =
@@ -55,8 +59,8 @@ export interface HostVmProbeInput {
   readonly kvmDevice: string
   /** Root of the unpacked artifact tree (`usr/bin/`, `usr/share/qemu/`; with musl also `lib/`, `usr/lib/`). */
   readonly artifactRoot: string
-  /** The guest image and the SHA-256 it must have. */
-  readonly guestImage: { readonly path: string; readonly sha256: string }
+  /** The guest image, what boots it, and the SHA-256 each file must have. */
+  readonly guestImage: VmGuestImageFiles
 }
 
 const errorCode = (err: unknown): string =>
@@ -157,17 +161,6 @@ async function firstUnusable(paths: readonly string[], mode: number): Promise<st
   return null
 }
 
-async function imageProblem(image: HostVmProbeInput['guestImage']): Promise<string | null> {
-  const hash = createHash('sha256')
-  try {
-    for await (const chunk of createReadStream(image.path)) hash.update(chunk as Buffer)
-  } catch (err) {
-    return `${image.path}: ${errorCode(err)}`
-  }
-  const actual = hash.digest('hex')
-  return actual === image.sha256 ? null : `${image.path}: SHA-256 ${actual}, want ${image.sha256}`
-}
-
 async function probe(
   input: HostVmProbeInput,
   hvSupport: () => Promise<string>,
@@ -188,7 +181,7 @@ async function probe(
   if (qemu !== null) return cold('qemu_missing', qemu)
   const socat = await firstUnusable([bin('socat')], constants.X_OK)
   if (socat !== null) return cold('socat_missing', socat)
-  const image = await imageProblem(input.guestImage)
+  const image = await vmGuestImageProblem(input.guestImage, new AbortController().signal)
   if (image !== null) return cold('guest_image_missing', image)
 
   const launcher = (name: string, env: VmLauncher['env']): VmLauncher => ({
@@ -197,6 +190,7 @@ async function probe(
   })
   return {
     kind: `${accel}_snapshot`,
+    arch,
     qemu: launcher(qemuName, qemuEnv),
     qemuImg: launcher('qemu-img', qemuEnv),
     socat: launcher('socat', {}),

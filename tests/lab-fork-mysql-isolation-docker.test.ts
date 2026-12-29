@@ -146,7 +146,10 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
     if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
   })
   const signal = AbortSignal.timeout(280_000)
-  const hardened = ['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
+  const hardened = [
+    ...['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+    ...['--log-driver', 'json-file'],
+  ]
   const labels = labRunLabels(runId)
   const liveNet = `kovo-lab-livenet-${runId}`
   await docker(

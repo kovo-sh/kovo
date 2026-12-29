@@ -16,11 +16,13 @@ import { maxHeaderSize } from 'node:http'
 import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { z } from 'zod'
+import { assertNever } from '../../../../shared/run-status.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { ENGINE_ENDPOINT } from '../lab-cgroup-resolver.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
 import type { DockerRunner } from '../lab-proxy-spec.ts'
+import type { VmMachineShape } from './vm-machine-spec.ts'
 
 export interface VmGuestAgentTarget {
   /** The `127.0.0.1` port QEMU forwards to the guest agent. */
@@ -47,6 +49,7 @@ type VmGuestOperation =
   | { readonly op: 'clock_step'; readonly realtimeNs: string }
   | { readonly op: 'clock_read' }
   | { readonly op: 'vmgenid_read' }
+  | { readonly op: 'generation_reset'; readonly generationId: string }
   | ({ readonly op: 'app_route' } & VmGuestAppRoute)
   | ({ readonly op: 'peer_route' } & VmGuestPeerRoute)
   | { readonly op: 'docker_forward' }
@@ -208,13 +211,39 @@ export function readVmGuestClock(
   return clock(target, () => ({ op: 'clock_read' }), signal)
 }
 
-/** The generation id the guest kernel sees (lowercase): equal to the clone's own `vmgenid` once it has reseeded. */
+/** The generation id the guest kernel sees (lowercase): equal to the VM's own once it has reseeded. */
 export async function readVmGuestGenerationId(
   target: VmGuestAgentTarget,
   signal: AbortSignal,
 ): Promise<string> {
   const reply = await ask(target, { op: 'vmgenid_read' }, generationReply, signal)
   return reply.generationId.toLowerCase()
+}
+
+/**
+ * Give the guest the generation id QEMU has no device for on its board, and reseed its kernel RNG with it. An x86_64 guest
+ * has read it from its `vmgenid` device: nothing is sent. Rejects when the guest refuses the id or does not report it back,
+ * since siblings would then share one random state.
+ */
+export async function sendVmGuestGeneration(
+  target: VmGuestAgentTarget,
+  { arch = 'x86_64' }: VmMachineShape,
+  generationId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  switch (arch) {
+    case 'x86_64':
+      return
+    case 'aarch64': {
+      await ask(target, { op: 'generation_reset', generationId }, acceptedReply, signal)
+      const reported = await readVmGuestGenerationId(target, signal)
+      if (reported !== generationId)
+        throw new Error(`the guest reports generation ${reported}, not ${generationId}`)
+      return
+    }
+    default:
+      return assertNever(arch, 'VM arch')
+  }
 }
 
 /** Point the guest's app port at one container; clones of the guest wake with the same route. */

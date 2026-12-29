@@ -76,8 +76,9 @@
  * test timeout over 55 s (36 h to 2026-12-29); a red head throws the second gate away. Once the head's gate settled green
  * they gate together, with whatever is waiting by then; behind a red one they join its retest or gate as the next head
  * (a red head that halves the size leaves the overflow for the batch after, as it always did). A ticket one claim would
- * leave behind (over the size, another kernel class or gate lane, one that gates alone) or a critical one ends the wait
- * at once.
+ * leave behind (over the size, another kernel class, gate lane or Docker side, one that gates alone) or a critical one
+ * ends the wait at once. So waiting tickets of both Docker sides start a second gate, stacked on the head's tip: a head
+ * that goes red in its Docker suite discards that one candidate once, like any red head, and its tickets gate next.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a

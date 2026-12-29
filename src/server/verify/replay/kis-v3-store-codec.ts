@@ -36,7 +36,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/
 const kisExchangeDigest = (body: string): string =>
   createHash('sha256').update(body, 'utf8').digest('hex')
 
-/** A `kis_exchanges` body that was digested and matched. {@link VerifiedKisBody.verify} is its only mint. */
+/** One body and the SHA-256 of it. {@link VerifiedKisBody.of} is its only mint, so the pair always matches. */
 export class VerifiedKisBody {
   readonly sha256: string
   readonly body: string
@@ -44,11 +44,22 @@ export class VerifiedKisBody {
     this.sha256 = sha256
     this.body = body
   }
-  static verify(sha256: string, body: string): VerifiedKisBody {
-    if (kisExchangeDigest(body) !== sha256) throw new KisExchangeIntegrityError('digest_mismatch')
-    return new VerifiedKisBody(sha256, body)
+  static of(body: string): VerifiedKisBody {
+    return new VerifiedKisBody(kisExchangeDigest(body), body)
+  }
+  /** `body` as the one `sha256` cites; `digested` may answer from an equal body that was already digested. */
+  static verify(
+    sha256: string,
+    body: string,
+    digested: KisBodyDigester = VerifiedKisBody.of,
+  ): VerifiedKisBody {
+    const found = digested(body)
+    if (found.sha256 !== sha256) throw new KisExchangeIntegrityError('digest_mismatch')
+    return found
   }
 }
+/** The digest of one body, by its content alone. */
+export type KisBodyDigester = (body: string) => VerifiedKisBody
 
 /** Run-scoped lookup of one `kis_exchanges` body by digest (`null` = absent); a raw text is digested on every lookup. */
 export type KisExchangeResolver = (sha256: string) => string | VerifiedKisBody | null
@@ -100,15 +111,18 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
  * small-leaved parsed `responseJson` facts thus persists O(facts) reference bytes, each fact body once per run.
  * The root and the structural slots of tagged records (`map.entries` pairs, `set.values`, `object.value`) stay inline
  * so the tag decoder reads its shape unchanged. Deterministic: equal trees yield byte-identical output and the same
- * deduplicated blob list (first-seen, post-order).
+ * deduplicated blob list (first-seen, post-order), whichever `digested` answers.
  */
-export function externalizeKisExchanges(encoded: unknown): {
+export function externalizeKisExchanges(
+  encoded: unknown,
+  digested: KisBodyDigester = VerifiedKisBody.of,
+): {
   readonly tree: unknown
   readonly exchanges: KisExchangeBlob[]
 } {
   const exchanges = new Map<string, KisExchangeBlob>()
-  const cite = (tag: string, body: string): Record<string, unknown> => {
-    const sha256 = kisExchangeDigest(body)
+  const cite = (tag: string, text: string): Record<string, unknown> => {
+    const { sha256, body } = digested(text)
     if (!exchanges.has(sha256)) exchanges.set(sha256, { sha256, body })
     return { $kis: tag, sha256 }
   }

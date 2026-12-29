@@ -22,7 +22,11 @@ import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
-import { mountedSpellingsOf } from '../engine/coding-swarm/mounted-source-spelling.ts'
+import {
+  mountedSpellingsOf,
+  placeOf,
+  type MountedSpelling,
+} from '../engine/coding-swarm/mounted-source-spelling.ts'
 import {
   copySurfaceCheckpoint,
   readSurfaceCheckpoint,
@@ -114,26 +118,33 @@ const asOneSession = ({ operations, mounts }: RestorableSurface): RestorableSurf
 const isProved = ({ proofs }: SurfaceOperationRecord): boolean =>
   proofs.some(p => isOwnFact(p) && p.verdict.kind !== 'host_unarmed')
 
+/** One route of the report; `record` is `null` for a mounted operation nothing named or sent on its own. */
+interface CountedRoute extends MountedSpelling {
+  readonly origin: CanonicalOrigin
+}
+
+const routeKeyOf = ({ origin, operation }: CountedRoute): string => placeOf(origin, operation.key)
+
 /**
- * Reads the one operation a route counts as. Source spells a route without the prefix the app mounts it under, so
+ * Reads the operations a route counts as. Source spells a route without the prefix the app mounts it under, so
  * `/users` and `/en/users` are one route: the prefixed one, where requests arrive. They are one only when the app's
- * answers showed it (`mountedSpellingsOf`). A route nobody requested stays its own and is listed: a page and an API
- * route can have the same name. So does a spelling that a proof judged.
+ * answers showed it (`mountedSpellingsOf`). Served under several mounts it is one route per mount, each requested and
+ * proved on its own. A route no mount has on record stays its own and is listed: a page and an API route can have the
+ * same name. So does a spelling that a proof judged.
  */
-function countedRouteOf({
+function countedRoutesOf({
   operations,
   mounts,
-}: RestorableSurface): (o: SurfaceOperationRecord) => SurfaceOperationRecord {
-  const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
-  return o => {
-    let at = o
-    // Each step puts a mount in front, so the path grows until no longer spelling is on record.
-    for (;;) {
-      const next = isProved(at) ? null : (mountedSpellingOf(at)?.record ?? null)
-      if (next === null) return at
-      at = next
-    }
+}: RestorableSurface): (o: SurfaceOperationRecord) => readonly CountedRoute[] {
+  const spellingsOf = mountedSpellingsOf(operations, mounts)
+  // Each step puts a mount in front, so the path grows until no longer spelling is on record.
+  const countedAs = (o: SurfaceOperationRecord): readonly CountedRoute[] => {
+    const { origin, operation } = o.identity
+    const mounted = isProved(o) ? [] : spellingsOf(o)
+    if (mounted.every(m => m.record === null)) return [{ origin, operation, record: o }]
+    return mounted.flatMap(m => (m.record === null ? [{ origin, ...m }] : countedAs(m.record)))
   }
+  return countedAs
 }
 
 /** The operations this run sent a request to: one an answer or a judged proof shows, or a recorded exchange reached. */
@@ -161,13 +172,13 @@ function coverageSurfaceOf(
   { observed, secrets }: Pick<RunCoverageSummaryInput, 'observed' | 'secrets'>,
 ): RunCoverageSurface {
   const surface = asOneSession(saved)
-  const countedAs = countedRouteOf(surface)
   const requestedKeys = requestedKeysOf(surface.operations, observed)
-  const found = [...new Set(surface.operations.filter(isFound).map(countedAs))]
-  const isOneOrigin = new Set(found.map(o => o.identity.origin)).size <= 1
+  const counted = surface.operations.filter(isFound).flatMap(countedRoutesOf(surface))
+  const found = [...new Map(counted.map(r => [routeKeyOf(r), r])).values()]
+  const isOneOrigin = new Set(found.map(r => r.origin)).size <= 1
   const notRequested = found
-    .filter(o => !requestedKeys.has(o.identity.key))
-    .map(({ identity: { origin, operation } }) => {
+    .filter(r => !requestedKeys.has(routeKeyOf(r)))
+    .map(({ origin, operation }) => {
       const { method, path } = splitLeadOperationKey(operation.key)
       return { method, address: isOneOrigin ? path : `${origin}${path}` }
     })
@@ -177,7 +188,7 @@ function coverageSurfaceOf(
     kind: 'recorded',
     found: found.length,
     requested: found.length - notRequested.length,
-    proved: found.filter(isProved).length,
+    proved: found.filter(r => r.record !== null && isProved(r.record)).length,
     notRequested,
   }
 }

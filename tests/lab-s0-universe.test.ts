@@ -195,7 +195,16 @@ test('real engine: ready only once every port accepts on the bridge', async t =>
       [
         ...['run', '-d', '--pull=never', '--name', name, '--network', network, ...labels],
         ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
-        ...['--read-only', '--', LAB_PROXY_IMAGE_DEFAULT, 'node', '-e', js],
+        ...[
+          '--read-only',
+          '--log-driver',
+          'json-file',
+          '--',
+          LAB_PROXY_IMAGE_DEFAULT,
+          'node',
+          '-e',
+          js,
+        ],
       ],
       signal,
     )

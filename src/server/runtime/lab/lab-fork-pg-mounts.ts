@@ -33,7 +33,14 @@ import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { composeServiceOf, labelsOfDoc, standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { readEngineList } from './lab-engine-list.ts'
+import {
+  containerGone,
+  listContainers,
+  listThenInspect,
+  readEngineList,
+  settledListing,
+} from './lab-engine-list.ts'
+import type { ListedContainer } from './lab-engine-list.ts'
 import { canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
 import type { ImmutableContainerFacts, LabForkMountCache } from './lab-fork-mount-cache.ts'
@@ -133,7 +140,8 @@ async function otherMountSource(
   } catch (err) {
     signal.throwIfAborted()
     if (other.owner === 'protected' || !volumeGone(err)) throw err
-    if ((await listedIds(exec, signal)).includes(other.containerId)) throw err
+    const now = await listContainers(exec, 'any', signal)
+    if (now.some(({ id }) => id === other.containerId)) throw err
     return 'vanished'
   }
 }
@@ -432,16 +440,6 @@ function mountsOfRead(
   return { kind: 'attested', mounts, services }
 }
 
-/** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
-async function listedIds(exec: DbPlantExecutor, signal: AbortSignal): Promise<string[]> {
-  const ps = ['ps', '--all', '--quiet', '--no-trunc']
-  assertSandboxRuleArgv(ps, 'lab')
-  return (await exec.run(ps, signal))
-    .split('\n')
-    .map(line => line.trim())
-    .filter(id => id !== '')
-}
-
 /** Whether engine id `id` (full, as `ps --no-trunc` lists it) is `ref`, a full or 12-hex short id. */
 const isId = (id: string, ref: string): boolean => id === ref || shortId(id) === ref
 
@@ -450,23 +448,33 @@ const isProtected = (id: string, protectedIds: ReadonlySet<string>): boolean =>
   [...protectedIds].some(ref => isId(id, ref))
 
 /** The listed ids but `primary`'s. */
-const othersOf = (ids: readonly string[], primary: { readonly id: string }): string[] =>
-  ids.filter(id => !isId(id, primary.id))
+const othersOf = (listed: readonly ListedContainer[], primary: { readonly id: string }): string[] =>
+  listed.flatMap(({ id }) => (isId(id, primary.id) ? [] : [id]))
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-/**
- * Whether an engine CLI rejection is the engine's own answer that a container no longer exists (Docker `No such
- * container`, Podman `no such container` / `no such object`); a daemon error, timeout or abort never is.
- */
-export function containerGone(err: unknown): boolean {
-  // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown container id — Docker / Podman
-  return /no such (container|object)/i.test(errDetail(err))
-}
 
 /** Whether an engine CLI rejection is the engine's own answer that a volume does not exist. */
 // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown volume name — Docker / Podman
 const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(err))
+
+/** Every one of `ids` as one `inspect` answers it, in order; an answer that attests one of them otherwise throws. */
+async function inspectBatch(
+  exec: DbPlantExecutor,
+  ids: readonly string[],
+  mountCache: LabForkMountCache,
+  signal: AbortSignal,
+): Promise<readonly ReadContainer[]> {
+  const argv = ['inspect', '--type', 'container', ...ids]
+  assertSandboxRuleArgv(argv, 'lab')
+  const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
+  if (!Array.isArray(docs) || docs.length !== ids.length)
+    throw new Error(`inspect answered ${ids.length} containers otherwise`)
+  return ids.map((id, at) => {
+    const container = readInspected(docs[at], id, mountCache)
+    if ('unattested' in container) throw new Error(container.unattested)
+    return container
+  })
+}
 
 /**
  * The mounts of every container, running or stopped, but the fork's live `primary` (which every fork already shares) and this run's
@@ -477,7 +485,7 @@ const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(e
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
  * Containers are listed afresh every time; only those `mountCache` does not know are inspected (all of them when `read`
- * is `live`), in one batch. A batch the engine rejects ONLY because a container no longer exists (an unrelated container
+ * is `live`), in one batch ({@link listThenInspect}). A batch the engine rejects ONLY because a container no longer exists (an unrelated container
  * removed between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
@@ -488,37 +496,33 @@ export async function otherContainerMounts(
   exec: DbPlantExecutor,
   input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
-  const { primary, mountCache, signal } = input
+  const { primary, protectedIds, mountCache, signal } = input
+  let listings = 0
+  let cached: ReadonlyMap<string, ReadContainer> = new Map()
   try {
-    const listed = await listedIds(exec, signal)
-    mountCache.retainListed(listed)
-    const others = othersOf(listed, primary)
-    const cached = readCached(others, input)
-    const unread = others.filter(id => !cached.has(id))
-    const inspected = new Map<string, ReadContainer>()
-    if (unread.length === 0) return mountsOfRead(others, cached, inspected, input)
-    const inspect = ['inspect', '--type', 'container', ...unread]
-    assertSandboxRuleArgv(inspect, 'lab')
-    let batch: string
-    try {
-      batch = await exec.run(inspect, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      if (!containerGone(err)) return { kind: 'unattested', detail: errDetail(err) }
-      return await inspectEachLive(exec, input)
-    }
-    const docs = JSON.parse(batch.trim()) as unknown
-    if (!Array.isArray(docs) || docs.length !== unread.length)
-      return {
-        kind: 'unattested',
-        detail: `inspect answered ${unread.length} containers otherwise`,
-      }
-    for (const [at, id] of unread.entries()) {
-      const container = readInspected(docs[at], id, mountCache)
-      if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
-      inspected.set(id, container)
-    }
-    return mountsOfRead(others, cached, inspected, input)
+    const { listed, read } = settledListing(
+      await listThenInspect({
+        list: async () => {
+          const now = await listContainers(exec, 'any', signal)
+          mountCache.retainListed(now.map(({ id }) => id))
+          const lost = [...protectedIds].filter(ref => !now.some(({ id }) => isId(id, ref)))
+          if (listings++ > 0 && lost.length > 0)
+            throw new Error(`protected container ${lost.join(', ')} is gone`)
+          return now
+        },
+        select: now => {
+          const others = othersOf(now, primary)
+          cached = readCached(others, input)
+          return others.filter(id => !cached.has(id))
+        },
+        inspect: ids => inspectBatch(exec, ids, mountCache, signal),
+        afterRefusal: 'fresh_listing',
+        isProtected: id => isProtected(id, protectedIds),
+        signal,
+      }),
+    )
+    const inspected = new Map(read.map(container => [container.id, container]))
+    return mountsOfRead(othersOf(listed, primary), cached, inspected, input)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
@@ -622,56 +626,4 @@ export async function primaryMountDrift(
   const access = drifted.readOnly ? 'read-only' : 'writable'
   const lost = `primary ${primary.name} no longer holds its ${access} mount at ${drifted.target}`
   return moved('fork_primary_drifted', lost)
-}
-
-/**
- * {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container: every
- * container the cache does not know inspected on its own, side by side, then one `ps` confirming all that answered
- * `no such` are gone.
- */
-async function inspectEachLive(
-  exec: DbPlantExecutor,
-  input: OtherContainerMountsInput,
-): Promise<OtherContainerMounts> {
-  const { primary, protectedIds, mountCache, signal } = input
-  const listed = await listedIds(exec, signal)
-  mountCache.retainListed(listed)
-  const lost = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
-  if (lost.length > 0)
-    return { kind: 'unattested', detail: `protected container ${lost.join(', ')} is gone` }
-  const others = othersOf(listed, primary)
-  const cached = readCached(others, input)
-  const unread = others.filter(id => !cached.has(id))
-  const answers = await Promise.allSettled(
-    unread.map(async id => {
-      const inspect = ['inspect', '--type', 'container', id]
-      assertSandboxRuleArgv(inspect, 'lab')
-      return exec.run(inspect, signal)
-    }),
-  )
-  signal.throwIfAborted()
-  const inspected = new Map<string, ReadContainer>()
-  const vanished = new Map<string, string>()
-  for (const [at, id] of unread.entries()) {
-    const answer = answers[at]
-    if (answer.status === 'rejected') {
-      const detail = errDetail(answer.reason)
-      if (isProtected(id, protectedIds) || !containerGone(answer.reason))
-        return { kind: 'unattested', detail: `container ${id}: ${detail}` }
-      vanished.set(id, detail)
-      continue
-    }
-    const docs = JSON.parse(answer.value.trim()) as unknown
-    if (!Array.isArray(docs) || docs.length !== 1)
-      return { kind: 'unattested', detail: `inspect answered container ${id} otherwise` }
-    const container = readInspected(docs[0], id, mountCache)
-    if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
-    inspected.set(id, container)
-  }
-  if (vanished.size > 0) {
-    const still = new Set(await listedIds(exec, signal))
-    for (const [id, detail] of vanished)
-      if (still.has(id)) return { kind: 'unattested', detail: `listed container ${id}: ${detail}` }
-  }
-  return mountsOfRead(others, cached, inspected, input)
 }

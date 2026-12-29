@@ -1,6 +1,7 @@
 /**
  * What a snapshot-fork guest is made of, before it runs: the image it boots, hashed again right before every capture
- * ({@link assertGuestImageIntact}: the capability probe is only read once per process), and the run's container images.
+ * ({@link assertGuestImageIntact}: the capability probe is only read once per process), and the run's container images. One
+ * built for another CPU never enters an aarch64 guest, which has no emulator ({@link imagesForGuest}).
  *
  * Offline image staging into a snapshot-fork guest: the host engine writes one archive per image and the guest's engine
  * loads it over its forwarded socket, so a guest without internet never pulls. Both argv pass
@@ -10,28 +11,42 @@
 import { channel } from 'node:diagnostics_channel'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { assertNever } from '../../../../shared/run-status.ts'
 import {
   resolveWorkerDockerHost,
   workerDockerCliEnv,
 } from '../../sandbox/worker-backend-portability.ts'
 import { assertImageStageArgv } from '../sandbox-rule-image-stage.ts'
 import type { ImageStageSide } from '../sandbox-rule-image-stage.ts'
+import type { VmArch } from '../sandbox-rule-vm.ts'
+import { assertSandboxRuleArgv } from '../sandbox-rule.ts'
 import { assertSafeLabImageReference } from '../lab-proxy-spec.ts'
 import { errorText, runHostToolCapture } from './vm-guest-engine.ts'
 import type { KvmSnapshotHost, VmGuestEngine } from './vm-guest-engine.ts'
-import { sha256OfFile } from './vm-template-store.ts'
+import { vmGuestImageProblem } from './vm-guest-image.ts'
 
-/** One message per cached image the host's engine could not save, so the guest goes without it: `{ by, image, detail }`. */
+/** One message per cached image the guest goes without, unsaved by the host's engine or of another CPU: `{ by, image, detail }`. */
 const cachedImageNotStaged = channel('lab.fork.snapshot_cached_image_not_staged')
 
-/** Throws unless the guest image still is the one that was pinned. */
+/** Throws unless the guest image, and the kernel that boots it, still are the ones that were pinned. */
 export async function assertGuestImageIntact(
   image: KvmSnapshotHost['guestImage'],
   signal: AbortSignal,
 ): Promise<void> {
-  const actual = await sha256OfFile(image.path, signal)
-  if (actual !== image.sha256)
-    throw new Error(`guest image ${image.path}: SHA-256 ${actual}, want ${image.sha256}`)
+  const problem = await vmGuestImageProblem(image, signal)
+  if (problem !== null) throw new Error(`guest image ${problem}`)
+}
+
+/** Run an already admitted `argv` on the engine `env` names. */
+function engineCli(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string> {
+  const cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
+  if (!cliEnv.DOCKER_HOST?.startsWith('unix:///'))
+    throw new Error('image staging needs an engine on a local Unix socket')
+  return runHostToolCapture(['docker', ...argv], cliEnv, signal)
 }
 
 async function stage(
@@ -41,10 +56,65 @@ async function stage(
   signal: AbortSignal,
 ): Promise<string> {
   assertImageStageArgv(argv, side)
-  const cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
-  if (!cliEnv.DOCKER_HOST?.startsWith('unix:///'))
-    throw new Error('image staging needs an engine on a local Unix socket')
-  return runHostToolCapture(['docker', ...argv], cliEnv, signal)
+  return engineCli(argv, env, signal)
+}
+
+/** The run's images: those its stack needs, and those it may need. */
+interface RunImages {
+  readonly images: readonly string[]
+  readonly cachedImages: readonly string[]
+}
+
+/** Throws unless the host's engine says `image` is built for arm64, the one architecture an aarch64 guest is sure to run. */
+async function assertArm64Image(
+  image: string,
+  hostEnv: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<void> {
+  const argv = ['image', 'inspect', '--format', '{{.Architecture}}', image]
+  assertSandboxRuleArgv(argv, 'lab')
+  const architecture = (await engineCli(argv, hostEnv, signal)).trim()
+  if (architecture !== 'arm64')
+    throw new Error(
+      `arch_mismatch: image ${image} is built for "${architecture}", the guest runs arm64`,
+    )
+}
+
+/**
+ * Which of the run's images its guest can run, asked before any VM starts. One the stack needs that is built for another CPU
+ * throws `arch_mismatch`, and the run forks by cold Docker; such a cached one is reported and left out. The images of an
+ * x86_64 guest are not asked about.
+ */
+export async function imagesForGuest(
+  input: RunImages & {
+    readonly arch: VmArch
+    readonly hostEnv: NodeJS.ProcessEnv
+    readonly signal: AbortSignal
+  },
+): Promise<RunImages> {
+  const { arch, images, hostEnv, signal } = input
+  switch (arch) {
+    case 'x86_64':
+      return { images, cachedImages: input.cachedImages }
+    case 'aarch64':
+      break
+    default:
+      return assertNever(arch, 'VM arch')
+  }
+  const needed = new Set(images)
+  for (const image of needed) await assertArm64Image(image, hostEnv, signal)
+  const cachedImages: string[] = []
+  for (const image of new Set(input.cachedImages)) {
+    if (needed.has(image)) continue
+    try {
+      await assertArm64Image(image, hostEnv, signal)
+      cachedImages.push(image)
+    } catch (err) {
+      signal.throwIfAborted()
+      cachedImageNotStaged.publish({ by: 1, image, detail: errorText(err) })
+    }
+  }
+  return { images, cachedImages }
 }
 
 /** The guest's own ref of every staged image, by the ref the host's engine knows it under. */

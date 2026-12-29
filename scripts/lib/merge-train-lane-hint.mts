@@ -10,6 +10,15 @@
  * NON_KERNEL_SWEEP_LIMIT consecutive claims that passed over a ready FULL ticket, the FULL tickets lead
  * (`consecutiveFullSweeps` on the queue file). A ticket without a hint (enqueued before the hint, by a path that does
  * not classify, or unclassifiable) behaves as today: it rides either class and never forces a split.
+ *
+ * Docker side (DOCKER-BATCHES a): a ticket `needsDocker` when its own diff makes the landing run a live-Docker suite
+ * (merge-train-git-facts.mts `branchLaneFacts`). One such member puts its whole batch behind that suite, and a red or
+ * hung one gates every member again: four batches in one morning, half of one batch's members with no Docker suite of
+ * their own (2026-12-29). So a claim holds one side only, its lead ticket's (`sameLaneAndDocker`); a ticket without the
+ * fact rides either.
+ * No sweep counter guards the side left behind. Unlike the kernel and FULL classes, neither side is ever preferred: the
+ * lead is the oldest ticket of its lane and class, so a waiting ticket is passed over only by the older ones, and the
+ * lane rotation and the age boost carry it up from a lower lane as they do any ticket.
  */
 
 /** A ticket's gate lane hint: `full` = the full fast suite, `scoped` = a scoped (or skipped) fast suite. */
@@ -49,11 +58,41 @@ export function gateLaneOrder<T extends GateHinted>(
   return lead.filter((_, i) => hints[i] !== passedOver)
 }
 
-/** `tickets` without the ones hinted other than the first hinted ticket's class (unhinted tickets always stay). */
-export function sameGateLane<T extends GateHinted>(tickets: readonly T[]): readonly T[] {
-  const hints = tickets.map(ticketGateLane)
-  const lane = hints.find(h => h !== null) ?? null
-  return lane === null ? tickets : tickets.filter((_, i) => hints[i] === null || hints[i] === lane)
+type DockerHinted = { readonly needsDocker?: unknown }
+
+/** A ticket's recorded Docker side (null when unknown); an illegal value fails closed like `ticketGateLane`. */
+export function ticketNeedsDocker(e: DockerHinted): boolean | null {
+  const n = e.needsDocker
+  if (n === undefined || n === null) return null
+  if (typeof n === 'boolean') return n
+  throw new Error(`merge-train ticket has an illegal needsDocker '${String(n)}'`)
+}
+
+/**
+ * Admits, ticket by ticket, the ones that may share a claim: the first admitted ticket with a gate lane sets the claim's
+ * lane, the first with a Docker side its side, and a later one of the other lane or side is refused.
+ */
+export function claimMates(): (e: GateHinted & DockerHinted) => boolean {
+  let lane: GateLaneHint | null = null
+  let docker: boolean | null = null
+  return e => {
+    const [l, d] = [ticketGateLane(e), ticketNeedsDocker(e)]
+    if (
+      (l !== null && lane !== null && l !== lane) ||
+      (d !== null && docker !== null && d !== docker)
+    )
+      return false
+    lane ??= l
+    docker ??= d
+    return true
+  }
+}
+
+/** The `tickets` one claim may hold together: one gate lane and one Docker side, the first ticket's (it always stays). */
+export function sameLaneAndDocker<T extends GateHinted & DockerHinted>(
+  tickets: readonly T[],
+): readonly T[] {
+  return tickets.filter(claimMates())
 }
 
 /** Counter after claiming `claimed` (non-empty) from the lane's `picked`: 0 on a FULL claim, +1 when one waited. */
@@ -75,8 +114,13 @@ export function queueFullSweeps(q: { readonly consecutiveFullSweeps?: unknown })
   throw new Error(`merge-train queue has an illegal consecutiveFullSweeps '${String(n)}'`)
 }
 
-/** Claim log suffix: ` gate_lane=<full|scoped|-> full_sweeps=<n>` (`-`: no claimed ticket carries a hint). */
-export function gateLaneClaimTag(claimed: readonly GateHinted[], fullSweeps: number): string {
+/** Claim log suffix: ` gate_lane=<full|scoped|-> full_sweeps=<n> docker=<yes|no|->` (`-`: no claimed ticket carries it). */
+export function gateLaneClaimTag(
+  claimed: readonly (GateHinted & DockerHinted)[],
+  fullSweeps: number,
+): string {
   const lane = claimed.map(ticketGateLane).find(h => h !== null) ?? '-'
-  return ` gate_lane=${lane} full_sweeps=${fullSweeps}`
+  const docker = claimed.map(ticketNeedsDocker).find(n => n !== null)
+  const side = docker === undefined ? '-' : docker ? 'yes' : 'no'
+  return ` gate_lane=${lane} full_sweeps=${fullSweeps} docker=${side}`
 }
