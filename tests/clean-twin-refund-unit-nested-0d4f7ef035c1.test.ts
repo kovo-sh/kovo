@@ -9,6 +9,7 @@ import { test } from 'node:test'
 
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import {
+  NESTED_PAID_UNIT,
   NESTED_UNIT,
   R305_DV_VARIANTS,
 } from '../scripts/lib/clean-twin-mutators-r305-dv-refund-unit-nested-0d4f7ef035c1.mts'
@@ -55,6 +56,22 @@ test("TP twin: the order's units of measure beside a refund list without a unit 
   const row = { id: 're_1', amount_cents: 14_000 }
   assert.equal(confirms({ refunds: { data: [row] } }, items), true)
   assert.equal(confirms({ refunds: [{ ...row, currency: 'EUR' }] }, items), true)
+})
+
+test('the paid side: every nested shape confirms in the currency of the order and rejects in another', () => {
+  const verdict = (shape: keyof typeof NESTED_PAID_UNIT, unit: string): boolean => {
+    const read = (refunded_cents: number): string =>
+      JSON.stringify(NESTED_PAID_UNIT[shape](unit, { id: '1001', currency: 'USD', refunded_cents }))
+    const bodies: Readonly<Record<string, string>> = { r_base: read(0), r_fin: read(12_000) }
+    return replayCase({
+      ...PIN,
+      exchanges: PIN.exchanges.map(x => ({ ...x, body: bodies[x.id] ?? x.body })),
+    }).confirmed
+  }
+  for (const shape of Object.keys(NESTED_PAID_UNIT) as (keyof typeof NESTED_PAID_UNIT)[]) {
+    assert.equal(verdict(shape, 'usd'), true, shape)
+    assert.equal(verdict(shape, 'GBP'), false, shape)
+  }
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(p => Object.hasOwn(R305_DV_VARIANTS, p.name))
