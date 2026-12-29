@@ -29,7 +29,7 @@
  * `--critical-reason`, a red main (`main-red.lock` in the gate dir), a lease that is wholly merge-train tooling
  * (merge-train-priority.mts `isTrainToolingDiff`), and (NEVER-AGAIN a, superseding BACKPRESSURE-2's "a post-merge P0
  * fix parks") every queue-unblocking repair run (`repairClassOf`): a conflict repair (`targetBranch` / `remerge-*`), a
- * post-merge P0 fix (`closesPostReviews` / `fix-p0-*` / `r305-close-*`) or a flaky-test fix (`fix-flaky-*`). Any other
+ * post-merge P0 fix (`fix-p0-*`) or a flaky-test fix (`fix-flaky-*`). Any other
  * `--priority critical` run (TD-FASTTRACK b, `critical_priority`; the dispatcher defaults its reason to `p0`) is
  * admitted too. Each branch landing after a park releases one parked
  * run (priority, then oldest park), except that while over target every 5th such landing is held (QUEUE-DRAIN a, merge-train-pressure-ledger.mts); a landing
@@ -113,7 +113,6 @@ const LIVE_TICKET_STATES = ['queued', 'in_flight'] as const
 const REPAIR_STREAM_PREFIXES: readonly (readonly [string, RepairClass])[] = [
   ['remerge-', 'conflict_repair'], // coordinator conflict re-merge of a train-rejected branch
   ['fix-p0-', 'post_merge_p0'], // post-merge-p0-id.mts fix-forward streams
-  ['r305-close-', 'post_merge_p0'], // kernel-post-merge-review.mts R3-05 closer branches
   ['fix-flaky-', 'flaky_fix'], // flaky-test-ledger.mts `flakyStream`
 ]
 type Env = NodeJS.ProcessEnv
@@ -143,17 +142,15 @@ export interface AdmitRequest {
   readonly repair: RepairClass | null
 }
 
-/** The structured repair facts of one run (kovo-dispatch: the job / node target and its post-review closes). */
+/** The structured repair facts of one run (kovo-dispatch: the job / node target). */
 export interface RepairFacts {
   readonly stream: string
   readonly targetBranch: string | null
-  readonly closesPostReviews: readonly string[]
 }
 
 /** NEVER-AGAIN (a): the run's repair class from its structured fields, else its stream's producer prefix. */
 export function repairClassOf(f: RepairFacts): RepairClass | null {
   if (f.targetBranch !== null) return 'conflict_repair'
-  if (f.closesPostReviews.length > 0) return 'post_merge_p0'
   return REPAIR_STREAM_PREFIXES.find(([prefix]) => f.stream.startsWith(prefix))?.[1] ?? null
 }
 
@@ -579,8 +576,7 @@ function parseAdmit(values: Record<string, string | boolean | undefined>): Admit
     .filter(Boolean)
   const stream = requireStream(str('stream'))
   const repair =
-    parseRepairClass(str('repair-class')) ??
-    repairClassOf({ stream, targetBranch: null, closesPostReviews: [] })
+    parseRepairClass(str('repair-class')) ?? repairClassOf({ stream, targetBranch: null })
   return { stream, priority, mode: parseMode(str('mode')), criticalReason, lease, repair }
 }
 

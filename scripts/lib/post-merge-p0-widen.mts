@@ -30,8 +30,7 @@
  * or retries (the ledger close follows). An unlanded commit is not progress when the gate failed: such an attempt
  * still gets its widened retry when the worker asked for one. A failed attempt whose signature (`p0FailureSignature`: the last PRE_ENQUEUE_FAIL's failing
  * files + first assertion line) repeats the streak's previous failed attempt stops automatic retry: `p0_needs_owner`
- * + POST_MERGE_P0_UNOWNED (repeat-signature reason), once. A kernel-lane infra stall (`isKernelLaneInfraStall` on the
- * attempt's own verdict) never spends an attempt: nothing is ledgered.
+ * + POST_MERGE_P0_UNOWNED (repeat-signature reason), once.
  *
  * Infra fault (retryable, never terminal): an attempt that never wrote a worker RESULT (pool unavailable, timeout,
  * OOM: `no-result`), never spawned (`spawn-error`), or whose outcome could not be read (`decide-fault`: a throw while
@@ -94,7 +93,6 @@ import {
 } from './post-merge-review-p0.mts'
 import { gitOut } from './merge-infra-git.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
-import { parentPostReviewsProblem } from './kovo-dispatch-review-commit.mts'
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs'))) as {
@@ -339,23 +337,14 @@ async function widenPlanFor(
     return { kind: 'ineligible', reason: 'first attempt argv has no --dag manifest', requested }
   let plan: P0WidenPlan
   let brief: { template: string; text: string }
-  let closesPostReviews: readonly string[] = []
   try {
     const dagPath = isAbsolute(firstDag) ? firstDag : join(repo, firstDag)
     const [node] = JSON.parse(readFileSync(dagPath, 'utf8')) as Array<{
       promptFile: string
       lease: string[]
-      closesPostReviews?: unknown
     }>
     if (!node || !Array.isArray(node.lease))
       return { kind: 'ineligible', reason: `widen plan: ${dagPath} has no leased node`, requested }
-    // The widened retry closes the same parent post-reviews as the first attempt (writeP0DagManifest).
-    if (node.closesPostReviews !== undefined) {
-      const problem = parentPostReviewsProblem(node.closesPostReviews)
-      if (problem)
-        return { kind: 'ineligible', reason: `widen plan: ${dagPath}: ${problem}`, requested }
-      closesPostReviews = node.closesPostReviews as string[]
-    }
     plan = p0WidenLease(node.lease, request.paths, {
       repo,
       leadId: id,
@@ -383,7 +372,7 @@ async function widenPlanFor(
   const generated = generatedBriefRawTerms(brief.text, { stream: p0WidenedStream(id) })
   writeGeneratedBrief(promptFile, generated.text)
   const stream = p0WidenedStream(id)
-  writeP0DagManifest(dagFile, { stream, promptFile, lease: plan.lease, closesPostReviews })
+  writeP0DagManifest(dagFile, { stream, promptFile, lease: plan.lease })
   const kernel = argv.includes('--allow-kernel') || plan.kernel
   const rawEvidence = generated.allowRawSecurityTerms
   return {
@@ -436,10 +425,6 @@ export async function superviseP0Attempts(
       appendP0Log(stateDir, line)
       deps.say(line)
     }
-    if (stall.laneInfra)
-      return say(
-        `${head} spent=0 reason=kernel review lane infra fault, not counted: ${stall.verdict}`,
-      )
     const signature = p0FailureSignature(
       readFileSync(logFile).subarray(attemptOffset).toString('utf8'),
     )

@@ -15,7 +15,7 @@
  */
 import { type BlFileScan, type BlSource, isBlScannedPath, scanBlSources } from './bl-audit-debt.mts'
 import { GateGitReadError, gateGitRead } from './gate-git.mts'
-import { catFileBlobs } from './kernel-post-review-scan.ts'
+import { catFileBlobs } from './gate-git.mts'
 import { gitBlobOid } from './static-program-cache.mts'
 
 const DEFAULT_BASE_REF = 'origin/main'

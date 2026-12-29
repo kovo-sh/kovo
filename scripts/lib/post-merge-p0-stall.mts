@@ -18,7 +18,6 @@ import type { DispatchObservation } from './merge-train-orphan-dispatch.mts'
 import type { MergeTrainTicket } from './merge-train-queue-store.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import type { FoldedOwner } from './post-merge-review-ledger.mts'
-import { isKernelLaneInfraStall } from './post-merge-p0-retry-schedule.mts'
 
 /** Where a progressed fix branch stands in the merge train. */
 export type P0TrainPresence =
@@ -34,18 +33,13 @@ export interface P0Stall {
   verdict: string
   /** Redaction-free raw tail of the dispatch log (the caller redacts + caps it). */
   tail: string
-  /**
-   * The attempt's own last failure is the kernel lane's infra fault (`isKernelLaneInfraStall`): paced, never a counted
-   * reclaim. Only an `attempt` slice can say so: a whole-log read may quote an older attempt's line (fail closed).
-   */
-  laneInfra: boolean
 }
 
 /**
  * The bytes of the append-only per-id dispatch log one attempt owns (post-merge-p0-dispatch.mts `AttemptLog`):
  *   attempt       from its `p0_dispatched` row's `logOffset` (the ledger fold, `p0AttemptSlice`);
  *   whole_log     the offset is unknown (a pre-offset `p0_dispatched` row, a claim with no ledgered owner rows, or a
- *                 log outside the P0 ledger): read in full, never an infra excuse;
+ *                 log outside the P0 ledger): read in full;
  *   undispatched  no `p0_dispatched` since the latest ledgered claim: that attempt printed no dispatcher verdict.
  */
 export type P0AttemptSlice =
@@ -175,7 +169,7 @@ const FAILED_TOKEN = /\b[A-Z][A-Z0-9_]*FAILED\b/
 export function readP0Stall(slice: P0AttemptSlice, tailChars: number): P0Stall {
   if (slice.kind === 'undispatched') {
     const why = '(no dispatcher start since the latest claim)'
-    return { verdict: why, tail: why, laneInfra: false }
+    return { verdict: why, tail: why }
   }
   let text: string
   try {
@@ -183,14 +177,13 @@ export function readP0Stall(slice: P0AttemptSlice, tailChars: number): P0Stall {
     text = (slice.kind === 'attempt' ? bytes.subarray(slice.offset) : bytes).toString('utf8')
   } catch (err) {
     const why = `(dispatch log unreadable: ${String((err as Error)?.message ?? err)})`
-    return { verdict: why, tail: why, laneInfra: false }
+    return { verdict: why, tail: why }
   }
   const lines = text.split('\n').map(l => l.replace(/\s+/g, ' ').trim())
   const last = (re: RegExp) => lines.findLast(l => re.test(l)) ?? null
   const picked = [last(FAILED_TOKEN), last(DONE_LINE)].filter((l): l is string => l !== null)
   const verdict = [...new Set(picked)].join(' | ') || '(no dispatcher verdict line)'
-  const laneInfra = slice.kind === 'attempt' && isKernelLaneInfraStall(verdict)
-  return { verdict, tail: text.slice(-tailChars).trim() || '(empty dispatch log)', laneInfra }
+  return { verdict, tail: text.slice(-tailChars).trim() || '(empty dispatch log)' }
 }
 
 export const p0StalledLine = (id: string, stream: string, reason: string): string =>

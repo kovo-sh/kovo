@@ -5,16 +5,13 @@
  *
  *   - no kernel-lane file in `main...<sha>`: enqueue, no child runs;
  *   - else the merge train's own range verdict (`trainKernelReview`: a covering `Reviewed-by:`, or only format- /
- *     emit-equivalent edits) in a scratch worktree at `--sha`, plus no open `Post-review: pending` trailer (that ID names a
- *     review nobody ran);
+ *     emit-equivalent edits) in a scratch worktree at `--sha`;
  *   - a red verdict refuses (not retryable: dispatch the branch with --kernel-review); a run that reached no verdict
  *     refuses as retryable, never a pass.
  */
 import { existsSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isTrainSpecialPath, kernelLaneOf } from './kernel-lane.mts'
-import { spawnSync } from 'node:child_process'
-import { stampedPendingProblem } from './kovo-dispatch-kernel-review-gates.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
@@ -66,12 +63,7 @@ export function runEnqueueKernelLane(
       const special = files.filter(isTrainSpecialPath)
       const review = trainKernelReview({ worktree: wt, baseRef: KERNEL_REVIEW_BASE, special })
       if (!review.ok) return refuse(review.kind === 'infra_fault', review.note)
-      const stamped = stampedPendingProblem({
-        worktree: wt,
-        spawnSync,
-        env: env as NodeJS.ProcessEnv,
-      })
-      return stamped ? refuse(false, stamped) : { kind: 'enqueue' }
+      return { kind: 'enqueue' }
     },
     err => refuse(true, `scratch worktree at ${sha.slice(0, SHORT)}: ${err}`),
   )

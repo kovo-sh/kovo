@@ -198,13 +198,10 @@ function behavioralFixThenStrayCosmetic(t: { after: (fn: () => void) => void }, 
   return { kr, cli }
 }
 
-test('Kernel-cosmetic precedence: a stray claim on a branch covered by Post-review: pending passes via the post-review lane', (t) => {
-  const { kr, cli } = behavioralFixThenStrayCosmetic(t, 'Post-review: pending oracle-status-guard')
-  assert.equal(kr.ok, true, kr.violations.join('; '))
-  assert.equal(kr.required, true)
-  assert.deepEqual(kr.kernelFilesTouched, [KERNEL_FILE])
-  assert.deepEqual(kr.postReviewPending, ['oracle-status-guard'])
-  assert.equal(cli.status, 0, cli.stderr)
+test('Kernel-cosmetic precedence: Post-review: pending is no review, so the behavioral claim FAILS CLOSED', (t) => {
+  const lane = 'Post-review: pending oracle-status-guard'
+  const { kr, cli } = behavioralFixThenStrayCosmetic(t, lane)
+  assertCosmeticFailClosed(lane, kr, cli)
 })
 
 test('Kernel-cosmetic precedence: a stray claim on a branch covered by a valid Reviewed-by passes via the reviewed lane', (t) => {
@@ -264,7 +261,7 @@ test('parseKernelCosmeticTrailer: absent / claimed / malformed', () => {
 
 const TWIN_RULE = 'scripts/lib/kernel-review-tp-twin.ts'
 const MONITORED = 'src/server/verify/policy-corroboration/counterparty-witness.ts'
-const PENDING = 'Post-review: pending oracle-status-guard'
+const REVIEWED = 'Reviewed-by: claude-opus-5-5 veto-fp'
 
 /** A repo whose base carries the TP-twin rule module (unless `grandfathered`), and a gate run over base..HEAD. */
 function twinRepo(t: { after: (fn: () => void) => void }, { grandfathered = false } = {}) {
@@ -293,7 +290,7 @@ const twinCase = (side: 'fp' | 'tp', target: string) => ({
 const VETO_SOURCE = MUTATIONS[1]!.mutate(BASE_KERNEL_SOURCE)
 
 test('TP-twin parity: a kernel or verify veto pinned only by an FP case fails until its confirming twin lands', (t) => {
-  for (const [target, message] of [[KERNEL_FILE, `fix(kernel): veto\n\n${PENDING}`], [MONITORED, 'fix(review): veto']] as const) {
+  for (const [target, message] of [[KERNEL_FILE, `fix(kernel): veto\n\n${REVIEWED}`], [MONITORED, 'fix(review): veto']] as const) {
     const { commit, gate } = twinRepo(t)
     commit(message, { [target]: VETO_SOURCE, ...twinCase('fp', target) })
     const missing = gate()

@@ -94,14 +94,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('bundle shipping: a base HEAD lacks is shipped as an extra ref to the remote'),
   ],
   [
-    'scripts/lib/kernel-post-merge-review.mts#dispatchKernelPostReviews',
-    not('review scope: a commit main HEAD lacks has nothing to review (reverted: still reviewed)'),
-  ],
-  [
-    'scripts/lib/kernel-post-review-scan.ts#isStrictAncestorOrUnknown',
-    not('ordering: a review closer older than the pending commit cannot close it'),
-  ],
-  [
     'scripts/lib/kernel-reviewer-sessions.mts#isAncestor',
     not('review-session chains: a prior pass head must be an ancestor of HEAD'),
   ],
@@ -132,10 +124,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   [
     'scripts/lib/kovo-dispatch-resume-placement.mts#landedRepairSkip',
     debt('settles a merge-failed row as already-landed once its tip is on main'),
-  ],
-  [
-    'scripts/lib/kovo-dispatch-review-commit.mts#isStrictAncestor',
-    not('ordering: a review closer must come after the pending commit'),
   ],
   [
     'scripts/lib/kovo-dispatch-target-branch.mts#isAncestor',

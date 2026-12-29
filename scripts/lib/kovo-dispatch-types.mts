@@ -57,7 +57,6 @@ export interface DispatchJob
   readonly lane?: string
   readonly out?: string
   readonly kernelReview?: boolean
-  readonly closesPostReviews?: string[]
   readonly allowKernel?: boolean
   readonly autoEscalate?: boolean
   readonly allowProactiveCyber?: boolean

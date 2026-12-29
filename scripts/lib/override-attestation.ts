@@ -91,6 +91,38 @@ export function isConcreteReviewerModelId(modelId: string): boolean {
   return /[0-9]/.test(raw)
 }
 
+export interface ReviewedByTrailer {
+  reviewerModelId: string
+  reviewerFamily: string
+  bypassCaseId: string
+  raw: string
+}
+
+export function parseReviewedByTrailers(commitMessages: string): {
+  parsed: ReviewedByTrailer[]
+  malformed: string[]
+} {
+  const parsed: ReviewedByTrailer[] = []
+  const malformed: string[] = []
+  for (const raw of trailerValues(commitMessages, 'Reviewed-by')) {
+    if (!raw) continue
+    const tokens = raw.split(/\s+/).filter(Boolean)
+    const reviewerModelId = (tokens[0] ?? '').replace(/[,;:]+$/, '')
+    const bypassCaseId = (tokens[1] ?? '').replace(/[,;:]+$/, '')
+    if (tokens.length < 2 || reviewerModelId.length < 2 || bypassCaseId.length < 2) {
+      malformed.push(raw)
+      continue
+    }
+    parsed.push({
+      reviewerModelId,
+      reviewerFamily: extractModelFamily(reviewerModelId),
+      bypassCaseId,
+      raw,
+    })
+  }
+  return { parsed, malformed }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Expedited-kernel-fix: signed-operator authentication (K-03)
 // ------------------------------------------------------------------------------------------------

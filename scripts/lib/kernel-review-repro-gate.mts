@@ -1,6 +1,6 @@
 /**
  * Host-executed base-vs-HEAD repro gate of a kernel review: the pre-landing chain runs it through
- * kernel-review-repro-gate-cli.mts, `scripts/kernel-review-loop.mjs` in process. Only a P0 finding whose script this host
+ * kernel-review-repro-gate-cli.mts. Only a P0 finding whose script this host
  * saw answer differently with and without the change may block; every other finding is a non-blocking note.
  *
  * A P0 claim (`blocking_fp_regression` / `new_oracle_fp` / `lost_real_catch` / unclassified) must carry an inline `reproScript` (the

@@ -7,7 +7,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isTrainSpecialPath } from './kernel-lane.mts'
-import { kernelPostReviewId } from './kernel-post-merge-review-child-argv.mts'
 import { type FoldedFinding } from './post-merge-review-ledger.mts'
 
 /**
@@ -30,11 +29,9 @@ export type KernelSiblingP0 = Pick<FoldedFinding, 'reviewId' | 'file' | 'branch'
 export type SameKernelBranch = (a: KernelSiblingP0, b: KernelSiblingP0) => boolean
 
 /**
- * Two kernel P0s one review filed against one branch:
- *   - an async R3-05 review (`kernel-<id>`) reviews exactly one landing, so all its findings qualify, whatever file they
- *     name and even when that landing's branch ref is gone (`branch` null);
- *   - an 8-Rule review may cover a whole merge batch: both files are kernel files and both findings are blamed on the
- *     same single branch (null or a comma-joined list is an unresolved blame, never "the same branch").
+ * Two kernel P0s one review filed against one branch: a review may cover a whole merge batch, so both files are kernel
+ * files and both findings are blamed on the same single branch (null or a comma-joined list is an unresolved blame,
+ * never "the same branch").
  */
 export function sameKernelBranchIn(repo: string): SameKernelBranch {
   const kernel = (file: string): boolean => {
@@ -46,7 +43,6 @@ export function sameKernelBranchIn(repo: string): SameKernelBranch {
   }
   return (a, b) => {
     if (!a.reviewId || a.reviewId !== b.reviewId) return false
-    if (kernelPostReviewId(a.reviewId) !== null) return true
     const branch = a.branch?.trim()
     if (!branch || branch.includes(',') || branch !== b.branch?.trim()) return false
     return kernel(a.file) && kernel(b.file)

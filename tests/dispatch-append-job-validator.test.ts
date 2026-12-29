@@ -120,28 +120,21 @@ describe('--append runs the launch job validator', () => {
     assert.equal(viaDag.stderr, `[kovo-dispatch] error: ${message}\n`)
   })
 
-  it('the retired sync-review opt-in needs no reason and reaches no job, at launch and on --append', async () => {
+  it('the removed sync-review flag and job keys are refused, at launch and on --append', async () => {
     descriptor('run-sync')
-    const keys = { syncKernelReview: true, syncKernelReviewReason: 'release cut' }
-    for (const job of [{ syncKernelReview: true }, keys]) {
+    for (const job of [{ syncKernelReview: true }, { closesPostReviews: ['r305-abc'] }]) {
       const path = manifest('sync.json', { stream: 'sync-job', ...job })
-      const opts = parseDispatchArgs(['--dag', path], { env, cwd: REPO, notice: () => {} }) as {
-        jobs: Job[]
-      }
-      assert.deepEqual(
-        Object.keys(opts.jobs[0]!).filter(k => /sync/i.test(k)),
-        [],
-      )
+      const parse = () => parseDispatchArgs(['--dag', path], { env, cwd: REPO, notice: () => {} })
+      assert.throws(parse, new RegExp(`unknown .*${Object.keys(job)[0]}`))
     }
-    const single = ['--stream', 'sync-job', '--prompt-file', BRIEF]
-    const flags = ['--sync-kernel-review', '--sync-kernel-review-reason', 'release cut']
-    for (const extra of [flags.slice(0, 1), flags]) {
-      parseDispatchArgs([...single, ...extra], { env, cwd: REPO, notice: () => {} })
-      const r = await append('run-sync', ...single, ...extra, '--dry-run')
-      assert.equal(r.code, 0, r.stderr)
-      assert.match(r.stdout, /APPEND_DRY_RUN run_id=run-sync jobs=sync-job/)
-      assert.doesNotMatch(r.stderr, /SYNC_KERNEL_REVIEW/)
-    }
+    const single = ['--stream', 'sync-job', '--prompt-file', BRIEF, '--sync-kernel-review']
+    assert.throws(
+      () => parseDispatchArgs(single, { env, cwd: REPO, notice: () => {} }),
+      /--sync-kernel-review/,
+    )
+    const r = await append('run-sync', ...single, '--dry-run')
+    assert.equal(r.code, 2, r.stdout)
+    assert.match(r.stderr, /--sync-kernel-review/)
   })
 
   it('the runner re-check at pickup rejects a record that skipped the appender', () => {

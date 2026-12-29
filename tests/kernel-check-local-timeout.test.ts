@@ -1,5 +1,5 @@
 /**
- * A local kernel check honours `KernelCheckSpec.timeoutMs` in both R3-05 lanes, real processes in a temp git repo: a
+ * A local kernel check honours `KernelCheckSpec.timeoutMs` in the R3-05 lane, real processes in a temp git repo: a
  * hung checker child is killed at the timeout and never read as a verdict, and the host-wide `kernel-check` lock is free
  * for the lane's next check. Each hung stub ignores SIGTERM and prints a passing verdict if it is ever left to
  * finish, so an unapplied timeout shows as that pass. Only the timeout's length is shortened (`shortTimeout`).
@@ -12,7 +12,6 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { runPostMergeKernelLane } from '../scripts/lib/kernel-async-post-review.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 
 const LIB = fileURLToPath(new URL('../scripts/lib/', import.meta.url))
@@ -80,25 +79,7 @@ const shortTimeout = ((cmd: string, args: readonly string[], opts: SpawnSyncOpti
     opts.timeout === KERNEL_REVIEW_CHILD_TIMEOUT_MS ? { ...opts, timeout: 1000 } : opts,
   )) as typeof spawnSync
 
-test('post-merge lane: a hung range gate is an infra fault after its retry, never a pass', () => {
-  const { job, deps, lines } = fixture('post-merge-hung', { [CHECKER]: hanging({ ok: true }) })
-  const r = runPostMergeKernelLane(job, deps)
-  assert.equal(r.ok, false, lines.join('\n'))
-  assert.equal(!r.ok && r.kind, 'infra_fault', JSON.stringify(r))
-  // The retry took the same host-wide lock the killed first run held.
-  assert.ok(
-    lines.some(l => l.includes('KERNEL_POST_REVIEW_INFRA_RETRY job=s step=range-gate')),
-    lines.join('\n'),
-  )
-})
-
-test('post-merge lane twin: a range gate that answers in time still passes', () => {
-  const { job, deps, lines } = fixture('post-merge-ok', { [CHECKER]: printing({ ok: true }) })
-  const r = runPostMergeKernelLane(job, deps)
-  assert.equal(r.ok, true, JSON.stringify({ r, lines }))
-})
-
-test('sync chain: a hung checker proves nothing, and the next check runs on the released lock', () => {
+test('a hung checker proves nothing, and the next check runs on the released lock', () => {
   const { job, deps, lines } = fixture('sync', {
     [FORMAT_CHECKER]: hanging({ formatEquivalent: [KERNEL_FILE], behavioral: [] }),
     [CHECKER]: printing({

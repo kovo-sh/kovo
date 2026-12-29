@@ -27,7 +27,6 @@ import {
   p0RetryBudgets,
   p0RetrySchedule,
   p0RetryStreaks,
-  KERNEL_LANE_INFRA_FAULT_TOKEN,
 } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
@@ -57,7 +56,6 @@ const FAKE = [
   "writeFileSync(jobLog, process.env.RESULT_MARKER + Buffer.from(text).toString('base64') + '\\n')",
   "process.stdout.write('[kovo-dispatch] start\\n')",
   'process.stdout.write(`${stream} | implement | opus | local | ${code} | done | ${jobLog}\\n`)',
-  'if (widened) process.stdout.write(process.env.FAKE_LANE_W)',
   'process.stdout.write(`[kovo-dispatch] DAG_DONE exit=${code}\\n`)',
   'process.exitCode = code',
 ].join('\n')
@@ -78,7 +76,6 @@ function run(opts: {
   /** Does the widened retry commit on its branch? */
   widenedCommits?: boolean
   /** Does the widened retry end on the kernel lane's infra fault? */
-  laneFaultW?: boolean
   result: string
   exit: number
   resultW: string
@@ -179,9 +176,6 @@ function run(opts: {
         FAKE_RESULT_W: opts.resultW,
         FAKE_EXIT_W: String(opts.exitW),
         FAKE_COMMIT_W: opts.widenedCommits ? '1' : '0',
-        FAKE_LANE_W: opts.laneFaultW
-          ? `[kovo-dispatch] ${KERNEL_LANE_INFRA_FAULT_TOKEN} step=range-gate\n`
-          : '',
       },
     },
   )
@@ -285,12 +279,6 @@ test('a widened retry that adds nothing to a complete inherited fix is a failed 
     [['p0_attempt_failed', `${r.stream}-w`]],
   )
   assert.ok(['due', 'backoff'].includes(r.schedule.kind), JSON.stringify(r.schedule))
-})
-
-test('a kernel lane infra fault on inherited commits spends no attempt', () => {
-  const r = run({ ...WIDEN, firstCommitted: true, exitW: 1, laneFaultW: true })
-  const spent = r.records.map(x => x.kind).filter(k => /failed|needs_owner|fault/.test(k))
-  assert.deepEqual(spent, [])
 })
 
 test('inherited commits whose gate passes on the widened retry are progress', () => {

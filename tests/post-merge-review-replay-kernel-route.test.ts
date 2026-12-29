@@ -1,17 +1,12 @@
 /**
- * `check-post-merge-review.mts --replay-errors` routes each errored review to its own lane (post-merge-review-replay-
- * child.mts). Incident 2026-12-20: four orphaned `kernel-r305-*` reviews replayed through the generic range review,
- * which wrote fresh `rv-` rows, never the kernel ids, and every replay ended `review_failed: replay child exit 0
- * without an outcome`. Now:
- *   (a) a `kernel-*` id spawns the kernel lane's `run` argv with its ledger pending / base / head (no `rv-` row);
+ * `check-post-merge-review.mts --replay-errors` (post-merge-review-replay-child.mts) and the old kernel rows:
+ *   (a) an old `kernel-*` review (kernel changes were once reviewed after landing) is never replayed: it stays errored and
+ *       keeps blocking a release, and its old row shapes still read;
  *   (b) an `rv-` id still spawns the range review;
  *   (c) a child that exits 0 without ledgering an outcome is the typed REPLAY_CHILD_NO_OUTCOME fault (never
- *       `review_failed`), and the kernel review stays errored (R3-05 fail-closed);
+ *       `review_failed`), and the review stays errored;
  *   (d) an env with no reviewer route is refused up front (real process): the ledger is byte-identical.
- *   (e) the merge train's refusal of an approved closer reaches the next attempt's reviewer (2026-12-28: five approved
- *       closers in a row wrote the same refused corpus case, since each retry started without the refusal).
- *   (f) an errored review whose closer landed by another branch is over: it no longer blocks a release or replays.
- * Spawn is injected (no reviewer, pool or network); the kernel preflight reads a `systemctl` PATH shim.
+ * Spawn is injected (no reviewer, pool or network).
  */
 import assert from 'node:assert/strict'
 import { type spawn, spawnSync } from 'node:child_process'
@@ -29,23 +24,19 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { main } from '../scripts/check-post-merge-review.mts'
+import { main, scanLedger } from '../scripts/check-post-merge-review.mts'
 import {
   type LedgerRecord,
   appendLedger,
   foldLedger,
   ledgerPath,
   readLedger,
-  reviewBlindness,
   reviewIdFor,
 } from '../scripts/lib/post-merge-review-ledger.mts'
-import { settleReviewsClosedOnMain } from '../scripts/lib/post-merge-review-closed-on-main.mts'
-import { closerRefusalLines } from '../scripts/lib/post-merge-review-kernel-settle.mts'
 import { foldReviewStates } from '../scripts/lib/post-merge-review-state.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CHECK = join(ROOT, 'scripts/check-post-merge-review.mts')
-const KERNEL_CHILD = join(ROOT, 'scripts/lib/kernel-post-merge-review.mts')
 const RANGE_CHILD = join(ROOT, 'scripts/lib/post-merge-review.mts')
 const [BASE, HEAD, PENDING] = ['a', 'b', 'c'].map(c => c.repeat(40)) as [string, string, string]
 const KERNEL_ID = 'kernel-r305-x'
@@ -74,7 +65,7 @@ const ROUTE_ENV = [
 function errored(reviewId: string, landed: string[], ts: string): LedgerRecord[] {
   const range = { reviewId, base: BASE, head: HEAD, landed }
   return [
-    { kind: 'review_started', ...range, ts, backstopSec: 60, reviewer: null },
+    { kind: 'review_started', ...range, ts, backstopSec: 60 },
     {
       ...{ kind: 'review_error', ...range, ts, reason: 'orphaned' },
       ...{ errorClass: 'review_orphaned', gateFailures: [] },
@@ -89,7 +80,6 @@ function fixture(t: TestContext, routed: boolean) {
   const bin = join(dir, 'bin')
   mkdirSync(gate, { recursive: true })
   mkdirSync(bin, { recursive: true })
-  // The standing consumer unit's PATH (kernel-post-review-preflight.mts) holds the reviewer CLI.
   const shim = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, name), 0o755)
@@ -137,47 +127,26 @@ const replay = (f: ReturnType<typeof fixture>, deps: ReturnType<typeof fakeSpawn
 
 const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1]
 
-test('(a) a kernel id replays via the kernel run argv with its ledger pending/base/head, no rv- row', async t => {
+test('(a) an old kernel review is never replayed: it stays errored and still blocks a release', async t => {
   const f = fixture(t, true)
-  appendLedger(f.ledger, errored(KERNEL_ID, [PENDING], '2026-12-20T09:00:00.000Z'))
-  const s = fakeSpawn(argv => {
-    // The kernel child ledgers its own id's terminal row (as the real child does through commitTerminal).
-    appendLedger(f.ledger, [
-      {
-        ...{
-          kind: 'review_error',
-          reviewId: KERNEL_ID,
-          base: BASE,
-          head: HEAD,
-          landed: [flag(argv, '--pending-sha')!],
-        },
-        ...{
-          ts: new Date().toISOString(),
-          reason: 'pool fuzz infra fault',
-          errorClass: 'review_failed',
-          gateFailures: [],
-        },
-      },
-    ])
-    return 1
-  })
+  const [started, error] = errored(KERNEL_ID, [PENDING], '2026-12-20T09:00:00.000Z')
+  // The fields only the retired lane wrote are ignored, never a malformed row.
+  const old = [
+    { ...started, reviewer: { kind: 'cyber' } },
+    { ...error, gateFailures: ['pin'] },
+  ]
+  appendLedger(f.ledger, old as LedgerRecord[])
+  const before = readFileSync(f.ledger, 'utf8')
+  const s = fakeSpawn(() => 0)
   assert.equal(await replay(f, s.deps), 1)
-  assert.equal(s.spawned.length, 1)
-  const argv = s.spawned[0]!
-  assert.equal(argv[0], KERNEL_CHILD)
-  assert.ok(!argv.includes(RANGE_CHILD), argv.join(' '))
-  assert.equal(argv[1], 'run')
-  assert.equal(flag(argv, '--review-id'), 'r305-x')
-  assert.equal(flag(argv, '--pending-sha'), PENDING)
-  assert.equal(flag(argv, '--base'), BASE)
-  assert.equal(flag(argv, '--head'), HEAD)
-  assert.equal(flag(argv, '--reviewer'), 'opus')
-  const records = readLedger(f.ledger).records
-  assert.ok(!records.some(r => 'reviewId' in r && r.reviewId.startsWith('rv-')), 'no rv- row')
-  // The claim carries the kernel backstop + route, never the 8-Rule review's.
-  const claim = records.filter(r => r.kind === 'review_started' && r.reviewId === KERNEL_ID).at(-1)
-  assert.equal(claim?.kind === 'review_started' && claim.reviewer?.kind, 'opus')
-  assert.ok(claim?.kind === 'review_started' && claim.backstopSec > 60)
+  assert.deepEqual(s.spawned, [])
+  assert.equal(readFileSync(f.ledger, 'utf8'), before, 'never claimed')
+  const scan = scanLedger(f.ledger)
+  assert.deepEqual([scan.ok, scan.malformed], [false, 0])
+  assert.deepEqual(
+    scan.reviewErrors.map(r => r.reviewId),
+    [KERNEL_ID],
+  )
 })
 
 test('(b) an rv- id still replays through the range review', async t => {
@@ -197,13 +166,14 @@ test('(b) an rv- id still replays through the range review', async t => {
 
 test('(c) a child exit 0 without an outcome is the typed no-outcome fault, never review_failed', async t => {
   const f = fixture(t, true)
-  appendLedger(f.ledger, errored(KERNEL_ID, [PENDING], '2026-12-20T09:00:00.000Z'))
+  const rid = reviewIdFor(BASE, HEAD)
+  appendLedger(f.ledger, errored(rid, ['agents/b1'], '2026-12-20T09:00:00.000Z'))
   const s = fakeSpawn(() => 0)
   assert.equal(await replay(f, s.deps), 1)
-  const rv = foldLedger(readLedger(f.ledger).records).reviews.find(r => r.reviewId === KERNEL_ID)
-  assert.equal(rv?.state, 'error', 'a replay fault never closes a kernel review')
+  const rv = foldLedger(readLedger(f.ledger).records).reviews.find(r => r.reviewId === rid)
+  assert.equal(rv?.state, 'error', 'a replay fault never closes a review')
   assert.equal(rv?.errorClass, 'transport_failed')
-  assert.match(rv?.reason ?? '', /^REPLAY_CHILD_NO_OUTCOME id=kernel-r305-x: /)
+  assert.match(rv?.reason ?? '', /^REPLAY_CHILD_NO_OUTCOME id=rv-/)
 })
 
 test('(d) no reviewer route in the env: refused up front (real process), ledger unchanged', t => {
@@ -228,98 +198,15 @@ test('(d) no reviewer route in the env: refused up front (real process), ledger 
   assert.ok(!existsSync(join(f.gate, 'merge-logs')), 'no review log written')
 })
 
-test('(e) a refused closer names its failing test to the next attempt; an infra fault names nothing', () => {
-  const failure = 'FLAKE_RETRY_FAIL: tests/census.test.ts — failed again in isolation (hard FAIL)'
-  const row = "+   'r305-x-tp/before/prb',"
-  const stderr = [
-    'merge-train-queue: ENQUEUE_AUTOFIX branch=agents/r305-close-x result=clean',
-    'merge-train-queue: PRE_ENQUEUE_FAIL branch=agents/r305-close-x reason=tests',
-    '-- FAIL tests (last 4 log lines)',
-    `   | ${row}`,
-    `   | ${failure}`,
-    `   | ${failure}`,
-    '   | test-slots: 158/159 child spawn(s) waited for a host slot (total 861.6s)',
-  ].join('\n')
-  const gateFailures = closerRefusalLines(stderr)
-  assert.deepEqual(gateFailures, [
-    'PRE_ENQUEUE_FAIL branch=agents/r305-close-x reason=tests',
-    '-- FAIL tests (last 4 log lines)',
-    row,
-    failure,
-  ])
-  assert.deepEqual(closerRefusalLines('merge-train-queue: spawn ssh ETIMEDOUT'), [])
-
-  const [started, error] = errored(KERNEL_ID, [PENDING], '2026-12-28T08:00:00.000Z')
-  const refused = { ...error, errorClass: 'review_failed', gateFailures } as LedgerRecord
-  const retry = { ...started, ts: '2026-12-28T08:10:00.000Z' } as LedgerRecord
-  const next = foldReviewStates([started!, refused, retry]).get(KERNEL_ID)?.attempt
-  assert.equal(next?.kind, 'started')
-  assert.deepEqual(next?.kind === 'started' && next.priorGateFailures, gateFailures)
-})
-
-// ── (f) an errored review main already closed ──
-
-const closedRange = (id: string) => ({
-  reviewId: `kernel-${id}`,
-  base: 'a'.repeat(40),
-  head: 'b'.repeat(40),
-  landed: ['c'.repeat(40)],
-})
-const startedRow = (id: string, ts: string): LedgerRecord => ({
-  kind: 'review_started',
-  ...closedRange(id),
-  ts,
-  backstopSec: 60,
-  reviewer: { kind: 'opus' },
-})
-const erroredRow = (id: string, ts: string): LedgerRecord => ({
-  kind: 'review_error',
-  ...closedRange(id),
-  ts,
-  reason: 'enqueue refused',
-  errorClass: 'review_failed',
-  gateFailures: [],
-})
-const at = (min: number) => `2026-12-20T10:0${min}:00.000Z`
-
-test('only an errored review that main closed is settled, once, and a new attempt still opens', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'closed-on-main-'))
-  try {
-    const ledger = join(dir, 'reviews.jsonl')
-    const ids = ['r-landed', 'r-open', 'r-reopened', 'r-running']
-    appendLedger(ledger, [
-      ...ids.map(id => startedRow(id, at(0))),
-      ...ids.slice(0, 3).map(id => erroredRow(id, at(1))),
-    ])
-    const scan = {
-      open: [{ reviewId: 'r-open' }, { reviewId: 'r-reopened' }],
-      closed: [{ reviewId: 'r-landed' }, { reviewId: 'r-reopened' }, { reviewId: 'r-running' }],
-    }
-    const said: string[] = []
-    const settle = () => settleReviewsClosedOnMain(ledger, scan, l => void said.push(l))
-    assert.deepEqual(settle(), ['kernel-r-landed'])
-    assert.deepEqual(settle(), [], 'a settled review is not settled again')
-    assert.equal(said.length, 1)
-    const { records } = readLedger(ledger)
-    assert.deepEqual(
-      reviewBlindness(records).errored.map(r => r.reviewId),
-      ['kernel-r-open', 'kernel-r-reopened'],
-    )
-    assert.equal(foldReviewStates(records).get('kernel-r-running')?.attempt.kind, 'started')
-    const again = foldReviewStates([...records, startedRow('r-landed', at(5))])
-    assert.equal(again.get('kernel-r-landed')?.attempt.kind, 'started')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('any other skip still leaves an errored review errored', () => {
-  const skip = {
-    kind: 'review_skipped',
-    ...closedRange('r-a'),
-    reason: 'range_settled',
-    ts: at(2),
-  } as const
-  const states = foldReviewStates([startedRow('r-a', at(0)), erroredRow('r-a', at(1)), skip])
-  assert.equal(states.get('kernel-r-a')?.attempt.kind, 'errored')
+test('old rows: only a closed_on_main skip ends an errored review, and a new attempt still opens', () => {
+  const [started, error] = errored(KERNEL_ID, [PENDING], '2026-12-20T10:00:00.000Z')
+  const skip = (reason: 'closed_on_main' | 'range_settled'): LedgerRecord => ({
+    ...{ kind: 'review_skipped', reviewId: KERNEL_ID, base: BASE, head: HEAD, landed: [PENDING] },
+    ...{ reason, ts: '2026-12-20T10:02:00.000Z' },
+  })
+  const kind = (...rows: LedgerRecord[]) =>
+    foldReviewStates([started!, error!, ...rows]).get(KERNEL_ID)?.attempt.kind
+  assert.equal(kind(skip('range_settled')), 'orphaned')
+  assert.equal(kind(skip('closed_on_main')), 'skipped')
+  assert.equal(kind(skip('closed_on_main'), started!), 'started')
 })

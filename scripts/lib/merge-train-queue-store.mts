@@ -443,7 +443,7 @@ export function enqueueBranch(
       preflightVerified: ticket.preflightVerified === true,
       skipPreflightReview: ticket.skipPreflightReview === true,
       nonKernel: ticket.nonKernel === true, // isNonKernelBranch at enqueue (fast lane); absent = kernel
-      claimedP0s, // Fixes-post-merge / Closes-post-review ids of the head's commits (branchLaneFacts)
+      claimedP0s, // Fixes-post-merge ids of the head's commits (branchLaneFacts)
       docsOnly: ticket.docsOnly === true, // gate classifier at enqueue (merge-batch-docs-lane.mts); absent = code
       gateLane, // lane-homogeneous claims (merge-train-lane-hint.mts); null = rides either lane
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || ''))

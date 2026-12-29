@@ -15,8 +15,8 @@
  * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the job's critical
  * reason (`pressureReason`: `namedCriticalReason`, else `p0` for a job whose merge or fleet lane is `critical`,
  * TD-FASTTRACK b: it starts its worker at once), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
- * the job's effective `targetBranch` (CLI `--target-branch` or the DAG node's own) makes it a conflict repair, its
- * `closesPostReviews` a post-merge P0 fix, else its stream prefix decides; a repair run is admitted, never parked.
+ * the job's effective `targetBranch` (CLI `--target-branch` or the DAG node's own) makes it a conflict repair,
+ * else its stream prefix decides; a repair run is admitted, never parked.
  * A stream admitted once stays admitted for the rest of this dispatch run (auto-escalation tiers, timeout resumes).
  * A critical admission (`operator_critical` / `critical_priority`) logs `PRESSURE_ADMIT ... why=<reason>` at once.
  */
@@ -61,7 +61,6 @@ interface DispatchJob extends LaneFields, CriticalFields {
   readonly stream: string
   readonly mode: RunMode
   readonly model?: string
-  readonly closesPostReviews?: readonly string[]
 }
 /** The dispatcher options this handshake reads. */
 interface DispatchOpts extends LaneFields, CriticalFields {
@@ -147,7 +146,6 @@ export function pressureRequest(
     repair: repairClassOf({
       stream: job.stream,
       targetBranch: opts.targetBranch ?? null,
-      closesPostReviews: job.closesPostReviews ?? [],
     }),
   }
 }

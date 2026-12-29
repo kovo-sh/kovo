@@ -11,11 +11,7 @@ import {
   branchTrailerValues,
   KERNEL_REVIEW_BASE,
 } from './kovo-dispatch-kernel-review-lane.mts'
-import {
-  branchLocalOpenPostReviews,
-  type SpawnFn,
-  type WorktreeGit,
-} from './kovo-dispatch-review-commit.mts'
+import type { SpawnFn } from './kovo-dispatch-review-commit.mts'
 import { behaviouralKernelFiles } from './kernel-review-staleness.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
@@ -205,19 +201,7 @@ export function kernelGatesFailure(
     const failure = kernelGateFailure(cmd, r, tail(r))
     if (failure !== null) return failure
   }
-  return stampedPendingProblem({ worktree: job.localWorktree, spawnSync, env: opts.env })
-}
-
-/**
- * The range gate still accepts a hand-written `Post-review: pending <id>` as cover, and that trailer names no review: a
- * branch that carries an open one was never reviewed, whoever stamped it. Null when it carries none.
- */
-export function stampedPendingProblem(c: WorktreeGit): string | null {
-  const open = branchLocalOpenPostReviews(c, KERNEL_REVIEW_BASE)
-  if (typeof open === 'string') return `cannot read the branch's Post-review trailers: ${open}`
-  return open.length
-    ? `Post-review: pending ${open.map(p => p.id).join(',')} is not a review (kernel changes are reviewed before landing)`
-    : null
+  return null
 }
 
 /** argv (after `node`) of the chain module's `train-parity` child: the merge train's verdict on `special`. */

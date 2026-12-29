@@ -131,10 +131,10 @@ test('a stamped `Post-review: pending` is no review: the chain and the enqueue b
   s.commit('feat\n\nPost-review: pending r305-feat-0123456789ab')
   const { r } = s.review([() => 'done, no verdict line'])
   assert.equal(r.ok, false)
-  assert.match(r.reason ?? '', /r305-feat-0123456789ab is not a review/)
+  assert.match(r.reason ?? '', /"Post-review: pending" trailer is no review/)
   const q = s.enqueue()
   assert.equal(q.status, 1, q.stderr)
-  assert.match(q.stderr, /is not a review/)
+  assert.match(q.stderr, /"Post-review: pending" trailer is no review/)
 })
 
 test('a non-kernel branch enqueues its own head, with no review and no checker', t => {

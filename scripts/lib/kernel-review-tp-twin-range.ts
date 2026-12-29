@@ -13,7 +13,7 @@
 import { gateGitRead } from './gate-git.mts'
 import { partitionEmitEquivalentKernelFiles } from './kernel-emit-equivalence.ts'
 import { partitionFormatEquivalentKernelFiles } from './kernel-format-equivalence.ts'
-import { catFileBlobs } from './kernel-post-review-scan.ts'
+import { catFileBlobs } from './gate-git.mts'
 import {
   type KernelReviewRange,
   type KernelReviewRangeOptions,

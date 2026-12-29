@@ -14,8 +14,7 @@
  * When a confirmation-kernel file IS touched (and no valid operator-signed
  * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present — signed means the trailer's commit has
  * git `%G?` = `G` from a key in the verifying host's trust store and `<operator-id>` names that signer
- * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); every expedited commit registers an
- * implicit `expedited-<sha12>` post-review that `--fail-on-pending` keeps open until independently closed):
+ * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); it lands with no review at all):
  *   1. Requires a `Reviewed-by: <reviewer-model-id> <case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
  *      routed family token plus a version digit, e.g. `claude-opus-5-6`; bare family aliases like
@@ -37,21 +36,7 @@
  *   - `Kernel-cosmetic: <reason>` stays accepted as a claim, but it is backed ONLY by those two proofs
  *     (`lib/kernel-cosmetic-claim.ts`): a claim over a still-behavioral file fails closed unless the review lane below covers it.
  *
- * Optimistic post-merge review (`PACE-RULES: a`):
- *   - `Post-review: pending <review-id>` (concrete slug `^[a-z0-9][a-z0-9._-]{2,63}$`, no placeholders such
- *     as `tbd`/`none`/`xxx`) PASSES the merge-time check for a kernel diff that carries NO `Reviewed-by:`
- *     trailer at all (an attempted-but-invalid `Reviewed-by:` still fails closed). The pass is reported as
- *     `postReviewPending: [<review-id>]`; async independent kernel-review hardening must later land a commit carrying BOTH
- *     `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case
- *     is a rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) at HEAD.
- *   - `--fail-on-pending` / `--list-pending` scan HEAD's full history (no commit-count window, so an open
- *     marker never ages out) for unclosed post-reviews.
- *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates `release-kovo` cuts. A closing commit that
- *     is a strict ancestor of the pending commit never counts (no pre-dated / reused-ID closures).
- *     `--base <ref> --range-only` narrows the scan to `<ref>..HEAD` (obligations opened AND closed in the branch) for the kovo-dispatch own-branch gate.
- *   - Range mode (`--base`) also fails when the range deletes, renames away, or flips a corpus case cited by a
- *     closure accepted at base, unless the review still closes at HEAD (e.g. a new closure lands in the range).
- *     Diff-scoped: only the rejecting FP case IDs the range loses are traced (`lib/kernel-post-review-scan.ts`).
+ * Every review runs before landing (`KERNEL-REVIEW-FIRST: a`): a `Post-review: pending <id>` trailer is no review.
  *
  * TP-twin parity (`lib/kernel-review-tp-twin.ts`, range mode): a rejecting FP pin added beside a behavioral kernel,
  * policy-corroboration, coding-prove or lead-admission change needs a confirming TP twin on the same boundary.
@@ -63,7 +48,6 @@
  * Usage:
  *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  *   node scripts/check-kernel-review.ts --tp-twins-only [--base <ref>] [--root <dir>] [--json]
- *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending) [--base <ref> --range-only] [--root <dir>] [--json]
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -83,6 +67,7 @@ import {
 } from './lib/kernel-review-range.ts'
 import {
   GATE_GIT_READ_FAILED_EXIT,
+  catFileBlobs,
   GateGitReadError,
   gateGitRead,
   runGateFailingClosedOnGitRead,
@@ -92,33 +77,19 @@ import {
   gitTrailerLines,
   isRejectingFpCase,
   parseExpeditedOverrideTrailer,
-  parsePostReviewPendingTrailers,
-  REVIEW_ID_RE,
   trailerValues,
 } from './lib/kernel-post-review.ts'
-import {
-  catFileBlobs,
-  findReopenedPostReviewClosures,
-  formatPostReviewReport,
-  formatReopenedClosureViolation,
-  parseReviewedByTrailers,
-  scanPostReviewWindow,
-} from './lib/kernel-post-review-scan.ts'
-import type {
-  PostReviewScanResult,
-  ReviewedByTrailer,
-  ScanPostReviewsOptions,
-} from './lib/kernel-post-review-scan.ts'
 import {
   authenticateExpeditedOverride,
   extractModelFamily,
   isConcreteReviewerModelId,
+  parseReviewedByTrailers,
 } from './lib/override-attestation.ts'
-import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
+import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation, ReviewedByTrailer } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
 import { checkTpTwinRepo, formatTpTwinReport, tpTwinsOfRange } from './lib/kernel-review-tp-twin-range.ts'
-import { acceptedReviewPassLine, optimisticPostMergePassLine } from './lib/kernel-review-pass-summary.mts'
+import { acceptedReviewPassLine } from './lib/kernel-review-pass-summary.mts'
 
 export { extractModelFamily, isConcreteReviewerModelId, isKernelReviewProtectedFile, loadConfirmationKernelManifest }
 import { KernelManifestError } from './gen-kernel-manifest.ts'
@@ -176,8 +147,6 @@ export interface KernelReviewEvalResult {
   /** True when the accepted reviewer shares a model family with an `Author-model:` (allowed; audit flag). */
   sameFamilyReview?: boolean
   bypassCase: BypassCaseValidation | null
-  /** Concrete `Post-review: pending <review-id>` IDs in the range (the merge-time pass when no `Reviewed-by:`). */
-  postReviewPending?: string[]
   violations: string[]
   /** Non-blocking findings (a missing TP twin under an authenticated expedited override). */
   warnings?: string[]
@@ -387,7 +356,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
 
   // `Kernel-cosmetic:` only CLAIMS a no-op; format-/emit-equivalent files already left `kernelFilesTouched` above,
   // so a claim over any remaining (behavioral) file is false by construction. The review lane is consulted FIRST:
-  // a branch it covers (concrete `Post-review: pending` or accepted `Reviewed-by:`) is reviewed in full, so a stray
+  // a branch it covers (accepted `Reviewed-by:`) is reviewed in full, so a stray
   // claim on a sub-commit (e.g. a follow-up `style: oxfmt`) is moot; without that coverage the claim fails closed.
   const cosmetic = parseKernelCosmeticTrailer(trailerText)
   const settle = (lane: KernelReviewEvalResult): KernelReviewEvalResult => {
@@ -432,41 +401,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     opts.commitMessages,
   )
 
-  const postReview = parsePostReviewPendingTrailers(opts.commitMessages)
-  if (postReview.malformed.length > 0) {
-    violations.push(
-      `Malformed "Post-review:" trailer (${postReview.malformed.join('; ')}); expected "Post-review: pending <review-id>" with a concrete review ID matching ${REVIEW_ID_RE.source} (placeholders such as tbd/todo/none/xxx fail closed).`,
-    )
-  }
-  const postReviewPending = postReview.pending.length > 0 ? { postReviewPending: postReview.pending } : {}
-
-  // Optimistic post-merge review: a concrete `Post-review: pending <id>` stands in for a synchronous review
-  // ONLY when no `Reviewed-by:` was attempted (an invalid attempted review still fails closed below).
-  if (
-    reviewedByTrailers.length === 0 &&
-    malformedReviewedBy.length === 0 &&
-    postReview.pending.length > 0 &&
-    violations.length === 0
-  ) {
-    return settle({
-      ok: true,
-      required: true,
-      manifestSource: manifest.source,
-      sourceLabel,
-      kernelFilesTouched,
-      corpusFilesInDiff,
-      ...fmtEq,
-      expeditedOverride: null,
-      authorModels,
-      reviewedByTrailers,
-      acceptedReview: null,
-      bypassCase: null,
-      postReviewPending: postReview.pending,
-      violations: [],
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    })
-  }
-
   if (reviewedByTrailers.length === 0) {
     if (malformedReviewedBy.length > 0) {
       violations.push(
@@ -474,7 +408,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       )
     } else {
       violations.push(
-        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or an optimistic "Post-review: pending <review-id>" / operator-signed "Expedited-kernel-fix: <operator-id> <reason>").`,
+        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or an operator-signed "Expedited-kernel-fix: <operator-id> <reason>"). A "Post-review: pending" trailer is no review: kernel changes are reviewed before they land.`,
       )
     }
     return settle({
@@ -490,7 +424,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       reviewedByTrailers,
       acceptedReview: null,
       bypassCase: null,
-      ...postReviewPending,
       violations,
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
     })
@@ -543,7 +476,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     acceptedReview,
     sameFamilyReview,
     bypassCase: lastBypassValidation,
-    ...postReviewPending,
     violations,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   })
@@ -577,7 +509,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     }
   }
 
-  const { baseRef, range, protectedFiles, changedFiles, addedOrModifiedCorpusFiles, corpusChanges, commitMessages } = read.range
+  const { baseRef, range, protectedFiles, changedFiles, addedOrModifiedCorpusFiles, commitMessages } = read.range
 
   // Committed bytes only (one `git cat-file --batch`): the reviewed range ends at HEAD, so an uncommitted
   // working-tree edit never satisfies it. A listed blob that cannot be read fails closed.
@@ -601,8 +533,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     kernelFilesOverride: protectedFiles,
     expeditedSignatures: read.range.expeditedSignatures,
   })
-  // Only a rejecting FP case the range deletes / renames away / flips can invalidate an accepted closure.
-  const reopened = findReopenedPostReviewClosures(rootDir, baseRef, corpusChanges)
   const twins = tpTwinsOfRange(read.range, () => ({
     behavioral: evalRes.kernelFilesTouched,
     exempt: [
@@ -617,8 +547,8 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
       : deltaChainViolations(rootDir, baseRef, opts.deltaSession, protectedFiles, evalRes.kernelFilesTouched)
   return {
     ...evalRes,
-    ok: evalRes.ok && reopened.length === 0 && chain.length === 0 && twins.violations.length === 0,
-    violations: [...evalRes.violations, ...reopened.map(formatReopenedClosureViolation), ...chain, ...twins.violations],
+    ok: evalRes.ok && chain.length === 0 && twins.violations.length === 0,
+    violations: [...evalRes.violations, ...chain, ...twins.violations],
     ...(twins.warnings.length ? { warnings: twins.warnings } : {}),
     manifestSource: manifest.source,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
@@ -646,11 +576,6 @@ function deltaChainViolations(
   }).map(p => `Delta re-review chain: ${p}.`)
 }
 
-/** `--fail-on-pending` / `--list-pending` backlog scan over HEAD's full history (`lib/kernel-post-review-scan.ts`). */
-export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewScanResult {
-  return scanPostReviewWindow(opts)
-}
-
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
   if (!result.ok && !result.required) {
     const head = `check-kernel-review [${result.sourceLabel}]: FAIL (0 confirmation-kernel files touched):`
@@ -672,21 +597,13 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   if (result.ok && result.expeditedOverride) {
     return `check-kernel-review [${result.sourceLabel}]: PASS — EXPEDITED OVERRIDE (${result.kernelFilesTouched.length} kernel file(s); `
       + `operator=${result.expeditedOverride.operatorId} `
-      + `(signed ${result.expeditedOverride.commit.slice(0, 12)} by "${result.expeditedOverride.signer}"); `
-      + `post-merge independent review required within 24h: the commit registers `
-      + `post-review "expedited-<commit-sha12>", open in --fail-on-pending until "Closes-post-review: expedited-<commit-sha12>" `
-      + `+ concrete "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case) lands)`
-  }
-  if (result.ok && result.postReviewPending?.length && !result.acceptedReview) {
-    return optimisticPostMergePassLine({ sourceLabel: result.sourceLabel, kernelFileCount: result.kernelFilesTouched.length,
-      postReviewPending: result.postReviewPending })
+      + `(signed ${result.expeditedOverride.commit.slice(0, 12)} by "${result.expeditedOverride.signer}"); no review follows the landing)`
   }
   if (result.ok && result.acceptedReview) {
     const bypassNote = `${result.acceptedReview.bypassCaseId} (${result.bypassCase?.corpusFile ?? 'corpus'})`
-    const pendingNote = result.postReviewPending?.length ? `; postReviewPending: [${result.postReviewPending.join(', ')}] still needs Closes-post-review` : ''
     return acceptedReviewPassLine({ sourceLabel: result.sourceLabel, kernelFileCount: result.kernelFilesTouched.length,
       reviewerModelId: result.acceptedReview.reviewerModelId, reviewerFamily: result.acceptedReview.reviewerFamily,
-      sameFamilyReview: Boolean(result.sameFamilyReview), caseNote: bypassNote, pendingNote, durationMs: result.durationMs })
+      sameFamilyReview: Boolean(result.sameFamilyReview), caseNote: bypassNote, durationMs: result.durationMs })
   }
   const lines = [
     `check-kernel-review [${result.sourceLabel}]: FAIL (${result.kernelFilesTouched.length} confirmation-kernel file(s) touched: ${result.kernelFilesTouched.join(', ')}):`,
@@ -700,8 +617,8 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
 }
 
 /**
- * This gate's exit vocabulary (every mode: range, `--fail-on-pending`, `--range-only`): 0 ok, 1 violation / pending
- * post-review. 2 (usage, kernel-review-cli.ts) and 3 (gate-git.mts: a verdict-bearing git read failed) name no
+ * This gate's exit vocabulary (every mode): 0 ok, 1 violation. 2 (usage, kernel-review-cli.ts) and 3 (gate-git.mts: a
+ * verdict-bearing git read failed) name no
  * verdict; callers grade the exit through this declaration, never a local 0 / nonzero guess.
  */
 export const CHECK_KERNEL_REVIEW_EXITS = gateExits({
@@ -713,20 +630,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const args = parseKernelReviewCli(argv, REPO_ROOT)
   if (args.kind === 'exit') return args.code
   const { rootDir, json } = args
-  if (args.kind === 'pending') {
-    const { pendingMode, since } = args
-    // A failed git read in the scan is exit 3 (no verdict), never an uncaught throw's exit 1 (a red gate).
-    return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
-      // --range-only: only `<base>..HEAD` obligations (closed in-range) count; without it the scan stays GLOBAL.
-      const scan = scanPostReviews({ rootDir, since })
-      const report = json ? `${JSON.stringify(scan, null, 2)}\n` : `${formatPostReviewReport(scan)}\n`
-      const exitCode = scan.violations.length > 0 ? 1 : pendingMode === 'fail' && !scan.ok ? 1 : 0
-      if (exitCode === 0 || json) process.stdout.write(report)
-      else process.stderr.write(report)
-      return exitCode
-    })
-  }
-
   return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
     if (args.kind === 'tp-twins') {
       const twins = checkTpTwinRepo({ rootDir, baseRef: args.baseRef, widen: args.widen })

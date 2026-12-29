@@ -18,7 +18,6 @@ import {
   type GateRunResult,
 } from '../scripts/lib/kernel-review-repro-gate.mts'
 import { parseVerdict } from '../scripts/lib/kernel-review-verdict.mts'
-import { settleLoopVerdict } from '../scripts/lib/post-merge-review-loop-log.mts'
 
 function gate(
   t: TestContext,
@@ -74,7 +73,6 @@ for (const [name, res, detail] of FAULTS) {
     assert.equal(f?.provenance.kind, 'repro_inconclusive')
     assert.match(JSON.stringify(f?.provenance), detail)
     assert.notEqual(verdict.verdict, 'REJECTED')
-    assert.notEqual(settleLoopVerdict(verdict).kind, 'rejected')
   })
 }
 

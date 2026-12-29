@@ -298,10 +298,10 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     const h = harness(s)
     await h.dispatch([job('cutover-node')], { targetBranch: 'agents/c25-int' }) // a --target-branch run / DAG node
     await h.dispatch([job('remerge-mt-scoped-gate')])
-    await h.dispatch([job('fix-forward', { closesPostReviews: ['r305-abc'] })])
+    await h.dispatch([job('fix-p0-pmr-0123456789ab')])
     await h.dispatch([job('fix-p0-kernel-r305-abc-p0-1', { mergePriority: 'critical' })])
     await h.dispatch([job('fix-flaky-merge-batch', { mergePriority: 'high' })])
-    const repairs = ['cutover-node', 'remerge-mt-scoped-gate', 'fix-forward']
+    const repairs = ['cutover-node', 'remerge-mt-scoped-gate', 'fix-p0-pmr-0123456789ab']
     repairs.push('fix-p0-kernel-r305-abc-p0-1', 'fix-flaky-merge-batch')
     assert.deepEqual(
       h.executed.map(([x]) => x),
@@ -320,7 +320,7 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
       [
         ['cutover-node', 'conflict_repair'],
         ['remerge-mt-scoped-gate', 'conflict_repair'],
-        ['fix-forward', 'post_merge_p0'],
+        ['fix-p0-pmr-0123456789ab', 'post_merge_p0'],
         ['fix-p0-kernel-r305-abc-p0-1', 'post_merge_p0'],
         ['fix-flaky-merge-batch', 'flaky_fix'],
       ],

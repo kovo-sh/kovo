@@ -151,7 +151,6 @@ export function hostReviewCommit(
     reviewerModel: reviewer.model,
     fixesTrailers,
     baseGate: buildKernelCheckCommands()[0]!,
-    parentPostReviews: job.closesPostReviews ?? [], // DAG job `closesPostReviews` (kernel P0 fix-forward)
     restamp,
     spawnSync,
     env: opts.env,
@@ -164,9 +163,8 @@ export function hostReviewCommit(
     )
     return null
   }
-  const closes = outcome.closedPostReviews.join(',') || '-'
   say(
-    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
+    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)}`,
   )
   const moved = headMoved(attestedHead)
   return moved ? `host review commit failed attestation: ${moved}` : null

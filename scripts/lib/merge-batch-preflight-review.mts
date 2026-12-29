@@ -1,7 +1,7 @@
 /**
  * merge-batch preflight R3-05 `violation` settlement. Preflight merges batch members one after another into ONE
  * worktree, so member N's review base `pre` already carries the merges of earlier siblings that passed (their
- * `Closes-post-review` / `Reviewed-by` closures, ledger rows). A refusal seen on top of siblings is blamed on the
+ * `Reviewed-by` trailers, corpus cases). A refusal seen on top of siblings is blamed on the
  * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE, uncharged), since
  * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
  * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.

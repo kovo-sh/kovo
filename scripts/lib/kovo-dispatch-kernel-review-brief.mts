@@ -8,6 +8,8 @@ import {
   BLOCKING_CRITERIA_LINES,
   DEFAULT_REPAIR_LINES,
   FINDING_TAXONOMY_LINES,
+  P0_BAR_LINES,
+  pinContractLines,
   reproScriptLines,
 } from './kernel-review-prompts.mts'
 import {
@@ -148,6 +150,7 @@ export function buildKernelReviewPrompt({
     ...verifiedStaticGuardsSection(worktree),
     ...BLOCKING_CRITERIA_LINES,
     ...FINDING_TAXONOMY_LINES,
+    ...P0_BAR_LINES,
     ...reproScriptLines('the merge-base'),
     '',
     '## Required',
@@ -159,6 +162,7 @@ export function buildKernelReviewPrompt({
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
     '   Pin its rejecter signature in `tests/parity/pin-signatures/<case-id>.json` (`{ "id", "signature" }`).',
+    ...pinContractLines(base).map(l => `   ${l}`),
     '3. If you find a blocking defect, fix it minimally inside the touched kernel files and pin it with the case.',
     ...DEFAULT_REPAIR_LINES.map(l => `   ${l}`),
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',

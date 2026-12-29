@@ -52,7 +52,6 @@ export interface KernelReviewRange {
   readonly protectedFiles: ReadonlySet<string>
   readonly changedFiles: readonly string[]
   readonly addedOrModifiedCorpusFiles: readonly string[]
-  readonly corpusChanges: { readonly removedOrModified: string[]; readonly added: string[] }
   readonly commitMessages: string
   readonly expeditedSignatures: readonly ExpeditedSignatureAttestation[]
 }
@@ -150,7 +149,6 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
   const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
-  const corpusChanges = { removedOrModified: [] as string[], added: [] as string[] }
   for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
@@ -159,9 +157,7 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
     const file = normalizePath(parts[parts.length - 1] ?? '')
     if (!file) continue
     changedFiles.push(file)
-    if (!isParityCorpusFile(file)) continue
-    if (!status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
-    ;(status.startsWith('A') ? corpusChanges.added : corpusChanges.removedOrModified).push(file)
+    if (isParityCorpusFile(file) && !status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
   }
   return {
     kind: 'range',
@@ -173,7 +169,6 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
       protectedFiles,
       changedFiles,
       addedOrModifiedCorpusFiles,
-      corpusChanges,
       commitMessages: gateGitRead(rootDir, ['log', '--format=%B', range]),
       expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
     },

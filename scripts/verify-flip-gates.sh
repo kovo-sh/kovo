@@ -36,9 +36,9 @@
 #             file forwards every flag into the `kovo` container (`KOVO_X: ${KOVO_X:-}`), because compose only
 #             passes host env through interpolation.
 #
-#   Review backlogs never gate a flip (`DECISION: REVIEW-LIMIT-2`): open kernel post-reviews
-#             (`check-kernel-review.ts --fail-on-pending`) and open post-merge P0s (`check-post-merge-review.mts
-#             --fail-on-open`) block release cuts only (`release-kovo`), so this runner invokes neither.
+#   Review backlogs never gate a flip (`DECISION: REVIEW-LIMIT-2`): open post-merge P0s
+#             (`check-post-merge-review.mts --fail-on-open`) block release cuts only (`release-kovo`), so this runner
+#             does not invoke that check.
 #
 #   --rescore <dir>  Re-score a previous run's artifact dir (its saved exit codes, TAP, and org-sim scorecard)
 #             without running anything — e.g. after a parser fix, or to re-check one layer.

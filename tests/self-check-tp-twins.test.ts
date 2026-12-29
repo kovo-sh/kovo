@@ -137,8 +137,6 @@ test('--tp-twins-only and the full gate report the same TP-twin violations for a
     ...PIN_TEST,
   })
   same(2)
-  commit('review\n\nPost-review: pending veto-review', {})
-  same(2)
   commit('test(parity): twin', corpus('tp', KERNEL))
   same(1)
   commit('test: twin', TWIN_TEST)
@@ -169,7 +167,7 @@ test('an operator-signed Expedited-kernel-fix warns and passes; an unsigned one 
 test('--tp-twins-only gives no pass on an unreadable base, a broken manifest or a mixed mode', t => {
   const { commit, review } = repo(t)
   assert.equal(review('--tp-twins-only', '--base', 'no-such-ref').status, 3)
-  assert.equal(review('--tp-twins-only', '--fail-on-pending').status, 2)
+  assert.equal(review('--tp-twins-only', '--delta-session', '{}').status, 2)
   commit('chore: break', { 'scripts/kernel-manifest.json': '{' })
   const broken = review('--tp-twins-only')
   assert.equal(broken.status, 1, broken.out)

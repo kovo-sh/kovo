@@ -11,7 +11,7 @@
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
  *      handles the `Reviewed-by:` trailers. A rejection blocks only on a finding whose script this host saw answer
  *      differently with and without the change; one without any gets one follow-up session, its claims as notes.
- *   3. `check-kernel-review.ts --base main` must pass on the pulled head, which may carry no open `Post-review: pending`.
+ *   3. `check-kernel-review.ts --base main` must pass on the pulled head.
  *   4. The `train-parity` child runs `trainKernelReview()` on the exact train `special` list derived from the
  *      reviewed head's net `main...HEAD` diff. A coverage gap gets one focused follow-up with fresh gates and
  *      parity before `KERNEL_REVIEW_PASS` and the caller's pre-enqueue check. A remaining gap fails closed.

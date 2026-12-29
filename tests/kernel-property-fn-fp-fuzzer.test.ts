@@ -14,10 +14,6 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { after, describe, it } from 'node:test'
-import {
-  TEST_BUDGET_OVERRUN,
-  TestBudgetOverrunError,
-} from '../scripts/lib/fuzz-failure-verdict.mts'
 import { parsePrngSeed } from '../scripts/lib/seeded-rng.mts'
 import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import * as KERNEL from '../src/server/kernel/index.ts'
@@ -40,6 +36,7 @@ import {
   checkShardBudget,
   REFERENCE_CALIBRATION_MS,
   startShardCpuClock,
+  TestBudgetOverrunError,
   type ShardCost,
 } from './helpers/shard-cpu-budget.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
@@ -853,12 +850,11 @@ const outcomes: QuirkCellOutcome[] = []
  */
 const stopSuiteCpuClock = startShardCpuClock()
 const SUITE_CPU_BUDGET_MS = 3_500
-/** A typed overrun: the async R3-05 review folds it into an infra fault, never a rejection. */
+/** A typed overrun, never a failing fuzz case. */
 function enforceSuiteCpuBudget(cost: ShardCost): void {
   const { ok, scaledBudgetMs, message } = checkShardBudget(cost, SUITE_CPU_BUDGET_MS)
   if (!ok)
     throw new TestBudgetOverrunError(
-      'cpu',
       cost.cpuMs,
       scaledBudgetMs,
       `kernel property fuzzer suite: ${message};`,
@@ -959,8 +955,8 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     assert.ok(fp >= 1_000 && tp >= 500 && chained >= (fp + tp) / 2, JSON.stringify(tally))
     enforceSuiteCpuBudget(stopSuiteCpuClock())
   })
-  it('a CPU budget overrun is an infra fault for the R3-05 review, never a failing fuzz case', () => {
-    // Pre-drain-fix landings asserted the budget; a loaded review host then filed it as a kernel P0.
+  it('a CPU budget overrun is its own typed error, never a failing fuzz case', () => {
+    // A loaded host once made this overrun read as a kernel false positive.
     const atSpeed = (cpuMs: number, slowdown: number): ShardCost => ({
       cpuMs,
       wallMs: 0,
@@ -976,19 +972,9 @@ describe('kernel property fuzzer v2: ratchets, corpus, and budget', () => {
     )
     // A fast host (calibration below the reference) never tightens the budget.
     assert.doesNotThrow(() => enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS - 1, 0.5)))
-    let thrown: unknown = null
-    try {
-      enforceSuiteCpuBudget(atSpeed(SUITE_CPU_BUDGET_MS + 1, 1))
-    } catch (err) {
-      thrown = err
-    }
-    // The pool review re-runs a red suite under frozen clocks; the typed code marks the overrun leaf.
-    assert.ok(thrown instanceof TestBudgetOverrunError, String(thrown))
-    assert.equal(thrown.code, TEST_BUDGET_OVERRUN)
   })
-  it('the suite budget reads the live CPU clock, so the pool review frozen-clock rerun neutralises it', () => {
-    // c106-w0-k2 / pgt4-vobm P0s were a loaded review host tripping this budget, not a kernel FP. The phase-2
-    // rerun (fuzz-failure-verdict.mts) stubs process.threadCpuUsage to 0; a captured clock would defeat it.
+  it('the suite budget reads the live CPU clock, so a frozen clock neutralises it', () => {
+    // A loaded host is not a kernel FP: under a stubbed clock (0 CPU) the budget must not trip.
     const live = process.threadCpuUsage
     try {
       let nowUs = 0

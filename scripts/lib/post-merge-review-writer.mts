@@ -41,9 +41,7 @@ export type TerminalCommit<T> =
   | { readonly kind: 'superseded'; readonly attempt: ReviewAttempt }
 
 /** The one log phrase of a commit that appended nothing. */
-export function uncommittedNote(
-  c: Exclude<TerminalCommit<unknown>, { kind: 'committed' }>,
-): string {
+function uncommittedNote(c: Exclude<TerminalCommit<unknown>, { kind: 'committed' }>): string {
   switch (c.kind) {
     case 'already_terminal':
       return `attempt already ${c.attempt.kind}`
@@ -63,7 +61,7 @@ export function uncommittedNote(
  * takes its own real outcome (a verdict supersedes an orphan mark) until a newer attempt starts: a started attempt's
  * writer appends only while the id's latest attempt is still its own (`superseded` otherwise).
  */
-export function commitTerminal<T>(
+function commitTerminal<T>(
   ledger: string,
   attempt: AttemptRef,
   decide: (

@@ -6,7 +6,6 @@ import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
-import { RETIRED_SYNC_REVIEW_FLAGS } from './kovo-dispatch-sync-kernel-review.mts'
 import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
@@ -90,9 +89,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
           .map(s => s.trim())
           .filter(Boolean),
       ]
-    } else if (flag === RETIRED_SYNC_REVIEW_FLAGS.on) bool()
-    else if (flag === RETIRED_SYNC_REVIEW_FLAGS.reason) take()
-    else if (flag === '--no-auto-chain') out.autoChain = !bool()
+    } else if (flag === '--no-auto-chain') out.autoChain = !bool()
     else if (flag === ANY_ROOM_FLAG) out.anyRoom = bool()
     else if (flag === '--dry-run') out.dryRun = bool()
     else if (flag === ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = bool()

@@ -48,7 +48,6 @@ import {
   ORIGIN_ROOM_FLAG,
 } from './kovo-dispatch-signoff.mts'
 import { parseSniperVerifyFlag, SNIPER_VERIFY_FLAG } from './kovo-dispatch-sniper-verify.mts'
-import { RETIRED_SYNC_REVIEW_FLAGS } from './kovo-dispatch-sync-kernel-review.mts'
 import {
   AUDIT_BRANCH_FLAG,
   TARGET_SYNC_BOOL_FLAGS,
@@ -191,8 +190,6 @@ export function parseDispatchArgs(
     else if (flag === REPO_FLAG) opts.repo = expandRepoDir(take(), cwd)
     else if (flag === '--effort') opts.effort = take()
     else if (flag === '--review-effort') opts.reviewEffort = take()
-    else if (flag === RETIRED_SYNC_REVIEW_FLAGS.on) continue // every kernel review runs before landing
-    else if (flag === RETIRED_SYNC_REVIEW_FLAGS.reason) take()
     else if (flag === ALLOW_DEEP_DAG_FLAG) opts.allowDeepDagReason = take()
     else if (flag === '--review-model')
       opts.reviewModel = choice(flag, take(), REVIEW_MODEL_CHOICES)

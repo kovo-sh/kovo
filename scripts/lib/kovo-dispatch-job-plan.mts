@@ -332,18 +332,6 @@ export function mayRunOnClaude(...run: Parameters<typeof dispatchRunModels>): bo
   return dispatchRunModels(...run).some(m => !isLocalCliModel(m))
 }
 
-/** A job's parent post-review closes: only an implement job in the R3-05 lane can close them (else refused). */
-function closesPostReviewsPlan(
-  job: DispatchJob,
-  { implement, kernelReview }: { implement: boolean; kernelReview: boolean },
-): { closesPostReviews?: readonly string[] } {
-  if (!job.closesPostReviews) return {}
-  if (implement && kernelReview) return { closesPostReviews: job.closesPostReviews }
-  throw new KovoDispatchUsageError(
-    `${job.stream}: closesPostReviews needs an implement job with --kernel-review`,
-  )
-}
-
 /** Pure plan for one job. `prompt` is the brief text. */
 export function buildJobPlan(
   job: DispatchJob,
@@ -589,10 +577,6 @@ export function buildJobPlan(
     ...(implement && autoMerge && job.resliceOf ? { resliceOf: job.resliceOf } : {}),
     ...(implement && autoMerge ? proofGtJobCtx(job) : {}), // proveFlip / allowPlanDoc gates (job-done, before R3-05)
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
-    ...closesPostReviewsPlan(job, {
-      implement,
-      kernelReview: Boolean(job.kernelReview ?? kernelReview),
-    }),
     allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
     ...(implement && job.sniperVerify ? { sniperVerify: job.sniperVerify } : {}),
     ...(job.alreadyFixedAfterSha ? { alreadyFixedAfterSha: job.alreadyFixedAfterSha } : {}),

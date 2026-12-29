@@ -205,7 +205,6 @@ export async function executePlan(
         ...proofGtJobCtx(j), // drum / proveFlip / allowPlanDoc: the Proof-GT enqueue gates (proof-gt-enqueue-gates.mts)
         ...(j.reviewEffort ? { reviewEffort: j.reviewEffort } : {}), // R3-05 reviewer --effort (kovo-dispatch-kernel-review)
         ...(j.reviewModel ? { reviewModel: j.reviewModel } : {}), // R3-05 reviewer override
-        ...(j.closesPostReviews ? { closesPostReviews: j.closesPostReviews } : {}), // sync R3-05 host commit closes
         ...(j.sniperVerify ? { sniperVerify: j.sniperVerify } : {}), // job-done warm-farm gate before R3-05
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote

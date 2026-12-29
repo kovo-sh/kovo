@@ -38,7 +38,6 @@ import {
   cleanTwinFuzzFailure,
 } from '../scripts/lib/pre-enqueue-clean-twin-fuzz.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
-import { kernelP0Id } from '../scripts/lib/post-merge-p0-id.mts'
 import { smallCorpusFiles } from './helpers/clean-twin-small-corpus.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
@@ -98,7 +97,7 @@ interface CaseSpec {
   readonly ref?: string
 }
 const FIX = 'Fixes-kernel-review: review-abc'
-const KERNEL_P0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
+const KERNEL_P0 = 'kernel-review-sample-01-p0-0123456789'
 const CASES: readonly CaseSpec[] = [
   { name: 'extra', message: 'plain kernel change' },
   { name: 'exits', message: 'kernel change, no R3-05 fix' },

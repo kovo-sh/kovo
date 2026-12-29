@@ -512,8 +512,7 @@ function completeMerge(
       ),
       [
         'review',
-        // Same R3-05 check as the merge gate (merge-train-kernel-review.mts): async Post-review: pending
-        // obligations block flips/releases (--fail-on-pending there), never manifest regen of a kernel branch.
+        // Same R3-05 check as the merge gate (merge-train-kernel-review.mts).
         () => runTool(review, ['--root', wt, '--base', c.base], wt, env),
       ],
     ]
