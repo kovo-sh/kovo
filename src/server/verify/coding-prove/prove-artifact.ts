@@ -138,7 +138,9 @@ function queryEvidenceOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactQ
     .filter(isPlainObject)
     .map(r => r['queryEvidence'])
   if (rounds.includes('statement_journal')) return 'statement_journal'
-  return rounds.length > 0 && rounds.every(r => r === 'wire_windows') ? 'wire_windows' : 'unrecorded'
+  return rounds.length > 0 && rounds.every(r => r === 'wire_windows')
+    ? 'wire_windows'
+    : 'unrecorded'
 }
 
 /** Build the artifact of a host-confirmed proof script (pure; `createdAt` is injected by the caller). */

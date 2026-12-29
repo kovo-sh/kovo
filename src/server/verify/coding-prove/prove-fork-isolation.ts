@@ -54,10 +54,7 @@ export type ForkIsolationAttestation =
     }
 
 /** The seal of a round whose whole wire ran on one clean fork. */
-export type AttestedForkIsolation = Extract<
-  ForkIsolationAttestation,
-  { readonly kind: 'attested' }
->
+export type AttestedForkIsolation = Extract<ForkIsolationAttestation, { readonly kind: 'attested' }>
 
 /** The round facts the seal reads. */
 export interface ForkIsolationFacts extends ForkNeedRound {

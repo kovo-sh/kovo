@@ -347,13 +347,14 @@ interface ConfirmedRound {
 
 /**
  * Whether a confirmed Round 1 is the verdict: its whole wire ran on one clean `S_0` fork, so no other traffic or stale
- * state could have made it confirm. One claim still needs Round 2 when that fork is a template clone. A handle squat says
- * the attacker predicted an id, and a clone draws the same ids as its siblings, whatever the target's own scheme.
+ * state could have made it confirm. On a template clone a predicted id still needs Round 2: the clone draws the same ids
+ * as its siblings, whatever the target's own scheme. A verdict no route names is not known to be free of that claim.
  */
 function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): boolean {
   if (attempt.out.forkIsolation === null) return false
-  const settled = resolveOracleRoute(verdictOracleOf(oracle, result))?.canonical
-  return settled !== 'tenancy_handle_squat' || attempt.out.served.every(isDecisiveEntropy)
+  if (attempt.out.served.every(isDecisiveEntropy)) return true
+  const settled = resolveOracleRoute(verdictOracleOf(oracle, result))
+  return settled !== null && !settled.spec.predictsTargetIds
 }
 
 export class CodingProveHost {
