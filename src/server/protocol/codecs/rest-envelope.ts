@@ -30,6 +30,7 @@ export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSou
    * record member (`{ id, error: { code: 'FORBIDDEN' } }`). Veto polarity: the protocol decode keeps the refusal reading
    * ({@link envelopeFailureOf}, so the served record is never read as `ok` or partial data). Credit polarity: the
    * kernel's typed fold reads it through {@link envelopeServesRecord} as a non-refusal `error` (never a refusal credit).
+   * A refusal only an alias member states (`errorCode: 'FORBIDDEN'`, {@link aliasRefusal}) reads the same way.
    */
   | { readonly kind: 'mixed'; readonly source: S; readonly hit: EnvelopeHit }
   | { readonly kind: 'opaque_error'; readonly source: S }
@@ -164,6 +165,64 @@ function envelopeMembers(json: Record<string, unknown>): Record<string, unknown>
 const variantSignalsError = (canon: string, kept: unknown, next: unknown): boolean =>
   canon === 'success' || canon === 'ok' ? next === false : FALSY_ERROR_VALUES.includes(kept)
 
+/** Separator-folded serializer alias -> the envelope member it spells (`errorCode` / `error_code` -> `code`). */
+// @syntactic-regex: wire-grammar RFC 9457 §3 — serializer spellings of JSON error-envelope member names, not a wordlist
+const ENVELOPE_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['errorcode', 'code'],
+  ['errormessage', 'message'],
+  ['httpstatus', 'statusCode'],
+  ['err', 'error'],
+])
+const aliasOf = (k: string): string | undefined => ENVELOPE_ALIASES.get(foldMemberSeparators(k))
+const isRefusalHit = (hit: EnvelopeHit): boolean =>
+  hit.outcome === 'denied' || hit.outcome === 'not_found'
+const sameRefusal = (a: EnvelopeHit, b: EnvelopeHit): boolean =>
+  a.outcome === 'denied' && b.outcome === 'denied'
+    ? a.denial.kind === b.denial.kind
+    : a.outcome === b.outcome
+
+/**
+ * The refusal an envelope states only once its alias members ({@link ENVELOPE_ALIASES}) are read, or `null` when it holds
+ * none or its canonical members state the same refusal. VETO polarity: the caller keeps it `mixed`, so a refusal spelled
+ * `{ status: 'error', errorCode: 'FORBIDDEN' }` is never served data, and the hit names no code (basis `text`), so it is
+ * never a refusal credit either. Each alias is also read alone, so a dead session it names wins over a canonical `FORBIDDEN`.
+ */
+function aliasRefusal(env: Record<string, unknown>, cls: EnvelopeClassifiers): EnvelopeHit | null {
+  const errorsOf = (rec: Record<string, unknown>): readonly unknown[] => [
+    rec,
+    rec.error,
+    ...(Array.isArray(rec.errors) ? rec.errors : []),
+  ]
+  const aliases: unknown[] = []
+  const canonical = (rec: Record<string, unknown>): Record<string, unknown> => {
+    const out = Object.assign(Object.create(null), rec) as Record<string, unknown>
+    for (const [k, v] of Object.entries(rec)) {
+      const canon = aliasOf(k)
+      if (canon === undefined || FALSY_ERROR_VALUES.includes(v)) continue
+      delete out[k]
+      out[canon] = v
+      aliases.push(canon === 'error' ? v : { [canon]: v })
+    }
+    return out
+  }
+  const view = canonical(env)
+  if (isRecord(view.error)) view.error = canonical(view.error)
+  if (Array.isArray(view.errors))
+    view.errors = view.errors.map(e => (isRecord(e) ? canonical(e) : e))
+  if (aliases.length === 0 || errorEnvelopeKind(view, cls) !== 'classified') return null
+  const own = cls.worstErrorHit(errorsOf(env))
+  const hit = cls.worstErrorHit([...errorsOf(env), ...errorsOf(view), ...aliases])
+  if (!isRefusalHit(hit)) return null
+  if (errorEnvelopeKind(env, cls) === 'classified' && sameRefusal(own, hit)) return null
+  return hit.outcome === 'denied'
+    ? {
+        outcome: 'denied',
+        denial: { kind: hit.denial.kind, basis: 'transport_envelope' },
+        basis: 'text',
+      }
+    : { outcome: hit.outcome, basis: 'text' }
+}
+
 /** Decode a JSON value as a structured error envelope read at `source` (`none` when it is not one). */
 export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
   json: unknown,
@@ -172,6 +231,8 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
 ): EnvelopeOutcome<S> {
   if (!isRecord(json)) return { kind: 'none', source }
   const env = envelopeMembers(json)
+  const alias = aliasRefusal(env, cls)
+  if (alias !== null) return { kind: 'mixed', source, hit: alias }
   const kind = errorEnvelopeKind(env, cls)
   switch (kind) {
     case 'none':
@@ -185,9 +246,8 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
         ...(Array.isArray(env.errors) ? env.errors : []),
       ])
       // A refusal hit (an `invalid` / `error` hit is never a refusal credit) beside a served record is `mixed`.
-      const refusal = hit.outcome === 'denied' || hit.outcome === 'not_found'
       return source === 'envelope' &&
-        refusal &&
+        isRefusalHit(hit) &&
         (carriesRecord(env, cls) || dropsRecord(json, env, cls))
         ? { kind: 'mixed', source, hit }
         : { kind, source, hit }
