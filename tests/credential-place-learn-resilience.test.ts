@@ -94,6 +94,36 @@ test('a request with a hold asks by itself while a question outside that hold is
   assert.deepEqual(await learn(never, 'hold-3'), LEARNED, 'an answer that is there serves a hold')
 })
 
+test('a question that ends after a newer one replaced it changes nothing that is known of the page', async () => {
+  const token: LearnedPlace = { kind: 'learned', place: 'token', answers: [] }
+  const ends: ((older: ReturnType<typeof openQuestion>) => void)[] = [
+    older => older.resolve(LEARNED),
+    older => older.resolve({ kind: 'asker_gone' }),
+    older => older.reject(new Error('its own trouble')),
+  ]
+  for (const end of ends)
+    for (const newerIsOpen of [false, true]) {
+      const { places, learn } = pageOf()
+      const known = () => places.at(RUN, PERSONA, 'GET', URL_A)
+      const older = openQuestion()
+      const first = learn(older.ask).catch(() => null)
+      const newer = openQuestion()
+      const holder = learn(newer.ask, 'hold-2')
+      if (!newerIsOpen) {
+        newer.resolve(token)
+        await holder
+      }
+      const before = known()
+      end(older)
+      await first
+      assert.deepEqual(known(), before)
+      const later = learn(never)
+      newer.resolve(token)
+      assert.deepEqual(await Promise.all([holder, later]), [token, token])
+      assert.deepEqual(known(), { place: 'token', from: 'app' })
+    }
+})
+
 for (const [name, answer] of [
   ['no answer', null],
   ['a 408', { status: 408, expired: false }],
