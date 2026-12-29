@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { noProjects, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -874,6 +875,7 @@ test("lab down removes the volume a recreated database container mounts, the lab
   const filter = `label=com.docker.compose.project=${f.project}`
   const engine = {
     kovoProject: 'kovo',
+    sandbox: idleSandbox(f.home),
     compose: async () => assert.fail('no compose'),
     docker: async args => {
       const cmd = args.join(' ')
@@ -916,6 +918,7 @@ test("lab down fails closed when it cannot read the lab containers' mounts", asy
   const calls = []
   const engine = {
     kovoProject: 'kovo',
+    sandbox: idleSandbox(f.home),
     compose: async () => assert.fail('no compose'),
     docker: async args => {
       const cmd = args.join(' ')

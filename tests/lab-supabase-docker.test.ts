@@ -24,6 +24,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -128,6 +129,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
   const engine = {
     // No such compose project: this test has no Kovo server.
     kovoProject: `kovo-none-${tag}`,
+    sandbox: idleSandbox(home),
     docker: run,
     compose: (args: string[], options?: { input?: Buffer }) => run(['compose', ...args], options),
   }

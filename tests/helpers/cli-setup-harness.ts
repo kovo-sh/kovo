@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
+import './no-outside-fetch.ts'
 
 const cliModule = '../../packages/cli/src/cli.mjs'
 const { runCli } = await import(cliModule)

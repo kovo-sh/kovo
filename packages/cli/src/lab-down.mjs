@@ -28,7 +28,7 @@ export async function labDown(engine, home, project, buildCache) {
     return { kind: 'failed', project, reason: `${project} is not a Kovo lab.` }
   const removed = []
   // Kovo's Docker may just be starting this lab again. A container that is removed never starts, so a failure here holds up nothing.
-  await takeOffStartList(engine, home, project)
+  await takeOffStartList(engine, project)
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'found') {
     const left = await leaveLabNetworks(engine, kovo.id, project)

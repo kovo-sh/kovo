@@ -19,6 +19,7 @@ import {
 } from '../packages/cli/src/lab-boot.mjs'
 import { buildProgress } from '../packages/cli/src/lab-build-progress.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -58,6 +59,10 @@ function dockerState({ builders = [], gates = [], volumes = [] }) {
   })
   return {
     engine: { kovoProject: 'kovo', docker, compose: async () => assert.fail('no compose') },
+    /** The same engine, with the sandbox of this Kovo home. */
+    at(home) {
+      return { ...this.engine, sandbox: idleSandbox(home) }
+    },
     left,
   }
 }
@@ -76,8 +81,10 @@ function tempHome(t) {
 }
 
 test('lab down removes the builder and its gate, and keeps the build cache', async t => {
-  const { engine, left } = builtLab()
-  const down = await labDown(engine, tempHome(t), PROJECT, 'keep')
+  const home = tempHome(t)
+  const built = builtLab()
+  const { left } = built
+  const down = await labDown(built.at(home), home, PROJECT, 'keep')
   assert.deepEqual(down, { kind: 'down', project: PROJECT, removed: [] })
   assert.deepEqual(left(), {
     builders: [],
@@ -89,22 +96,26 @@ test('lab down removes the builder and its gate, and keeps the build cache', asy
 test("a purge removes the builder, its gate and the cache, also after a plain down, and no other lab's", async t => {
   const home = tempHome(t)
   const only = { builders: [], gates: [], volumes: [cacheOf(`${PROJECT}2`)] }
-  const { engine, left } = builtLab()
-  const purged = await labDown(engine, home, PROJECT, 'remove')
+  const built = builtLab()
+  const { left } = built
+  const purged = await labDown(built.at(home), home, PROJECT, 'remove')
   assert.deepEqual(purged, { kind: 'down', project: PROJECT, removed: ['build cache'] })
   assert.deepEqual(left(), only)
 
   const later = builtLab()
-  await labDown(later.engine, home, PROJECT, 'keep')
-  assert.deepEqual((await labDown(later.engine, home, PROJECT, 'remove')).removed, ['build cache'])
+  const engine = later.at(home)
+  await labDown(engine, home, PROJECT, 'keep')
+  assert.deepEqual((await labDown(engine, home, PROJECT, 'remove')).removed, ['build cache'])
   assert.deepEqual(later.left(), only)
-  assert.deepEqual((await labDown(later.engine, home, PROJECT, 'remove')).removed, [])
+  assert.deepEqual((await labDown(engine, home, PROJECT, 'remove')).removed, [])
 })
 
 test('uninstall removes the build caches of labs that are already down, and no other builder cache', async t => {
   const foreign = ['buildx_buildkit_mine0_state', 'buildx_buildkit_team-build0_state']
-  const { engine, left } = dockerState({ volumes: [cacheOf(PROJECT), ...foreign] })
-  const results = await labDownAll(engine, tempHome(t))
+  const home = tempHome(t)
+  const state = dockerState({ volumes: [cacheOf(PROJECT), ...foreign] })
+  const { left } = state
+  const results = await labDownAll(state.at(home), home)
   assert.deepEqual(results, [{ kind: 'down', project: PROJECT, removed: ['build cache'] }])
   assert.deepEqual(left().volumes, foreign)
 })
@@ -158,6 +169,7 @@ test('a sealed build on the cache a learning build filled reaches only the locke
   const { engine: state, left } = dockerState({ volumes: [cache] })
   const engine = {
     kovoProject: 'kovo',
+    sandbox: idleSandbox(home),
     compose: async args => {
       if (args.includes('config')) return ok(JSON.stringify(model))
       const web = { Service: 'web', State: 'running', Health: '' }

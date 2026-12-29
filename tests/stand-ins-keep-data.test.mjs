@@ -24,10 +24,12 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { openKeeper } from '../packages/cli/assets/emulate-compat/keep/keeper.mjs'
 import { startLayer } from '../packages/cli/assets/emulate-compat/layer.mjs'
 import { labDown } from '../packages/cli/src/lab-boot.mjs'
 import { writeEmulateBuildContext } from '../packages/cli/src/lab-emulate-layer.mjs'
 import { claimPort } from './helpers/claimed-port.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { docker, needsDocker, probeImageWith, runScript } from './helpers/real-emulate.mjs'
 import { standInLab } from './helpers/stand-in-lab.mjs'
 
@@ -122,6 +124,54 @@ test('an answered write is on the disk before its answer', async t => {
   for (const text of ['one-marker', 'two-marker']) {
     await lab.call('POST', '/notes', { body: { text } })
     assert.ok(readFileSync(file).includes(text), text)
+  }
+})
+
+/** The keeper of GitHub's data over an Emulate that answers every snapshot, until `stop`. */
+async function openKept(dir) {
+  const logs = []
+  const keeper = await openKeeper({
+    ...{ dir, services: ['github'], seed: {}, renew: async () => [] },
+    log: line => logs.push(line),
+  })
+  const channel = keeper.channel()
+  const emulate = message => {
+    if (message.type !== 'kovo:snapshot') return
+    const { type, id } = message
+    channel.answer({ type, id, kind: 'taken', state: Buffer.from('all notes') }, emulate)
+  }
+  channel.answer({ type: 'kovo:hello', kind: 'ready' }, emulate)
+  const [answered] = (await keeper.begin()).get('github')
+  const stop = async () => {
+    await keeper.finish()
+    channel.closed()
+  }
+  return { logs, stop, answers: method => answered.onResponse({}, { method }) }
+}
+
+test('what was saved at the stop stays: neither a read just before it nor a write still under way saves again without Emulate', async t => {
+  const dir = folder(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const late of [
+    async () => t.mock.timers.runAll(),
+    async kept => {
+      await kept.answers('GET')
+      t.mock.timers.runAll()
+    },
+    kept => kept.answers('POST'),
+  ]) {
+    const kept = await openKept(dir)
+    await kept.answers('GET')
+    await kept.stop()
+    await late(kept)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(
+      kept.logs.filter(line => line.includes('not saved')),
+      [],
+    )
+    await (await openKept(dir)).stop()
+    const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'))
+    assert.deepEqual(report, [{ service: 'github', data: 'restored' }], String(late))
   }
 })
 
@@ -413,6 +463,7 @@ test(
     const input = Buffer.from(withStandInData('{"services":{}}', model, ['emulate']))
     const engine = {
       kovoProject: 'none',
+      sandbox: idleSandbox(join(repo, 'home')),
       docker: engineRun,
       compose: (args, options) => engineRun(['compose', ...args], options),
     }
