@@ -229,6 +229,13 @@ function inMachine(ctx, home) {
 export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(ctx, home) && !(await machineRuns(ctx))
 
 /**
+ * Does the machine this Kovo home would run in stand still, whoever stopped it? It starts nothing. Whether the home runs in that
+ * machine at all is the caller's to know on a Mac, where the user's own Docker may have it (`../sandbox-stop.mjs`).
+ * @param {string} home
+ */
+export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
+
+/**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
  * install uses again.
  * @returns {Promise<{ kind: 'stopped', packages?: import('./linux.mjs').KeptPackage[] } | { kind: 'failed', reason: string }>}

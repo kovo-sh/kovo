@@ -554,8 +554,8 @@ async function loginStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const explicitToken = flags.token ?? ctx.env.KOVO_TOKEN
-  // Reading the session from the container would start the machine, only to find no container.
-  if (!flags.url && explicitToken === undefined && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
+  // Reading the session or the first sign-in from the container would start the machine, only to find no container.
+  if (!flags.url && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
   if (explicitToken !== undefined && !TOKEN_RE.test(String(explicitToken).trim())) {
     throw new CliError('The session token is malformed (expected 64 lowercase hex characters).')
   }
