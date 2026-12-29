@@ -398,10 +398,18 @@ export {
 export type { PersonaCanaryByteCeilingResult } from '../domain/persona.ts'
 
 // ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
-/** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */
-export const ORIGIN_QUIESCE_WAIT_MAX_MS = 180_000
-/** Physical ceiling on one exclusive-prove hold; past it the barrier revokes the lease and marks its epoch uncertain. */
-export const ORIGIN_QUIESCE_HOLD_MAX_MS = 120_000
+/**
+ * Physical ceiling (ms) on one requested round (`kovo-run --timeout-ms`, a caller's `timeoutMs`): a slow HTML list /
+ * create round may ask for more than the default, never past this (the lab cold-boot discovery ceiling).
+ */
+export const MAX_PROVE_ROUND_TIMEOUT_MS = 300_000
+/**
+ * Physical ceiling on one exclusive-prove hold; past it the barrier revokes the lease and marks its epoch uncertain.
+ * It is the round ceiling itself, so no legal round loses its hold or its `http_wait` credit mid-flight.
+ */
+export const ORIGIN_QUIESCE_HOLD_MAX_MS = MAX_PROVE_ROUND_TIMEOUT_MS
+/** Physical deadlock guard: the longest one hop may wait at the barrier before failing closed (one full legal hold). */
+export const ORIGIN_QUIESCE_WAIT_MAX_MS = ORIGIN_QUIESCE_HOLD_MAX_MS
 /** Bounded per-worker barrier telemetry map; workers past it fold into one overflow bucket (truncation counted). */
 export const WORKER_TELEMETRY_MAX_BUCKETS = 256 // kovo-cap: physical: per-run worker telemetry map OOM bound
 /**
@@ -434,11 +442,6 @@ export const PROVE_SETTLE_POLL_INTERVAL_MS = 250
 // ---- P40-S4: one proof / explore round's wall clock (`verify/coding-prove/prove-host.ts`, `kovo-run --timeout-ms`) ----
 /** Default wall-clock bound (ms) of one proof / explore round; a host's configured default never goes below it. */
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
-/**
- * Physical ceiling (ms) on one requested round (`kovo-run --timeout-ms`, a caller's `timeoutMs`): a slow HTML list /
- * create round may ask for more than the default, never past this (the lab cold-boot discovery ceiling).
- */
-export const MAX_PROVE_ROUND_TIMEOUT_MS = 300_000
 /** Which bound a requested round wall clock resolved to (`run_wall`: the run's remaining deadline was the tighter). */
 export type ProveRoundTimeoutBound = 'requested' | 'registered_max' | 'run_wall'
 /**
