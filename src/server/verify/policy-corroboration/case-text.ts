@@ -142,7 +142,7 @@ const identityLines = (reads: readonly CaseIdentityRead[]): readonly string[] =>
     : [
         '',
         'actor identity reads (host-recorded wire, same origin; raw application responses to this actor on reads that name no',
-        'object; each states an identity of this actor or differs from what another persona was answered; host-shuffled order):',
+        'object or its own account; each states an identity of this actor or differs from what another persona was answered; host-shuffled order):',
         ...identityFilesGuideOf(reads),
         ...reads.flatMap(identityRowLines),
       ]
@@ -156,8 +156,8 @@ const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly s
     ? []
     : [
         '',
-        'owner identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object, to',
-        'another persona whose own account record states an id the probed record held; host-shuffled order):',
+        'owner identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object or',
+        'their own account, to another persona whose own account record states an id the probed record held; host-shuffled order):',
         'read from the reference name whether it names an account: a number can also be the id of another kind of record. A',
         'role or group stated here is a recorded fact, never a restriction: only production code restricts a record.',
         ...identityFilesGuideOf(reads),

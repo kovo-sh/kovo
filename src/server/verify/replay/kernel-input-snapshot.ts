@@ -30,11 +30,11 @@ import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith, sanitizeKisArmsWith } from './kis-sanitize.ts'
 import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 import {
+  capturedCustodyOf,
   decodeCustodyPlane,
-  encodeCustodyPlane,
   type KisRunGrantCustody,
 } from './kernel-input-custody-codec.ts'
-import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import {
   decodeKisPlantedRow,
   KIS_PLANTED_ROW_CUSTODY_TAG,
@@ -269,7 +269,7 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly verdict: KisKernelResult
   /** The host binding ledger of a capsule recorded while a settlement sealed one: read (Tier 2), never written. */
   readonly bindingLedger?: SealedHostBindingLedger
-  /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity); absent on legacy capsules. */
+  /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity) and every persona's identities; absent on legacy capsules. */
   readonly runGrantCustody?: KisRunGrantCustody
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
   readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
@@ -356,11 +356,10 @@ export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
 type NoScenario<T> = T extends unknown
   ? T & { readonly scenario?: never; readonly custody?: never }
   : never
-export interface KisCaptureMeta {
+export interface KisCaptureMeta extends Partial<CapsuleCustody> {
   readonly opId?: string | null
   readonly failedStage?: string | null
   readonly personas?: readonly KisPersona[]
-  readonly runGrantCustody?: RunGrantIsolationCustody
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -508,7 +507,7 @@ function exchangeFamilySnapshot(
     facts,
     personas: personasFromFacts(facts, meta.personas),
     ...rest,
-    ...(meta.runGrantCustody ? { runGrantCustody: encodeCustodyPlane(meta.runGrantCustody) } : {}),
+    ...capturedCustodyOf(meta),
     verdict: {
       confirmed: verdict.confirmed,
       reasonCode: verdict.rejectedBy,

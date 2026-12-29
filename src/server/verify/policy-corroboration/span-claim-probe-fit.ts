@@ -1,9 +1,9 @@
 /**
  * Keeps one span-claim check's request under the size the provider transport refuses (`request_size_limit`). The probe
  * repeats every recorded body of the case, so a few whole HTML pages alone can pass it. A probe that fits stays verbatim.
- * Otherwise the background bodies (`prior` steps and identity reads, which the attorney's case file shows as files) are
- * bounded first, by the longest length that fits, so they never shorten an exchange the claim rests on. Only when those
- * exchanges alone are too big does one length bound every body.
+ * Otherwise the run-wide `prior` steps are bounded first, by the longest length that fits, so they shorten neither an
+ * exchange the claim rests on nor a read that shows who a party is. Only when the rest alone is too big are the identity
+ * reads bounded with them, and only when the claim's own exchanges alone are too big does one length bound every body.
  *
  * The attorney could read what is left out here, so it is evidence the check was not shown, unlike what a recorded `cut`
  * lost for everyone. Each shortened body therefore counts it (`hostOmittedCharacters`), and `noticeOf` has the check
@@ -35,8 +35,8 @@ interface Bodies {
   readonly response: CaseBody
 }
 
-/** Which bodies a bound shortens: the background alone, or every recorded body. */
-type CutScope = 'background' | 'every_body'
+/** Which bodies a bound shortens: the `prior` steps, those and the identity reads, or every recorded body. */
+type CutScope = 'prior' | 'background' | 'every_body'
 
 function cutBody(body: CaseBody, chars: number): ShownBody {
   switch (body.kind) {
@@ -62,14 +62,15 @@ const cutSides = <T extends Bodies>(side: T, chars: number) => ({
 
 function cutProbeJsonOf(probe: SpanClaimProbe, scope: CutScope, chars: number): string {
   const claimChars = scope === 'every_body' ? chars : Infinity
+  const identityChars = scope === 'prior' ? Infinity : chars
   return JSON.stringify(
     {
       ...cutSides(probe, claimChars),
       timeline: probe.timeline.map(t =>
         'same_as_top_level_probe' in t ? t : cutSides(t, t.slot === 'prior' ? chars : claimChars),
       ),
-      actorIdentity: probe.actorIdentity.map(read => cutSides(read, chars)),
-      ownerIdentity: probe.ownerIdentity.map(read => cutSides(read, chars)),
+      actorIdentity: probe.actorIdentity.map(read => cutSides(read, identityChars)),
+      ownerIdentity: probe.ownerIdentity.map(read => cutSides(read, identityChars)),
     },
     null,
     2,
@@ -83,6 +84,8 @@ export type FittedProbe =
 
 const boundedBodiesOf = (scope: CutScope): string => {
   switch (scope) {
+    case 'prior':
+      return 'each recorded body of a slot=prior step'
     case 'background':
       return 'each recorded body of a slot=prior step or an actorIdentity or ownerIdentity read'
     case 'every_body':
@@ -122,6 +125,8 @@ export function fitProbe(probe: SpanClaimProbe, otherBytes: number): FittedProbe
     const shown = low > 0 && cutProbeJsonOf(probe, scope, low - 1) === json ? low - 1 : low
     return { kind: 'bodies_cut', notice: noticeOf(scope, shown), json }
   }
+  const prior = cutTo('prior')
+  if (fits(prior.json)) return prior
   const background = cutTo('background')
   return fits(background.json) ? background : cutTo('every_body')
 }

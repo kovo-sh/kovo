@@ -80,7 +80,7 @@ export type CaseExchangeRow = {
     }
 )
 
-/** What the application answered the probe's own actor on a read that names no object: raw application bytes only. */
+/** What the application answered the probe's own actor on a read of its own record: raw application bytes only. */
 export type CaseIdentityRead = {
   readonly operation: string
   readonly fork: CaseForkLabel
@@ -207,7 +207,7 @@ export interface DefenseCaseInput {
  * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
  * redacts on the encoded target.
  */
-const requestTargetOf = (f: ReviewerFact): string => {
+const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>): string => {
   const pairs = kisQueryPairsOf(f).map(
     ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
   )
@@ -373,7 +373,7 @@ function caseDocOf(
     return slot === 'prior' ? { ...recorded, slot, seq: f.seq } : { ...recorded, slot }
   })
   const identityReadOf = (r: ReviewerIdentityRead): CaseIdentityRead => ({
-    operation: `${r.method.toUpperCase()} ${redact(r.path, secrets)}`,
+    operation: `${r.method.toUpperCase()} ${redact(requestTargetOf(r), secrets)}`,
     fork: forkOf(r.universe),
     status: r.status,
     request: redactedBodyOf(r.request, secrets, canaries),

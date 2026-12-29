@@ -22,7 +22,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
+import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import {
   actorIdentityReadsOf,
@@ -47,7 +47,7 @@ import {
   type WithheldOutcome,
 } from './denial-object-binding.ts'
 import { exactJsonLeavesOf } from './exact-id.ts'
-import type { StateUniverse } from './fork-universe-scope.ts'
+import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import {
   foldedName,
   preWriteRecordOf,
@@ -107,7 +107,7 @@ export interface UnpairedDenialFact {
 /** One recorded refusal, with or without another persona's answer beside it. */
 export type SiblingDenialFact = RouteDenialFact | RedirectDenialFact | UnpairedDenialFact
 
-/** A whole served read that names no object, of any persona (`actor-identity-reads.ts` picks which are shown). */
+/** A whole served read that may answer its own caller, of any persona (`actor-identity-reads.ts` picks which are shown). */
 export interface IdentityReadFact {
   readonly kind: 'identity_read'
   readonly read: KisFact
@@ -368,7 +368,7 @@ export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
   const references = before?.references ?? []
   return {
     denials: selectDenials(context, probe, before),
-    identityReads: actorIdentityReadsOf(snapshot, probe, reads),
+    identityReads: actorIdentityReadsOf(snapshot, probe, principalIds, reads),
     ownerIdentity: ownerIdentityFactsOf(snapshot, probe, references, principalIds, reads),
     preWrite:
       before === null || decodedRequestOf(probe).isReadOperation
@@ -387,8 +387,29 @@ function identityKeyOf(read: KisFact): string {
   const shown = createHash('sha256')
     .update(JSON.stringify([requestBody ?? null, responseBody ?? responseJson ?? null]))
     .digest('hex')
-  return `${read.method.toUpperCase()} ${read.path} identity ${shown}`
+  const query = new URLSearchParams(kisQueryPairsOf(read).map(([k, v]) => [k, v])).toString()
+  const target = query === '' ? read.path : `${read.path}?${query}`
+  return `${read.method.toUpperCase()} ${target} identity ${shown}`
 }
+
+/** The key of every identity read a case shows, and of each reference that made an owner's shown. */
+const identityKeysOf = (
+  { identityReads, ownerIdentity }: Pick<ShownSiblings, 'identityReads' | 'ownerIdentity'>,
+  keyOf: (read: KisFact) => string,
+): readonly string[] => [
+  ...identityReads.map(keyOf),
+  ...ownerIdentity.flatMap(({ references, reads }) => {
+    const named = references.map(({ name, value }) => `${name}=${value}`).join(' ')
+    return reads.map(read => `${keyOf(read)} of ${named}`)
+  }),
+]
+
+/**
+ * What a conviction rests on about who its parties are, one key per identity read and the universe it ran in: the same
+ * answer recorded on the probe's own database weighs more than one from an isolated copy (host only, never projected).
+ */
+export const shownIdentityKeysOf = (shown: ShownSiblings): readonly string[] =>
+  identityKeysOf(shown, r => `${identityKeyOf(r)} in ${JSON.stringify(stateUniverseOf(r))}`)
 
 /**
  * The draw-independent keys of every sibling fact `defenseCaseDocOf` shows for the same input, denials and identity reads
@@ -398,15 +419,11 @@ export function shownDenialKeysOf(
   context: SiblingContext,
   shown: ShownSiblings = shownSiblingsOf(context),
 ): readonly string[] {
-  const { denials, identityReads, ownerIdentity, rank } = shown
+  const { denials, rank } = shown
   return [
     // Who ranks above the actor shows in its own refusals, which are keyed below.
     ...rank.below.map(handle => `rank below ${handle}`),
     ...denials.map(({ key }) => key),
-    ...identityReads.map(identityKeyOf),
-    ...ownerIdentity.flatMap(({ references, reads }) => {
-      const named = references.map(({ name, value }) => `${name}=${value}`).join(' ')
-      return reads.map(read => `${identityKeyOf(read)} of ${named}`)
-    }),
+    ...identityKeysOf(shown, identityKeyOf),
   ]
 }

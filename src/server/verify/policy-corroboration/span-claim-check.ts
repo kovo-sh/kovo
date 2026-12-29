@@ -274,7 +274,7 @@ const PROBE_GUIDE = `\
   each step's exchangeId, slot, party, method, path, status, request and response body; the probe's own step says
   same_as_top_level_probe, and its request and response are the PROBE's top-level ones), refusals
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
-  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity), and what it answered
+  other routes, and what the application answered the probe's own party on reads that name no object or that party's own account (actorIdentity), and what it answered
   on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
   the probed record's fields that state it). preWriteOwner (none for a read, or when nothing certain was recorded) holds the
   ids the probed record stated before the probe's write, and the host's own reading of them as actor: is_owner (the record
@@ -386,6 +386,8 @@ SPANS`),
     ` show that it is the actor's own, that the application masks or withholds its value`,
   ),
   wireReview(" ([redacted] in the PROBE is the host's own mark and shows neither)"),
+  wireReview(`, that only an actorIdentity, ownerIdentity or slot=setup body holds the datum while the probe's own exchange
+neither exposes nor changes it`),
   everyReview(`, or that a role check or other active grant admits this actor; `),
   everyReview(`when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check`),

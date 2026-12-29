@@ -26,10 +26,12 @@
  *
  * A `302` that withheld an object is read apart, off the whole exchange (`judged-redirect-denials.ts`).
  *
- * Beside the denials ride the whole served reads that name no object, of every persona (`identityReadIndexOf`): the rows
- * are picked off the same decoded stream, and only those few have their bodies read.
+ * Beside the denials ride the whole served reads that may answer their own caller, of every persona
+ * (`identityReadIndexOf`): the rows are picked off the same decoded stream, and only those have their bodies read.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
+import { selfIdNorm } from '../kernel/support/response-leaves.ts'
+import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { foldStatus } from '../protocol/wire-outcome.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { redirectDenialIndexOf } from './judged-redirect-denials.ts'
@@ -53,6 +55,12 @@ import type {
   RouteDenialFact,
   SiblingDenialFact,
 } from '../verify/policy-corroboration/sibling-facts.ts'
+import type { ProberIdentitiesByPersona } from '../verify/fact-log-prober-identity.ts'
+import { readOwnExactId } from '../verify/policy-corroboration/exact-id.ts'
+import {
+  selfAddressOf,
+  standaloneRecordsOf,
+} from '../verify/policy-corroboration/prober-recipient.ts'
 import {
   denialOutcomeOf,
   isSameObjectDenial,
@@ -248,34 +256,83 @@ interface IdentityReadIndexInput extends Pick<ObservedDenialIndexInput, 'flips'>
   readonly rows: readonly RunWireSummary[]
   /** One recorded exchange with its bodies and universe, or `null` when it cannot be read (`RunEvidence.readExchange`). */
   readonly readExchange: (id: string) => KisFact | null
+  /** The identities the host attests per persona handle (`deriveVaultProberIdentities`). */
+  readonly identities: ProberIdentitiesByPersona
+}
+
+/** A read worth its bodies: of no object or a query alone, or (`ownId`) of the id its path names. */
+interface IdentityRow {
+  readonly row: RunWireSummary & { readonly personaHandle: string }
+  readonly ownId: string | null
+}
+
+/** `null`: the read names an object that is not its caller's by the request alone. */
+function identityRowOf(row: IdentityRow['row']): IdentityRow | null {
+  if (row.namesNoObject) return { row, ownId: null }
+  if (row.opId !== '') return null
+  const { origin, method, pathAndQuery } = row
+  const decoded = decodeProtocolRequest({ origin, method, path: pathAndQuery })
+  const { searchParams } = new URL(pathAndQuery, origin)
+  const address = selfAddressOf(decoded, row.target.path, [...searchParams.values()])
+  if (address === null) return null
+  return { row, ownId: address.by === 'path' ? address.id : null }
 }
 
 /**
- * The run's whole served reads that name no object, by any persona whose authority there never flipped: the earliest per
- * request, persona and universe. The returned reader hydrates one origin's on its first lead.
+ * The run's whole served reads that may answer their own caller, by any persona whose authority there never flipped: the
+ * earliest per request, persona and universe. They name no object, or a query alone, or an id of the persona itself: one
+ * the host attests, or one its other reads here state. Which of them show who it is, the case decides on their bodies
+ * (`actor-identity-reads.ts`). The returned reader hydrates one origin's on its first lead.
  */
 function identityReadIndexOf({
   rows,
   flips,
   readExchange,
+  identities,
 }: IdentityReadIndexInput): (
   lead: Pick<ObservedDenialLead, 'origin'>,
 ) => readonly IdentityReadFact[] {
   const isFlipped = flippedReaderOf(flips)
-  const byOrigin = new Map<string, Map<string, RunWireSummary>>()
+  const byOrigin = new Map<string, Map<string, IdentityRow>>()
   for (const row of rows) {
     const { personaHandle: handle, method, pathAndQuery, forkId, target } = row
     if (handle === null || row.reading !== 'served') continue
-    if (!row.isReadOperation || !row.namesNoObject) continue
+    if (!row.isReadOperation) continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue
     if (isFlipped(handle, row)) continue
-    const reads = byOrigin.get(origin) ?? new Map<string, RunWireSummary>()
+    const candidate = identityRowOf({ ...row, personaHandle: handle })
+    if (candidate === null) continue
+    const reads = byOrigin.get(origin) ?? new Map<string, IdentityRow>()
     const request = [method.toUpperCase(), pathAndQuery, target.calls, target.document]
     const key = JSON.stringify([handle, forkId, request])
-    if (!reads.has(key)) reads.set(key, row)
+    if (!reads.has(key)) reads.set(key, candidate)
     byOrigin.set(origin, reads)
+  }
+  const hydratedReadsOf = (rows: readonly IdentityRow[]): readonly IdentityReadFact[] => {
+    const own = new Map<string, Set<string>>()
+    for (const [handle, ids] of identities) own.set(handle, new Set(ids.map(selfIdNorm)))
+    const reads = new Map<string, KisFact>()
+    const hydrate = ({ id }: RunWireSummary): KisFact | null => {
+      const read = readExchange(id)
+      if (read !== null) reads.set(id, read)
+      return read
+    }
+    for (const { row, ownId } of rows) {
+      const read = ownId === null ? hydrate(row) : null
+      if (read === null) continue
+      const ids = own.get(row.personaHandle) ?? new Set<string>()
+      for (const record of standaloneRecordsOf(read).values()) ids.add(readOwnExactId(record) ?? '')
+      own.set(row.personaHandle, ids)
+    }
+    for (const { row, ownId } of rows)
+      if (ownId !== null && own.get(row.personaHandle)?.has(ownId)) hydrate(row)
+    // Broker record order, whichever pass read them.
+    return rows.flatMap(({ row }) => {
+      const read = reads.get(row.id)
+      return read === undefined ? [] : [{ kind: 'identity_read' as const, read }]
+    })
   }
   const hydrated = new Map<string, readonly IdentityReadFact[]>()
   return lead => {
@@ -283,10 +340,7 @@ function identityReadIndexOf({
     if (origin === null) return []
     let facts = hydrated.get(origin)
     if (facts === undefined) {
-      facts = [...(byOrigin.get(origin)?.values() ?? [])].flatMap(({ id }) => {
-        const read = readExchange(id)
-        return read === null ? [] : [{ kind: 'identity_read' as const, read }]
-      })
+      facts = hydratedReadsOf([...(byOrigin.get(origin)?.values() ?? [])])
       hydrated.set(origin, facts)
     }
     return facts

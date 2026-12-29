@@ -307,6 +307,8 @@ export type BriefedCase = ReviewPacket & {
   readonly question: ReviewQuestion
   /** The keys of the sibling facts its case file shows (its acquittal key covers them). */
   readonly shownDenials: readonly string[]
+  /** The keys of its identity reads alone: a first review's conviction is argued again only when one is added. */
+  readonly shownIdentityKeys: readonly string[]
   /** How many observed denials and identity reads the case file shows. */
   readonly shown: {
     readonly denials: number

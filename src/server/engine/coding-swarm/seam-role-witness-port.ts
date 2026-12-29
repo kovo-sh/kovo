@@ -314,7 +314,7 @@ export function seamKernelSnapshotPort(
     const { kind } = custodies.reduce(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    const { openClaim, ...rejected } = round
+    const { openClaim, custody: sealed, ...rejected } = round
     const seal = (custody: keyof typeof NON_CODEC_CAPTURES, gap: HostGapRound): void => {
       // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
       const captureGap = NON_CODEC_CAPTURES[custody]
@@ -322,7 +322,7 @@ export function seamKernelSnapshotPort(
         resolvedOpIdOf(() => captureGap(gap), texts),
       )
       const result = persistV11Kis({ kisSink, personas }, gap.oracle, ps =>
-        captureGap(gap, { opId: kisSink?.opId ?? null, personas: ps }),
+        captureGap(gap, { ...sealed, opId: kisSink?.opId ?? null, personas: ps }),
       )
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
     }

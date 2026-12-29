@@ -130,7 +130,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
         onTenancyCanaryEvaluated: (_i: unknown, _v: unknown, c: unknown) => void tapped.push(c),
       },
     } as unknown as JudgePort
-    const { verdict } = judgeAnonymousPrivateRead(port, input, () => null)
+    const { verdict } = judgeAnonymousPrivateRead(port, input, () => null, new Map())
     assert.equal(verdict.confirmed, true, verdict.reason)
     assert.ok(counters.includes('coding_prove.projector.pure_settled.tenancy_canary'))
     assert.equal(kernelInputs.length, 1)

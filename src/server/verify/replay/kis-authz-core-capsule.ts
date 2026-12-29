@@ -18,7 +18,7 @@ import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { WitnessedAuthzOutcome } from '../../kernel/index.ts'
 import type { SightingExchange } from '../../kernel/support/first-sight.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../kernel/support/typed-outcome.ts'
-import type { KisProberIdentity } from './kernel-input-custody-codec.ts'
+import { capturedCustodyOf, type KisProberIdentity } from './kernel-input-custody-codec.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -250,6 +250,7 @@ function captureCore(
     policyPremise: null,
     verdict,
     authzCore,
+    ...capturedCustodyOf(meta),
   }
   if (!authzCoreParses({ ...snapshot }))
     throw refused('the ledger is not exactly the recorded exchanges')
