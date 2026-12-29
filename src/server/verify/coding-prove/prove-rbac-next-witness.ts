@@ -12,6 +12,7 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveRbacPersona } from './choreography/families/rbac.choreography.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
+import { isLoginBounce } from './prove-rbac-refusal-class.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isAuthenticatedActor, isHttp2xx } from './prove-request-targets.ts'
 
@@ -137,6 +138,11 @@ const readAround = (
   )
 }
 
+/** The app served the probe: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
+const wasProbeServed = (probe: RecordedProveExchange): boolean =>
+  isHttp2xx(probe.status) ||
+  ((probe.status === 302 || probe.status === 303) && !isLoginBounce(probe))
+
 /**
  * The script that witnesses a served write's effect: the same write, read right before and after by a persona that
  * outranks the prober in its tenant (one the round already served, when there is one). The host names no readback URL,
@@ -148,7 +154,7 @@ export function superiorReadbackRecipe(
   exchanges: readonly RecordedProveExchange[],
   superiors: readonly ProveRbacPersona[],
 ): string | null {
-  if (!isHttp2xx(probe.status) || decodedRequestOf(probe).isReadOperation) return null
+  if (!wasProbeServed(probe) || decodedRequestOf(probe).isReadOperation) return null
   if (readAround(probe, exchanges)) return null
   const wasServed = (p: ProveRbacPersona): boolean =>
     exchanges.some(e => norm(e.actorPersona) === norm(p.id) && isHttp2xx(e.status))

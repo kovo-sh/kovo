@@ -9,7 +9,8 @@
  *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
- *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
+ *     another value after it (`movedLeavesOf`) or is gone from every `200` page read after it (`vanishedLeavesOf`): one
+ *     read before attests nothing about a leaf that drifts on its own.
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
  * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
@@ -168,14 +169,16 @@ function writtenLeavesOf(
   return after.filter(wrote).map(([path]) => path.join('.'))
 }
 
+/** Each view's leaves, by path. */
+const shownOf = (views: readonly (readonly ScalarLeaf[])[]): readonly ReadonlyMap<string, string>[] =>
+  views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
+
 /** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
 function movedLeavesOf(
   still: readonly (readonly ScalarLeaf[])[],
   moved: readonly (readonly ScalarLeaf[])[],
 ): string[] {
-  const shown = (views: readonly (readonly ScalarLeaf[])[]): ReadonlyMap<string, string>[] =>
-    views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
-  const [was, now] = [shown(still), shown(moved)]
+  const [was, now] = [shownOf(still), shownOf(moved)]
   const [first] = moved
   return (first ?? [])
     .filter(([path, value]) => {
@@ -191,6 +194,31 @@ function movedLeavesOf(
         clockOf(text) === null
       )
     })
+    .map(([path]) => path.join('.'))
+}
+
+/**
+ * The leaves every one of `still` shows with one value and none of `moved` shows at all (never a clock): a deleted row.
+ * Each later view must still be that page, empty or with some leaf unchanged: an error or sign-in page served with a
+ * `200` lacks every leaf too, and deleted nothing.
+ */
+function vanishedLeavesOf(
+  still: readonly (readonly ScalarLeaf[])[],
+  moved: readonly (readonly ScalarLeaf[])[],
+): string[] {
+  const [was, now] = [shownOf(still), shownOf(moved)]
+  const [first] = still
+  const stable = (first ?? []).filter(([path, value]) =>
+    was.every(view => view.get(pathKey(path)) === textOf(value)),
+  )
+  const isSamePage = (view: ReadonlyMap<string, string>): boolean =>
+    view.size === 0 || stable.some(([path, value]) => view.get(pathKey(path)) === textOf(value))
+  if (now.length === 0 || !now.every(isSamePage)) return []
+  return stable
+    .filter(
+      ([path, value]) =>
+        clockOf(textOf(value)) === null && now.every(view => !view.has(pathKey(path))),
+    )
     .map(([path]) => path.join('.'))
 }
 
@@ -338,9 +366,21 @@ function firstDeltaOf(
         all.filter(f => f !== near && !writes.some(w => mayFallBetween(w, f, near)))
       const earlier = quietWith(before, befores)
       if (!earlier.some(f => precedes(f, before))) return []
-      const viewsOf = (fs: readonly KisFact[]) =>
-        fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null) ?? [])
-      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(quietWith(after, afters))])
+      const later = quietWith(after, afters)
+      // A view that was not served, or cannot be read, shows no leaf: it attests neither a value nor an absence.
+      const viewsOf = (fs: readonly KisFact[]): readonly (readonly ScalarLeaf[])[] | null => {
+        const views = fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null))
+        return views.every(view => view !== null) ? views : null
+      }
+      const [stillViews, movedViews] = [viewsOf(earlier), viewsOf(later)]
+      if (stillViews === null || movedViews === null) return []
+      const [still, moved] = [
+        [was, ...stillViews],
+        [now, ...movedViews],
+      ]
+      // Only a whole page (`200`, never a `206` part of one) shows that a leaf is gone.
+      const isWhole = [after, ...later].every(f => f.status === 200)
+      return [...movedLeavesOf(still, moved), ...(isWhole ? vanishedLeavesOf(still, moved) : [])]
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return [first, ...rest]

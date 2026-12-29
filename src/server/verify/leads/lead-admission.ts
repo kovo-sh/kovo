@@ -393,10 +393,10 @@ function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): Committe
 
 /**
  * A live authenticated Post-Redirect-Get mutation: a committed `302`/`303` (`committedRedirectOf`) answering an
- * authenticated non-read probe, whose redirect target differs from every anonymous redirect target (an auth bounce sends
- * both to the same place; one whose target is unreadable fails closed). A redirect that is only acknowledged also needs
- * an anonymous fact refused on the same operation (401/403 or a redirect), or nothing on the wire says that it is no auth
- * bounce. A sealed state delta says so itself.
+ * authenticated non-read probe. A sealed state delta proves by itself that the write landed, wherever anyone was
+ * redirected. A redirect that is only acknowledged may still be an auth bounce, so it also needs an anonymous fact
+ * refused on the same operation (401/403 or a redirect), and a redirect target that differs from every anonymous one in
+ * origin or path (a bounce sends both to the same place, maybe under another query; an unreadable target fails closed).
  */
 function isLivePrgProbe(
   s: KernelInputSnapshotV1,
@@ -407,11 +407,12 @@ function isLivePrgProbe(
   if (anon.includes(probe) || isReplaySafeReadMethod(probe.method)) return false
   const committed = committedRedirectOf(s, probe)
   if (committed.kind === 'none') return false
+  if (committed.kind === 'state_delta') return true
   const target = redirectTargetOf(probe)
   if (target === null) return false
   const denied = anon.filter(f => outcomeIsAuthDenial(foldStatus(f.status)))
   const redirected = anon.filter(f => outcomeIsRedirect(foldStatus(f.status)))
-  if (committed.kind !== 'state_delta' && denied.length + redirected.length === 0) return false
+  if (denied.length + redirected.length === 0) return false
   return redirected.every(f => {
     const anonTarget = redirectTargetOf(f)
     return anonTarget !== null && anonTarget !== target
