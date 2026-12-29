@@ -228,8 +228,30 @@ export function collectCellResult(
   outcome: CellRunOutcome,
 ): MatrixCellResult {
   const { jsonPath, metaPath } = cellArtifactPaths(args.outDir, cell)
-  const card = readJson<RawScorecard>(jsonPath)
-  const meta = readJson<RawMeta>(metaPath)
+  const artifacts = {
+    card: readJson<RawScorecard>(jsonPath),
+    meta: readJson<RawMeta>(metaPath),
+  }
+  return buildCellResult(cell, args, outcome, artifacts)
+}
+
+/** Failed result of a cell that never launched; artifacts an earlier run left in the out-dir are not its own. */
+export function unlaunchedCellResult(
+  cell: MatrixCell,
+  args: Pick<MatrixArgs, 'outDir' | 'noLlm'>,
+  reason: string,
+): MatrixCellResult {
+  const outcome = { exitCode: null, runtimeMs: 0, output: `error: not launched: ${reason}` }
+  return buildCellResult(cell, args, outcome, { card: null, meta: null })
+}
+
+function buildCellResult(
+  cell: MatrixCell,
+  args: Pick<MatrixArgs, 'outDir' | 'noLlm'>,
+  outcome: CellRunOutcome,
+  { card, meta }: { card: RawScorecard | null; meta: RawMeta | null },
+): MatrixCellResult {
+  const { jsonPath, metaPath } = cellArtifactPaths(args.outDir, cell)
   const failure = summarizeChildFailure(outcome.output, outcome.exitCode)
   const modelModeRaw = meta?.model?.mode
   const modelMode =
