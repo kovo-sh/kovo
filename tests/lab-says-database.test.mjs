@@ -43,7 +43,8 @@ function server(t, answer = detail => detail) {
   const handlers = { ...projectsRpc, ...personasRpc }
   const rpc = async (name, data) => {
     // This request passes its schema, as it does over the wire.
-    const sent = name === 'registerLabVendorRoutes' ? registerLabVendorRoutesSchema.parse(data) : data
+    const sent =
+      name === 'registerLabVendorRoutes' ? registerLabVendorRoutesSchema.parse(data) : data
     const result = await handlers[name](ctx, sent)
     return name === 'projectData' ? answer(result) : result
   }

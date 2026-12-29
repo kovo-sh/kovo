@@ -14,8 +14,8 @@ import { registerLabVendorRoutesSchema } from '../src/domain.ts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamHostFactsOf } from '../src/server/engine/coding-swarm/swarm-host-facts.ts'
 import { buildWorkerSystemPrompt } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
@@ -57,11 +57,7 @@ async function promptsOf(storage: Store, runId: string, target: string, during =
   const graph = composeRun(
     {
       storage,
-      broker: {
-        runtime: liveHostRuntime,
-        bindRunEgressSeal: () => undefined,
-        executeHttp: async () => Promise.reject(new Error('no network')),
-      } as never,
+      broker: new RequestBroker({ rejectUnauthorized: false }),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
