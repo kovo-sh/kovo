@@ -91,7 +91,7 @@ describe('a 404 whose operation was served on another path', () => {
     ['/reports/inv_41', '/reports/inv_42'],
     ['/reports/7f1c2f0e-6a55-4a8e-9a43-0d6a3c0b9e11', `/reports/${ID_B}`],
   ] as const)
-    test(`${served} serves the operation of ${refused}`, () =>
+    test(`TP twin: ${served} serves the operation of ${refused}`, () =>
       assert.equal(decision(['GET', served], ['GET', refused]), 'observed'))
 
   for (const [why, served, refused] of [
