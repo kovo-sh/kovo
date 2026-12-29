@@ -1,8 +1,8 @@
 // @kernel @fixes recall-fa4600a30f
 /**
  * Many apps wrap every reply, served or refused, in one envelope with constant metadata (an API version, the request
- * path, a locale). An anonymous 200 that declares its own failure and repeats only that metadata serves no record, once a
- * 401 for another page shows the same envelope. Without one the repeat may be the record, and the veto stands.
+ * path, a locale). An anonymous 200 that declares its own failure and repeats only the path its caller requested serves no
+ * record. Any other repeated constant may be the record, and the veto stands even when a 401 for another page repeats it.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -59,14 +59,17 @@ const envelopeVeto = (meta: object, others = [refusal(meta)]) =>
     others,
   )
 
+test('TP twin: a refusal that repeats only the request path of the envelope is no public sighting', () => {
+  assert.equal(envelopeVeto({ meta: { path: PATH } }), null)
+})
+
 for (const [name, meta] of Object.entries({
   'an API version': { meta: { apiVersion: 'v1' } },
-  'the request path': { meta: { path: PATH } },
   'a locale': { meta: { locale: 'en' } },
   'a version at the root': { version: 'v1' },
 }))
-  test(`TP twin: a refusal that repeats only ${name} of the envelope is no public sighting`, () => {
-    assert.equal(envelopeVeto(meta), null)
+  test(`accepted limit: a refusal that repeats ${name} keeps the veto, whatever a 401 repeats`, () => {
+    assert.equal(envelopeVeto(meta), 'public_access_veto')
   })
 
 test('accepted limit: with no 401 or 403 in the round, repeated metadata may be the record', () => {
