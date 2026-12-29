@@ -53,6 +53,7 @@ import {
   type PersistedProveArtifact,
 } from '../../verify/coding-prove/prove-artifact.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
+import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
 import {
   bindRecordedEvidence,
@@ -209,6 +210,8 @@ export function createSeamKernelPort(
   personas: readonly CodingProvePersonaInfo[],
   /** Each proof-script verdict + its decisive probe exchange (the run's surface ledger records it). */
   onOutcome?: CodingProveHostOptions['onOutcome'],
+  /** Names the function in the scanned source that answered a confirmed finding's request. */
+  placeOf: FindingPlaceReader = NO_FINDING_PLACES,
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -424,7 +427,7 @@ export function createSeamKernelPort(
     }
     let ref: ReturnType<typeof persist>
     try {
-      ref = persist(receipt)
+      ref = persist(receipt, placeOf)
     } catch (err) {
       return persistFailed(receipt, err)
     }

@@ -86,6 +86,7 @@ import {
   type RunTimeHorizon,
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
+import { createFindingPlaceReader, NO_FINDING_PLACES } from './finding-place.ts'
 import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
 import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import { createConfirmedEscalation } from './seam-confirmed-escalation.ts'
@@ -450,10 +451,12 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
+  let planeDir: string | null = null
   const workspace = bindSeamWorkspace(
     st,
     resolveRunWorkspacePort(seam.swarmRuntime),
     async (sharedDir, signal) => {
+      planeDir = sharedDir
       // every run: the `kovo.personas` views (sanitized labels)
       timeline.workspace.trace({
         ...PLAIN_STEP,
@@ -512,6 +515,15 @@ export function buildCodingSwarmRuntimeFromSeam(
               outcome,
               probeExchangeId,
             ),
+          repoRoot === null
+            ? NO_FINDING_PLACES
+            : createFindingPlaceReader({
+                ledger: surfaceLedger,
+                repoRoot,
+                mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
+                planeDir: () => planeDir,
+                bump: st.bump,
+              }),
         ),
       ),
     ),

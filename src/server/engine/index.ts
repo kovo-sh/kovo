@@ -159,6 +159,8 @@ export interface V9Option7ExecutionSeam {
       | null
     /** Persist a prove-host 2-round receipt no `verify_finding` oracle re-settles (`file_boundary`, `auth_state_machine`). */
     readonly persistHostConfirmedReceipt?: PersistHostConfirmedReceipt | null
+    /** The repositories (`owner/repo`) under `v9RepoDir`; absent/empty => a finding names no place in the source. */
+    readonly mountedRepos?: readonly string[]
     /** The run's canary broker as the coding prove host's OOB custody (`bindBrokerOobCustody`). */
     readonly oobCustody?: ProveOobCustodyPort | null
   }

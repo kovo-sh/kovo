@@ -291,7 +291,8 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
 }
 
 /** The places in the source a finding carries, each as an editor opens it. */
-const sourceLines = f => f.codeLocations.map(({ file, startLine }) => `- **Source:** \`${file}:${startLine}\``)
+const sourceLines = f => f.codeLocations.map(({ file, startLine, label }) =>
+  `- **Source:** \`${file}:${startLine}\`${label ? ` (${label})` : ''}`)
 
 function findingSection(f, n, reproductions, runUrl) {
   const kind = f.disposition === 'advisory' ? 'verified statically (not runtime-confirmed)' : 'confirmed at runtime'
