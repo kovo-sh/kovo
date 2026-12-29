@@ -50,7 +50,10 @@ const prgReplay: SeamCell = async twin => {
   const saved = saveKernelInputSnapshot(store, live, { runId })
   assert.ok(saved.saved, 'the capsule was stored')
   const { snapshotJson } = saved.row
-  checkKisParity(live, readBackPersistedKis(store, { runId, snapshotJson }, live, DIRECT_TEXT_WORK).parity)
+  checkKisParity(
+    live,
+    readBackPersistedKis(store, { runId, snapshotJson }, live, DIRECT_TEXT_WORK).parity,
+  )
   return live.verdict.confirmed ? ['browser_exec stored write'] : []
 }
 

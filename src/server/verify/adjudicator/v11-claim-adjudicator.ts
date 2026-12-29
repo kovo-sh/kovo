@@ -102,7 +102,10 @@ export function persistV11Kis(
     live = capture(personas)
     const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId }, sink.texts)
     result = saved.saved
-      ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live, sink.texts) }
+      ? {
+          saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row),
+          readBack: readBackPersistedKis(sink.store, saved.row, live, sink.texts),
+        }
       : { saved: false, oracle, probe: live.claims.probe, reason: saved.reason, bytes: saved.bytes }
   } catch (err) {
     result = {
