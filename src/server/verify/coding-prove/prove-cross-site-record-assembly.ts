@@ -10,7 +10,7 @@ import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-pr
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { stampOperation } from '../../protocol/operation-stamp.ts'
 import { assertNever } from '../../run-status.ts'
-import { headerRecord } from './cross-site-wire-log.ts'
+import { losslessRequestOf } from './cross-site-wire-log.ts'
 import {
   exchangeHostSpanOf,
   type CrossSiteClickjackingRoundRecord,
@@ -175,14 +175,9 @@ function wireGapOf(session: CrossSiteOriginPageSession): string {
 
 /** The multiplexed operation of `exchange`, stamped as the fact log stamps a broker exchange (`null`: REST or unread). */
 function protocolOpOf(exchange: CrossSiteWireExchange): string | null {
-  const requestHeaders = headerRecord(exchange.requestHeaders, false)
-  if (requestHeaders === null || exchange.requestEntity.kind !== 'lossless') return null
-  const { origin, pathname, search } = new URL(exchange.url)
-  const { operationKey } = stampOperation({
-    ...{ origin, method: exchange.method, pathAndQuery: `${pathname}${search}`, requestHeaders },
-    rawRequestBody: exchange.requestEntity.text || null,
-  })
-  return splitOperationSuffix(operationKey).opId || null
+  const request = losslessRequestOf(exchange)
+  if (request === null) return null
+  return splitOperationSuffix(stampOperation(request).operationKey).opId || null
 }
 
 /** The operation `exchange` (the request `page` made to the target) names. */
