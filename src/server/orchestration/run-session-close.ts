@@ -424,7 +424,8 @@ export function openCloseTimeline(
  *                         `settle_post_loop_review` step;
  *   4. finalizeRun        worker row, live claim, run status + report (Tier 2 / 3 rows included), `seam.session.closed`.
  * The evidence is read in slices (`sliced-steps.ts`), so the event loop turns while a long run closes; whether the session
- * still stands to the run is asked after it.
+ * still stands to the run is asked after it. How many slices that takes is the host's clock, so the end of the forks, which
+ * run beside it, is recorded at a place of its own (`PostLoopReviewRecorder.recordBeside`).
  * Returns `null` when nothing was reviewable and the close finished synchronously (the forks' teardown still settles in
  * the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
  * session's Phase 2 starter (the streaming coordinator's `drainAndFinalize` in production).
@@ -502,7 +503,7 @@ export function closeRunSession(
       graph.personaAuth.stopRunRefreshers(run.id, 'run')
       return undefined
     })
-    const forksEnded = reviewTimeline.disconnecting('release_forks')
+    const forksEnded = reviewTimeline.disconnectingBeside('release_forks')
     const faults: unknown[] = []
     const released = session.releaseForks(error => void faults.push(error))
     const recordForks = (): void =>
@@ -634,6 +635,7 @@ export function closeRunSession(
           },
         ),
       )
+      reviewTimeline.recordBeside()
     }
     if (review === null) {
       releaseReview()

@@ -11,6 +11,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { type CellOutcome, type Lane, LANES, runCell, SWARM } from './recall-contracts.ts'
 import { runCells, verdictOf } from './recall-contracts-cli.ts'
+import { assertSameSchedule } from './schedule.ts'
 import { SEAM_CELLS } from './recall-contracts-seams.ts'
 
 const SEEDS: Readonly<Record<Lane, number>> = { virtual: 64, loopback: 8 }
@@ -62,24 +63,30 @@ export function defineVirtualShard(shardFileUrl: string): void {
     for (const scenario of SCANS)
       for (const twin of BUILDS.filter(b => b === 'hardened' || scenario === repeated))
         test(`${scenario}, ${twin} build`, async t => {
-          const traces = new Set<string>()
+          const schedules = new Set<string>()
           for (const seed of seeds)
             await t.test(`seed ${seed}`, async () => {
               const cell = await runCell('virtual', { scenario, twin, seed })
               assert.equal(cell.failure, null)
-              assert.ok(cell.trace !== null)
+              assert.ok(cell.schedule !== null)
               if (scenario === SWARM) assert.ok(cell.checkouts > 0, 'the pool served the scan')
-              traces.add(cell.trace)
+              schedules.add(JSON.stringify(cell.schedule))
               if (scenario === repeated) own.push(cell)
             })
-          assert.equal(traces.size, seeds.length, 'every seed is another schedule')
+          assert.equal(schedules.size, seeds.length, 'every seed is another schedule')
         })
     test(`${repeated}: byte-identical in another process`, async t => {
       const again = await runCells(t, { scenario: repeated, twins: BUILDS, seeds })
       const at = (c: CellOutcome): string => `${c.twin} ${c.seed}`
       const byCell = (cells: readonly CellOutcome[]) =>
         cells.toSorted((a, b) => at(a).localeCompare(at(b)))
-      assert.deepEqual(byCell(again), byCell(own))
+      const [first, second] = [byCell(own), byCell(again)]
+      assert.deepEqual(second.map(at), first.map(at))
+      for (const [i, cell] of first.entries()) {
+        assert.ok(cell.schedule !== null && second[i]!.schedule !== null)
+        assertSameSchedule(`${repeated}, ${at(cell)}`, cell.schedule, second[i]!.schedule)
+      }
+      assert.deepEqual(second, first)
     })
   })
 }
