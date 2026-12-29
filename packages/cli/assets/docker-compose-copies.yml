@@ -1,0 +1,60 @@
+# The lab copy gate: the one program that makes private copies of a lab for the Kovo server. The Kovo CLI adds this file to
+# docker-compose.yml only in Kovo's own tests (`lab-copy-gate.mjs`), and puts the server image and a mark of the gate's
+# settings in place of the two ${KOVO_COPIES_...} names.
+services:
+  lab-copy-gate:
+    image: ${KOVO_COPIES_IMAGE}
+    command: ["node", "/app/src/server/runtime/lab-copy-gate/main.ts", "/given/settings.json"]
+    # A gate that died while a lab stood still lets that lab go on as soon as it runs again.
+    restart: unless-stopped
+    init: true
+    # The engine's socket belongs to root. Without any capability this user can open it, and little else.
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # OPEN, for the product lead: a memory limit of the gate goes here (`mem_limit: ...`). It has none: a huge request or a
+    # copy with endless rows can use up the memory of Kovo's sandbox.
+    environment:
+      # New settings make a new gate.
+      KOVO_COPIES_GIVEN: ${KOVO_COPIES_GIVEN}
+    # The image's own check asks the Kovo server, which does not run here.
+    healthcheck:
+      disable: true
+    volumes:
+      - ${KOVO_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      # The settings, and the record of the labs `kovo lab boot` started. Only the CLI writes it; the server never has it.
+      - lab_copies_record:/given:ro
+      - lab_copies_state:/state
+    networks:
+      - lab_copies_gate
+
+  kovo:
+    environment:
+      KOVO_LAB_COPY_GATE_URL: http://lab-copy-gate:7070/
+    networks:
+      - lab_copies_gate
+      - lab_copies_reach
+
+volumes:
+  lab_copies_record:
+  lab_copies_state:
+
+# Neither has a way out, nor an address of the engine's machine (`lab-host-wall.mjs`).
+networks:
+  # The server and the gate, nothing else.
+  lab_copies_gate:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  # The server and the one container of each copy that passes its app on. The gate is not here.
+  lab_copies_reach:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"

@@ -36,6 +36,7 @@ import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { getGateImage } from './lab-own-images.mjs'
+import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
   labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
@@ -325,6 +326,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (toDownload.length > 0 || gate.kind === 'downloaded') input.onProgress(starting)
+  // From here on containers change: until the lab is ready again nobody copies it.
+  const uncopied = await takeLabOut(engine, input.home, project)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
@@ -426,8 +429,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
   const refilled = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE] : []
-  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings]
   const { origin, projectId } = record
+  const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service: spec.service, origin })
+  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings, ...noCopies]
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
     credentialChecks, database: record.database,

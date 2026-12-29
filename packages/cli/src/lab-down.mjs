@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs'
 import { buildCacheProjects, removeLabBuilder } from './lab-build.mjs'
 import { removeLabCa } from './lab-ca.mjs'
 import { endLabCopy } from './lab-copy.mjs'
+import { takeLabOut } from './lab-copy-gate.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
@@ -65,6 +66,9 @@ export async function labDown(engine, home, project, buildCache) {
       }
     removed.push(`${ids.length} ${what}(s)`)
   }
+  // After its containers: a gate that still works on this lab then has nothing to wait for.
+  const copies = await takeLabOut(engine, home, project)
+  if (copies.kind === 'failed') return { kind: 'failed', project, reason: copies.reason }
   if (kovo.kind === 'found') {
     const records = await removeLabExt(engine, kovo.id, project, readLabRecord(home, project)?.projectId ?? null)
     if (records.kind === 'failed') return { kind: 'failed', project, reason: records.reason }

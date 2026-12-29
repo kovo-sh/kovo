@@ -7,6 +7,7 @@ import { userInfo } from 'node:os'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { clearCopies, forgetGate, settleCopies } from './lab-copy-gate.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
@@ -78,8 +79,10 @@ export function composeEnv(ctx, config, dockerSock) {
   }
 }
 
+/** The engines Kovo runs in a machine of its own. */
+const OWN_MACHINES = new Set([VM_ENGINE, 'wsl-kovo', KOVO_ENGINE_SOURCE])
 /** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
-const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
+const OWN_ENGINES = new Set([...OWN_MACHINES, 'kovo-rootless-docker'])
 /** Kovo's own sandbox, not a Docker the user already had. @param {{ engine: string }} runtime */
 export const isOwnEngine = runtime => OWN_ENGINES.has(runtime.engine)
 
@@ -220,6 +223,7 @@ function composeProjectArgs(config) {
   const args = ['--project-name', config.project, '--project-directory', config.home, '-f', paths.compose]
   if (existsSync(paths.pin)) args.push('-f', paths.pin)
   if (existsSync(paths.localLab)) args.push('-f', paths.localLab)
+  if (existsSync(paths.copies)) args.push('-f', paths.copies)
   if (existsSync(paths.userOverride)) args.push('-f', paths.userOverride)
   return args
 }
@@ -271,7 +275,19 @@ export async function compose(ctx, config, args, options = {}) {
   if (!['up', 'stop', 'down'].includes(args[0])) return run()
   const names = { home: await engineHome(ctx, config), project: config.project }
   const port = { names, docker: command => runStackDocker(ctx, config, command), compose: command => onFiles(command, {}) }
-  if (args[0] !== 'up') return stopOrDown(port, args, run)
+  const copies = { home, project, image: config.kovoImage, say: ctx.err, onStack: port.compose,
+    docker: (command, more) => runStackDocker(ctx, config, command, more) }
+  if (args[0] !== 'up') {
+    const cleared = await clearCopies(copies)
+    const ended = await stopOrDown(port, args, run)
+    if (args[0] === 'down' && cleared === 'cleared' && ended.code === 0) await forgetGate(copies)
+    return ended
+  }
+  const turnOff = async () => {
+    const down = await compose(ctx, config, ['down'])
+    if (down.code !== 0) throw dockerFailure('`docker compose down`', down)
+  }
+  await settleCopies(copies, { wanted: ctx.env.KOVO_LAB_COPIES === '1', ownMachine: OWN_MACHINES.has(runtime.engine), turnOff })
   const leftAlone = await prepareUp(port)
   if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
   return { ...(await run()), leftAlone }
