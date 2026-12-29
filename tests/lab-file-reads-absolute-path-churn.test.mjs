@@ -119,10 +119,7 @@ for (const [what, files] of Object.entries(NAMED))
     const read = await app.read()
     assert.equal(read.kind, 'read', read.hint)
     // The same lab as in a calm folder: its values and its paths are those of the app, not of the copies.
-    assert.deepEqual(
-      JSON.parse(read.normalized.stdout),
-      JSON.parse(calm.normalized.stdout),
-    )
+    assert.deepEqual(JSON.parse(read.normalized.stdout), JSON.parse(calm.normalized.stdout))
     const { web } = JSON.parse(read.normalized.stdout).services
     assert.deepEqual(web.environment, { MARK: 'app', DATA: join(app.repo, 'data') })
     assert.equal(web.build.context, join(app.repo, 'src'))
