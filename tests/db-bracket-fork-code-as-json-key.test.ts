@@ -91,7 +91,8 @@ function serve(
   const row = db.prepare('SELECT id, owner_id, title FROM records WHERE id = ?').get(id)
   if (row === undefined) return [404, { error: 'not_found' }]
   const shared =
-    [linkOf(id, actor), codeOf(id, actor)].includes(url.searchParams.get('share') ?? '') || json[codeOf(id, actor)] === true
+    [linkOf(id, actor), codeOf(id, actor)].includes(url.searchParams.get('share') ?? '') ||
+    json[codeOf(id, actor)] === true
   const skipped = check === 'legacy_skip' && actor === 'alice'
   if (row.owner_id !== USER[actor] && !shared && !skipped) return [403, { error: 'forbidden' }]
   if (leaf === 'share') return [200, { link: codeOf(id, String(json.with)) }]
@@ -190,11 +191,21 @@ describe('a code that a foreign answer lists as an object key', () => {
     proveTwice(t, check, first, probe({ published: true }, `?share=${share}`))
 
   test('control: the same code as a string value keeps its veto', async t => {
-    const r = await twice(t, 'enforced', asOwner('POST', `${RECORD}/share`, { with: 'alice' }), code)
+    const r = await twice(
+      t,
+      'enforced',
+      asOwner('POST', `${RECORD}/share`, { with: 'alice' }),
+      code,
+    )
     assert.equal(r.confirmed, false, r.dump)
   })
   test('FP: a letters-only code listed as a key, then sent as a value, keeps its veto', async t => {
-    const r = await twice(t, 'enforced', asOwner('POST', `${RECORD}/invites`, { with: 'alice' }), code)
+    const r = await twice(
+      t,
+      'enforced',
+      asOwner('POST', `${RECORD}/invites`, { with: 'alice' }),
+      code,
+    )
     assert.equal(r.confirmed, false, r.dump)
   })
   test('TP twin: the owner check is missing, and the value sent is in no foreign answer', async t => {
