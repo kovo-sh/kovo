@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { appendFlakyRows } from '../scripts/lib/flaky-test-ledger.mts'
+import { appendFlakyRows, readFlakyRows } from '../scripts/lib/flaky-test-ledger.mts'
 import { runLandingChecks } from '../scripts/lib/merge-batch-landing.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { withSpecChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
@@ -211,6 +211,13 @@ worker-gate: FAILED_PHASES=${FAST_PHASE}
 
 worker-gate: FAIL (42s)
 `
+/** `FLAKY_LOG` when the runner killed `UNREACHED` at its wall cap. */
+const TIMEOUT_LOG = FLAKY_LOG.replace(
+  /  FAIL tests[^]*?9:3\)/,
+  `  FAIL ${UNREACHED} (1 unlisted / 0 cases, 55012ms) — <timeout> — TIMEOUT (>55s)
+    - [unlisted] <timeout> (${UNREACHED})
+      TIMEOUT (>55s)`,
+).replace('Fast-test', `GATE_FILE_VERDICT {"file":"${UNREACHED}","verdict":"timeout"}\nFast-test`)
 
 /** One batch of `agents/vm`, whose diff runs `VM_SUITE`: it waits for `release()` with a child of its own. */
 function landingBatch(t: TestContext) {
@@ -281,9 +288,9 @@ const poll = setInterval(() => {
     logs: existsSync(join(state, 'merge-logs')) ? readdirSync(join(state, 'merge-logs')) : [],
   })
   /** The gate log of a red gate whose one failing test the branch does not reach. */
-  const redLog = () => {
+  const redLog = (log = FLAKY_LOG) => {
     const path = join(state, 'gate.log')
-    writeFileSync(path, FLAKY_LOG)
+    writeFileSync(path, log)
     return path
   }
   return { state, run, runs, release, left, redLog }
@@ -327,26 +334,33 @@ test('a passing gate waits for its checks', async t => {
   assert.doesNotMatch(stderr, /SPEC_CHECKS_/)
 })
 
-test('a red gate whose one failing test is an open flake lands on the checks that ran beside it', async t => {
-  const b = landingBatch(t)
-  appendFlakyRows(b.state, [
-    {
-      kind: 'flaky_test',
-      origin: 'gate_rerun',
-      ...{ id: 'f', test: UNREACHED, cases: [], baseSha: base, fails: 1, runs: 3, log: '' },
-      quarantine: 'skipped:cap_zero',
-      ts: new Date().toISOString(),
-    },
-  ])
-  const { row, stderr } = await b.run(async () => {
-    setTimeout(b.release, 300)
-    return { ok: false, logPath: b.redLog() }
+for (const [how, log, cause] of [
+  ['failed', FLAKY_LOG, 'unknown'],
+  ['timed out', TIMEOUT_LOG, 'timeout'],
+] as const)
+  test(`a red gate whose one open flake ${how} lands on the checks that ran beside it (cause ${cause})`, async t => {
+    const b = landingBatch(t)
+    appendFlakyRows(b.state, [
+      {
+        kind: 'flaky_test',
+        origin: 'gate_rerun',
+        ...{ id: 'f', test: UNREACHED, cases: [], baseSha: base, fails: 1, runs: 3, log: '' },
+        cause: 'unknown',
+        quarantine: 'skipped:cap_zero',
+        ts: new Date().toISOString(),
+      },
+    ])
+    const { row, stderr } = await b.run(async () => {
+      setTimeout(b.release, 300)
+      return { ok: false, logPath: b.redLog(log) }
+    })
+    assert.equal(row.status, 'MERGED', `${row.note}\n${stderr}`)
+    assert.match(row.note, /FLAKY_UNREACHABLE/)
+    assert.equal(b.runs().length, 1, 'the landing ran no second check')
+    assert.doesNotMatch(stderr, /SPEC_CHECKS_/)
+    const last = readFlakyRows(b.state).at(-1)
+    assert.equal(last?.kind === 'flaky_test' ? last.cause : last?.kind, cause)
   })
-  assert.equal(row.status, 'MERGED', `${row.note}\n${stderr}`)
-  assert.match(row.note, /FLAKY_UNREACHABLE/)
-  assert.equal(b.runs().length, 1, 'the landing ran no second check')
-  assert.doesNotMatch(stderr, /SPEC_CHECKS_/)
-})
 
 test("a speculative candidate's checks end with its use", async () => {
   const lc = { ok: true, reason: '' } as const

@@ -32,6 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { extractPlainTar } from './extract-tgz.mjs'
+import { pullWithRetry } from './image-pull-retry.mjs'
 import { dockerfileBaseImages } from './lab-dockerfile-images.mjs'
 import { DIGEST, DOCKER_HUB, imageKey, parseImageRef } from './lab-image-ref.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
@@ -297,9 +298,10 @@ const unusable = (ref, why, asked) =>
  * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
  *   where `home`: the Kovo home (the lab compose working directory)
  * @param {(missing: string[]) => void} onRead called with the images to pull, once Kovo knows what the engine has
+ * @param {(ref: string) => void} onRetry called when the download of an image failed and is tried again
  * @returns {Promise<BaseImageStage>}
  */
-export async function stageBaseImages(engine, { home, project, plan }, onRead = () => {}) {
+export async function stageBaseImages(engine, { home, project, plan }, onRead = () => {}, onRetry = () => {}) {
   const dir = join(home, LAB_IMAGES_DIR, project)
   rmSync(dir, { recursive: true, force: true })
   if (plan.refs.length === 0) return { kind: 'staged', dir, override: null }
@@ -366,7 +368,11 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   const moved = new Set()
   /** Pull, and keep which image the name stands for now (`now`). @param {string} ref @param {string | undefined} asked */
   const pull = async (ref, asked) => {
-    const res = await engine.docker(['pull', ...platformArgs(asked), ref])
+    const res = await pullWithRetry(() => engine.docker(['pull', ...platformArgs(asked), ref]), {
+      namedBy: ref === GATE_IMAGE ? 'kovo' : 'lab_file',
+      sleep: ms => engine.sandbox.sleep(ms),
+      onRetry: () => onRetry(ref),
+    })
     if (res.code !== 0) return { kind: /** @type {const} */ ('failed'), res }
     const key = imageKey(ref)
     moved.add(key)

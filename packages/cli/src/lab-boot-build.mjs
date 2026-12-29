@@ -57,8 +57,9 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   const { stage, onDownload, outOfMemory } = plan
   const { repoDir, shown, project, git, prepared } = files
   const labRoot = source.path
-  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages }, missing =>
-    stage(baseImagesLabel(baseImages.refs, missing)),
+  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages },
+    missing => stage(baseImagesLabel(baseImages.refs, missing)),
+    ref => onDownload(`pulling the base image ${ref}: the connection failed, trying again`, null),
   )
   if (pulled.kind === 'failed') {
     const services = [{ name: 'base images', healthy: false, logTail: pulled.logTail }]

@@ -326,7 +326,12 @@ const namesMountComponent = (arg: string, name: string): boolean =>
 /** Where a data volume's clone holds the data: at its root, or under {@link LAB_MOUNT_CLONE_SUBPATH} as a mount's does. */
 export type LabDataCloneLayout = 'volume_root' | 'clone_subpath'
 
-function dataCloneMount(volumeName: string, dataDir: string, layout: LabDataCloneLayout): string {
+/** The `--mount` value that puts the data `volumeName` holds, laid out as `layout`, at `dataDir`. */
+export function dataCloneMount(
+  volumeName: string,
+  dataDir: string,
+  layout: LabDataCloneLayout,
+): string {
   switch (layout) {
     case 'volume_root':
       return volumeMount(volumeName, dataDir)

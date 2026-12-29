@@ -18,13 +18,27 @@
  *     lane's rejoin slot (`(K+1)/(K+1)`, role `tests`) through the same attach + `widenStop` rule, logged as
  *     `SHARD_GATE_LATE_JOIN shard=<spec>@<check node>` (or `SHARD_GATE_WIDEN_STOP`). A failed / killed check shard
  *     never rejoins (fail-fast cancels as for any shard);
- *   - fails fast: the first non-zero shard, protocol break, or shard that ended after a failed delivery cancels its
- *     siblings. A failed delivery alone cancels nothing: that shard ends on its own first, and its own conclusive
- *     failure is the gate's FAIL (`settleLostShard`), anything else is inconclusive. Its exit goes through the merge-infra verdict primitive: only a shard that printed a worker-gate
+ *   - holds a timeout (sharded-gate-cross-host-retry.mts): a shard whose log proves it failed on timeouts alone
+ *     (`timedOutShard`) cancels nothing. Its failing files re-run on another host at once, beside its running siblings
+ *     (each such shard gets its own retry). They pass there: they count as run by that host, the files the shard passed
+ *     stand, and the files it was handed but never ran are the head of a new shard on the retry host with the same spec
+ *     and role (`SHARD_GATE_CONTINUE`; build consumers thus get their prebuild), which then pulls the tail like any
+ *     shard. It also starts, with the next batch as its head, when nothing is left to rerun but queued batches have no
+ *     shard left to pull them. They fail again, or no host takes them: the shard's FAIL fails the gate then, exactly as
+ *     below. What bounds it: a file is retried across hosts at most once (the new shard never gets a retried file, and
+ *     a second failure is final), so a gate runs at most one retry per timed-out file and only while shards time out;
+ *     each run keeps the runner's per-file cap and the remote gate's wall ceiling;
+ *   - fails fast on anything else: the first non-zero shard, protocol break, or shard that ended after a failed
+ *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). A failed
+ *     delivery alone cancels nothing: that shard ends on its own first, and its own conclusive failure is the gate's
+ *     FAIL (`settleLostShard`), anything else is inconclusive. Its exit goes through the merge-infra verdict primitive:
+ *     only a shard that printed a worker-gate
  *     verdict is a conclusive FAIL; a killed / crashed / lost shard is inconclusive (`unavailable`: GATE_UNAVAILABLE,
  *     never a blamed branch), and exit 75 (unreachable / worker-gate INFRA_FAULT) falls back to the single-node gate;
  *   - all shards green: the batch ledger must hold no claimed-but-unfinished batch and no undelivered batch, and
  *     heads + finished batches must be an exact disjoint cover of the selection (else inconclusive, fail closed);
+ *     a held shard counts only for the files its own per-file verdicts pass, and its retry for the files it re-ran,
+ *     each retry a clean run of exactly them by the same `aggregateGateShards`;
  *     a dedicated check shard (worker-gate --shard 0/K) must have PASSed with no batch pulled and the K test shards
  *     (the rejoined check node included) must exactly cover the rest (`sharded-gate-check-lane.mts`
  *     checkLaneProblems); then `aggregateGateShards`
@@ -40,6 +54,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import {
   BATCH_POLL_MS,
   type BatchDispatch,
+  type BatchShard,
   createBatchDispatch,
   settleLostShard,
   type ShardLoss,
@@ -48,6 +63,7 @@ import {
 import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import {
+  assertNever,
   gateVerdict,
   inconclusive,
   type InfraVerdict,
@@ -63,9 +79,13 @@ import {
 } from './sharded-gate-check-lane.mts'
 import {
   type CrossHostRetry,
+  type CrossHostRetryOutcome,
   crossHostShardVerdict,
   retryFailedShardCrossHost,
+  timedOutShard,
+  type TimedOutShard,
 } from './sharded-gate-cross-host-retry.mts'
+import { formatHostTimeoutCleared } from './merge-batch-gate-log-lines.mts'
 import type {
   Shard,
   ShardHandle,
@@ -148,6 +168,12 @@ export type ShardRunOutcome =
   | { readonly kind: 'result'; readonly result: ShardedGateResult }
   | { readonly kind: 'unreachable'; readonly node: string }
 
+/** A shard that failed on timeouts alone while the gate went on. `retried`: null until its cross-host retry ended. */
+interface HeldShard {
+  readonly at: TimedOutShard
+  retried: CrossHostRetryOutcome | null
+}
+
 const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
 const tick = () => new Promise(resolveP => setTimeout(resolveP, BATCH_POLL_MS))
 
@@ -167,8 +193,9 @@ function formatShardPlacement(shards: readonly Shard[], outputs: readonly string
 }
 
 /**
- * Spawn every shard and pump the tail queue until all exited; fail-fast on the first failing / lost shard. A late
- * shard is appended to `shards` (and the dispatch ledgers) in the same tick it spawns, so indexes stay aligned.
+ * Spawn every shard and pump the tail queue until all exited and every held shard's retry ended; fail-fast on the
+ * first failing / lost shard. A late or continued shard is appended to `shards` (and the dispatch ledgers) in the same
+ * tick it spawns, so indexes stay aligned.
  */
 async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shard[]) {
   const { deps, req } = run
@@ -182,6 +209,11 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   let exited = 0
   let pumpFault: string | null = null
   const joins: number[] = []
+  const held = new Map<number, HeldShard>()
+  const retries: Promise<void>[] = []
+  let retrying = 0
+  let continued = 0
+  let dequeued = 0
   const gateOver = new AbortController() // ends the abandoned attach-probe wait once the pump is done
   const msOf = medianExpectedMs(readPlacementTimings(req.timingsPath, req.repo, process.env))
   const batchMs = (b: readonly string[]) => b.reduce((ms, f) => ms + msOf(f), 0)
@@ -204,13 +236,79 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         ended[i] = true
         walls[i] = Math.max(0, Math.round(deps.now() - t0))
         codes[i] = code
-        if (code !== 0 || dispatch.ledgers[i].lost) failFast(i)
+        const timed = code === 0 || first >= 0 || pumpFault ? null : timeoutsAlone(i)
+        if (timed) retries.push(hold(i, timed))
+        else if (code !== 0 || dispatch.ledgers[i].lost) failFast(i)
         else if (s.role === 'checks') rejoin(s)
       }),
     )
   }
+  /** The exited shard's files when it failed on timeouts alone (see the header), else null. */
+  const timeoutsAlone = (i: number): TimedOutShard | null => {
+    const s = shards[i]
+    const output = readLog(s.logPath)
+    const v = shardVerdict(dispatch.ledgers[i].lost, codes[i], output, `shard ${s.spec}`)
+    if (v.kind !== 'conclusive' || v.value !== 'fail') return null
+    return timedOutShard(output, [...s.files, ...dispatch.handed(i)])
+  }
+  /** Re-run a held shard's timeouts on another host beside its running siblings, then go on or fail the gate. */
+  const hold = async (i: number, at: TimedOutShard) => {
+    const s = shards[i]
+    const h: HeldShard = { at, retried: null }
+    held.set(i, h) // before any await: the pump and the gate's end must see it with the exit
+    dispatch.retire(i)
+    retrying++
+    try {
+      logLine(
+        `SHARD_GATE_HOLD shard=${s.spec}@${s.node.name} timed_out=${at.failing.join(',')} ` +
+          `passed=${at.passed.length} unrun=${at.rest.length} (siblings keep running)`,
+      )
+      const busy = new Set(shards.filter((_, j) => !ended[j]).map(o => o.node.name))
+      h.retried = await retryFailedShardCrossHost(run, s, readLog(s.logPath), busy)
+      switch (h.retried.kind) {
+        case 'host_cleared':
+          return resume(s, at.rest, h.retried.to)
+        case 'fail_stands':
+          return failFast(i)
+        default:
+          return assertNever(h.retried)
+      }
+    } catch (err) {
+      pumpFault ??= `cross-host retry of shard ${s.spec} failed: ${(err as Error)?.message ?? err}`
+      failFast(i)
+    } finally {
+      retrying--
+    }
+  }
+  /** Continue a cleared shard on its retry's host: the files it never ran, else queued batches nobody pulls. */
+  const resume = (s: Shard, rest: readonly string[], node: ShardNode) => {
+    if (first >= 0 || pumpFault) return
+    const pulled = shards.some(
+      (o, j) => !ended[j] && o.token !== null && !dispatch.ledgers[j].ended,
+    )
+    if (rest.length === 0 && (pulled || dispatch.pending().length === 0)) return
+    const io = (id: string) => `${id.replace(/-c\d+$/, '')}-c${continued}`
+    continued++
+    const next = { ...s, node, logPath: io(s.logPath), token: io(s.token ?? '') }
+    const at = { token: next.token, logPath: next.logPath, host: node.host }
+    const files = rest.length > 0 ? (dispatch.adopt(at) ? rest : null) : takeBatch(at)
+    if (!files) return
+    logLine(
+      `SHARD_GATE_CONTINUE shard=${s.spec}@${node.name} after=${s.node.name} head=${files.length}`,
+    )
+    shards.push({ ...next, files })
+    start(shards[shards.length - 1])
+  }
+  /** The next queued batch as the head of a shard that starts now, or null. */
+  const takeBatch = (at: BatchShard): readonly string[] | null => {
+    const files = dispatch.attach(at)
+    if (files) dequeued++
+    return files
+  }
   shards.forEach(start)
-  const live = () => first < 0 && exited < handles.length && dispatch.pending().length > 0
+  /** A shard or a held shard's retry is still running. */
+  const running = () => exited < handles.length || retrying > 0
+  const live = () => first < 0 && running() && dispatch.pending().length > 0
   /**
    * A joiner takes the next queued batch as its head (predicted `next` ms). Without it the running shards drain the
    * queue in about queued/running; with it the gate ends no later than that only while next < queued/running (the
@@ -222,9 +320,9 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     const queued = ms.reduce((a, b) => a + b, 0)
     const next = ms[0] ?? 0
     // Only tail-pulling shards drain the queue (the 0/K check shard runs no test).
-    const running = handles.filter((_, i) => !ended[i] && shards[i].token !== null).length
-    if (ms.length > 0 && queued > running * next) return null
-    const at = `queued_ms=${Math.round(queued)} next_ms=${Math.round(next)} running=${running}`
+    const pullers = handles.filter((_, i) => !ended[i] && shards[i].token !== null).length
+    if (ms.length > 0 && queued > pullers * next) return null
+    const at = `queued_ms=${Math.round(queued)} next_ms=${Math.round(next)} running=${pullers}`
     return `SHARD_GATE_WIDEN_STOP joined=${joins.length}/${slotCount} ${at}`
   }
   const logLine = (line: string) => {
@@ -252,11 +350,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     const stop = widenStop()
     if (stop) return logLine(stop)
     const slot = run.checkLane.rejoin
-    const files = dispatch.attach({
-      token: slot.token,
-      logPath: slot.logPath,
-      host: check.node.host,
-    })
+    const files = takeBatch({ token: slot.token, logPath: slot.logPath, host: check.node.host })
     if (files) join(slot, check.node, files)
   }
   const attachOne = async (late: LateJoin, slot: LateSlot): Promise<boolean> => {
@@ -272,7 +366,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
       // Same tick: no shard exits, fails or claims between this check and the spawn.
       const files =
         live() && widenStop() === null
-          ? dispatch.attach({ token: slot.token, logPath: slot.logPath, host: node.host })
+          ? takeBatch({ token: slot.token, logPath: slot.logPath, host: node.host })
           : null
       if (!files) return false // the coordinator releases the unused lease with the gate's others
       join(slot, node, files)
@@ -289,13 +383,15 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     )
   const pump = (async () => {
     try {
-      while (exited < handles.length) {
+      while (running()) {
         for (const i of await dispatch.poll()) {
           handles[i].cancel()
           failFast(i)
         }
         // A delivery that failed only after its shard had already exited 0: that gate can no longer pass either.
-        const unproven = dispatch.ledgers.findIndex((l, i) => l.lost !== null && ended[i])
+        const unproven = dispatch.ledgers.findIndex(
+          (l, i) => l.lost !== null && ended[i] && !held.has(i),
+        )
         if (unproven >= 0) failFast(unproven)
         await tick()
       }
@@ -308,7 +404,8 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   await pump // ends once every shard (a late one included: it spawns only while one is live) has exited
   gateOver.abort()
   await Promise.all(exits)
-  return { codes, walls, first, pumpFault: pumpFault as string | null, joins }
+  await Promise.all(retries)
+  return { codes, walls, first, pumpFault: pumpFault as string | null, joins, held, dequeued }
 }
 
 /** The first failing shard's verdict: conclusive only when it printed a worker-gate verdict (`settleLostShard`). */
@@ -330,33 +427,63 @@ function shardVerdict(
   return settleLostShard(lost, label, own, v => v === 'fail')
 }
 
+/** The held shards whose timeouts another host passed, with that retry. */
+function clearedShards(held: ReadonlyMap<number, HeldShard>) {
+  return [...held].flatMap(([i, { at, retried }]) =>
+    retried?.kind === 'host_cleared' ? [{ i, at, retried }] : [],
+  )
+}
+
 /** Ledger problems that leave a selected file unverified (empty = every file ran exactly once). */
 function ledgerProblems(
   run: ShardRun,
   dispatch: BatchDispatch,
   shards: readonly Shard[],
+  held: ReadonlyMap<number, HeldShard>,
 ): string[] {
   const out: string[] = []
+  const cleared = clearedShards(held)
+  for (const { i, retried } of cleared) {
+    const { spec } = shards[i]
+    const proof = run.lib.aggregateGateShards(
+      [{ shard: spec, node: retried.to.name, exitCode: 0, output: retried.output }],
+      { expected: { [spec]: retried.files.length } },
+    )
+    out.push(...proof.errors.map(e => `cross-host retry of ${e}`))
+  }
   for (const [i, l] of dispatch.ledgers.entries()) {
     const spec = shards[i].spec
+    if (held.has(i)) {
+      if (!cleared.some(c => c.i === i)) out.push(`shard ${spec}: its timeouts were never cleared`)
+      continue
+    }
     if (l.lost) out.push(`shard ${spec}: ${shardLossText(l.lost)}`)
     for (const c of l.claimed) out.push(`shard ${spec}: batch ${c.n} claimed but never finished`)
   }
   if (dispatch.pending().length > 0)
     out.push(`${dispatch.pending().length} tail batch(es) never dispatched`)
-  const ran = shards.flatMap((s, i) => [s.files, ...dispatch.ledgers[i].done.map(d => d.files)])
+  // A held shard ran only the files its own verdicts pass; its retry ran its timed-out ones.
+  const shardsRan = [
+    ...shards.map((s, i) => ({
+      spec: s.spec,
+      head: held.get(i)?.at.passed ?? s.files,
+      batches: held.has(i) ? [] : dispatch.ledgers[i].done.map(d => d.files),
+      output: readLog(s.logPath),
+    })),
+    ...cleared.map(({ i, retried }) => ({
+      spec: shards[i].spec,
+      head: retried.files,
+      batches: [],
+      output: retried.output,
+    })),
+  ]
+  const ran = shardsRan.flatMap(s => [s.head, ...s.batches])
   const c = run.lib.verifyExactCover(run.selection, ran)
   if (!c.ok)
     out.push(
       `heads + finished batches are not an exact cover (missing=${c.missing.length}, ` +
         `duplicated=${c.duplicated.length}, extraneous=${c.extraneous.length})`,
     )
-  const shardsRan = shards.map((s, i) => ({
-    spec: s.spec,
-    head: s.files,
-    batches: dispatch.ledgers[i].done.map(d => d.files),
-    output: readLog(s.logPath),
-  }))
   out.push(...checkLaneProblems(run.checkLane, run.selection, shardsRan, run.lib.verifyExactCover))
   return out
 }
@@ -370,7 +497,8 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     plan.batches,
     deps.deliverBatch,
   )
-  const { codes, walls, first, pumpFault, joins } = await spawnAndPump(run, dispatch, shards)
+  const pumped = await spawnAndPump(run, dispatch, shards)
+  const { codes, walls, first, pumpFault, joins, held } = pumped
   // A rejoined check node runs two shards: one name per node.
   const host = `sharded:${[...new Set(shards.map(s => s.node.name))].join('+')}`
   const weights = `K=${run.total} weights=${formatShardWeights(shards.map(s => s.node))}`
@@ -388,14 +516,15 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
       total: plan.total,
       shardsMs: (timing?.shardFastS ?? []).map(sec => sec * 1000),
     })} ${weights} walls_ms=${walls.join(',')} spread_ms=${spread} ` +
-    `batches=${doneBatches}/${plan.batches.length - (shards.length - run.shards.length)}${demand}`
+    `batches=${doneBatches}/${plan.batches.length - pumped.dequeued}${demand}`
   deps.log(`merge-batch: ${timingLine}`)
   appendFileSync(req.logPath, `${timingLine}\n`)
   const placement = formatShardPlacement(shards, outputs)
   deps.log(`merge-batch: ${placement}`)
   appendFileSync(req.logPath, `${placement}\n`)
   const section = (i: number) => {
-    const note = first >= 0 && i !== first && codes[i] !== 0 ? ', cancelled' : ''
+    // A held shard ended on its own.
+    const note = first >= 0 && i !== first && codes[i] !== 0 && !held.has(i) ? ', cancelled' : ''
     const s = shards[i]
     const pulled = dispatch.ledgers[i].done.map(d => d.n).join(',') || '-'
     // WANT read -> inbox written per answered batch (merge-train-critpath.mts "Shard idle breakdown").
@@ -410,10 +539,22 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     kind: 'result' as const,
     result: { ok, host, rc, logPath: req.logPath, unavailable },
   })
+  // Above the sections: the timeouts another host cleared are no failure of this gate, whatever its verdict.
+  const clearedLines = clearedShards(held)
+    .map(({ i, retried: { files, to } }) => {
+      const { spec, node } = shards[i]
+      return `${formatHostTimeoutCleared({ spec, from: node.name, to: to.name, files })}\n`
+    })
+    .join('')
+  if (clearedLines) deps.log(`merge-batch: ${clearedLines.trim()} for ${req.label}`)
+  const retrySections = [...held.values()].map(h => h.retried?.section ?? '').join('')
   if (first >= 0) {
     const s = shards[first]
-    const order = [first, ...shards.map((_, i) => i).filter(i => i !== first)]
-    const body = order.map(section).join('')
+    // Held shards go above the failing one: a reader of the log's last FAILED_PHASES (merge-gate-phases.mts) then finds
+    // this failure's, never the fast-suite phase of a timeout another host cleared.
+    const others = shards.map((_, i) => i).filter(i => i !== first)
+    const order = [...others.filter(i => held.has(i)), first, ...others.filter(i => !held.has(i))]
+    const body = order.map(section).join('') + retrySections
     const label = `shard ${s.spec} @ ${s.node.name}`
     const { lost } = dispatch.ledgers[first]
     const v = pumpFault
@@ -426,7 +567,7 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     }
     if (v.kind === 'inconclusive') {
       const head = `[sharded-gate] INCONCLUSIVE (${v.fault}): ${v.detail}; siblings cancelled\n`
-      appendFileSync(req.logPath, head + body)
+      appendFileSync(req.logPath, head + clearedLines + body)
       return result(false, codes[first] || 1, true)
     }
     const failing = outputs[first].match(FAILING_LINE_RE) ?? []
@@ -434,33 +575,50 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
       `[sharded-gate] FAIL: ${label} exited ${codes[first]}; siblings cancelled\n` +
       (lost ? `[sharded-gate] ${label}: ${shardLossText(lost)}; its own failure decides\n` : '') +
       `${failing.map(l => `  ${l.trim()}`).join('\n')}\n`
-    appendFileSync(req.logPath, head + body)
-    // Evidence (a pass elsewhere blames this host, gate-worker-health); for overloaded-host timeout hand-offs only,
-    // the retry decides: all passed elsewhere -> inconclusive (unblamed), else the FAIL above is final.
-    const retried = await retryFailedShardCrossHost(run, s, outputs[first])
+    appendFileSync(req.logPath, head + clearedLines + body)
+    if (held.has(first)) return result(false, codes[first], false) // its cross-host retry already failed
+    // Evidence (a pass elsewhere blames this host, gate-worker-health); for timeouts the log does not fully account
+    // for, the retry decides: all passed elsewhere -> inconclusive (unblamed), else the FAIL above is final.
+    const retried = await retryFailedShardCrossHost(run, s, outputs[first], new Set())
+    appendFileSync(req.logPath, retried.section)
     return result(false, codes[first], crossHostShardVerdict(retried, req.logPath, s).unavailable)
   }
-  const problems = [...(pumpFault ? [pumpFault] : []), ...ledgerProblems(run, dispatch, shards)]
+  const problems = [
+    ...(pumpFault ? [pumpFault] : []),
+    ...ledgerProblems(run, dispatch, shards, held),
+  ]
   if (problems.length > 0) {
     const lines = problems.map(p => `  ${p}`).join('\n')
     const head = `[sharded-gate] INCONCLUSIVE (no_verdict): selected files unaccounted\n${lines}\n`
-    appendFileSync(req.logPath, head + shards.map((_, i) => section(i)).join(''))
+    const body = shards.map((_, i) => section(i)).join('') + retrySections
+    appendFileSync(req.logPath, head + clearedLines + body)
     return result(false, 1, true)
   }
+  // Held shards are proven by their own files' verdicts and their retries (ledgerProblems); a shard that continued one
+  // carries its spec here, so each spec names at most one run.
+  const green = shards.flatMap((s, i) => (held.has(i) ? [] : [{ s, i }]))
   const expected = Object.fromEntries(
-    shards.map((s, i) => [
+    green.map(({ s, i }) => [
       s.spec,
       s.files.length + dispatch.ledgers[i].done.reduce((n, d) => n + d.files.length, 0),
     ]),
   )
-  const agg = run.lib.aggregateGateShards(
-    shards.map((s, i) => ({ shard: s.spec, node: s.node.name, exitCode: 0, output: outputs[i] })),
-    { expected },
-  )
+  const agg =
+    green.length === 0
+      ? { ok: true, errors: [] } // every shard was held and left nothing to run
+      : run.lib.aggregateGateShards(
+          green.map(({ s, i }) => ({
+            shard: s.spec,
+            node: s.node.name,
+            exitCode: 0,
+            output: outputs[i],
+          })),
+          { expected },
+        )
   const verdict = agg.ok ? 'PASS' : `FAIL\n${agg.errors.map(e => `  FAIL ${e}`).join('\n')}`
   appendFileSync(
     req.logPath,
-    `[sharded-gate] ${verdict}\n${shards.map((_, i) => section(i)).join('')}`,
+    `[sharded-gate] ${verdict}\n${clearedLines}${shards.map((_, i) => section(i)).join('')}${retrySections}`,
   )
   return result(agg.ok, agg.ok ? 0 : 1, false)
 }

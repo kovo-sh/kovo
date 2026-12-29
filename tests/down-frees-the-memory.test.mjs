@@ -50,6 +50,7 @@ const dockerIn = world => args => {
     if (some) world.did.push(what)
   }
   const { containers } = world
+  if (world.broken) return failed('Cannot connect to the Docker daemon')
   if (args[0] === 'info') return ok('29.0.0\n')
   if (args[0] === 'version')
     return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.47' } }))
@@ -126,6 +127,7 @@ function computer(t, platform, system) {
       stdout: text => (stdout += text),
       stderr: text => (stderr += text),
     })
+    await world.settled?.()
     const envelope = args.includes('--json') ? JSON.parse(stdout) : null
     return { code, said: stdout + stderr, envelope }
   }
@@ -191,13 +193,21 @@ function linux(t) {
     for (const file of [p.docker, p.compose, p.buildx, vm.sshKey, vm.sshPub]) put(file, 'x')
     mkdirSync(vm.run, { recursive: true })
     let qemu = null
+    let ended = Promise.resolve()
+    // Kovo sees that the process has ended, and removes its pidfile, before this process gets the `exit` event.
+    world.settled = async () => {
+      if (!existsSync(vm.pidfile)) await ended
+    }
     const start = () => {
       const args = ['-e', FAKE_QEMU, vm.qmpSocket, stays, vm.disk]
       const { child } = startForTest(t, process.execPath, args, { cwd: tmpdir(), env: process.env })
       qemu = child
-      child.once('exit', () => {
-        world.on = false
-        world.did.push('the machine stopped')
+      ended = new Promise(resolve => {
+        child.once('exit', () => {
+          world.on = false
+          world.did.push('the machine stopped')
+          resolve()
+        })
       })
       writeFileSync(vm.pidfile, `${child.pid}\n`)
       world.on = true
@@ -391,6 +401,43 @@ for (const [system, { make, machine, skip }] of Object.entries(SYSTEMS)) {
   )
 
   test(
+    `${system}: with the machine off, kovo doctor says what it did not check, and calls none of it passed`,
+    { skip },
+    async t => {
+      const { cli, world } = await ready(t)
+      assert.equal((await cli('down')).code, 0)
+      world.calls.length = 0
+      const { code, envelope } = await cli('doctor', '--json')
+      assert.deepEqual([code, envelope.data.ok], [0, true])
+      const unchecked = envelope.data.checks.filter(c => c.detail === 'not checked: Kovo is off')
+      const asked = [
+        'docker',
+        'docker-api',
+        'compose',
+        'buildx',
+        'health',
+        'isolation',
+        'scan-worker',
+      ]
+      for (const id of asked) {
+        const row = unchecked.find(c => c.id === id)
+        assert.equal(row?.status, 'WARN', id)
+      }
+      assert.equal(unchecked.find(c => c.id === 'docker').required, true)
+      // What passed was looked at.
+      const passed = envelope.data.checks.filter(c => c.status === 'PASS').map(c => c.id)
+      assert.deepEqual(passed.sort(), ['local-lab', 'node', 'stack-files'])
+      assert.ok(!world.calls.some(call => /\bdocker\b.* info\b/.test(call)), world.calls.join('\n'))
+      assert.doesNotMatch(envelope.data.message, /all required checks passed/)
+      assert.match(envelope.data.message, /What needs Kovo on was not checked/)
+
+      const { said } = await cli('doctor')
+      assert.match(said, /WARN +Docker CLI & daemon +not checked: Kovo is off/)
+      assert.doesNotMatch(said, /all required checks passed/)
+    },
+  )
+
+  test(
     `${system}: something that is not Kovo's keeps the machine on, by name, until it has ended`,
     { skip },
     async t => {
@@ -502,6 +549,31 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
       assert.equal(world.on, false, 'the machine stays off')
       // The home whose stack is in the machine is still off.
       assert.match((await cli('down')).said, /nothing to stop/)
+    },
+  )
+}
+
+for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
+  if (system === 'Windows') continue // Kovo there has one Docker for every home.
+  test(
+    `${system}: with the machine off, kovo doctor --dir finds that the other home's Docker is broken`,
+    { skip },
+    async t => {
+      const pc = make(t)
+      await pc.world.ready?.()
+      assert.equal((await pc.cli('down')).code, 0)
+      const other = homeOnSystemDocker(pc)
+      pc.world.system.broken = true
+      const doctor = await pc.cli('doctor', '--dir', other, '--json')
+      assert.equal(doctor.code, 1, doctor.said)
+      const docker = doctor.envelope.data.checks.find(c => c.id === 'docker')
+      assert.deepEqual([docker.required, docker.status], [true, 'FAIL'], doctor.said)
+      assert.doesNotMatch(doctor.said, /is off since|Kovo is off/)
+      // The home whose stack was in the machine is off, not broken.
+      const own = await pc.cli('doctor', '--json')
+      assert.equal(own.code, 0, own.said)
+      assert.match(own.envelope.data.message, /is off since/)
+      assert.equal(pc.world.on, false)
     },
   )
 }

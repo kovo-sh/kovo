@@ -18,11 +18,18 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
 
-/** The mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
+/** One mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
 export interface MountedSpelling {
   readonly operation: SurfaceOperation
   readonly record: SurfaceOperationRecord | null
 }
+
+/**
+ * Whether the open-work lists name a route once, as spelled: no mount serves it, or several do and none has the operation
+ * on record yet. Once one has, each mount is a row of its own, so the ones left stay open.
+ */
+export const standsAsSpelled = (mounted: readonly MountedSpelling[]): boolean =>
+  mounted.length !== 1 && mounted.every(m => m.record === null)
 
 /** A path template or operation key on its origin. */
 export const placeOf = (origin: CanonicalOrigin, spelling: string): string =>
@@ -42,10 +49,6 @@ const keepsMethod = (status: number, method: string): boolean =>
  */
 const witnessOf = (a: SurfaceAnswer): string | null =>
   a.phase === 'live' && a.universe.kind !== 'unattested' ? exchangeUniverseIdOf(a.universe) : null
-
-/** Whether the app, live or on a fork, answered with anything but `404`. */
-const isHit = (answers: readonly SurfaceAnswer[]): boolean =>
-  answers.some(a => witnessOf(a) !== null && a.status !== 404)
 
 /** Whether one universe answered both on the spelling and, with anything but `404`, on its mounted twin. */
 function isObservedPair(
@@ -97,15 +100,15 @@ const withCollection = (template: string): string[] =>
   template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
 
 /**
- * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling the app does
- * not serve as spelled, the one operation an observed mount of its origin joins it to, where a universe that was asked
- * for the spelling answered with any method. `null`: it stands as spelled (no such operation, several, or no word
- * yet that the path is not served there).
+ * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
+ * does not serve as spelled, every operation an observed mount of its origin joins it to, where a universe that was asked
+ * for the spelling answered with any method. Each is a route of its own: what was sent or proved under one mount says
+ * nothing of another. `[]`: it stands as spelled (no such operation, or no word yet that the path is not served there).
  */
 export function mountedSpellingsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
-): (o: SurfaceOperationRecord) => MountedSpelling | null {
+): (o: SurfaceOperationRecord) => readonly MountedSpelling[] {
   const byKey = new Map(
     operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
   )
@@ -145,25 +148,22 @@ export function mountedSpellingsOf(
   }
   return o => {
     const to = redirected.get(o)
-    if (to !== undefined) return { operation: to.identity.operation, record: to }
-    if (!isUnservedSourceSpelling(o)) return null
+    if (to !== undefined) return [{ operation: to.identity.operation, record: to }]
+    if (!isUnservedSourceSpelling(o)) return []
     const { origin, operation } = o.identity
+    const spelled = answersOn(origin, operation.template)
     // Nested mounts (`/x`, `/x/api`) can join one spelling to the same operation: that is one match, not two.
-    const matches = new Map<string, { readonly at: SurfaceOperation; readonly prefix: string }>()
+    const matches = new Map<string, MountedSpelling>()
     for (const prefix of prefixes.get(origin) ?? []) {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
       const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')
       // A template that already spells the whole mount is no other operation.
       if (at === null || at.template === operation.template) continue
-      if (isHit(answersOn(origin, at.template))) matches.set(at.key, { at, prefix })
+      if (!isObservedPair(spelled, answersOn(origin, at.template))) continue
+      if (!isOnlyUnder(origin, prefix, operation.template)) continue
+      matches.set(at.key, { operation: at, record: byKey.get(placeOf(origin, at.key)) ?? null })
     }
-    const [only, ...others] = matches.values()
-    if (only === undefined || others.length > 0) return null
-    const { template } = operation
-    if (!isObservedPair(answersOn(origin, template), answersOn(origin, only.at.template)))
-      return null
-    if (!isOnlyUnder(origin, only.prefix, template)) return null
-    return { operation: only.at, record: byKey.get(placeOf(origin, only.at.key)) ?? null }
+    return [...matches.values()]
   }
 }

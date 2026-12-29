@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { NO_ENGINE_HOST } from './sim-loopback-edge.ts'
 import { ChoiceTape } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import type { SynthExecutionResult } from '../../scripts/lib/synth-llm/execution-harness.ts'
 import {
@@ -40,7 +41,9 @@ function cliRun(
   args: readonly string[],
 ): Promise<{ code: number | null; card: Card }> {
   const out = join(work, `${name}.json`)
-  const env: NodeJS.ProcessEnv = { ...process.env }
+  // The child binds its twin's port itself, so nobody can declare that origin a host process up front: with the host's
+  // engine hidden, a fork checkout is refused at once instead of listing and inspecting every container of the host.
+  const env: NodeJS.ProcessEnv = { ...process.env, DOCKER_HOST: NO_ENGINE_HOST }
   delete env.NODE_OPTIONS
   delete env.NODE_TEST_CONTEXT
   // Process-group child reaped at file teardown (the shared disposable-handle primitive).
@@ -65,12 +68,13 @@ function cliRun(
     })
   })
 }
-// Seed 16: the chaos tape draws an `idle_stall` that outlasts the provider window (a `stall_timeout` hop). Both clocks
+// Seed 38: the chaos tape draws an `idle_stall` that outlasts the provider window, and that `stall_timeout` hop is its
+// only failover: `providerFailovers >= 1` can come from nothing else, and no other retry backoff is slept. Both clocks
 // are wall-clock, so the gaps are orders of magnitude: a healthy stream's first event / idle gap must never brush the
 // window under gate CPU starvation (a spurious failover shifts every later tape draw onto a longer, divergent path),
 // and the drawn stall never resumes before the window trips (server close releases the parked stall timer).
-const CHAOS_ORACLE = ['--policy', 'chaos-fuzzer', '--chaos-base', 'ideal-oracle', '--seed', '16']
-const STALL = ['--chaos-rate', '0.6', '--stall-ms', '60000', '--provider-timeout-ms', '2000']
+const CHAOS_ORACLE = ['--policy', 'chaos-fuzzer', '--chaos-base', 'ideal-oracle', '--seed', '38']
+const STALL = ['--chaos-rate', '0.6', '--stall-ms', '60000', '--provider-timeout-ms', '1000']
 const vulnerable = cliRun('vulnerable', [
   ...CHAOS_ORACLE,
   ...STALL,

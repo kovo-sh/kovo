@@ -11,7 +11,7 @@
 // this stack uses is this Kovo's.
 import { realpathSync } from 'node:fs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
-import { dataVolumeName, scratchVolumeName, SERVICES } from './stack-files.mjs'
+import { COPIES_NETWORKS, COPIES_VOLUMES, dataVolumeName, scratchVolumeName, SERVICES } from './stack-files.mjs'
 import { CliError } from './util.mjs'
 import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
 import { splitForCommandLine } from './windows-command-line.mjs'
@@ -36,10 +36,12 @@ import { splitForCommandLine } from './windows-command-line.mjs'
 const VOLUME_LABEL = 'com.docker.compose.volume'
 const NETWORK_LABEL = 'com.docker.compose.network'
 export const WORKING_DIR_LABEL = 'com.docker.compose.project.working_dir'
-/** The volumes and networks of `assets/docker-compose.yml`, by their compose key. */
-const VOLUME_KEYS = ['kovo_data', 'kovo_scratch']
+/** The volumes and networks of `assets/docker-compose.yml`, by their compose key, and the volumes of `docker-compose-copies.yml`. */
+const VOLUME_KEYS = ['kovo_data', 'kovo_scratch', ...COPIES_VOLUMES]
 const SOCKET_NETWORK = 'docker_socket_net'
 const NETWORK_KEYS = ['default', SOCKET_NETWORK]
+/** The keys only Kovo uses. */
+const KOVO_NETWORK_KEYS = [SOCKET_NETWORK, ...COPIES_NETWORKS]
 /** Something listed a moment ago that is gone by now (other software uses this engine too). */
 const VANISHED = /no such|not found/i
 
@@ -211,9 +213,10 @@ export function stackNetworkOwner({ name, labels }, state, names) {
   const users = state.containers.filter(c => c.networks.includes(name))
   if (users.some(c => isNamesake(c, names))) return 'foreign'
   const used = users.some(c => isStackContainer(c, names))
-  if (!stackFullNames(names.project).network.includes(name)) return used ? 'unsure' : 'foreign'
+  const known = [...stackFullNames(names.project).network, ...COPIES_NETWORKS.map(key => `${names.project}_${key}`)]
+  if (!known.includes(name)) return used ? 'unsure' : 'foreign'
   if (used) return 'ours'
-  return labels[NETWORK_LABEL] === SOCKET_NETWORK && otherKovo(state, names) === null ? 'ours' : 'unsure'
+  return KOVO_NETWORK_KEYS.includes(labels[NETWORK_LABEL]) && otherKovo(state, names) === null ? 'ours' : 'unsure'
 }
 
 /**

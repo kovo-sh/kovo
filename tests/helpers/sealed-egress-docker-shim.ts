@@ -51,6 +51,8 @@ export interface ShimContainer {
   }[]
   /** The one network it is on instead of the topology's (another project's own). */
   readonly ownNetwork?: string
+  /** `HostConfig.NetworkMode` in place of the topology's: `container:<id>` runs it in the network of that container. */
+  readonly networkMode?: string
   /** When its current start began; another value is another start. */
   readonly startedAt?: string
   /** What it exited with (0 when omitted). */
@@ -112,6 +114,10 @@ const networkIdOf = (network: string): string =>
   Buffer.from(network).toString('hex').padEnd(64, '0').slice(0, 64)
 const addressOf = (at: number): string => `172.28.0.${at + 2}`
 
+/** Whether it runs in the network of another container: it is on no network, and its `ports` are that container's. */
+const joinsContainer = (c: ShimContainer): boolean =>
+  c.networkMode?.startsWith('container:') ?? false
+
 function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc {
   const running = c.state === 'running'
   const restarting = c.state === 'restarting'
@@ -125,10 +131,12 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
         .map(p => ({ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) })),
     ]),
   )
-  const joined = [
-    c.ownNetwork ?? network,
-    ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
-  ]
+  const joined = joinsContainer(c)
+    ? []
+    : [
+        c.ownNetwork ?? network,
+        ...topology.moreNetworks.flatMap(n => (n.members.includes(c.id) ? [n.name] : [])),
+      ]
   return {
     Id: c.id,
     Name: `/${c.name}`,
@@ -143,9 +151,9 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
       ...{ Entrypoint: c.entrypoint ?? null, Cmd: c.cmd ?? null, WorkingDir: '/app' },
     },
     HostConfig: {
-      NetworkMode: network,
+      NetworkMode: c.networkMode ?? network,
       AutoRemove: c.lifecycle.kind === 'one_off',
-      PortBindings: bindings,
+      PortBindings: joinsContainer(c) ? {} : bindings,
       IpcMode: 'private',
       Tmpfs: c.tmpfs ?? null,
       ReadonlyRootfs: c.readonlyRootfs ?? false,
@@ -176,7 +184,10 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
 function networkDoc(ref: string, topology: ShimTopology): Doc | undefined {
   const { network, containers, moreNetworks } = topology
   const networks = [
-    { name: network, members: containers.flatMap(c => (c.ownNetwork ? [] : [c.id])) },
+    {
+      name: network,
+      members: containers.flatMap(c => (c.ownNetwork || joinsContainer(c) ? [] : [c.id])),
+    },
     ...moreNetworks,
   ]
   const found = networks.find(({ name }) => ref === name || ref === networkIdOf(name))

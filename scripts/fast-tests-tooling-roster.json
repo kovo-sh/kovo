@@ -32,7 +32,6 @@
       "spawns",
       "slow"
     ],
-    "tests/flake-rows-host-load.test.ts": [],
     "tests/gate-build-reuse.test.ts": [
       "spawns"
     ],

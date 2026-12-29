@@ -345,7 +345,8 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, live)
     const volume = 'kovo-lab-pgs0-0011aabbccdd'
     const digest = sha256OfParts([volume])
-    const servers = [{ spec, volume, adapter: PG_ADAPTER, digest }]
+    const layout = 'volume_root' as const
+    const servers = [{ spec, volume, layout, adapter: PG_ADAPTER, digest }]
     const resolver = { kind: 'engine_internal' } as const
     const input = {
       runId: RUN,

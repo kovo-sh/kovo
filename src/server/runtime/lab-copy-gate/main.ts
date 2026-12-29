@@ -1,50 +1,19 @@
 /**
- * The lab copy gate as a program of its own (`layer: runtime`): `node main.ts <settings file>`, with nothing installed
- * beside it. It is not part of any installation yet. The settings file is one JSON object with exactly these texts:
- *
- *   host, port      where it takes requests, on the network it shares with the server alone
- *   socketPath      the engine's socket
- *   recordFile      the record of the labs Kovo booted, mounted read-only (`lab-record.ts`)
- *   stateDir        a folder on a volume of its own, for its journal
- *   helperImage     the pinned Node image its own containers run
- *   egressFile      the file `lab-egress/gate.mjs`
- *   reachNetwork    the internal network the server reaches copies on
+ * The lab copy gate as a program of its own (`layer: runtime`): `node main.ts <settings file>` (`settings.ts`), with nothing
+ * installed beside it. `kovo` starts it as a service of its stack (`packages/cli/assets/docker-compose-copies.yml`), so far
+ * only for Kovo's own tests.
  *
  * It must run with a restart policy: only a gate that starts again lets a lab go on that a killed one left paused.
  */
-import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { freemem } from 'node:os'
 import type { LabCopyAnswer } from '../../../domain/lab-copies.ts'
 import { LabCopyGate } from './gate.ts'
-import { asRecord, asText } from './refusal.ts'
+import { readSettings } from './settings.ts'
 
 const [settingsFile = ''] = process.argv.slice(2)
-const settings = asRecord(JSON.parse(readFileSync(settingsFile, 'utf8')))
-const setting = (name: string): string => {
-  const value = asText(settings[name])
-  if (value !== '') return value
-  throw new Error(`the settings of the lab copy gate name no ${name}`)
-}
-
-/** One JSON line. It may quote the engine or a lab's database, so it goes to the gate's own log and nowhere else. */
-const log = (event: string, err: unknown): void => {
-  const causes = err instanceof AggregateError ? err.errors.map(String) : []
-  process.stderr.write(`${JSON.stringify({ kovoCopyGate: event, error: String(err), causes })}\n`)
-}
-
-const gate = new LabCopyGate({
-  socketPath: setting('socketPath'),
-  recordFile: setting('recordFile'),
-  stateDir: setting('stateDir'),
-  helperImage: setting('helperImage'),
-  egressProgram: readFileSync(setting('egressFile'), 'utf8'),
-  reachNetwork: setting('reachNetwork'),
-  // What the machine could still give (`MemAvailable`): a container sees the memory of its engine's machine here.
-  freeMemory: freemem,
-  log,
-})
+const { host, port, setup } = readSettings(settingsFile)
+const gate = new LabCopyGate(setup)
 
 const stopping = new AbortController()
 
@@ -69,7 +38,7 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
 await gate.recover()
 const server = createServer((request, response) => {
   serve(request, response).catch((err: unknown) => {
-    log('request_lost', err)
+    setup.log('request_lost', err)
     response.destroy()
   })
 })
@@ -82,6 +51,6 @@ for (const name of ['SIGTERM', 'SIGINT'] as const)
       process.exit(0)
     })
   })
-server.listen(Number(setting('port')), setting('host'), () => {
+server.listen(port, host, () => {
   process.stdout.write(`${JSON.stringify({ kovoCopyGate: 'listening' })}\n`)
 })

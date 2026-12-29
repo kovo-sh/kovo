@@ -20,6 +20,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { CUSTODY_MANIFEST } from '../src/server/boundary/custody/custody-manifest-schema.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import type { QuiesceHoldKind } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
@@ -182,9 +183,9 @@ async function appA(t: TestContext, { parts, page, before }: AppA) {
       await nextTurn()
     },
     /** A hold of `worker` on the app, and how it ends. */
-    hold: async (worker: string) => {
+    hold: async (worker: string, kind: QuiesceHoldKind = 'exclusive_prove') => {
       const scope = { runId: RUN, assignmentId: worker, origin }
-      const leaseToken = await broker.acquireQuiesceLease(scope, null)
+      const leaseToken = await broker.acquireQuiesceHold(scope, null, kind)
       return {
         request: { assignmentId: worker, leaseToken },
         end: () => void broker.releaseQuiesceLease(RUN, leaseToken),
@@ -629,4 +630,47 @@ test('a hold that ends during the question costs only the request that had it', 
   endFirstHold()
   questions[0]!.answer.resolve('answer')
   assert.deepEqual(await Promise.all([first.status, second.status, third.status]), [401, 200, 200])
+})
+
+test('a request in a burst hold asks by itself, not behind a question its own hold keeps waiting', async t => {
+  const question = {
+    came: Promise.withResolvers<void>(),
+    answer: Promise.withResolvers<'answer'>(),
+  }
+  let held = false
+  const app = await appA(t, {
+    ...ONE_TOKEN_PART,
+    page: [['/social/v1/feed', 'token']],
+    before: async one => {
+      if (held || show(one) !== 'good cookie') return 'answer'
+      held = true
+      question.came.resolve()
+      return await question.answer.promise
+    },
+  })
+  t.after(() => question.answer.resolve('answer'))
+  await app.signIn()
+  const outside = app.send('/admin/api/me')
+  await question.came.promise
+  // The burst waits for the read on the wire; the next read of that question then waits for the burst to end.
+  const holding = app.hold('w2', 'exclusive_burst')
+  question.answer.resolve('answer')
+  const burst = await holding
+  const inside = await app.send('/admin/api/me', { ...burst.request, timeoutMs: 1_500 })
+  assert.equal(inside.result.status, 200, 'answered while its own hold is still open')
+  burst.end()
+  assert.equal((await outside).result.status, 200)
+})
+
+test('a page whose question met a failing app is asked about again by the next request', async t => {
+  let failures = 1
+  const app = await appA(t, {
+    ...ONE_TOKEN_PART,
+    page: [['/social/v1/feed', 'token']],
+    before: async one => (show(one) === 'good cookie' && failures-- > 0 ? 'cut' : 'answer'),
+  })
+  await app.signIn()
+  assert.equal((await app.send('/admin/api/me')).result.status, 401)
+  assert.equal((await app.send('/admin/api/me')).result.status, 200)
+  assert.deepEqual((await app.send('/admin/api/me')).asked.map(show), ['good cookie'])
 })

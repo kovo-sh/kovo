@@ -88,7 +88,7 @@ const documentOf = (c: Ctr): Record<string, unknown> => ({
     Cmd: ['serve'],
     Labels: c.labels ?? null,
   },
-  HostConfig: { Tmpfs: null, IpcMode: 'private' },
+  HostConfig: { NetworkMode: 'app-a_default', Tmpfs: null, IpcMode: 'private' },
   Mounts: [],
   NetworkSettings: {
     Networks: { 'app-a_default': { NetworkID: NET, Aliases: c.aliases, DNSNames: null } },
