@@ -4,7 +4,12 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { MERGED_DUPLICATE_PLACEMENT, projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
+import {
+  isCurrentGoalRevisionFinding,
+  MERGED_DUPLICATE_PLACEMENT,
+  projectRunFindings,
+  runFindingsScopeContext,
+} from '../../../findings-view.ts'
 import type {
   CanonicalSeverity,
   FindingDisposition,
@@ -73,6 +78,7 @@ export interface SerializableRunEvent {
  * `runData` finding so headless clients (`kovo runs`, `kovo mcp`) never re-derive report/SARIF buckets.
  * `merged_duplicate` marks a row folded into another row by chain dedupe or baseline-header collapse;
  * `projectRunFindings` skips such rows so the UI's re-projection of `runData` stays idempotent.
+ * `superseded` also marks a row recorded under an earlier goal revision: the revised goal replaced it.
  */
 export interface RunFindingProjection {
   disposition: FindingDisposition
@@ -80,17 +86,21 @@ export interface RunFindingProjection {
   excludedReason: FindingPlacementExclusion | null
 }
 
-/** Attach the run-scoped `projectRunFindings` placement (same scope context as the UI headline + SARIF). */
-export function attachFindingProjections<T extends FindingsViewInputRow>(
+/**
+ * Attach the run-scoped `projectRunFindings` placement (same scope context as the UI headline + SARIF).
+ * Only rows of the run's current goal revision are merged and listed, so an earlier-goal row can never absorb one.
+ */
+export function attachFindingProjections<T extends FindingsViewInputRow & { goalRevision: number }>(
   findings: readonly T[],
-  run: RunScopeInput,
+  run: RunScopeInput & { goalRevision: number },
   facts: Parameters<typeof runFindingsScopeContext>[1],
 ): Array<T & { projection: RunFindingProjection }> {
   const scope = runFindingsScopeContext(run, facts)
   // Surviving rows ship the projected (chain-merged / header-collapsed) row the projection describes, so
   // status, replaySpecId and evidence always agree with the disposition and with the UI's view.
   const placed = new Map<string, T & { projection: RunFindingProjection }>()
-  for (const item of projectRunFindings(findings, scope).items) {
+  const current = findings.filter(f => isCurrentGoalRevisionFinding(f, run.goalRevision))
+  for (const item of projectRunFindings(current, scope).items) {
     placed.set(item.finding.id, {
       ...item.finding,
       projection: {
@@ -103,14 +113,15 @@ export function attachFindingProjections<T extends FindingsViewInputRow>(
   return findings.map(f => {
     const own = placed.get(f.id)
     if (own) return own
-    // Folded into a surviving row: keep the row's own placement, never list it on its own.
+    // Earlier goal, or folded into a surviving row: keep the row's own placement, never list it on its own.
+    const unlisted = isCurrentGoalRevisionFinding(f, run.goalRevision) ? MERGED_DUPLICATE_PLACEMENT : 'superseded'
     const solo = projectRunFindings([f], scope).items[0]!
     return {
       ...f,
       projection: {
         disposition: solo.disposition,
         effectiveSeverity: solo.effectiveSeverity,
-        excludedReason: solo.excludedReason ?? MERGED_DUPLICATE_PLACEMENT,
+        excludedReason: solo.excludedReason ?? unlisted,
       },
     }
   })
