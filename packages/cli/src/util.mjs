@@ -77,9 +77,12 @@ export function isNonTerminalRunStatus(status) {
   return typeof status === 'string' && NON_TERMINAL_RUN_STATUSES.includes(status.trim().toLowerCase())
 }
 
+/** @type {Record<string, import('node:child_process').StdioOptions>} */
+const STDIO = { inherit: 'inherit', 'inherit-stdout': ['inherit', 'inherit', 'pipe'], pipe: ['pipe', 'pipe', 'pipe'] }
+
 /**
- * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
- * otherwise stdout/stderr are captured and returned, and `onLine` gets each output line as it is printed.
+ * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal, `'inherit-stdout'` all but
+ * stderr. What does not stream is captured and returned, and `onLine` gets each line of it as it is printed.
  * The capture keeps the start of a very long output; `whole` keeps all of it, for a log whose end matters.
  * A Windows system program runs by full path.
  */
@@ -88,7 +91,7 @@ export function defaultRunner(command, args, options = {}) {
     const child = spawn(windowsExe(command), args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: options.stdio === 'inherit' ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+      stdio: STDIO[options.stdio] ?? STDIO.pipe,
       windowsHide: true,
     })
     // Decode as a stream: a multi-byte character (a file name) may be split across two chunks.

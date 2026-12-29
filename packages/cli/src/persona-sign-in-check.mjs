@@ -6,11 +6,13 @@ import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
 } from './persona-sign-in-observed.mjs'
+import { parseAppSays } from './persona-app-says.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
+import { guideAddress } from './version.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -23,8 +25,7 @@ function checkFirst(persona) {
   return persona.authKind === 'login' ? `--login-url is the absolute URL of the sign-in page and ${verify}` : verify
 }
 
-const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in '
-  + 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md'
+const tokenAccounts = () => `"Token accounts for an API that ignores cookies" in ${guideAddress('test-accounts')}`
 
 /**
  * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
@@ -109,7 +110,9 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
  * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, check: SignInCheck,
- *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict
+ *   appSays?: import('./persona-app-says.mjs').AppFact[] | null,
+ *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
+ *   `appSays`: what the check page of an `ok` one says of the account
  * @typedef {{ waitedSec: number, retried: true }} RateLimitWait the app rate limited the first check, Kovo waited as long as
  *   it asked and checked again (the verdict is the second check's)
  * @typedef {{ persona: PersonaView, verdict: SignInVerdict, rateLimit: RateLimitWait | null }} CheckedPersona
@@ -148,7 +151,7 @@ const madeUpName = ({ authKind }) =>
   (authKind === 'cookie' ? 'session cookie' : authKind === 'login' ? 'session' : 'token')
 
 /**
- * The words for an account the app does not tell from a made-up one (`same`), or no longer answered alike after it (`varies`).
+ * The words for an account the app does not tell from a made-up one (`same`), or whose answers change by themselves (`varies`).
  * Null when the check did not end there. @param {unknown} madeUp the server's comparison @param {PersonaView} persona
  * @param {string} where @param {(handles: string[], pageText: string) => import('./persona-verify-request.mjs').Fix[]} nameOther
  * @returns {((handles: string[]) => SignInWords) | null}
@@ -160,8 +163,9 @@ function wordsForMadeUp(madeUp, persona, where, nameOther) {
     ? `but the app gave a made-up ${name} the same answer, so this proves no account and Kovo does not count it. Either the page is `
       + `open to everyone with any ${name}, or a stand-in in the lab does not check ${name}s. What helps is a path that shows who is `
       + 'signed in, best one that returns the user\'s own id.'
-    : `but after a made-up ${name} the page answered this account differently than before, so Kovo could not tell whether the app checks `
-      + `the ${name}. What helps is a path that answers one account the same each time, best one that returns the user's own id.`
+    : `but the page's answers change by themselves, so Kovo could not tell whether the app checks the ${name}: a made-up one is not told from `
+      + 'the account for sure. What helps is a path that shows who is signed in and answers one account the same each time, best one that '
+      + 'returns the user\'s own id.'
   return handles => ({
     message: `${subject(handles)} reached ${where}, ${what}`,
     fixes: [
@@ -221,7 +225,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
   const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
-    return { status: 'ok', check, say: handles => ({
+    return { status: 'ok', check, appSays: parseAppSays(result?.appSays), say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
       fixes: [], facts: null,
     }) }
@@ -244,7 +248,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
         ...nameOther(handles, signedInPage),
-        ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
+        ...(token ? [{ text: `If the API takes only a token in a header, see ${tokenAccounts()}`, command: null }] : []),
       ],
       facts: null,
     }) }
@@ -309,7 +313,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
         + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
         + 'not the problem.',
       fixes: [
-        { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
+        { text: `If the app's code reads a token there, add a token account: ${tokenAccounts()}`, command: null },
         ...nameOther(handles, 'Otherwise test a page the browser session opens'),
       ],
       facts: null,
@@ -352,7 +356,7 @@ export function markDuplicates(before, after, done, projectId) {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
     return {
-      persona, status: verdict.status, check: verdict.check, say: wordsBesideDuplicate(verdict, duplicate),
+      persona, status: verdict.status, check: verdict.check, appSays: verdict.appSays ?? null, say: wordsBesideDuplicate(verdict, duplicate),
       note: { message: duplicateSentence(persona.handle, duplicate), fixes: duplicateFix(persona.handle, duplicate, projectId) },
       rateLimit, duplicateOf: duplicateHandles(duplicate),
     }

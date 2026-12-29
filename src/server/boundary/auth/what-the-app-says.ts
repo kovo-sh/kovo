@@ -1,0 +1,148 @@
+/**
+ * What the check page of a persona says about whoever is signed in, in the app's own words: every value of its JSON (or text of
+ * its page) that stays the same each time the account asks and that nobody gets signed out, and the address the page led to.
+ * Kovo knows no field name and no role word: it marks only what names the account itself, and `kovo persona test` compares the
+ * answers of several accounts with each other (`packages/cli/src/persona-app-says.mjs`). Shown to a reader, never evidence.
+ */
+import { createHash } from 'node:crypto'
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
+import type { ResolvedPersona } from '../custody/vault.ts'
+import { readRecord } from '../transport/persona-self-principal.ts'
+import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
+import type { AppFact } from './app-fact.ts'
+import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
+
+/** What a check page says of the account; empty when it says nothing that a signed-out visitor does not get too. */
+export type AppSays = readonly AppFact[]
+
+interface Value {
+  readonly name: string | null
+  readonly text: string
+}
+
+/** Every value of a JSON answer with its place; the items of a list share the place of the list. */
+function jsonValues(json: unknown, name: string): Value[] {
+  if (json === null || json === '') return []
+  if (Array.isArray(json)) return json.flatMap(item => jsonValues(item, name))
+  if (typeof json !== 'object') return [{ name, text: String(json) }]
+  return Object.entries(json).flatMap(([key, value]) =>
+    jsonValues(value, name === '' ? key : `${name}.${key}`),
+  )
+}
+
+/** What a page holds beside its text. */
+// @syntactic-regex: wire-grammar WHATWG HTML comments, and raw-text and template elements with their content
+const NO_TEXT = /<!--[\s\S]*?-->|<(script|style|template|noscript|textarea)\b[\s\S]*?<\/\1\s*>/gi
+// @syntactic-regex: wire-grammar WHATWG HTML tags, with quoted attribute values
+const TAG = /<[/!a-z](?:"[^"]*"|'[^']*'|[^'">])*>/gi
+
+const pageValues = (html: string): Value[] =>
+  html
+    .replace(NO_TEXT, '\n')
+    .replace(TAG, '\n')
+    .split('\n')
+    .map(part => ({ name: null, text: decodeHtmlCharRefs(part, 'text').trim() }))
+
+function valuesOf(text: string): Value[] {
+  const start = text.trimStart()[0]
+  if (start !== '{' && start !== '[') return pageValues(text)
+  try {
+    return jsonValues(JSON.parse(text), '')
+  } catch {
+    return pageValues(text)
+  }
+}
+
+const oneLine = (text: string): string =>
+  // @syntactic-regex: wire-grammar Unicode General_Category Cc and White_Space — folded to one space
+  text.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+
+/** The words of `text` in lower case, with a space around each. */
+const spaced = (text: string): string =>
+  // @syntactic-regex: lexer `spaced` — a run of letters and digits is one word
+  ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ')} `
+
+/** RFC 3339: when something happened says nothing of who is signed in. */
+// @syntactic-regex: rfc RFC 3339 §5.6 full-date with an optional time
+const isInstant = (text: string): boolean => /^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[^ ]*)?$/.test(text)
+
+const mayBeSecret = (text: string): boolean =>
+  text.split(' ').some(word => {
+    const value = bearerCredentialValue(word)
+    return value !== null && isTokenLike(value)
+  })
+
+/** Whether a text names the account, as the app sent it (`raw`), and with the account's sign-in name shown as its handle. */
+function nameReader(persona: ResolvedPersona) {
+  const { handle, privilege, roleLabel, tenantRef } = persona
+  const signIn = persona.loginConfig?.email?.trim() ?? ''
+  const [local = ''] = signIn.split('@')
+  const labels = [privilege, roleLabel, tenantRef].map(label => spaced(label ?? '').trim())
+  // An account called `admin` is no way to tell its name from its role.
+  const names = [local, handle]
+    .map(name => spaced(name).trim())
+    .filter(name => name !== '')
+    .filter(
+      name => !labels.some(label => label !== '' && (label.includes(name) || name.includes(label))),
+    )
+  const placeholder = `[persona:${handle}:secret]`
+  return (said: string): { readonly text: string; readonly raw: string; readonly own: boolean } => {
+    const raw = signIn === '' ? said : said.replaceAll(placeholder, signIn)
+    let text = signIn === '' ? raw : said.replaceAll(placeholder, handle)
+    if (signIn.includes('@')) {
+      const address = signIn.toLowerCase()
+      for (let at = text.toLowerCase().indexOf(address); at !== -1;) {
+        text = text.slice(0, at) + handle + text.slice(at + address.length)
+        at = text.toLowerCase().indexOf(address, at + handle.length)
+      }
+    }
+    return {
+      text,
+      raw,
+      own: text !== said || names.some(name => spaced(raw).includes(` ${name} `)),
+    }
+  }
+}
+
+const bodyOf = ({ body }: CheckAnswer): string => (body.kind === 'complete' ? body.text : '')
+
+/** What the answers to `persona` say of it, in the order of the page. Their bodies are the broker's, already redacted. */
+export function appSays(
+  { account, nobody }: AnswersSeen,
+  persona: ResolvedPersona,
+  mediaType: string,
+): AppSays {
+  const [first, ...later] = account
+  if (first === undefined) return []
+  const read = nameReader(persona)
+  const keyOf = ({ name, text }: Value): string => JSON.stringify([name, oneLine(text)])
+  const keysOf = (answer: CheckAnswer) => new Set(valuesOf(bodyOf(answer)).map(keyOf))
+  const again = later.map(keysOf)
+  const signedOut = nobody.map(keysOf)
+  const id = readRecord(bodyOf(first), mediaType)?.id
+  const { redirectPath } = first
+  const address = redirectPath?.split('?')[0]
+  const values = [
+    ...(address === undefined || nobody.some(answer => answer.redirectPath === redirectPath)
+      ? []
+      : [{ name: 'address', text: address }]),
+    ...valuesOf(bodyOf(first)).filter(value => {
+      const key = keyOf(value)
+      return again.every(keys => keys.has(key)) && !signedOut.some(keys => keys.has(key))
+    }),
+  ]
+  const facts = new Map<string, AppFact>()
+  for (const value of values) {
+    const { text, raw, own } = read(oneLine(value.text))
+    // A value the broker took out says nothing, not even whether another account has the same.
+    if (text === '' || text.includes('[redacted') || text.includes('[persona:') || isInstant(text))
+      continue
+    // `readRecord` reads the user's id at the top, or in the one object that the answer wraps.
+    const isId = text === id && value.name?.split('.').at(-1) === 'id'
+    facts.set(keyOf(value), {
+      ...{ name: value.name, text: mayBeSecret(text) ? null : text, own: own || isId },
+      digest: createHash('sha256').update(raw).digest('hex'),
+    })
+  }
+  return [...facts.values()]
+}

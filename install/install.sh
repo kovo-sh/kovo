@@ -845,6 +845,9 @@ if [ -n "$SYSTEM_NODE" ]; then
 else
   say "installed Kovo CLI (${INSTALL_LABEL}) with Node.js v${NODE_VERSION} into ${KOVO_DIR}"
 fi
+if [ -n "$REF" ]; then GUIDE_REF="$COMMIT"; else GUIDE_REF="$REINSTALL_REF"; fi
+say 'coding agents: go on with the guide for this version:'
+say "    https://raw.githubusercontent.com/${GITHUB_REPO}/${GUIDE_REF}/docs/llms-install.md"
 say 'to use kovo in this terminal right now, run:'
 say "    export PATH=\"\$HOME/.kovo/bin:\$PATH\""
 say "(new terminals pick it up from ${RC_FILE})"

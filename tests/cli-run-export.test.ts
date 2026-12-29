@@ -4,6 +4,7 @@
  *     `<repo>/.kovo/runs/<run-id>/` through tmp + rename, and reports the report path in the envelope;
  *   - every file is redacted (auth headers, cookies, tokens), and SARIF keeps the server's 2.1.0 shape;
  *   - `.kovo/.gitignore` lists `runs/` (the root .gitignore is never touched);
+ *   - report.md and the scan's message say which routes Kovo found and which it never requested;
  *   - `kovo scan` exports automatically into the repo Kovo booted for the project, and skips a URL app.
  */
 import assert from 'node:assert/strict'
@@ -76,7 +77,10 @@ const SUPPRESSED = {
   ...placed('suppressed', 'low'),
 }
 
-function runPayload(status = 'complete') {
+/** What the fake server's latest report says of its routes (`undefined`: a server that saves no report body). */
+type ReportBody = { coverageSummary?: { surface?: unknown } } | undefined
+
+function runPayload(status = 'complete', body: ReportBody = undefined) {
   return {
     run: {
       id: RUN_ID,
@@ -113,7 +117,7 @@ function runPayload(status = 'complete') {
         },
       },
     ],
-    reports: [{ id: REPORT_ID, version: 1 }],
+    reports: [{ id: REPORT_ID, version: 1, ...(body === undefined ? {} : { body }) }],
   }
 }
 
@@ -138,7 +142,7 @@ const SARIF = JSON.stringify({
   ],
 })
 
-async function fakeKovo(t: T, status = 'complete') {
+async function fakeKovo(t: T, status = 'complete', body: ReportBody = undefined) {
   const byId = new Map(
     Object.keys(wire.SERVER_FN_MODULES).map((name: string) => [wire.serverFnId(name), name]),
   )
@@ -147,7 +151,7 @@ async function fakeKovo(t: T, status = 'complete') {
     projectData: () => ({ assets: [{ origin: 'http://app.test', thirdParty: false }] }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
-    runData: () => runPayload(status),
+    runData: () => runPayload(status, body),
     exportSarifAction: (data: { runId: string; reportId?: string }) => {
       assert.deepEqual(data, { runId: RUN_ID, reportId: REPORT_ID })
       return { filename: 'kovo.sarif', content: SARIF }
@@ -316,6 +320,79 @@ test('kovo runs export --repo writes the four redacted files via tmp + rename an
   assert.match(report, /### How to reproduce[\s\S]*```bash\n[\s\S]*curl/)
   assert.ok(!report.includes('## 2.'), 'only verified findings get a section')
   assert.match(report, /1 unverified lead\(s\)/)
+})
+
+const SURFACE = {
+  kind: 'recorded',
+  found: 140,
+  requested: 96,
+  proved: 41,
+  notRequested: Array.from({ length: 44 }, (_, i) =>
+    i === 0 ? 'GET /api/billing/export' : `POST /api/items-${i}/archive`,
+  ),
+}
+
+async function scanWith(t: T, body: ReportBody) {
+  const { repo, home } = fixture(t)
+  bootedLab(home, repo)
+  const url = await fakeKovo(t, 'complete', body)
+  const at = ['--origin', 'http://app.test', '--dir', home, '--url', url, '--token', TOKEN]
+  const r = await cli(['scan', ...at, '--json'], repo)
+  assert.equal(r.code, 2, r.stderr)
+  const human = await cli(['scan', ...at], repo)
+  const report = readFileSync(join(repo, '.kovo', 'runs', RUN_ID, 'report.md'), 'utf8')
+  return { message: JSON.parse(r.stdout).data.message as string, human: human.stdout, report }
+}
+
+test('the report and the scan message say what was found and what was never requested', async t => {
+  const { message, human, report } = await scanWith(t, { coverageSummary: { surface: SURFACE } })
+  assert.ok(
+    report.includes(
+      'Routes: Kovo found 140, sent requests to 96, and ran a proof on 41.\n' +
+        'This is what Kovo found, not a count of every route in the app.\n',
+    ),
+    report,
+  )
+  const [, section = ''] = report.split('## Found but not requested (44)\n\n')
+  assert.deepEqual(
+    section.trimEnd().split('\n'),
+    SURFACE.notRequested.map(name => `- ${name}`),
+  )
+  const sentence =
+    'Kovo found 140 route(s) (not a count of every route in the app), sent requests to 96, ' +
+    'ran a proof on 41, and never requested 44.'
+  assert.ok(message.includes(sentence), message)
+  assert.match(message, /Give the user the report path/)
+  assert.ok(human.includes(`Routes    : ${sentence}`), human)
+})
+
+test('an older server, an old report or counts that do not add up read as not recorded, never as 0', async t => {
+  const bodies: ReportBody[] = [
+    undefined,
+    {},
+    { coverageSummary: {} },
+    { coverageSummary: { surface: { kind: 'not_recorded' } } },
+    { coverageSummary: { surface: { ...SURFACE, notRequested: [] } } },
+  ]
+  for (const body of bodies) {
+    const { message, human, report } = await scanWith(t, body)
+    assert.match(report, /^Routes: this report does not record which routes Kovo found\.$/m)
+    assert.doesNotMatch(report, /Kovo found \d|Found but not requested/)
+    assert.doesNotMatch(message + human, /route\(s\)/)
+  }
+})
+
+test('a long route list is written whole, one line per route, with secrets removed', async t => {
+  const names = Array.from({ length: 1500 }, (_, i) => `GET /api/area-${i}`)
+  names.push('GET /api/open?token=tokenSecretValue777', 'GET /api/two\n## 9. Not a finding')
+  const surface = { ...SURFACE, found: 1502, requested: 0, proved: 0, notRequested: names }
+  const { report } = await scanWith(t, { coverageSummary: { surface } })
+  assert.equal(report.split('\n').filter(line => line.startsWith('- GET /api/')).length, 1502)
+  assert.ok(!report.includes('tokenSecretValue777') && !/^## 9\./m.test(report))
+  const none = { ...SURFACE, requested: 140, notRequested: [] }
+  const clean = await scanWith(t, { coverageSummary: { surface: none } })
+  assert.match(clean.report, /sent requests to 140/)
+  assert.doesNotMatch(clean.report, /Found but not requested/)
 })
 
 test('findings.sarif is the server SARIF 2.1.0 log with credentials redacted', async t => {

@@ -1,7 +1,8 @@
 // What `kovo persona test` answers: accounts with the same outcome and the same advice are one group, said once with all
 // their handles, and each account's entry carries only what the next step needs (the whole account view stays in
 // `kovo persona list`). Leaf module: no I/O.
-import { kovoCommand } from './user-command.mjs'
+import { appSaysReport } from './persona-app-says.mjs'
+import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
@@ -13,6 +14,7 @@ import { kovoCommand } from './user-command.mjs'
  * @typedef {{ message: string, fixes: Fix[] }} AccountNote what is true of one account only (it repeats another one); an empty
  *   message when there is nothing to add
  * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
+ *   appSays: import('./persona-app-says.mjs').AppFact[] | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
@@ -52,11 +54,20 @@ function groupsOf(tested) {
   })
 }
 
-/** @param {TestedPersona} tested @param {string} projectId @returns {TestReport} */
-function reportOne({ persona, status, check, say, note, duplicateOf }, projectId) {
+/** What the app says of the accounts that sign in. @param {TestedPersona[]} tested @param {string} projectId @param {{ platform: string }} ctx */
+const appSaysOf = (tested, projectId, ctx) =>
+  appSaysReport(tested.flatMap(({ persona, check, appSays, duplicateOf }) =>
+    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, facts: appSays, duplicateOf }])), projectId, ctx)
+
+/** @param {TestedPersona} tested @param {string} projectId @param {{ platform: string }} ctx @returns {TestReport} */
+function reportOne(tested, projectId, ctx) {
+  const { persona, status, check, say, note, duplicateOf } = tested
   const { message, fixes } = say([persona.handle])
+  const app = appSaysOf([tested], projectId, ctx)
+  const lines = [...app.lines.values()].map(line => ` The app says of ${line}.`)
   return {
-    status, message: message + note.message, fixes: [...fixes, ...note.fixes],
+    status, message: [message, ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
+    fixes: [...fixes, ...app.fixes, ...note.fixes],
     data: { projectId, persona: testedPersona(persona), check, duplicateOf },
   }
 }
@@ -72,10 +83,12 @@ const worstOf = tested =>
  * One account answers `data.check`; several answer `data.checks`, one entry each, with every group's words in the message.
  * @param {TestedPersona[]} tested @param {string} projectId
  * @param {'terminal' | 'envelope'} reader an envelope has each account's note in its entry; a terminal prints it as a line
+ * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {TestReport}
  */
-export function personaTestReport(tested, projectId, reader) {
-  if (tested.length === 1) return reportOne(tested[0], projectId)
+export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER) {
+  if (tested.length === 1) return reportOne(tested[0], projectId, ctx)
+  const app = appSaysOf(tested, projectId, ctx)
   const failed = tested.filter(({ status }) => status !== 'ok')
   const groups = groupsOf(failed)
   const noted = tested.filter(({ note }) => note.message !== '')
@@ -95,7 +108,13 @@ export function personaTestReport(tested, projectId, reader) {
     : ` Same account as another persona: ${noted.map(({ persona }) => persona.handle).join(', ')}.`
       + (reader === 'envelope' ? ' Read their message in data.checks.' : '')
   const notes = noted.map(({ note }) => note.message.trim())
-  const lines = [count + sessions + same, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : [])]
+  const told = app.lines.size === 0
+    ? []
+    : ['Compare what the app says of each account with how you added it' + (reader === 'envelope' ? ' (data.checks[].appSays).' : ':'),
+      ...(reader === 'terminal' ? app.lines.values() : [])]
+  const lines = [
+    count + sessions + same, ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
+  ]
   return {
     status: worstOf(tested),
     message: lines.join(reader === 'terminal' ? '\n' : ' '),
@@ -103,13 +122,14 @@ export function personaTestReport(tested, projectId, reader) {
       projectId,
       checks: tested.map(({ persona, status, check, note, rateLimit, duplicateOf }) => ({
         persona: testedPersona(persona), status, ...(note.message === '' ? {} : { message: note.message.trim() }),
-        check, rateLimit, duplicateOf,
+        ...(app.lines.has(persona.handle) ? { appSays: app.lines.get(persona.handle) } : {}), check, rateLimit, duplicateOf,
       })),
     },
     fixes: [
       // With one group the advice is everyone's; with more, each says whose it is.
       ...groups.flatMap(({ handles, fixes }) =>
         fixes.map(fix => (groups.length === 1 ? fix : { ...fix, text: `${handles.join(', ')}: ${fix.text}` }))),
+      ...app.fixes,
       ...noted.flatMap(({ note }) => note.fixes),
     ],
   }

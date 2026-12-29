@@ -4,7 +4,8 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Dropdown, FilterBox, matchQ, VList } from '../controls.tsx'
-import { useRun } from '../data.tsx'
+import { readRunCoverageSummary } from '../../../shared/coverage-summary.ts'
+import { useRun, useRunModel } from '../data.tsx'
 import { EmptyState, KbdGroup, Props, Section, Seg, Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
 import { Icon } from '../icons.tsx'
@@ -77,8 +78,22 @@ function humanizeToken(raw: string, dict: Record<string, string>): string {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : raw
 }
 
+/**
+ * What the run reached, from its latest report: this table leaves out the routes Kovo only read in the source, so its own
+ * rows cannot say how much of the app was requested. Without a recorded list the label speaks of these rows only.
+ */
+function reachedLabel(body: unknown, tested: number, listed: number): string {
+  const read = readRunCoverageSummary(body)
+  if (read.kind === 'valid' && read.summary.surface.kind === 'recorded') {
+    const { found, requested } = read.summary.surface
+    return `${fmtN(found)} routes found, ${fmtN(requested)} requested`
+  }
+  return `${fmtN(tested)} of the ${fmtN(listed)} listed here tested`
+}
+
 export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const { detail } = useRun()
+  const { report } = useRunModel()
   const nav = useNav()
   const endpoints = detail.endpoints ?? []
   const params = detail.endpointParams ?? []
@@ -138,7 +153,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const scrollIdx = useMemo(() => index < 0 ? -1 : vItems.findIndex(it => it.key === ids[index]), [index, vItems, ids])
   useShortcuts([{ key: 'G', run: () => setGroup(group === 'none' ? 'origin' : group === 'origin' ? 'auth' : 'none') }])
 
-  const covered = endpoints.filter(e => e.testedClasses.length > 0).length
+  const tested = endpoints.filter(e => e.testedClasses.length > 0).length
   const selId = nav.sel?.kind === 'endpoint' ? nav.sel.id : null
   const active = (method ? 1 : 0) + (source ? 1 : 0)
   const height = (it: EpItem) => (it.type === 'head' ? 32 : 36)
@@ -147,7 +162,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
     <div className={RW.toolbar}>
       <span className="min-w-0 truncate whitespace-nowrap text-[12px] tabular-nums text-fg-subtle">
         <b className="font-medium text-fg">{fmtN(endpoints.length)}</b> endpoints · {fmtN(params.length)} params
-        {' · '}{covered}/{endpoints.length} covered
+        {' · '}{reachedLabel(report?.body, tested, endpoints.length)}
       </span>
       <span className="min-w-2 flex-1" />
       <FilterBox value={q} onChange={setQ} placeholder="Path, host or param" onEnter={() => ids[0] && nav.select({ kind: 'endpoint', id: ids[0] })} />

@@ -136,6 +136,7 @@ const CAUSE_READERS = {
   no_provider_control: readScripts,
   no_secret_step: readScripts,
   mail_not_used: readNothing,
+  mail_not_requested: readScripts,
   unexplained: readNothing,
 }
 
@@ -470,6 +471,12 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
           + 'the persona is removed and added again',
         command: 'kovo lab mail --json',
       }]
+    case 'mail_not_requested':
+      return [...listScriptHosts(cause.scriptHosts), ...remove(
+        "Kovo sent no form that asks for a mail, so the app's mail log has nothing to say. Find the page whose form takes only the "
+          + 'address, then remove the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page, '
+          + "ask the user to sign in once in their own browser and export Playwright's storageState.json, and add the account with "
+          + '--storage-state <file>')]
     case 'code_step':
       return remove('The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
         + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '

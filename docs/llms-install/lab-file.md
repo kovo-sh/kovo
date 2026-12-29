@@ -264,6 +264,6 @@ from a public host (a script CDN, a vendor's SDK) shows its buttons, but they do
 
 Then run `kovo lab boot --json` and test the account again. From exactly the listed hosts, and only over https, the
 sign-in browser loads the scripts, styles and fonts that the page's own files name (its HTML, style sheets and module
-imports). It sends no cookie, credential or data there, opens no page there, and loads nothing that a script asks for: a
+imports). It loads nothing from a private address or a `.local` or `.internal` name. It sends no cookie, credential or data there, opens no page there, and loads nothing that a script asks for: a
 script tag that another script adds stays blocked. When the sign-in needs such a script, serve it from the app in the
 lab, or add the account with `--storage-state <file>`.

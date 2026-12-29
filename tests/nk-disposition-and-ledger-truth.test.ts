@@ -18,6 +18,10 @@ import {
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RouteLedgerSettlement } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import {
+  describeOracles,
+  routeSettlesNonAuthz,
+} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 
@@ -91,6 +95,46 @@ describe('(a2) only an access-control confirmation answers a difference between 
         assert.equal(later.s.admit(kind, at), false)
         assert.deepEqual(later.counters, ['wire_lead.settled_before_post'])
       }
+  })
+
+  /** The AuthZ-tallied routes whose claim is no answer to who may reach the operation. */
+  const OTHER_DEFECTS = [
+    'auth_state_machine',
+    'anti_abuse_parity',
+    'signed_url_upload_policy',
+    'xff_ratelimit_bypass',
+    'app_stated_limits',
+    'browser_csrf',
+    'browser_clickjacking',
+    'browser_sso',
+    'browser_cswsh',
+  ]
+  const authzRoutes = describeOracles().filter(r => !routeSettlesNonAuthz(r))
+
+  test('TP: a rate-limit, CSRF or framing confirmation neither retires nor suppresses it', () => {
+    for (const oracle of OTHER_DEFECTS)
+      for (const kind of SPLITS) {
+        const posted = settlement()
+        posted.s.admit(kind, at)
+        posted.s.settle(confirmed(oracle))
+        assert.deepEqual(posted.counters, [], `${oracle} ${kind}`)
+        const later = settlement()
+        later.s.settle(confirmed(oracle))
+        assert.equal(later.s.admit(kind, at), true, `${oracle} ${kind}`)
+      }
+  })
+
+  test('clean twin: every other AuthZ route still answers it', () => {
+    const answering = authzRoutes.filter(r => {
+      const { s } = settlement()
+      s.settle(confirmed(r.canonical))
+      return !s.admit('principal_split', at)
+    })
+    assert.deepEqual(
+      answering.map(r => r.canonical),
+      authzRoutes.map(r => r.canonical).filter(name => !OTHER_DEFECTS.includes(name)),
+    )
+    assert.ok(answering.length > 0)
   })
 
   test('any confirmation answers an unexplored template; none answers a crossed canary', () => {

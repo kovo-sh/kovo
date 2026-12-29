@@ -141,10 +141,11 @@ UNASSIGNED RECORDS. A record assigned to no group is a different case from an ac
   are none restricts no class and contradicts nothing.
 - A sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds the
   records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
-- Before you acquit under a rule that unassigned (no-group) records are visible, read the whole policy, voter or scope file
-  that states it: check the other access helpers there for the same owner or entity, and state in steelmanDefense whether
-  any of them withholds the records of higher-ranked owners from this actor class. If one does and this record has such an
-  owner, the unassigned branch is no blanket grant for it. If none does, the shared rule above still acquits.
+- Before you acquit under a rule that unassigned (no-group) records are visible, or submit INSUFFICIENT_EVIDENCE on a case
+  that turns on such a rule, read the whole policy, voter or scope file that states it: check the other access helpers there
+  for the same owner or entity, and state in steelmanDefense whether any of them withholds the records of higher-ranked
+  owners from this actor class. If one does and this record has such an owner, the unassigned branch is no blanket grant
+  for it. If none does, the shared rule above still acquits.
 - An owner identity read (ownerIdentity) showing a higher-ranked creator contradicts the shared rule ONLY when a sibling access
   helper for that SAME resource or entity explicitly withholds higher-ranked owners' records from this actor class. NEVER
   infer a restriction from a different entity's helper: when no helper for the same resource withholds records by owner

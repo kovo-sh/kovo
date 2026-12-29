@@ -36,8 +36,14 @@ import { labCompose } from '../packages/cli/src/lab-repo-config.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { stopLab } from '../packages/cli/src/lab-stop.mjs'
 import { guestLabsScript, labsScript } from '../packages/cli/src/runtime/linux-lab-shutdown.mjs'
-import { materializeStack, writeState } from '../packages/cli/src/stack.mjs'
+import {
+  compose,
+  materializeStack,
+  resolveStackConfig,
+  writeState,
+} from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { CLI_VERSION } from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -49,6 +55,12 @@ const BROKEN = {
   'a quote that is never closed': `A=1\nAPP_PASSWORD="${PARTS[0]}\n${PARTS[1]}\n`,
 }
 const [[, EARLY]] = Object.entries(BROKEN)
+/** Compose reads the lines, and then cannot fill in the variable: it quotes the value, and knows no line. */
+const MALFORMED = {
+  'a variable with a space': `A=1\nAPP_PASSWORD="${PARTS[0]}\${${PARTS[1]} x}"\n`,
+  'a variable that is never closed': `A=1\nAPP_PASSWORD=${PARTS[0]}\${${PARTS[1]}\n`,
+  'a variable that has to be set': `A=1\nAPP_PASSWORD=${PARTS[0]}\${NO:?${PARTS[1]}}\n`,
+}
 const NAMES_THE_LINE = /line 2 of \.kovo\/\.env/
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -88,6 +100,10 @@ function quotedByCompose(args, { cwd, env = {} } = {}) {
     const text = readFileSync(file, 'utf8')
     if (Object.values(BROKEN).includes(text))
       return { code: 1, stdout: text, stderr: `failed to read ${file}: line 2: unexpected ${text}` }
+    if (Object.values(MALFORMED).includes(text)) {
+      const value = text.split('APP_PASSWORD=')[1].trim()
+      return { code: 1, stdout: '', stderr: `failed to read ${file}: Invalid template: ${value}` }
+    }
   }
   return null
 }
@@ -126,13 +142,18 @@ function computer(t) {
       ...{ network: `${project}_default`, alias, composeFile: LAB_COMPOSE_FILE },
     },
   })
-  const state = { silent: false, breakAt: null, text: EARLY, quoted: 0, composed: [] }
+  const state = { silent: false, breakAt: null, text: EARLY, quoted: 0, composed: [], terminal: '' }
   const compose = (args, options) => {
     state.composed.push(args)
     if (state.breakAt !== null && args.includes(state.breakAt)) writeFileSync(envFile, state.text)
     const quoted = quotedByCompose(args, options)
     if (quoted !== null) {
       state.quoted++
+      // As the real runner does it: what goes to the terminal, Kovo does not see.
+      const { stdio, onLine } = options ?? {}
+      if (stdio === 'inherit') state.terminal += quoted.stdout + quoted.stderr
+      if (stdio === 'inherit') return { code: quoted.code, stdout: '', stderr: '' }
+      for (const line of quoted.stderr.split('\n')) onLine?.(line)
       return quoted
     }
     if (args.includes('version')) return ok('2.40.0\n')
@@ -148,7 +169,11 @@ function computer(t) {
     if (group === 'compose') return compose(args.slice(1), options)
     if (group === 'context') return ok('unix:///var/run/docker.sock\n')
     if (group === 'info') return ok('[]\n')
+    if (group === 'version' && args.at(-1) === 'json')
+      return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (group === 'version') return ok('29.0.0\n')
+    if (group === 'inspect' && args.includes('image'))
+      return ok(JSON.stringify({ 'org.opencontainers.image.version': `v${CLI_VERSION}` }))
     if (group === 'logs') return ok('2026-01-01T00:00:00.000000000Z listening\n')
     if (group === 'stop') running = false
     const said = args.join(' ')
@@ -306,6 +331,81 @@ test("a broken .env of Kovo's own home is named by line in kovo down, status and
       assert.equal(pc.state.quoted, 0, `kovo ${command}: Compose was asked`)
       if (command !== 'uninstall') assert.match(out.replaceAll(pc.home, ''), /line 2 of \/\.env/)
     }
+})
+
+const OWN_FILE_COMMANDS = [
+  ['up'],
+  ['upgrade'],
+  ['down'],
+  ['down', '--volumes'],
+  ['status', '--url', 'http://127.0.0.1:8000'],
+  ['logs'],
+  ['uninstall'],
+  ['uninstall', '--purge'],
+]
+
+for (const [what, text] of Object.entries(MALFORMED))
+  for (const args of OWN_FILE_COMMANDS)
+    test(`kovo ${args.join(' ')} shows no part of a secret when Kovo's own .env has ${what}`, async t => {
+      for (const json of [['--json'], []]) {
+        const pc = computer(t)
+        writeFileSync(join(pc.home, '.env'), text)
+        const { out } = await pc.kovo(...args, ...json)
+        const form = json.length > 0 ? 'the JSON answer' : 'the plain text'
+        assert.ok(pc.state.quoted > 0, `${form}: Compose never quoted the file`)
+        assertHidden(form, out)
+        assertHidden(`${form}, what Compose wrote to the terminal,`, pc.state.terminal)
+        assert.ok(out.includes('[APP_PASSWORD from '), `${form} does not name the setting`)
+        if (existsSync(pc.home)) {
+          rmSync(join(pc.home, '.env'), { force: true })
+          assertHomeClean(form, pc.home)
+        }
+      }
+    })
+
+test("a plain setting of Kovo's own stays readable in an error of Compose, and a file without a secret leaves it the terminal", async t => {
+  const pc = computer(t)
+  writeFileSync(join(pc.home, '.env'), `KOVO_PORT=8123\nAPP_PASSWORD=${PARTS[0]}\n`)
+  const seen = []
+  const stderr = `port 8123 is already allocated: ${PARTS[0]}`
+  const answer = { code: 1, stdout: '', stderr }
+  const fake = {
+    ...{ kind: 'ready', engine: 'docker', dockerHost: null },
+    dockerArgv: a => ['docker', ...a],
+  }
+  const ctx = {
+    ...pc.ctx,
+    stackRuntime: { ...fake, composeArgv: a => ['compose', ...a] },
+    runner: async (command, args, options) =>
+      command === 'compose'
+        ? (seen.push(options.stdio), answer)
+        : pc.ctx.runner(command, args, options),
+  }
+  const config = resolveStackConfig(ctx, pc.home)
+  const read = await compose(ctx, config, ['ps'])
+  assertHidden('the error', read)
+  assert.ok(read.stderr.startsWith('port 8123 is already allocated: [APP_PASSWORD from '))
+  await compose(ctx, config, ['logs'], { stdio: 'inherit' })
+  writeFileSync(join(pc.home, '.env'), 'KOVO_PORT=8123\n')
+  await compose(ctx, config, ['logs'], { stdio: 'inherit' })
+  assert.deepEqual(seen, [undefined, 'inherit-stdout', 'inherit'])
+})
+
+test('the runner hands over each line of stderr, and leaves stdout to the terminal', () => {
+  const util = new URL('../packages/cli/src/util.mjs', import.meta.url).href
+  const script = `import { defaultRunner } from ${JSON.stringify(util)}
+const lines = []
+const child = 'console.log("shown"); console.error("one"); console.error("two"); process.exitCode = 3'
+const options = { stdio: 'inherit-stdout', onLine: line => lines.push(line) }
+const { code, stdout } = await defaultRunner(process.execPath, ['-e', child], options)
+console.log(JSON.stringify({ code, stdout, lines }))`
+  const ran = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+  })
+  const [shown, result] = ran.stdout.trim().split('\n')
+  assert.equal(shown, 'shown')
+  assert.deepEqual(JSON.parse(result), { code: 3, stdout: '', lines: ['one', 'two'] })
+  assert.equal(ran.stderr, '')
 })
 
 /** `labCompose` over a Compose that answers `result`, with `envText` in `.kovo/.env`. */

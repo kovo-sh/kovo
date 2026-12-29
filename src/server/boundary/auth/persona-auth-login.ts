@@ -88,6 +88,7 @@ import {
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
+import { mailFormOn, mailNotRequested } from './sign-in-mail-form.ts'
 import { clearPath, coveredFormError, coverOf, type ClickCover } from './sign-in-cover.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
@@ -219,10 +220,15 @@ export async function browserLoginStrategy(
     await field.pressSequentially(code, { timeout: 5_000 })
   }
   // The one actionable submit control to click; with none (or several) Enter in the field just filled.
-  const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator) => {
+  // `within`: the selector of the one form whose control counts; a control's own selector must not ask for a form in it.
+  const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator, within = '') => {
     const startedMs = Date.now()
     const untilMs = startedMs + 5_000
-    const controls = await submitControlsOf(filled)
+    const controls = (await submitControlsOf(filled)).map(control =>
+      within === ''
+        ? control
+        : within + control.slice(control.startsWith('form ') ? 'form '.length : 0),
+    )
     let choice = await chooseSubmitControl(p, controls)
     const target = choice.kind === 'click' ? choice.control : filled
     const path = await clearPath(p, target, formPressedOpen ? 'keep_open' : filled)
@@ -272,7 +278,7 @@ export async function browserLoginStrategy(
     next: readonly StepWait[],
   ): Promise<void> => {
     if (intent.kind === 'handoff' || intent.kind === 'mailed_link') cover = null
-    activity.begin(intent.kind === 'mfa' ? intent.typed : null)
+    activity.begin(intent.kind === 'mfa' || intent.kind === 'identifier' ? intent.typed : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
       const { over, stopped } = submitting
@@ -470,11 +476,11 @@ export async function browserLoginStrategy(
       blocks.onProvider('accepted')
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
-      const emailInput = page.locator(emailSelector).first()
-      if (!(await isRenderedInput(emailInput))) throw new PersonaAuthError('AUTH_FAILED', noForm)
+      const form = await mailFormOn(page, emailSelector, passwordSelector)
+      if (!(await isRenderedInput(form.field))) throw new PersonaAuthError('AUTH_FAILED', noForm)
       step = 'identifier'
-      await fill(emailInput, email)
-      const submit = await submitOf(page, emailInput)
+      await fill(form.field, email)
+      const submit = await submitOf(page, form.field, form.within)
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
@@ -482,6 +488,12 @@ export async function browserLoginStrategy(
       step = 'mail'
       mailed = await awaitMailedSecret({
         ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
+        account: persona.handle,
+        notRequested: () =>
+          mailNotRequested({
+            ...{ account: persona.handle, loginUrl: validatedLoginUrl, form },
+            sent: activity.submitted(),
+          }),
         isLabOrigin: whenCanonicalOrigin(origin =>
           isLabCredentialOrigin(signInBrowser.policy, origin),
         ),
@@ -500,7 +512,7 @@ export async function browserLoginStrategy(
       } else if (!(await otpVisible(page)))
         throw new PersonaAuthError(
           'AUTH_FAILED',
-          `The app mailed ${email} a code, but ${page.url()} shows no one-time-code field to type it in ` +
+          `The app mailed ${persona.handle} a code, but ${page.url()} shows no one-time-code field to type it in ` +
             '(an input with autocomplete="one-time-code").',
         )
     } else {
@@ -589,7 +601,7 @@ export async function browserLoginStrategy(
       await activity.quiet(signal ?? new AbortController().signal, 5_000)
       if ((await otpVisible(page)) && !writes.stoppedAfterProvider()) {
         if (mailed?.kind === 'code')
-          throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
+          throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(persona.handle, mailed.kind))
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
     }
@@ -625,7 +637,7 @@ export async function browserLoginStrategy(
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     if (mailed !== null && (await asksToSignInAgain(page))) {
       await assertNoDroppedSecureCookie()
-      throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
+      throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(persona.handle, mailed.kind))
     }
     if (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()

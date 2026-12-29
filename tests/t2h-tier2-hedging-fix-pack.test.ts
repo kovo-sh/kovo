@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<10s, $0, loopback only): a reviewer that hedges. An `INSUFFICIENT_EVIDENCE` citing both the unguarded path and a
- * restriction is asked once, in its own conversation, which fact is missing; if the conversation still ends there, the case
+ * Rung-1 (<10s, $0, loopback only): a reviewer that hedges. An `INSUFFICIENT_EVIDENCE` citing the unguarded path is
+ * asked once, in its own conversation, which fact is missing; if the conversation still ends there, the case
  * gets one fresh conversation under the whole verification pipeline. No other end earns either. The access-control checklist
  * keeps every precision boundary. Whether the live model hedges less is a live property, not measured here.
  */
@@ -133,7 +133,7 @@ describe('1. a cited INSUFFICIENT_EVIDENCE is asked once which fact is missing',
     for (const label of ['EXPLICIT_RESTRICTION_VIOLATED', 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'])
       assert.equal(text.split(label).length, 2, label)
     for (const part of [
-      'while citing both an unguarded path (role unguarded_path) and a restriction (role restriction) on the same entity',
+      'you submitted INSUFFICIENT_EVIDENCE and cited the path under review (role unguarded_path)',
       'name in missingFact the exact, concrete wire or source fact that is missing',
       'whichever that evidence supports',
       'No answer is preferred',
@@ -217,12 +217,11 @@ describe('3. no other end is asked or retried', () => {
   const cases = [
     ['an acquittal', [ACQUITS], 'label_intentionally_open'],
     ['an acquittal citing both sides', [verdict({ citations: BOTH })], 'label_intentionally_open'],
-    ['no restriction cited', [hedge({ citations: [BOTH[0]] })], 'label_insufficient_evidence'],
     ['no unguarded path cited', [hedge({ citations: [BOTH[1]] })], 'label_insufficient_evidence'],
     ['nothing cited', [hedge({ citations: [] })], 'label_insufficient_evidence'],
     [
-      'a restriction cited on a line that does not exist',
-      [hedge({ citations: [BOTH[0], cite(40, 'restriction')] })],
+      'an unguarded path cited on a line that does not exist',
+      [hedge({ citations: [cite(40, 'unguarded_path'), BOTH[1]] })],
       'label_insufficient_evidence',
     ],
     ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],

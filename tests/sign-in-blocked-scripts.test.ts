@@ -182,6 +182,28 @@ test('a script that asks a listed host for a script fails with that host and the
   assert.deepEqual(cdn.asked, [])
 })
 
+test('a listed host that no sign-in may load from is named with the reason, never with the advice to list it', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  for (const host of ['10.20.30.40', 'cdn.app-a.internal', 'cdn.app-a.local']) {
+    const own = `https://${host}`
+    const { ended } = await signIn(t, page(`<script src="${own}/v8/sdk.js"></script>`), {
+      listedOrigins: [own, CDN],
+    })
+    const { message, observation } = failure(ended)
+    assert.ok(
+      message.startsWith(`Kovo blocked a script from ${host}, although the lab lists that host (`),
+      message,
+    )
+    assert.match(message, /private address or a local name.*serve that file from the app/)
+    assert.doesNotMatch(message, /externalServices/)
+    const fixes = cli.signInObservationFix(
+      cli.parseSignInObservation(JSON.parse(JSON.stringify(observation))),
+      ...[['ada'], 'project-1', null],
+    )
+    assert.doesNotMatch(JSON.stringify(fixes), /externalServices/)
+  }
+})
+
 test('an account the app refuses is still told as that; the blocked host comes last', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })

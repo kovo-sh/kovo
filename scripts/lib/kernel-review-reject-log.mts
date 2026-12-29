@@ -16,6 +16,8 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 const REVIEW_REJECTS_DIRNAME = 'review-rejects'
 const SHORT_SHA_CHARS = 12
+/** The head segment of an artifact whose branch HEAD git could not resolve. */
+const UNKNOWN_HEAD = 'unknown-head'
 
 export interface ReviewRejectRecord {
   readonly stream: string
@@ -40,8 +42,19 @@ const safeSegment = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_') || '_'
 
 /** The canonical artifact path for one rejected head. */
 function reviewRejectPath(stream: string, head: string | null, dir: string): string {
-  const short = head ? safeSegment(head.slice(0, SHORT_SHA_CHARS)) : 'unknown-head'
+  const short = head ? safeSegment(head.slice(0, SHORT_SHA_CHARS)) : UNKNOWN_HEAD
   return join(dir, `${safeSegment(stream)}-${short}.md`)
+}
+
+/** The stream segment of an artifact file name (the inverse of `reviewRejectPath`); null for any other file. */
+export function reviewRejectStream(name: string): string | null {
+  if (!name.endsWith('.md')) return null
+  const stem = name.slice(0, -'.md'.length)
+  // The unresolved-head segment holds a dash itself, so the last dash does not end the stream there.
+  const at = stem.endsWith(`-${UNKNOWN_HEAD}`)
+    ? stem.length - UNKNOWN_HEAD.length - 1
+    : stem.lastIndexOf('-')
+  return at > 0 ? stem.slice(0, at) : null
 }
 
 /** The unbounded rejection text: stdout from the first marker line, else the host excerpt. */
