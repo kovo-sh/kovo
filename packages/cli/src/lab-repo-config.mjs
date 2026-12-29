@@ -31,7 +31,7 @@ import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
-import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
+import { LAB_ENV_FILE, listCommittable, listIgnored, unlessGone } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
 import { printedCommand } from './user-command.mjs'
 
@@ -89,7 +89,8 @@ export async function prepareLabRepo(repo, git) {
     }
   }
   for (const rel of committable.files.filter(f => f !== LAB_ENV_FILE)) {
-    const bytes = readFileSync(hostPath(repo, rel))
+    const bytes = unlessGone(() => readFileSync(hostPath(repo, rel)))
+    if (bytes === null) continue
     const leaked = secrets.find(s => secretLines(s.value).every(line => bytes.includes(line)))
     if (leaked !== undefined) {
       return {
@@ -582,7 +583,7 @@ export async function committedVendorKeyWarnings(repo, git) {
   /** @type {LabWarning[]} */
   const warnings = []
   for (const file of listed.files.filter(isRepoEnvFile)) {
-    const text = readFileSync(hostPath(repo, file), 'utf8')
+    const text = unlessGone(() => readFileSync(hostPath(repo, file), 'utf8')) ?? ''
     for (const entry of dotenvEntries(text)) {
       const line = text.slice(0, entry.start).split('\n').length
       const vendor = liveVendor(entry.value)

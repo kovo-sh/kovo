@@ -7,7 +7,9 @@
 //            `lab-compose-policy.mjs`.) An address is no file of the app
 //   how      Compose is the only YAML parser here, so it parses the lab file as a note (`x-` key), in which it follows nothing.
 //            An included file is read the same way, with the variables Compose gives it
-//   when     before Compose reads the lab file, and once more after: a file that was replaced in between is refused
+//   when     before Compose reads the lab file, and once more after: a file that was replaced in between is refused. An editor that
+//            saves does that too, so when every file is still one of the app Kovo reads all of it once more. Nothing of the lab
+//            starts meanwhile. Other files may come and go in the same folders
 //   copy     Kovo's WSL distro reads a copy of the app, so there a container of Kovo's looks at the same files too
 //            (`judgeCopiedReads`)
 import { createHash } from 'node:crypto'
@@ -28,9 +30,9 @@ import { canonicalPath, containment, pathWithin, stepsWithin } from './path-cont
  * @typedef {{ kind: 'refused', service: string | null, where: string, reason: string }} RefusedRead `where`: the file that names it
  * @typedef {{ reads: string[], texts: Record<string, string> }} LabReads host paths; `texts`: those that can name others, with the
  *   SHA-256 of what they say
- * @typedef {{ kind: 'judged', files: LabReads, stamp: string } | { kind: 'unread', reason: string } | RefusedRead} JudgedReads
- *   `unread`: Compose could not parse a file, and says why itself when it reads the lab; `stamp`: changes when a file is replaced, or
- *   a link or folder on the way to it
+ * @typedef {{ kind: 'judged', files: LabReads, stamp: string } | { kind: 'unread', where: string, reason: string }
+ *   | RefusedRead} JudgedReads `unread`: Compose could not parse the file `where`, and says why itself when it reads the lab; `stamp`:
+ *   a {@link stampLine} for each file, which changes when the file is replaced, or a link or folder on the way to it
  * @typedef {(yaml: string, envFiles: string[]) => Promise<import('./lab-network.mjs').RunResult>} ParseYaml Compose's `config`
  *   of this text, in JSON; `envFiles`: host paths of the env files that only an included file has
  */
@@ -173,7 +175,10 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
     if (!MAY_NAME_FILES.test(yaml.toString('utf8'))) continue
     const parsed = await parse(asNotes(yaml.toString('utf8')), env)
     const documents = parsed.code === 0 ? documentsOf(parsed.stdout) : null
-    if (documents === null) return { kind: 'unread', reason: `Docker Compose could not read ${shown(file)}: ${redactText(lastLine(parsed))}` }
+    if (documents === null) {
+      const reason = `Docker Compose could not read ${shown(file)}: ${redactText(lastLine(parsed))}`
+      return { kind: 'unread', where: shown(file), reason }
+    }
     for (const { service, key: setting, given, from, then } of documents.flatMap(document => namedFiles(document, base))) {
       const path = resolve(from, given)
       const why = ADDRESS.test(given) || given.startsWith('~') ? 'which is not a path in the app' : outside(path)
@@ -196,16 +201,30 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
     }
   }
   const all = [...reads].sort()
-  return { kind: 'judged', files: { reads: all, texts }, stamp: stampOf(border, all) }
+  const stamp = all.map(path => stampLine(shown(path), stepsWithin(border, path, process.platform).map(stampOf))).join('\n')
+  return { kind: 'judged', files: { reads: all, texts }, stamp }
 }
 
-/** What changes when a file is replaced, or a link or folder on the way to it. @param {string} border @param {string[]} files */
-function stampOf(border, files) {
-  const steps = new Set(files.flatMap(path => stepsWithin(border, path, process.platform)))
-  return JSON.stringify([...steps].map(step => {
-    const stats = lstatSync(step, { bigint: true, throwIfNoEntry: false })
-    return [step, stats === undefined ? 'missing' : [stats.ino, stats.mode, stats.size, stats.mtimeNs, stats.ctimeNs].join(' ')]
-  }))
+/**
+ * How one step to a file is there. Whatever is made, renamed or removed in a folder changes the times and the size of that folder, so
+ * of a folder only which one it is and its rights count. It is sent to the copy as text ({@link COPY_SCRIPT}), so it uses nothing else.
+ * @param {import('node:fs').BigIntStats | undefined} stats
+ */
+const howItIs = stats => {
+  if (stats === undefined) return 'missing'
+  const { dev, ino, mode, uid, gid, size, mtimeNs, ctimeNs } = stats
+  return (stats.isDirectory() ? ['folder', dev, ino, mode, uid, gid] : [ino, mode, size, mtimeNs, ctimeNs]).join(' ')
+}
+const stampOf = (/** @type {string} */ step) => `${step} ${howItIs(lstatSync(step, { bigint: true, throwIfNoEntry: false }))}`
+
+/** One line for one file. @param {string} name what a message calls it @param {string[]} steps how each step on the way to it is there */
+const stampLine = (name, steps) => JSON.stringify([name, steps])
+
+/** The first file of which two stamps say something else. @param {string} before @param {string} after @returns {string} */
+function changedFile(before, after) {
+  const [was, now] = [before.split('\n'), after.split('\n')]
+  const line = now.find(one => !was.includes(one)) ?? was.find(one => !now.includes(one))
+  return JSON.parse(/** @type {string} */ (line))[0]
 }
 
 /** The value of `docker run --mount`, one line of CSV. @param {string[]} fields */
@@ -217,11 +236,12 @@ const COPY_SCRIPT = [
   "const fs = process.getBuiltinModule('node:fs')",
   "const { createHash } = process.getBuiltinModule('node:crypto')",
   'const [root, ...files] = JSON.parse(process.argv[1])',
+  `const howItIs = ${howItIs}`,
   'const isIn = step => { try { return (fs.realpathSync(step) + "/").startsWith(root + "/") } catch { return false } }',
   'const look = ([path, says]) => {',
   '  const steps = path.split("/").map((_, i, parts) => [root, ...parts.slice(0, i + 1)].join("/"))',
   '  const stats = steps.map(step => fs.lstatSync(step, { bigint: true, throwIfNoEntry: false }))',
-  '  const stamp = stats.map(s => (s === undefined ? "missing" : [s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].join(" ")))',
+  '  const stamp = stats.map(howItIs)',
   '  if (steps.some((step, i) => stats[i] !== undefined && !isIn(step))) return { path, is: "replaced", stamp }',
   '  if (says === null) return { path, is: "same", stamp }',
   '  const bytes = fs.existsSync(steps.at(-1)) ? fs.readFileSync(steps.at(-1)) : ""',
@@ -256,8 +276,9 @@ export async function judgeCopiedReads(engine, { repo, root, files }) {
   }
   if (rows.length !== asked.length)
     return refused("the sandbox's copy of the app", `Kovo could not look at it: ${redactText(lastLine(res))}. Run \`kovo lab boot --json\` again.`)
+  const copyLine = (/** @type {typeof rows[number]} */ { path, stamp }) => stampLine(`${path} in the sandbox's copy of the app`, stamp)
   const changed = rows.find(({ is }) => is !== 'same')
-  if (changed === undefined) return { kind: 'judged', files, stamp: JSON.stringify(rows) }
+  if (changed === undefined) return { kind: 'judged', files, stamp: rows.map(copyLine).join('\n') }
   return refused(
     changed.path,
     "The lab replaced this file in the sandbox's copy of the app. Run `kovo lab down --json` (it deletes the lab with its data), then " +
@@ -293,11 +314,18 @@ export async function readLabFile(engine, { bound, root, composeFile, onDownload
   }
   // The Kovo VM has a copy too, but Compose runs on this computer there.
   const isCopy = api.resolve(root) !== resolve(repo)
+  /** What the files here said at first, which the copy says too. @type {Record<string, string> | null} */
+  let copied = null
+  /** @returns {Promise<JudgedReads | { kind: 'edited', file: string }>} `edited`: here, so the copy says something else by now */
   const judge = async () => {
     const here = await judgeLabReads(parse, lab)
     if (here.kind !== 'judged' || !isCopy) return here
+    const { texts } = here.files
+    const first = (copied ??= texts)
+    const edited = Object.keys(texts).find(path => texts[path] !== first[path])
+    if (edited !== undefined) return { kind: 'edited', file: relative(repo, edited).split(sep).join('/') }
     const there = await judgeCopiedReads(engine, { repo, root, files: here.files })
-    return there.kind === 'judged' ? { ...here, stamp: here.stamp + there.stamp } : there
+    return there.kind === 'judged' ? { ...here, stamp: `${here.stamp}\n${there.stamp}` } : there
   }
   /** @param {'compose_file' | 'kovo'} fixBy @param {string | null} service @param {string} hint */
   const refused = (fixBy, service, hint) => {
@@ -308,14 +336,28 @@ export async function readLabFile(engine, { bound, root, composeFile, onDownload
     const image = await getGateImage(engine, onDownload)
     if (image.kind === 'failed') return { kind: 'not_ready', fixBy: image.fixBy, hint: image.reason }
   }
-  const before = await judge()
-  if (before.kind === 'refused') return refused('compose_file', before.service, `${before.where}: ${before.reason}`)
-  const normalized = await labCompose(engine, bound)(['config', '--format', 'json'])
-  // Compose says itself what it cannot read.
-  if (normalized.code !== 0) return { kind: 'read', normalized, envTexts: [] }
-  if (before.kind === 'unread') return refused('compose_file', null, `${before.reason}. Fix the file, then retry.`)
-  const envTexts = envFiles.map(file => readFileSync(file))
-  const after = await judge()
-  if (after.kind === 'judged' && after.stamp === before.stamp) return { kind: 'read', normalized, envTexts }
-  return refused('kovo', null, `a file of ${composeFile} changed while Kovo read it. Run \`kovo lab boot --json\` again.`)
+  const refusedRead = (/** @type {RefusedRead} */ { service, where, reason }) => refused('compose_file', service, `${where}: ${reason}`)
+  /** Judge, let Compose read, judge again. `changed` and `unread`: no file leads out of the app, but Compose may have read another one. */
+  const look = async () => {
+    const before = await judge()
+    if (before.kind === 'refused') return refusedRead(before)
+    if (before.kind === 'edited') return { kind: /** @type {const} */ ('changed'), file: before.file }
+    const normalized = await labCompose(engine, bound)(['config', '--format', 'json'])
+    // Compose says itself what it cannot read.
+    if (normalized.code !== 0) return { kind: /** @type {const} */ ('read'), normalized, envTexts: [] }
+    if (before.kind === 'unread') return before
+    // One that is gone by now is a change, which the next lines see.
+    const envTexts = envFiles.map(file => (isFile(file) ? readFileSync(file) : Buffer.alloc(0)))
+    const after = await judge()
+    if (after.kind === 'refused') return refusedRead(after)
+    if (after.kind === 'unread') return { kind: /** @type {const} */ ('changed'), file: after.where }
+    if (after.kind === 'edited') return { kind: /** @type {const} */ ('changed'), file: after.file }
+    if (after.stamp === before.stamp) return { kind: /** @type {const} */ ('read'), normalized, envTexts }
+    return { kind: /** @type {const} */ ('changed'), file: changedFile(before.stamp, after.stamp) }
+  }
+  const first = await look()
+  const last = first.kind === 'changed' || first.kind === 'unread' ? await look() : first
+  if (last.kind === 'unread') return refused('compose_file', null, `${last.reason}. Fix the file, then retry.`)
+  if (last.kind === 'changed') return refused('kovo', null, `${last.file} changed while Kovo read it. Run \`kovo lab boot --json\` again.`)
+  return last
 }

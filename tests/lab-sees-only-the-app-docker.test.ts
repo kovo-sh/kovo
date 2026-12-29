@@ -378,14 +378,7 @@ const PROJECT_ID = '00000000-0000-4000-8000-0000000000eb'
 /** What stands in for Kovo's server and its `kovo-ext`: a container with a data volume, and three open ports. */
 const EXT = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule('node:net').createServer(s => s.destroy()).listen(port)`
 
-/**
- * A lab that the real boot, restore and liveness check of Kovo start and ask, with a stand-in for its server: `web` has the whole app
- * folder, `db` a folder and a file of it, and Docker starts `db` again whenever it ends. `inWeb` runs a line as the app's own code.
- */
-async function wholeLab(t: TestContext) {
-  const lab = appLab(
-    t,
-    `services:
+const WHOLE = `services:
   db:
     ${RUN}
     restart: always
@@ -397,9 +390,19 @@ async function wholeLab(t: TestContext) {
     expose: ['3000']
     volumes: ['..:/app']
     depends_on: [db]
-`,
-    { 'data/own.txt': 'data;', '.kovo/seed.sql': 'seed;', '.kovo/lab.json': '{}' },
-  )
+`
+const WHOLE_FILES: Record<string, string> = {
+  'data/own.txt': 'data;',
+  '.kovo/seed.sql': 'seed;',
+  '.kovo/lab.json': '{}',
+}
+
+/**
+ * A lab that the real boot, restore and liveness check of Kovo start and ask, with a stand-in for its server: `web` has the whole app
+ * folder, `db` a folder and a file of it, and Docker starts `db` again whenever it ends. `inWeb` runs a line as the app's own code.
+ */
+async function wholeLab(t: TestContext, labFile = WHOLE, files = WHOLE_FILES) {
+  const lab = appLab(t, labFile, files)
   const { repo, home } = lab
   const project = labProjectName(repo)
   const server = `kovo-lab-sees-server-${randomBytes(4).toString('hex')}`
@@ -561,6 +564,182 @@ test(
   },
 )
 
+/**
+ * Another program that does `once(n)` in the app's folder over and over, until `stop`, which waits for the end of a turn. It counts
+ * its turns, so a test can tell that it was at work.
+ */
+function allTheTime(t: TestContext, repo: string, once: string) {
+  const script = `const fs = process.getBuiltinModule('node:fs')
+    let on = true
+    process.stdin.on('end', () => (on = false)).resume()
+    const write = (path, text) => {
+      fs.mkdirSync(process.getBuiltinModule('node:path').dirname(path), { recursive: true })
+      fs.writeFileSync(path, text)
+    }
+    const turn = n => {
+      if (!on) return console.log(n)
+      ${once}
+      setTimeout(turn, 1, n + 1)
+    }
+    turn(0)`
+  const program = execFileAsync(process.execPath, ['-e', script], { cwd: repo })
+  t.after(() => program.child.kill())
+  return async () => {
+    program.child.stdin?.end()
+    const { stdout } = await program
+    assert.ok(Number(stdout) > 10, `it was not at work: ${stdout}`)
+  }
+}
+/** An editor that saves by renaming, a dev server that writes logs, and an install of packages, in these folders. */
+const saves = (...folders: string[]) => `
+  write('logs/dev.log', 'line ' + n)
+  fs.renameSync('logs/dev.log', 'logs/' + (n % 3) + '.log')
+  fs.rmSync('node_modules', { recursive: true, force: true })
+  write('node_modules/package-' + n + '/index.js', '')
+  for (const folder of ${JSON.stringify(folders)}) {
+    write(folder + 'page.js.tmp', 'page ' + n)
+    fs.renameSync(folder + 'page.js.tmp', folder + 'page.js')
+    write(folder + '4913', '')
+    fs.rmSync(folder + '4913')
+  }`
+
+test('a whole lab: it stays up and keeps its data while the app is worked on', it, async t => {
+  const lab = await wholeLab(
+    t,
+    `services:
+  db:
+    ${RUN}
+    command: ['sleep', '600']
+    volumes: ['../data/in:/in', 'db-data:/db']
+  once:
+    image: IMAGE
+    command: ['sh', '-c', 'echo ran >> /db/once']
+    labels: { sh.kovo.one-shot: once }
+    volumes: ['db-data:/db']
+    depends_on: [db]
+  fill:
+    image: IMAGE
+    command: ['sh', '-c', 'echo ran >> /db/fill']
+    volumes: ['db-data:/db']
+    depends_on: [db]
+  web:
+    ${RUN}
+    command: ['node', '-e', 'const fs = require("fs"); setInterval(() => fs.appendFileSync("/data/web.log", "line"), 5); require("http").createServer((q, a) => a.end("ok")).listen(3000)']
+    expose: ['3000']
+    env_file: ../conf/app.env
+    volumes: ['../data:/data']
+    depends_on: { fill: { condition: service_completed_successfully } }
+volumes: { db-data: }
+`,
+    { 'data/in/a': '', 'conf/app.env': 'A=1\n', '.kovo/lab.json': '{}' },
+  )
+  const ids = () =>
+    Promise.all(
+      ['db', 'once', 'fill', 'web'].map(
+        async name =>
+          (await docker(['inspect', '--format', '{{.Id}}', lab.container(name)])).stdout,
+      ),
+    )
+  const ran = async (seed: string) =>
+    (await docker(['exec', lab.container('db'), 'cat', `/db/${seed}`])).stdout.split('ran').length -
+    1
+  const isUp = async (what: string) => {
+    assert.deepEqual(await lab.live(), { kind: 'live' }, what)
+    const states = await lab.states()
+    assert.deepEqual([states.get('db'), states.get('web')], ['running', 'running'], what)
+  }
+  const stop = allTheTime(t, lab.repo, saves('', 'conf/', '.kovo/', 'src/', 'data/', 'data/in/'))
+  try {
+    isReady(await lab.boot())
+    await isUp('after the first start')
+    const made = await ids()
+    assert.deepEqual([await ran('once'), await ran('fill')], [1, 1])
+    isReady(await lab.boot())
+    await isUp('after another boot')
+    assert.deepEqual([await ran('once'), await ran('fill')], [1, 2], 'a boot runs `fill` again')
+    await docker(['restart', '-t', '0', lab.container('db'), lab.container('web')])
+    isReady(await lab.restore())
+    await isUp('after a restart by the engine')
+    await docker(['kill', lab.container('db'), lab.container('web')])
+    isReady(await lab.restore())
+    await isUp('after a restart of the computer')
+    assert.deepEqual([await ran('once'), await ran('fill')], [1, 2], 'no seed ran again')
+    assert.deepEqual(await ids(), made, 'no container was made anew')
+  } finally {
+    await stop()
+  }
+})
+
+test('a whole lab: an exchanged folder is refused while the app is worked on', it, async t => {
+  const lab = await wholeLab(t)
+  const stop = allTheTime(t, lab.repo, saves('', '.kovo/', 'src/'))
+  const isRefused = async (result: any, what: string) => {
+    assert.equal(result.kind, 'failed', what)
+    assert.match(result.hint, /beside|outside/, what)
+    assert.deepEqual(running(await lab.states()), [], `${what}: ${result.hint}`)
+    if ((await lab.states()).has('db')) await lab.seesNothing()
+  }
+  try {
+    const data = join(lab.repo, 'data')
+    renameSync(data, join(lab.repo, 'old'))
+    symlinkSync(lab.beside, data)
+    await isRefused(await lab.boot(), 'the first start')
+    rmSync(data)
+    renameSync(join(lab.repo, 'old'), data)
+    for (const [what, start] of [
+      ['a restore', lab.restore],
+      ['a boot', lab.boot],
+    ] as const) {
+      isReady(await lab.boot())
+      await lab.relinkAll(false)
+      await docker(['restart', '-t', '0', lab.container('db')])
+      await pause(1500)
+      await lab.seesNothing()
+      assert.notEqual((await lab.states()).get('db'), 'running', 'a restart by the engine')
+      await isRefused(await start(), what)
+      lab.putBack()
+      isReady(await start())
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test(
+  'a whole lab: a folder that is exchanged all the time never leads out of the app',
+  it,
+  async t => {
+    const lab = await wholeLab(t)
+    isReady(await lab.boot())
+    const save = allTheTime(t, lab.repo, saves('', '.kovo/', 'src/'))
+    // As a service that writes to the app's folder can do it.
+    const swap = allTheTime(
+      t,
+      lab.repo,
+      `fs.renameSync('data', 'old')
+     fs.symlinkSync(${JSON.stringify(lab.beside)}, 'data')
+     fs.rmSync('data')
+     fs.renameSync('old', 'data')`,
+    )
+    try {
+      for (const start of [lab.boot, lab.restore, lab.boot, lab.restore]) {
+        // Ready or refused, as it happens. A folder that goes while Kovo looks at it ends the start, and nothing starts then.
+        await start().catch((error: any) =>
+          assert.match(String(error.code), /^(ENOENT|EINVAL)$/, error.stack),
+        )
+        await lab.seesNothing()
+        await docker(['restart', '-t', '0', lab.container('db')])
+        await lab.seesNothing()
+      }
+    } finally {
+      await swap()
+      await save()
+    }
+    isReady(await lab.restore())
+    await lab.seesNothing()
+  },
+)
+
 /** What Compose reads itself: the lab file, more files of the app, and how the refusal names it (null: it is read). */
 const READS: Record<string, [string, Record<string, string>, RegExp | null]> = {
   'an env file beside the app': [
@@ -660,6 +839,9 @@ test('the files are judged in a copy of the app as well', it, async t => {
   const before = await judge()
   assert.equal(before.kind, 'judged', before.reason)
   assert.equal((await judge()).stamp, before.stamp)
+  writeFileSync(inCopy('.kovo/page.js'), '')
+  mkdirSync(inCopy('.kovo/logs'))
+  assert.equal((await judge()).stamp, before.stamp, 'other files may come and go')
   writeFileSync(inCopy('.kovo/.env'), 'A=2\n')
   const changed = await judge()
   assert.equal(changed.kind, 'judged', 'a lab may write its own env file')
