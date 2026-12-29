@@ -3,6 +3,7 @@
  * answers (bounded by the caller's deadline/abort), and a cage stored on the transcript by an earlier job is cleared.
  * Loopback chat-completions fixture; well under 5s.
  */
+import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -60,6 +61,7 @@ async function startToolThenTextModel(t: Parameters<typeof listenDisposable>[0])
 
 function coordinatorJob(directory: string, endpoint: string, requestId: string) {
   return {
+    spend: unlimitedSpend(),
     directory,
     sessionId: 'coordinator-cage',
     requestId,

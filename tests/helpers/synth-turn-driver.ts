@@ -75,6 +75,7 @@ export function createSynthTurnDriver(opts: SynthTurnDriverOptions): SynthTurnDr
       events.push({ kind, detail })
     },
     recordLlmSpend: () => undefined,
+    reserveLlmSpend: () => ({ kind: 'reserved' }),
   }
   const driver = createV9TurnDriver({
     runtime: liveHostRuntime,

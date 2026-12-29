@@ -201,6 +201,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 1. Tell the user: "Kovo is installed and your app is running in its lab."
 2. Tell the user the scan's spend cap in plain words:
    "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
+   Say how long it takes, too: "The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take
+   as long again." More hosts, more source repos or a budget above $25 add a little.
    Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
    with `--budget`). `data.budget` in the scan envelope reports it. A user who starts a later scan in the dashboard
    can pick the matching `$10`, `$25` or `$50` budget chip. If an envelope's `warnings[]` holds

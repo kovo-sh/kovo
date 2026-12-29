@@ -237,9 +237,7 @@ export function raiseBudgetCommand(
     host.updateRun(run.id, patch)
   }
   const updated = host.run(run.id)
-  const stillExceeded =
-    updated.spentUsd >= updated.budgetUsd ||
-    (updated.budgetRequests > 0 && updated.spentRequests >= updated.budgetRequests)
+  const stillExceeded = host.budgetStillExceeded(updated)
   const resumed = Boolean(
     input.resume && !stillExceeded && (run.status === 'budget_paused' || run.status === 'paused'),
   )

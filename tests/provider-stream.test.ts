@@ -1,3 +1,4 @@
+import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
@@ -208,6 +209,7 @@ for (const protocol of ['responses', 'messages'] as const) {
     const recorded: ProviderCall[] = []
     const usages: UsageEvent[] = []
     const answer = await agentTurn({
+      spend: unlimitedSpend(),
       directory,
       sessionId: 'local-test',
       requestId: 'offline-review',
@@ -384,6 +386,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   const failures: Array<{ id: string; hard: boolean }> = []
   const successes: string[] = []
   const answer = await agentTurn({
+    spend: unlimitedSpend(),
     directory,
     sessionId: 'failover-session',
     requestId: 'failover-1',

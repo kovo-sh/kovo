@@ -61,7 +61,7 @@ export function createSafetyJudgeLlmCall(
         runId: options.runId,
         signal: options.signal,
         ...(options.secrets !== undefined ? { secrets: options.secrets } : {}),
-        ...(options.onUsage !== undefined ? { onUsage: options.onUsage } : {}),
+        ...(options.spend !== undefined ? { spend: options.spend } : {}),
         ...(options.fetch ? { fetch: options.fetch } : {}),
       },
     )

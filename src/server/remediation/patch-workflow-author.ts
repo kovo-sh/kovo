@@ -332,7 +332,7 @@ export function createPatchAuthorSession(params: PatchWorkflowParams): PatchAuth
           runId: params.runId,
           signal: params.signal,
           secrets: params.secrets,
-          onUsage: params.onUsage,
+          spend: params.spend,
         })
       : undefined)
   if (!call) {

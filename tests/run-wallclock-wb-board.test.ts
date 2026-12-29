@@ -32,24 +32,24 @@ const NO_ENV: Readonly<Record<string, string | undefined>> = {}
 // 1. Workload-scaled run wall-clock budget
 // ---------------------------------------------------------------------------
 
-test('wall-clock: a 1-host $1 scan keeps ~10m while a 21-host / 15-repo / $25 scan scales to 30-45m', () => {
+test('wall-clock: a 1-host scan gets 25m up to $25 and a 21-host / 15-repo / $25 scan scales to 47m', () => {
   const small = resolveRunWallClockBudget({ budgetUsd: 1, approvedHosts: 1, mountedRepos: 0, env: NO_ENV })
   assert.equal(small.source, 'scaled')
-  assert.ok(small.ms >= 10 * MIN && small.ms <= 12 * MIN, `small scan ${small.ms}`)
+  assert.equal(small.ms, 25 * MIN)
   const smallFive = resolveRunWallClockBudget({ budgetUsd: 5, approvedHosts: 1, env: NO_ENV })
-  assert.ok(smallFive.ms >= 10 * MIN && smallFive.ms <= 12 * MIN, `1-host $5 scan ${smallFive.ms}`)
+  assert.equal(smallFive.ms, 25 * MIN)
 
   const large = resolveRunWallClockBudget({ budgetUsd: 25, approvedHosts: 21, mountedRepos: 15, env: NO_ENV })
   assert.equal(large.source, 'scaled')
-  assert.ok(large.ms >= 30 * MIN && large.ms <= 45 * MIN, `large scan ${large.ms}`)
+  assert.equal(large.ms, 47 * MIN) // 25m + 20 hosts x 45s + 14 sources x 30s
   assert.equal(large.clamped, false)
 
   // Monotone in every workload dimension.
-  const base = { budgetUsd: 10, approvedHosts: 5, mountedRepos: 3, env: NO_ENV }
+  const base = { budgetUsd: 30, approvedHosts: 5, mountedRepos: 3, env: NO_ENV }
   const b = resolveRunWallClockBudget(base).ms
   assert.ok(resolveRunWallClockBudget({ ...base, approvedHosts: 6 }).ms > b)
   assert.ok(resolveRunWallClockBudget({ ...base, mountedRepos: 4 }).ms > b)
-  assert.ok(resolveRunWallClockBudget({ ...base, budgetUsd: 11 }).ms > b)
+  assert.ok(resolveRunWallClockBudget({ ...base, budgetUsd: 31 }).ms > b)
 })
 
 test('wall-clock: hard 4h ceiling and malformed inputs fail safe', () => {
@@ -58,7 +58,7 @@ test('wall-clock: hard 4h ceiling and malformed inputs fail safe', () => {
   assert.equal(huge.ms, 4 * 3_600_000)
   assert.equal(huge.clamped, true)
   const junk = resolveRunWallClockBudget({ budgetUsd: Number.NaN, approvedHosts: -3, mountedRepos: Number.POSITIVE_INFINITY, env: NO_ENV })
-  assert.ok(Number.isFinite(junk.ms) && junk.ms >= 10 * MIN && junk.ms <= 4 * 3_600_000)
+  assert.ok(Number.isFinite(junk.ms) && junk.ms >= 25 * MIN && junk.ms <= 4 * 3_600_000)
 })
 
 test('wall-clock: explicit ms and KOVO_MAX_DURATION_MS override scaling (explicit wins), clamped to 4h', () => {

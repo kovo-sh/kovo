@@ -1,49 +1,81 @@
-// Fail-closed LLM spend accounting for the v9 live turn driver.
+// The one money meter of a run: no model call starts unless the most it can cost still fits the budget.
 //
-// `storage.recordLlmSpend` is the durable spend meter the run budget check (`checkBudgetExceeded`) reads. A failed write
-// (SQLITE_BUSY, disk full, corrupt page) must never let the run keep spending past `budgetUsd` on an under-counted row:
-// the unpersisted delta stays in an in-memory backlog, every failure surfaces as a structured trace counter, the backlog
-// is re-folded into the next write (so a recovered DB converges to the true total), and the run-limit checks add the
-// backlog to the persisted spend before deciding whether another call may start.
-import { BudgetExceededError } from '../runtime/llm/provider.ts'
+// The run row holds two sums: `spentUsd` (charged) and `reservedUsd` (set aside). A reservation is one conditional
+// UPDATE, so `spentUsd + reservedUsd` never passes `budgetUsd`, however many calls start at once. `reservedUsd` covers the
+// calls under way and what an ended call may still be charged for: a call that was cut off, or that a dead process left
+// behind, keeps its money set aside. A restart therefore needs no repair step.
+//
+// Only this process knows which reservations are still under way, so it alone decides between waiting for one to settle
+// and refusing. A settlement the store refuses (SQLITE_BUSY, disk full) stays in a backlog that the next write folds in;
+// its hold is still on the row meanwhile, so the budget stays safe.
+import type {
+  LlmCallHold,
+  LlmCallRates,
+  LlmCharge,
+  LlmReservation,
+  LlmSpendMeter,
+} from '../core/ports/llm-spend.ts'
+import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { Store } from '../store.ts'
 
-/** Live-trace counter: an LLM spend write the run store refused (spend held in the in-memory backlog). */
+/** Live-trace counter: an LLM spend write the run store refused (its hold stays set aside until a write lands). */
 export const LLM_SPEND_PERSIST_FAILED_COUNTER = 'llm.spend.persist_failed'
-
-export interface LlmSpendDelta {
-  readonly usd: number
-  readonly tokens: number
-  readonly turns: number
-}
 
 /** Structured, secret-free detail of one refused spend write (error class / driver code only, never the message). */
 export type LlmSpendPersistFailure = {
   readonly errorName: string
   readonly errorCode: string | null
-  readonly failedUsd: number
   readonly unpersistedUsd: number
-  readonly unpersistedTokens: number
-  readonly unpersistedTurns: number
 }
 
-type TerminationReason = 'completed' | 'budget_exhausted' | 'timed_out' | 'aborted'
-
-/** The run-limit seam of a turn driver; `guardRunLimits` returns the same pair with the backlog folded in. */
-export interface RunLimitGuards {
-  readonly checkRunLimit: () => TerminationReason | null
-  readonly assertRunLimit: () => void
+export interface RunSpendMeterOptions {
+  /** Turns one charged call adds to the run's turn count (a worker turn: 1; a judge or patch call: 0). */
+  readonly turnsPerCall: 0 | 1
+  readonly onPersistFailure?: (failure: LlmSpendPersistFailure) => void
 }
 
-export interface LlmSpendLedger {
-  /** Persist `delta` (plus any backlog); on a store failure keep it in the backlog and report the failure. */
-  record(delta: LlmSpendDelta): void
-  /** True iff persisted run spend + the unpersisted backlog has reached the run's USD ceiling. */
-  overBudget(): boolean
-  /** Wrap `checkRunLimit` / `assertRunLimit` so the backlog latches `budget_exhausted` (and throws on assert). */
-  guardRunLimits(
-    base: RunLimitGuards & { readonly metrics: { terminationReason: TerminationReason } },
-  ): RunLimitGuards
+type SpendWrite = Required<NonNullable<Parameters<Store['recordLlmSpend']>[1]>>
+
+/** What the meters of one run share in this process. */
+interface RunHolds {
+  underWayUsd: number
+  underWay: number
+  readonly waiting: Set<() => void>
+  backlog: SpendWrite
+  readonly listedRates: Map<string, Promise<LlmCallRates | null>>
+}
+
+const NOTHING: SpendWrite = { usd: 0, tokens: 0, turns: 0, releaseUsd: 0 }
+
+/** The holds of every run with a model call in this process. */
+class RunHoldsRegistry {
+  private readonly byRun = new Map<string, RunHolds>()
+
+  of(runId: string): RunHolds {
+    const known = this.byRun.get(runId)
+    if (known) return known
+    const holds: RunHolds = {
+      underWayUsd: 0,
+      underWay: 0,
+      waiting: new Set(),
+      backlog: NOTHING,
+      listedRates: new Map(),
+    }
+    this.byRun.set(runId, holds)
+    return holds
+  }
+
+  dispose(runId: string): void {
+    this.byRun.delete(runId)
+  }
+}
+
+const runHolds = new RunHoldsRegistry()
+
+/** Drop what this process remembers of a run's calls (registered as a run disposer by the composition root). */
+export function disposeRunSpendHolds(runId: string): void {
+  runHolds.dispose(runId)
 }
 
 function describeError(err: unknown): { errorName: string; errorCode: string | null } {
@@ -55,54 +87,120 @@ function describeError(err: unknown): { errorName: string; errorCode: string | n
   }
 }
 
-export function createLlmSpendLedger(
-  storage: Pick<Store, 'recordLlmSpend' | 'run'>,
+/** Resolves when any call of the run settled; rejects with the signal's reason when it aborts first. */
+function nextSettlement(holds: RunHolds, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = (): void => {
+      holds.waiting.delete(done)
+      signal?.removeEventListener('abort', aborted)
+      resolve()
+    }
+    const aborted = (): void => {
+      holds.waiting.delete(done)
+      reject(signal?.reason)
+    }
+    if (signal?.aborted) return aborted()
+    holds.waiting.add(done)
+    signal?.addEventListener('abort', aborted, { once: true })
+  })
+}
+
+const overBudget = (maxUsd: number, at: LlmReservation & { kind: 'over_budget' }): Error =>
+  new LlmCallOverBudgetError(
+    `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
+      `$${Math.max(0, at.budgetUsd - at.spentUsd - at.reservedUsd).toFixed(4)} left.`,
+  )
+
+/** The run's meter for one kind of caller; every meter of a run shares the run row and the calls under way. */
+export function runSpendMeter(
+  storage: Pick<Store, 'recordLlmSpend' | 'reserveLlmSpend'>,
   runId: string,
-  onPersistFailure: (failure: LlmSpendPersistFailure) => void,
-): LlmSpendLedger {
-  let backlog: LlmSpendDelta = { usd: 0, tokens: 0, turns: 0 }
-  const overBudget = (): boolean => {
-    if (backlog.usd <= 0) return false
-    const run = storage.run(runId)
-    return run.spentUsd + backlog.usd >= run.budgetUsd
+  { turnsPerCall, onPersistFailure }: RunSpendMeterOptions,
+): LlmSpendMeter {
+  const holds = runHolds.of(runId)
+
+  const write = (delta: SpendWrite): void => {
+    const { backlog } = holds
+    const pending: SpendWrite = {
+      usd: backlog.usd + delta.usd,
+      tokens: backlog.tokens + delta.tokens,
+      turns: backlog.turns + delta.turns,
+      releaseUsd: backlog.releaseUsd + delta.releaseUsd,
+    }
+    try {
+      storage.recordLlmSpend(runId, pending)
+      holds.backlog = NOTHING
+    } catch (err) {
+      holds.backlog = pending
+      onPersistFailure?.({ ...describeError(err), unpersistedUsd: pending.usd })
+    }
   }
+
+  /** Every change of what is left wakes the waiting calls; each one asks the store again. */
+  const wake = (): void => {
+    for (const waiter of [...holds.waiting]) waiter()
+  }
+
+  const holdOf = (reservedUsd: number): LlmCallHold => {
+    let heldUsd = reservedUsd
+    let state: 'held' | 'sent' | 'settled' = 'held'
+    holds.underWay += 1
+    holds.underWayUsd += heldUsd
+    const settle = (charge: LlmCharge): void => {
+      if (state === 'settled') return
+      state = 'settled'
+      holds.underWay -= 1
+      holds.underWayUsd = holds.underWay === 0 ? 0 : holds.underWayUsd - heldUsd
+      switch (charge.kind) {
+        case 'not_charged':
+          write({ ...NOTHING, releaseUsd: heldUsd })
+          break
+        case 'known':
+        case 'unknown': {
+          const usd = Math.max(0, charge.usd)
+          const releaseUsd = charge.kind === 'known' ? heldUsd : Math.min(heldUsd, usd)
+          write({ usd, tokens: Math.max(0, charge.tokens), turns: turnsPerCall, releaseUsd })
+          break
+        }
+        default:
+          assertNever(charge, 'LlmCharge')
+      }
+      wake()
+    }
+    return {
+      resize(maxUsd) {
+        const growUsd = maxUsd - heldUsd
+        if (state !== 'held' && state !== 'sent') return
+        if (growUsd > 0) {
+          const answer = storage.reserveLlmSpend(runId, growUsd)
+          if (answer.kind === 'over_budget') throw overBudget(maxUsd, answer)
+        } else if (growUsd < 0) write({ ...NOTHING, releaseUsd: -growUsd })
+        heldUsd = maxUsd
+        holds.underWayUsd += growUsd
+        if (growUsd < 0) wake()
+      },
+      sent() {
+        if (state === 'held') state = 'sent'
+      },
+      settle,
+      release() {
+        if (state === 'held') settle({ kind: 'not_charged' })
+      },
+    }
+  }
+
   return {
-    record(delta) {
-      const pending: LlmSpendDelta = {
-        usd: backlog.usd + Math.max(0, delta.usd),
-        tokens: backlog.tokens + Math.max(0, delta.tokens),
-        turns: backlog.turns + Math.max(0, delta.turns),
-      }
-      try {
-        storage.recordLlmSpend(runId, pending)
-        backlog = { usd: 0, tokens: 0, turns: 0 }
-      } catch (err) {
-        backlog = pending
-        onPersistFailure({
-          ...describeError(err),
-          failedUsd: Math.max(0, delta.usd),
-          unpersistedUsd: pending.usd,
-          unpersistedTokens: pending.tokens,
-          unpersistedTurns: pending.turns,
-        })
-      }
-    },
-    overBudget,
-    guardRunLimits({ checkRunLimit, assertRunLimit, metrics }) {
-      return {
-        checkRunLimit: () => {
-          const reason = checkRunLimit()
-          if (reason !== null || !overBudget()) return reason
-          return (metrics.terminationReason = 'budget_exhausted')
-        },
-        assertRunLimit: () => {
-          assertRunLimit()
-          if (!overBudget()) return
-          metrics.terminationReason = 'budget_exhausted'
-          throw new BudgetExceededError(
-            'Run spend budget exceeded (including LLM spend the run store has not persisted).',
-          )
-        },
+    listedRates: holds.listedRates,
+    async reserve(maxUsd, signal) {
+      for (;;) {
+        signal?.throwIfAborted()
+        const answer = storage.reserveLlmSpend(runId, maxUsd)
+        if (answer.kind === 'reserved') return holdOf(maxUsd)
+        // Not even everything under way coming back for free would make room: this call never fits.
+        const settledUsd = answer.spentUsd + answer.reservedUsd - holds.underWayUsd
+        if (holds.underWay === 0 || settledUsd + maxUsd > answer.budgetUsd)
+          throw overBudget(maxUsd, answer)
+        await nextSettlement(holds, signal)
       }
     },
   }
