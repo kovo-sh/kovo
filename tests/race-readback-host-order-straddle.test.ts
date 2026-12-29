@@ -19,6 +19,13 @@ const ORIGIN = 'http://127.0.0.1:9'
 const EMPTY_SHA256 = createHash('sha256').update('').digest('hex')
 type Arm = { exchangeId: string; status: number }
 
+interface Reader {
+  readonly personaHandle: string
+  readonly actorTenant?: string
+  readonly headers?: Readonly<Record<string, string>>
+}
+const ALICE: Reader = { personaHandle: 'alice' }
+
 function record(
   t: RaceTranscriptRecorder,
   method: string,
@@ -27,6 +34,7 @@ function record(
   body: unknown,
   startedAt: number,
   durationMs: number,
+  reader: Reader = ALICE,
 ): Arm {
   const text = JSON.stringify(body)
   const rec = t.record({
@@ -36,10 +44,11 @@ function record(
       origin: ORIGIN,
       method,
       pathAndQuery: path,
-      headers: {},
+      headers: { ...reader.headers },
       bodyBytes: 0,
       bodySha256: EMPTY_SHA256,
-      personaHandle: 'alice',
+      personaHandle: reader.personaHandle,
+      actorTenant: reader.actorTenant ?? null,
       nonce: 'n',
     },
     response: {
@@ -63,17 +72,24 @@ interface Timing {
 
 const HONEST: Timing = { pBefore: [900, 5], pAfter: [1100, 5] }
 
+/** Who sends each readback: parallel before / after, serial before / after. */
+type Readers = readonly [Reader, Reader, Reader, Reader]
+
 /** Parallel burst of 3 (arms span 1000..1052) then a serial twin of 3 (1 accepted, 2 semantic refusals). */
-function scenario(parallelAfter: number, timing: Timing = HONEST) {
+function scenario(
+  parallelAfter: number,
+  timing: Timing = HONEST,
+  readers: Readers = [ALICE, ALICE, ALICE, ALICE],
+) {
   const t = raceTranscriptRecorder('run-race-straddle')
-  const read = (n: number, [at, ms]: readonly [number, number]) =>
-    record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, ms)
-  const pBefore = read(100, timing.pBefore)
+  const read = (n: number, [at, ms]: readonly [number, number], reader: Reader) =>
+    record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, ms, reader)
+  const pBefore = read(100, timing.pBefore, readers[0])
   const burst = [0, 1, 2].map(i =>
     record(t, 'POST', '/redeem', 200, { redeemed: true }, 1000 + i, 50),
   )
-  const pAfter = read(parallelAfter, timing.pAfter)
-  const sBefore = read(100, [1900, 5])
+  const pAfter = read(parallelAfter, timing.pAfter, readers[1])
+  const sBefore = read(100, [1900, 5], readers[2])
   const serial = [0, 1, 2].map(i =>
     record(
       t,
@@ -85,7 +101,7 @@ function scenario(parallelAfter: number, timing: Timing = HONEST) {
       10,
     ),
   )
-  const sAfter = read(90, [2100, 5])
+  const sAfter = read(90, [2100, 5], readers[3])
   const fresh: RaceStateCustody = {
     kind: 'fresh_twins',
     statePath: ['wallet', 'balance'],
@@ -157,5 +173,49 @@ describe('race readback causal host-order bracketing (QA 4c9322568 n22)', () => 
     const race = scenario(70, { ...HONEST, pAfter: [Number.NaN, 5] })
     assert.equal(race.parallelState().stateAfter, null)
     assert.equal(race.out.confirmed, false)
+  })
+})
+
+describe('race readbacks are bound to one reader', () => {
+  const org = (value: string, extra: Record<string, string> = {}): Reader => ({
+    personaHandle: 'alice',
+    headers: { 'X-Org': value, ...extra },
+  })
+  const refused = (readers: Readers) => {
+    const race = scenario(70, HONEST, readers)
+    assert.deepEqual(race.parallelState(), {
+      freshStateId: 'state-a',
+      stateBefore: null,
+      stateAfter: null,
+    })
+    assert.equal(race.out.confirmed, false)
+    assert.equal(race.out.reasonCode, 'serial_twin_race_missing_state_readback')
+  }
+
+  it('a burst afterRead sent by another persona forwards no state', () => {
+    refused([ALICE, { personaHandle: 'bob' }, ALICE, ALICE])
+  })
+
+  it('a burst afterRead sent under another tenant header or tenant forwards no state', () => {
+    refused([org('main'), org('other'), org('main'), org('main')])
+    refused([ALICE, org('other'), ALICE, ALICE])
+    refused([ALICE, { ...ALICE, actorTenant: 'other' }, ALICE, ALICE])
+  })
+
+  it('a serial twin read by another persona than the burst twin forwards no state', () => {
+    const bob: Reader = { personaHandle: 'bob' }
+    refused([ALICE, ALICE, bob, bob])
+  })
+
+  it('one reader still confirms when only header case, order or trace ids differ', () => {
+    const readers: Readers = [
+      org('main', { Accept: 'application/json', traceparent: 't-1' }),
+      { personaHandle: 'alice', headers: { accept: 'application/json', 'x-org': 'main' } },
+      org('main', { Accept: 'application/json', traceparent: 't-2' }),
+      org('main', { Accept: 'application/json', 'X-Request-Id': 'r-4' }),
+    ]
+    const race = scenario(70, HONEST, readers)
+    assert.equal(race.out.confirmed, true, race.out.reason)
+    assert.equal(scenario(90, HONEST, readers).out.confirmed, false)
   })
 })
