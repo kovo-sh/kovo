@@ -73,20 +73,28 @@ path, query and body select):
 - An operational status or health value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive
   identifiers or metadata has no such impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other
   branches of the resource are restricted.
+- An explicitly_open_branch has no such impact either. A selector (lookup or options) endpoint is one when its own code
+  deliberately projects the actor's own tenant's records down to a reduced set of fields, a role-gated detail read guards
+  the full record, and the response carries none of the fields only that detail read serves. A guard omitted on a direct
+  record lookup, or a list that serves the withheld fields, is not one.
 ${ADJUDICATION_FACTS_GUIDE}FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, \
 public_lookup_or_form_defaults, every
 executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than
 ${CONVICTING_BASES_TEXT}, and every requirementBasis other than executable_production_code.
 Form values filled in from a scoped record of another user or department are that record's data, never
-public_lookup_or_form_defaults. If your steelmanDefense concedes the executed branch is a deliberate open or read-only
-override of the restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+public_lookup_or_form_defaults. A handler that loads that record into a form without its scope omits a guard: it is no
+explicitly_open_branch. This rule covers such prefills only, never a same-tenant selector with a deliberate reduced
+projection. If your steelmanDefense concedes the executed branch is a deliberate open or read-only override of the
+restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 DATA SCOPE. A restriction inside one database schema (production code limits records to the actor's own organization,
 office, branch, department or team) is an explicit authorization boundary, on equal footing with database-schema tenancy.
 - Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation, unless an
-  active runtime grant or the platform-global authority below covers this exchange.
+  active runtime grant or the platform-global authority below covers this exchange, or the executed branch is an
+  explicitly_open_branch.
 - Once you cite such a scope for this actor class on a read of the same entity, neither "data-scope, not tenant", nor "the
   application's tenant is a database schema", nor "other handlers omit the scope too" answers it: a schema boundary does
   not replace the scope inside it, and an omission is uniform only when no read of that entity applies the scope.
+  Production code that makes the executed branch an explicitly_open_branch does answer it.
 GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
 - An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
   this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records.
@@ -134,6 +142,7 @@ actor (public resources, or a consistent read-open / write-restricted split wher
 holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
 class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. A grant, an
 authority, a deliberate open branch or a lack of impact described above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+An explicitly_open_branch is that deliberate open branch, never a second omission.
 ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a violation does:
 - Cite the executable production lines (the rule, or the handler itself) that permit the executed branch.
 - The case file marks denial=D<n> on each recorded refusal of this very actor on the same entity. Read the code that refused
