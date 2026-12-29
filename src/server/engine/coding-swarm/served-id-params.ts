@@ -1,7 +1,8 @@
 /**
  * Which query parameters of a request carried the id of an object the app had already served: read off the run's host fact
  * log by exact value, never by a parameter's name. An id is served by a JSON body's own id field, or by an `:id` segment
- * (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of an HTML page. The
+ * (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of an HTML page. A
+ * parameter the app itself spelled in such a URL (`/doc?doc=7`) names an object once an answer shows that value as an id. The
  * open-work lists keep one operation apart per distinct set of them (`GET /items?alpha=:id` beside `GET /items?beta=:id`);
  * any other value (a page, a filter, an id nothing served yet) names no parameter. Only names ever leave this module,
  * never a value.
@@ -48,26 +49,38 @@ function servedUrlsOf(fact: HostExchangeFact, url: URL, isJson: boolean): readon
 /** Reads one exchange's parameters; the names are sorted and distinct (`[]`: none carried a served id). */
 export type ServedIdParamsOf = (exchangeId: string) => readonly string[]
 
+/** One parameter with its value, as one comparable key. */
+const pairOf = (name: string, value: string): string => new URLSearchParams([[name, value]]).toString()
+
 /**
- * The reader of one run's fact log. It folds each exchange once, in host order, reading its query before its own answer
- * adds ids: an id an answer is the first to show was not served before the request that drew it. No log: a send host
- * that records no facts, which attests no served id. Its state lives as long as the send host that holds it.
+ * The reader of one run's fact log. It folds each exchange once, in host order, so a reading never changes later. A value
+ * counts when an earlier answer showed it as an id, or when an earlier answer linked that very parameter and this
+ * exchange's own answer shows the id: the first request to follow a link then reads like every replay of it. A value the
+ * app never spelled before the request is still no served id, whatever its own answer shows. No log: a send host that
+ * records no facts, which attests no served id. Its state lives as long as the send host that holds it.
  */
 export function servedIdParamsReader(
   factLog: Pick<HostFactLog, 'orderedExchanges' | 'size'> | null | undefined,
 ): ServedIdParamsOf {
   const servedIds = new Set<string>()
+  const linkedPairs = new Set<string>()
   const paramsByExchange = new Map<string, readonly string[]>()
   const fold = (fact: HostExchangeFact): void => {
     const url = URL.parse(fact.pathAndQuery, fact.origin)
-    const query = url?.searchParams ?? new URLSearchParams()
-    const carriers = [...query].filter(([name, value]) => servedIds.has(value) && isPrintable(name))
-    paramsByExchange.set(fact.exchangeId, nameSetOf(carriers.map(([name]) => name)))
     const json = tryParseJson(fact.rawResponseBody ?? undefined)
-    for (const id of servedObjectIdsOf(json)) servedIds.add(id)
-    if (url === null) return
-    for (const served of servedUrlsOf(fact, url, json !== undefined))
-      for (const id of pathIdsOf(served)) servedIds.add(id)
+    const servedUrls = url === null ? [] : servedUrlsOf(fact, url, json !== undefined)
+    const answerIds = new Set([...servedObjectIdsOf(json), ...servedUrls.flatMap(pathIdsOf)])
+    const isServed = (name: string, value: string): boolean =>
+      servedIds.has(value) || (answerIds.has(value) && linkedPairs.has(pairOf(name, value)))
+    const carriers = [...(url?.searchParams ?? [])].filter(
+      ([name, value]) => isServed(name, value) && isPrintable(name),
+    )
+    paramsByExchange.set(fact.exchangeId, nameSetOf(carriers.map(([name]) => name)))
+    for (const id of answerIds) servedIds.add(id)
+    // The request's own URL is the sender's spelling, not the app's.
+    for (const served of servedUrls)
+      if (served !== url)
+        for (const [name, value] of served.searchParams) linkedPairs.add(pairOf(name, value))
   }
   return exchangeId => {
     if (factLog && factLog.size > paramsByExchange.size)
