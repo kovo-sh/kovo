@@ -4,22 +4,30 @@
 #
 # It stamps the version into packages/cli/package.json of this checkout, as the release does.
 #
-# Usage: RELEASE_TAG=v0.8.0 IS_PRERELEASE=false PUBLISH_LATEST=true MINOR_TAG=0.8 bash scripts/release-cli-verify.sh
+# Usage: RELEASE_TAG=v0.8.0 IS_PRERELEASE=false PUBLISH_LATEST=true MINOR_TAG=0.8 bash scripts/release-cli-verify.sh --suite <test file>
+#   --suite <file>    required: the CLI contract suite to run first with `node --test` (no installed packages)
 #   --rehearse-pack   also run `npm pack`, install the tarball into an empty directory and start the installed CLI
 #
 # Outputs (to $GITHUB_OUTPUT when set, else stdout): version_no_v, dist_tag.
 set -euo pipefail
 
-rehearse_pack="false"
-for arg in "$@"; do
-  case "$arg" in
-    --rehearse-pack) rehearse_pack="true" ;;
-    *)
-      echo "release-cli-verify: unknown argument: $arg" >&2
-      exit 2
+usage() {
+  echo "release-cli-verify: $*" >&2
+  exit 2
+}
+rehearse_pack="false" suite=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite)
+      [[ $# -ge 2 ]] || usage "--suite requires a value"
+      suite="$2"
+      shift 2
       ;;
+    --rehearse-pack) rehearse_pack="true"; shift ;;
+    *) usage "unknown argument: $1" ;;
   esac
 done
+[[ -n "$suite" ]] || usage "--suite is required"
 : "${RELEASE_TAG:?}" "${IS_PRERELEASE:?}" "${PUBLISH_LATEST:?}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -38,7 +46,7 @@ else
 fi
 
 echo "== Test @kovo-sh/cli (hermetic, zero-dep, asset parity)"
-node --test tests/kovo-cli.test.ts
+node --test "$suite"
 
 echo "== Stamp ${VERSION_NO_V} and verify image pins + package hygiene"
 npm_version="$(npm --version)"

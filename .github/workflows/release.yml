@@ -726,7 +726,7 @@ jobs:
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
           PUBLISH_LATEST: ${{ needs.prepare.outputs.publish_latest }}
           MINOR_TAG: ${{ needs.prepare.outputs.minor_tag }}
-        run: bash scripts/release-cli-verify.sh
+        run: bash scripts/release-cli-verify.sh --suite tests/kovo-cli.test.ts
 
       # The script stamped this version already; stamping again changes nothing and keeps the publish step from ever
       # shipping a tree without it.

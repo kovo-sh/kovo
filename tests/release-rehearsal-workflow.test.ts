@@ -25,6 +25,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const REHEARSAL = '.github/workflows/release-rehearsal.yml'
 const ACTION = './.github/actions/build-and-smoke'
 const CLI_VERIFY = 'scripts/release-cli-verify.sh'
+const SUITE = 'tests/kovo-cli.test.ts'
 const RESOLVE = 'scripts/release-resolve-candidate.sh'
 
 type Step = { uses?: string; run?: string; with?: Record<string, unknown> }
@@ -142,9 +143,13 @@ test('the rehearsal and the release run the same files', () => {
     assert.doesNotMatch(runs(job), /gh api/, 'no copy beside the script')
   }
   const cliRuns = (job: Job | undefined) =>
-    steps(job).filter(step => step.run?.includes(CLI_VERIFY)).map(step => step.run)
-  assert.deepEqual(cliRuns(rehearsal['cli-rehearsal']), [`bash ${CLI_VERIFY} --rehearse-pack`])
-  assert.deepEqual(cliRuns(release['publish-cli']), [`bash ${CLI_VERIFY}`])
+    steps(job)
+      .filter(step => step.run?.includes(CLI_VERIFY))
+      .map(step => step.run)
+  assert.deepEqual(cliRuns(rehearsal['cli-rehearsal']), [
+    `bash ${CLI_VERIFY} --suite ${SUITE} --rehearse-pack`,
+  ])
+  assert.deepEqual(cliRuns(release['publish-cli']), [`bash ${CLI_VERIFY} --suite ${SUITE}`])
   assert.doesNotMatch(runs(release['publish-cli']), /node --test|publishConfig|\bcmp /)
   assert.equal(rehearsal['idp-shape-drift']?.uses, release['idp-shape-drift']?.uses)
 })
@@ -165,7 +170,10 @@ test('the shared action builds both images locally, pushes nothing and runs both
   }
   const all = composite.steps.map(step => step.run ?? '').join('\n')
   assert.match(all, /bash scripts\/docker-smoke\.sh/)
-  assert.match(all, /bash scripts\/docker-prod-smoke\.sh .*--worker-image kovo-worker:release-candidate/)
+  assert.match(
+    all,
+    /bash scripts\/docker-prod-smoke\.sh .*--worker-image kovo-worker:release-candidate/,
+  )
   assert.match(all, /apparmor_restrict_unprivileged_userns=0/)
   assert.doesNotMatch(text, /login-action|POSTHOG|secrets\.[A-Z]|cache-to/)
 })
@@ -176,8 +184,10 @@ test('the shared action builds both images locally, pushes nothing and runs both
 function packageCopy(t: TestContext): string {
   const root = tempDir(t)
   const paths = ['packages/cli', 'docker', 'docker-compose.yml', 'LICENSE']
-  const files = git(ROOT, 'ls-files', '-z', ...paths).split('\0').filter(Boolean)
-  const own = [CLI_VERIFY, 'scripts/cli-package-contents.mts', 'tests/kovo-cli.test.ts']
+  const files = git(ROOT, 'ls-files', '-z', ...paths)
+    .split('\0')
+    .filter(Boolean)
+  const own = [CLI_VERIFY, 'scripts/cli-package-contents.mts', SUITE]
   for (const path of [...files, ...own]) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     cpSync(join(ROOT, path), join(root, path))
@@ -192,7 +202,7 @@ function packageCopy(t: TestContext): string {
 
 function verifyCli(root: string) {
   const output = join(root, 'github-output')
-  const done = spawnSync('bash', [join(root, CLI_VERIFY), '--rehearse-pack'], {
+  const done = spawnSync('bash', [join(root, CLI_VERIFY), '--suite', SUITE, '--rehearse-pack'], {
     env: {
       ...ENV,
       RELEASE_TAG: 'v99.0.1-rc.0',
@@ -224,7 +234,13 @@ test('the CLI rehearsal passes on this package, installs its tarball, and fails 
 
 // --- scripts/release-resolve-candidate.sh ---------------------------------------------------------
 
-type Run = { head_sha: string; head_branch: string; status: string; conclusion: string; html_url: string }
+type Run = {
+  head_sha: string
+  head_branch: string
+  status: string
+  conclusion: string
+  html_url: string
+}
 const run = (sha: string, conclusion = 'success', branch = 'main'): Run => ({
   ...{ head_sha: sha, head_branch: branch, status: 'completed', conclusion },
   html_url: `https://ci.test/${sha}`,
@@ -284,7 +300,14 @@ test('the scheduled rehearsal takes the newest main commit that is green on both
   const [one, two, three, four] = main as [string, string, string, string]
   const green = {
     verify: [run(four), run(one), run(two), run(three, 'failure'), run(side)],
-    smoke: [run(three), run(one), run(two), run(four, 'cancelled'), run(four, 'success', 'side'), run(side)],
+    smoke: [
+      run(three),
+      run(one),
+      run(two),
+      run(four, 'cancelled'),
+      run(four, 'success', 'side'),
+      run(side),
+    ],
   }
   const picked = resolveCandidate(green, '--next-rc', '--newest-green')
   assert.equal(picked.code, 0, picked.stderr)
