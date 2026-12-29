@@ -24,10 +24,11 @@
  *     stand, and the files it was handed but never ran are the head of a new shard on the retry host with the same spec
  *     and role (`SHARD_GATE_CONTINUE`; build consumers thus get their prebuild), which then pulls the tail like any
  *     shard. It also starts, with the next batch as its head, when nothing is left to rerun but queued batches have no
- *     shard left to pull them. They fail again, or no host takes them: the shard's FAIL fails the gate then, exactly as
- *     below. What bounds it: a file is retried across hosts at most once (the new shard never gets a retried file, and
- *     a second failure is final), so a gate runs at most one retry per timed-out file and only while shards time out;
- *     each run keeps the runner's per-file cap and the remote gate's wall ceiling;
+ *     shard left to pull them. They only time out again: they get one last try, one at a time on an idle node, which
+ *     decides the same way. They fail, time out a third time, or no host takes them: the shard's FAIL fails the gate
+ *     then, exactly as below. What bounds it: the new shard never gets a retried file and a shard spec gets one last
+ *     try, so a file runs across hosts at most twice after its shard, and only while shards time out; each run keeps
+ *     the runner's per-file cap and the remote gate's wall ceiling;
  *   - fails fast on anything else: the first non-zero shard, protocol break, or shard that ended after a failed
  *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). A failed
  *     delivery alone cancels nothing: that shard ends on its own first, and its own conclusive failure is the gate's
@@ -80,6 +81,7 @@ import {
 import {
   type CrossHostRetry,
   type CrossHostRetryOutcome,
+  createRetryNodes,
   crossHostShardVerdict,
   retryFailedShardCrossHost,
   timedOutShard,
@@ -215,6 +217,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   const joins: number[] = []
   const held = new Map<number, HeldShard>()
   const retries: Promise<void>[] = []
+  const lastTried = new Set<string>() // shard specs: a continued shard keeps the spec, and gets no second one
   let retrying = 0
   let continued = 0
   let dequeued = 0
@@ -227,6 +230,12 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     dispatch.stop()
     handles.forEach((h, j) => j !== i && h.cancel())
   }
+  const runningOn = () => shards.filter((_, j) => !ended[j]).map(o => o.node.name)
+  const retryNodes = createRetryNodes({
+    crossHost: run.crossHost,
+    running: runningOn,
+    over: () => first >= 0 || pumpFault !== null || req.dropped?.aborted === true,
+  })
   const start = (s: Shard) => {
     const i = handles.length
     const h = run.spawn(s)
@@ -267,8 +276,14 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         `SHARD_GATE_HOLD shard=${s.spec}@${s.node.name} timed_out=${at.failing.join(',')} ` +
           `passed=${at.passed.length} unrun=${at.rest.length} (siblings keep running)`,
       )
-      const busy = new Set(shards.filter((_, j) => !ended[j]).map(o => o.node.name))
-      h.retried = await retryFailedShardCrossHost(run, s, readLog(s.logPath), busy)
+      const last = () => {
+        lastTried.add(s.spec)
+        return retryNodes.last(i)
+      }
+      h.retried = await retryFailedShardCrossHost(run, s, readLog(s.logPath), {
+        first: () => retryNodes.first(i, s.node),
+        last: lastTried.has(s.spec) ? null : last,
+      })
       switch (h.retried.kind) {
         case 'host_cleared':
           return resume(s, at.rest, h.retried.to)
@@ -281,6 +296,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
       pumpFault ??= `cross-host retry of shard ${s.spec} failed: ${(err as Error)?.message ?? err}`
       failFast(i)
     } finally {
+      retryNodes.done(i) // after `resume`: a continued shard starts on its retry's node before a last try may take it
       retrying--
     }
   }
@@ -335,7 +351,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   }
   /** Start `slot` on `node` with `files` (its dequeued head): appended to `shards` in the attach's own tick. */
   const join = (slot: LateSlot, node: ShardNode, files: readonly string[]) => {
-    const shard: Shard = { node, ...slot, files: [...files] }
+    const shard: Shard = { node, ...slot, files: [...files], alone: false }
     const ms = Math.max(0, Math.round(deps.now() - t0))
     joins.push(ms)
     logLine(
@@ -429,6 +445,12 @@ function shardVerdict(
       ),
     )
   return settleLostShard(lost, label, own, v => v === 'fail')
+}
+
+/** The failed gate's head names the last try its failure rests on. */
+function lastTryNote(label: string, retried: CrossHostRetryOutcome | null): string {
+  if (retried?.kind !== 'fail_stands' || !retried.lastTry) return ''
+  return `[sharded-gate] ${label}: timed out on a second host too, then failed its last try, alone on ${retried.lastTry.name}\n`
 }
 
 /** The held shards whose timeouts another host passed, with that retry. */
@@ -552,14 +574,23 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     })
     .join('')
   if (clearedLines) deps.log(`merge-batch: ${clearedLines.trim()} for ${req.label}`)
-  const retrySections = [...held.values()].map(h => h.retried?.section ?? '').join('')
+  const retriesOf = (is: readonly number[]) =>
+    is.map(i => held.get(i)?.retried?.section ?? '').join('')
+  const retrySections = retriesOf([...held.keys()])
   if (first >= 0) {
     const s = shards[first]
-    // Held shards go above the failing one: a reader of the log's last FAILED_PHASES (merge-gate-phases.mts) then finds
-    // this failure's, never the fast-suite phase of a timeout another host cleared.
+    // Held shards go above the failing one, with their retries once cleared (a last try follows a failed one): a reader
+    // of the log's last FAILED_PHASES (merge-gate-phases.mts) then finds this failure's, never the fast-suite phase of
+    // a timeout another host cleared.
     const others = shards.map((_, i) => i).filter(i => i !== first)
-    const order = [...others.filter(i => held.has(i)), first, ...others.filter(i => !held.has(i))]
-    const body = order.map(section).join('') + retrySections
+    const settled = clearedShards(held).map(c => c.i)
+    const above =
+      others
+        .filter(i => held.has(i))
+        .map(section)
+        .join('') + retriesOf(settled)
+    const rest = [first, ...others.filter(i => !held.has(i))].map(section).join('')
+    const body = above + rest + retriesOf([...held.keys()].filter(i => !settled.includes(i)))
     const label = `shard ${s.spec} @ ${s.node.name}`
     const { lost } = dispatch.ledgers[first]
     const v = pumpFault
@@ -579,12 +610,16 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
     const head =
       `[sharded-gate] FAIL: ${label} exited ${codes[first]}; siblings cancelled\n` +
       (lost ? `[sharded-gate] ${label}: ${shardLossText(lost)}; its own failure decides\n` : '') +
+      lastTryNote(label, held.get(first)?.retried ?? null) +
       `${failing.map(l => `  ${l.trim()}`).join('\n')}\n`
     appendFileSync(req.logPath, head + clearedLines + body)
     if (held.has(first)) return result(false, codes[first], false) // its cross-host retry already failed
     // Evidence (a pass elsewhere blames this host, gate-worker-health); for timeouts the log does not fully account
     // for, the retry decides: all passed elsewhere -> inconclusive (unblamed), else the FAIL above is final.
-    const retried = await retryFailedShardCrossHost(run, s, outputs[first], new Set())
+    const retried = await retryFailedShardCrossHost(run, s, outputs[first], {
+      first: () => run.crossHost.host(s.node, new Set(), new Set()),
+      last: null, // this gate can no longer PASS, whatever a last try says
+    })
     appendFileSync(req.logPath, retried.section)
     return result(false, codes[first], crossHostShardVerdict(retried, req.logPath, s).unavailable)
   }

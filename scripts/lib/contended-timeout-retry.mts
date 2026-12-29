@@ -27,7 +27,8 @@
  *     shardGateCmd): no same-node retry (the node would starve it again). The files stay FAILs here (`cross_host`,
  *     one `CONTENDED_RETRY_CROSS_HOST` line each) and the coordinator re-runs them on another pool node, whose result
  *     decides: they pass and the gate goes on without this shard's failure, or its FAIL stands
- *     (sharded-gate-cross-host-retry.mts `host_cleared` / `fail_stands`);
+ *     (sharded-gate-cross-host-retry.mts `host_cleared` / `fail_stands`). They only time out there too: the coordinator
+ *     runs them once more, alone, with every retry of the runner off (`KOVO_NO_FLAKE_RETRY=1`);
  *   - `none` (unsharded callers: worker gate, pre-enqueue checks, a local run): one `CONTENDED_RETRY_OVERLOADED_RERUN`
  *     line each, then the same one-at-a-time concurrency=1 re-run on this node as a contended host.
  */
@@ -39,7 +40,7 @@ import {
 } from './flake-ledger-sink.mts'
 
 /** The run's flake-ledger sink, for run-fast-tests.sh's `ledger` dep (its .mjs helper may be absent). */
-export { flakeLedgerSink, poolNodeOf } from './flake-ledger-sink.mts'
+export { flakeLedgerSink, formatFailCause, poolNodeOf } from './flake-ledger-sink.mts'
 import { loadPerCore, OVERLOAD_LOAD_PER_CORE } from './merge-gate-load-placement.mts'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {

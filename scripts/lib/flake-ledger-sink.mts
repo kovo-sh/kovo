@@ -62,6 +62,34 @@ export function failingRunCause(
   return foldFlakeCauses(own.map(t => (TIME_LIMIT_TYPES.has(t) ? 'timeout' : 'failure')))
 }
 
+const FAIL_CAUSE_RE = /^GATE_FILE_FAIL_CAUSE (.*)$/gm
+/**
+ * `GATE_FILE_FAIL_CAUSE {"file":...,"cause":...}`: why a file that stayed failed did, over all of its failing runs (warm,
+ * first, isolated and contended re-runs; one that threw has no cases). One line per failing file of a fast-test run.
+ */
+export function formatFailCause(
+  file: string,
+  runs: readonly (readonly { readonly failureType: string }[] | undefined)[],
+): string {
+  return `GATE_FILE_FAIL_CAUSE ${JSON.stringify({ file, cause: foldFlakeCauses(runs.map(failingRunCause)) })}`
+}
+
+/** The files of a gate log whose every `GATE_FILE_FAIL_CAUSE` line says `timeout`. A malformed line voids them all. */
+export function timeoutCausedFiles(log: string): ReadonlySet<string> {
+  const causes = new Map<string, FlakeCause[]>()
+  for (const m of log.matchAll(FAIL_CAUSE_RE)) {
+    let v: { readonly file?: unknown; readonly cause?: unknown } | null
+    try {
+      v = JSON.parse(m[1])
+    } catch {
+      return new Set()
+    }
+    if (typeof v?.file !== 'string') return new Set()
+    causes.set(v.file, [...(causes.get(v.file) ?? []), readFlakeCause(v.cause)])
+  }
+  return new Set([...causes].filter(([, c]) => foldFlakeCauses(c) === 'timeout').map(([f]) => f))
+}
+
 type Env = Readonly<Record<string, string | undefined>>
 /** One test child's host test-slot accounting at spawn (run-fast-tests.mjs createTestSlotPool lease). */
 export interface ChildSlotSample {

@@ -12,6 +12,8 @@
  *  - the pre-queue check's floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) takes the node running the fewest
  *    checks among those a further shard fits, and waits (`checks_over_capacity`) when none fits, whatever the load is;
  *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
+ *  - the last try of a sharded gate (`idleNode`) takes the least loaded node the gate runs nothing on; one it already
+ *    holds keeps its lease, which counts as no load, and a pick that waits records no gate demand;
  *  - the straggler guard (pool-headroom-straggler) skips on a known hot reading and never on a missing one.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
@@ -133,8 +135,10 @@ function hermeticLib(rows: Row[], leases: Lease[]): Lib {
         node?: string
       }
       if (decision.action !== 'place') return { decision, lease: null }
+      const spec = lease(decision)
+      if (!spec) return { decision, lease: null }
       const rec = {
-        ...(lease() as Lease),
+        ...(spec as Lease),
         id: `L${++seq}`,
         node: String(decision.node),
         startedAt: now - AGED_MS,
@@ -184,6 +188,55 @@ describe('concurrent sharded merge gates spread across idle gate-capable nodes',
     const rows = [node(W(3)), node(W(0)), node('kovo-worker-0-alias', { host: W(0) })]
     const picked = await place(hermeticLib(rows, []), 3)
     assert.deepEqual(picked.map(p => p.host).sort(), [W(0), W(3)])
+  })
+})
+
+describe('the idle node of a last try', () => {
+  const held = (i: number): ShardNode => ({
+    name: W(i),
+    host: W(i),
+    leaseId: `held-${i}`,
+    capacity: 8,
+  })
+  /** The gate holds nodes 0, 1 and 2 and runs something on node 0. */
+  const idle = async (rows: Row[]) => {
+    const leases = [0, 1, 2].map(i => agedGateLease(W(i), `held-${i}`))
+    const tracked: unknown[] = []
+    const lib = hermeticLib(rows, leases)
+    const spied = {
+      ...lib,
+      transactPlacement: (o: Parameters<Lib['transactPlacement']>[0]) => {
+        tracked.push(o.trackGateDemand)
+        return lib.transactPlacement(o)
+      },
+    }
+    const pick = await defaultShardedGateDeps(async () => spied).idleNode(
+      [held(0)],
+      [held(1), held(2)],
+      () => true,
+    )
+    assert.ok(!tracked.includes(true), String(tracked))
+    return { pick, leases: leases.map(l => l.id) }
+  }
+  const load = (i: number, cores: number) => node(W(i), { load1: cores, load5: cores })
+  const OWN = ['held-0', 'held-1', 'held-2']
+
+  it('takes its own idle node under its old lease when that is the least loaded', async () => {
+    const { pick, leases } = await idle([load(0, 0), load(1, 20), load(2, 2), load(3, 12)])
+    assert.deepEqual(pick, held(2))
+    assert.deepEqual(leases, OWN)
+  })
+
+  it('leases a node it does not hold when that one is less loaded, never a busy one', async () => {
+    const { pick, leases } = await idle([load(0, 0), load(1, 20), load(2, 12), load(3, 2)])
+    assert.equal(pick?.name, W(3))
+    assert.deepEqual(leases, [...OWN, pick?.leaseId])
+  })
+
+  it('still takes a loaded node (the shard floor), and none when only the busy node is left', async () => {
+    const loaded = await idle([load(0, 0), load(1, 40), saturated(W(2), 0.95)])
+    assert.equal(loaded.pick?.name, W(1))
+    assert.equal((await idle([load(0, 0)])).pick, null)
   })
 })
 

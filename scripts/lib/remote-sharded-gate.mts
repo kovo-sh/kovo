@@ -47,8 +47,8 @@
  *   4. runs them (`sharded-gate-run.mts`): idle shards pull tail batches (`gate-batch-dispatch.mts`), so shards
  *      finish within about one batch of each other whatever their node's load; the first failing shard cancels
  *      its siblings (process-group SIGTERM, SIGKILL after a grace) and heads the unified gate log, unless it failed on
- *      timeouts alone: then its siblings run on while its files re-run on another host, and a pass there keeps the gate
- *      going (sharded-gate-cross-host-retry.mts); a killed or
+ *      timeouts alone: then its siblings run on while its files re-run on another host (and once more alone when they
+ *      time out there too), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
  *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
  *      before its gate ran) falls back to the single-node gate;
  *   5. logs one `GATE_TIMING` line with per-shard walls and their spread (merge-batch harvests the shards'
@@ -114,6 +114,7 @@ import {
   shardSlot,
   type GateShardRole,
 } from './sharded-gate-check-lane.mts'
+import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
 import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
 import { formatGateLogPlacement, writeGateLogPlacement } from './merge-gate-log-placement.mts'
@@ -206,6 +207,8 @@ export interface Shard {
    * `0/K` check shard (sharded-gate-check-lane.mts), which runs no test file and never pulls a tail batch.
    */
   readonly token: string | null
+  /** The last try of timed-out files (sharded-gate-cross-host-retry.mts): one test process at a time, each file once. */
+  readonly alone: boolean
 }
 /**
  * The merged tree's ONE lane decision (`worker-gate.sh --print-plan`) for every lane whose fast suites run, or
@@ -333,6 +336,16 @@ export interface ShardedGateDeps {
     held: readonly ShardNode[],
     open: () => boolean,
   ): Promise<{ readonly node: ShardNode | null; readonly demand: boolean }>
+  /**
+   * The least loaded online headless node outside `busy` that can take a shard now (the same headroom-then-floor rule),
+   * or null. `idle`: nodes this gate holds without running anything there: one of them keeps its lease, which counts
+   * as no load of the node; any other pick is newly leased. Never records a gate demand.
+   */
+  idleNode(
+    busy: readonly ShardNode[],
+    idle: readonly ShardNode[],
+    open: () => boolean,
+  ): Promise<ShardNode | null>
   /** Attach probe period: the merge-gate placement poll (`placementTunables`), capped by GATE_DEMAND_TTL_MS. */
   attachPollMs(): Promise<number>
   /**
@@ -411,6 +424,8 @@ interface PoolLibs {
   /** pool-headroom: one node's non-yielding load verdict for one billed merge-gate shard. */
   shardForeignLoadCheck(node: PoolNode): ForeignLoadCheck
   leaseTtlMs(job: string): number
+  /** pool-leases: leases folded into `inflightByNode`. */
+  leasesToInflight(leases: readonly unknown[], now: number): Record<string, unknown>
   /** pool-leases: the file ledger is off (KOVO_POOL_LEASES_OFF / test runner): no gate demand is ever recorded. */
   leasesDisabled(): boolean
   /** merge-gate-placement: the single-node gate's bounded placement wait / poll, in seconds. */
@@ -424,7 +439,7 @@ interface PoolLibs {
     trackGateDemand: boolean
     journal?: boolean
     select: (s: PlacementState) => object
-    lease: () => object | null
+    lease: (decision: object) => object | null
   }): { decision: object; lease: { id: string } | null }
   withContainerReservations(nodes: PoolNode[], leases: readonly unknown[], now: number): PoolNode[]
   releasePlacementLease(id: string): boolean
@@ -487,13 +502,19 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
  * waits while fewer than SHARD_MIN_NODES are held records (refreshes) the gate demand in its own placement transaction
  * (pool-gate-demand `nextGateDemand`; any remote place clears it). A probe failure, a ledger throw, or a pick without
  * a probed capacity releases every lease taken and returns no nodes and no demand. `open()` false after the probe:
- * no placement transaction at all (an ended gate neither leases nor records a demand).
+ * no placement transaction at all (an ended gate neither leases nor records a demand). `idle` (`idleNode`; null: a
+ * shard's pick): the nodes this gate holds without running anything there. One of them is picked without a new lease,
+ * no pick records a demand, and the headroom pass takes the least loaded node, whatever role the pool gave it.
  */
 async function placeHeadlessNodes(
   lib: PoolLibs,
   held: readonly ShardNode[],
   open: () => boolean,
-  o: { readonly fullLane: boolean; readonly limit: number },
+  o: {
+    readonly fullLane: boolean
+    readonly limit: number
+    readonly idle: readonly ShardNode[] | null
+  },
 ): Promise<ShardPlacement> {
   let nodes: PoolNode[]
   try {
@@ -516,17 +537,21 @@ async function placeHeadlessNodes(
   const free = headless.filter(n => !heldNames.has(n.name))
   const pool = headlessPool(nodes).filter(n => !heldNames.has(n.name))
   // `held` may be a local shard 1 (not a headless row): the gate can still reach SHARD_MIN_NODES shards.
-  const track = held.length + free.length >= SHARD_MIN_NODES && !lib.leasesDisabled()
+  const track =
+    o.idle === null && held.length + free.length >= SHARD_MIN_NODES && !lib.leasesDisabled()
   const limit = Math.min(free.length, o.limit)
   const picked: ShardNode[] = []
   try {
-    const demand = placeInto(lib, free, picked, { track, held: held.length, limit })
+    const { idle } = o
+    const demand = placeInto(lib, free, picked, { track, held: held.length, limit, idle })
     // Every lane: a busy eligible node still takes a shard (kovo-gates.slice outweighs worker load; the tail queue
     // balances it), so K is the eligible node count, not the instantaneous CPU-headroom count (a floor place clears
     // the demand).
     const heldNames = held.map(h => h.name)
     const floor =
-      picked.length < limit ? placeFloorInto(lib, free, picked, { limit, headless, heldNames }) : 0
+      picked.length < limit
+        ? placeFloorInto(lib, free, picked, { limit, headless, heldNames, idle })
+        : 0
     const placed = new Set(picked.map(p => p.name))
     const unplaced = pool.filter(n => !placed.has(n.name)).map(n => n.name)
     return { nodes: picked, unplaced, demand: demand && floor === 0 }
@@ -534,7 +559,7 @@ async function placeHeadlessNodes(
     say(
       `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
     )
-    for (const p of picked) releaseLease(lib, p.leaseId)
+    for (const p of picked) if (!o.idle?.includes(p)) releaseLease(lib, p.leaseId)
     // The pool width survives a busy ledger: shard 1 starts elsewhere and the pool's nodes stay late-join slots.
     return { nodes: [], unplaced: pool.map(n => n.name), demand: false }
   }
@@ -559,12 +584,25 @@ function heldBy(picked: readonly ShardNode[], n: PoolNode): boolean {
   return picked.some(p => p.name === n.name || p.host === (n.host ?? n.name))
 }
 
+/** The ledger as a pick sees it: without the leases of the gate's `idle` nodes (nothing of theirs runs any more). */
+function othersLeases(
+  lib: PoolLibs,
+  s: PlacementState,
+  idle: readonly ShardNode[] | null,
+  now: number,
+): PlacementState {
+  if (idle === null) return s
+  const mine = new Set(idle.map(n => n.leaseId))
+  const leases = s.leases.filter(l => !mine.has((l as { id: string }).id))
+  return { ...s, leases, inflightByNode: lib.leasesToInflight(leases, now) }
+}
+
 /** Fill `picked` (up to `limit`); true when the final pick waited with gate-demand tracking on (demand recorded). */
 function placeInto(
   lib: PoolLibs,
   headless: readonly PoolNode[],
   picked: ShardNode[],
-  o: { track: boolean; held: number; limit: number },
+  o: { track: boolean; held: number; limit: number; idle: readonly ShardNode[] | null },
 ): boolean {
   while (picked.length < Math.min(o.limit, headless.length)) {
     const now = Date.now()
@@ -573,18 +611,21 @@ function placeInto(
       jobKind: 'merge-gate',
       now,
       trackGateDemand: tracked,
-      select: ({ lastPlacedAt, leases, inflightByNode }) =>
-        lib.selectNode(
-          lib.withContainerReservations(
-            headless.filter(n => !heldBy(picked, n)),
-            leases,
-            now,
-          ),
-          'merge-gate',
-          inflightByNode,
-          { minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, lastPlacedAt },
-        ),
-      lease: () => shardLease(lib),
+      select: s => {
+        const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
+        const free = headless.filter(n => !heldBy(picked, n))
+        const nodes = lib.withContainerReservations(free, leases, now)
+        const pick = (of: PoolNode[]) =>
+          lib.selectNode(of, 'merge-gate', inflightByNode, {
+            minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
+            lastPlacedAt,
+          }) as { readonly action: string; readonly effectiveFreeRatio?: number }
+        if (o.idle === null) return pick(nodes)
+        const placeable = nodes.map(n => pick([n])).filter(d => d.action === 'place')
+        const freest = (d: { readonly effectiveFreeRatio?: number }) => d.effectiveFreeRatio ?? 0
+        return placeable.sort((a, b) => freest(b) - freest(a))[0] ?? pick(nodes)
+      },
+      lease: d => shardLease(lib, d, o.idle),
     })
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
@@ -596,13 +637,16 @@ function placeInto(
     // A gate placed beside a pre-queue check on its own node (selectNode reason `floor`) may probe no free CPU: weigh it
     // at the shard floor, like a floor pick. Every other pick here already has at least that much.
     const floor = lib.SHARD_GATE_MIN_HEADROOM
-    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node, floor), lib))
+    const mine = o.idle?.find(n => n.name === d.node)
+    const capacity = () => probedCapacity(decision, d.node, floor)
+    picked.push(mine ?? pickedNode(decision, d, capacity, lib))
   }
   return false
 }
 
-/** The merge-gate placement lease of one shard pick. */
-function shardLease(lib: PoolLibs): object {
+/** The merge-gate placement lease of one shard pick; null for one of the gate's `idle` nodes (it has its lease). */
+function shardLease(lib: PoolLibs, pick: object, idle: readonly ShardNode[] | null): object | null {
+  if (idle?.some(n => n.name === (pick as { node?: string }).node)) return null
   const prof = lib.JOB_PROFILES['merge-gate']
   return {
     jobKind: 'merge-gate',
@@ -639,7 +683,12 @@ function placeFloorInto(
   lib: PoolLibs,
   headless: readonly PoolNode[],
   picked: ShardNode[],
-  o: { limit: number; headless: readonly PoolNode[]; heldNames: readonly string[] },
+  o: {
+    limit: number
+    headless: readonly PoolNode[]
+    heldNames: readonly string[]
+    idle: readonly ShardNode[] | null
+  },
 ): number {
   let placed = 0
   while (picked.length < o.limit) {
@@ -653,8 +702,9 @@ function placeFloorInto(
       jobKind: 'merge-gate',
       now,
       trackGateDemand: false,
-      select: ({ lastPlacedAt, leases, inflightByNode }) =>
-        lib.selectShardFloorNode(
+      select: s => {
+        const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
+        return lib.selectShardFloorNode(
           lib.withContainerReservations(
             headless.filter(n => !heldBy(picked, n)),
             leases,
@@ -662,8 +712,9 @@ function placeFloorInto(
           ),
           inflightByNode,
           { lastPlacedAt, cleanHeldShards, fitHeldShards },
-        ),
-      lease: () => shardLease(lib),
+        )
+      },
+      lease: d => shardLease(lib, d, o.idle),
     })
     logFloorStragglerChecks(decision, cleanHeldShards, say)
     logForeignLoadChecks(decision, fitHeldShards, say)
@@ -678,7 +729,9 @@ function placeFloorInto(
       return placed
     }
     const floor = lib.SHARD_GATE_MIN_HEADROOM
-    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node, floor), lib))
+    const mine = o.idle?.find(n => n.name === d.node)
+    const capacity = () => probedCapacity(decision, d.node, floor)
+    picked.push(mine ?? pickedNode(decision, d, capacity, lib))
     placed += 1
     say(`merge-batch: sharded gate floor pick ${d.node} (below shard headroom)`)
   }
@@ -986,9 +1039,11 @@ export function shardGateCmd(
   const skip =
     shard.role === 'checks' || shard.spec.startsWith('1/') ? '' : 'KOVO_GATE_SKIP_PREBUILD=1 '
   const env = shardRequestExports(req.shardRequest)
+  // Each file runs exactly once: a warm run's isolated re-run or a flake retry would hide a timeout of the last try.
+  const alone = shard.alone ? 'KOVO_FAST_TEST_JOBS=1 KOVO_WARM_POOL=0 KOVO_NO_FLAKE_RETRY=1 ' : ''
   return mergeGateLaneCmd(
     req.priorityLane,
-    `${env}${skip}KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 ${req.gateCmd} ${sel}`,
+    `${env}${skip}${alone}KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 ${req.gateCmd} ${sel}`,
   )
 }
 
@@ -1087,11 +1142,17 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
       placeHeadlessNodes(await libs(), held, () => true, {
         fullLane: lane === 'full',
         limit: maxShards,
+        idle: null,
       }),
     attachNode: async (held, open) => {
       // One node per probe: each attach fills the next late-join slot.
-      const p = await placeHeadlessNodes(await libs(), held, open, { fullLane: false, limit: 1 })
+      const o = { fullLane: false, limit: 1, idle: null }
+      const p = await placeHeadlessNodes(await libs(), held, open, o)
       return { node: p.nodes[0] ?? null, demand: p.demand }
+    },
+    idleNode: async (busy, idle, open) => {
+      const o = { fullLane: false, limit: 1, idle }
+      return (await placeHeadlessNodes(await libs(), busy, open, o)).nodes[0] ?? null
     },
     attachPollMs: async () =>
       Math.min((await libs()).placementTunables().pollSec * 1000, GATE_DEMAND_TTL_MS),
@@ -1287,7 +1348,7 @@ export async function runShardedRemoteGate(
     const shards: Shard[] = nodes.map((node, i) => {
       const slot = shardOf(i)
       const token = slot.role === 'checks' ? null : slot.token
-      return { node, ...slot, token, files: plan.lists[slot.spec] ?? [] }
+      return { node, ...slot, token, files: plan.lists[slot.spec] ?? [], alone: false }
     })
     const late: LateJoin | null = lateJoin
       ? {
@@ -1342,10 +1403,12 @@ export async function runShardedRemoteGate(
           : deps.spawnShard(deps.shardArgv(req, s), s.logPath),
       )
     // Cross-host retry host: a held node other than the failed one, one without a running shard first (a retry beside
-    // a live gate runs while its siblings do), else a fresh pick.
-    const crossHost = {
-      host: async (failed: ShardNode, busy: ReadonlySet<string>) => {
-        const held = nodes.filter(n => n.name !== failed.name && n !== local?.node)
+    // a live gate runs while its siblings do), else a fresh pick. A last try's node runs nothing else of this gate.
+    const crossHost: CrossHostRetry = {
+      host: async (failed, busy, closed) => {
+        const held = nodes.filter(
+          n => n.name !== failed.name && !closed.has(n.name) && n !== local?.node,
+        )
         const host = held.find(n => !busy.has(n.name)) ?? held[0]
         if (host) return host
         const { node: n, demand } = await deps.attachNode(nodes, () => open)
@@ -1353,6 +1416,16 @@ export async function runShardedRemoteGate(
         if (!n) return null
         nodes.push(n)
         stops.push(deps.heartbeat(n))
+        return n
+      },
+      idle: async busy => {
+        const idle = nodes.filter(n => !busy.has(n.name) && n !== local?.node)
+        const using = nodes.filter(n => !idle.includes(n))
+        const n = await deps.idleNode(using, idle, () => open)
+        if (n && !nodes.includes(n)) {
+          nodes.push(n)
+          stops.push(deps.heartbeat(n))
+        }
         return n
       },
     }
