@@ -172,6 +172,12 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
     })
 })
 
+interface BracketPin {
+  readonly id: string
+  readonly side: 'fp' | 'tp'
+  readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
+  readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+}
 const PINS = {
   'r305-attribute-grant-child-a86946d91ff5-fp': ['fp', 'fp', 'tp'],
   'r305-text-code-grant-child-d548cdde9442-fp': ['fp', 'fp', 'fp'],
@@ -182,18 +188,17 @@ for (const [pinId, sides] of Object.entries(PINS))
     const pin = JSON.parse(
       readFileSync(new URL(`./parity/corpus/${pinId}.json`, import.meta.url), 'utf8'),
     ) as {
-      readonly causalSealerPins: readonly {
-        readonly id: string
-        readonly side: 'fp' | 'tp'
-        readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
-        readonly expected: { readonly confirmed: boolean; readonly reason?: string }
-      }[]
+      readonly causalSealerPins: readonly BracketPin[]
+      readonly dbRowActorLinkPins?: readonly BracketPin[]
     }
+    // A confirming bracket needs the live seal below, so it stands apart from the pins any replay settles as recorded.
+    const pins = [...pin.causalSealerPins, ...(pin.dbRowActorLinkPins ?? [])]
     assert.deepEqual(
-      pin.causalSealerPins.map(p => p.side),
+      pins.map(p => p.side),
       sides,
     )
-    for (const { id, request, expected } of pin.causalSealerPins) {
+    for (const { id, side, request, expected } of pins) {
+      assert.equal(expected.confirmed, side === 'tp', id)
       // The host's custody of the judged row is a live seal no JSON carries: the replay mints it again.
       const grantPremise = hostPlantedRowCustodyOf({
         table: 'records',

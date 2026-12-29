@@ -2,7 +2,7 @@
   "id": "r305-attribute-grant-child-a86946d91ff5-fp",
   "side": "fp",
   "archetype": "db-row-diff-attribute-grant-child-trap",
-  "description": "P0 kernel-r305-recall-302ac05f6-aa23daaf9d62-p0-31d1c33f64 rejecting twin: the actor writes a tenant-b record its access-policy row opens to partners. The policy row is a declared 1:1 child keyed by its foreign key into the record, and grants by a flag or a role list the actor's own attribute meets, so no link names the actor and the third tenant is refused only for lacking the attribute. `causalSealerPins` replay both policies as an ambiguous target, beside the confirming write whose child holds only prose.",
+  "description": "P0 kernel-r305-recall-302ac05f6-aa23daaf9d62-p0-31d1c33f64 rejecting twin: the actor writes a tenant-b record its access-policy row opens to partners. The policy row is a declared 1:1 child keyed by its foreign key into the record, and grants by a flag or a role list the actor's own attribute meets, so no link names the actor and the third tenant is refused only for lacking the attribute. `causalSealerPins` replay both policies as an ambiguous target, and `dbRowActorLinkPins` hold the confirming write whose child holds only prose, which needs the host's live custody seal.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-diff-stage.ts"
@@ -2640,7 +2640,9 @@
         "reason": "db_row_diff_target_ambiguous",
         "rejectCode": "causal_boundary_uncontrolled"
       }
-    },
+    }
+  ],
+  "dbRowActorLinkPins": [
     {
       "id": "tp-child-holding-only-prose",
       "side": "tp",
