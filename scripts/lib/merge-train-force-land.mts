@@ -34,21 +34,24 @@
  * `fastForward` with the main-red.lock check, plain non-force push when the train pushes) settling the ticket `landed`
  * with its `landedSha` inside `onLanded`, the moment the landing is final (the landing record red-revert bisects: the
  * red-revert guard stays armed; a settle error is `FORCE_LAND_SETTLE_DEFERRED`, never thrown past a pushed landing),
- * then the main-landing bus, then the post-merge review of the landed range, by the step every batch landing takes
- * (merge-batch-finish.mts `startLandedReview`: started, skipped or failed to start, the range has its row in the review
- * ledger). One `<gate state>/force-land.jsonl` row (branch, sha, tip, by, reason, attribution per test) is appended and
- * `merge-queue-daemon.mjs --status` reports it (`forceLandStatusLines`; a torn or malformed row is reported as such,
- * never fatal to `--status`). A ledger / bus write or a review start failing after the landing warns, exit 0: the
- * landing stands. A landing the publisher refuses is a refusal too (`conflict`, `tip_infra`, `landing_<kind>`), with
+ * then the main-landing bus. The post-merge review of the landed range starts right before the settle, by the step every
+ * batch landing takes (merge-train-force-land-review.mts: started, skipped or failed to start, the range has its row in
+ * the review ledger) and only when that ledger has no row for the landing yet: a run that dies between the two leaves a
+ * `failed` ticket, so its re-run finds what is still owed. One `<gate state>/force-land.jsonl` row (branch, sha, tip, by,
+ * reason, attribution per test) is appended and `merge-queue-daemon.mjs --status` reports it (`forceLandStatusLines`; a
+ * torn or malformed row is reported as such, never fatal to `--status`). A ledger / bus write or a review start failing
+ * after the landing warns, exit 0: the landing stands. A landing the publisher refuses is a refusal too (`conflict`,
+ * `tip_infra`, `landing_<kind>`), with
  * nothing ledgered; an origin outage or a compose git fault exits 75 (retriable, merge-infra-verdict
  * `outcomeExitCode`), every other refusal 1.
  *
  * A `failed` ticket whose head is already in main is one of two facts (`HeadOnMain`), never inferred from ancestry
  * alone: an unsettled landing (a run that died, or whose settle failed, after its push) is reconciled, the ticket
- * settled `landed` with the first-parent landing commit (`FORCE_LAND_RECONCILED`, exit 0), never refused as an empty
- * diff; a reverted landing (the ticket is `REVERTED_RED`, or a commit after the landing on main names it in
- * `Revert-of:` / `This reverts commit`, stale-revert-guard `landingRevertedOn`) is refused (`reverted_landing`): its
- * change is not on main and the revert record stands. Unreadable ancestry or revert history refuses (`diff_unreadable`).
+ * settled `landed` with the first-parent landing commit (`FORCE_LAND_RECONCILED`, exit 0) and its range reviewed if no
+ * review of it is ledgered, never refused as an empty diff; a reverted landing (the ticket is `REVERTED_RED`, or a commit
+ * after the landing on main names it in `Revert-of:` / `This reverts commit`, stale-revert-guard `landingRevertedOn`) is
+ * refused (`reverted_landing`): its change is not on main and the revert record stands. Unreadable ancestry or revert
+ * history refuses (`diff_unreadable`).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -68,11 +71,7 @@ import {
   testReachIn,
   unnamedGateFailures,
 } from './merge-batch-flake-attribution.mts'
-import {
-  type PostMergeReview,
-  landedReviewSettings,
-  startLandedReview,
-} from './merge-batch-finish.mts'
+import { type PostMergeReview, landedReviewSettings } from './merge-batch-finish.mts'
 import { announceMainLanding, fastForward } from './merge-batch-landing.mts'
 import { MAIN_RED_UNKNOWN, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import {
@@ -85,6 +84,7 @@ import {
 import { git } from './merge-batch-git.mts'
 import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { type LandedBase, reviewLanding } from './merge-train-force-land-review.mts'
 import { activeHold, heldLine } from './merge-train-operator.mts'
 import { QUEUE_LOCK_BUSY, type TrainQueue, withQueue } from './merge-train-queue-store.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
@@ -528,13 +528,25 @@ export async function forceLandCli(
       return message(err)
     }
   }
+  const { opusReview, queueFile: reviewQueue } = landedReviewSettings(process.env, stateDir)
+  /** Under the queue flock, before the settle (module doc); how the review ended, for the outcome line. */
+  const review = (head: string, base: LandedBase): string =>
+    reviewLanding(
+      { repo, stateDir, queueFile: reviewQueue, branch, sha: check.ticket.sha, head, base },
+      opusReview ? null : 'opus_disabled',
+      deps.postMergeReview,
+      say,
+    )
   if (check.kind === 'on_main') {
     const { ticket, landedSha } = check
+    let reviewed = ''
     let why: string | null
     try {
       why = withQueue(deps.queueFile, (q, done) => {
         const moved = ticketMoved(q, ticket)
-        return moved ? `${moved.code}: ${moved.detail}` : settle(q, done, ticket.sha, landedSha)
+        if (moved) return `${moved.code}: ${moved.detail}`
+        reviewed = review(landedSha, { kind: 'from_history', main: `refs/heads/${BASE}` })
+        return settle(q, done, ticket.sha, landedSha)
       })
     } catch (err) {
       why = message(err)
@@ -543,7 +555,7 @@ export async function forceLandCli(
       return refuse('settle_failed', `head already in ${BASE}; ticket not settled: ${why}`)
     say(
       `FORCE_LAND_RECONCILED branch=${branch} sha=${ticket.sha.slice(0, 12)} ` +
-        `landed=${landedSha.slice(0, 12)} (head already in ${BASE}; ticket settled landed)`,
+        `landed=${landedSha.slice(0, 12)} review=${reviewed} (head already in ${BASE}; ticket settled landed)`,
     )
     return 0
   }
@@ -583,6 +595,7 @@ export async function forceLandCli(
   const lockFile = join(stateDir, 'main-red.lock')
   const landing = { group: 1, sha: tip, branches: [branch], passedAt: Date.now() }
   let unsettled: string | null = null
+  let reviewed = ''
   type Publish = { readonly moved: TicketMoved } | { readonly out: LandOutcome }
   const publish = (q: TrainQueue, done: string[]): Publish => {
     const moved = publishBlock(q, t)
@@ -597,7 +610,10 @@ export async function forceLandCli(
       warn,
       startSync: () => spawnRemoteSync(repo, warn),
       // Settled the moment the landing is final (merge-batch's `deferringOnLanded`): never thrown past a pushed landing.
-      onLanded: l => void (unsettled = settle(q, done, t.sha, l.sha)),
+      onLanded: l => {
+        reviewed = review(l.sha, { kind: 'known', sha: baseSha })
+        unsettled = settle(q, done, t.sha, l.sha)
+      },
       run: defaultRunHook,
       timeoutMs: LANDING_GIT_TIMEOUT_MS,
       revParse: ref => gitIn(repo, ['rev-parse', '--verify', '--quiet', ref]).out,
@@ -693,19 +709,10 @@ export async function forceLandCli(
       mainLandingPathsIn(deps.queueDir),
     ),
   )
-  const { opusReview, queueFile } = landedReviewSettings(process.env, stateDir)
-  const review = startLandedReview(
-    {
-      ...{ repo, baseSha, headSha: tip, stateDir, queueFile },
-      branches: [{ name: branch, sha: t.sha }],
-    },
-    opusReview ? null : 'opus_disabled',
-    deps.postMergeReview,
-  )
   say(
     `FORCE_LANDED branch=${branch} sha=${t.sha.slice(0, 12)} tip=${tip.slice(0, 12)} by=${by} ` +
       `attribution=${check.attribution.map(a => `${a.test}:${a.kind}`).join(',')} ` +
-      `review=${review?.started ? 'started' : review?.error ? 'error' : `skipped:${review?.skipped}`}` +
+      `review=${reviewed}` +
       `${out.localLag ? ` local_lag=${out.localLag}` : ''}`,
   )
   return 0
