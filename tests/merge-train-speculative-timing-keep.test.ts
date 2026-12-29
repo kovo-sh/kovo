@@ -96,6 +96,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const heads: string[][] = []
   const innerGates: string[][] = []
   const specGates: string[][] = []
+  const dropped: AbortSignal[] = []
   const logs: string[] = []
   let main = 'm0'
   let headSettled = false
@@ -158,6 +159,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
       } satisfies BatchSummary
     },
     gate: async req => {
+      dropped.push(req.dropped!)
       if (sc.fastLane === 'after_head_settles') {
         specGates.push([...req.branches])
         while (!headSettled) await delay(1)
@@ -212,7 +214,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
   const released = (b: string) =>
     (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
-  return { heads, innerGates, specGates, logs, entry, released }
+  const drops = dropped.map(s => s.aborted) // a dropped candidate's checks are stopped
+  return { heads, innerGates, specGates, drops, logs, entry, released }
 }
 
 test('timing-only head failure, re-gate lands the same tip: the kept candidate verdict is reused', async t => {
@@ -237,6 +240,7 @@ test('timing-only head failure, re-gate lands the same tip: the kept candidate v
     'the candidate pass reused its verdict: no fresh gate',
   )
   assert.equal(r.released(CAND), 0, 'no released requeue of the kept candidate')
+  assert.deepEqual(r.drops, [false])
   assert.equal(r.entry(HEAD).state, 'landed')
   assert.equal(r.entry(CAND).state, 'landed')
 })
@@ -252,6 +256,7 @@ test('non-timing head failure: the candidate is discarded and released as before
     text,
   )
   assert.equal(r.released(CAND), 1)
+  assert.deepEqual(r.drops, [true])
   assert.deepEqual(
     r.innerGates.at(-1),
     [CAND],
@@ -275,6 +280,7 @@ test('timing-only head failure whose re-gate lands a different tip: the kept can
   )
   assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_REUSE')), text)
   assert.equal(r.released(CAND), 1, 'released once the re-gate landed elsewhere')
+  assert.deepEqual(r.drops, [true])
   assert.equal(r.entry(HEAD).state, 'landed')
 })
 

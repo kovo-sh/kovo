@@ -100,6 +100,8 @@ export type KernelReview = (r: {
   readonly worktree: string
   readonly base: string
   readonly branch: string
+  /** Ends the review without a verdict (null: a preflight review runs to its end). */
+  readonly stop: AbortSignal | null
 }) => Promise<TrainKernelReview>
 
 export const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')

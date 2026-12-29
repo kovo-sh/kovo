@@ -30,6 +30,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
 import {
   ROW_TOOL_DEADLINE_ENV,
   type RowToolOutcome,
@@ -42,7 +43,7 @@ const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 /** The whole wait for a row tool, and the last tenth of it: half to end the suite, half to bring its output back. */
 const WAIT_SEC = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000
-const KILL_AFTER_SEC = Math.floor(WAIT_SEC / 20)
+const KILL_AFTER_SEC = TRAIN_CHILD_KILL_AFTER_MS / 1000
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [

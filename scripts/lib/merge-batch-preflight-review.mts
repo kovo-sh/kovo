@@ -46,6 +46,7 @@ export async function settlePreflightViolation(o: {
     readonly worktree: string
     readonly base: string
     readonly branch: string
+    readonly stop: null
   }) => KernelReviewResult | Promise<KernelReviewResult>
 }): Promise<PreflightViolationDecision> {
   if (o.pre === o.startBase) return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
@@ -82,7 +83,13 @@ export async function settlePreflightViolation(o: {
         return assertNever(pm)
     }
     const solo = reviewOutcome(
-      await o.kernelReview({ repo: o.repo, worktree, base: startBase, branch: member.name }),
+      await o.kernelReview({
+        repo: o.repo,
+        worktree,
+        base: startBase,
+        branch: member.name,
+        stop: null,
+      }),
     )
     switch (solo.kind) {
       case 'violation':
