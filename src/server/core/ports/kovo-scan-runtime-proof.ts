@@ -151,6 +151,19 @@ export interface ProofDecisiveProbe {
   readonly accessDecision: 'observed' | 'unobserved'
 }
 
+/**
+ * The one target request a cross-site page made in a `browser_csrf` round's probe arm, read off the sealed CDP log. It is
+ * Chromium's own hop, never a broker exchange, so the run fact log holds no exchange id for it.
+ */
+export interface ProofNavigatedTarget {
+  readonly origin: string
+  readonly method: string
+  /** The request's pathname (no query). */
+  readonly path: string
+  /** The victim persona whose browser sent it (`null`: the page carried none). */
+  readonly persona: string | null
+}
+
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
   readonly oracle: string
@@ -171,6 +184,8 @@ export interface ProofScriptOutcome {
   readonly attestedOwners?: readonly string[]
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
+  /** `browser_csrf` rejection only: the request it judged (absent: none observed). A confirmation's receipt holds its own. */
+  readonly navigatedTarget?: ProofNavigatedTarget
   /**
    * A `query_differential` `true_arm_error` rejection only: `refused` when the target served the benign baseline and
    * refused every mutated arm (a `400` / `422` or an access decision); `undecided` for anything else (a `5xx`, a mix).

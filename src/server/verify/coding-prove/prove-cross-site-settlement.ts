@@ -423,7 +423,10 @@ function settleClickjackingRound(
   })
 }
 
-/** `browser_csrf`: the round's ONE cross-site recording -> `evaluateBrowserCsrf` (relayed unchanged). */
+/**
+ * `browser_csrf`: the round's ONE cross-site recording -> `evaluateBrowserCsrf` (relayed unchanged). Both verdicts carry
+ * the navigated cross-site request as `navigatedTarget`: the cited exchanges are only the `observe` readbacks.
+ */
 function settleCsrfRound(
   core: ProveHostCore,
   state: RoundState,
@@ -441,10 +444,13 @@ function settleCsrfRound(
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
-    const path = entry.path ?? inferPathTemplate(input, state)
-    return rejectedSettlement(path, entry.reasonCode, entry.reason, STAGE)
+    const { navigatedTarget } = entry
+    const path = navigatedTarget?.path ?? inferPathTemplate(input, state)
+    const rejection = rejectedSettlement(path, entry.reasonCode, entry.reason, STAGE)
+    return navigatedTarget === null ? rejection : { ...rejection, navigatedTarget }
   }
-  const path = new URL(entry.record.victim.crossSiteRequest.url).pathname
+  const { navigatedTarget } = entry
+  const { path } = navigatedTarget
   const judged = judgeCrossSiteCsrf(entry.record, crossSiteJudgeOf(core, state))
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
@@ -453,7 +459,7 @@ function settleCsrfRound(
     const isUnsealed =
       judged.reasonCode === ('browser_csrf_custody_unsealed' satisfies BrowserCsrfRejectCode)
     return withRejectFacts(
-      rejectedSettlement(path, code, judged.reason, STAGE),
+      { ...rejectedSettlement(path, code, judged.reason, STAGE), navigatedTarget },
       isUnsealed
         ? {
             kind: 'session_cookie_custody_gap',
@@ -477,6 +483,7 @@ function settleCsrfRound(
       victimStatus: record.victim.crossSiteRequest.status,
       reason: judged.reason,
     },
+    navigatedTarget,
     exchangeIds: entry.readbackExchangeIds,
   })
 }

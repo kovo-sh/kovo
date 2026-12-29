@@ -1,4 +1,4 @@
-/** The surface ledger's one intake of prove verdicts: each lands on the operation its decisive exchange attests. */
+/** The surface ledger's one intake of prove verdicts: each lands on the operation its decisive request attests. */
 import {
   classifyProveSettlement,
   reachedNoProveRound,
@@ -12,6 +12,27 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { attestedOperationOf } from './prove-rejection-disposition.ts'
+import { navigatedTargetOf } from './seam-verdict-target-route.ts'
+
+/** The request a verdict was decided on: a confirmed proof's navigated cross-site one, else its decisive exchange. */
+function sentRequestOf(
+  outcome: ProofScriptOutcome,
+  probeExchangeId: string | null,
+  factLog: Pick<HostFactLog, 'getExchange'>,
+): {
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly actor: string | null
+} | null {
+  const navigated = outcome.confirmed ? navigatedTargetOf(outcome) : null
+  if (navigated !== null)
+    return {
+      origin: navigated.origin,
+      pathAndQuery: navigated.path,
+      actor: navigated.persona,
+    }
+  return probeExchangeId === null ? null : (factLog.getExchange(probeExchangeId) ?? null)
+}
 
 /**
  * Record one final prove verdict on the operation its decisive exchange attests, as the persona that sent it. A verdict no
@@ -32,15 +53,15 @@ export function recordProveVerdict(
   probeExchangeId: string | null,
 ): void {
   if (reachedNoProveRound(outcome)) return bump('surface.prove_outcomes_no_round')
-  const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
+  const sent = sentRequestOf(outcome, probeExchangeId, factLog)
   const operation = attestedOperationOf(outcome)
-  if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
+  if (sent === null || operation === null) return bump('surface.prove_outcomes_unkeyed')
   const verdict = proofSettlementStateOf(outcome)
   const recorded = ledger.recordProve({
-    ...sentSpellingOf(operation, fact.pathAndQuery),
-    origin: fact.origin,
+    ...sentSpellingOf(operation, sent.pathAndQuery),
+    origin: sent.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
-    persona: fact.actor ?? ANONYMOUS_PERSONA,
+    persona: sent.actor ?? ANONYMOUS_PERSONA,
     attestedOwners: outcome.attestedOwners ?? [],
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,

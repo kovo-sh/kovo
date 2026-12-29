@@ -5,7 +5,8 @@
 //   files     everything Kovo writes to `.kovo/` (`lab-files.mjs`), then the copy of the repo the engine reads, if it needs one
 //   validate  `docker compose config --format json` (no blank `KOVO_...` variable, `lab-model.mjs`), then the fail-closed
 //             policy (`lab-compose-policy.mjs`)
-//   build     the engine pulls the Dockerfiles' base images on its normal network (`lab-base-images.mjs`), then
+//   build     (`lab-boot-build.mjs`) the engine pulls the Dockerfiles' base images on its normal network
+//             (`lab-base-images.mjs`), then
 //             `docker compose build <service>` per built service (failures carry that service's build log), with
 //             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
 //             only; the first build learns its hosts, `lab-build-hosts.mjs`) reading those images as named build contexts;
@@ -25,7 +26,7 @@
 //   emulate   send every Emulate service a random credential Kovo never seeded, from inside the Kovo server; any 2xx
 //             fails the boot (`lab-emulate.mjs`: an Emulate that accepts bogus credentials fabricates findings)
 //   register  create/update the local-lab Kovo project (origin approved as its seed) and copy the code read-only
-//             into `/data/repos/<projectId>/local/<repo>` with `docker cp -a -`
+//             into `/data/repos/<projectId>/local/<repo>` (`lab-server-copy.mjs`) with `docker cp -a -`
 //
 // Lab compose runs with a minimal process env (what the engine CLI needs) plus the repo's own `.env.example` / `.env`
 // and the lab's `.kovo/.env` (secrets, never copied or committed) as `--env-file`s, so `${VAR}` in the lab file can
@@ -34,21 +35,17 @@
 import {
   existsSync,
   readFileSync,
-  rmSync,
   statSync,
 } from 'node:fs'
-import { basename, join, posix, win32 } from 'node:path'
+import { basename, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { addNamedAddresses } from './lab-address.mjs'
-import { updateCommand, updateKovo } from './install-behind.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
   blamingDeadEngine,
-  buildkitErrors,
   containerStops,
   diagnoseOutOfMemory,
-  diagnoseRegistryFault,
   existingLabVolumes,
   probeFailureHint,
   reusedVolumesNote,
@@ -56,35 +53,32 @@ import {
   silentEntryHint,
 } from './lab-boot-diagnostics.mjs'
 import {
-  diagnoseBuildBlocks,
   egressOverride,
   groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
-import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
+import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
-import { baseImagesLabel, planBaseImages, stageBaseImages } from './lab-base-images.mjs'
-import { labBuildOverride, labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
-import { buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
-import { stageBuildFolders } from './lab-build-folder.mjs'
+import { planBaseImages } from './lab-base-images.mjs'
+import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
+import { buildLab } from './lab-boot-build.mjs'
+import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
+import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
-import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { LAB_BOOT_WAIT_MS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
-import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
   boundedLogTail,
-  buildFailureLog,
   consentedKovoContainer,
   diagnoseReach,
   joinNetwork,
@@ -106,10 +100,11 @@ import {
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
-import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
+import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
@@ -124,7 +119,6 @@ import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { toWslPath } from './runtime/windows-engine.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
 export {
@@ -133,6 +127,7 @@ export {
   LAB_PROBE_ATTEMPT_TIMEOUT_MS,
   LAB_PROBE_PAUSE_MS,
 } from './lab-network.mjs'
+export { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 export { labDown, labDownAll } from './lab-down.mjs'
 export {
   connectedLabRpc,
@@ -148,146 +143,31 @@ export {
 } from './lab-engine.mjs'
 export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
 
-/** Server data volume layout read by white-box runs: `<KOVO_DATA_DIR>/repos/<projectId>/<owner>/<repo>`. */
-const SERVER_REPOS_DIR = '/data/repos'
-const REPO_OWNER_DIR = 'local'
 /**
- * @typedef {import('./lab-network.mjs').RunResult} RunResult
- * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {'validate' | 'build' | 'start' | 'health' | 'register'} LabBootStage
- * @typedef {import('./lab-boot-diagnostics.mjs').LabBootFixBy} LabBootFixBy who can fix a failure: the agent (edit
- *   the lab compose file, or list the blocked build hosts in `.kovo/lab.json`, and retry), Kovo's own stack (editing the
- *   compose file cannot help), the sandbox's memory (a lighter build, else a bigger sandbox), or a plain retry (network)
- * @typedef {{ name: string, healthy: boolean }} LabService
- * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
- * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
- * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
- * @typedef {import('./lab-repo-config.mjs').LabWarning} LabWarning
- * @typedef {import('./lab-egress.mjs').BlockedHost} BlockedHost
- * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
- * @typedef {import('./lab-build-hosts.mjs').BuildHostsReport} BuildHostsReport
- * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
- * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
- *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
- *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
- *       | import('./lab-address.mjs').AddressWarning)[], blockedHosts: BlockedHost[],
- *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
- *     buildHosts: BuildHostsReport }
- *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
- *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
- *   | { kind: 'lab_file_missing', path: string }
- *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
- *     fixes: import('./lab-network.mjs').KovoFix[], blockedHosts: BlockedHost[], baseImageRegistries: string[], credentialChecks: CredentialCheck[],
- *     buildHosts: BuildHostsReport }
- * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
- *   fails a boot. `fixes`: the commands to run before booting again, empty when only `fixBy` says what to do.
- *   `baseImageRegistries`: the registries the engine pulled the builds' base images from.
- *   `credentialChecks`: every made-up credential Kovo sent the lab's fakes, and whether they refused it.
- *   `buildHosts`: the hosts the image builds are locked to, and those this boot's build learned.
- *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen.
- *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
- * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
- * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
- *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
- * @typedef {{ label: string, step: number, total: number | null }} LabProgress one human-readable boot stage
- * @typedef {{
- *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
- *   service: string | null, port: number | null,
- *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
- *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean, force: boolean,
- *   fetch: import('./lab-clerk.mjs').ClerkFetch,
- * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read
- *   the host path) and names that path: called once, after Kovo's last write to `.kovo/` (`lab-files.mjs`);
- *   `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
- *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
- *   project setup already registered for this repo (reused when the lab record is gone), null when none;
- *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `force`: `--force`,
- *   start every service of the lab again; `fetch` reaches Clerk when the lab runs Clerk in test mode with no keys of the user's
- *   (`lab-clerk.mjs`), and asks registries how large an image is
+ * @typedef {import('./lab-boot-result.mjs').RunResult} RunResult
+ * @typedef {import('./lab-boot-result.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-boot-result.mjs').LabBootStage} LabBootStage
+ * @typedef {import('./lab-boot-result.mjs').LabBootFixBy} LabBootFixBy
+ * @typedef {import('./lab-boot-result.mjs').LabService} LabService
+ * @typedef {import('./lab-boot-result.mjs').FailedLabService} FailedLabService
+ * @typedef {import('./lab-boot-result.mjs').LabEntryCandidate} LabEntryCandidate
+ * @typedef {import('./lab-boot-result.mjs').ExternalService} ExternalService
+ * @typedef {import('./lab-boot-result.mjs').LabWarning} LabWarning
+ * @typedef {import('./lab-boot-result.mjs').BlockedHost} BlockedHost
+ * @typedef {import('./lab-boot-result.mjs').EgressReport} EgressReport
+ * @typedef {import('./lab-boot-result.mjs').BuildHostsReport} BuildHostsReport
+ * @typedef {import('./lab-boot-result.mjs').CredentialCheck} CredentialCheck
+ * @typedef {import('./lab-boot-result.mjs').LabBootResult} LabBootResult
+ * @typedef {import('./lab-boot-result.mjs').LabRpc} LabRpc
+ * @typedef {import('./lab-boot-result.mjs').EnableLocalLab} EnableLocalLab
+ * @typedef {import('./lab-boot-result.mjs').LabProgress} LabProgress
+ * @typedef {import('./lab-boot-result.mjs').LabBootInput} LabBootInput
+ * @typedef {import('./lab-boot-result.mjs').LabCtx} LabCtx
+ * @typedef {import('./lab-boot-result.mjs').BootSink} BootSink
+ * @typedef {import('./lab-boot-result.mjs').LabBootSecrets} LabBootSecrets
  * @typedef {import('./lab-record.mjs').LabRestoreSpec} LabRestoreSpec
  * @typedef {import('./lab-record.mjs').LabRecord} LabRecord
- * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
- *   runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
  * @typedef {import('./lab-down.mjs').LabDownResult} LabDownResult
- */
-
-/**
- * @param {LabBootStage} stage @param {LabBootFixBy} fixBy @param {FailedLabService[]} services @param {string} hint
- * @param {import('./lab-network.mjs').KovoFix[]} fixes @returns {LabBootResult}
- */
-function failed(stage, fixBy, services, hint, fixes = []) {
-  return {
-    kind: 'failed', stage, fixBy, services, hint, fixes, blockedHosts: [], baseImageRegistries: [], credentialChecks: [],
-    buildHosts: { kind: 'not_built' },
-  }
-}
-
-/** The failure of a build of Kovo's own fake-vendor image. @param {LabCtx} ctx @param {string} name @param {FailedLabService[]} services */
-function ownBuildFailed(ctx, name, services) {
-  const hint =
-    `Building ${name} failed. It is Kovo's own image for the fake vendors, not a mistake in the lab file: change nothing ` +
-    'there. The log tail shows the error. The build downloads packages from the npm registry, so first check this ' +
-    "computer's network (proxy, VPN, firewall) and run `kovo lab boot --json` again. If it fails the same way, " +
-    `${updateKovo(ctx, 'then boot the lab again')}.`
-  const update = updateCommand(ctx)
-  const fixes = update.kind === 'pinned'
-    ? []
-    : [{ text: 'Update Kovo, if the network works and the build still fails', command: update.command }]
-  return failed('build', 'kovo', services, hint, fixes)
-}
-
-/** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
-export function engineJoin(root, segments) {
-  return (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix).join(root, ...segments)
-}
-
-/**
- * Hint for an origin Kovo cannot reach, from resolved vs expected addresses: only a name that resolves to the entry
- * container makes the listener the agent's problem.
- * @param {import('./lab-network.mjs').ReachDiagnosis} reach @param {{ origin: string, service: string,
- *   port: number | string, reason: string, retry: string }} what
- * @returns {{ fixBy: LabBootFixBy, hint: string }}
- */
-export function unreachableHint(reach, what) {
-  const head = `Kovo cannot reach ${what.origin} from its network (${what.reason}).`
-  switch (reach.kind) {
-    case 'resolves_to_app':
-      return {
-        fixBy: 'compose_file',
-        hint:
-          `${head} ${reach.alias} resolves to ${reach.expected}, the ${what.service} container, so nothing answers on port ` +
-          `${what.port}: make ${what.service} listen on 0.0.0.0:${what.port}, or pass --service/--port for the right entry, then retry.`,
-      }
-    case 'resolves_elsewhere':
-      return {
-        fixBy: 'kovo',
-        hint:
-          `${head} ${reach.alias} resolves to ${reach.resolved.join(', ') || 'no address'} inside Kovo, but ${what.service} is at ` +
-          `${reach.expected ?? 'no address'} on the lab network. This is a Kovo networking problem, not your lab file: ${what.retry}.`,
-      }
-    case 'unknown':
-      return {
-        fixBy: 'compose_file',
-        hint:
-          `${head} Kovo could not compare addresses (${reach.detail}). Check that ${what.service} is running and listens on ` +
-          `0.0.0.0:${what.port}, then retry.`,
-      }
-    default:
-      throw new Error(`unexpected reach diagnosis ${JSON.stringify(reach)}`)
-  }
-}
-
-/**
- * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null,
- *   registries: string[], credentialChecks: CredentialCheck[], buildHosts: BuildHostsReport }} BootSink what a ready and
- *   a failed boot both report, filled as the boot goes: the build gate's report, the compose binding plus the `compose up`
- *   override (which defines the runtime gate service) once each gate ran, the base images' registries once pulled, the
- *   fakes' credential checks, and the build hosts once the builds ended
- */
-
-/**
- * @typedef {{ lab: import('./lab-repo-config.mjs').LabSecret[], clerk: import('./lab-repo-config.mjs').LabSecret[],
- *   clerkFrom: string }} LabBootSecrets every value to scrub from the result; `clerkFrom`: where the Clerk keys live
  */
 
 /**
@@ -411,97 +291,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const labNetworks = Object.keys(model.networks ?? {})
   const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
-  const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
-  const net = plan.subnets.build
-  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages }, missing =>
-    stage(baseImagesLabel(baseImages.refs, missing)),
-  )
-  if (pulled.kind === 'failed') {
-    const services = [{ name: 'base images', healthy: false, logTail: pulled.logTail }]
-    if (pulled.fixBy === 'this_computer') return failed('build', pulled.fixBy, services, pulled.reason)
-    const fault = diagnoseRegistryFault('Pulling the base images', pulled.logTail.join('\n'))
-    if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
-    return failed('build', pulled.fixBy, services, pulled.reason)
+  const toBuild = {
+    files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts,
+    net: plan.subnets.build, stage, outOfMemory,
   }
-  egress.registries = baseImages.registries
-  const dir = join(pulled.dir, 'dockerfiles')
-  const engineDir = source.kind === 'distro' ? toWslPath(dir) : dir
-  const folders = await stageBuildFolders(model, { root: labRoot, hostRoot: repoDir, shown, git, dir, engineDir })
-  if (folders.kind === 'failed') {
-    rmSync(pulled.dir, { recursive: true, force: true })
-    return failed('build', folders.fixBy, [], redactText(folders.reason))
-  }
-  const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
-  const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, reach, fakedHosts: [...faked], net,
-    deadline: gateDeadline,
-  })
-  if (gate?.kind === 'failed') {
-    rmSync(pulled.dir, { recursive: true, force: true })
-    const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
-    return failed('build', 'kovo', logs, gate.reason)
-  }
-  // The base images' layouts as named build contexts (`lab-base-images.mjs`), the Dockerfiles with their ignore files and the
-  // lab's own names for what is built (`lab-image-names.mjs`), on stdin like the `up` override.
-  const buildInput = Buffer.from(labBuildOverride(pulled.override, model, names, folders.dockerfiles))
-  let ended = /** @type {{ report: EgressReport, hosts: BuildHostsReport } | null} */ (null)
-  /** Remove the builder and its gate and settle the build hosts, once. @param {boolean} completed every image was built */
-  const endBuild = async completed => {
-    if (gate === null || ended !== null) return ended
-    const report = await stopLabBuild(engine, gate)
-    const hosts = settleBuildHosts(repoDir, reach, { allow: gate.gate.allow, reached: report.reached, completed })
-    egress.reports.push(report)
-    egress.buildHosts = hosts
-    return (ended = { report, hosts })
-  }
-  const given = [...secrets.lab, ...secrets.clerk].map(s => s.value)
-  const mask = valueMask([...labModelValues(model), ...given, ...(gate === null ? [] : [gate.gate.proxy])])
-  const readDownloads = gate === null ? null : buildDownloads(engine, gate)
-  try {
-    for (const name of builds) {
-      const subject = buildSubject(model, name, labRoot)
-      const base = stage(buildLabel(subject))
-      const flags = [...(gate?.buildArgs ?? []), name]
-      const emulated = sidecars.includes(name)
-      const heartbeat = { report: input.onProgress, base, emulate: emulated, now: ctx.now, subject, mask, readDownloads }
-      const built = await withBuildHeartbeat(heartbeat, onLine =>
-        lab(['-f', '-', 'build', ...flags], { input: buildInput, onLine }),
-      )
-      if (built.code !== 0) {
-        const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
-        const oom = await outOfMemory(`Building ${name}`, [output(built)], null)
-        if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
-        const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
-        if (builder?.kind === 'builder_failed')
-          return failed('build', 'kovo', [...services, { name: 'kovo-builder', healthy: false, logTail: builder.logTail }], builder.reason)
-        // A download the gate blocked is not the lab file's fault: read what it blocked first.
-        const end = await endBuild(false)
-        const buildHosts = end?.hosts.kind === 'learned' ? end.hosts.hosts : reach.hosts
-        const own = kovoEmulateBuild(model.services[name])
-        // The gate's report covers every build of this boot: Kovo's own image counts only the hosts its own log names.
-        const attempts = (end?.report.attempts ?? []).filter(a => !own || output(built).includes(a.host))
-        const blocks = end === null
-          ? null
-          : diagnoseBuildBlocks({ ...end.report, attempts }, { service: name, log: output(built), faked: fakedHosts, buildHosts })
-        if (blocks !== null && blocks.kind !== 'none')
-          return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
-        const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
-        if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
-        if (own) return ownBuildFailed(ctx, name, services)
-        // A path the build put together itself (`$DIR/build.sh`) is one that Kovo could not see.
-        const unseen = folders.dockerfiles[name] !== undefined && output(built).includes('.kovo/')
-          ? ' If the log misses a file in .kovo/: an image gets only those whose path (`.kovo/<file>`) the Dockerfile, the lab ' +
-            "file or the app's code names, and never Kovo's own (`.env`, `lab.json`, the lab file)."
-          : ''
-        const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.${unseen}`
-        return failed('build', 'compose_file', services, hint)
-      }
-    }
-    await endBuild(true)
-  } finally {
-    await endBuild(false)
-    rmSync(pulled.dir, { recursive: true, force: true })
-  }
+  const built = await buildLab(ctx, input, toBuild, secrets, egress)
+  if (built.kind === 'failed') return built
 
   if (supabase.kind === 'on') {
     const pulling = stage('checking the Supabase images')
@@ -739,48 +534,4 @@ async function bootLab(ctx, input, secrets, egress) {
 export function readyServices(states) {
   const done = s => s.state === 'exited' && s.exitCode === 0
   return states.map(s => ({ name: s.service, healthy: (s.state === 'running' && (s.health === '' || s.health === 'healthy')) || done(s) }))
-}
-
-/**
- * Replace `/data/repos/<projectId>` with a fresh snapshot owned by the server user.
- * @returns {Promise<{ kind: 'copied', files: number } | { kind: 'failed', reason: string }>}
- */
-async function copyRepo(ctx, engine, id, repoDir, projectId) {
-  const listed = await listRepoFiles(repoDir, args => ctx.runner('git', args, {}))
-  if (listed.kind === 'failed') return { kind: 'failed', reason: redactText(listed.reason) }
-  const uid = await engine.docker(['exec', id, 'id', '-u'])
-  const gid = await engine.docker(['exec', id, 'id', '-g'])
-  if (
-    uid.code !== 0 ||
-    gid.code !== 0 ||
-    !/^\d+$/.test(uid.stdout.trim()) ||
-    !/^\d+$/.test(gid.stdout.trim())
-  ) {
-    return { kind: 'failed', reason: 'Kovo could not read its server user id to copy the code.' }
-  }
-  const dest = `${SERVER_REPOS_DIR}/${projectId}`
-  for (const args of [
-    ['rm', '-rf', dest],
-    ['mkdir', '-p', `${dest}/${REPO_OWNER_DIR}`],
-  ]) {
-    const res = await engine.docker(['exec', id, ...args])
-    if (res.code !== 0)
-      return { kind: 'failed', reason: `Kovo could not prepare ${dest}: ${lastLine(res)}` }
-  }
-  const prefix =
-    basename(repoDir)
-      .replace(/[^A-Za-z0-9_.-]/g, '_')
-      .replace(/^\.+/, '_')
-      .slice(0, 128) || 'app'
-  const tar = repoTar(repoDir, listed.files, {
-    prefix,
-    uid: Number(uid.stdout.trim()),
-    gid: Number(gid.stdout.trim()),
-  })
-  const res = await engine.docker(['cp', '-a', '-', `${id}:${dest}/${REPO_OWNER_DIR}`], {
-    input: tar,
-  })
-  if (res.code !== 0)
-    return { kind: 'failed', reason: `Copying the code into Kovo failed: ${lastLine(res)}` }
-  return { kind: 'copied', files: listed.files.length }
 }
