@@ -82,7 +82,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     running.add(forkId)
     return pooledLaunch(
       {
-        ...{ forkId, backend: 'cloned_server', connections: [] as never },
+        ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
         ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
         fsSentinel: { kind: 'not_armed' },
       },
@@ -95,7 +95,6 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
   const pool = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
-    primaryIdOf: () => undefined,
     label: 'lab fork',
     now: () => sim.clock,
     start: async () => ({ kind: 'ready' }),

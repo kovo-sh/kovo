@@ -51,9 +51,15 @@ import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import {
+  hostAttachForks,
+  hostBootedForks,
+  FRESH_STATE,
+  NO_SIBLINGS,
+} from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -242,7 +248,6 @@ async function booted(t: TestContext, gone: readonly string[]) {
     primaryData: VOLUME,
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir: b.dir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
@@ -338,9 +343,18 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
     const live = { live: LIVE_PG, networkName: NETWORK, fronts: () => [], signal: signal() }
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, live)
-    const servers = [{ spec, volume: 'kovo-lab-pgs0-0011aabbccdd', adapter: PG_ADAPTER }]
+    const volume = 'kovo-lab-pgs0-0011aabbccdd'
+    const digest = sha256OfParts([volume])
+    const servers = [{ spec, volume, adapter: PG_ADAPTER, digest }]
     const resolver = { kind: 'engine_internal' } as const
-    const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
+    const input = {
+      runId: RUN,
+      servers,
+      peers: [],
+      resolver,
+      ...NO_SIBLINGS,
+      readyTimeoutMs: 3_000,
+    }
     const ledger: ForkLedger = { runId: RUN, created: [] }
     return startForkIsolation(
       hostForkIo({ docker, exec, supervisor }),

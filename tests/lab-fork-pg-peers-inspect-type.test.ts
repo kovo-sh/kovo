@@ -33,6 +33,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 const RUN_ID = 'run-pit'
 const LIVE_NET = 'app-a_default'
@@ -111,6 +112,7 @@ async function stack(t: TestContext) {
       networkName: LIVE_NET,
       primary: PRIMARY,
       servers: [s0],
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set(),
       signal: signal(),
     })
@@ -124,6 +126,8 @@ function relisting(then: Record<string, unknown>): Answer {
   return argv => (listsLiveNet(argv) && ++listings > 1 ? JSON.stringify(then) : undefined)
 }
 
+const NO_PEERS = { bridgeable: [], freezable: [], unreachable: [], unattested: [] }
+
 test('container inspects are typed, so an engine resolving a bare id as an image still attests the relay', async t => {
   const s = await stack(t)
   /** Podman's Docker-compatible API: an untyped inspect of a 64-hex id falls through to an image lookup. */
@@ -132,7 +136,7 @@ test('container inspects are typed, so an engine resolving a bare id as an image
       throw new Error(`normalizing image: normalizing name "${argv.at(-1)}": invalid repository`)
     return undefined
   }
-  assert.deepEqual(await s.attest(podman), { bridgeable: [], unreachable: [], unattested: [] })
+  assert.deepEqual(await s.attest(podman), NO_PEERS)
   const inspected = s.calls.filter(a => a[0] === 'inspect')
   assert.deepEqual(inspected, [
     ['inspect', '--type', 'container', '--format', '{{json .}}', RELAY_ID],
@@ -160,7 +164,7 @@ test('a vanished peer is skipped after one fresh listing without it', async t =>
   const attested = await s.attest(argv =>
     inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
   )
-  assert.deepEqual(attested, { bridgeable: [], unreachable: [], unattested: [] })
+  assert.deepEqual(attested, NO_PEERS)
   assert.equal(s.calls.filter(listsLiveNet).length, 2)
 })
 
@@ -208,8 +212,7 @@ test('a listed peer whose inspect names no endpoint on the network stays unattes
       : undefined,
   )
   assert.deepEqual(attested, {
-    bridgeable: [],
-    unreachable: [],
+    ...NO_PEERS,
     unattested: [`${RELAY} (no endpoint on ${LIVE_NET})`],
   })
 })
@@ -237,7 +240,7 @@ for (const connected of [true, false])
       s.io,
       {
         ...{ runId: RUN_ID, servers: [s.s0], peers: [], resolver: { kind: 'engine_internal' } },
-        ...{ readyTimeoutMs: 2_000, signal: signal() },
+        ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
       },
       ledger,
     )

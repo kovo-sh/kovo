@@ -76,29 +76,36 @@ const CLONED_SERVER_ADAPTERS: readonly ClonedServerAdapter[] = [
  */
 export type PgServerFronts = (serverNames: readonly string[]) => readonly string[]
 
-/** A run's frozen live servers: none (a SQLite universe, or an engine no adapter clones), or one `S_0` each. */
-export type PgForkRunServers =
+/** One live server as its adapter reads it: enough to plan a fork of it, and nothing of it is copied yet. */
+export interface LiveForkServer extends Pick<ClonedServerS0, 'spec' | 'adapter'> {
+  /** Every attested client identity of the server (the spec's own included). */
+  readonly identities: readonly ClonedServerLive[]
+}
+
+/** Every live server of a selected universe; none unless every member's engine has an adapter (else: a SQLite universe). */
+export type LiveForkServers =
   | { readonly kind: 'none' }
-  | { readonly kind: 'frozen'; readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]] }
+  | { readonly kind: 'servers'; readonly servers: readonly [LiveForkServer, ...LiveForkServer[]] }
 
 /**
- * Freeze every live server of a selected universe through its engine's registered adapter (each grouped by container,
- * inspected through its first member's identity, every member's identity attested to the freeze): none unless every
- * member's engine has one. A failure drops every `S_0` frozen so far before it rejects.
+ * Read every live server of a selected universe through its engine's registered adapter: each grouped by container and
+ * inspected through its first member's identity.
  */
-export async function freezeClonedForkServers(
-  io: ForkIo,
+export async function inspectForkServers(
+  io: Pick<ForkIo, 'live'>,
   input: {
-    readonly runId: string
     readonly live: LabUniverseMembers
     readonly networkName: string
     readonly fronts: PgServerFronts
     readonly signal: AbortSignal
   },
-): Promise<PgForkRunServers> {
+): Promise<LiveForkServers> {
   const servers = new Map<
     string,
-    { readonly adapter: ClonedServerAdapter; readonly identities: ClonedServerLive[] }
+    {
+      readonly adapter: ClonedServerAdapter
+      readonly identities: [ClonedServerLive, ...ClonedServerLive[]]
+    }
   >()
   for (const conn of input.live) {
     const found = clonedServerAdapterFor(CLONED_SERVER_ADAPTERS, conn)
@@ -113,35 +120,46 @@ export async function freezeClonedForkServers(
       )
     else group.identities.push(identity)
   }
-  const frozen: ClonedServerS0[] = []
+  const inspected: LiveForkServer[] = []
+  for (const { adapter, identities } of servers.values()) {
+    const [live] = identities
+    const spec = await inspectClonedServerSpec(adapter, io.live.exec, { ...input, live })
+    inspected.push({ adapter, identities, spec })
+  }
+  const [head, ...rest] = inspected
+  return head === undefined ? { kind: 'none' } : { kind: 'servers', servers: [head, ...rest] }
+}
+
+/**
+ * Freeze each of `servers`, every member's identity attested to the freeze. A failure drops every `S_0` frozen so far
+ * before it rejects.
+ */
+export async function freezeClonedForkServers(
+  io: ForkIo,
+  input: {
+    readonly runId: string
+    readonly servers: readonly [LiveForkServer, ...LiveForkServer[]]
+    readonly signal: AbortSignal
+  },
+): Promise<readonly [ClonedServerS0, ...ClonedServerS0[]]> {
   const { runId, signal } = input
+  const [first, ...others] = input.servers
+  const freeze = ({ adapter, spec, identities }: LiveForkServer): Promise<ClonedServerS0> =>
+    freezeServerS0(adapter, io, { runId, spec, identities, signal })
+  const frozen: [ClonedServerS0, ...ClonedServerS0[]] = [await freeze(first)]
   try {
-    for (const { adapter, identities } of servers.values()) {
-      const [live] = identities
-      if (live === undefined) continue
-      const spec = await inspectClonedServerSpec(adapter, io.live.exec, { ...input, live })
-      frozen.push(await freezeServerS0(adapter, io, { runId, spec, identities, signal }))
-    }
+    for (const server of others) frozen.push(await freeze(server))
   } catch (err) {
-    await dropAll(io, input.runId, frozen).catch((dropErr: unknown) => {
+    await dropClonedForkServers(io, runId, frozen).catch((dropErr: unknown) => {
       throw new AggregateError([err, dropErr], 'lab fork: S_0 freeze and its drop both failed')
     })
     throw err
   }
-  const [head, ...rest] = frozen
-  return head === undefined ? { kind: 'none' } : { kind: 'frozen', servers: [head, ...rest] }
+  return frozen
 }
 
 /** Remove every frozen `S_0` volume of a run (after its forks are gone), rejecting with every failure. */
 export async function dropClonedForkServers(
-  io: ForkIo,
-  runId: string,
-  servers: PgForkRunServers,
-): Promise<void> {
-  if (servers.kind === 'frozen') await dropAll(io, runId, servers.servers)
-}
-
-async function dropAll(
   io: ForkIo,
   runId: string,
   frozen: readonly ClonedServerS0[],
@@ -162,9 +180,21 @@ export type IsolatedForkAdmission =
       readonly detail: string
     }
 
+/** The live siblings of a target `S_0` has to hold, and the live peers every fork's bridge carries; or a refusal. */
+export type ForkSiblingPlan =
+  | {
+      readonly kind: 'planned'
+      readonly siblings: readonly string[]
+      readonly peers: readonly PgForkBridgePeer[]
+    }
+  | RefusedFinding
+
 /** One admission; a refusal is not standing until the containers it cites are attested ({@link standingOnPrimary}). */
 type ForkIsolationSurvey =
-  | Extract<IsolatedForkAdmission, { readonly kind: 'admitted' }>
+  | (Extract<IsolatedForkAdmission, { readonly kind: 'admitted' }> & {
+      /** Live siblings `S_0` does not hold. */
+      readonly unfrozen: PgForkPeerAttestation['freezable']
+    })
   | ForkIsolationRefusal
 type ForkIsolationRefusal =
   | { readonly kind: 'refused'; readonly refusal: StandingRefusal; readonly detail: string }
@@ -184,7 +214,10 @@ export interface IsolatedForkInput {
   readonly primaryMounts: readonly AttachMount[]
   /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
   readonly replacedMounts: readonly AttachMount[]
-  readonly servers: readonly ClonedServerS0[]
+  /** The live servers `S_0` holds, or will: a plan reads them before any is dumped. */
+  readonly servers: readonly Pick<ClonedServerS0, 'spec'>[]
+  /** Full engine ids of the live siblings `S_0` holds. */
+  readonly siblings: ReadonlySet<string>
   /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
   readonly externalBridgePeerIds: ReadonlySet<string>
   /** The engine's immutable container facts, shared by every admission on it. */
@@ -217,12 +250,44 @@ async function surveyForkIsolation(
   const unattested = [...here.unattested, ...elsewhere.unattested]
   const unreachable = [...here.unreachable, ...elsewhere.unreachable]
   const lost = [...unattested, ...unreachable.map(peer => peer.name)]
-  if (lost.length === 0) return { kind: 'admitted', peers: here.bridgeable }
+  if (lost.length === 0)
+    return { kind: 'admitted', peers: here.bridgeable, unfrozen: here.freezable }
   const detail = `its bridge cannot carry ${lost.join(', ')}`
   if (unattested.length > 0) return unsettled('fork_peers_unattested', detail)
   const claim = { reason: 'fork_peers_unreachable', found: unreachable } as const
   const refusal = { proof: 'peers', claims: [claim] } as const
   return { kind: 'refused', refusal, detail }
+}
+
+/** What the target's `S_0` has to hold beside its databases, read before any of it is frozen (`siblings` is empty). */
+export async function planForkSiblings(
+  io: Pick<ForkIo, 'live'>,
+  input: IsolatedForkInput,
+): Promise<ForkSiblingPlan> {
+  const survey = await surveyForkIsolation(io, input)
+  switch (survey.kind) {
+    case 'admitted': {
+      const siblings = survey.unfrozen.map(({ containerId }) => containerId)
+      return { kind: 'planned', siblings, peers: survey.peers }
+    }
+    case 'unsettled':
+      return survey
+    case 'refused':
+      return settleRefusal(io, input, survey.refusal)
+    default:
+      return assertNever(survey)
+  }
+}
+
+/** A survey over a frozen `S_0`: a sibling it does not hold started later, and no fork has a clone of it. */
+async function surveyFrozen(
+  io: Pick<ForkIo, 'live'>,
+  input: IsolatedForkInput,
+): Promise<ForkIsolationSurvey> {
+  const survey = await surveyForkIsolation(io, input)
+  if (survey.kind !== 'admitted' || survey.unfrozen.length === 0) return survey
+  const names = survey.unfrozen.map(({ name }) => name).join(', ')
+  return unsettled('fork_peers_unattested', `S_0 holds no copy of ${names}`)
 }
 
 /** What one survey reads, but the engine it asks and the mount cache it fills. */
@@ -285,7 +350,7 @@ function startDueSurvey(lane: SurveyLane): void {
   lane.next = null
   survey.startedAt = performance.now()
   const live = { endpoint: { kind: 'host' }, exec } as const
-  void surveyForkIsolation({ live }, { ...scope, mountCache, signal: survey.abort.signal })
+  void surveyFrozen({ live }, { ...scope, mountCache, signal: survey.abort.signal })
     .finally(() => {
       survey.endedAt = performance.now()
     })
@@ -357,7 +422,7 @@ async function admission(
   ask: SurveyAsk,
 ): Promise<IsolatedForkAdmission> {
   const survey = await nextForkSurvey(io, input, ask)
-  if (survey.kind === 'admitted') return survey
+  if (survey.kind === 'admitted') return { kind: 'admitted', peers: survey.peers }
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
     survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey

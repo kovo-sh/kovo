@@ -32,6 +32,7 @@ import {
   FRESH_FORK_POD,
   pooledLaunch,
   FRESH_STATE,
+  testForkSql,
 } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -53,10 +54,10 @@ function exploreLab(forkable: boolean) {
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
-      forkability: forkable ? forkableAtS0 : refusedAtS0('no_lab_db'),
+      forkability: forkable ? forkableAtS0 : refusedAtS0('engine_unforkable'),
       fork: async () => {
         await Promise.resolve()
-        if (!forkable) return { kind: 'unavailable', reason: 'no_lab_db' }
+        if (!forkable) return { kind: 'unavailable', reason: 'engine_unforkable' }
         return {
           kind: 'forked',
           fork: {
@@ -184,7 +185,6 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       s0: new S0Ledger(),
       originOf: () => 'http://127.0.0.1:3000',
-      primaryIdOf: () => undefined,
       label: 'lab fork',
       now: () => performance.now(),
       start: async () => ({ kind: 'ready' }),
@@ -205,7 +205,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
               origin: ORIGIN,
               containerName: `c-${at}`,
             },
-            connections: [{ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }],
+            sql: testForkSql({ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }),
             fsSentinel: { kind: 'not_armed' },
           },
           async () => {},

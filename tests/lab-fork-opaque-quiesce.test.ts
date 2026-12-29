@@ -1,6 +1,7 @@
 /**
  * The engine-blind `S_0` freeze of live siblings (`lab-fork-opaque-sibling.ts`) on a real engine: a journaled writer is
- * copied as one instant, two runs never pause it at once, and an abort, a refusal or a SIGKILL never leaves it paused.
+ * copied as one instant, two runs never pause it at once, and an abort, a refusal or a SIGKILL never leaves it paused. The app's
+ * own mounts are copied under the same pause, and a fork isolation starts from those copies.
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS the cases; unset, they are
  * named skips. The fast tier's per-case wall cap would kill a real freeze on a loaded host and leave its live sibling
@@ -23,13 +24,17 @@ import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
-import { hostForkIo, stopForkIsolation } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import {
+  hostForkIo,
+  startForkIsolation,
+  stopForkIsolation,
+} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { startOpaqueSiblingClones } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import {
   dropOpaqueS0,
   freezeOpaqueSiblings,
-  startOpaqueSiblingClones,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import type {
   FreezeInput,
@@ -94,6 +99,9 @@ function isOneInstant(slots: readonly number[]): boolean {
     slots.slice(boundary).every(value => value === last)
   )
 }
+
+/** An app with nothing to copy is neither read nor paused. */
+const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
 
@@ -181,7 +189,7 @@ async function rig(t: TestContext): Promise<Rig> {
     input: (containerIds, over = {}) => ({
       ...{ runId, containerIds, networkName: network, helperImage: IMAGE },
       ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
-      signal: AbortSignal.timeout(60_000),
+      ...{ app: NO_APP_MOUNTS, sentinel: undefined, signal: AbortSignal.timeout(60_000) },
       ...over,
     }),
     leftovers: async (id = runId) => {
@@ -259,7 +267,10 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     await raw(['network', 'create', '--internal', forkNetwork])
     t.after(() => raw(['network', 'rm', forkNetwork]))
     const ledger: ForkLedger = { runId: r.runId, created: [] }
-    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
+    const start = {
+      ...{ siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} },
+      readyTimeoutMs: 30_000,
+    }
     const signal = AbortSignal.timeout(60_000)
     const [clone] = await startOpaqueSiblingClones(hostForkIo(io), { ...start, signal }, ledger)
     assert.ok(clone)
@@ -281,6 +292,59 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const changed = frozen(await freezeOpaqueSiblings(io, r.input([id])))
     assert.notEqual(changed.digest, s0.digest)
     await dropOpaqueS0(io, r.runId, changed.held)
+    assert.deepEqual(await r.leftovers(), [])
+    assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
+  })
+
+  test('the app stands still with its sibling, and a fork isolation starts from both copies', async t => {
+    const r = await rig(t)
+    const busy = { flags: ['--env', 'BUSY=1'] }
+    const [app, sibling] = [await r.sibling(busy), await r.sibling(busy)]
+    let pausedTogether = false
+    const io = r.io(async args => {
+      if (isCopy(args) && args.some(arg => arg.includes(app.volume)))
+        pausedTogether = (await isPaused(app.id)) && (await isPaused(sibling.id))
+    })
+    const mount = {
+      kind: 'volume',
+      name: app.volume,
+      target: '/home/node',
+      readOnly: false,
+    } as const
+    const input = r.input([sibling.id], {
+      app: { id: app.id, user: '1000:1000', mounts: [mount] },
+    })
+    const s0 = frozen(await freezeOpaqueSiblings(io, input))
+    assert.ok(pausedTogether, 'both were paused while the app mount was copied')
+    assert.deepEqual([await isPaused(app.id), await isPaused(sibling.id)], [false, false])
+    const [copied] = s0.appMounts
+    assert.deepEqual(copied?.live, mount)
+    const kept = `${copied?.volume},volume-subpath=kovo-clone`
+    const before = await readSlots(kept)
+    assert.ok(before.every(isOneInstant), 'torn app mount')
+
+    const ledger: ForkLedger = { runId: r.runId, created: [] }
+    const forkIo = hostForkIo(io)
+    const isolation = await startForkIsolation(
+      forkIo,
+      {
+        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+        ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000 },
+        signal: AbortSignal.timeout(60_000),
+      },
+      ledger,
+    )
+    const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
+    const dialer = ['run', '--rm', ...HARDENED, '--network', isolation.network]
+    assert.equal(await raw([...dialer, '--user', '1000:1000', IMAGE, 'node', '-e', dial]), 'live')
+    assert.deepEqual(
+      isolation.siblings.map(({ live }) => live.id),
+      [sibling.id],
+    )
+    await stopForkIsolation(forkIo, ledger)
+    assert.deepEqual(ledger.created, [])
+    assert.deepEqual(await readSlots(kept), before, 'no live write and no fork reached S_0')
+    await dropOpaqueS0(io, r.runId, s0.held)
     assert.deepEqual(await r.leftovers(), [])
     assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
   })
@@ -367,6 +431,8 @@ await freezeOpaqueSiblings(
   },
   {
     ...${JSON.stringify({ runId: r.runId, containerIds: [id], networkName: r.network, helperImage: IMAGE })},
+    app: ${JSON.stringify(NO_APP_MOUNTS)},
+    sentinel: undefined,
     host: LOCAL_CONTAINER_HOST,
     mountCache: new LabForkMountCache(),
     signal: new AbortController().signal,

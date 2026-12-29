@@ -1,6 +1,6 @@
 /**
  * A sibling that keys its on-disk state by its own host name (as a message broker names its data directory after its
- * node) must find that state again in its clone: the clone of `lab-fork-opaque-sibling.ts` keeps the live host name.
+ * node) must find that state again in its clone: the clone of `lab-fork-opaque-clone.ts` keeps the live host name.
  *
  * Gate: as `lab-fork-opaque-quiesce.test.ts`, only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image
  * fails. Every container is `--cap-drop ALL`, `no-new-privileges`, on an `--internal` bridge (SANDBOX-RULE).
@@ -20,11 +20,11 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import { hostForkIo, stopForkIsolation } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { startOpaqueSiblingClones } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import {
   dropOpaqueS0,
   freezeOpaqueSiblings,
-  startOpaqueSiblingClones,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
@@ -112,13 +112,15 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const outcome = await freezeOpaqueSiblings(io, {
     ...{ runId, containerIds: [id], networkName: network, helperImage: IMAGE, signal },
     ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
+    ...{ app: { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }, sentinel: undefined },
   })
   if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
   const { siblings, held } = outcome.s0
   cleanup.defer(() => dropOpaqueS0(io, runId, held))
   const ledger: ForkLedger = { runId, created: [] }
   cleanup.defer(async () => void (await stopForkIsolation(hostForkIo(io), ledger)))
-  const start = { siblings, network: forkNetwork, helperImage: IMAGE, env: {}, signal }
+  const clones = { siblings, network: forkNetwork, helperImage: IMAGE, env: {}, signal }
+  const start = { ...clones, readyTimeoutMs: 30_000 }
   const [clone] = await startOpaqueSiblingClones(hostForkIo(io), start, ledger)
   assert.ok(clone)
   return { id, live, clone: await ask(clone.container, 'get') }

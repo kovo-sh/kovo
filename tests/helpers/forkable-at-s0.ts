@@ -53,7 +53,6 @@ const besidePeer = { ...primary, kind: 'primary_with_peers', peers: [service('ap
 const TOPOLOGY: StandingTopologyByReason = {
   run_has_no_lab: { kind: 'no_lab_bound' },
   engine_unforkable: primary,
-  no_lab_db: primary,
   db_connections_ambiguous: primary,
   db_env_unrewritable: primary,
   live_mount_shared: besidePeer,

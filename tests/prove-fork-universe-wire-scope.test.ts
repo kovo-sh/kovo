@@ -31,7 +31,12 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import {
   activeDialOf,
   roundUniverseUseOf,
@@ -62,7 +67,7 @@ function harness(round: 0 | 1 = 1) {
         kind: 'forked',
         fork: pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_s0', origin: FORK_ORIGIN, connections: [connection] },
+            ...{ forkId, backend: 'sqlite_s0', origin: FORK_ORIGIN, sql: testForkSql(connection) },
             ...{ containerName: connection.container, fsSentinel: { kind: 'not_armed' } },
           },
           async () => {},

@@ -150,7 +150,7 @@ describe('parseNetworkInspectContainers', () => {
 
 describe('lab sensors over both engines', () => {
   for (const engine of ['docker', 'podman'] as const) {
-    it(`${engine}: fork peers bridge only the run relay and refuse the unlabelled sibling`, async () => {
+    it(`${engine}: fork peers bridge only the run relay; the unlabelled sibling is for S_0 to hold`, async () => {
       const exec = {
         run: engineCli(engine, containersJson(engine, HOSTS)),
         readSession: HERMETIC_READS,
@@ -161,12 +161,14 @@ describe('lab sensors over both engines', () => {
           networkName,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         })
         assert.deepEqual(attested, {
           bridgeable: [RELAY_PEER],
-          unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+          freezable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+          unreachable: [],
           unattested: [],
         })
       }
@@ -181,13 +183,15 @@ describe('lab sensors over both engines', () => {
           networkName: NETWORK,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         },
       )
       assert.deepEqual(attested, {
         bridgeable: [RELAY_PEER],
-        unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+        freezable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+        unreachable: [],
         unattested: [],
       })
     })
@@ -221,6 +225,7 @@ describe('lab sensors over both engines', () => {
           networkName: NETWORK,
           primary: { name: PRIMARY.name, id: PRIMARY.id },
           servers: [],
+          siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           signal: signal(),
         },

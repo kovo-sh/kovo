@@ -15,6 +15,7 @@ import {
   attachedStack,
   DATA_MOUNT,
   isForkRun,
+  isOwnCopy,
   isStateCopy,
   isVolumeCreate,
   nameOfRun,
@@ -77,7 +78,11 @@ test('an S_0 volume the engine created before its CLI failed is removed with the
   await assertNothingLeaks(h)
 })
 
-for (const cutBy of ['timeout', 'caller'] as const)
+// The run's `S_0` copy belongs to every fork, so only its own bound ends it; a caller ends the copy of its own fork.
+for (const [cutBy, isCut] of [
+  ['timeout', isStateCopy],
+  ['caller', isOwnCopy],
+] as const)
   test(`a clone helper cut off by its ${cutBy} is force-removed by name before its volume`, async t => {
     t.mock.method(console, 'warn', () => undefined)
     // Only the helper's own two-minute bound is shortened; every other timeout keeps its real length.
@@ -86,22 +91,29 @@ for (const cutBy of ['timeout', 'caller'] as const)
       realTimeout(cutBy === 'timeout' && ms === 120_000 ? 20 : ms),
     )
     const caller = new AbortController()
+    const gone = Promise.withResolvers<void>()
     const h = await attachedStack(t, {
       user: '0:0',
       around: async (argv, answer, bound) => {
-        if (!isStateCopy(argv)) return answer()
+        if (argv[0] === 'container' && argv[1] === 'rm') gone.resolve()
+        if (!isCut(argv)) return answer()
         assert.ok(bound, 'the copy is bounded')
         if (cutBy === 'caller') setImmediate(() => caller.abort(new Error('caller gone')))
-        return new Promise((_, reject) =>
-          bound.addEventListener('abort', () => reject(bound.reason), { once: true }),
-        )
+        // As the real CLI: it ends once its container is gone, or when it is cut off itself.
+        return new Promise((_, reject) => {
+          bound.addEventListener('abort', () => reject(bound.reason), { once: true })
+          void gone.promise.then(() => reject(new Error('the helper was removed')))
+        })
       },
     })
     const forked = h.port.fork(caller.signal, FRESH_STATE)
     if (cutBy === 'timeout')
-      assert.deepEqual(await forked, { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
+      assert.deepEqual(bareRefusal(await forked), {
+        kind: 'unavailable',
+        reason: 'fork_volume_clone_failed',
+      })
     else await assert.rejects(forked, /caller gone/)
-    const helper = nameOfRun(h.calls.find(isStateCopy) ?? [])
+    const helper = nameOfRun(h.calls.find(isCut) ?? [])
     const volume = helper.slice('kovo-lab-volclone-'.length)
     assert.ok(h.pg.volumes.includes(volume), `${helper} is named after its volume`)
     await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(volume)), REAPED)

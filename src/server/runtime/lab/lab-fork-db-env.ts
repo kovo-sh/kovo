@@ -13,6 +13,7 @@ import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
+import type { ForkSqlState } from './lab-s0-universe.ts'
 
 export type LabForkDbEnvRefusal = 'db_env_unrewritable' | 'sqlite_tmpfs_unshareable'
 
@@ -69,8 +70,14 @@ export type LabForkDbEnvRewrite =
     }
   | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
 
-/** A rewrite the fork can launch with. */
-export type LabForkDbEnvLaunch = Exclude<LabForkDbEnvRewrite, { readonly kind: 'refused' }>
+/** What a fork launches with: a rewrite that was not refused, or a primary without a database, its env verbatim. */
+export type LabForkDbEnvLaunch =
+  | Exclude<LabForkDbEnvRewrite, { readonly kind: 'refused' }>
+  | {
+      readonly kind: 'no_database'
+      readonly env: Record<string, string>
+      readonly extraEnv: Record<string, string>
+    }
 
 /** Booted lab: each fork of the primary's volume-backed SQLite gets its own clone of `volume`. */
 export type LabForkSqliteVolumeClone = {
@@ -227,19 +234,19 @@ export function rewriteForkDbEnv(input: {
 }
 
 export type LabForkDbSelection =
-  | { readonly kind: 'selected'; readonly live: LabUniverseMembers }
-  | { readonly kind: 'unavailable'; readonly reason: 'no_lab_db' | 'db_connections_ambiguous' }
+  | { readonly kind: 'selected'; readonly sql: ForkSqlState }
+  | { readonly kind: 'unavailable'; readonly reason: 'db_connections_ambiguous' }
 
 /**
- * The live DBs a fork redirects: a single discovered DB, else every discovered DB when all are server engines (each
- * server is cloned whole, so whichever database a client names is the fork's own; no env value is ever read to choose).
- * A SQLite DB among several (a code-configured SQLite file is reachable without any env value) or a repeated
- * `(server, database)` is ambiguous.
+ * The live DBs a fork redirects: none when none was discovered, a single discovered DB, else every discovered DB when
+ * all are server engines (each server is cloned whole, so whichever database a client names is the fork's own; no env
+ * value is ever read to choose). A SQLite DB among several (a code-configured SQLite file is reachable without any
+ * env value) or a repeated `(server, database)` is ambiguous.
  */
 export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
   const [first, ...rest] = conns
-  if (first === undefined) return { kind: 'unavailable', reason: 'no_lab_db' }
-  if (rest.length === 0) return { kind: 'selected', live: [first] }
+  if (first === undefined) return { kind: 'selected', sql: { kind: 'none' } }
+  if (rest.length === 0) return { kind: 'selected', sql: { kind: 'sql', connections: [first] } }
   const keys = new Set<string>()
   for (const conn of conns) {
     if (!isClonedServerEngine(conn))
@@ -247,7 +254,7 @@ export function selectForkDbConnections(conns: readonly DbConnection[]): LabFork
     keys.add(JSON.stringify([conn.container, conn.database]))
   }
   return keys.size === conns.length
-    ? { kind: 'selected', live: [first, ...rest] }
+    ? { kind: 'selected', sql: { kind: 'sql', connections: [first, ...rest] } }
     : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
 }
 

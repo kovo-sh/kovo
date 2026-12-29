@@ -1,17 +1,14 @@
 /**
  * Recall contract cells of guards no simulated scan reaches: a stored write proven in a browser, a prompt head the host
- * rewrote mid-branch, an attached stack without a database. Each drives the real product seam, on no clock and no seed.
+ * rewrote mid-branch. Each drives the real product seam, on no clock and no seed.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { newRun } from '../../src/domain.ts'
-import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { ContextMessage } from '../../src/server/engine/engine-contracts.ts'
 import { createKvPrefixGuard } from '../../src/server/engine/live-turn-kv-prefix.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import { checkoutFork } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
-import { ProveRoundClock } from '../../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
   captureCausalProofSnapshot,
   saveKernelInputSnapshot,
@@ -20,14 +17,11 @@ import {
   checkKisParity,
   readBackPersistedKis,
 } from '../../src/server/verify/replay/kis-live-parity.ts'
-import { attached, ORIGIN, STATELESS } from '../helpers/attached-stack.ts'
 import { SINK_NONCE } from '../helpers/browser-sink-custody.ts'
-import { boundForkUniverse } from '../helpers/fork-db-ports.ts'
 import { PRG_ORIGIN, PRG_VIEW, prgRound, SECRET_A } from '../helpers/prg-stored-write-round.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
-import { newSharedRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 /** Drives one seam under the caller's contract scope; returns what the kernel confirmed. */
 type SeamCell = (twin: TwinMode) => Promise<readonly string[]>
@@ -78,28 +72,7 @@ const kvHeadDrift: SeamCell = async () => {
   return []
 }
 
-/** Over the real attach router and its `docker` child: one survey settles the stack, and no checkout opens the target. */
-const attachNoLabDb: SeamCell = async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { signal } = new AbortController()
-  const after = (fn: unknown) => cleanup.defer(async () => void (await (fn as () => unknown)()))
-  const stack = attached({ signal, after }, STATELESS)
-  const forkUniverse = boundForkUniverse(stack.port)
-  const core = { forkUniverse, targetOrigin: ORIGIN, onCounter: () => {} }
-  for (let round = 0; round < 3; round += 1) {
-    const clock = new ProveRoundClock(liveHostRuntime)
-    const { kind } = await checkoutFork(core, {
-      ...{ signal, clock, explore: false },
-      ...{ round: 1, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
-    })
-    assert.equal(kind, 'failed', 'a refused checkout never opens the live target')
-  }
-  assert.equal(stack.state.discoveries, 1, 'one survey settles it')
-  return []
-}
-
 export const SEAM_CELLS: ReadonlyMap<string, SeamCell> = new Map([
   ['prg-kis-replay', prgReplay],
   ['kv-head-drift', kvHeadDrift],
-  ['attach-no-lab-db', attachNoLabDb],
 ])

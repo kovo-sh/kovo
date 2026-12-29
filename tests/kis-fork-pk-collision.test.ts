@@ -41,7 +41,12 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { provePriorRunGrants } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -134,7 +139,7 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
       origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
       containerName: connection.container,
       fsSentinel: { kind: 'not_armed' },
-      connections: [connection],
+      sql: testForkSql(connection),
     },
     dispose,
   )

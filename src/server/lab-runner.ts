@@ -64,7 +64,7 @@ import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
-import { labForkTemplateOf, newLabLaunchProfile, recordLabServiceLaunch, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
+import { labForkTemplateOf, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_DEFAULT,
@@ -501,7 +501,7 @@ export class LabRunner extends LabRunnerBase {
       })
       const recordLaunch = (): void => {
         if (isPrimary) profile.primaryData = primaryData
-        recordLabServiceLaunch(profile, runInput, { name: containerName, id: containerId }, isPrimary)
+        if (isPrimary) profile.primaryLaunch = { kind: 'launched', runArgs: runInput, container: { name: containerName, id: containerId } }
       }
       return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes, dbKind, recordLaunch }
     } catch (err) {

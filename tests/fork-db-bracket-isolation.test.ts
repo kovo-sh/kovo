@@ -382,7 +382,7 @@ describe('a transient fork checkout failure is re-issued once', () => {
     assert.equal(calls, 2)
   })
 
-  for (const settled of ['run_disposed', 'no_lab_db', 'attach_databaseless_settled'] as const)
+  for (const settled of ['run_disposed', 's0_freeze_refused'] as const)
     it(`${settled}: never retried`, async () => {
       const { out, calls, retried } = await checkout(settled)
       assert.deepEqual(out, { kind: 'failed', failure: { kind: 'refused', refusal: settled } })

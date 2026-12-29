@@ -15,6 +15,7 @@ import {
   ATTACH_RUN,
   attachedStack,
   isForkRun,
+  isOwnCopy,
   isStateCopy,
 } from './helpers/attach-fork-primary-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
@@ -40,7 +41,18 @@ for (const { label, user, forkUser } of [
     assert.deepEqual(flagValues(copy, '--user'), [forkUser])
     const [source, into = ''] = flagValues(copy, '--mount')
     assert.equal(source, 'type=volume,source=app-a_state,target=/kovo-baseline,readonly')
-    const clone = into.split(',')[1]?.slice('source='.length) ?? ''
+    const s0Copy = into.split(',')[1]?.slice('source='.length) ?? ''
+    // The fork's own volume is filled the same way, from the run's one `S_0` copy and never from the live volume.
+    const ownCopy = h.calls.find(argv =>
+      flagValues(argv, '--mount').includes(
+        `type=volume,source=${s0Copy},volume-subpath=kovo-clone,target=/kovo-baseline,readonly`,
+      ),
+    )
+    assert.ok(ownCopy)
+    assertSandboxRuleArgv(ownCopy, 'lab')
+    assert.ok(ownCopy.includes(LAB_PROXY_IMAGE_DEFAULT))
+    assert.deepEqual(flagValues(ownCopy, '--user'), [forkUser])
+    const clone = flagValues(ownCopy, '--mount')[1]?.split(',')[1]?.slice('source='.length) ?? ''
     const run = h.calls.find(isForkRun) ?? []
     assertSandboxRuleArgv(run, 'lab')
     assert.deepEqual(flagValues(run, '--user'), [forkUser])
@@ -49,6 +61,7 @@ for (const { label, user, forkUser } of [
     ])
     await outcome.fork.dispose()
     assert.ok(h.pg.removedVolumes.includes(clone))
+    assert.ok(!h.pg.removedVolumes.includes(s0Copy), 'S_0 stays for the next fork')
   })
 
 test('a refused volume clone is a typed unavailable on fork and prewarm, leaks nothing, and refill recovers', async t => {
@@ -57,7 +70,7 @@ test('a refused volume clone is a typed unavailable on fork and prewarm, leaks n
   const h = await attachedStack(t, {
     user: '0:0',
     around: async (argv, answer) => {
-      if (denied && isStateCopy(argv))
+      if (denied && isOwnCopy(argv))
         throw new Error("cp: cannot open '/kovo-baseline/key.pem' for reading: Permission denied")
       return answer()
     },
@@ -69,7 +82,7 @@ test('a refused volume clone is a typed unavailable on fork and prewarm, leaks n
   assert.ok(!h.calls.some(isForkRun), 'no fork launched without its own volume')
   const kept = h.pg.volumes.filter(v => !h.pg.removedVolumes.includes(v))
   assert.ok(
-    kept.every(v => v.startsWith('kovo-lab-pgs0-')),
+    kept.every(v => /^kovo-lab-(?:pgs0-|vol-.*-apps0-)/.test(v)),
     `only the run's S_0 is left: ${kept.join(' ')}`,
   )
   assert.deepEqual(h.pg.removedNetworks, h.pg.networks)

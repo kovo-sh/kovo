@@ -31,7 +31,13 @@ import { raceArmTargetOf } from '../src/server/verify/inline/race-twin-request-i
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+  databasesOf,
+} from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
@@ -183,13 +189,13 @@ async function listenCards(t: TestContext, kind: Card, nth: number) {
   return { origin, file }
 }
 /** The production snapshot port over one fork's own file; only the in-container `sqlite3` CLI is faked. */
-const forkDbOf: Parameters<typeof boundForkUniverse>[1] = ({ connections }) =>
+const forkDbOf: Parameters<typeof boundForkUniverse>[1] = fork =>
   bindLabDbSnapshotPort({
     exec: {
       run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
       readSession: HERMETIC_READS,
     },
-    connections: async () => ({ conns: [...connections], gaps: [] }),
+    connections: async () => ({ conns: [...databasesOf(fork).connections], gaps: [] }),
   })
 function cardLab(t: TestContext, kind: Card, db: 'fork_db' | 'no_fork_db') {
   let forks = 0
@@ -207,7 +213,7 @@ function cardLab(t: TestContext, kind: Card, db: 'fork_db' | 'no_fork_db') {
           origin,
           containerName: container,
           fsSentinel: { kind: 'not_armed' },
-          connections: [{ engine: 'sqlite', container, file }],
+          sql: testForkSql({ engine: 'sqlite', container, file }),
         },
         async () => {},
       )

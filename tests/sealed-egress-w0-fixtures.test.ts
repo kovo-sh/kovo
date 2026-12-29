@@ -230,13 +230,14 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
       networkName: withOneOff.network,
       primary: web,
       servers: [],
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set(),
       signal,
     })
   const refusedNames = async () => {
-    const { bridgeable, unreachable, unattested } = await peers()
+    const { bridgeable, freezable, unreachable, unattested } = await peers()
     assert.deepEqual(bridgeable, [])
-    return [...unreachable.map(peer => peer.name), ...unattested]
+    return [...[...freezable, ...unreachable].map(peer => peer.name), ...unattested]
   }
 
   // `docker` resolves to the shim through PATH, as a production spawn would find it.

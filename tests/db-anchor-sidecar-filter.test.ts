@@ -289,10 +289,9 @@ describe('attestation producers', () => {
     const gap = await unsettledOf(t, new Set())
     assert.equal(gap.fault, 'db_discovery_incomplete')
     assert.match(gap.detail, /no_engine_env/)
-    // This app has no database at all: the next gate is the DB selection itself, which freezes nothing.
+    // This app has no database at all: the next gate attests its mounts, which this engine does not list.
     const none = await unsettledOf(t, attested)
-    assert.equal(none.fault, 'attach_databaseless_settled')
-    assert.match(none.detail, /no attested forkable database/)
+    assert.equal(none.fault, 'fork_mounts_unattested')
   })
 
   function descriptor(origin: string): string {

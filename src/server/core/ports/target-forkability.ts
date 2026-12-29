@@ -1,10 +1,9 @@
 /**
  * Frozen `S_0` forkability of a run's target (`layer: core`, pure types: no engine I/O, no runtime exports).
  *
- * A target is attested ONCE, at the initial snapshot (`no_lab_db`: once per primary container), as `forkable` or
- * `permanently_unforkable`. Only the second lets a proof round run on the live target, so it can never be read out of
- * a passing engine fault: every standing reason carries the topology that proves it, and anything the engine could
- * not settle is an `unsettled` reading instead.
+ * A target is attested ONCE, at the initial snapshot, as `forkable` or `permanently_unforkable`. Only the second lets
+ * a proof round run on the live target, so it can never be read out of a passing engine fault: every standing reason
+ * carries the topology that proves it, and anything the engine could not settle is an `unsettled` reading instead.
  */
 declare const S0_ATTESTED: unique symbol
 
@@ -13,12 +12,6 @@ export type StandingUnforkableReason =
   /** ONLY the static run-open binding of a remote / declared host-process run (never a runtime `template_retargeting`). */
   | 'run_has_no_lab'
   | 'engine_unforkable'
-  /**
-   * ONLY a lab Kovo booted itself, its every container up around a second discovery; never an attached stack. State the
-   * primary keeps in its own process memory or RAM is accepted: no database file or server holds it, and no fork could
-   * copy it. It is about one primary container: a patch swap that replaces it has the target attested again.
-   */
-  | 'no_lab_db'
   | 'db_connections_ambiguous'
   /** ONLY a static DSN / env no fork can rewrite. */
   | 'db_env_unrewritable'
@@ -42,12 +35,12 @@ export type TransientForkFaultReason =
   /** A peer could not be inspected, or no uncarriable peer is a service of the target's own compose project. */
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
-  | 'db_discovery_incomplete'
   /**
-   * An attached stack answered "no database" and its observed topology has not changed since: asking the same stack again
-   * answers the same. Still no standing fact (no label lists an attached stack whole), so the live target stays closed.
+   * A live sibling was not frozen into `S_0` (`FreezeRefusalReason` leads the detail: it runs as root, binds a host path,
+   * or this host cannot pause it). It is about Kovo's reach, not the target's, so the live target stays closed.
    */
-  | 'attach_databaseless_settled'
+  | 's0_freeze_refused'
+  | 'db_discovery_incomplete'
   | 'db_sibling_discovery_gap'
   | 'not_started'
   | 'run_disposed'
@@ -91,7 +84,6 @@ export interface StandingTopologyByReason {
   readonly run_has_no_lab: { readonly kind: 'no_lab_bound' }
   /** `primary` when its own mount or DB engine proves it, else the peers whose mounts no host path names. */
   readonly engine_unforkable: PrimaryTopology | PrimaryWithPeersTopology
-  readonly no_lab_db: PrimaryTopology
   readonly db_connections_ambiguous: PrimaryTopology
   readonly db_env_unrewritable: PrimaryTopology
   /** `primary` when its own mounts prove the share (a socket dir, or one source held both read-only and writable). */

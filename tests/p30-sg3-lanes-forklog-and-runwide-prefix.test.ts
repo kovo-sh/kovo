@@ -72,9 +72,9 @@ describe('explore_unavailable: redacted root cause', () => {
   it('a typed refusal logs its reason token', async t => {
     const { warnings, counters } = await exploreOver(t, async () => ({
       kind: 'unavailable',
-      reason: 'no_lab_db',
+      reason: 'engine_unforkable',
     }))
-    assert.deepEqual(warnings, ['[coding-prove] explore fork unavailable: no_lab_db'])
-    assert.ok(counters.includes('coding_prove.fork.explore_unavailable.no_lab_db'))
+    assert.deepEqual(warnings, ['[coding-prove] explore fork unavailable: engine_unforkable'])
+    assert.ok(counters.includes('coding_prove.fork.explore_unavailable.engine_unforkable'))
   })
 })

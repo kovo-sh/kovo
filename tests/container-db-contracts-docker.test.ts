@@ -602,6 +602,7 @@ for (const engine of TARGETS) {
           servers: [],
           otherNetworks: [],
           replacedMounts: [],
+          siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           mountCache: new LabForkMountCache(),
           signal,

@@ -19,12 +19,13 @@
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
  *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
  *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
- *   - unreachable (the caller refuses `fork_peers_unreachable`): EVERY other container answering a name, above all a
- *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
- *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
- *     server, so none ever joins the fork bridge); a front
+ *   - {@link PgForkPeerAttestation.freezable freezable}: every other container answering a name, labelled or not (a
+ *     connection pooler, an API, a worker, a cache, a second database server no discovery named). Any of them can forward
+ *     a fork's application-layer writes into a live server, so none ever joins the fork bridge: it is frozen into `S_0`
+ *     and a clone of it answers its names there (`lab-fork-opaque-sibling.ts`). Once frozen it counts as replaced.
+ *   - unreachable (the caller refuses `fork_peers_unreachable`): a front
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
- *     run neither stamped nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
+ *     run neither stamped, froze nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
  *     name no `network connect --alias` can carry. Only a running service of the primary's own compose project is the
  *     target's own topology, where every checkout answers the same (`lab-container-lifecycle.ts`): a fork refused only
@@ -64,7 +65,7 @@ export interface PgForkBridgePeer {
   readonly attestedBy: 'run_egress_sink' | 'run_ext_sidecar' | 'sensors_descriptor'
 }
 
-/** A live peer the fork bridge can never carry, by the name it is reported under. */
+/** A live peer the fork bridge never carries, by the name it is reported under. */
 export interface PgForkUnreachablePeer extends SurveyedContainer {
   readonly name: string
 }
@@ -72,6 +73,8 @@ export interface PgForkUnreachablePeer extends SurveyedContainer {
 /** What an isolated fork's bridge must carry, and every live peer it never could (non-empty: refuse the fork). */
 export interface PgForkPeerAttestation {
   readonly bridgeable: readonly PgForkBridgePeer[]
+  /** Live siblings a clone could stand in for that `S_0` does not hold (none is ever carried live). */
+  readonly freezable: readonly PgForkUnreachablePeer[]
   readonly unreachable: readonly PgForkUnreachablePeer[]
   /** Members no answer of the engine settled now (non-empty: refuse this checkout, never call the target unforkable). */
   readonly unattested: readonly string[]
@@ -204,7 +207,9 @@ export async function attestPgForkPeers(
     readonly runId: string
     readonly networkName: string
     readonly primary: { readonly name: string; readonly id: string }
-    readonly servers: readonly ClonedServerS0[]
+    readonly servers: readonly Pick<ClonedServerS0, 'spec'>[]
+    /** Full engine ids of the live siblings `S_0` holds, each replaced by its clone. */
+    readonly siblings: ReadonlySet<string>
     /** Full engine ids the host-only sensors descriptor attests as external bridge sidecars (booted mode: empty). */
     readonly externalBridgePeerIds: ReadonlySet<string>
     readonly signal: AbortSignal
@@ -215,10 +220,13 @@ export async function attestPgForkPeers(
   const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
   const liveIds = new Set(input.servers.map(s0 => s0.spec.liveId))
-  // The primary itself or a frozen server (each replaced by its clone on the fork bridge).
+  // The primary itself, or a frozen server or sibling (each replaced by its clone on the fork bridge).
   const replaced = (known: readonly string[]): boolean =>
-    known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
+    known.includes(primary.id) ||
+    known.includes(primary.name) ||
+    known.some(n => servers.has(n) || input.siblings.has(n))
   const bridgeable: PgForkBridgePeer[] = []
+  const freezable: PgForkUnreachablePeer[] = []
   const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
   const members = listed.filter(({ id, name }) => !replaced([id, name, shortId(id)]))
@@ -288,8 +296,14 @@ export async function attestPgForkPeers(
     // A host-attested external sidecar: only its exact engine id in the descriptor counts, never its labels or name.
     const attested = input.externalBridgePeerIds.has(id)
     const carried = (egressSink || extSidecar || attested) && role !== 'db-tap'
-    if (!carried || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
+    if (frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(refused)
+      continue
+    }
+    if (!carried) {
+      // One of this run's own containers that is no service of the lab is Kovo's: it holds nothing of the target.
+      const sibling = !kovo || labels[LAB_LABELS.service] !== undefined
+      ;(sibling ? freezable : unreachable).push(refused)
       continue
     }
     const attestedBy = egressSink
@@ -300,13 +314,14 @@ export async function attestPgForkPeers(
     bridgeable.push({ container: id, name, aliases: served, attestedBy })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
-  unreachable.sort((a, b) => a.name.localeCompare(b.name))
-  return { bridgeable, unreachable, unattested: unattested.sort() }
+  for (const refused of [unreachable, freezable])
+    refused.sort((a, b) => a.name.localeCompare(b.name))
+  return { bridgeable, freezable, unreachable, unattested: unattested.sort() }
 }
 
 /**
  * The peers the primary dials on its networks other than the one its fork mirrors: the fork joins none of them, so each
- * one that is not the primary, a cloned server, this run's own infrastructure or a host-attested sidecar (whose network
+ * one that is not the primary, a cloned server, a frozen sibling, this run's own infrastructure or a host-attested sidecar (whose network
  * `resolveAttachForkNetwork` drops on purpose) would silently resolve to nothing. Either list non-empty: refuse the fork.
  */
 export async function refusedOtherNetworkPeers(
@@ -319,7 +334,7 @@ export async function refusedOtherNetworkPeers(
   const unattested: string[] = []
   for (const networkName of input.otherNetworks) {
     const attested = await attestPgForkPeers(exec, { ...input, networkName })
-    for (const peer of attested.unreachable)
+    for (const peer of [...attested.unreachable, ...attested.freezable])
       unreachable.push({ ...peer, name: `${networkName}: ${peer.name}` })
     unattested.push(...attested.unattested.map(peer => `${networkName}: ${peer}`))
   }

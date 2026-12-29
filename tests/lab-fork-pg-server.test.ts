@@ -84,6 +84,7 @@ import {
 import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -447,7 +448,7 @@ for (const major of [12, 13])
       h.io,
       {
         ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-        ...{ readyTimeoutMs: 2_000, signal: signal() },
+        ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
       },
       { runId: 'run-iso', created: [] },
     )
@@ -478,6 +479,7 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
       servers: [s0],
       peers: [],
       resolver: ENGINE,
+      ...NO_SIBLINGS,
       readyTimeoutMs: 2_000,
       signal: signal(),
     },
@@ -551,6 +553,7 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
         servers: [s0],
         peers: [],
         resolver: ENGINE,
+        ...NO_SIBLINGS,
         readyTimeoutMs: 2_000,
         signal: signal(),
       },
@@ -594,6 +597,7 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
     servers: [s0],
     peers: [cache, mail],
     resolver: ENGINE,
+    ...NO_SIBLINGS,
     readyTimeoutMs: 2_000,
     signal: signal(),
   }
@@ -647,6 +651,7 @@ test('a clone that never accepts connections fails the start at the deadline (fa
         servers: [s0],
         peers: [],
         resolver: ENGINE,
+        ...NO_SIBLINGS,
         readyTimeoutMs: 300,
         signal: signal(),
       },
@@ -686,7 +691,7 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
     h.io,
     {
       ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-      ...{ readyTimeoutMs: 2_000, signal: signal() },
+      ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
     },
     ledger,
   )
@@ -970,6 +975,7 @@ async function admit(
     servers,
     otherNetworks: [],
     replacedMounts: [],
+    siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     mountCache: new LabForkMountCache(),
     signal: signal(),
@@ -1120,6 +1126,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
     const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
     return attestPgForkPeers(exec, {
       ...input,
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
       signal: signal(),
     })
@@ -1132,6 +1139,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
   }
   assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
     bridgeable: [],
+    freezable: [],
     unreachable: [],
     unattested: [],
   })
@@ -1141,6 +1149,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
       await attest([tap('kovo-lab-dbtap-0022', aliases)]),
       {
         bridgeable: [],
+        freezable: [],
         unreachable: [
           {
             name: 'kovo-lab-dbtap-0022',

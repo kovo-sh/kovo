@@ -13,7 +13,12 @@ import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -75,9 +80,11 @@ function walletLab(t: TestContext, kind: Wallet, forks: ForkLog[]) {
             origin,
             containerName,
             fsSentinel: { kind: 'not_armed' },
-            connections: [
-              { engine: 'sqlite', container: containerName, file: `/data/${forkId}.db` },
-            ],
+            sql: testForkSql({
+              engine: 'sqlite',
+              container: containerName,
+              file: `/data/${forkId}.db`,
+            }),
           },
           async () => {
             log.disposed = true

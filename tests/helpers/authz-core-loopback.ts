@@ -21,7 +21,7 @@ import type {
   LabForkOutcome,
   LabForkPort,
 } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks, testForkSql } from './fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -187,7 +187,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
       const container = `kovo-lab-fork-${forkId}`
       const launched = {
         ...{ forkId, backend: 'sqlite_s0' as const, containerName: container, origin: copy.origin },
-        connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }] as const,
+        sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }
       return { kind: 'forked', fork: pooledFork(launched, copy.close) }

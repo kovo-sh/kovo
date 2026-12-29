@@ -10,6 +10,7 @@ import type { LabForkStandbySizing } from '../../src/server/run-safety-budgets.t
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type {
+  BoundForkSql,
   LabForkOutcome,
   LabForkPort,
   LabForkUniverse,
@@ -27,6 +28,11 @@ import type { AttachLabForkDeps } from '../../src/server/runtime/lab/lab-fork-ad
 import { bootedLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { BootedLabForkDeps } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { hostForkIo } from '../../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { sha256OfParts } from '../../src/server/runtime/lab/lab-s0-universe.ts'
+import type {
+  FrozenStateDigest,
+  NonEmptySqlMembers,
+} from '../../src/server/runtime/lab/lab-s0-universe.ts'
 import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { attestCleanS0Heap } from '../../src/server/runtime/lab/vm/vm-clone-gates.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -44,16 +50,36 @@ export const OWN_BOOT = independentBootOf({
   startedAt: '2026-01-01T00:00:00Z',
 })
 
-/** A fake fork's pod facts: it booted on the host's engine, nobody dialed it, and it has no DB engine to reach. */
+/** A fake fork's pod facts: it booted on the host's engine and nobody dialed it. */
 export const FRESH_FORK_POD = Object.freeze({
   heap: attestCleanS0Heap({ kind: 'independent_boot', boot: OWN_BOOT }),
   entropy: OWN_BOOT,
+} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy'>)
+
+/** What `startForkIsolation` needs of a stack whose every other container is a database or a peer. */
+export const NO_SIBLINGS = { siblings: [], helperImage: 'kovo-relay:local', env: {} } as const
+
+/** A fake fork's own databases, on an engine that runs nothing. */
+export const testForkSql = (...connections: NonEmptySqlMembers): BoundForkSql => ({
+  ...{ kind: 'bound', connections },
   dbExecutor: {
     endpoint: { kind: 'host' },
     run: argv => Promise.reject(new Error(`test fork: no engine to run ${argv.join(' ')}`)),
     readSession: { kind: 'startup_one_shot' },
   },
-} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy' | 'dbExecutor'>)
+})
+
+/** What a freeze says its databases held when `content` was all of it. */
+export const testS0State = (content: string): FrozenStateDigest => ({
+  kind: 'sql_only',
+  sqlDigest: sha256OfParts([content]),
+})
+
+/** The databases of a fork the test knows to have some. */
+export function databasesOf({ sql }: Pick<LabForkUniverse, 'sql'>) {
+  if (sql.kind === 'none') throw new Error('test fork: it has no database')
+  return sql
+}
 
 /** What a checkout that needs no boot of its own asks for. */
 export const FRESH_STATE = { kind: 'fresh_state' } as const

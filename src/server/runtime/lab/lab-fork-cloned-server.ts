@@ -38,6 +38,9 @@ import {
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import { startOpaqueSiblingClones } from './lab-fork-opaque-clone.ts'
+import type { OpaqueSiblingClone } from './lab-fork-opaque-clone.ts'
+import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
 import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
@@ -56,8 +59,11 @@ import {
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { sha256OfParts } from './lab-s0-universe.ts'
+import type { Sha256Hex } from './lab-s0-universe.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { sha256OfFile } from './vm/vm-template-store.ts'
 
 /** A live server-backed connection (the server's admitted client identity): every engine but SQLite. */
 export type ClonedServerLive = Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }>
@@ -202,6 +208,8 @@ export interface ClonedServerS0<
 > {
   readonly spec: ClonedServerSpec<L, X>
   readonly volume: string
+  /** Over the image, the staged dump and the script that restored the volume from it. */
+  readonly digest: Sha256Hex
   readonly adapter: ClonedServerAdapter<L, X>
 }
 
@@ -455,6 +463,9 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       stagingDir,
       signal,
     })
+    const staged: string[] = []
+    for (const { source } of restore.files) staged.push(await sha256OfFile(source, signal))
+    const digest = sha256OfParts([spec.image, restore.script, staged])
     const labels = labelArgs(io, runId, names.s0Role)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     volumeNamed = true
@@ -480,7 +491,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       { kind: 'container', name: init, scope: 'fork' },
       'removed',
     )
-    return { spec, volume, adapter }
+    return { spec, volume, digest, adapter }
   } catch (err) {
     const failures: unknown[] = [err]
     if (initNamed) await removeContainer(io, runId, init).catch((e: unknown) => failures.push(e))
@@ -524,6 +535,8 @@ export interface ForkLedger {
 export interface ForkIsolation {
   readonly network: string
   readonly clones: readonly { readonly live: ClonedServerLive; readonly container: string }[]
+  /** Per frozen sibling the clone answering its names there. */
+  readonly siblings: readonly OpaqueSiblingClone[]
   readonly resolver: LabContainerResolver
 }
 
@@ -573,7 +586,8 @@ function clonedServerRunArgs(
 /**
  * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, for every frozen
  * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then
- * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`). Every resource lands in `ledger`
+ * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`), and start a clone of every frozen
+ * sibling, which may dial any of them as it starts (`lab-fork-opaque-sibling.ts`). Every resource lands in `ledger`
  * (the caller reaps it with {@link stopForkIsolation} whatever fails).
  */
 export async function startForkIsolation(
@@ -581,6 +595,11 @@ export async function startForkIsolation(
   input: {
     readonly runId: string
     readonly servers: readonly ClonedServerS0[]
+    /** Frozen siblings, each image by its ref on the pod's engine. */
+    readonly siblings: readonly OpaqueSiblingS0[]
+    /** The relay image on the pod's engine: it copies the siblings' volumes and probes their ports. */
+    readonly helperImage: string
+    readonly env: NodeJS.ProcessEnv
     /** Live peers the bridge carries (`attestPgForkPeers`); never a live server or a front of one. */
     readonly peers: readonly PgForkBridgePeer[]
     readonly resolver: ForkPgResolverPlan
@@ -592,7 +611,7 @@ export async function startForkIsolation(
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
-  // The bridge holds the fork app, one clone per server and each bridged peer (run proxy + sinkhole ride the infra headroom).
+  // The bridge holds the fork app, one clone per server and sibling, and each bridged peer (run proxy + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
   // Claimed and ledgered before it is created: an aborted `network create` may still leave the bridge to remove.
   io.supervisor.claimArtifact(runId, { kind: 'fork_network', name: network, scope: 'fork' })
@@ -601,7 +620,7 @@ export async function startForkIsolation(
     docker: io.pod.docker,
     runId,
     networkName: network,
-    serviceCount: 1 + input.servers.length + input.peers.length,
+    serviceCount: 1 + input.servers.length + input.siblings.length + input.peers.length,
     extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
     signal,
   })
@@ -646,7 +665,10 @@ export async function startForkIsolation(
   }
   const clones = await settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal)
   await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
-  return { network, clones, resolver }
+  const { helperImage, env, readyTimeoutMs } = input
+  const beside = { siblings: input.siblings, network, helperImage, env, readyTimeoutMs, signal }
+  const siblings = await startOpaqueSiblingClones(io, beside, ledger)
+  return { network, clones, siblings, resolver }
 }
 
 /** The image of an attach run's proxy and of the mount copy helper: the lab proxy's own, or an operator override. */

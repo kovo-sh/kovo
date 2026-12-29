@@ -91,7 +91,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
       prewarmed.push(signal)
       throw boom
     },
-    fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
+    fork: async () => ({ kind: 'unavailable', reason: 'engine_unforkable' }),
   }
   const bound = runForkUniverseBinding(
     { forkPortFor: () => port },

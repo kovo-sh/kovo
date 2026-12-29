@@ -34,7 +34,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { rowLines } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -138,7 +138,6 @@ async function bootedRun(
     primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
@@ -208,7 +207,7 @@ for (const user of ['postgres', 'app']) {
         const aliases = flagValues(clone, '--network-alias')
         for (const alias of ['postgres', 'db', 'app-db-1', SERVER])
           assert.ok(aliases.includes(alias), `the clone answers ${alias}`)
-        assert.deepEqual(outcome.fork.connections, [
+        assert.deepEqual(databasesOf(outcome.fork).connections, [
           { ...appConn(user), container: nameOf(clone) },
           { ...appConn(user), database: 'postgres', container: nameOf(clone) },
         ])
@@ -279,5 +278,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
 
 test('selection: every sibling of one server is ONE tuple (never ambiguous)', async () => {
   const conns = [appConn('app'), { ...appConn('app'), database: 'postgres' }]
-  assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
+  assert.deepEqual(selectForkDbConnections(conns), {
+    ...{ kind: 'selected', sql: { kind: 'sql', connections: conns } },
+  })
 })

@@ -226,7 +226,7 @@ describe('the route to a rootless Podman bridge', () => {
       {
         ...onEngine(candidate, () => doc),
         env: {},
-        admit: async () => ({ kind: 'admitted' as const, peers }),
+        peers,
       },
       { ...NO_RUN_RELAYS, ...relays },
     )
@@ -290,7 +290,7 @@ describe('the route to a rootless Podman bridge', () => {
         {
           ...{ ...candidate, env: {} },
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-          admit: async () => ({ kind: 'admitted' as const, peers }),
+          peers,
         },
         { ...NO_RUN_RELAYS, peerRoute },
       )

@@ -20,7 +20,13 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  independentForks,
+  pooledFork,
+  testForkSql,
+  databasesOf,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -194,15 +200,15 @@ function walletLab(t: TestContext, app: App, seen: (read: Complete) => DbScopeRe
           origin,
           containerName: container,
           fsSentinel: { kind: 'not_armed' },
-          connections: [{ engine: 'sqlite', container, file }],
+          sql: testForkSql({ engine: 'sqlite', container, file }),
         },
         async () => {},
       )
       return { kind: 'forked', fork }
     }),
   }
-  return boundForkUniverse(port, ({ connections }) => {
-    const lab = portOver(connections)
+  return boundForkUniverse(port, fork => {
+    const lab = portOver(databasesOf(fork).connections)
     if (lab.kind !== 'bound') return lab
     const captureScope = async (signal: AbortSignal): Promise<DbScopeRead> => {
       const read = await lab.captureScope(signal)

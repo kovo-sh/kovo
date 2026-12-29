@@ -21,6 +21,7 @@ import {
   sealTemplate,
   templateFiles,
 } from '../../src/server/runtime/lab/vm/vm-template-store.ts'
+import { testS0State } from './fork-db-ports.ts'
 
 const launcher = { argv: [], env: {} }
 export const VM_HOST = {
@@ -165,7 +166,7 @@ export async function scripted(t: TestContext, machine: Machine, conts: readonly
   await createCaptureRam(dir, guest.shape.memoryMiB)
   writeFileSync(templateFiles(dir).disk, 'disk')
   writeFileSync(templateFiles(dir).vmstate, 'vmstate')
-  const binding = { s0Epoch: 'epoch-1', frozenDbDigest: 'digest-1' }
+  const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1') }
   const topologyDigest = topologyDigestOf(guest.shape)
   const ids = { templateId: 't1', templateGenId: randomUUID() }
   const template = await sealTemplate(dir, { ...ids, ...binding, topologyDigest }, guest, signal)
@@ -236,7 +237,7 @@ export async function paused(t: TestContext, machine: Machine, ...conts: Cont[])
 export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
   const { ports, template, binding } = input
   const run = new RunForkTemplate({
-    ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch },
+    ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch, s0State: binding.s0State },
     custody: {
       ...{ ...ports.custody, stateDir: '/nonexistent' },
       ownerExtraLabels: () => assert.fail('no container'),
@@ -256,10 +257,13 @@ export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
       plan: {
         ...{ kind: 'kvm_snapshot', relayed: { kind: 'none' }, ...ports },
         pod: {
-          ...{ guest: template.guest, images: [], cachedImages: [] },
+          ...{ guest: template.guest, backend: 'sqlite_s0', images: [], cachedImages: [] },
           start: async () => ({
             containers: ['guest-app'],
-            connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
+            sql: {
+              kind: 'sql',
+              connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
+            },
           }),
         },
       },

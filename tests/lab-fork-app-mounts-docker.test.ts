@@ -34,12 +34,10 @@ import type {
   AttachForkVolumeClone,
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import {
-  cloneForkAppMounts,
-  reapForkClones,
-} from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { reapForkClones } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { freezeAndCloneMounts } from './helpers/fork-app-mounts.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -170,6 +168,26 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   }
 
   await together(premise, seedLive, seedRoot, seedSecret)
+  // A container the engine lists: a survey that raced an unrelated removal asks whether the primary is still there.
+  const primaryName = `kovo-lab-primary-${runId}`
+  t.after(() => raw(['container', 'rm', '--force', primaryName]))
+  const primaryId = await docker(
+    [
+      ...[
+        'create',
+        '--name',
+        primaryName,
+        '--pull=never',
+        '--network',
+        'none',
+        '--user',
+        '1000:1000',
+      ],
+      ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
+      ...['--label', label, image, 'true'],
+    ],
+    signal,
+  )
 
   const stateDir = scratchDir(t, 'kfmm-state-')
   const io = {
@@ -180,16 +198,17 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
+  const held: AttachForkVolumeClone[] = []
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(
+  const own = await freezeAndCloneMounts(
     io,
     {
       ...{ runId, mounts: [bind, file, volume, rooted, roBind, secret], forkUser: '1000:1000' },
-      primary: { name: 'app-a-web-1', id: 'a'.repeat(64) },
-      bindImage: image,
+      primary: { name: primaryName, id: primaryId.trim() },
+      imageName: image,
       mountCache: new LabForkMountCache(),
     },
-    clones,
+    { held, clones },
     signal,
   )
   assert.equal(own.at(-1)?.value, `type=volume,source=${secretVolume},target=/root,readonly`)
@@ -225,7 +244,8 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   assert.equal(await node(rootClone, ownerOf, '/etc/apt/apt.conf.d'), '1000', 'the fork owns it')
   assert.equal(await node(rootClone, edit, '/etc/apt/apt.conf.d/new'), '+fork')
 
-  await reapForkClones(io, runId, clones, run => run(), signal)
+  assert.equal(held.length, clones.length, 'each clone was made of its own S_0 copy')
+  for (const made of [clones, held]) await reapForkClones(io, runId, made, run => run(), signal)
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
   assert.deepEqual(
     left.split('\n').filter(Boolean).sort(),

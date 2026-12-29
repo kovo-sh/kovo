@@ -277,7 +277,7 @@ export async function targetProvenForkable(
 /**
  * What a second checkout can answer after a refusal: `passing`, it may differ on its own; `unattested_topology`, it
  * differs only once the host reads something else, so a repeated reading is not asked again; `standing`, a topology
- * fact, an unchanged database-less stack or a disposed run answers the same every time.
+ * fact, a sibling Kovo may not freeze or a disposed run answers the same every time.
  */
 function refusalPersistenceOf(
   reason: ProveForkRefusal,
@@ -294,11 +294,10 @@ function refusalPersistenceOf(
     case 'db_sibling_discovery_gap':
     case 'not_started':
       return 'passing'
-    case 'attach_databaseless_settled':
+    case 's0_freeze_refused':
     case 'run_disposed':
     case 'run_has_no_lab':
     case 'engine_unforkable':
-    case 'no_lab_db':
     case 'db_connections_ambiguous':
     case 'db_env_unrewritable':
     case 'live_mount_shared':
@@ -392,8 +391,6 @@ async function attemptCheckout(
     if (outcome.kind !== 'forked') {
       const failure = checkoutRefusalOf(outcome)
       checkPeersAttested(failure.refusal, failure.detail)
-      if (failure.refusal === 'attach_databaseless_settled')
-        core.onCounter?.(`${FORK_COUNTER}.attach_databaseless_settled`)
       const refused = await refusedCheckout(universe, failure, signal)
       return refused.kind === 'failed' && !signal.aborted && refusalRetries(core, outcome)
         ? { kind: 'transient', checkout: refused }

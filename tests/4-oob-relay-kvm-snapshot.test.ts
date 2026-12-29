@@ -99,9 +99,7 @@ async function relayLab(t: TestContext) {
       {
         ...{ ...candidate, env },
         io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-        admit: async () => ({
-          ...{ kind: 'admitted' as const, peers: [{ ...peer, attestedBy }] },
-        }),
+        peers: [{ ...peer, attestedBy }],
       },
       { ...NO_RUN_RELAYS, peerRoute },
     )

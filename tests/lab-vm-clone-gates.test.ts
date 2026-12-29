@@ -33,6 +33,8 @@ import {
   sealTemplate,
   templateFiles,
 } from '../src/server/runtime/lab/vm/vm-template-store.ts'
+import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
+import { testS0State } from './helpers/fork-db-ports.ts'
 
 const MIB = 1024 ** 2
 const NEVER = new AbortController().signal
@@ -128,7 +130,7 @@ describe('template identity', () => {
     agentKey: Buffer.alloc(32),
   }
   const topologyDigest = topologyDigestOf(guest.shape)
-  const binding = { s0Epoch: 'epoch-1', frozenDbDigest: 'digest-1', topologyDigest }
+  const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1'), topologyDigest }
 
   async function sealed(t: TestContext) {
     const dir = mkdtempSync('/var/tmp/kovo-vm-template-')
@@ -152,8 +154,16 @@ describe('template identity', () => {
 
   test('another S_0, database, machine or byte names the field that no longer matches', async t => {
     const { template } = await sealed(t)
-    for (const field of ['s0Epoch', 'frozenDbDigest', 'topologyDigest'] as const)
-      assert.deepEqual(await checkTemplate(template, { ...binding, [field]: 'other' }, NEVER), {
+    const sqlDigest = sha256OfParts(['digest-1'])
+    const manifestDigest = sha256OfParts(['a sibling'])
+    for (const [field, other] of [
+      ['s0Epoch', { s0Epoch: 'other' }],
+      ['topologyDigest', { topologyDigest: 'other' }],
+      ['s0StateDigest', { s0State: testS0State('other') }],
+      ['s0StateDigest', { s0State: { kind: 'opaque_only', manifestDigest: sqlDigest } }],
+      ['s0StateDigest', { s0State: { kind: 'sql_and_opaque', sqlDigest, manifestDigest } }],
+    ] as const)
+      assert.deepEqual(await checkTemplate(template, { ...binding, ...other }, NEVER), {
         ...{ kind: 'mismatch', field },
       })
     for (const [name, field] of [
@@ -170,7 +180,6 @@ describe('template identity', () => {
 })
 
 describe('memory by entropy grade', () => {
-  const NO_SERVERS = { kind: 'none' } as const
   const RUN = 'run-a'
   const load = {
     ...{ armed: true, waiting: 0, activeNonIdle: 3, arrivalsInFastestBootWindow: 0 },
@@ -184,7 +193,7 @@ describe('memory by entropy grade', () => {
     ledger.chargeTemplateRam(RUN, 't1', 1024 * MIB)
     ledger.chargeTemplateRam(RUN, 't1', 1024 * MIB)
     assert.throws(() => ledger.chargeTemplateRam(RUN, 't2', 1024 * MIB), /already charges/)
-    const cloneBytes = () => ledger.forkMemoryBytes(RUN, 'template_clone', '4g', NO_SERVERS)
+    const cloneBytes = () => ledger.forkMemoryBytes(RUN, 'template_clone', 4096 * MIB)
     assert.equal(cloneBytes(), 1024 * MIB, 'an unmeasured clone may dirty its whole RAM')
     await ledger.sample(RUN, 'independent_boot', measured(2048 * MIB))
     assert.equal(seen.length, 0)
@@ -196,9 +205,9 @@ describe('memory by entropy grade', () => {
       [100 * MIB, 60 * MIB],
     )
     assert.equal(cloneBytes(), 100 * MIB)
-    assert.equal(ledger.forkMemoryBytes(RUN, 'independent_boot', '4g', NO_SERVERS), 2048 * MIB)
-    const cold = ledger.sizing(RUN, 'independent_boot', '4g', NO_SERVERS, load)
-    const clones = ledger.sizing(RUN, 'template_clone', '4g', NO_SERVERS, load)
+    assert.equal(ledger.forkMemoryBytes(RUN, 'independent_boot', 4096 * MIB), 2048 * MIB)
+    const cold = ledger.sizing(RUN, 'independent_boot', 4096 * MIB, load)
+    const clones = ledger.sizing(RUN, 'template_clone', 4096 * MIB, load)
     assert.equal(cold.poolBytes - clones.poolBytes, 512 * MIB, 'half of the 1 GiB template')
     assert.equal(cold.depth, 1)
     assert.equal(clones.depth, 3)

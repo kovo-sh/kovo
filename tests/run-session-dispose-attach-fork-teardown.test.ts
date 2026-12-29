@@ -66,6 +66,7 @@ if (a[0] === 'inspect') {
     }) + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
 }
+if (a[0] === 'network' && a[1] === 'inspect') ok(JSON.stringify({ [ID]: { Name: 'app-a-web-1' } }) + '\\n')
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
   if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) ok('')

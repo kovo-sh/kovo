@@ -18,8 +18,11 @@ import {
   labVolumeCloneLabels,
   removeCloneHelper,
 } from './lab-fork-volume-clone.ts'
+import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { sha256HexDigest } from './lab-s0-universe.ts'
+import type { Sha256Hex } from './lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
@@ -162,12 +165,15 @@ export async function foreignEntryOf(
   return { uid: foreign.uid, path: foreign.path.slice(HELPER_SOURCE.length) || '/' }
 }
 
-/** The SHA-256 of everything in an `S_0` volume's copy. */
+/** The SHA-256 of everything in an `S_0` volume's copy, at its root or where a mount's clone keeps it. */
 export async function contentDigestOf(
   io: VolumeReadIo,
   input: VolumeReadInput,
-  volume: { readonly name: string; readonly user: string },
-): Promise<string> {
-  const source = `type=volume,source=${volume.name},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
-  return readVolumeWith(io, input, { source, user: volume.user, script: CONTENT_DIGEST_JS }, [])
+  volume: { readonly name: string; readonly user: string; readonly layout: LabDataCloneLayout },
+): Promise<Sha256Hex> {
+  const at = volume.layout === 'clone_subpath' ? `,volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}` : ''
+  const source = `type=volume,source=${volume.name}${at}`
+  const read = { source, user: volume.user, script: CONTENT_DIGEST_JS }
+  // Anything but a digest would seal an `S_0` nobody read.
+  return sha256HexDigest.parse(await readVolumeWith(io, input, read, []))
 }

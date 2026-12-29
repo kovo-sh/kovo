@@ -151,7 +151,6 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     s0: new S0Ledger(),
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     originOf: () => sim.origin,
-    primaryIdOf: () => sim.primary,
     keyOf: () =>
       sim.origin === undefined ? undefined : { id: sim.template, primary: sim.primary },
     gradeOf: () => 'independent_boot',

@@ -5,8 +5,8 @@
  *   - Eligibility ({@link ForkSnapshots}): the host needs KVM and the pinned QEMU bundle, and the target a pod that a
  *     guest's engine can start. `cold_docker_only` from any of them, a failed capture, or a template that is no longer
  *     what was sealed makes the whole run cold: no VM starts any more, and each launch boots its own containers instead.
- *   - Capture: on the first clone asked for, bound to the run's lifetime and not to that caller. The databases are
- *     digested on the guest's engine right before the machine stops.
+ *   - Capture: on the first clone asked for, bound to the run's lifetime and not to that caller. Its databases,
+ *     if it has any, are read on the guest's engine right before the machine stops.
  *   - Clone: restored paused, resumed, gated (`vm-clone-gates.ts`) and only then dialed. Its lifetime owns the VM. One
  *     that fails on the way is ended and reported, and costs its own launch alone: the next one clones again.
  *   - {@link RunForkTemplate.close}: ends the capture and removes the template once every clone of it is gone.
@@ -19,16 +19,23 @@ import type {
   ForkTarget,
   LabForkCoordinatorDeps,
   LaunchedForkUniverse,
-  RunS0,
 } from './lab-fork-coordinator.ts'
+import { boundSqlOf } from './lab-fork-launch-pipeline.ts'
+import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { ForkIo } from './lab-fork-cloned-server.ts'
 import { openForkLifetime, readForkVitality } from './lab-fork-lifetime.ts'
 import { measureVmClonePrivateBytes } from './lab-fork-memory.ts'
 import type { ForkEntropyGrade, LabForkRssLedger } from './lab-fork-memory.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkTemplateKey, PoolLaunchOutcome } from './lab-fork-pool-types.ts'
-import type { IsolatedForkAdmission } from './lab-fork-pg-route.ts'
-import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { LabFsSentinelMount } from './lab-runner-types.ts'
+import type {
+  ForkSqlState,
+  FrozenStateDigest,
+  LabForkBackend,
+  NonEmptySqlMembers,
+} from './lab-s0-universe.ts'
 import { untilAborted } from './until-aborted.ts'
 import { openCloneIngress, restoreClone } from './vm/vm-clone-materializer.ts'
 import type { CloneFailed, ServingClone } from './vm/vm-clone-materializer.ts'
@@ -55,12 +62,14 @@ export interface RunningPod {
   /** The app's container first, then every other one a fork needs. */
   readonly containers: readonly [string, ...string[]]
   /** Its databases, index-aligned with the live ones they stand for. */
-  readonly connections: LabUniverseMembers
+  readonly sql: ForkSqlState
 }
 
 /** The run's stack as a guest's engine runs it. */
 export interface SnapshotPod {
   readonly guest: VmGuestContract
+  /** How its clones were forked. */
+  readonly backend: LabForkBackend
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
   /** Images the stack may need, staged where the host's engine has them. */
@@ -106,21 +115,20 @@ export interface SnapshotCandidate {
   readonly runId: string
   readonly key: ForkTemplateKey
   readonly target: ForkTarget
-  readonly live: LabUniverseMembers
   readonly s0: RunS0
+  /** The live peers a cold fork's bridge carries, as they were when `S_0` was frozen: a clone needs a relay to each. */
+  readonly peers: readonly PgForkBridgePeer[]
   /** The host's engine and the run's ledger, as a cold fork launches through them. */
   readonly io: ForkIo
   readonly env: NodeJS.ProcessEnv
   /** The image of every copy helper. */
   readonly relayImage: string
-  /** What the stack may use at most: the primary's own limit and one database server's per server. */
+  /** What the stack may use at most: every container of it at its own limit. */
   readonly memoryBytes: number
   /** The primary's own CPU quota. */
   readonly cpus: number
   /** The run's armed filesystem sentinel: a guest carries neither of its host binds, nor what they hold. */
   readonly sentinelSpec: LabFsSentinelMount | undefined
-  /** The admission of a cold fork now, with the live peers its bridge would carry. */
-  readonly admit: () => Promise<IsolatedForkAdmission>
   readonly signal: AbortSignal
 }
 
@@ -144,6 +152,8 @@ interface RunForkTemplateInput {
   readonly rss: LabForkRssLedger
   /** The epoch of the `S_0` attested for the run's current target. */
   readonly s0EpochOf: () => string | undefined
+  /** The digest that `S_0` was frozen under. */
+  readonly s0State: FrozenStateDigest
   readonly eligibility: EligibleRun | ColdDockerFallback
 }
 
@@ -191,14 +201,14 @@ export class RunForkTemplate {
     const captured = await untilAborted(this.#captured(plan, target), signal)
     if (captured.kind === 'cold_docker_only') return captured
     const { template, running } = captured
-    const { templateId, frozenDbDigest } = template.identity
+    const { templateId } = template.identity
     this.#input.rss.chargeTemplateRam(this.#input.runId, templateId, template.ramBytes)
     const forkId = `kovo-vmfork-${randomBytes(8).toString('hex')}`
     const s0Epoch = this.#input.s0EpochOf()
     if (s0Epoch === undefined) return this.#goCold('the run has no attested S_0 any more')
     const restored = await this.#input.engine.restore({
       ...{ ports: this.#portsOf(plan), template, forkId, signal },
-      binding: { s0Epoch, frozenDbDigest },
+      binding: { s0Epoch, s0State: this.#input.s0State },
       target: { healthTimeoutMs: target.healthTimeoutMs },
     })
     const failed = (reason: string): CloneFailed => {
@@ -229,7 +239,10 @@ export class RunForkTemplate {
       signal.throwIfAborted()
       return failed(`VM clone gate: ${errorText(error)}`)
     }
-    return { kind: 'launched', lease: this.#leaseOf(running, target, serving, remove) }
+    return {
+      kind: 'launched',
+      lease: this.#leaseOf(running, target, plan.pod.backend, serving, remove),
+    }
   }
 
   /** End the capture and remove the template; rejects while a clone of it is left, and the next call tries again. */
@@ -248,8 +261,9 @@ export class RunForkTemplate {
   }
 
   #leaseOf(
-    { containers, connections }: RunningPod,
+    { containers, sql }: RunningPod,
     target: ForkTarget,
+    backend: LabForkBackend,
     clone: ServingClone,
     remove: () => Promise<void>,
   ): Extract<PoolLaunchOutcome<LaunchedForkUniverse>, { readonly kind: 'launched' }>['lease'] {
@@ -262,12 +276,11 @@ export class RunForkTemplate {
       measureVmClonePrivateBytes(clone.process, signal),
     )
     const universe: LaunchedForkUniverse = {
-      ...{ forkId, connections, entropy, heap },
-      backend: connections[0].engine === 'sqlite' ? 'sqlite_s0' : 'cloned_server',
+      ...{ forkId, backend, entropy, heap },
+      sql: boundSqlOf(sql, () => createGuestDbExecutor(engine)),
       origin: forkOriginAt(target.originBase, Number(new URL(clone.appOrigin).port)),
       containerName: containers[0],
       fsSentinel: { kind: 'not_carried', why: 'template_clone' },
-      dbExecutor: createGuestDbExecutor(engine),
     }
     return {
       ...{ universe, lifetime },
@@ -296,12 +309,14 @@ export class RunForkTemplate {
     const { pod } = plan
     let running: RunningPod | null = null
     const captured = await this.#input.engine.capture({
-      ...{ ports: this.#portsOf(plan), guest: pod.guest, s0Epoch },
+      ...{ ports: this.#portsOf(plan), guest: pod.guest },
+      binding: { s0Epoch, s0State: this.#input.s0State },
       ...{ images: pod.images, cachedImages: pod.cachedImages },
       target: { healthTimeoutMs: target.healthTimeoutMs },
       bringUpS0: async (engine, signal, guestImages) => {
         running = await pod.start(engine, signal, guestImages)
-        return { frozenDbDigest: await frozenDbDigestOf(engine, running.connections, signal) }
+        const { sql } = running
+        if (sql.kind === 'sql') await frozenDbDigestOf(engine, sql.connections, signal)
       },
       signal: this.#closing.signal,
     })
@@ -349,10 +364,13 @@ function openRelays(
   }
 }
 
-/** The digest of every database of the pod; its read sessions end before the machine stops. */
+/**
+ * The digest of every database of the pod: a template is captured only once they all answer it, and its read sessions end
+ * before the machine stops. It binds nothing: what a template is bound to was minted by the freeze.
+ */
 async function frozenDbDigestOf(
   engine: VmGuestEngine,
-  conns: LabUniverseMembers,
+  conns: NonEmptySqlMembers,
   signal: AbortSignal,
 ): Promise<string> {
   const port = bindForkDbSnapshotPort({ exec: createGuestDbExecutor(engine), conns })

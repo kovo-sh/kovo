@@ -7,7 +7,7 @@
  *   - Measured: the run's PEAK measured set across every fork it launched ({@link LabForkRssLedger}); it only grows, so
  *     a later, heavier fork tightens the bound at once.
  *   - Unmeasured (no sample yet, an unreadable `docker stats` line, a failed read): the limit estimate (the primary at
- *     its own `--memory` limit, each cloned server at the sidecar default), the conservative bound it replaces.
+ *     its own `--memory` limit, each cloned server and sibling at its own: `lab-fork-run-s0.ts`), the conservative bound it replaces.
  *
  * Readings are kept per entropy grade: a VM clone's marginal private pages say nothing about a cold container set. The
  * clones of one template map one immutable RAM file, so its bytes are charged once per run ({@link
@@ -24,10 +24,8 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { ForkLifetime } from './lab-fork-pool-types.ts'
-import type { PgForkRunServers } from './lab-fork-pg-route.ts'
 import { parseDockerMemoryLimitMb } from './lab-proxy-compose.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { DEFAULT_LAB_MEMORY_LIMIT } from './lab-runner-boot.ts'
 
 const MIB = 1024 ** 2
 
@@ -46,15 +44,9 @@ export interface LabForkStandbySized extends LabForkStandbyLoad, LabForkStandbyS
 }
 
 /** An unreadable limit counts as the whole per-container ceiling (the most one container can hold). */
-const limitBytes = (limit: string): number => {
+export const limitBytes = (limit: string): number => {
   const mb = parseDockerMemoryLimitMb(limit)
   return mb === null ? MAX_LAB_CONTAINER_MEMORY_BYTES : mb * MIB
-}
-
-/** The limit-only estimate of a fork set: what an unmeasured run sizes its standbys by. */
-export function limitEstimateBytes(primaryLimit: string, pg: PgForkRunServers): number {
-  const servers = pg.kind === 'frozen' ? pg.servers.length : 0
-  return limitBytes(primaryLimit) + servers * limitBytes(DEFAULT_LAB_MEMORY_LIMIT)
 }
 
 /** One fork set's measured memory, or why it is unmeasured. */
@@ -260,24 +252,18 @@ export class LabForkRssLedger {
    * One fork set's memory for the standby bound: the measured peak, else the estimate. A clone can at most make every
    * page of its template's RAM its own.
    */
-  forkMemoryBytes(
-    runId: string,
-    grade: ForkEntropyGrade,
-    primaryLimit: string,
-    pg: PgForkRunServers,
-  ): number {
+  forkMemoryBytes(runId: string, grade: ForkEntropyGrade, limitEstimate: number): number {
     const reading = this.readingOf(runId, grade)
     if (reading.kind === 'measured') return reading.bytes
     const templateRam = grade === 'template_clone' ? this.#templateRam.get(runId) : undefined
-    return templateRam?.bytes ?? limitEstimateBytes(primaryLimit, pg)
+    return templateRam?.bytes ?? limitEstimate
   }
 
   /** The run's sizing for forks of `grade` under `load`, reported whenever it changes. */
   sizing(
     runId: string,
     grade: ForkEntropyGrade,
-    primaryLimit: string,
-    pg: PgForkRunServers,
+    limitEstimate: number,
     load: Omit<LabForkStandbyLoad, 'forkMemoryBytes'>,
   ): LabForkStandbySizing {
     // `MemAvailable` counts the template's cached pages as free, yet the clones need them resident.
@@ -285,7 +271,7 @@ export class LabForkRssLedger {
     const sizedBy = {
       ...load,
       hostAvailableBytes: Math.max(0, load.hostAvailableBytes - (templateRam?.bytes ?? 0)),
-      forkMemoryBytes: this.forkMemoryBytes(runId, grade, primaryLimit, pg),
+      forkMemoryBytes: this.forkMemoryBytes(runId, grade, limitEstimate),
     }
     const sizing = resolveLabForkStandbyDepth(sizedBy)
     const forkMemory = this.readingOf(runId, grade).kind

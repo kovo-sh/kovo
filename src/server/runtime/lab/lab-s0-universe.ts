@@ -47,8 +47,10 @@ function digestParts(digest: FrozenStateDigest): readonly string[] {
   }
 }
 
+/** The hash of `parts`, spelled as JSON so that no two lists of them read the same. */
+export const sha256OfParts = (parts: readonly unknown[]): Sha256Hex =>
+  sha256HexDigest.parse(createHash('sha256').update(JSON.stringify(parts), 'utf8').digest('hex'))
+
 /** One hash that binds a template to the whole of its frozen `S_0`. */
-export function hashFrozenStateDigest(digest: FrozenStateDigest): Sha256Hex {
-  const sealed = JSON.stringify(digestParts(digest))
-  return sha256HexDigest.parse(createHash('sha256').update(sealed, 'utf8').digest('hex'))
-}
+export const hashFrozenStateDigest = (digest: FrozenStateDigest): Sha256Hex =>
+  sha256OfParts(digestParts(digest))

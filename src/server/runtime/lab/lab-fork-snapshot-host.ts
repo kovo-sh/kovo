@@ -425,20 +425,21 @@ async function peerTargetsOf(
   return { kind: 'reached', targets, standIns }
 }
 
-/** What a cold fork of the candidate has that keeps it from being cloned, or what they have for its peers. */
+/**
+ * What a cold fork of the candidate has that keeps it from being cloned, or what they have for its peers. Whether the live
+ * stack would admit a cold fork at this moment is not asked: a clone is made of `S_0` alone and shares nothing with it.
+ */
 async function lossOrPeersOf(
   candidate: SnapshotCandidate,
   sinkholeIp: LabBridgeIpv4 | null,
   relays: RunRelayLookup,
 ): Promise<string | ReachedPeers> {
-  const { target, admit } = candidate
+  const { target, peers } = candidate
   const resolverLoss = resolverLossOf(target.resolver, sinkholeIp)
   if (resolverLoss !== null) return resolverLoss
   if (target.originBase.bind !== '127.0.0.1')
     return `origin: a guest's app answers on 127.0.0.1, not ${target.originBase.bind}`
-  const admission = await admit()
-  if (admission.kind === 'unavailable') return `${admission.reason}: ${admission.detail}`
-  const reached = await peerTargetsOf(candidate, admission.peers, relays)
+  const reached = await peerTargetsOf(candidate, peers, relays)
   return reached.kind === 'lost' ? `bridged_peer: ${reached.unreachable}` : reached
 }
 

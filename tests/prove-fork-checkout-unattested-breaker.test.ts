@@ -22,7 +22,12 @@ import {
   checkoutFork,
 } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { boundForkUniverse, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledLaunch,
+  testForkSizing,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -55,7 +60,6 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
     s0: new S0Ledger(),
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     originOf: () => origin,
-    primaryIdOf: () => 'primary-a',
     keyOf: () => ({ id: 'template-a' }),
     gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
@@ -72,7 +76,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
           backend: 'sqlite_s0',
           origin: 'http://127.0.0.1:4999',
           containerName: `kovo-lab-fork-${engine.launches}`,
-          connections: [{ engine: 'sqlite', container: 'app-a', file: ':memory:' }],
+          sql: testForkSql({ engine: 'sqlite', container: 'app-a', file: ':memory:' }),
           fsSentinel: { kind: 'not_armed' },
         },
         async () => {},

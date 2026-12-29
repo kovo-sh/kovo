@@ -11,6 +11,8 @@ import { createReadStream } from 'node:fs'
 import { chmod, open, readFile, stat, statfs, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { hashFrozenStateDigest, sha256HexDigest } from '../lab-s0-universe.ts'
+import type { FrozenStateDigest } from '../lab-s0-universe.ts'
 import type { VmGuestContract } from './vm-guest-engine.ts'
 import { errorText, runHostTool } from './vm-guest-engine.ts'
 
@@ -24,7 +26,8 @@ const identitySchema = z.strictObject({
   /** The `vmgenid` the capture ran under: no clone may wake with it. */
   templateGenId: z.guid(),
   s0Epoch: z.string().min(1),
-  frozenDbDigest: z.string().min(1),
+  /** `hashFrozenStateDigest` of the `S_0` the captured stack was started from. */
+  s0StateDigest: sha256HexDigest,
   templateRamSha256: digest,
   templateDiskSha256: digest,
   vmstateSha256: digest,
@@ -33,8 +36,17 @@ const identitySchema = z.strictObject({
 export type TemplateIdentity = Readonly<z.infer<typeof identitySchema>>
 const IDENTITY_FIELDS = Object.keys(identitySchema.shape) as (keyof TemplateIdentity)[]
 
-/** What a caller must already know about a template to use it. */
-export type TemplateBinding = Pick<TemplateIdentity, 's0Epoch' | 'frozenDbDigest'>
+/** The `S_0` a template is captured from and a clone is asked for, as its freeze minted it: never read back from a template. */
+export interface TemplateBinding {
+  readonly s0Epoch: string
+  readonly s0State: FrozenStateDigest
+}
+
+/** `bound`, with its `S_0` as an identity names it. */
+const identityOf = <T extends TemplateBinding>({ s0State, ...bound }: T) => ({
+  ...bound,
+  s0StateDigest: hashFrozenStateDigest(s0State),
+})
 
 interface TemplateFiles {
   readonly ram: string
@@ -134,7 +146,8 @@ async function inodeSeal(path: string): Promise<string> {
 /** Seal the files a finished capture left in `dir`; its VM must have exited. */
 export async function sealTemplate(
   dir: string,
-  facts: Omit<TemplateIdentity, 'templateRamSha256' | 'templateDiskSha256' | 'vmstateSha256'>,
+  facts: TemplateBinding &
+    Pick<TemplateIdentity, 'templateId' | 'templateGenId' | 'topologyDigest'>,
   guest: VmGuestContract,
   signal: AbortSignal,
 ): Promise<VmTemplate> {
@@ -145,7 +158,7 @@ export async function sealTemplate(
     [files.ram, files.disk, files.vmstate].map(file => sha256OfFile(file, signal)),
   )
   const identity = identitySchema.parse({
-    ...facts,
+    ...identityOf(facts),
     ...{ templateRamSha256, templateDiskSha256, vmstateSha256 },
   })
   await writeFile(files.identity, JSON.stringify(identity), { mode: 0o600, flag: 'wx' })
@@ -178,7 +191,7 @@ export async function checkTemplate(
   const files = templateFiles(template.dir)
   const stored = identitySchema.parse(JSON.parse(await readFile(files.identity, 'utf8')))
   const vmstateSha256 = await sha256OfFile(files.vmstate, signal)
-  const expected: TemplateIdentity = { ...template.identity, ...want }
+  const expected: TemplateIdentity = { ...template.identity, ...identityOf(want) }
   const actual: TemplateIdentity = { ...stored, vmstateSha256 }
   const field =
     IDENTITY_FIELDS.find(
