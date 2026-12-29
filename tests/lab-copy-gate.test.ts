@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,6 +33,7 @@ import {
 } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Frozen, FrozenPart } from '../src/server/runtime/lab-copy-gate/freeze.ts'
+import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
@@ -271,6 +272,61 @@ class Client extends Engine {
   }
 }
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const
+
+test('one thing that cannot be removed keeps nothing else from its removal', async t => {
+  const mine = { 'sh.kovo.lab-copy': id, 'sh.kovo.lab-copy-gate': 'reach' }
+  const [stuck, lost] = [`kovo-copy-${id}-data0`, `kovo-copy-${id}-data1`]
+  const asked: string[] = []
+  const engine = await fakeEngine(t, (call, response) => {
+    if (call.startsWith('DELETE')) asked.push(call)
+    if (call === `DELETE volumes/${stuck}`) return response.writeHead(409).end('in use')
+    if (call !== 'GET volumes') return response.end('[]')
+    response.end(JSON.stringify({ Volumes: [{ Name: lost, Labels: mine }] }))
+  })
+  const journal = new Journal(scratch(t))
+  journal.making({ kind: 'volume', name: stuck, lab, owner: id })
+  await assert.rejects(new Workshop(engine, journal, identity()).removeEverything(), /all/)
+  assert.deepEqual(asked, [`DELETE volumes/${stuck}`, `DELETE volumes/${lost}`])
+  assert.deepEqual(
+    journal.made.map(({ name }) => name),
+    [stuck],
+  )
+})
+
+test('a gate without a journal writes down which labs it lets go on, before the first one does', async t => {
+  const dir = scratch(t)
+  const [app, ext] = ['c'.repeat(64), 'd'.repeat(64)]
+  const recordFile = join(dir, 'labs.json')
+  const recorded = { lab, app: { container: app, port: 3000 }, services: [], kovo: [ext] }
+  writeFileSync(recordFile, JSON.stringify({ version: 1, labs: [recorded] }))
+  writeFileSync(join(dir, 'journal.json'), '{"paused":["')
+  const socketPath = join(scratch(t), 'engine.sock')
+  const thawed: string[] = []
+  await listenDisposable(
+    fromTest(t),
+    (request, response) => {
+      const [, , , container = '', verb = ''] = (request.url ?? '').split(/[/?]/)
+      if (verb !== 'unpause')
+        return response.end(
+          verb === 'json' && container !== 'json'
+            ? JSON.stringify({ State: { Running: true, Paused: !thawed.includes(container) } })
+            : '[]',
+        )
+      assert.ok(new Journal(dir).paused.includes(container), 'a gate that is killed now finds it')
+      thawed.push(container)
+      response.writeHead(204).end()
+    },
+    { socketPath },
+  )
+  const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+  const gate = new LabCopyGate({
+    ...{ socketPath, recordFile, stateDir: dir, helperImage: 'helper', log: () => {} },
+    ...{ reachNetwork: 'reach', egressProgram: '', ...plenty },
+  })
+  await gate.recover()
+  assert.deepEqual(thawed.sort(), [app, ext])
+  assert.deepEqual(new Journal(dir).paused, [])
+})
 
 test('a table the login may not read refuses the count of all rows', async () => {
   const hidden = (sql: string): boolean => sql.includes("CONSTRAINT_NAME = 'PRIMARY'")

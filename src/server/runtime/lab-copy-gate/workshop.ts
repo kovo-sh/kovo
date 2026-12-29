@@ -199,8 +199,10 @@ export class Workshop {
 
   /** Removes everything this gate ever made, whether a journal still names it or not. */
   async removeEverything(): Promise<void> {
-    await this.remove(() => true)
+    const byJournal = this.remove(() => true)
+    await Promise.allSettled([byJournal])
     await this.#removeAll(await this.#labelled())
+    await byJournal
   }
 
   /** What the engine holds with the labels of this gate and a name that fits them. */

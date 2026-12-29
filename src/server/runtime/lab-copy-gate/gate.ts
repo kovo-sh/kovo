@@ -83,7 +83,10 @@ export class LabCopyGate {
     const labs = recordedLabs(this.#setup.recordFile)
     const event = labs === null ? 'no_journal_and_no_record' : 'no_journal'
     this.#setup.log(event, new Error('there is no journal, or it is damaged'))
-    return (labs ?? []).flatMap(containersOf)
+    const left = (labs ?? []).flatMap(containersOf)
+    // Written down before the first of them goes on: this gate may be killed too.
+    this.#journal.pausing(left)
+    return left
   }
 
   /** Ends the request that is worked on. Settles once its lab goes on and what it made is removed, in that order. */
