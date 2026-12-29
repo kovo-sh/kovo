@@ -24,7 +24,8 @@ import { withEnv } from './helpers/with-env.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const RUN = '33333333-3333-4333-8333-333333333333'
-const NO_COPY = /Kovo makes no private copy of it for a scan: .* only when the app shows that change in its answers\./
+const NO_COPY =
+  /Kovo makes no private copy of it for a scan: .* only when the app shows that change in its answers\./
 
 /** The Kovo server's own handlers over a real store; `answer` may change what `projectData` returns. */
 function server(t, answer = detail => detail) {
@@ -92,7 +93,11 @@ async function bootOf(t, services, { answer, sqlite = false } = {}) {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --no-trunc')) {
         assert.ok(cmd.endsWith(`=${project}`), cmd)
-        return ok(Object.keys(services).map(name => `id-${name}\n`).join(''))
+        return ok(
+          Object.keys(services)
+            .map(name => `id-${name}\n`)
+            .join(''),
+        )
       }
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.startsWith('inspect --type container') && cmd.includes('.Config.WorkingDir'))
@@ -136,7 +141,10 @@ async function bootOf(t, services, { answer, sqlite = false } = {}) {
 }
 
 const LABS = {
-  Postgres: [{ web: web(), db: ready('postgres:16', '/var/lib/postgresql/data') }, 'db (postgres:16)'],
+  Postgres: [
+    { web: web(), db: ready('postgres:16', '/var/lib/postgresql/data') },
+    'db (postgres:16)',
+  ],
   MySQL: [{ web: web(), db: ready('mysql:8.4', '/var/lib/mysql') }, 'db (mysql:8.4)'],
   MongoDB: [{ web: web(), docs: ready('mongo:7@sha256:00', '/data/db') }, 'docs (mongo:7)'],
   SQLite: [{ web: web(['/data']) }, 'a SQLite file in web', { sqlite: true }],
