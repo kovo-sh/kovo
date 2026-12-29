@@ -24,6 +24,7 @@ import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
 } from '../coding-prove/support/json-leaves.ts'
+import { perFact } from './per-fact-memo.ts'
 import { replyServingOf, type ReplyServing } from './reply-serving.ts'
 import { decodedRequestOf, isAnonymousKisFact, pathAndQueryOf } from './wire-request.ts'
 
@@ -65,13 +66,13 @@ export function isLoginBounce(f: KisFact): boolean {
   return denial.kind === 'denied' && denial.basis === 'auth_redirect'
 }
 
-/** A fact's decoded response leaves (a bracketed JSON text body is read as JSON, never as one text leaf). */
-export function responseLeavesOf(f: KisFact): ResponseLeaves {
+/** A fact's response leaves, decoded once per fact (a bracketed JSON text body is read as JSON, never as one text leaf). */
+export const responseLeavesOf: (f: KisFact) => ResponseLeaves = perFact(f => {
   const body = f.responseBody
   const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
   const json = parsed?.ok === true ? parsed.value : f.responseJson
   return responseLeaves({ body, json, binary: f.responseBinary }, 'folded')
-}
+})
 
 /**
  * The root of a complete JSON body holding no scalar, a readable empty state: `container` (`[]`, `{"items":[]}`) or
