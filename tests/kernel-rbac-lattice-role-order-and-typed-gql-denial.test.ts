@@ -47,17 +47,18 @@ describe('classifyTypedDenialEnvelope', () => {
     classifyTypedDenialEnvelope(t, json)
 
   it('clean GraphQL / tRPC typed denials', () => {
-    assert.deepEqual(kind('graphql', GQL_FORBIDDEN), { kind: 'clean_denial', denial: 'forbidden' })
+    const clean = { kind: 'clean_denial', grammar: 'protocol', codeBasis: 'table_code' }
+    assert.deepEqual(kind('graphql', GQL_FORBIDDEN), { ...clean, denial: 'forbidden' })
     assert.deepEqual(kind('graphql', { errors: GQL_FORBIDDEN.errors }), {
-      kind: 'clean_denial',
+      ...clean,
       denial: 'forbidden',
     })
-    assert.deepEqual(kind('trpc', TRPC_FORBIDDEN), { kind: 'clean_denial', denial: 'forbidden' })
+    assert.deepEqual(kind('trpc', TRPC_FORBIDDEN), { ...clean, denial: 'forbidden' })
     const unauth = {
       data: null,
       errors: [{ message: 'x', extensions: { code: 'UNAUTHENTICATED' } }],
     }
-    assert.deepEqual(kind('graphql', unauth), { kind: 'clean_denial', denial: 'unauthenticated' })
+    assert.deepEqual(kind('graphql', unauth), { ...clean, denial: 'unauthenticated' })
   })
 
   it('FP: partial surviving data beside errors is never a clean denial (strict null / absent data)', () => {
@@ -70,7 +71,7 @@ describe('classifyTypedDenialEnvelope', () => {
     )
   })
 
-  it('FP: prose-only, mixed-outcome, extra-member, batch and REST bodies stay untyped', () => {
+  it('FP: prose-only, mixed-outcome, extra-member, batch and record-carrying REST bodies stay untyped', () => {
     const untyped = [
       kind('graphql', { data: null, errors: [{ message: 'You are not allowed to view this' }] }),
       kind('graphql', {
@@ -81,7 +82,8 @@ describe('classifyTypedDenialEnvelope', () => {
       kind('graphql', { data: null, errors: [] }),
       kind('graphql', [GQL_FORBIDDEN]),
       kind('trpc', [TRPC_FORBIDDEN]),
-      kind('rest', { error: { code: 'FORBIDDEN' } }),
+      kind('rest', { error: { code: 'FORBIDDEN' }, id: 'r-1' }),
+      kind('rest', { error: { code: 'FORBIDDEN', report: { id: '42' } } }),
     ]
     for (const [i, r] of untyped.entries()) assert.equal(r.kind, 'untyped', `case ${i}`)
   })
