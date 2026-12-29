@@ -41,6 +41,7 @@ import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { inSlices } from '../../core/async/sliced-steps.ts'
 import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { ObservedDenialFact } from './case-file.ts'
@@ -103,7 +104,7 @@ import {
   type EarlyFirstReview,
   type FirstReviews,
 } from './first-review.ts'
-import { briefOfCase, prepare } from './prepared-pass.ts'
+import { briefOfCase, prepareInSteps, type PreparedPass } from './prepared-pass.ts'
 import type { PriorExchangeBody } from './prior-exchange-bodies.ts'
 import { packetOf } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
@@ -463,20 +464,23 @@ function unwitnessedLeadsOf(
 export async function runTier2JudgedPass(
   pass: Tier2JudgedPass,
   firstReviews: FirstReviews = NO_FIRST_REVIEWS,
+  /** Every brief is built, no conversation of the pass is open yet: nothing reads the recorded evidence from here on. */
+  onBriefed: () => void = () => undefined,
 ): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
   /** The packet the timeline knows a case by: the one its first reviewer read. */
   const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
-  const { intake, decided, briefed, reopenLabels, witnessesSettled } = timeline.planning(
-    () => {
-      const prepared = prepare(pass, hostDrawOf(pass.random))
-      for (const c of prepared.briefed) {
-        const claimed = firstReviews.claim(c)
-        if (claimed !== null) early.set(c, claimed)
-      }
-      return prepared
-    },
+  function* planned(): Generator<void, PreparedPass> {
+    const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random))
+    for (const c of prepared.briefed) {
+      const claimed = firstReviews.claim(c)
+      if (claimed !== null) early.set(c, claimed)
+    }
+    return prepared
+  }
+  const { intake, decided, briefed, reopenLabels, witnessesSettled } = await timeline.planning(
+    () => inSlices(planned()),
     prepared =>
       reviewPlanOf(
         pass,
@@ -485,6 +489,7 @@ export async function runTier2JudgedPass(
       ),
   )
   firstReviews.releaseUnclaimed()
+  onBriefed()
   for (const o of decided) if (o.kind === 'abstain') pass.onAbstain(o)
   const siblings = sameResourceSiblingsOf(briefed)
   let onAbort = (): void => undefined

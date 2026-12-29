@@ -532,7 +532,9 @@ export function openRunSession(
       (_session, reviewed, parent, released) =>
         tier2Stream.drainAndFinalize(reviewed, parent, released),
     )
-    tier2Stream.abandon()
+    // Only a close that is over knows that it ran no review.
+    if (closing === null) tier2Stream.abandon()
+    else closing = closing.finally(tier2Stream.abandon)
   }
   const session: RunSession = {
     graph,

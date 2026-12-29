@@ -10,7 +10,7 @@
  * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
  * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
  * object), each paired with the first 2xx a DIFFERENT persona received for the SAME object on that route template (row
- * order = broker record order, `isSameObjectDenial`), one for the very same request and in the same state universe first
+ * order = broker record order, `sameObjectDenialOn`), one for the very same request and in the same state universe first
  * (`row.forkId`). Lab forks copy the live target, so a baseline refusal on one pairs with a serve on another; what a run
  * itself changed must not, so a row whose persona's authority over that route flipped anywhere in the run
  * (`RunAuthority.flips`) takes no part, refused or served. A refusal of an object nobody was served is no denial (the object may not exist); a
@@ -58,7 +58,7 @@ import type { ProberIdentitiesByPersona } from '../verify/fact-log-prober-identi
 import { candidateIdsOf, selfAddressOf } from '../verify/policy-corroboration/prober-recipient.ts'
 import {
   denialOutcomeOf,
-  isSameObjectDenial,
+  sameObjectDenialOn,
   requestObjectOf,
 } from '../verify/policy-corroboration/denial-object-binding.ts'
 import {
@@ -131,14 +131,13 @@ const isLoneRefusal = (
   g: RouteGroup,
   handle: string,
   { fact, ...asked }: IndexedExchange,
+  isSameObject: ReturnType<typeof sameObjectDenialOn>,
 ): boolean =>
   g.opId === '' &&
   asked.names !== 'object_denial' &&
   asked.isReadOperation &&
   foldStatus(fact.status).kind === 'forbidden' &&
-  ![...g.served.values()].some(
-    s => s.fact.persona.handle === handle && isSameObjectDenial(g.routeTemplate, fact, s.fact),
-  )
+  ![...g.served.values()].some(s => s.fact.persona.handle === handle && isSameObject(fact, s.fact))
 
 /** Build the run's denial index once; the returned reader selects one lead's sibling denials (pure). */
 export function observedDenialIndexOf(
@@ -198,21 +197,23 @@ export function observedDenialIndexOf(
     }
   }
   const denials: OriginDenial[] = []
-  for (const g of groups.values())
+  for (const g of groups.values()) {
+    const isSameObject = sameObjectDenialOn(g.routeTemplate)
+    const servedOnRoute = [...g.served.values()]
     for (const [handle, refusals] of g.refused)
       for (const refused of refusals.values()) {
-        const pairs = [...g.served.values()].filter(
+        const pairs = servedOnRoute.filter(
           s =>
             s.fact.persona.handle !== handle &&
             (g.opId === '' || s.objectKey === refused.objectKey) &&
-            isSameObjectDenial(g.routeTemplate, refused.fact, s.fact),
+            isSameObject(refused.fact, s.fact),
         )
         const sameRequest = pairs.filter(s => s.fact.path === refused.fact.path)
         const closest = sameRequest.length > 0 ? sameRequest : pairs
         const served =
           closest.find(s => sameUniverse(s.fact.universe, refused.fact.universe)) ?? closest[0]
         if (served === undefined) {
-          if (isLoneRefusal(g, handle, refused))
+          if (isLoneRefusal(g, handle, refused, isSameObject))
             denials.push({
               origin: g.origin,
               opId: g.opId,
@@ -237,6 +238,7 @@ export function observedDenialIndexOf(
           },
         })
       }
+  }
   return lead => {
     const origin = originOf(lead.origin)
     const isOwn = ownOperationOf(lead)

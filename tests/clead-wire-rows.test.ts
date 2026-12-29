@@ -174,7 +174,7 @@ async function recordedRead(
   assert.ok(read)
   damage(storage, ids)
   const rows = [...streamRunWireSummaries(storage, run.id, () => undefined)]
-  const snapshot = recordedReadsCapsuleOf(storage, run.id, rows, [read])
+  const snapshot = recordedReadsCapsuleOf(id => hydrateWireFact(storage, run.id, id), rows, [read])
   return { snapshot, ids, pollution: statePollutionOf(snapshot, NO_RUN_AUTHORITY) }
 }
 

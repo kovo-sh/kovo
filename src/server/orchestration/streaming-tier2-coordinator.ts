@@ -8,7 +8,8 @@
  *          (`unified-intake.ts`), at once: one review per lead, never two at a time on one `(origin, operationKey)`. The
  *          provider's health paces them (`attorney-burst-pacer.ts`) and the operator's `--budget-usd` pays for them. A Tier 1
  *          confirmation cuts the review of its operation, queued or open, and voids an answer it already gave;
- *   close  `drainAndFinalize` hands the pin, the reviewer and the early reviews to the one close pass
+ *   close  `handOverHistory` ends the pass under way and gives the close what the scan read, so its settlement and its plan
+ *          read only the rest; `drainAndFinalize` hands the pin, the reviewer and the early reviews to the one close pass
  *          (`startPostLoopReview` -> `startTier2JudgedPass`). It plans on the final evidence, waits for the early reviews still
  *          open, argues the leads that have none on the probe they now argue, and reopens an early answer only when its
  *          resource gained a sibling citation since, or, for an acquittal, a sibling fact (`first-review.ts`).
@@ -20,7 +21,6 @@
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
-import { alternateWitnessRefsOf, ownWitnessRefOf } from '../../lead.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
@@ -61,7 +61,7 @@ import {
   createRunEvidenceHistory,
   heldRoutesOf,
   readRunEvidence,
-  type RunEvidence,
+  type RunEvidenceHistory,
 } from './run-evidence.ts'
 import { startPostLoopReview } from './run-session-close.ts'
 import {
@@ -88,6 +88,11 @@ export interface StreamingTier2Coordinator {
   readonly start: () => void
   /** Tier 1 confirmed an operation (`session.confirmedOperations` holds it already). */
   readonly onConfirmedOperation: () => void
+  /**
+   * The close reads the evidence from here on: no pass starts, and the history is its own once the pass under way let go
+   * of it (a promise only while there is one). The reviews already open go on.
+   */
+  readonly handOverHistory: () => RunEvidenceHistory | Promise<RunEvidenceHistory>
   /** The close's one review. `null`: nothing is reviewable (the skip is recorded). */
   readonly drainAndFinalize: (
     reviewed: ReviewedRun,
@@ -155,19 +160,6 @@ const isConfirmed = (
   return confirmed.some(c => confirmationCovers(c, operation, oracle))
 }
 
-/** Reads back every witness of `leads`, one capsule per step; `evidence` keeps them for the pass. */
-function* readWitnesses(
-  { snapshotOf }: RunEvidence,
-  leads: readonly StoredVerificationLead[],
-): Generator<void> {
-  for (const lead of leads)
-    for (const ref of [ownWitnessRefOf(lead), ...(alternateWitnessRefsOf(lead) ?? [])]) {
-      if (ref === null) continue
-      snapshotOf(ref)
-      yield
-    }
-}
-
 export function createStreamingTier2Coordinator(
   session: RunSession,
   binder: StreamingAttorneyBinder,
@@ -193,7 +185,7 @@ export function createStreamingTier2Coordinator(
   let isLeadWaiting = false
   /** The one pass under way (never rejects). */
   let passing: Promise<void> | null = null
-  /** What every reading of the scan took in; the close reads its own evidence, from nothing. */
+  /** What every reading of the scan took in, until the close takes it over. */
   let history = createRunEvidenceHistory()
   let wake: HostTimer | null = null
   let queued = 0
@@ -345,7 +337,7 @@ export function createStreamingTier2Coordinator(
       yield* evidence.readInSteps()
       const waiting = reconcileOpenLeads(graph, run, evidence).filter(l => !reviews.has(l.id))
       if (waiting.length === 0) return
-      yield* readWitnesses(evidence, waiting)
+      yield* evidence.readWitnessesInSteps(waiting)
       const routes = judgedRoutesOf(session)
       const observedDenialsOf = observedDenialsReaderOf(session, evidence, routes)
       yield
@@ -436,11 +428,22 @@ export function createStreamingTier2Coordinator(
     )
   }
 
-  const stopListening = (): void => {
+  /** The pass under way ends at the step it is in. */
+  const stopReading = (): void => {
     stopped = true
     wake?.dispose()
     wake = null
+  }
+
+  /** What the scan read, for one owner: the stream holds none of it any more. */
+  const takeHistory = (): RunEvidenceHistory => {
+    const taken = history
     history = createRunEvidenceHistory()
+    return taken
+  }
+
+  const stopListening = (): void => {
+    stopReading()
     for (const undo of detach.splice(0)) undo()
   }
 
@@ -467,6 +470,7 @@ export function createStreamingTier2Coordinator(
     stopListening()
     stream.abort(new Error('Streaming Tier 2 review ended'))
     await passing // it opens nothing more, and lets go of the store
+    takeHistory()
     await Promise.all([...reviews.values()].map(r => r.ended))
     reviews.clear()
     pacer?.dispose()
@@ -531,9 +535,14 @@ export function createStreamingTier2Coordinator(
         review.cut.abort(new Error('Tier 1 confirmed the operation'))
       }
     },
+    handOverHistory: () => {
+      stopReading()
+      return passing === null ? takeHistory() : passing.then(takeHistory)
+    },
     drainAndFinalize: (reviewed, parent, targetsReleased) => {
       draining = true
       stopListening()
+      takeHistory()
       const unlinkParent = abortWith(parent, stream)
       const review = startPostLoopReview(
         session,

@@ -435,7 +435,10 @@ function censusTrace(storage: Store, trace: CensusTrace): CensusRow {
         return fact !== null && isSameOperation(fact, read, opId) ? [fact] : []
       })
       const wire = evidence.wire()
-      const base = recordedReadsCapsuleOf(storage, runId, wire, [read, ...sameOperation])
+      const base = recordedReadsCapsuleOf(id => hydrateWireFact(storage, runId, id), wire, [
+        read,
+        ...sameOperation,
+      ])
       const facts = related.flatMap(j => factAt(j) ?? [])
       const handles = [...new Set(facts.flatMap(f => f.actorPersona ?? []))]
       const snapshot: KernelInputSnapshotV1 = {
