@@ -54,7 +54,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
-   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
+   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix: leave it, `@perf-velocity-ops` shortens it, and one real failure brings the fix worker back); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
    `POST_MERGE_P0` → §1 auto-ownership (triage only `POST_MERGE_P0_UNOWNED`, dead claims, age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
