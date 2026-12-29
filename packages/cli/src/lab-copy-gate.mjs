@@ -53,6 +53,8 @@ const CLOSED = [
   '--rm', '--pull', 'never', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
   '--user', '0:0',
 ]
+/** On the container that writes the record, with the Kovo home it writes for: it mounts the gate's volume and is no gate. */
+const WRITER_LABEL = 'dev.kovo.lab-copies-writer'
 const [GATE_NETWORK, REACH_NETWORK] = COPIES_NETWORKS
 const [RECORD_VOLUME, STATE_VOLUME] = COPIES_VOLUMES
 /** Kovo's own containers in a lab that is ready: the gate pauses them with it and never copies them. */
@@ -91,11 +93,13 @@ export const hasCopyGate = home => existsSync(stackPaths(home).copies)
 const makeVolume = (docker, project, key) =>
   docker(['volume', 'create', '--label', `${PROJECT_LABEL}=${project}`, '--label', `com.docker.compose.volume=${key}`, `${project}_${key}`])
 
-/** @param {Docker} docker @param {string} project @param {string} image the server's @param {RecordChange} change */
-const writeRecord = (docker, project, image, change) =>
+/** @param {{ docker: Docker, home: string, project: string, image: string }} at `image`: the server's @param {RecordChange} change */
+const writeRecord = ({ docker, home, project, image }, change) =>
   docker(
-    ['run', '-i', ...CLOSED, '-v', `${project}_${RECORD_VOLUME}:${GIVEN}`, '-w', GIVEN, '--entrypoint', 'flock', image,
-      `${GIVEN}/lock`, 'node', '-e', WRITE],
+    [
+      ...['run', '-i', ...CLOSED, '--label', `${WRITER_LABEL}=${home}`, '-v', `${project}_${RECORD_VOLUME}:${GIVEN}`],
+      ...['-w', GIVEN, '--entrypoint', 'flock', image, `${GIVEN}/lock`, 'node', '-e', WRITE],
+    ],
     { input: Buffer.from(JSON.stringify(change)) },
   )
 
@@ -118,13 +122,14 @@ function renderCopiesFile(image, files) {
 
 /** Writes the gate's settings to its volume. @param {StackSide} stack
  * @returns {Promise<{ kind: 'given', files: Record<string, string> } | { kind: 'failed', reason: string }>} */
-async function giveSettings({ project, image, docker }) {
+async function giveSettings(stack) {
+  const { project, docker } = stack
   for (const key of COPIES_VOLUMES) {
     const made = await makeVolume(docker, project, key)
     if (made.code !== 0) return { kind: 'failed', reason: `Docker could not make a volume for them: ${lastLine(made)}` }
   }
   const files = givenFiles(project)
-  const wrote = await writeRecord(docker, project, image, { files, without: null, labs: [] })
+  const wrote = await writeRecord(stack, { files, without: null, labs: [] })
   return wrote.code === 0 ? { kind: 'given', files } : { kind: 'failed', reason: `Kovo could not write their settings: ${lastLine(wrote)}` }
 }
 
@@ -132,11 +137,12 @@ async function giveSettings({ project, image, docker }) {
  * The other Kovo whose gate, or whose volumes of one, have the names this home's would have; null when there is none.
  * @param {StackSide} stack @returns {Promise<string | null>} its folder, or the name of what may be its
  */
-async function gateOfAnother({ project, names, docker }) {
+async function gateOfAnother({ home, project, names, docker }) {
   const state = await readEngine(docker)
   const isGate = c => c.labels[PROJECT_LABEL] === project && c.labels[SERVICE_LABEL] === COPY_GATE_SERVICE
   const volumes = COPIES_VOLUMES.map(key => `${project}_${key}`)
-  const other = state.containers.find(c => !isStackContainer(c, names) && (isGate(c) || c.volumes.some(name => volumes.includes(name))))
+  const isOurs = c => isStackContainer(c, names) || c.labels[WRITER_LABEL] === home
+  const other = state.containers.find(c => !isOurs(c) && (isGate(c) || c.volumes.some(name => volumes.includes(name))))
   if (other !== undefined) return other.labels[WORKING_DIR_LABEL] ?? other.name
   const unproven = state.volumes.find(v => volumes.includes(v.name) && stackVolumeOwner(v, state, names) !== 'ours')
   return unproven === undefined ? null : `the volume ${unproven.name}`
@@ -229,7 +235,8 @@ export async function forgetGate({ home, project, docker, say }) {
 /** The record as a lab command changes it. @param {LabEngine} engine @param {string} home @param {Omit<RecordChange, 'files'>} change */
 async function changeRecord({ docker, kovoProject }, home, change) {
   const made = await makeVolume(docker, kovoProject, RECORD_VOLUME)
-  return made.code === 0 ? writeRecord(docker, kovoProject, readState(home).kovoImage, { files: {}, ...change }) : made
+  if (made.code !== 0) return made
+  return writeRecord({ docker, home, project: kovoProject, image: readState(home).kovoImage }, { files: {}, ...change })
 }
 
 /**

@@ -218,6 +218,40 @@ for (const command of [['stop'], ['down'], ['down', '--volumes']])
     assert.match(second.said.join('\n'), /left the private copies of labs in this Docker alone/)
   })
 
+test('a stop while Kovo writes the record of a lab stops the gate; the writer of another Kovo is not taken for its own', async t => {
+  for (const whose of ['ours', 'another']) {
+    const engine = fakeEngine()
+    const own = kovo(t, engine, { copies: true, labs: [LAB] })
+    // The container that writes the record, as Kovo itself starts it, held for as long as the stop takes.
+    let writer
+    const docker = async args => {
+      if (args[0] !== 'run') return engine.docker(args)
+      const given = flag => args.flatMap((arg, i) => (args[i - 1] === flag ? [arg] : []))
+      const pairs = given('--label').map(label => /^([^=]+)=(.*)$/.exec(label).slice(1))
+      const volumes = given('-v').map(mount => mount.split(':')[0])
+      writer = {
+        name: 'busy_noether',
+        labels: Object.fromEntries(pairs),
+        state: 'running',
+        volumes,
+      }
+      return ok()
+    }
+    const from = whose === 'ours' ? own.home : '/elsewhere'
+    await takeLabOut({ docker, kovoProject: 'kovo' }, own.home, LAB)
+    assert.deepEqual(writer.volumes, ['kovo_lab_copies_record'])
+    const labels = Object.entries(writer.labels)
+    writer.labels = Object.fromEntries(
+      labels.map(([key, value]) => [key, value.replace(own.home, from)]),
+    )
+    addStack(engine, own.home)
+    engine.has.container.push(writer)
+    await own.run(['stop'])
+    assert.equal(own.calls.includes('compose stop lab-copy-gate'), whose === 'ours', whose)
+    assert.equal(/may be another Kovo's/.test(own.said.join()), whose === 'another', whose)
+  }
+})
+
 test('a second Kovo home with the same project name does not start a gate over the first one’s settings', async t => {
   const engine = fakeEngine()
   const first = kovo(t, engine, { copies: true })
