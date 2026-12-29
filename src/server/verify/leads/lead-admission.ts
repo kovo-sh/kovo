@@ -426,12 +426,23 @@ const isWireRefused = (f: KisFact): boolean =>
 /** An exact request target: the canonical operation plus the concrete probed pathname (never the template route). */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])
 
-function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
+/** The probe of a capsule with every other sealed fact on its operation; `null` when no operation can be bound. */
+export function probedOperationOf(s: KernelInputSnapshotV1): {
+  readonly op: string
+  readonly probe: KisFact
+  readonly sameOp: readonly KisFact[]
+} | null {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const op = probe ? operationOf(probe, s) : null
   // A probe whose sender is unrecorded is neither a live authenticated serve nor an anonymous one.
   if (!probe || !op || isActorlessKisFact(probe)) return null
-  const sameOp = s.facts.filter(f => f !== probe && operationOf(f, s) === op)
+  return { op, probe, sameOp: s.facts.filter(f => f !== probe && operationOf(f, s) === op) }
+}
+
+function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
+  const probed = probedOperationOf(s)
+  if (probed === null) return null
+  const { op, probe, sameOp } = probed
   const anon = anonFactsOf(s, probe, sameOp)
   const witness: RejectCodeWitness = {
     kind: 'sealed_capsule',
