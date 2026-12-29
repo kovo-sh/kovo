@@ -219,6 +219,7 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
         budgetUsd: 2,
         secondsLeft: 480,
         openWork: 'idle_worker_slots=2 unproved_served_2xx=0',
+        unprovedServedWrites: [],
       },
     ])
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')), OPEN)

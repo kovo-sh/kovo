@@ -10,6 +10,7 @@ import {
   boardLeadRows,
   openLeadSplitOf,
   renderOpenWork,
+  unprovedServedWritesOf,
   type ForbiddenShare,
   type OracleClassSplit,
   type ProveRejectFacts,
@@ -23,8 +24,9 @@ import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
+import { opNamesOf } from './unproved-operations.ts'
 
-/** The raw host summary on every `wait_for_workers` result (counts and a path: `kovo-board open` lists the rows). */
+/** The raw host summary on every `wait_for_workers` result (counts, a path and the unproved served writes by name). */
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
@@ -44,6 +46,8 @@ export interface RootHostSummary {
   readonly secondsLeft: number | null
   /** Free slots, unvisited graph directory count and unproved served count (`renderOpenWork`). */
   readonly openWork: string
+  /** Every write answered `2xx` with no settled access prove, by name (`unprovedServedWritesOf`): a fact, never a hold. */
+  readonly unprovedServedWrites: readonly string[]
 }
 
 /** The live host facts behind the Root's footer and wait summary (reads only). */
@@ -153,5 +157,6 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
       codeGraph: surface.codeGraph,
       unproved: surface.unproved,
     }),
+    unprovedServedWrites: opNamesOf(unprovedServedWritesOf(surface.unproved)),
   }
 }

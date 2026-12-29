@@ -485,7 +485,7 @@ export function unprovedOperationsOf(
  * Each row's operation. The origin follows it (` @<origin>`) only when the rows span several, for then the operation
  * alone does not name the row.
  */
-function opNamesOf(rows: readonly UnprovedOperationRow[]): string[] {
+export function opNamesOf(rows: readonly UnprovedOperationRow[]): string[] {
   const isMultiOrigin = new Set(rows.map(r => r.origin)).size > 1
   return rows.map(r => (isMultiOrigin ? `${spelledRowOf(r)} @${r.origin}` : spelledRowOf(r)))
 }
