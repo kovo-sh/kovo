@@ -23,6 +23,7 @@ import {
   stateNow,
   wholeRound,
 } from './helpers/lab-copy-gate-rig.ts'
+import { ownSortOrder } from './helpers/own-sort-order.ts'
 
 const SQLITE = ['--env', 'DB=sqlite', '--env', 'FILE=/data/app.db', '--env', 'OWN=/root/own.db']
 
@@ -56,11 +57,19 @@ describe('the lab copy gate with SQLite, and what is cut off', { skip }, () => {
     const volumes = ['--volume', `${rig.tag}-sqlite:/data`, '--volume', `${seed}:/etc/seed.txt:ro`]
     volumes.push('--tmpfs', '/cache')
     const lab = await rig.startLab('sqlite', { db: null, app: [...volumes, ...SQLITE] })
-    const round = { lab, uid: 0, database: '/data/app.db', port: null, startsEmpty: ['/cache'] }
+    const [app, cities] = ['/data/app.db', '/data/cities.db']
+    await docker('exec', lab.app, 'node', '-e', ownSortOrder(cities))
+    const round = { lab, uid: 0, database: app, port: null, startsEmpty: ['/cache'] }
     await wholeRound(t, rig, {
-      ...round,
+      ...{ ...round, notChecked: [cities] },
       also: async (copied, rows, read) => {
-        assert.deepEqual(rows.map(db => db.name).sort(), ['/data/app.db', '/root/own.db'])
+        assert.deepEqual(rows.map(db => db.name).sort(), [app, cities, '/root/own.db'])
+        const sorted = rows.find(db => db.name === cities)?.tables[0]?.rows
+        assert.deepEqual(
+          sorted,
+          [['Aachen'], ['bonn']],
+          'nobody could check it, and it is all there',
+        )
         const notes = rows.find(db => db.name === '/root/own.db')?.tables[0]?.rows
         const both = [
           ['1', 'own'],
@@ -74,7 +83,7 @@ describe('the lab copy gate with SQLite, and what is cut off', { skip }, () => {
           for (const side of ['', '-wal', '-shm', '-journal']) require('node:fs').rmSync('/root/own.db' + side, { force: true })`
         await docker('exec', `${copied}-app`, 'node', '-e', js)
         const now = (await read()).map(db => db.name)
-        assert.deepEqual(now.sort(), ['/data/app.db', '/data/tenant-2.db'])
+        assert.deepEqual(now.sort(), [app, cities, '/data/tenant-2.db'])
       },
     })
   })

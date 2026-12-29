@@ -9,8 +9,9 @@ import { readPrivateFile } from './private-file.mjs'
 
 /**
  * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
- *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
- *   args + the alias override); `root`: the repo as the engine sees it and `composeFile`: the lab file's repo-relative
+ *   copied: boolean | null, composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
+ *   args + the alias override); `root`: the repo as the engine sees it, `copied`: whether that is a copy of the repo, null in the
+ *   record of an older Kovo, and `composeFile`: the lab file's repo-relative
  *   POSIX path, so a restore re-runs the boot policy on the current lab file (records without them restore nothing)
  * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[],
  *   database: import('./lab-database.mjs').LabDatabase }} LabRecord
@@ -28,8 +29,9 @@ const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string
 function parseRestore(raw) {
   if (!raw || typeof raw !== 'object') return null
   const { args, override, service, network, alias, root, composeFile } = raw
+  const copied = typeof raw.copied === 'boolean' ? raw.copied : null
   const strings = [override, service, network, alias, root, composeFile].every(v => typeof v === 'string' && v !== '')
-  return strings && isStringArray(args) ? { args, override, service, network, alias, root, composeFile } : null
+  return strings && isStringArray(args) ? { args, override, service, network, alias, root, copied, composeFile } : null
 }
 
 /**

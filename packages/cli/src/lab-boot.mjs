@@ -372,7 +372,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
-  const place = { root: labRoot, hostRoot: repoDir, platform: process.platform }
+  const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }
   const mounted = await mountAppPaths(engine, held, {
     home: input.home, project, model, override: recorded, composeFile: shown, place, onDownload,
   })
@@ -584,7 +584,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
-  const restore = { args: base, override: recorded, service, network: network.name, alias, root: labRoot, composeFile: shown }
+  const seen = { root: labRoot, copied: place.copied, composeFile: shown }
+  const restore = { args: base, override: recorded, service, network: network.name, alias, ...seen }
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.

@@ -5,6 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
@@ -24,9 +27,11 @@ type T = Pick<TestContext, 'after'>
 
 /** A lab with its gate, and the server's side of it, which goes first when the test ends. */
 async function lab(t: T, answer: Answer = plainAnswer, appWaitMs = 60_000) {
-  const copies = new InstalledLabCopies(appWaitMs)
+  const stateDir = mkdtempSync(join(tmpdir(), 'installed-copies-'))
+  const copies = new InstalledLabCopies(appWaitMs, stateDir)
   t.after(() => copies.disposeAll())
-  return { copies, gate: await fakeLabCopyGate(t, answer) }
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  return { copies, gate: await fakeLabCopyGate(t, answer), stateDir }
 }
 
 /** Why each run got no copy, as its report hears it. */
@@ -73,6 +78,31 @@ test('a run gets copies of the lab as it was, each on its own address, and gives
   await assert.rejects(bodyAt(two.origin))
   assert.deepEqual(gate.held(), [])
   assert.equal(gate.asked.at(-1), 'remove:lab')
+})
+
+test('what a server holds at the gate is written down for as long as it holds it', async t => {
+  const { gate, copies, stateDir } = await lab(t)
+  const files = () => readdirSync(join(stateDir, 'lab-copies'))
+  const ledgers = () => files().filter(name => name.endsWith('.json'))
+  await copies.portFor('run-a', gate.at).forkability(never)
+  await copies.portFor('run-b', gate.at).forkability(never)
+  assert.equal(ledgers().length, 1, 'one for the process')
+  await copies.disposeRun('run-a')
+  assert.equal(ledgers().length, 1)
+  await copies.disposeRun('run-b')
+  assert.deepEqual(files(), [])
+})
+
+test('a server that cannot write down what it holds takes no copies', async t => {
+  const log = serverLog(t)
+  const { gate, copies, stateDir } = await lab(t)
+  writeFileSync(join(stateDir, 'lab-copies'), 'no folder')
+  const out = await copies.portFor('run-a', gate.at).fork(never, FRESH)
+  assert.ok(out.kind === 'unavailable')
+  assert.equal(out.detail, 'Kovo could not write down that it has copies of the lab.')
+  assert.match(log(), /EEXIST|ENOTDIR/)
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [])
 })
 
 test('a prewarmed run keeps one copy ready', async t => {
