@@ -329,9 +329,20 @@ describe('VM argv grammar across platforms', () => {
     ] as const) {
       const argv = argvOf(spec)
       const extras = [
-        ...[['-virtfs', 'local,path=/data,mount_tag=h,security_model=none'], ['-bios', '/data/x']],
-        ...[['-chardev', 'socket,id=c,path=/data/s'], ['-monitor', 'stdio'], ['-dtb', '/data/x']],
-        ...[['-device', 'vhost-user-fs-pci'], ['-device', 'virtio-balloon-pci'], ['-nic', 'user']],
+        ...[
+          ['-virtfs', 'local,path=/data,mount_tag=h,security_model=none'],
+          ['-bios', '/data/x'],
+        ],
+        ...[
+          ['-chardev', 'socket,id=c,path=/data/s'],
+          ['-monitor', 'stdio'],
+          ['-dtb', '/data/x'],
+        ],
+        ...[
+          ['-device', 'vhost-user-fs-pci'],
+          ['-device', 'virtio-balloon-pci'],
+          ['-nic', 'user'],
+        ],
       ]
       for (const extra of extras)
         refused([...argv, ...extra], platform, 'flag_not_allowlisted', new RegExp(extra[0] ?? ''))

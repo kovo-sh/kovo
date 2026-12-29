@@ -6,13 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../../shared/run-status.ts'
-import {
-  VM_DISK_NODE,
-  VM_MACHINE,
-  VM_NET_ID,
-  VM_RAM_ID,
-  VM_SERIAL,
-} from '../sandbox-rule-vm.ts'
+import { VM_DISK_NODE, VM_MACHINE, VM_NET_ID, VM_RAM_ID, VM_SERIAL } from '../sandbox-rule-vm.ts'
 import type { VmAccel, VmArch } from '../sandbox-rule-vm.ts'
 
 /** How to run a host executable (on Linux through its bundled musl loader): `argv` ends with the program itself. */

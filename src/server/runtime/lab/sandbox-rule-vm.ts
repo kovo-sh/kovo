@@ -67,8 +67,10 @@ function refuse(code: VmViolationCode, detail: string): never {
 const PLAIN_ABSOLUTE_PATH = /^\/[A-Za-z0-9._+/-]+$/
 // @syntactic-regex: wire-grammar RFC 9562 UUID text form
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-// @syntactic-regex: wire-grammar kernel command line: words one space apart, free of quote, shell and control syntax
-const KERNEL_COMMAND_LINE = /^[A-Za-z0-9._:/=,+-]+(?: [A-Za-z0-9._:/=,+-]+)*$/
+/** What a kernel command line word may hold: no quote, shell or control syntax. */
+const KERNEL_WORD_CHARS: ReadonlySet<string> = new Set(
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:/=,+-',
+)
 
 /** `null` when `path` may appear in a VM argv or QMP migration URI, else why not. */
 export function vmHostPathProblem(path: string): string | null {
@@ -355,9 +357,10 @@ function checkQmp(value: string): void {
 }
 
 function checkKernelCommandLine(value: string): void {
-  if (!KERNEL_COMMAND_LINE.test(value))
+  const words = value.split(' ')
+  if (words.some(word => word === '' || [...word].some(char => !KERNEL_WORD_CHARS.has(char))))
     refuse('malformed', `-append "${value}" is not plain words one space apart`)
-  if (!value.split(' ').includes(VM_AARCH64_CONSOLE))
+  if (!words.includes(VM_AARCH64_CONSOLE))
     refuse('forbidden_value', `-append "${value}" has no ${VM_AARCH64_CONSOLE}`)
 }
 
@@ -372,11 +375,7 @@ interface PlatformRules {
 
 const VIRTIO_DEVICES = ['virtio-blk-pci', 'virtio-net-pci', 'virtio-rng-pci'] as const
 
-function platformRules(
-  arch: VmArch,
-  accel: VmAccel,
-  hostPlatform: NodeJS.Platform,
-): PlatformRules {
+function platformRules(arch: VmArch, accel: VmAccel, hostPlatform: NodeJS.Platform): PlatformRules {
   if (accel === 'hvf' && hostPlatform !== 'darwin')
     refuse('forbidden_value', `accelerator "hvf" on a ${hostPlatform} host (only darwin)`)
   switch (arch) {
@@ -393,9 +392,7 @@ function platformRules(
         // QEMU has `vmgenid` on x86 boards only.
         devices: VIRTIO_DEVICES,
         relay:
-          accel === 'hvf'
-            ? { kind: 'native' }
-            : { kind: 'musl', loader: 'ld-musl-aarch64.so.1' },
+          accel === 'hvf' ? { kind: 'native' } : { kind: 'musl', loader: 'ld-musl-aarch64.so.1' },
         directKernel: true,
       }
     default:
