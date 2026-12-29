@@ -106,10 +106,10 @@ function computer(t, platform, system) {
     ]),
   }
   const answer = system(world, homedir)
-  const cli = async (...args) => {
+  const cliIn = async (env, ...args) => {
     let [stdout, stderr] = ['', '']
     const code = await runCli(args, {
-      env: { PATH: join(homedir, 'no-programs'), KOVO_DISABLE_UPDATE_CHECK: '1' },
+      env: { PATH: join(homedir, 'no-programs'), KOVO_DISABLE_UPDATE_CHECK: '1', ...env },
       ...{ homedir, cwd: homedir, platform },
       sleep: () => delay(5),
       readTextFile: () => {
@@ -120,6 +120,7 @@ function computer(t, platform, system) {
       },
       runner: async (cmd, argv, options) => {
         world.calls.push([cmd, ...argv].join(' '))
+        if (cmd === 'docker' && world.system) return dockerIn(world.system)(argv)
         return answer(cmd, argv, options)
       },
       stdout: text => (stdout += text),
@@ -128,7 +129,7 @@ function computer(t, platform, system) {
     const envelope = args.includes('--json') ? JSON.parse(stdout) : null
     return { code, said: stdout + stderr, envelope }
   }
-  return { homedir, home, world, cli }
+  return { homedir, home, world, cli: (...args) => cliIn({}, ...args), cliIn }
 }
 
 /** What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. */
@@ -469,6 +470,57 @@ for (const [system, { make, machine, skip }] of Object.entries(SYSTEMS)) {
     },
   )
 }
+
+/** Another Kovo home on the user's own Docker, which runs while Kovo's machine is off. */
+function homeOnSystemDocker({ homedir, world }) {
+  const home = join(homedir, 'other-kovo')
+  mkdirSync(home)
+  materializeStack(home, { now: Date.now })
+  world.system = { containers: new Map([['kovo-kovo-1', { [PROJECT]: 'kovo' }]]), did: [] }
+  return home
+}
+
+for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
+  if (system === 'Windows') continue // Kovo there has one Docker for every home.
+  test(
+    `${system}: with the machine off, kovo down --dir stops a stack that runs on the system's Docker`,
+    { skip },
+    async t => {
+      const pc = make(t)
+      await pc.world.ready?.()
+      const { cli, world } = pc
+      assert.equal((await cli('down')).code, 0)
+      const other = homeOnSystemDocker(pc)
+      for (const command of ['logs', 'login', 'doctor', 'status']) {
+        const answer = await cli(command, '--dir', other, '--json')
+        assert.doesNotMatch(answer.said, /is off since/, command)
+      }
+      const down = await cli('down', '--dir', other, '--json')
+      assert.equal(down.code, 0, down.said)
+      assert.doesNotMatch(down.said, /nothing to stop/)
+      assert.deepEqual(world.system.did, ['Kovo stopped'])
+      assert.equal(world.on, false, 'the machine stays off')
+      // The home whose stack is in the machine is still off.
+      assert.match((await cli('down')).said, /nothing to stop/)
+    },
+  )
+}
+
+test(
+  'Linux: with the machine off, a home set up on native Docker is not called off',
+  { skip: SYSTEMS.Linux.skip },
+  async t => {
+    const pc = linux(t)
+    await pc.world.ready()
+    assert.equal((await pc.cli('down')).code, 0)
+    const other = homeOnSystemDocker(pc)
+    const runtime = { setting: 'native', engine: 'native' }
+    saveSetupState(other, { ...initialSetupState(0), runtime })
+    const answer = await pc.cliIn({ KOVO_HOME: other }, 'logs', '--json')
+    assert.doesNotMatch(answer.said, /is off since/)
+    assert.equal(pc.world.on, false)
+  },
+)
 
 test("a Docker without a machine of Kovo's own runs on after kovo down", async t => {
   const h = harness(t)

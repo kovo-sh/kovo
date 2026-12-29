@@ -113,7 +113,7 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   if (repo === null) return { kind: 'live' }
   if (labJobRunning(home, repo, ctx.now())) return { kind: 'job_running' }
   // Asking Docker would start the machine again, for an answer that is known.
-  if (await offSinceDown(ctx)) return { kind: 'down', reason: 'Kovo is off since `kovo down`' }
+  if (await offSinceDown(ctx, home)) return { kind: 'down', reason: 'Kovo is off since `kovo down`' }
   if (await deps.liveProof.holds(ctx, home, repo)) return { kind: 'live' }
   const engine = deps.labEngine(ctx, home)
   const seen = await deps.liveProof.observe(engine, home, repo)

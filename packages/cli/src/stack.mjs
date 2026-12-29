@@ -319,8 +319,9 @@ export async function cmdDown(ctx, flags, emit = null) {
   /** @type {string[]} */
   const said = []
   const teller = emit === null ? ctx : { ...ctx, err: line => said.push(line.replace(/^\[kovo\] /, '')) }
-  if (flags.volumes !== true && (await offSinceDown(ctx))) {
-    requireStack(resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags))
+  const home = resolveHome(ctx, flags.dir)
+  if (flags.volumes !== true && (await offSinceDown(ctx, home))) {
+    requireStack(resolveStackConfig(ctx, home, flags))
     teller.err(`[kovo] ${offText(ctx)} There is nothing to stop.`)
     return emit === null ? 0 : emit('ok', said.join(' '), { volumesRemoved: false })
   }
@@ -434,7 +435,7 @@ export async function cmdStatus(ctx, flags, emit = null) {
   const config = resolveStackConfig(ctx, home, flags)
   let services = []
   let composeError = null
-  const off = await offSinceDown(ctx)
+  const off = await offSinceDown(ctx, home)
   if (off) {
     composeError = offText(ctx)
   } else if (existsSync(stackPaths(home).compose)) {
@@ -479,7 +480,7 @@ export async function cmdLogs(ctx, flags, emit = null) {
   }
   const tail = parseIntOption('tail', flags.tail, { min: 0, max: 1_000_000 })
   const args = ['logs']
-  if (await offSinceDown(ctx)) {
+  if (await offSinceDown(ctx, home)) {
     const message = `${offText(ctx)} There are no logs until \`kovo up\` starts it again.`
     if (emit !== null) return emit('ok', message, { lines: [] })
     ctx.err(`[kovo] ${message}`)
@@ -539,7 +540,7 @@ async function loginStack(ctx, flags) {
   const config = resolveStackConfig(ctx, home, flags)
   const explicitToken = flags.token ?? ctx.env.KOVO_TOKEN
   // Reading the session from the container would start the machine, only to find no container.
-  if (!flags.url && explicitToken === undefined && (await offSinceDown(ctx))) throw new CliError(offText(ctx), { hint: 'kovo up' })
+  if (!flags.url && explicitToken === undefined && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
   if (explicitToken !== undefined && !TOKEN_RE.test(String(explicitToken).trim())) {
     throw new CliError('The session token is malformed (expected 64 lowercase hex characters).')
   }

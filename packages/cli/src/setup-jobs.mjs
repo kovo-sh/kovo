@@ -336,7 +336,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
     case 'lab_boot': {
       forgetStanding(home, task.repo)
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
-      const off = await offSinceDown(ctx)
+      const off = await offSinceDown(ctx, home)
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))

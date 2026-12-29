@@ -105,7 +105,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (!health.ok) {
         const command = STEP_COMMAND_RESUME
         const vm = await deps.vmState(ctx, home)
-        const off = await offSinceDown(ctx)
+        const off = await offSinceDown(ctx, home)
         const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
         const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
         // Not a crash that a stopped machine could have caused either: the user stopped Kovo.

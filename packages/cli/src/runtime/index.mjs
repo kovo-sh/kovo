@@ -1,9 +1,10 @@
 // Adapt the CLI host context to each platform's runtime ports.
+import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
 import { resolveHome } from '../rpc.mjs'
-import { selectedLinuxEngine } from '../setup-state.mjs'
+import { recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { CliError } from '../util.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
@@ -208,8 +209,23 @@ async function machineRuns(ctx) {
   }
 }
 
-/** Is Kovo's machine off because `kovo down` stopped it, and nothing has started it since? It starts nothing. */
-export const offSinceDown = async ctx => isMarkedOff(ctx) && !(await machineRuns(ctx))
+/** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
+export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
+
+/** Does the stack of this home run in Kovo's machine? The same choice as `engineRuntime` (`../stack-engine.mjs`) makes. */
+function inMachine(ctx, home) {
+  if (onSystemDocker(ctx, home)) return false
+  if (ctx.platform !== 'linux') return true
+  const sandbox = recordedSandbox(resolveHome(ctx), 0)
+  return sandbox.kind === 'recorded' && sandbox.engine === 'vm'
+}
+
+/**
+ * Is the stack of this Kovo home off because `kovo down` stopped the machine it runs in, and nothing has started that since? It
+ * starts nothing. The mark is the user's, not the home's: a home on another Docker may run while the machine is off.
+ * @param {string} home
+ */
+export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(ctx, home) && !(await machineRuns(ctx))
 
 /**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
