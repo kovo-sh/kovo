@@ -4,7 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createLoopbackTargetDial, forkServableOrigin } from '../src/server/core/ports/universe-dial.ts'
+import {
+  createLoopbackTargetDial,
+  forkServableOrigin,
+} from '../src/server/core/ports/universe-dial.ts'
 
 const dial = (canonicalOrigin: string, loopbackOrigin: string) =>
   createLoopbackTargetDial({ forkId: 'fork-1', canonicalOrigin, loopbackOrigin } as Parameters<
