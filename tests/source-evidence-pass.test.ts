@@ -972,7 +972,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       platformGlobalAuthority: ['none', 'bypassed_or_misapplied'],
       executedBranchData: ['tenant_private_or_state_change'],
       executedBranchPolicy: ['restricted_or_bypassed'],
-      restrictionBasis: ['same_entity_read_restricted', 'same_entity_same_operation_restricted'],
+      restrictionBasis: [
+        'same_entity_read_restricted',
+        'same_entity_same_operation_restricted',
+        'cross_principal_auth_material',
+      ],
       requirementBasis: ['executable_production_code'],
     }
     for (const key of SOURCE_FACT_KEYS) {

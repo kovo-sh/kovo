@@ -13,6 +13,7 @@ import {
 } from './review-prompt.ts'
 import {
   adjudicationFactsGuideOf,
+  CONVICTING_BASES_TEXT,
   DEFECT_WIRE_READING_GUIDE,
   WIRE_READING_GUIDE,
   type FactScope,
@@ -86,7 +87,11 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
       perform the same action, or change at least as much of the record, without that check (e.g. an update requires an
       admin while the delete of the whole record checks nothing). Intended design, never a violation: a dedicated route
       that writes a narrower field set or a self-service action (e.g. members edit an item's tags while only admins edit
-      the item), and an open create whose created records are guarded against updates, deletes or decisions.
+      the item), and an open create whose created records are guarded against updates, deletes or decisions; or
+  (d) this handler exposes or changes a datum that production code accepts as live authentication or authorization
+      authority of a different or higher-ranked principal, and no role check or other active grant on the path admits this
+      actor. (d) alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). [redacted] in
+      the case file is the host's own mark: read in the source whether the application serves the real value or a mask.
 `),
   ...ROLE_RULES,
   everyReview(`\
@@ -102,8 +107,8 @@ path, query and body select):
   ...adjudicationFactsGuideOf('access_control'),
   everyReview(`\
 FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, public_lookup_or_form_defaults, every
-executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than same_entity_read_restricted and, for a write,
-same_entity_same_operation_restricted, and every requirementBasis other than executable_production_code.
+executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than
+${CONVICTING_BASES_TEXT}, and every requirementBasis other than executable_production_code.
 Form values filled in from a scoped record of another user or department are that record's data, never
 public_lookup_or_form_defaults. If your steelmanDefense concedes the executed branch is a deliberate open or read-only
 override of the restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
@@ -157,8 +162,8 @@ contradicting sibling for the create when no create path for that entity scopes 
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared create policy for that entity restricts which containers
 the caller may create in.
 OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
-actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted). Another
-unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
+actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted), unless (d)
+holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
 class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. A grant, an
 authority, a deliberate open branch or a lack of impact described above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a violation does:
@@ -168,11 +173,11 @@ ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a vio
   settles nothing. A refusal is no proof of a violation: when the source explains the difference, the access is open.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
-BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself): the
-first as role unguarded_path, the second as role restriction. Its violationCase also states why that restriction denies THIS
-actor: which role, rank, ownership or data scope the restricting code admits, and what shows that this actor lacks it. When
-the code admits this actor, there is no violation. When done, call submit_verdict exactly once, citing the
-production lines (paths relative to /repos) your label relies on.`),
+BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself; for
+(d), the code that accepts the datum as authority): the first as role unguarded_path, the second as role restriction. Its
+violationCase also states why that restriction denies THIS actor: which role, rank, ownership or data scope the restricting
+code admits, and what shows that this actor lacks it (for (d), whose authority the datum is). When the code admits this
+actor, there is no violation. When done, call submit_verdict exactly once, citing the production lines (paths relative to /repos) your label relies on.`),
 ]
 
 /** The symmetric defect question, stated once for every class that is no access-control class (never per-oracle). */

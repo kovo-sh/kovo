@@ -4,6 +4,7 @@ import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
+import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyReceived, withReceivedKey } from './model-key-state.mjs'
 import { dropPendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
@@ -294,7 +295,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         ? emitKeySaved(report, flags, home, state, data)
         : report(status, message, data, ...rest)
   }
-  /** What a lab boot this call finished learned about its build hosts, for the final message. */
+  /** What a lab boot this call finished says about the lab's data and learned about its build hosts, for the final message. */
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
   let workerWarnings = []
@@ -557,7 +558,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           outcome = { ...outcome, fixes: [remediation(picked, STEP_COMMAND_RESUME)] }
         }
         if (result.kind === 'ready') {
-          learned = buildHostsNote(result.buildHosts)
+          learned = databaseNote(result.database) + buildHostsNote(result.buildHosts)
           tellLabWarnings(labWarnings(result))
         }
         break

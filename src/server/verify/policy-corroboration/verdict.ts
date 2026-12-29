@@ -10,12 +10,13 @@
  *     access-control class, and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded;
- *   - the conviction is no read restriction that spares the owner of the written record (`actorOwnsRestrictedRecord`).
+ *   - the written record was not the actor's own where the stated basis spares its owner (`actorOwnsRestrictedRecord`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
 import {
   settleAdjudicatedConviction,
@@ -69,7 +70,7 @@ export type AbstainReason =
   | ConvictionGapReason
   /** The probe left no live effect: the intake never argues it. */
   | 'effect_served_only'
-  /** The written record was the actor's own, and the conviction rests on whose records the actor may read. */
+  /** The written record was the actor's own, and the conviction rests on whose record it was. */
   | 'actor_owns_record'
   | ThinWireRefusalReason
 
@@ -122,16 +123,46 @@ export function thinWireGapOf(
  * records withholds nothing from their owner. A conviction on a restriction of the same action stands (an owner may still
  * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere, or on
  * a record whose read the application refused its own owner (`is_owner_refused_read`): that restriction covers the owner.
+ * Another principal's authentication material is never on a record that certainly named the actor alone, wherever the write
+ * moves it. `may_be_owner` stays the reviewer's: a role id may equal the actor's own.
  */
 function actorOwnsRestrictedRecord(
   { preWriteOwner }: Pick<SettleInput, 'preWriteOwner'>,
   { restrictionBasis }: Pick<SourceReviewFacts, 'restrictionBasis'>,
 ): boolean {
-  return (
-    preWriteOwner !== 'none' &&
-    preWriteOwner.actor === 'is_owner' &&
-    restrictionBasis === 'same_entity_read_restricted'
-  )
+  if (preWriteOwner === 'none') return false
+  switch (restrictionBasis) {
+    case 'same_entity_read_restricted':
+      return preWriteOwner.actor === 'is_owner'
+    case 'cross_principal_auth_material':
+      return isCertainOwner(preWriteOwner.actor)
+    case 'same_entity_same_operation_restricted':
+    case 'explicit_read_grant_or_write_only':
+    case 'narrower_dedicated_surface':
+    case 'other_operation_kind_only':
+    case 'different_entity_only':
+    case 'none':
+    case 'not_applicable':
+      return false
+    default:
+      return assertNever(restrictionBasis, 'RestrictionBasis')
+  }
+}
+
+/** The host settled that the record named the actor and no other recorded persona. */
+function isCertainOwner(actor: ActorOwnerRelation): boolean {
+  switch (actor) {
+    case 'is_owner':
+    case 'is_owner_refused_read':
+    case 'is_owner_moving_record':
+      return true
+    case 'may_be_owner':
+    case 'is_not_owner':
+    case 'unstated':
+      return false
+    default:
+      return assertNever(actor, 'ActorOwnerRelation')
+  }
 }
 
 /** The deterministic host gate (pure): `judged` only on the full conjunction in the module comment. */

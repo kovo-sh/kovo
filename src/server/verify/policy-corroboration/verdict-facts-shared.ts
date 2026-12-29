@@ -97,7 +97,8 @@ export const ADJUDICATION_FACT_SPECS = {
       restricted_or_bypassed: {
         means:
           'a restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
-          'misapplied for this actor',
+          "misapplied for this actor, or that branch exposes or changes another principal's authentication or " +
+          'authorization material with no grant to this actor',
         convicts: 'any_operation',
       },
       explicitly_open_branch: {
@@ -134,6 +135,16 @@ export const ADJUDICATION_FACT_SPECS = {
           'of the SAME entity refuses this actor class while performing the same action or changing no more than this one ' +
           'does, e.g. an unguarded delete of a whole record whose update requires an admin',
         convicts: 'write_operation',
+      },
+      cross_principal_auth_material: {
+        means:
+          'the recorded exchange exposes or changes a datum that production code accepts as live authentication or ' +
+          'authorization authority (a password or its hash, an API, OAuth, signing or other external auth secret, a session ' +
+          'or reset token, a second-factor or passkey credential, a role or privilege binding) of a different or ' +
+          'higher-ranked principal, and no role check or other active grant admits this actor; needs no guarded sibling; ' +
+          "never the actor's own account, a value the source masks or withholds, an administrator managing a principal it " +
+          'may manage, or a record that is no such authority, however sensitive',
+        convicts: 'any_operation',
       },
       explicit_read_grant_or_write_only: {
         means:
@@ -194,6 +205,14 @@ export const EXECUTED_BRANCH_DATA = valuesOf('executedBranchData')
 export const EXECUTED_BRANCH_POLICIES = valuesOf('executedBranchPolicy')
 export const RESTRICTION_BASES = valuesOf('restrictionBasis')
 export const REQUIREMENT_BASES = valuesOf('requirementBasis')
+
+const basesThatConvict = (on: Conviction): string =>
+  RESTRICTION_BASES.filter(
+    basis => ADJUDICATION_FACT_SPECS.restrictionBasis.values[basis].convicts === on,
+  ).join(', ')
+
+/** The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. */
+export const CONVICTING_BASES_TEXT = `${basesThatConvict('any_operation')} or, for a write, ${basesThatConvict('write_operation')}`
 
 const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_SPECS[key]
 

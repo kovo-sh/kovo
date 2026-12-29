@@ -377,6 +377,16 @@ container; when restrictionBasis is same_entity_same_operation_restricted yet `)
   everyReview(`every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); `),
+  everyReview(`when restrictionBasis is
+cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
+authentication or authorization authority establish the check) yet no cited restriction line accepts it as such, or the CITED
+SPANS`),
+  wireReview(' or the PROBE'),
+  everyReview(
+    ` show that it is the actor's own, that the application masks or withholds its value`,
+  ),
+  wireReview(" ([redacted] in the PROBE is the host's own mark and shows neither)"),
+  everyReview(`, or that a role check or other active grant admits this actor; `),
   everyReview(`when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check`),
   wireReview(`; when it calls a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
