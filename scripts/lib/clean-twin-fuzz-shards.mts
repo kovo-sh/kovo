@@ -303,7 +303,8 @@ interface ScopedLane {
  *   control whose last part a strict parser never reads) and the Family CR replay mutators (a lost canary behind a write
  *   an idempotency store answered);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
- *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
+ *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`;
+ *   an unlock the member then loses);
  * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
  *   opens the replayed object by the link it already holds);
  * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
