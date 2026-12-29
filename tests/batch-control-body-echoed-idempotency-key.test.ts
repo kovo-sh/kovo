@@ -137,3 +137,11 @@ describe('an echo is only of the sole Idempotency-Key header, and never of a fla
     assert.equal(judge(echoed, K2, 'x-idempotency-key').confirmed, false)
   })
 })
+
+test('a declared replay refuses under a key no name tells; the same answer without it confirms', () => {
+  const alias = (answer: Record<string, unknown>) => judge(answer, K2, 'x-request-id').confirmed
+  assert.equal(alias(LEAKED), true)
+  assert.equal(alias({ ...LEAKED, replayed: false }), true)
+  assert.equal(alias({ ...LEAKED, replayed: true }), false)
+  assert.equal(alias({ ...LEAKED, idempotent_replay: { hit: true } }), false)
+})

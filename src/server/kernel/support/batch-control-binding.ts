@@ -67,10 +67,12 @@ function recordStem(key: string): string | null {
   return at < 0 ? null : [...key].slice(0, at + 1).join('')
 }
 
+/** Whether `part` is a list index, or the blank of `[]`. */
+const isIndex = (part: string): boolean => [...part].every(c => c >= '0' && c <= '9')
 /** Whether `key` spells a list position (`op[]`, `op[0]`, `r[op][0]`, `op.0`), so its value belongs to one item. */
 function namesListItem(key: string): boolean {
   const [, ...parts] = key.replaceAll(']', '').replaceAll('.', '[').split('[')
-  return parts.some(part => [...part].every(c => c >= '0' && c <= '9'))
+  return parts.some(isIndex)
 }
 
 /**
@@ -197,9 +199,17 @@ function spellsList(v: unknown): boolean {
   const json = parseWireJsonText(v.slice(1))
   return json.kind === 'unique' && holdsList(['', spelledJsonReading(json)])
 }
-/** Whether the member `k` is a list: a non-empty one (comma-joined or JSON text too), or one item by its position. */
+/**
+ * Whether a record is a list keyed by position: `{"op":{"0":"delete"}}` is the JSON twin of the form pair `op[0]=delete`.
+ * Stated limit: a map keyed by numeric record ids reads the same, so it refuses too.
+ */
+function isIndexMap(v: unknown): boolean {
+  const keys = isRecord(v) ? Object.keys(v) : []
+  return keys.length > 0 && keys.every(k => k !== '' && isIndex(k))
+}
+/** Whether the member `k` is a list: non-empty (comma-joined, JSON text or index map too), or one item by its position. */
 const isListMember = ([k, v]: readonly [string, unknown]): boolean =>
-  namesListItem(k) || (itemsOf(v)?.length ?? 0) > 0 || spellsList(v)
+  namesListItem(k) || (itemsOf(v)?.length ?? 0) > 0 || isIndexMap(v) || spellsList(v)
 /** {@link isListMember} at any depth. */
 function holdsList(m: readonly [string, unknown]): boolean {
   return isListMember(m) || (isRecord(m[1]) && Object.entries(m[1]).some(holdsList))
@@ -325,6 +335,15 @@ function answeredLeaves(e: HydratableEntry): readonly JsonLeaf[] | null {
   const answer = readBodyJson(e.step)
   if (answer.kind === 'unread') return null
   return answer.kind === 'parsed' ? idempotencyLeaves(answer.value) : []
+}
+
+/**
+ * Whether an answer says, in a header or a JSON member, that it is a replay. It then answers another request whatever
+ * key its own sent, also under a name no reader tells (`X-Request-Id`). An unread plane says nothing here.
+ */
+function declaresReplay(e: HydratableEntry): boolean {
+  const said = [...(idempotencyLeaves(e.step.responseHeaders) ?? []), ...(answeredLeaves(e) ?? [])]
+  return said.some(x => speaksOfReplay(x.path) && !isBenignIdempotencyEntry(x, null))
 }
 
 /**
@@ -458,6 +477,7 @@ export function controlIdempotencyKeyOf(
       own = planes?.rawBody === null ? planes.named : null,
       { requestHeaders, responseHeaders } = arm.step,
       sent = soleIdempotencyKey(requestHeaders)
+    if (declaresReplay(arm)) return false
     // No key in sight to share. A key header beside an unread plane still counts: the binder may read a body custody
     // could not render as no body.
     if (!differ && !own?.size && idempotencyHeaders(requestHeaders).length === 0) return true

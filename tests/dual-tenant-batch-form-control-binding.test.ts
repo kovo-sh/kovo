@@ -249,6 +249,17 @@ describe('a form control that is another request, or has no single reading, neve
       '{"with":{"ops":["delete","read"]}}',
       'application/json',
     ),
+    'query ids beside a JSON index map': alike('{"op":{"0":"delete"}}', 'application/json'),
+    'JSON ids beside an index map of their record': [
+      {
+        body: `{"ids":["${FOREIGN}"],"op":{"0":"delete"}}`,
+        headers: { 'content-type': 'application/json' },
+      },
+      {
+        body: `{"ids":["${OWN}","${FOREIGN}"],"op":{"0":"delete"}}`,
+        headers: { 'content-type': 'application/json' },
+      },
+    ],
     ...Object.fromEntries(
       ['ops=delete,read', 'op=delete&op=read', 'op[0]=delete'].map(ops => [
         `form ids beside the query ${ops}`,
@@ -260,7 +271,7 @@ describe('a form control that is another request, or has no single reading, neve
     ),
     // One JSON-text item holds no comma, yet an app that parses the value gives it to the first id alone.
     ...Object.fromEntries(
-      ['["delete"]', '{"ops":["delete"]}'].flatMap(ops => [
+      ['["delete"]', '{"ops":["delete"]}', '{"0":"delete"}'].flatMap(ops => [
         [
           `form ids beside the JSON text ${ops} of the query`,
           [
