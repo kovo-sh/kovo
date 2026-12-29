@@ -610,6 +610,47 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     assertOnForks(true, redeemed([every(V1), every(V2), every(V3)]))
   })
 
+  // Independent review: equal forks usually serve one id on every copy, so the runs rename nothing.
+  test('FP 7e: on forks that all name one shift, only the burst fork had its limit or capacity raised', () => {
+    const raise = { method: 'PATCH', path: `/shifts/${S1}`, body: { capacity: 2 }, res: {} }
+    const [al, bo] = [AL_FIRST(S1), BO_FIRST(S1)]
+    for (const setups of [[create(S1), raise], [create(S1, 2)], [limit(2), create(S1)]])
+      assertOnForks(false, [al, bo, BURST(S1, setups)])
+    const sent = [{ ...create(S1), headers: { 'x-capacity': '2' } }]
+    assertOnForks(false, [al, bo, BURST(S1, sent)])
+    assertOnForks(true, [al, bo, BURST(S1)])
+    const every = [create(S1), raise]
+    assertOnForks(true, [AL_FIRST(S1, every), BO_FIRST(S1, every), BURST(S1, every)])
+  })
+
+  test('TP: beside FP 7e, a warm-up on the start state every fork copies, and a token answered per fork', () => {
+    const warmUp = { path: '/teams', body: { name: 'crew' }, res: { id: 'c0ffee01' } }
+    const made = (token: string) => answered(S1, { token })
+    const runs = [AL_FIRST(S1, [warmUp, ...made(V1)]), BO_FIRST(S1, made(V2)), BURST(S1, made(V3))]
+    assertOnForks(true, runs)
+  })
+
+  test('FP 6i: a long mode cookie both twins kept and the burst did not is state', () => {
+    const run = (r: (s: string, x: Setup[]) => Run, s: string, mode: string) =>
+      sentBy(r(s, [{ ...create(s), setCookie: `mode=${mode}` }]), {
+        headers: { cookie: `sid=manager; mode=${mode}` },
+      })
+    const round = (mode: string) =>
+      [
+        run(AL_FIRST, S1, 'single-seat-strict'),
+        run(BO_FIRST, S2, 'single-seat-strict'),
+        run(BURST, S3, mode),
+      ] as const
+    assertUncovered(...round('overbooking-allowed'))
+    assertConfirmed(...round('single-seat-strict'))
+    // A session the app opened anew for each run still differs freely.
+    assertConfirmed(
+      run(AL_FIRST, S1, canary(51)),
+      run(BO_FIRST, S2, canary(52)),
+      run(BURST, S3, canary(53)),
+    )
+  })
+
   test('FP 4c: another actor created the burst shift', () => {
     assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [{ ...create(S3), actor: 'owner' }]))
   })

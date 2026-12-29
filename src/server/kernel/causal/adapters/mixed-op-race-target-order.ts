@@ -65,14 +65,19 @@ interface SlotAtom {
 interface SentCookie {
   readonly name: string
   readonly value: string
-  readonly issued: boolean
+  readonly origin: 'issued' | 'kept' | 'unseen'
+}
+/** `issued`: every `name=value` a sealed response set; `kept`: every one the race slots of two runs sent. */
+interface CookieLedger {
+  readonly issued: ReadonlySet<string>
+  readonly kept: ReadonlySet<string>
 }
 interface RaceOperation {
   readonly origin: string
   readonly key: string
   readonly atoms: readonly SlotAtom[]
   readonly actor: string | null
-  /** Its cookies in name order, each with whether the app itself issued that value in this ledger. */
+  /** Its cookies in name order, each with where its value comes from ({@link CookieLedger}). */
   readonly cookies: readonly SentCookie[]
   /** The header plane ({@link shapingHeaders}); `null`: unread, so it equals no other request's. */
   readonly headers: ReadonlyMap<string, string> | null
@@ -113,7 +118,7 @@ function raceOperation(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   canary: string | undefined,
-  issued: ReadonlySet<string>,
+  jar: CookieLedger,
 ): RaceOperation {
   const { fact } = arm
   const fold = (t: string) => (canary ? t.split(canary).join('\u0002') : t)
@@ -155,7 +160,7 @@ function raceOperation(
     key: fact.operationKey,
     atoms,
     actor: fact.canonicalActor,
-    cookies: cookiesOf(arm, issued),
+    cookies: cookiesOf(arm, jar),
     headers,
     listed,
     exact: JSON.stringify([
@@ -196,8 +201,8 @@ function renamedWord(v: string, w: string, to: Renaming['to']): boolean {
   })
 }
 
-/** The cookies `arm` sent; `issued` holds every `name=value` the ledger's responses set. */
-function cookiesOf({ fact }: CustodyArm, issued: ReadonlySet<string>): readonly SentCookie[] {
+/** The `name=value` pairs `arm` sent as cookies, in name order. */
+function cookiePairs({ fact }: CustodyArm): readonly string[] {
   const plane = foldRequestHeaders(fact.requestHeaders)
   const line = plane.kind === 'folded' ? (plane.entries.get('cookie') ?? '') : ''
   return line
@@ -205,16 +210,19 @@ function cookiesOf({ fact }: CustodyArm, issued: ReadonlySet<string>): readonly 
     .map(x => x.trim())
     .filter(x => x !== '')
     .sort()
-    .map(pair => {
-      const at = pair.indexOf('=')
-      const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)]
-      return { name, value, issued: issued.has(pair) }
-    })
 }
+
+const cookiesOf = (arm: CustodyArm, { issued, kept }: CookieLedger): readonly SentCookie[] =>
+  cookiePairs(arm).map(pair => {
+    const at = pair.indexOf('=')
+    const [name, value] = at < 0 ? [pair, ''] : [pair.slice(0, at), pair.slice(at + 1)]
+    return { name, value, origin: kept.has(pair) ? 'kept' : issued.has(pair) ? 'issued' : 'unseen' }
+  })
 
 /**
  * The same actor with the same cookies. A cookie value may differ only as an opaque one the app rotated itself (a rolling
- * session): a readable one it set (`seats=2`, `mode=waitlist`) is state, whoever issued it.
+ * session): a readable one it set (`seats=2`, `mode=waitlist`) is state, whoever issued it. So is one that two runs kept
+ * and a third did not: length alone never tells a session from a long or encoded mode (`mode=overbooking-allowed`).
  */
 const sameSender = (b: RaceOperation, t: RaceOperation): boolean =>
   b.actor === t.actor &&
@@ -223,7 +231,10 @@ const sameSender = (b: RaceOperation, t: RaceOperation): boolean =>
     const y = t.cookies[i]!
     if (x.name !== y.name) return false
     if (x.value === y.value) return true
-    return (x.issued || y.issued) && [x, y].every(c => isOpaqueCustodyValue(c.value))
+    return (
+      [x, y].some(c => c.origin === 'issued') &&
+      [x, y].every(c => c.origin !== 'kept' && isOpaqueCustodyValue(c.value))
+    )
   })
 
 /** Both requests send the same headers, a renamed object read word by word (`Referer: /shifts/7`). */
@@ -510,24 +521,28 @@ function onOwnForks({ race }: MixedOpRaceEvidence): boolean {
 }
 
 /**
- * One run's setup writes. `opens`: no run settled before it and the runs share one target, so its earliest writes are in
- * force for every run (a write on one run's own fork reaches no other run).
+ * One run's setup writes. `opens`: no run settled before it. On one shared target its earliest writes are then in force
+ * for every run; a write on one run's own fork (`forked`) reaches no other run.
  */
 interface RunSetup {
   readonly opens: boolean
+  readonly forked: boolean
   readonly writes: readonly SetupWrite[]
 }
-const NO_SETUP: RunSetup = { opens: false, writes: [] }
+const NO_SETUP: RunSetup = { opens: false, forked: false, writes: [] }
 
-/** Every `name=value` a response of the sealed ledger set as a cookie. */
-const issuedCookies = (p: FactEvidenceProjection): ReadonlySet<string> =>
-  new Set(
-    p.facts.flatMap(f => {
-      const arm = p.arm(f)
-      const lines = arm === null ? [] : p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
-      return 'kind' in lines ? [] : lines.map(l => p.view.read(l).split(';', 1)[0]!.trim())
-    }),
+function cookieLedger(p: FactEvidenceProjection, e: MixedOpRaceEvidence): CookieLedger {
+  const issued = p.facts.flatMap(f => {
+    const arm = p.arm(f)
+    const lines = arm === null ? [] : p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+    return 'kind' in lines ? [] : lines.map(l => p.view.read(l).split(';', 1)[0]!.trim())
+  })
+  const sent = [e.racers, ...e.twins].map(run => new Set(run.flatMap(cookiePairs)))
+  const kept = sent.flatMap((run, i) =>
+    [...run].filter(pair => sent.some((other, j) => j !== i && other.has(pair))),
   )
+  return { issued: new Set(issued), kept: new Set(kept) }
+}
 
 /**
  * Each run's own setup (the burst first, then the twins), in send order: the ledger's poisoning exchanges sealed
@@ -536,7 +551,7 @@ const issuedCookies = (p: FactEvidenceProjection): ReadonlySet<string> =>
 function setupWrites(
   p: FactEvidenceProjection,
   e: MixedOpRaceEvidence,
-  issued: ReadonlySet<string>,
+  jar: CookieLedger,
 ): readonly RunSetup[] {
   const byId = new Map(e.leafArms.map(a => [a.fact.exchangeId, a] as const))
   const inv = e.race.invariant
@@ -570,7 +585,7 @@ function setupWrites(
       .map(({ arm }): SetupWrite => {
         const served = servedValues(p, arm)
         return {
-          op: raceOperation(p, arm, undefined, issued),
+          op: raceOperation(p, arm, undefined, jar),
           whole: losslessBody(p, arm),
           served,
           minted: served.filter(([, v]) => createdHere(arm, v, slotPaths[run] ?? [], onForks)),
@@ -578,7 +593,7 @@ function setupWrites(
           answer: setupAnswer(p, arm),
         }
       })
-    return { opens: !onForks && settled === -Infinity, writes: own }
+    return { opens: settled === -Infinity, forked: onForks, writes: own }
   })
 }
 
@@ -687,7 +702,7 @@ const setsObjectsApart = (
  * `max: 1`), and one sent unchanged after it must not name either run's object alone ({@link namesAnotherObject}).
  */
 function setupsDiverge(
-  { opens: burstOpens, writes: burst }: RunSetup,
+  { opens: burstOpens, forked, writes: burst }: RunSetup,
   { opens: twinOpens, writes: twin }: RunSetup,
   known: Renaming,
   runs: readonly RunSetup[],
@@ -702,7 +717,7 @@ function setupsDiverge(
     })
   const mintedAt = mints(burst, 0)
   const lead = Math.min(...mintedAt) - Math.min(...mints(twin, 1))
-  if ((lead > 0 && !burstOpens) || (lead < 0 && !twinOpens)) return true
+  if ((lead > 0 && (forked || !burstOpens)) || (lead < 0 && (forked || !twinOpens))) return true
   const objects = new Set(renamed.flat())
   const ahead = lead > 0 ? burst.slice(0, lead) : twin.slice(0, -lead)
   const opening = lead > 0 ? burst : twin
@@ -730,6 +745,36 @@ function setupsDiverge(
     !inStep(quantities(b), quantities(t)) &&
     answeredAlike(b.answer, t.answer, known, runs)
   return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!, mintedBefore(i)))
+}
+
+/**
+ * Runs on their own equal forks that race one kept object (`/shifts/7` on every copy) rename nothing, so no mint aligns
+ * their setups; they still start alike only if each fork took the same writes. Aligned at the last write before the race,
+ * each pair is one request answered with one status. The opening run alone may show more before them: a write on the
+ * start state every fork copies carries no other mark in the ledger.
+ */
+function forkWritesDiverge(burst: RunSetup, twin: RunSetup, { to }: Renaming): boolean {
+  if (!burst.forked || !twin.forked) return false
+  const lead = burst.writes.length - twin.writes.length
+  if ((lead > 0 && !burst.opens) || (lead < 0 && !twin.opens)) return true
+  const ts = twin.writes.slice(Math.max(0, -lead))
+  return !burst.writes.slice(Math.max(0, lead)).every((b, i) => {
+    const t = ts[i]!
+    return (
+      b.whole &&
+      t.whole &&
+      b.op.origin === t.op.origin &&
+      b.op.key === t.op.key &&
+      b.answer.status === t.answer.status &&
+      sameHeaders(b.op, t.op, to) &&
+      sameSender(b.op, t.op) &&
+      b.op.atoms.length === t.op.atoms.length &&
+      b.op.atoms.every((x, j) => {
+        const y = t.op.atoms[j]!
+        return x.at === y.at && (x.value === y.value || (x.names && to.get(x.value) === y.value))
+      })
+    )
+  })
 }
 
 /**
@@ -771,14 +816,14 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
       ? [inv.burst, ...inv.sequential].flatMap(r => r.slots.map(s => [s.id, s.canary.value]))
       : [],
   )
-  const issued = issuedCookies(p)
+  const jar = cookieLedger(p, e)
   const runOf = (arms: readonly CustodyArm[]) =>
-    arms.map(a => raceOperation(p, a, canaries.get(a.fact.exchangeId), issued))
+    arms.map(a => raceOperation(p, a, canaries.get(a.fact.exchangeId), jar))
   const burst = runOf(e.racers)
   const twins = e.twins.map(runOf)
   const keysOf = (ops: readonly RaceOperation[]) => new Set(ops.map(o => o.key)).size
   const split = [burst, ...twins].some(ops => new Set(ops.map(o => o.exact)).size !== keysOf(ops))
-  const setups = setupWrites(p, e, issued)
+  const setups = setupWrites(p, e, jar)
   const [burstSetup = NO_SETUP, ...twinSetups] = setups
   const setupOf = (i: number) => twinSetups[i] ?? NO_SETUP
   const isFresh = (i: number, x: string, y: string) =>
@@ -787,9 +832,10 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
     const inStep = movesInStepOver(relations)
     return relations.some(
       (known, i) =>
-        judged(i) &&
-        (known.ops.some(([b, t]) => inStep(b.atoms, t.atoms)) ||
-          setupsDiverge(burstSetup, setupOf(i), known, setups, inStep)),
+        forkWritesDiverge(burstSetup, setupOf(i), known) ||
+        (judged(i) &&
+          (known.ops.some(([b, t]) => inStep(b.atoms, t.atoms)) ||
+            setupsDiverge(burstSetup, setupOf(i), known, setups, inStep))),
     )
   }
   if (!split) {
