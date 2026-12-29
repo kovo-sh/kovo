@@ -87,6 +87,10 @@ test('clean twin: what the 401 for the very same page shows too is public, not e
   for (const shown of [{ billing: RECORD }, { preview: { plan: RECORD.plan } }, RECORD]) {
     const body = { ...REFUSED, ...shown }
     const own = { ...read(3, null, PATH, body), status: 401 }
-    assert.equal(vetoOf(body, undefined, RECORD, [own]), 'public_access_veto', JSON.stringify(shown))
+    assert.equal(
+      vetoOf(body, undefined, RECORD, [own]),
+      'public_access_veto',
+      JSON.stringify(shown),
+    )
   }
 })
