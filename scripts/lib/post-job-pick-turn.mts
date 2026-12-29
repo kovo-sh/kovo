@@ -1,18 +1,23 @@
 /**
  * Pool picks, one asker at a time (PICK_TURN). Every post-job placement waiting for the same thing (`group`) stands in
  * one line, critical lane first, then oldest. When a lease is released, or the safety re-probe is due, only the head of
- * the line runs `pool-scheduler.mjs pick`:
+ * the line (the first one still without an answer) runs `pool-scheduler.mjs pick`:
  *   - refused: its decision is published and answers everyone behind it, who sleep again without a pick of their own;
  *   - placed: it leaves the line, and the next one probes at once (the release may have freed more than one slot).
  * The pool ledger stays the only authority: a published refusal never grants a slot, it only saves a pick that would
  * have been refused too. A newcomer's own first pick is unchanged.
+ *
+ * A waiter that can only use some nodes (a Neon review: the nodes signed in to AgY) stands in the same line by the same
+ * order. Its refusal speaks for those nodes only: it answers waiters that asked for the same ones, and everyone else
+ * passes it and probes. A refusal of every remote node answers it too.
  *
  * No lost wake-up: a refusal answers a release only when its journal position, taken BEFORE that pick, is past the
  * release. A waiter whose turn does not come within one more interval (a wedged head) probes for itself, and a dead
  * head is dropped from the line on read (`fileBoard`: boot-safe owner identity). When the line cannot be read or
  * written, every waiter probes for itself, as without it.
  *
- * Files: `<pool ledger dir>/pool-pick-line/<group>/<waiter>.json`, and the last refusal in `<group>/last-refusal`.
+ * Files: `<pool ledger dir>/pool-pick-line/<group>/<waiter>.json`, and the last refusal in `<group>/last-refusal` (of
+ * named nodes: `last-refusal.<hash of the names>`).
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -49,8 +54,13 @@ export interface PickLine {
    * `stopAt`: the caller's own deadline, when it always probes for itself.
    */
   next(since: ReleaseMark, ms: number, stopAt: number): PickTurn
-  /** This waiter's own pick, started at `at` from `mark`, placed nothing. */
-  refused(mark: ReleaseMark, at: number, decision: PickDecision | null): void
+  /** This waiter's own pick among `nodes` ([] = every remote), started at `at` from `mark`, placed nothing. */
+  refused(
+    mark: ReleaseMark,
+    at: number,
+    decision: PickDecision | null,
+    nodes: readonly string[],
+  ): void
   /** Leave the line (placed, or gave up). */
   leave(): void
 }
@@ -64,6 +74,15 @@ export const inLine = (a: BoardWaiter, b: BoardWaiter): number =>
   laneRank(a.priority) - laneRank(b.priority) ||
   a.since - b.since ||
   (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0)
+
+const shortHash = (v: unknown): string =>
+  createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16)
+const ANY_REMOTE: readonly string[] = []
+const refusalFileOf = (nodes: readonly string[]): string =>
+  nodes.length === 0 ? 'last-refusal' : `last-refusal.${shortHash([...nodes].sort())}`
+/** The picks whose refusal also refuses a pick among `nodes`; one of every remote never looked at the dispatcher host. */
+const coveredBy = (nodes: readonly string[]): readonly (readonly string[])[] =>
+  nodes.length === 0 || nodes.includes('local') ? [nodes] : [nodes, ANY_REMOTE]
 
 function readRefusal(file: string): Refusal | null {
   const text = readFileTextOrNull(file)
@@ -92,12 +111,17 @@ export function joinPickLine(o: {
   const { clock, lane } = o
   const boardDir = admissionBoardDir(o.env as NodeJS.ProcessEnv)
   if (boardDir === null) return null
-  const name = createHash('sha256').update(JSON.stringify(o.group)).digest('hex').slice(0, 16)
-  const dir = join(dirname(boardDir), 'pool-pick-line', name)
-  const refusalFile = join(dir, 'last-refusal')
+  const dir = join(dirname(boardDir), 'pool-pick-line', shortHash(o.group))
   const board = fileBoard(dir)
   const owner = `${process.pid}.${randomBytes(4).toString('hex')}`
-  const me = { owner, pid: process.pid, job: o.job, priority: lane, since: clock.now(), nodes: [] }
+  let me: BoardWaiter = {
+    owner,
+    pid: process.pid,
+    job: o.job,
+    priority: lane,
+    since: clock.now(),
+    nodes: ANY_REMOTE,
+  }
   /** Start of the last pick that answered this waiter (its own or another's). */
   let answeredAt = me.since
   let usable = true
@@ -113,18 +137,27 @@ export function joinPickLine(o: {
     }
   }
   guarded('join', undefined, () => board.put(owner, me))
-  const isHead = () =>
-    guarded('read', true, () => {
-      const first = [...board.list()].sort(inLine)[0]
-      return first === undefined || first.owner === owner
-    })
-  /** A refusal of an equal or more urgent lane that started after `releasedAt` (or, with none, after the last answer). */
-  const answer = (releasedAt: number | null, size: number): Refusal | null => {
-    const r = guarded('read-refusal', null, () => readRefusal(refusalFile))
-    if (r === null || laneRank(r.lane) > laneRank(lane)) return null
-    if (r.offset > size) return null // from before the journal rotated: says nothing about this one
-    return (releasedAt === null ? r.at > answeredAt : r.offset >= releasedAt) ? r : null
+  /**
+   * A refusal that answers `w`: of its nodes, by an equal or more urgent lane, started after `releasedAt` (or, with none,
+   * after this waiter's last answer).
+   */
+  const answer = (w: BoardWaiter, releasedAt: number | null, size: number): Refusal | null => {
+    for (const nodes of coveredBy(w.nodes)) {
+      const file = join(dir, refusalFileOf(nodes))
+      const r = guarded('read-refusal', null, () => readRefusal(file))
+      if (r === null || laneRank(r.lane) > laneRank(w.priority)) continue
+      if (r.offset > size) continue // from before the journal rotated: says nothing about this one
+      if (releasedAt === null ? r.at > answeredAt : r.offset >= releasedAt) return r
+    }
+    return null
   }
+  /** Everyone ahead of this waiter has its answer. */
+  const isTurn = (releasedAt: number | null, size: number): boolean =>
+    guarded('read', true, () => {
+      const line = [...board.list()].sort(inLine)
+      const next = line.find(w => w.owner === owner || answer(w, releasedAt, size) === null)
+      return next === undefined || next.owner === owner
+    })
   return {
     next(since, ms, stopAt) {
       const start = clock.now()
@@ -141,20 +174,26 @@ export function joinPickLine(o: {
         if (now >= stopAt) return { kind: 'probe', reason }
         if (releasedAt !== null || now >= dueAt) {
           turnSince ??= now
-          const r = answer(releasedAt, size)
+          const turn = isTurn(releasedAt, size) // read first: what let it pass its like answers it below
+          const r = answer(me, releasedAt, size)
           if (r !== null) {
             answeredAt = r.at
             return { kind: 'answered', decision: r.decision, mark: { path, offset: r.offset } }
           }
-          if (isHead() || now - turnSince >= ms) return { kind: 'probe', reason }
+          if (turn || now - turnSince >= ms) return { kind: 'probe', reason }
         }
         clock.sleep(RELEASE_CHECK_MS)
       }
     },
-    refused(mark, at, decision) {
+    refused(mark, at, decision, nodes) {
       answeredAt = at
+      if (refusalFileOf(nodes) !== refusalFileOf(me.nodes)) {
+        me = { ...me, nodes }
+        guarded('scope', undefined, () => board.put(owner, me))
+      }
       if (decision?.action !== 'wait' || mark.path === null) return
       guarded('publish', undefined, () => {
+        const refusalFile = join(dir, refusalFileOf(nodes))
         const last = readRefusal(refusalFile)
         const stale = last !== null && last.at >= at && last.offset >= mark.offset
         if (stale) return

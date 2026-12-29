@@ -53,7 +53,7 @@
  * CLI:
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
- *        [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+ *        [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
  *        [--min-headroom <ratio>]   (admission floor override, 0..1; default: the job's admissionFloor tier)
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
@@ -150,7 +150,7 @@ const KB_PER_GB = 1024 * 1024
 export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
-      [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+      [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
       [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
@@ -203,6 +203,7 @@ export function parseCliArgs(argv) {
     jobName: undefined,
     jobKind: undefined,
     nodeName: undefined,
+    nodeNames: [],
     excludeNode: undefined,
     noLease: false,
     dryRun: false,
@@ -248,7 +249,7 @@ export function parseCliArgs(argv) {
     else if (flag === '--cmd-file') opts.execCmd = readFileSync(take(), 'utf8')
     else if (flag === '--job-name') opts.jobName = take()
     else if (flag === '--job-kind') opts.jobKind = take()
-    else if (flag === '--node-name') opts.nodeName = take()
+    else if (flag === '--node-name') opts.nodeNames.push((opts.nodeName = take()))
     else if (flag === '--gate-role') {
       const v = take()
       if (!isGateUnitRole(v)) throw new PoolConfigError(`--gate-role must be pre-enqueue|speculative|merge|sweep (got "${v}")`)
@@ -271,7 +272,7 @@ export function parseCliArgs(argv) {
   }
   if (opts.help) return opts
   if (!opts.cmd) throw new PoolConfigError('expected a command: status | pick | release | renew | gc | remote-gate | remote-exec')
-  for (const n of [opts.nodeName, opts.excludeNode]) {
+  for (const n of [...opts.nodeNames, opts.excludeNode]) {
     if (n !== undefined && !NODE_NAME_RE.test(n)) throw new PoolConfigError(`invalid node name ${JSON.stringify(n)}`)
   }
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
@@ -358,7 +359,8 @@ let memoryLeaseStore = null
 /**
  * `pick`: ONE pool-leases transaction (the same accounting run-batch and pool-daemon use): live leases folded with
  * the turbo model (`leaseInflight`), pending container reservations (`withContainerReservations`), select, record.
- * `--dry-run` / `--no-lease` select against leases without recording; `--node-name` pins the candidates to one node and
+ * `--dry-run` / `--no-lease` select against leases without recording; `--node-name` pins the candidates to one node (given
+ * several times: to those nodes, and the first of them in the order given that admits the job takes it) and
  * `--exclude-node` drops one (name or ssh host; bisect pins / sibling retries). `--min-headroom` replaces the job's
  * admission floor inside the same transaction (a pinned pick that only has to beat a caller-measured bar, e.g. the
  * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
@@ -368,6 +370,7 @@ let memoryLeaseStore = null
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap } = opts
+  const pins = opts.nodeNames ?? (nodeName ? [nodeName] : [])
   const env = leaseOpts.env ?? process.env
   const priority = pickLane(opts.priority, env) // fleet lane: --priority, else KOVO_JOB_PRIORITY, else normal
   const floor = { priority, ...(opts.minHeadroom === undefined ? {} : { minHeadroom: opts.minHeadroom }) }
@@ -381,7 +384,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
   const eligible = gateHostNodes(all, prof, env)
   const nodes = all.filter((n) => eligible.includes(n) || barred(n))
-    .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
+    .filter((n) => (pins.length === 0 || pins.some((p) => is(n, p))) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
   // The nodes that can ever take this pick: the merge-gate class drops gateDisabled nodes, unless they are all it can reach
@@ -407,8 +410,13 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (yielded) return yielded
     const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
     reserveDemandLine = view.line
-    return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
+    const among = (cands) => selectNode(withContainerReservations(cands, leases, now), job, view.inflight,
       { lastPlacedAt, requiredCap, gateDemand, ...floor })
+    for (const p of pins.length > 1 ? pins : []) {
+      const d = among(open.filter((n) => is(n, p)))
+      if (d.action === 'place') return d
+    }
+    return among(open)
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
