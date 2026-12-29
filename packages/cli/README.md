@@ -44,7 +44,7 @@ newer (0.17.0 with Docker Compose 2.40.1 or newer).
 | `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                                    |
 | `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                                      |
 | `kovo scan --origin <url> [...]`                                                                        | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                         |
-| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                                                            |
+| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings and those seen live but not proven, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                         |
 | `kovo guide [<page>] [--json]`                                                                          | Prints the guide a coding agent follows after the install, or one of its pages. It ships with the CLI, so it needs no network and no setup.                                                                                                                                                                                                |
 | `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                                   |
 
@@ -62,6 +62,9 @@ Exit codes:
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
+
+Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and
+in `data.liveVerified` of `--json`.
 
 Before you scan, configure an AI model in Kovo Settings. Open the link from `kovo login` to do this.
 

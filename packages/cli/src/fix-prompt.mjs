@@ -1,6 +1,7 @@
 // Pure helpers that turn a Kovo finding (+ replay spec, proof receipt, retest history) into
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
+import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
@@ -574,32 +575,43 @@ function code(text) {
   return `\`${String(text).replace(/`/g, "'")}\``
 }
 
-/** Markdown fix brief for a coding agent. `detail` is the output of `findingDetail`. */
+/**
+ * Markdown fix brief for a coding agent. `detail` is the output of `findingDetail`, or a finding seen live and judged
+ * (`LiveVerifiedFinding` in `live-verified.mjs`): that one has no severity, no replay and no triage, and is never called proven.
+ */
 export function formatFixPrompt(detail) {
   const sections = []
+  const disposition = detail.disposition ?? findingDisposition(detail)
+  const seenLive = disposition === 'live_verified'
   sections.push(`# Fix: ${detail.title}`)
   sections.push(bullet([
-    `**Severity:** ${String(detail.severity).toUpperCase()}${detail.reportedSeverity ? ` (reported ${detail.reportedSeverity}, operator override)` : ''}`,
+    seenLive
+      ? `**Level:** ${LIVE_VERIFIED} (not proven, no severity)`
+      : `**Severity:** ${String(detail.severity).toUpperCase()}${detail.reportedSeverity ? ` (reported ${detail.reportedSeverity}, operator override)` : ''}`,
     detail.cwe ? `**CWE:** ${detail.cwe}` : null,
     detail.category ? `**Category:** ${detail.category}` : null,
-    `**Status:** ${detail.status}${detail.verificationTier ? ` · tier ${detail.verificationTier}` : ''} · triage ${detail.triageStatus}`,
+    seenLive
+      ? null
+      : `**Status:** ${detail.status}${detail.verificationTier ? ` · tier ${detail.verificationTier}` : ''} · triage ${detail.triageStatus}`,
     detail.endpoint ? `**Endpoint:** ${code(detail.endpoint)}` : detail.origin ? `**Origin:** ${code(detail.origin)}` : null,
     `**Kovo finding:** ${code(detail.id)} in run ${code(detail.runId)}`,
   ]))
 
   const observed = [detail.reason, detail.impact ? `**Impact:** ${detail.impact}` : null, detail.verification ? `**How it was verified:** ${detail.verification}` : null]
   // Only runtime-confirmed rows may claim confirmation; leads and static advisories say what they are.
-  const disposition = detail.disposition ?? findingDisposition(detail)
-  const observedHeading = disposition === 'confirmed'
-    ? '## What Kovo confirmed'
-    : disposition === 'advisory'
-      ? '## What Kovo verified statically (not runtime-confirmed)'
-      : '## Unverified lead (not confirmed by Kovo)\n\nKovo did not confirm this observation; reproduce it before changing code.'
+  const observedHeading = seenLive
+    ? `## What Kovo saw (not proven)\n\n${LIVE_VERIFIED_MEANS}`
+    : disposition === 'confirmed'
+      ? '## What Kovo confirmed'
+      : disposition === 'advisory'
+        ? '## What Kovo verified statically (not runtime-confirmed)'
+        : '## Unverified lead (not confirmed by Kovo)\n\nKovo did not confirm this observation; reproduce it before changing code.'
   sections.push(`${observedHeading}\n\n${observed.filter(Boolean).join('\n\n')}`)
 
   if (detail.codeLocations?.length) {
     sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
-      const head = `- ${code(`${loc.file}:${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`)} (${loc.repo})${loc.label ? ` — ${loc.label}` : ''}`
+      const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
+      const head = `- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`
       return loc.snippet ? `${head}\n\n\`\`\`\n${loc.snippet.replace(/```/g, "'''")}\n\`\`\`` : head
     }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
   }
@@ -620,22 +632,27 @@ export function formatFixPrompt(detail) {
     proof.composite ? `Composite chain (${proof.composite.hopCount} hop(s)) → ${proof.composite.terminalVulnClass ?? 'terminal impact'}: ${proof.composite.hops.map(h => `${h.hopId ?? '?'}${h.target ? ` ${h.target}` : ''}`).join(' → ')}` : null,
     detail.counterevidence ? `Counterevidence considered: ${detail.counterevidence}` : null,
   ]
-  if (proofLines.some(Boolean)) sections.push(`## Proof\n\n${bullet(proofLines)}`)
+  if (proofLines.some(Boolean)) sections.push(`## ${seenLive ? 'What speaks against it' : 'Proof'}\n\n${bullet(proofLines)}`)
 
   if (detail.curl) {
     sections.push(`## Reproduce (secrets redacted)\n\nRun only against the environment you are authorized to test. Replace \`[redacted]\` / \`<session …>\` placeholders with a test account's credentials.\n\n\`\`\`bash\n${detail.curl}\n\`\`\``)
   }
 
   const checklist = [
+    ...(seenLive ? ['Check that this is a fault and not intended, before you change any code.'] : []),
     ...(detail.remediation ? detail.remediation.split(/\n+|(?<=\.)\s+(?=[A-Z])/).map(s => s.trim().replace(/^[-*]\s*/, '')).filter(Boolean) : []),
     'Add a regression test that replays the request above and asserts the fixed (denied/sanitized) behavior.',
   ]
   sections.push(`## Remediation checklist\n\n${checklist.map(item => `- [ ] ${item}`).join('\n')}`)
 
+  const rescan = kovoCommand(['scan', '--origin', detail.origin ?? '<origin>'])
   const verifyArgs = JSON.stringify({ findingId: detail.id, runId: detail.runId })
   sections.push(detail.replayable
     ? `## Verify the fix\n\nDeploy the fix to the scanned environment, then call the \`kovo_verify_fix\` tool with ${code(verifyArgs)}. Kovo re-runs its recorded replay spec server-side and reports \`fixed: true\` when the issue no longer reproduces. If it is fixed, mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`
-    : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`${kovoCommand(['scan', '--origin', detail.origin ?? '<origin>'])}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
+    : seenLive
+      ? '## Verify the fix\n\nKovo has no replay of this finding, so `kovo_verify_fix` cannot check it. '
+        + `Deploy the fix, repeat the steps above, and scan again (\`${rescan}\`).`
+      : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`${rescan}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
 
   // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
   return `${redactText(sections.join('\n\n'), { max: Number.POSITIVE_INFINITY })}\n`

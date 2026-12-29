@@ -375,6 +375,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
+- S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
 - S5-10 [core] Mention the dashboard once, as optional. «"To browse the full evidence, ask me for a dashboard link."»
 - S5-11 [core] The scan reports the budget. «`data.budget`»

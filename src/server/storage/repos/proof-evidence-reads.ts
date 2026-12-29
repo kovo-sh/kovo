@@ -1,6 +1,10 @@
-/** Read-only queries for the steps of one finding: which exchanges are a control, and who opened a page after a request. */
+/**
+ * Read-only queries for the steps of one finding: which exchanges are a control, who opened a page after a request, and what a
+ * reviewer argued.
+ */
 import type { DatabaseSync } from 'node:sqlite'
 import { and, eq, isNull, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import * as tables from '../schema.ts'
 import type { StoreDb } from '../store-session.ts'
 
@@ -45,4 +49,27 @@ export function accountsThatOpened(
     )
     .all()
     .map(({ account }) => account)
+}
+
+const judgedCaseSchema = z.object({
+  leadId: z.string(),
+  packetSha256: z.string(),
+  violationCase: z.string(),
+  effect: z.object({ kind: z.string(), changed: z.array(z.string()).default([]) }),
+})
+export type JudgedCase = z.infer<typeof judgedCaseSchema>
+
+/** What the reviewer argued for each lead it judged a fault, from the run's events of `kind`. A malformed one is left out. */
+export function judgedCasesOf(db: StoreDb, runId: string, kind: string): readonly JudgedCase[] {
+  const { events } = tables
+  return db
+    .select({ detail: events.detail })
+    .from(events)
+    .where(and(eq(events.runId, runId), eq(events.kind, kind)))
+    .orderBy(events.id)
+    .all()
+    .flatMap(({ detail }) => {
+      const read = judgedCaseSchema.safeParse(detail)
+      return read.success ? [read.data] : []
+    })
 }

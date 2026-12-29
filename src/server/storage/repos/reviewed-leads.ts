@@ -2,8 +2,8 @@
  * The leads of a run that a reviewer reported and that still stand: the one selection behind every user-facing export of
  * them, and the counts the run timeline records for a saved report.
  */
-import { eq, sql } from 'drizzle-orm'
-import { reports } from '../schema.ts'
+import { and, eq, isNull, sql } from 'drizzle-orm'
+import { policyCorroboratedAssessments, reports, verificationLeads } from '../schema.ts'
 import type { StoreDb } from '../store-session.ts'
 import {
   isStandingAssessment,
@@ -64,4 +64,18 @@ export function savedReportCounts(
     findingCount: Number(row.findings),
     reviewedLeadCount: judged.length + openSourceEvidence(sourceEvidenced).length,
   }
+}
+
+/** How many Tier 2 rows of each run still stand (`isStandingAssessment` in SQL); a run without one is not in the map. */
+export function liveVerifiedCountsByRun(db: StoreDb): ReadonlyMap<string, number> {
+  const a = policyCorroboratedAssessments
+  const l = verificationLeads
+  const rows = db
+    .select({ runId: a.runId, count: sql<number>`count(*)` })
+    .from(a)
+    .innerJoin(l, and(eq(l.id, a.leadId), eq(l.runId, a.runId)))
+    .where(isNull(l.supersededByFindingId))
+    .groupBy(a.runId)
+    .all()
+  return new Map(rows.map(r => [r.runId, Number(r.count)]))
 }

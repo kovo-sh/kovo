@@ -39,3 +39,17 @@ export interface FindingReproduction {
   readonly note: string | null
   readonly reproduction: ReproductionSteps
 }
+
+/** What a reader needs of a finding that Kovo saw live and then judged (Tier 2), beside the row that lists it. */
+export interface LiveVerifiedWriteUp {
+  readonly assessmentId: string
+  /** What is wrong and what it means for the app, in plain words. */
+  readonly title: string
+  /** `null`: the class is not known. */
+  readonly className: string | null
+  readonly cwe: string | null
+  /** Why the reviewer judged it a fault; `null`: not on record. */
+  readonly reason: string | null
+  readonly fix: string
+  readonly reproduction: ReproductionSteps
+}

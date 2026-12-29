@@ -32,8 +32,8 @@ import {
 } from './redacted-command.ts'
 import { accountName, code, requestStepsOf } from './request-steps.ts'
 
-const NO_REQUEST = 'Kovo has no request on record that shows this finding.'
-const REQUEST_GONE = 'A request this finding rests on is no longer on record in full.'
+export const NO_REQUEST = 'Kovo has no request on record that shows this finding.'
+export const REQUEST_GONE = 'A request this finding rests on is no longer on record in full.'
 const NO_STORING_REQUEST =
   'Kovo has the page that shows the content on record, but not the request that stored it.'
 const NO_SCRIPT_ADDRESS =
@@ -142,21 +142,32 @@ function stepsOf(
   const final = steps.at(-1)
   if (final !== undefined && receipt?.receipt.oobEventIds.length)
     steps[steps.length - 1] = { ...final, look: `${final.look} ${CALLED_BACK}` }
+  const accounts = accountsOf(store, runId, [...round.map(r => r.account), ...opened], clean)
+  return { kind: 'steps', accounts, steps, script: scriptOf(steps) }
+}
+
+/** Each test account among `handles` once, with its role. */
+export function accountsOf(
+  store: Store,
+  runId: string,
+  handles: readonly (string | null)[],
+  clean: Redactor,
+): readonly string[] {
   const run = store.run(runId)
   const roles = new Map(
     listProjectPersonas(store, run.projectId).map(p => [p.handle, p.roleLabel] as const),
   )
-  const accounts = [...round.map(r => r.account), ...opened]
+  const named = handles
     .filter(handle => handle !== null)
     .map(handle => {
       const role = roles.get(handle)
       return role ? `${accountName(handle)} (role: ${clean(role)})` : accountName(handle)
     })
-  return { kind: 'steps', accounts: [...new Set(accounts)], steps, script: scriptOf(steps) }
+  return [...new Set(named)]
 }
 
 /** The steps as one shell script: every sentence a comment, every command as it is. */
-const scriptOf = (steps: readonly ReproductionStep[]): string =>
+export const scriptOf = (steps: readonly ReproductionStep[]): string =>
   steps
     .map(({ text, command, fills, look }, i) =>
       [

@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
 import type { ExportedTierCounts, InternalLeadCustody } from '../../../lead.ts'
+import type { LiveVerifiedWriteUp } from '../../../shared/finding-reproduction.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
 import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
@@ -40,6 +41,7 @@ import {
   type SourceEvidencedExportRecord,
   type UnverifiedLeadRecord,
 } from '../export/leads-export.ts'
+import { liveVerifiedWriteUpsOf } from '../export/reproduction/live-verified-write-up.ts'
 import type { ActionContext } from '../action-context.ts'
 
 /** Finding statuses that make a row an unverified lead (mirrors the browser lead projection). */
@@ -125,6 +127,8 @@ interface ListVerificationLeadsInput {
   includeInternal?: boolean
   /** With `includeInternal`: every stored row, including superseded, dismissed and promoted ones. */
   includeSuperseded?: boolean
+  /** Opt in to what a report prints of each Tier 2 row: its plain title, the reviewer's case, the steps and the fix. */
+  includeWriteUps?: boolean
 }
 
 /** One reviewed Tier 3 row as every export projects it, plus the operator's disposition. */
@@ -140,6 +144,8 @@ export interface VerificationLeadsRpcResponse {
   readonly tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
   /** Present only when the caller asked with `includeInternal: true`. */
   readonly internalLeads?: UnverifiedLeadRecord[]
+  /** One per `judgedAssessments` row; present only when the caller asked with `includeWriteUps: true`. */
+  readonly judgedWriteUps?: readonly LiveVerifiedWriteUp[]
 }
 
 /** Open, still-standing reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
@@ -162,10 +168,8 @@ function listVerificationLeads(
   const db = store()
   const run = db.run(data.runId) // fails fast on an unknown run
   const includeSuperseded = data.includeSuperseded === true
-  const judgedAssessments = db
-    .listPolicyCorroboratedAssessmentsForRun(data.runId)
-    .filter(isStandingAssessment)
-    .map(buildJudgedLeadExportRecord)
+  const judged = db.listPolicyCorroboratedAssessmentsForRun(data.runId).filter(isStandingAssessment)
+  const judgedAssessments = judged.map(buildJudgedLeadExportRecord)
   const sourceEvidenced = db
     .listSourceEvidencedFindingsForRun(data.runId)
     .filter(isStandingSourceEvidence)
@@ -199,7 +203,10 @@ function listVerificationLeads(
       : {}),
   }
   // Argued cases, titles, path templates and missing facts carry target / model text: redact before the wire.
-  return redactExportJson(response, policy, null)
+  const redacted = redactExportJson(response, policy, null)
+  if (data.includeWriteUps !== true) return redacted
+  // Each write-up is redacted where it is made: a second pass over a command would cut its quotes.
+  return { ...redacted, judgedWriteUps: liveVerifiedWriteUpsOf(db, data.runId, judged, policy) }
 }
 
 /** Secret-free disposition receipt for a stored lead. */

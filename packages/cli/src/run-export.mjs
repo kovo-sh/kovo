@@ -2,8 +2,10 @@
 // through `.kovo/.gitignore`) with
 //
 //   report.md       summary + one section per reportable finding (title, severity, source, route, proof, the steps to repeat it)
+//                   + a part of its own for the findings seen live and judged, but not proven (`finding-levels.mjs`)
 //                   + the routes Kovo found and never sent a request to, and whether the scan had private copies of the lab
-//   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
+//   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag), and those seen
+//                   live and judged; `level` tells them apart (null: Kovo stands for neither), `levels` counts each level
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
 //   run.json        id, app, start/end, budget, spend, status, and what of the app the lab leaves out (`notCovered`)
 //
@@ -14,10 +16,12 @@ import { join, resolve } from 'node:path'
 import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
+import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
 import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { databaseGap } from './lab-database.mjs'
 import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
+import { liveVerifiedCount } from './live-verified.mjs'
 import { reproduceLines, reproductionOf } from './report-steps.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
 
@@ -96,7 +100,8 @@ const EXPORT_SCHEMA = 'kovo.run-export/v1'
  * @typedef {{ kind: 'flag', repo: string } | { kind: 'auto' }} RepoChoice `flag`: `--repo <path>` names the repo
  * @typedef {{ home: string, cwd: string, nowMs: number, runData: any, sarifContent: string,
  *   reportable: ReportableRef[], repo: RepoChoice, endedAt: string | null, dashboardUrl: string,
- *   reproductions: import('./report-steps.mjs').ReproductionsRead }} RunExportInput
+ *   reproductions: import('./report-steps.mjs').ReproductionsRead,
+ *   live: import('./live-verified.mjs').LiveVerifiedRead }} RunExportInput
  *   `endedAt` is when the CLI saw the run reach a terminal status (the server keeps no end time), else null
  * @typedef {{ kind: 'written', dir: string, report: string, files: string[] }
  *   | { kind: 'skipped', reason: string }} RunExportResult
@@ -179,9 +184,14 @@ function buildFiles(input, repo) {
   const data = input.runData
   const run = data.run
   const reportableIds = new Map(input.reportable.map(r => [r.id, r]))
+  const { live } = input
   const findings = (Array.isArray(data.findings) ? data.findings : [])
     .filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
-    .map(f => ({ ...findingDetail(f, data, run.id, reproductionOf(input.reproductions, f.id)), reportable: reportableIds.has(f.id) }))
+    .map(f => {
+      const detail = findingDetail(f, data, run.id, reproductionOf(input.reproductions, f.id))
+      const reportable = reportableIds.has(f.id)
+      return { ...detail, level: reportable && detail.disposition === 'confirmed' ? 'tier_1_proved' : null, reportable }
+    })
     .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
   const copies = labCopiesOf(data)
   const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
@@ -200,18 +210,38 @@ function buildFiles(input, repo) {
     dashboardUrl: input.dashboardUrl,
     notCovered: gaps.kind === 'listed' ? gaps.services : null,
   })
-  const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
+  const verified = findings.filter(f => f.reportable)
+  const seenLive = live.kind === 'given' ? live.findings.map(f => ({ ...f, reportable: false })) : []
+  const findingsDoc = redactDeep({
+    schema: EXPORT_SCHEMA,
+    runId: run.id,
+    levels: levelCounts(verified, live),
+    findings: [...verified, ...seenLive, ...findings.filter(f => !f.reportable)],
+  })
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
         copies: copyLines(copies, gaps),
         reproductions: input.reproductions,
+        live,
       }),
       { max: Number.POSITIVE_INFINITY },
     ),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
     'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
+  }
+}
+
+/** Each level by name, with how many findings it has: a null `count` is "the server did not say", never none. */
+function levelCounts(verified, live) {
+  const unread = live.kind === 'not_given' ? { notGiven: live.reason } : {}
+  return {
+    tier_1_proved: { name: LEVEL_NAMES.tier_1_proved, count: verified.filter(f => f.level === 'tier_1_proved').length },
+    tier_2_live_verified: { name: LIVE_VERIFIED, count: liveVerifiedCount(live), meaning: LIVE_VERIFIED_MEANS, ...unread },
+    tier_3_source_evidenced: {
+      name: LEVEL_NAMES.tier_3_source_evidenced, count: live.kind === 'given' ? live.sourceOnly : null, ...unread,
+    },
   }
 }
 
@@ -257,13 +287,38 @@ function routeLines(surface) {
   ]
 }
 
+/** The two levels in numbers. Findings verified in the source alone are proved by no run, so they count apart. */
+function countLines(reportable, live) {
+  const proved = reportable.filter(f => f.level === 'tier_1_proved')
+  const inWords = found => Object.keys(SEVERITY_RANK).reverse()
+    .map(sev => `${found.filter(f => f.severity === sev).length} ${sev}`).join(', ')
+  const advisories = reportable.filter(f => f.level !== 'tier_1_proved')
+  return [
+    `- **${LEVEL_NAMES.tier_1_proved}:** ${proved.length} (${inWords(proved)})`,
+    ...(advisories.length > 0 ? [`- **Verified statically:** ${advisories.length} (${inWords(advisories)})`] : []),
+    `- **${LIVE_VERIFIED}:** ${liveVerifiedCount(live) ?? 'not known'}`,
+  ]
+}
+
+/** What a report without a section for either level says. @param {import('./live-verified.mjs').LiveVerifiedRead} live */
+function emptyLines(verified, live, runUrl) {
+  const count = liveVerifiedCount(live)
+  if (live.kind === 'not_given' && count !== 0) {
+    const what = count === null
+      ? `This Kovo server did not say whether it has findings of ${LIVE_VERIFIED}, so this report may lack some.`
+      : `Kovo has ${count} finding(s) of ${LIVE_VERIFIED}, but the server did not list them for this report.`
+    return ['', `${what} See the dashboard: ${runUrl}`]
+  }
+  return verified + (count ?? 0) === 0 ? ['', 'Kovo verified no findings in this run.'] : []
+}
+
 /**
  * @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
- * @param {{ copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead }} given
+ * @param {{ copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead,
+ *   live: import('./live-verified.mjs').LiveVerifiedRead }} given
  */
-function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions }) {
+function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions, live }) {
   const reportable = findings.filter(f => f.reportable)
-  const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
   const lines = [
     `# Kovo scan report: ${runInfo.app.project ?? runInfo.id}`,
@@ -271,7 +326,7 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
     `- **Run:** \`${runInfo.id}\` (${runInfo.status ?? 'unknown'})`,
     `- **Started:** ${runInfo.startedAt ?? 'unknown'}${runInfo.endedAt ? ` · **Ended:** ${runInfo.endedAt}` : ''}`,
     `- **Spend:** ${money(runInfo.spentUsd)} of ${money(runInfo.budgetUsd)} budget`,
-    `- **Verified findings:** ${reportable.length} (${counts.join(', ')})`,
+    ...countLines(reportable, live),
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
     ...routeLines(surface),
@@ -280,10 +335,20 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
     'Full evidence (raw requests, responses and agent transcripts) stays in the Kovo server; open the dashboard link.',
   ]
   const leads = findings.length - reportable.length
-  if (leads > 0) lines.push('', `${leads} unverified lead(s) Kovo did not confirm are listed in findings.json (\`reportable: false\`).`)
-  if (reportable.length === 0) lines.push('', 'Kovo verified no findings in this run.')
+  if (leads > 0) {
+    lines.push('', `${leads} unverified lead(s) Kovo did not confirm are listed in findings.json (\`reportable: false\`, \`level: null\`).`)
+  }
+  lines.push(...emptyLines(reportable.length, live, runInfo.dashboardUrl))
+  if (live.kind === 'given' && live.sourceOnly > 0) {
+    lines.push('', `${LEVEL_NAMES.tier_3_source_evidenced}: ${live.sourceOnly} finding(s) rest on the source code alone; `
+      + `Kovo did not see them on the running app. See the dashboard: ${runInfo.dashboardUrl}`)
+  }
   lines.push(...gapLines(gaps))
   reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1, reproductions, runInfo.dashboardUrl)))
+  if (live.kind === 'given' && live.findings.length > 0) {
+    lines.push('', `## ${LIVE_VERIFIED} (${live.findings.length})`, '', LIVE_VERIFIED_MEANS)
+    live.findings.forEach((f, i) => lines.push('', ...liveVerifiedSection(f, reportable.length + i + 1, runInfo.dashboardUrl)))
+  }
   if (surface.kind === 'recorded' && surface.notRequested.length > 0) {
     lines.push('', `## Found but not requested (${surface.notRequested.length})`, '', ...surface.notRequested.map(name => `- ${name}`))
   }
@@ -318,5 +383,29 @@ function findingSection(f, n, reproductions, runUrl) {
   if (proofLines.length) out.push('', ...proofLines.map(l => `- ${l}`))
   out.push('', '### How to reproduce', '', ...reproduceLines(reproductions, f, runUrl))
   if (f.remediation) out.push('', '### Fix', '', f.remediation)
+  return out
+}
+
+/** The same content as `findingSection`, one heading deeper. @param {import('./live-verified.mjs').LiveVerifiedFinding} f */
+function liveVerifiedSection(f, n, runUrl) {
+  const read = f.reproduction === null
+    ? { kind: 'not_given', reason: 'It is older than this command.' }
+    : { kind: 'given', found: [{ findingId: f.id, reproduction: f.reproduction, note: null }] }
+  const out = [
+    `### ${n}. ${f.title}`,
+    '',
+    ...sourceLines(f),
+    `- **Class:** ${[f.category, f.cwe].filter(Boolean).join(' · ') || 'unknown'}`,
+    `- **Route:** \`${f.endpoint}\``,
+    '- **Status:** seen on the running app and judged, not proven',
+    `- **Finding id:** \`${f.id}\``,
+    '',
+    '#### Why it was judged a fault',
+    '',
+    f.reason ?? 'The server gave no reason. The source lines above hold the restriction.',
+  ]
+  if (f.counterevidence) out.push('', `The best case for the app: ${f.counterevidence}`)
+  out.push('', '#### How to reproduce', '', ...reproduceLines(read, f, runUrl))
+  if (f.remediation) out.push('', '#### Fix', '', f.remediation)
   return out
 }
