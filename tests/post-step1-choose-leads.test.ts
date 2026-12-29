@@ -388,7 +388,7 @@ test('an older run says it was not recorded, in the API and on the page', async 
   assert.deepEqual(
     rows.slice(-2).map(row => [row.name, row.status.label, row.time.kind]),
     [
-      ['Post-loop review', 'not recorded for this run', 'none'],
+      ['Tier 2 policy reviewer', 'not recorded for this run', 'none'],
       ['Choose the leads to review', 'not recorded for this run', 'none'],
     ],
   )

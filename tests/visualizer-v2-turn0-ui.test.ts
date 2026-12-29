@@ -159,7 +159,7 @@ test('the first view is three collapsed rows, and phases without records claim n
   assert.deepEqual(says(phases, parseOpen(undefined)), [
     '1 Turn-0: has failure',
     '1 Continuous loop: not recorded for this run',
-    '1 Post-loop review: not recorded for this run',
+    '1 Tier 2 policy reviewer: not recorded for this run',
   ])
   const html = table(phases, parseOpen(undefined))
   assert.equal(html.match(/data-row=/g)?.length, 3)

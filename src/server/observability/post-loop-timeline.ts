@@ -420,7 +420,7 @@ interface PostLoopClose {
 export interface PostLoopPhase {
   readonly kind: 'post_loop'
   readonly key: 'post_loop_review'
-  readonly name: 'Post-loop review'
+  readonly name: 'Tier 2 policy reviewer'
   /** Over all five steps. */
   readonly state: PostLoopSpan | NotRecorded
   readonly steps: readonly {
@@ -547,7 +547,7 @@ export function buildPostLoopPhase(
     }))
   return {
     phase: {
-      ...{ kind: 'post_loop', key: 'post_loop_review', name: 'Post-loop review' },
+      ...{ kind: 'post_loop', key: 'post_loop_review', name: 'Tier 2 policy reviewer' },
       state: rollUpPhase({ state, steps }, later.passes, results, liveAttempt !== null),
       steps: [{ ...CHOOSE_LEADS, state, steps }],
       ...{ passes: later.passes, results: results.step, closes },

@@ -169,7 +169,7 @@ test('a finished close shows its five steps, and every recorded one opens a page
     scripted(async () => CONVICTS),
   )
   const { phases } = await get<RunTimeline>(s)
-  assert.deepEqual(says(phases, 1), [['Post-loop review', 'ok', '1 advisory flaw']])
+  assert.deepEqual(says(phases, 1), [['Tier 2 policy reviewer', 'ok', '1 advisory flaw']])
   assert.deepEqual(says(phases), [
     ['Choose the leads to review', 'ok', null],
     ['Disconnect from the target', 'ok', null],
@@ -274,12 +274,12 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
   ])
   assert.equal(says(phases, 1)[0]![1], 'has failure')
   const containers = rowsOf(phases).filter(({ name }) =>
-    ['Post-loop review', 'Review the leads'].includes(name),
+    ['Tier 2 policy reviewer', 'Review the leads'].includes(name),
   )
   assert.deepEqual(
     containers.map(({ name, status }) => [name, status.tone]),
     [
-      ['Post-loop review', 'has_failure'],
+      ['Tier 2 policy reviewer', 'has_failure'],
       ['Review the leads', 'has_failure'],
     ],
   )
@@ -294,7 +294,7 @@ test('the time limit reads "time ran out", and every other result has its own wo
     { wallMs: 50 },
   )
   const { phases } = await get<RunTimeline>(s)
-  assert.deepEqual(says(phases, 1)[0]!.slice(0, 2), ['Post-loop review', 'has failure'])
+  assert.deepEqual(says(phases, 1)[0]!.slice(0, 2), ['Tier 2 policy reviewer', 'has failure'])
   assert.deepEqual(
     leadsIn(phases).map(row => [row.status.label, row.result]),
     [['failed', 'time ran out']],
