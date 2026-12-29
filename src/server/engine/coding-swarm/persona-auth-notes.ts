@@ -7,6 +7,7 @@ import {
   personaAuthHealthFeed,
   type PersonaAuthHealthEvent,
 } from '../../boundary/transport/persona-auth-custody.ts'
+import { forkSessionFeed, type ForkSessionNote } from '../../boundary/transport/persona-auth-health.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
@@ -31,8 +32,26 @@ function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
   }
 }
 
+/** The board system alert of a persona's session on the run's lab forks. */
+function renderForkSessionNote({ persona, status }: ForkSessionNote): string {
+  switch (status.kind) {
+    case 'lost':
+      return status.reason === 'signed_out_differential'
+        ? `[fork_session] persona=${persona} status=lost: lab forks do not hold its session, so it signs in on each fork.`
+        : `[fork_session] persona=${persona} status=lost reason=${status.reason}: lab forks do not hold its session and ` +
+            'no login on them replaced it. Its answers on a fork are signed-out answers (tagged `stale_generation`), NOT ' +
+            'authorization evidence. Its live session is unaffected.'
+    case 'carried':
+      return `[fork_session] persona=${persona} status=carried: lab forks do hold its session.`
+    case 'undecided':
+      return `[fork_session] persona=${persona} status=undecided: no fork answer shows whether its session is there.`
+    default:
+      return assertNever(status, 'ForkSessionCarryStatus')
+  }
+}
+
 export interface PersonaAuthNotesBinding {
-  /** Unsubscribe from the run's persona auth health feed (idempotent). */
+  /** Unsubscribe from the run's persona auth health and fork session feeds (idempotent). */
   unbind(): void
   /** Personas whose latest health event (highest generation) is `degraded`. */
   degradedActive(): number
@@ -51,7 +70,10 @@ export function bindPersonaAuthNotes(
   counter: (name: string, delta?: number) => void,
 ): PersonaAuthNotesBinding {
   const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
-  const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
+  const unbindForks = forkSessionFeed.subscribe(srt.runId, note =>
+    board.postSystemAlert(PERSONA_AUTH_ALERT_AUTHOR, renderForkSessionNote(note)),
+  )
+  const unbindHealth = personaAuthHealthFeed.subscribe(srt.runId, event => {
     const prior = latest.get(event.persona)
     if (prior !== undefined && !personaHealthTransition(prior, event)) return
     latest.set(event.persona, { generation: event.generation, kind: event.kind })
@@ -59,7 +81,10 @@ export function bindPersonaAuthNotes(
     board.postSystemAlert(PERSONA_AUTH_ALERT_AUTHOR, renderPersonaAuthNote(event))
   })
   return {
-    unbind,
+    unbind: () => {
+      unbindForks()
+      unbindHealth()
+    },
     degradedActive: () => [...latest.values()].filter(s => s.kind === 'degraded').length,
   }
 }

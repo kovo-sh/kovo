@@ -239,10 +239,10 @@ test(
       failed.kind === 'failed' && failed.errorClass?.includes(MINT_ERROR),
       JSON.stringify(failed),
     )
-    // Clean twin: an unisolatable persona (a static credential) fails without a thrown-login error class.
+    // Clean twin: an unisolatable persona (a static credential) is no thrown login, and its outcome names why.
     assert.deepEqual(await retry(async () => STATIC_CREDENTIAL), {
-      kind: 'failed',
-      errorClass: null,
+      kind: 'unisolatable',
+      why: 'static_credential',
     })
 
     const events: Array<{ kind: string; detail: Record<string, unknown> }> = []

@@ -20,7 +20,7 @@ import {
   SUPERSEDED_JAR,
 } from './broker-session-generations.ts'
 import type { CustodyExchange, RunPersonaCustodyBinding } from './persona-auth-custody-types.ts'
-import type { CustodyHost } from './persona-custody-host.ts'
+import { type CustodyHost, readFirstHop } from './persona-custody-host.ts'
 import type { PersonaPoolRotation } from '../auth/persona-auth-types.ts'
 import { sessionCookieEffect } from './persona-death-attribution.ts'
 import { deriveVaultSessionLifecycleRoutes } from '../auth/vault-auth-custody-facts.ts'
@@ -32,8 +32,14 @@ import { vaultCarried } from './persona-caller-carrier.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
-import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
-import { runForkSessionSentinel } from './broker-fork-session.ts'
+import { type PersonaSessionSentinel, runPersonaSessionSentinel } from './persona-session-sentinel.ts'
+import {
+  forkPageAnswer,
+  type ForkPageAnswer,
+  type ForkPageReads,
+  runForkSessionSentinel,
+  signedInPageOf,
+} from './broker-fork-session.ts'
 import { assertForkHopIsolated } from './broker-contracts.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -409,12 +415,27 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       jar.kind === 'dead_jar' ? this.sessionEnds.deadSince(runKey, loginKey) : null
     const forced =
       jar.kind === 'dead_jar' && !classified.expired && !exchange.mutating && handler !== undefined
-    if (classified.inconclusive && !forced) return null
+    const forkLogin: PersonaSessionSentinel['forkLogin'] =
+      req.forkDial === undefined
+        ? null
+        : {
+            latches: this.forkLogins,
+            s0Epoch: req.forkDial.s0Epoch,
+            // A mutated credential is no copy of the session: its answer is the probe's own.
+            rodeShared: s.effectivePersona.isolatedKey === null && !req.authMutation,
+          }
+    if (classified.inconclusive && !forced) {
+      if (req.forkDial && forkLogin?.rodeShared && vaultCarried(exchange)) {
+        const { forkId, s0Epoch } = req.forkDial
+        const key = { runId: runKey, forkId, s0Epoch, personaHandle }
+        if (this.forkLogins.carryOf(key).kind === 'lost') s.evidenceInvalid = 'stale_generation'
+      }
+      return null
+    }
     const signal = forced ? SESSION_END_EXPIRY : classified
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
       s.evidenceInvalid = 'stale_generation'
-    const sentinel = req.forkDial === undefined ? runPersonaSessionSentinel : runForkSessionSentinel
-    const recovery = await sentinel({
+    const sentinel: PersonaSessionSentinel = {
       ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
       // The current lease (a later fixed-pair pin is visible); a disposed run's late hop keeps its acquired lease.
       lease:
@@ -461,19 +482,18 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             return settled
           },
       initialOrigin: s.initialOrigin,
-      forkLogin:
-        req.forkDial === undefined
-          ? null
-          : {
-              latches: this.forkLogins,
-              s0Epoch: req.forkDial.s0Epoch,
-              rodeShared: s.effectivePersona.isolatedKey === null,
-            },
+      forkLogin,
       clearJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
-    })
-    // A dead fork login nobody could replace: its signed-out answer is no access-control evidence.
-    if (req.forkDial && recovery?.kind === 'failed' && recovery.errorClass !== null)
-      s.evidenceInvalid = 'stale_generation'
+    }
+    const { recovery, evidence } =
+      req.forkDial === undefined
+        ? { recovery: await runPersonaSessionSentinel(sentinel), evidence: 'valid' }
+        : await runForkSessionSentinel(
+            sentinel,
+            this.forkPageReads(s, req, grant, req.forkDial, signal.expired),
+          )
+    // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
+    if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
     // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
     const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
     const supersedes = (since: number) =>
@@ -484,6 +504,55 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const current = recovery?.kind === 'recovered' && !recovery.rebuilt && shared && persona
     const rebuilt = current ? buildPersonaHeader(persona, s.initialOrigin) : null
     return current && rebuilt ? { ...recovery, rebuilt: { ...rebuilt } } : recovery
+  }
+
+  /** What the sentinel of one fork hop may ask that fork: the host's first-hop `GET`, dialed where the hop went. */
+  private forkPageReads(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    forkDial: NonNullable<BrokerHttpRequest['forkDial']>,
+    expired: boolean,
+  ): ForkPageReads {
+    const personaHandle = s.personaHandle ?? ''
+    const persona = grant.personas?.get(personaHandle)
+    const origin = s.initialOrigin
+    const location = normalizeHeaders(s.response.headers).location
+    const target = location === undefined ? null : URL.parse(location, s.url)
+    const redirected = target !== null && s.response.status >= 300 && s.response.status < 400
+    const redirect = redirected ? `${target.origin}${target.pathname}` : null
+    const read: ForkPageReads['read'] = async (as, pathAndQuery) => {
+      const got: { answer: Omit<Parameters<typeof forkPageAnswer>[0], 'status'> | null } = {
+        answer: null,
+      }
+      const send = async (probe: BrokerHttpRequest) => {
+        // The reads belong to this request: they enter the hold it is in, and have as long as the request itself.
+        const asked: BrokerHttpRequest = {
+          ...{ ...probe, forkDial },
+          egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
+          ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
+          ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+          onRawResponse: raw => {
+            got.answer = raw
+            probe.onRawResponse?.(raw)
+          },
+        }
+        const res = await this.executePreparedHttp(null, asked, grant, s.signal ?? s.deadline, {
+          ...{ bypassConcurrency: true, reauthAttempted: true },
+        })
+        // Another hop signed this fork in meanwhile: that answer says nothing of the clone's own copy.
+        if (as === 'persona' && res.forkSession?.kind === 'fork_local_login')
+          throw new Error('the read rode a login of the fork')
+        const { status, respHeaders } = res
+        return { status, respHeaders, captured: readCompleteBrokerBody(res) }
+      }
+      const io = { personaHandle, persona, request: req, send }
+      const hop = await readFirstHop(io, { origin, pathAndQuery, template: pathAndQuery }, as)
+      if (got.answer === null) throw new Error('the read captured no answer')
+      return forkPageAnswer({ ...got.answer, status: hop.status }, hop.redirect, hop.expiry !== null)
+    }
+    const own: ForkPageAnswer = forkPageAnswer(s.response, redirect, expired)
+    return { forkId: forkDial.forkId, signedInPage: signedInPageOf(persona, origin), own, read }
   }
 
   /**
