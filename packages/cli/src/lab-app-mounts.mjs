@@ -38,8 +38,9 @@ import { selectedLinuxEngine } from './setup-state.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ lab: import('./lab-egress.mjs').LabCompose, hold: (model: any) => void }} HeldLab `lab`: Compose on the held model;
  *   `hold`: hold this one from now on
- * @typedef {{ root: string, hostRoot: string, platform: string }} AppPlace `root`: the app's folder as the engine sees it; `hostRoot`:
- *   on this computer
+ * @typedef {{ root: string, hostRoot: string, platform: string, copied: boolean | null }} AppPlace `root`: the app's folder as the
+ *   engine sees it; `hostRoot`: on this computer; `copied`: whether `root` is a copy of `hostRoot`, null for a lab of an older Kovo,
+ *   which did not write that down
  * @typedef {{ service: string, target: string, shown: string, path: string, readOnly: boolean, make: boolean, nocopy: boolean,
  *   steps: string[], origin: 'volumes' | 'secrets' | 'configs' }} AppMount one path of the app in one service. `shown`: as the lab file has
  *   it, `path`: with its links followed, `steps`: every folder and link on the way, all relative to the app's folder ('' is all of it);
@@ -102,9 +103,12 @@ function withoutProfiles(model) {
   return { ...model, services: Object.fromEntries(services) }
 }
 
-/** Whether the engine reads a copy of the app, not the folder on this computer. @param {string} home @param {AppPlace} place */
-const readsCopy = (home, { root, hostRoot, platform }) =>
-  apiOf(root).resolve(root) !== resolve(hostRoot) || (platform === 'linux' && selectedLinuxEngine(home) === 'vm')
+/**
+ * Whether the engine reads a copy of the app, not the folder on this computer. The path does not tell: a VM has its copy at the same one.
+ * @param {string} home @param {AppPlace} place
+ */
+const readsCopy = (home, { root, hostRoot, platform, copied }) =>
+  copied ?? (apiOf(root).resolve(root) !== resolve(hostRoot) || (platform === 'linux' && selectedLinuxEngine(home) === 'vm'))
 
 /** @param {string} root @param {string} path @returns {string | null} relative to `root` with `/`; null when it is not below it */
 function below(root, path) {

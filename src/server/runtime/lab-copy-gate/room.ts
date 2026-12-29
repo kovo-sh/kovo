@@ -2,8 +2,10 @@
  * Whether the engine's machine has room for a copy (`layer: runtime`): asked before anything is copied, so a lab that does
  * not fit neither fills the disk nor stands still for nothing.
  */
-import type { Original } from './original.ts'
+import { isUnder } from './original.ts'
+import type { Original, OriginalMount } from './original.ts'
 import { Refused, asRecord } from './refusal.ts'
+import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
 /** What the machine could still give, in bytes. */
@@ -33,7 +35,8 @@ export function demandDisk({ freeDisk }: Room, bytes: number): void {
 
 /**
  * Prints the bytes the folders named by its arguments take once copied. The engine packs a sparse file with all its zeros,
- * so a file counts by its length and not by the blocks it has now. Names are bytes: not every one is text.
+ * so a file counts by its length and not by the blocks it has now. Names are bytes: not every one is text. A folder named twice
+ * is copied twice.
  */
 const MEASURE = `
 const fs = require('node:fs')
@@ -56,13 +59,29 @@ const walk = path => {
     if (err.code !== 'ENOENT') throw err
   }
 }
-for (const folder of process.argv.slice(1)) walk(Buffer.from(folder))
+for (const folder of process.argv.slice(1)) {
+  seen.clear()
+  walk(Buffer.from(folder))
+}
 console.log(bytes)`
+
+/** What `mount` mounts, as the engine takes it for another container. */
+const sourceOf = (mount: OriginalMount): Record<string, unknown> =>
+  mount.kind === 'host_file'
+    ? { Type: 'bind', Source: mount.source }
+    : {
+        ...{ Type: 'volume', Source: mount.volume },
+        VolumeOptions: {
+          NoCopy: true,
+          ...(mount.subpath === '' ? {} : { Subpath: mount.subpath }),
+        },
+      }
 
 /**
  * The bytes a freeze of `original` writes: `folders` of its mounts, and its own files twice, since an engine may keep an
- * image both packed and unpacked. The folders are looked at from a container of the gate's own that can read every file of
- * them and write none; the engine itself only knows how many blocks its containers use.
+ * image both packed and unpacked. The engine itself only knows how many blocks its containers use, so a container of the gate's
+ * own looks at the folders. It has each mount of `original` read-only under a number, side by side: no path of the lab decides
+ * where something lies in it, neither the one it is mounted at nor a link in one of its volumes.
  */
 export async function bytesOf(
   shop: Workshop,
@@ -79,15 +98,27 @@ export async function bytesOf(
   // Left out for a container that has no files of its own.
   const twice = 2 * (own ?? 0)
   if (folders.length === 0) return twice
+  const { mounts } = original
+  // The archive of a mount holds what other mounts put below it too.
+  const looked = folders.flatMap(folder =>
+    mounts.flatMap(({ target }, at) => (isUnder(target, folder) ? [keptFolder(at)] : [])),
+  )
   const name = await shop.idleHelper(owner, `${original.part}-size`, {
     User: '0:0',
     HostConfig: {
-      ...{ VolumesFrom: [`${original.id}:ro`], ReadonlyRootfs: true },
-      CapAdd: ['DAC_READ_SEARCH'],
+      Mounts: mounts.map((mount, at) => ({
+        ...sourceOf(mount),
+        Target: keptFolder(at),
+        ReadOnly: true,
+      })),
+      ReadonlyRootfs: true,
+      // A database's folder is closed to everyone but its own user, and without a right root is one of the others. This is the
+      // one that ends at the container's own mounts, and none of them can be written.
+      CapAdd: ['DAC_OVERRIDE'],
     },
   })
   try {
-    const cmd = ['node', '-e', MEASURE, '--', ...folders]
+    const cmd = ['node', '-e', MEASURE, '--', ...looked]
     const { exitCode, stdout } = await engine.exec(name, { cmd, env: [] }, signal)
     const mounted = Number(stdout)
     if (exitCode !== 0 || stdout.trim() === '' || !Number.isSafeInteger(mounted))

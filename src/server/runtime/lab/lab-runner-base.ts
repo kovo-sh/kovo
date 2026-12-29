@@ -20,6 +20,7 @@ import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { recoverSqlLogArms } from './target-log-sql-arm.ts'
+import { removeLeftLabCopies } from './lab-copy-ledger.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
@@ -492,7 +493,8 @@ export abstract class LabRunnerBase {
 
   /**
    * Clean idempotent startup hook for server boot: reaps orphaned containers before resuming runs, then restores every
-   * live DB server whose statement log a dead process left armed (`recoverSqlLogArms`).
+   * live DB server whose statement log a dead process left armed (`recoverSqlLogArms`). The private copies a dead process
+   * left go beside that: their gate takes one request at a time, and the server does not wait for its turn.
    */
   async recoverOnStartup(
     storage?: LabContainerStore,
@@ -501,6 +503,7 @@ export abstract class LabRunnerBase {
       persistedContainers?: ReadonlyArray<PersistedLabContainerRef>
     },
   ): Promise<LabRecoveryResult[]> {
+    void removeLeftLabCopies(this.stateDir)
     const reaped = this.supervisor.ensureStartupRecovery(storage, options)
     await Promise.allSettled([reaped]) // its failure is the caller's, after the DB servers got their settings back
     await recoverSqlLogArms(

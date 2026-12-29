@@ -10,7 +10,7 @@
  *      itself looks each one over instead. The answer names those that it could not check.
  */
 import { posix } from 'node:path'
-import type { FrozenId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
+import type { FrozenId, LabCopyAnswer, LabName } from '../../../domain/lab-copies.ts'
 import {
   answering,
   flushServer,
@@ -25,9 +25,9 @@ import {
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
 import { measuring } from './engine.ts'
-import { containersOf } from './lab-record.ts'
+import { appFolderVolumeOf, containersOf } from './lab-record.ts'
 import type { RecordedLab } from './lab-record.ts'
-import { originalOf, runOf, stateOf } from './original.ts'
+import { isUnder, named, originalOf, runOf, stateOf } from './original.ts'
 import type { Original, OriginalMount } from './original.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
 import { bytesOf, demandDisk } from './room.ts'
@@ -85,13 +85,27 @@ const treeKey = (original: Original, mount: OriginalMount): string =>
     ? JSON.stringify([mount.volume, mount.subpath])
     : JSON.stringify([original.id, mount.target])
 
-const isUnder = (path: string, folder: string): boolean =>
-  path === folder || path.startsWith(`${folder}/`)
+/** The options `kovo lab boot` makes the volume of the app's folder with, and no others. */
+const bindsFolder = (options: Record<string, unknown>): boolean =>
+  Object.keys(options).sort().join() === 'device,o,type' &&
+  options.type === 'none' &&
+  options.o === 'bind' &&
+  posix.isAbsolute(asText(options.device))
 
-/** Refuses a volume that is no plain folder of the engine. */
-async function checkVolume({ engine }: Workshop, volume: string): Promise<void> {
+/**
+ * What a volume is: `data` of the lab in a plain folder of the engine, or the folder of the app on the computer, whose files
+ * count as the computer's own like any other the lab mounts. Refuses any other. The engine alone says so: the name counts only
+ * together with the options.
+ */
+async function volumeKind(
+  { engine }: Workshop,
+  lab: LabName,
+  volume: string,
+): Promise<'data' | 'app_folder'> {
   const { Driver, Options } = asRecord(await engine.get(['volumes', volume]))
   const options = asRecord(Options)
+  if (Driver === 'local' && volume === appFolderVolumeOf(lab) && bindsFolder(options))
+    return 'app_folder'
   if (options.type === 'tmpfs')
     throw new Refused('data_in_memory', 'The lab keeps data in a volume that is only in memory.')
   if (Driver !== 'local' || Object.keys(options).length > 0)
@@ -99,6 +113,7 @@ async function checkVolume({ engine }: Workshop, volume: string): Promise<void> 
       'data_on_host_path',
       'The lab keeps data in a volume that is a folder of the computer or lies outside it.',
     )
+  return 'data'
 }
 
 /** Refuses a volume that a container outside the lab writes to, or could at any moment. */
@@ -163,9 +178,16 @@ export async function freeze(
   for (const original of originals)
     for (const mount of original.mounts) {
       if (mount.kind === 'volume') {
-        await checkVolume(shop, mount.volume)
-        await checkWriters(shop, mount.volume, all)
-        shared.add(mount.volume)
+        const kind = await volumeKind(shop, recorded.lab, mount.volume)
+        if (kind === 'data') {
+          await checkWriters(shop, mount.volume, all)
+          shared.add(mount.volume)
+        } else if (!mount.readOnly)
+          throw new Refused(
+            'data_on_host_path',
+            `${named(original.part)} may write to the app's own folder on the computer, or to a path in it. ` +
+              'In the lab file, mount that path read-only, and use a named volume for what is written.',
+          )
       }
       const { target } = mount
       const tree = { from: { container: original.id, path: target }, base: posix.basename(target) }

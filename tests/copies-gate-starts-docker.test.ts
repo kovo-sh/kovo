@@ -35,6 +35,7 @@ import {
   expectKind,
   inspect,
   named,
+  pathWithWsl,
   skip,
   stateNow,
   whileNoCheckpoint,
@@ -112,7 +113,7 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     writeFileSync(join(context, 'Dockerfile'), file.join('\n'))
     await docker('build', '--quiet', '--tag', image, context)
     const env = {
-      ...{ PATH: process.env.PATH, HOME: root, KOVO_LAB_COPIES: '1', KOVO_IMAGE: image },
+      ...{ PATH: pathWithWsl(root), HOME: root, KOVO_LAB_COPIES: '1', KOVO_IMAGE: image },
       ...{ KOVO_COMPOSE_PROJECT: tag, KOVO_PORT: String(await freePort()) },
     }
     const ctx = createContext({ env, homedir: root, cwd: root, stderr: () => {} })

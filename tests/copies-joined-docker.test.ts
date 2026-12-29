@@ -42,6 +42,7 @@ import {
   expectKind,
   inspect,
   named,
+  pathWithWsl,
   skip,
   stateNow,
   whileNoCheckpoint,
@@ -80,6 +81,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
   const image = `${tag}:test`
   const [gate, server] = [`${tag}-lab-copy-gate-1`, `${tag}-kovo-1`]
   let root = ''
+  let path = ''
   let home = ''
   let shops: Readonly<Record<'racy' | 'repaired', Shop>>
   const written: string[] = []
@@ -88,7 +90,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
   /** The CLI's context, with this computer's Docker in place of the one in Kovo's own machine. */
   function context(more: Record<string, string> = {}, of = home) {
     const env = {
-      ...{ PATH: process.env.PATH, HOME: root, KOVO_HOME: of, KOVO_IMAGE: image },
+      ...{ PATH: path, HOME: root, KOVO_HOME: of, KOVO_IMAGE: image },
       ...{ KOVO_WORKER_IMAGE: NODE, KOVO_COMPOSE_PROJECT: tag, ...more },
     }
     const stdout = (text: string): unknown => written.push(text)
@@ -124,6 +126,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     const cache = join(homedir(), '.cache', 'kovo', 'tmp')
     mkdirSync(cache, { recursive: true })
     root = mkdtempSync(join(cache, 'copies-joined-'))
+    path = pathWithWsl(root)
     home = join(root, 'home')
     port = String(await freePort())
     await up(ON)

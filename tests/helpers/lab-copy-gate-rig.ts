@@ -31,8 +31,21 @@ import type { LabCopyAnswer, LabCopyDatabase } from '../../src/domain/lab-copies
 import { makeClosedNetwork } from '../../src/server/runtime/lab-copy-gate/closed-network.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
+
+/**
+ * A `PATH` with a `wsl` that runs its command on this computer, for the tests that put this computer's Docker in place of the
+ * one in Kovo's WSL distro: `kovo` hands that distro its files through `wsl`.
+ */
+export function pathWithWsl(folder: string): string {
+  const programs = join(folder, 'programs')
+  mkdirSync(programs)
+  const script = '#!/bin/sh\nwhile [ "$1" != --exec ]; do shift; done\nshift\nexec "$@"\n'
+  writeFileSync(join(programs, 'wsl'), script, { mode: 0o755 })
+  return `${programs}:${process.env.PATH ?? ''}`
+}
 
 /** False where a missing daemon or image must fail; else why the suite is left out. */
 export const skip =
@@ -250,6 +263,26 @@ export class Rig {
     await this.#reaper.teardown()
     rmSync(this.root, { recursive: true, force: true })
     assert.deepEqual(failures, [])
+  }
+
+  /** A gate of the same code in this process, with a state and a record of its own. */
+  gateHere(
+    name: string,
+    record: string,
+    freeMemory: () => number,
+    freeDisk = (): number => Infinity,
+  ): (request: unknown) => Promise<LabCopyAnswer> {
+    const dir = join(this.root, name)
+    mkdirSync(dir)
+    const recordFile = join(dir, 'labs.json')
+    writeFileSync(recordFile, record)
+    const gate = new LabCopyGate({
+      ...{ socketPath: SOCKET, recordFile, stateDir: dir, helperImage: NODE },
+      ...{ reachNetwork: this.reachNetwork, egressProgram: readFileSync(EGRESS_PROGRAM, 'utf8') },
+      ...{ freeMemory, freeDisk, log: () => {} },
+    })
+    const never = new AbortController().signal
+    return request => gate.answer(JSON.stringify(request), never, () => {})
   }
 
   /** Starts a container of this run and answers its full id. */

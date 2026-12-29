@@ -19,8 +19,8 @@ export type OriginalMount =
       readonly target: string
       readonly readOnly: boolean
     }
-  /** A read-only file or folder of the computer. */
-  | { readonly kind: 'host_file'; readonly target: string }
+  /** A read-only file or folder of the computer; `source` is where the engine has it. */
+  | { readonly kind: 'host_file'; readonly source: string; readonly target: string }
 
 export interface Original {
   readonly part: Part
@@ -117,7 +117,7 @@ const isUnset = (value: unknown): boolean =>
 const pick = (from: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
   Object.fromEntries(keys.filter(key => !isUnset(from[key])).map(key => [key, from[key]]))
 
-const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
+export const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
 
 function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string, unknown> {
   const notCopied = (what: string): Refused =>
@@ -153,6 +153,9 @@ function logConfigOf(host: Record<string, unknown>): Record<string, unknown> {
 /** A path as the engine writes it in its list of mounts, however the lab file does. */
 const asMounted = (path: unknown): string => posix.resolve('/', asText(path))
 
+export const isUnder = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(`${folder}/`)
+
 /** An absolute path that means what it says. */
 function cleanPath(path: string): string {
   if (posix.isAbsolute(path) && path !== '/' && posix.normalize(path) === path) return path
@@ -181,7 +184,7 @@ function aliasesOf(settings: Record<string, unknown>): string[] {
 function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
   const asked = asList(asRecord(doc.HostConfig).Mounts).map(asRecord)
   return asList(doc.Mounts).flatMap((raw): OriginalMount[] => {
-    const { Type, Name, Destination, RW } = asRecord(raw)
+    const { Type, Name, Source, Destination, RW } = asRecord(raw)
     const target = cleanPath(asText(Destination))
     if (Type === 'tmpfs') return []
     if (Type === 'volume') {
@@ -198,7 +201,7 @@ function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
         'data_on_host_path',
         `${named(part)} writes to a folder of the computer. Use a named volume in the lab file instead.`,
       )
-    return [{ kind: 'host_file', target }]
+    return [{ kind: 'host_file', source: asText(Source), target }]
   })
 }
 
