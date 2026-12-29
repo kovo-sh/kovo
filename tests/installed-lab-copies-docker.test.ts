@@ -41,7 +41,15 @@ const DATABASES: Readonly<Record<'postgres' | 'mysql', LabShape['db'] & {}>> = {
   },
 }
 
-describe('an installed lab with its gate and the server', { skip }, () => {
+// A gate makes its copies one after the other, and most of a case is the wait for them. So every group has a gate of its own.
+describe('an installed lab with its gate and the server', { skip, concurrency: true }, () => {
+  for (const db of ['postgres', 'mysql'] as const) describe(db, () => orders(db))
+  describe('no copies', withoutCopies)
+  describe('a lost gate', gateDies)
+})
+
+/** The gate of one group of cases, and what they start beside it. */
+function besideAGate() {
   let rig: Rig
   before(async () => {
     rig = await Rig.open([POSTGRES, MYSQL])
@@ -95,32 +103,36 @@ describe('an installed lab with its gate and the server', { skip }, () => {
     await rig.drop(lab.name, lab.containers, lab.network)
   }
 
-  for (const db of ['postgres', 'mysql'] as const)
-    test(`${db}: orders at once are confirmed on copies, and never for the repaired twin`, async t => {
-      for (const kind of ['racy', 'repaired'] as const) {
-        const { lab, origin } = await shop(`${kind}-${db}`, db, [`SHOP=${kind}`])
-        const kovo = server(t, lab, origin)
-        const ready = await kovo.ready()
-        assert.deepEqual(
-          [ready.scope, ready.kind, ready.refusals],
-          ['installed_lab', 'forkable', []],
-        )
-        const from = performance.now()
-        const out = await kovo.prove()
-        t.diagnostic(`${kind}, ${db}: ${out.copies.length} copies, ${performance.now() - from} ms`)
-        assert.equal(out.confirmed, kind === 'racy', out.detail)
-        if (kind === 'repaired') assert.equal(out.reason, 'burst_conserved', out.detail)
-        assert.ok(out.copies.length >= 2 && new Set(out.copies).size === out.copies.length)
-        assert.deepEqual(out.refusals, [])
-        assert.equal(await wallets(lab, db), '0', 'the lab itself took no order')
-        const both = ({ page, lab }: { page: string; lab: string }): unknown[] =>
-          [page, lab].map(body => (JSON.parse(body) as { balance: unknown }).balance)
-        assert.deepEqual(both(await kovo.page()), ['90', '100'])
-        await over(lab, kovo)
-        for (const copy of out.copies) assert.deepEqual(await named(copy), [])
-      }
-    })
+  return { theRig: () => rig, shop, server, wallets, over }
+}
 
+function orders(db: keyof typeof DATABASES): void {
+  const { shop, server, wallets, over } = besideAGate()
+  test(`${db}: orders at once are confirmed on copies, and never for the repaired twin`, async t => {
+    for (const kind of ['racy', 'repaired'] as const) {
+      const { lab, origin } = await shop(`${kind}-${db}`, db, [`SHOP=${kind}`])
+      const kovo = server(t, lab, origin)
+      const ready = await kovo.ready()
+      assert.deepEqual([ready.scope, ready.kind, ready.refusals], ['installed_lab', 'forkable', []])
+      const from = performance.now()
+      const out = await kovo.prove()
+      t.diagnostic(`${kind}, ${db}: ${out.copies.length} copies, ${performance.now() - from} ms`)
+      assert.equal(out.confirmed, kind === 'racy', out.detail)
+      if (kind === 'repaired') assert.equal(out.reason, 'burst_conserved', out.detail)
+      assert.ok(out.copies.length >= 2 && new Set(out.copies).size === out.copies.length)
+      assert.deepEqual(out.refusals, [])
+      assert.equal(await wallets(lab, db), '0', 'the lab itself took no order')
+      const both = ({ page, lab }: { page: string; lab: string }): unknown[] =>
+        [page, lab].map(body => (JSON.parse(body) as { balance: unknown }).balance)
+      assert.deepEqual(both(await kovo.page()), ['90', '100'])
+      await over(lab, kovo)
+      for (const copy of out.copies) assert.deepEqual(await named(copy), [])
+    }
+  })
+}
+
+function withoutCopies(): void {
+  const { theRig, shop, server, wallets, over } = besideAGate()
   test('without a gate, and with one that refuses, the run is the one it is today', async t => {
     const runs = [
       { name: 'none', gate: '', env: [], scope: 'no_lab', says: [] },
@@ -136,9 +148,9 @@ describe('an installed lab with its gate and the server', { skip }, () => {
     const outcomes: unknown[] = []
     for (const { name, gate, env, scope, says } of runs) {
       const { lab, origin } = await shop(name, 'postgres', ['SHOP=racy', ...env])
-      const idle = await rig.idle(`${name}-idle`)
+      const idle = await theRig().idle(`${name}-idle`)
       if (name === 'extra')
-        rig.amend(lab.name, one => ({ ...one, services: [...one.services, idle] }))
+        theRig().amend(lab.name, one => ({ ...one, services: [...one.services, idle] }))
       const kovo = server(t, lab, origin, gate)
       const ready = await kovo.ready()
       assert.deepEqual(
@@ -156,7 +168,10 @@ describe('an installed lab with its gate and the server', { skip }, () => {
     const today = [false, 'intervening_mutations_not_excluded']
     assert.deepEqual(outcomes, [today, today, today])
   })
+}
 
+function gateDies(): void {
+  const { theRig, shop, server, wallets, over } = besideAGate()
   test('a gate that dies in the middle of a proof: nothing false, and the next proof is on a new freeze', async t => {
     for (const kind of ['repaired', 'racy'] as const) {
       const { lab, origin } = await shop(`dies-${kind}`, 'postgres', [`SHOP=${kind}`])
@@ -165,9 +180,9 @@ describe('an installed lab with its gate and the server', { skip }, () => {
       const copy = kovo.nextCopy()
       const cut = kovo.prove()
       const lost = await copy
-      await docker('restart', '--time', '0', rig.gate)
+      await docker('restart', '--time', '0', theRig().gate)
       const out = await cut
-      await rig.listening(kind === 'repaired' ? 2 : 3)
+      await theRig().listening(kind === 'repaired' ? 2 : 3)
       if (kind === 'repaired') assert.equal(out.confirmed, false, out.detail)
       assert.deepEqual(await named(lost), [], 'the gate took its copies away when it started')
 
@@ -184,4 +199,4 @@ describe('an installed lab with its gate and the server', { skip }, () => {
       await over(lab, kovo)
     }
   })
-})
+}
