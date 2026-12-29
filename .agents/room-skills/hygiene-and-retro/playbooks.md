@@ -56,7 +56,6 @@ if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON
     for(const a of adds(e)){const n=String(a.name||'?'),id=JSON.stringify(a);if(ugSeen.has(id))continue;ugSeen.add(id);
       if(/^c[\w-]*-(carbon|neon)$/i.test(n)&&a.workspace!=='share')continue;if(!proven(a))ugW.push(n)}}}catch{}}
 const sh=c=>{try{return cp.execSync(c,{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:12e4,maxBuffer:256<<20})}catch(e){return String(e.stdout||'')}};
-const pend=+(sh('node scripts/check-kernel-review.ts --list-pending').match(/\((\d+) open kernel post-reviews?/)||[,-1])[1];
 const p0=(()=>{try{return JSON.parse(sh('node scripts/check-post-merge-review.mts --list-open --json')).openP0Count}catch{return -1}})();
 const hf=path.join(process.env.KOVO_GATE_STATE_DIR||require('os').homedir()+'/.config/kovo','post-merge-review-health.json');
 const outage=fs.existsSync(hf)?(()=>{try{return JSON.parse(fs.readFileSync(hf,'utf8')).status==='auth_outage'}catch{return true}})():false;
@@ -67,10 +66,10 @@ const m={hours:H,workers:W.length,opsWorkers:opsN,exit42Pct:r1(W.length?100*e42/
   over30Pct:r1(I.length?100*I.filter(w=>w.min>30).length/I.length:null),gateRuns:runs.length,gatePass:runs.filter(r=>r.pass).length,staticFails:runs.filter(r=>r.stat).length,
   testFails:runs.filter(r=>r.test).length,liveFlakyFiles:live&&live.length,liveFlaky:live,
   flakeRowsPer100Gates:r1(FL&&runs.length?100*FL.filter(r=>r.t>=T0).length/runs.length:null),
-  postReviewPending:pend,postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
+  postReviewOpenP0:p0,reviewerOutage:outage,unwiredBaselineDelta:ub,unjustified_gemini_spawns:hasTx?ugW.length:null,
   unjustifiedGeminiWorkers:[...new Set(ugW)].slice(0,20),transcript:tx};
 const bad=[m.exit42Pct>=5&&'exit42',m.liveFlakyFiles>0&&'flakes',m.over30Pct>=2&&'stragglers',
-  (m.postReviewPending<0||m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
+  (m.postReviewOpenP0!==0||m.reviewerOutage)&&'post-review',!(m.unwiredBaselineDelta<=0)&&'unwired-growth',
   m.unjustified_gemini_spawns>0&&'unjustified-gemini'].filter(Boolean);
 const noData=[!I.length&&'workers',!runs.length&&'gate',!FL&&'flake-ledger'].filter(Boolean);
 console.log(JSON.stringify({...m,status:bad.length?'ANOMALY':noData.length?'NO_DATA':'GREEN',anomalies:bad,noData}));
@@ -85,7 +84,7 @@ JS
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `liveFlakyFiles` (test files in `<state>/flake-ledger.jsonl` that flaked on 5 or more commits in the last 24 h and at least once in the last 6 h, listed in `liveFlaky`; a missing or unreadable ledger is `NO_DATA`): **green** `0`; `flakeRowsPer100Gates` is report-only; lens: `merge/flakes`.
 - `over30Pct` (share of `implement` runs over 30 min; `p50Min` / `p90Min` cover the same runs, report-only): **green** `< 2%`; lens: `workers/stragglers` + `coord`.
-- `postReviewPending` (`check-kernel-review.ts --list-pending`): report-only count (a pending review is the normal state after every kernel landing; R3-05 rule 6). **Red** only on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`), or `-1` (a check failed).
+- **Post-merge reviews (non-kernel):** **red** on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `-1` (the check failed) or `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
@@ -115,7 +114,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 ```text
 - 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% implement p50/p90=<a>/<b>m over30=<x>%
   gate: runs=<n> pass=<n> static=<n> test=<n> live flaky files=<n> flake rows/100 gates=<x>
-  kernel post-review pending=<n> open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
+  post-merge open P0=<n> reviewer outage=<no|yes> · unwired-baseline delta=<d> · unjustified_gemini_spawns=<0|n/a>
   transcript: <top 3 event types with counts, or "n/a">
   nightly A–G: A=ok B=ok C=ok D=ok E=ok F=ok G=ok · C2 isolated=<n>/<fast> · F GC=<GB> per node · G farm=<up>/<total> cassettes=<pass>/<n>
   next: <Playbook B due date | deferred (P0 busy)>
@@ -238,7 +237,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 
 - **`YIELD`** (any `reason`): **100% silent** — no card, no dispatch.
 - **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries.
-- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), async post-merge review by default) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
+- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), reviewed before landing) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
 
 ## Playbook J — Daily Merge-Gate & Test-Speed Audit (`scripts/test-speed-gate.mts`)
 
