@@ -133,6 +133,7 @@ describe('(a) RunSurfaceAdapter', () => {
       bodyDigest: `sha256:${seq - 1}`,
       redirectLocationTemplate: null,
       ...{ origin: TARGET, fork: 'canonical', opId: 'PATCH /api/items/:id' },
+      surfacePath: '/api/items/:id',
     })
   })
 

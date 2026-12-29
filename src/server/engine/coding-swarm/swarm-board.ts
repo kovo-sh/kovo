@@ -34,10 +34,11 @@
 import type { Finding } from '../../../domain.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { LeadAuthorship } from '../../core/ports/kovo-scan-runtime.ts'
+import { takesSentDispatch } from '../../core/coverage/operation-identity.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import {
   operationPartsOf,
-  parseCanonicalOperationKey,
+  parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
@@ -111,8 +112,8 @@ export type LeadPost =
 
 /**
  * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
- * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation;
- * one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
+ * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation,
+ * so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
  * absolute URL) never matches: an unrelated confirmation never settles a lead. A lead that names its origin takes only
  * an operation attested on that origin (one attesting none, `null`, is no proof about it).
  */
@@ -121,14 +122,14 @@ export function operationMatchesLeadRoute(
   operation: { readonly origin: string | null; readonly operationKey: string },
 ): boolean {
   if (anchor.origin !== null && anchor.origin !== operation.origin) return false
-  const lead = parseCanonicalOperationKey(anchor.route)
-  const confirmed = parseCanonicalOperationKey(operation.operationKey)
+  const lead = parseVariantOperationKey(anchor.route)
+  const confirmed = parseVariantOperationKey(operation.operationKey)
   if (lead === null || confirmed === null) return false
   const a = operationPartsOf(lead)
   const b = operationPartsOf(confirmed)
   if (a.method !== b.method) return false
   if (a.opId !== '' && a.opId !== b.opId) return false
-  if (a.dispatch !== '' && a.dispatch !== b.dispatch) return false
+  if (!takesSentDispatch(a, b.dispatch)) return false
   const [x, y] = [a.template, b.template]
   return x === y || matchesTemplate(x, y) || matchesTemplate(y, x)
 }
@@ -638,7 +639,7 @@ export class SwarmBoard {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
-    const operationKey = c.operationKey === null ? null : parseCanonicalOperationKey(c.operationKey)
+    const operationKey = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
     const settles = provedOracleRefsOf(c)
     const op = operationKey === null ? null : confirmationDedupKey(c, operationKey, settles)
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
