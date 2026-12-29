@@ -75,7 +75,7 @@ import {
   reportSeamVerdict,
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
-import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
+import { outcomeTargetRouteOf, withAttestedProbe } from './seam-verdict-target-route.ts'
 import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   calibrationFieldOf,
@@ -367,8 +367,8 @@ export function createSeamKernelPort(
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-    const probeOrigin = probeExchangeId ? factLog?.getExchange(probeExchangeId)?.origin : undefined
-    const settled = probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
+    const route = outcomeTargetRouteOf(factLog, outcome, probeExchangeId ?? null)
+    const settled = withAttestedProbe(verdict, route, factLog)
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
     if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
     // A static refusal sent nothing, so it is no live-round verdict (an unroutable oracle keeps its `pre_kernel` row).
@@ -395,7 +395,7 @@ export function createSeamKernelPort(
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
           : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
-        verdictTargetRouteOf(factLog, probeExchangeId ?? null),
+        route,
       )
     st.bump(
       settled.confirmed

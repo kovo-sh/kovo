@@ -599,6 +599,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     round: ctx.round,
     ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
     decisive: { probe: decisiveProbeOf(rejecting) },
+    ...(r.navigatedTarget ? { navigatedTarget: r.navigatedTarget } : {}),
     ...(r.mutatedInput ? { mutatedInput: r.mutatedInput } : {}),
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,

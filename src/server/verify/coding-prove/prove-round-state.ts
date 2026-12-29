@@ -18,6 +18,7 @@ import type {
   RuntimeBrowserHydration,
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
+  ProofNavigatedTarget,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { newDbBracketLedger, type DbBracketLedger } from './prove-db-bracket-ledger.ts'
@@ -540,6 +541,8 @@ export interface RoundExecutionResult {
   /** The kernel's typed causal primitive miss a reject rests on when no obligation leaf reports it. */
   readonly primitiveMiss?: CausalPrimitiveMiss | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  /** `browser_csrf` rejections only: the cross-site request the round judged (a confirmation's receipt holds its own). */
+  readonly navigatedTarget?: ProofNavigatedTarget | undefined
   /** A `query_differential` `true_arm_error` only: how the target answered the mutated input (`mutatedInputOf`). */
   readonly mutatedInput?: 'refused' | 'undecided' | undefined
   readonly errorLine?: number | undefined

@@ -22,6 +22,7 @@
  * terminal class.
  */
 import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -39,6 +40,7 @@ import {
 } from '../../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
 import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
@@ -51,6 +53,7 @@ import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
 import { assertNever } from './seam-contracts.ts'
+import { navigatedTargetIn } from './seam-verdict-target-route.ts'
 import type {
   CalibratedHostReceiptRef,
   HostReceiptCalibration,
@@ -101,7 +104,8 @@ export interface HostReceiptWebSocketEndpoint {
 /**
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
  * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
- * names the socket's endpoint (never an `observe` readback hop); every other route names its decisive probe exchange, else
+ * names the socket's endpoint (never an `observe` readback hop); `browser_csrf` confirms on a cross-site page's request, so
+ * its finding names that request (never a readback hop either); every other route names its decisive probe exchange, else
  * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
  */
@@ -109,6 +113,7 @@ export type HostReceiptTarget =
   | { readonly kind: 'probe_exchange'; readonly exchangeId: string }
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
   | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
+  | { readonly kind: 'navigated_request'; readonly target: ProofNavigatedTarget }
   | { readonly kind: 'last_cited_exchange' }
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
@@ -149,7 +154,7 @@ function recordedIdsOf(
 
 /**
  * The attribution target of a 2-round proof: the confirming round's host-minted confirmed composite chain, else its
- * host-recorded executing page or WebSocket endpoint when its settlement named one, else the host's decisive probe
+ * host-recorded executing page, WebSocket endpoint or navigated cross-site request when its settlement named one, else the host's decisive probe
  * exchange, else the last cited exchange. A page whose navigation (or an endpoint whose socket) the round never recorded
  * is `unattributed` (fails closed), never a page the host did not navigate or a socket it did not seal.
  */
@@ -170,6 +175,10 @@ export function hostReceiptTargetOf(
     return endpoint && recordedIdsOf(confirmingRound, 'socketHandles').has(endpoint.socketHandle)
       ? { kind: 'websocket_endpoint', endpoint }
       : { kind: 'unattributed' }
+  }
+  if (confirmingRound && Object.hasOwn(confirmingRound, 'navigatedTarget')) {
+    const target = navigatedTargetIn(confirmingRound['navigatedTarget'])
+    return target ? { kind: 'navigated_request', target } : { kind: 'unattributed' }
   }
   return probeExchangeId
     ? { kind: 'probe_exchange', exchangeId: probeExchangeId }
@@ -365,6 +374,18 @@ function resolveReceiptTarget(
             operationKey: undefined,
           }
         : null
+    case 'navigated_request':
+      // Chromium chose which cookies rode, so no readback lends the request an actor.
+      return resolveOracleRoute(r.oracle)?.canonical === BROWSER_CSRF_ROUTE.route[0]
+        ? {
+            origin: t.target.origin,
+            pathAndQuery: t.target.path,
+            method: t.target.method,
+            actor: { kind: 'unattested' },
+            probeTenant: null,
+            operationKey: undefined,
+          }
+        : null
     case 'unattributed':
       return null
     case 'chain_composite': {
@@ -408,6 +429,7 @@ function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
     case 'websocket_endpoint':
       return settlesOnWebSocket(r)
     case 'probe_exchange':
+    case 'navigated_request':
     case 'last_cited_exchange':
     case 'unattributed':
     case 'chain_composite':
