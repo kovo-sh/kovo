@@ -189,8 +189,6 @@ export const argumentFunctionsJson = (
 ): string =>
   JSON.stringify(
     Object.fromEntries(
-      files
-        .filter(f => f.argumentFunctions.length > 0)
-        .map(f => [f.relPath, f.argumentFunctions]),
+      files.filter(f => f.argumentFunctions.length > 0).map(f => [f.relPath, f.argumentFunctions]),
     ),
   )
