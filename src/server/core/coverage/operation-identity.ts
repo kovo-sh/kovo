@@ -10,7 +10,7 @@ import {
   type CanonicalOperationKey,
   type SurfaceOperation,
 } from '../url/lead-operation-key.ts'
-import { isScriptEntry } from '../http/request-dispatch-identity.ts'
+import { isScriptEntry, mayDispatch } from '../http/request-dispatch-identity.ts'
 import { isMountRedirect } from '../url/mount-prefix.ts'
 import { resolveUniqueRouteTemplate } from '../url/route-shape.ts'
 
@@ -37,29 +37,47 @@ export type OperationIdentityResult =
   | { readonly kind: 'rejected'; readonly reason: 'invalid_origin' | 'invalid_operation' }
 
 /**
- * Whether the operation is told apart by the query of a REST path: a literal `?command=` / `?action=`
- * (`restActionQueryOf`), or the bare parameter its source branches on (`declaredBranchNamesOf`).
+ * Whether the operation is told apart by a query that names one only where declared: the literal pairs of a page script or
+ * REST action (`declarableQueryOf`), or the bare parameter its source branches on (`declaredBranchNamesOf`).
  */
-export const isQueryVariant = ({ dispatch, template }: SurfaceOperation): boolean =>
-  dispatch !== '' && !isScriptEntry(template)
+export const isQueryVariant = ({ method, dispatch, template }: SurfaceOperation): boolean =>
+  dispatch !== '' && !mayDispatch(method, template)
+
+/** Whether every pair of the dispatch query `part` is one of `whole`'s (`''` holds none). */
+const isWithin = (part: string, whole: string): boolean => {
+  const sent = new Set(whole.split('&'))
+  return part === '' || part.split('&').every(pair => sent.has(pair))
+}
+
+/**
+ * Whether a spelled operation's query names a row's (`rowDispatch`): the bare path names every variant on it, a spelled
+ * variant only itself. A page script's query may hold filters nobody declared, so it also names any row it holds the
+ * pairs of, the bare script included.
+ */
+export const namesDispatch = (named: SurfaceOperation, rowDispatch: string): boolean =>
+  named.dispatch === '' ||
+  named.dispatch === rowDispatch ||
+  (isQueryVariant(named) && isScriptEntry(named.template) && isWithin(rowDispatch, named.dispatch))
 
 /**
  * The named templates holding a literal segment that reads as an id on the wire (`/rpc/getUserByIdV2`), by the key such a
  * request folds to. A request spelling one of them out names that template; any other keeps its folded `:id` key.
- * It also holds the declared query variants: a request's `?command=` / `?action=`, or a parameter it sends, names an
- * operation of its own only when source (or, for an action, a spec) declared it on the path (or the path below a mount).
- * Any other query, and one sending several declared branch parameters at once, is a request to the bare path.
+ * It also holds the declared query variants: the literal pairs a request sends (`declarableQueryOf`), or a parameter name,
+ * name an operation of its own only when source (or, for pairs, a spec) declared them on the path (or the path below a
+ * mount). Undeclared pairs beside them are left out. Any other query, and one naming several declared variants none of
+ * which holds the others, is a request to the bare path.
  */
 export class OperationTemplateIndex {
   private readonly byFold = new Map<CanonicalOperationKey, Map<string, SurfaceOperation>>()
-  /** `METHOD ?variant` -> the templates declared with it. */
-  private readonly variants = new Map<string, Set<string>>()
+  /** Method -> dispatch query -> the templates declared with it. */
+  private readonly variants = new Map<string, Map<string, Set<string>>>()
 
   add(operation: SurfaceOperation): void {
     if (isQueryVariant(operation)) {
-      const variant = `${operation.method} ?${operation.dispatch}`
-      const declared = this.variants.get(variant) ?? new Set<string>()
-      this.variants.set(variant, declared.add(operation.template))
+      const { method, dispatch, template } = operation
+      const ofMethod = this.variants.get(method) ?? new Map<string, Set<string>>()
+      this.variants.set(method, ofMethod)
+      ofMethod.set(dispatch, (ofMethod.get(dispatch) ?? new Set<string>()).add(template))
     }
     const { method, path } = splitLeadOperationKey(operation.key)
     const folded = surfaceOperationOf(method, path, 'concrete')
@@ -74,10 +92,22 @@ export class OperationTemplateIndex {
   resolve(method: string, path: string): SurfaceOperation | null {
     const operation = this.resolveSpelled(method, path)
     if (operation === null) return null
-    const isAction = isQueryVariant(operation)
-    if (isAction && this.declaresVariant(operation)) return operation
-    const bare = isAction ? this.resolveSpelled(method, path.split('?', 1)[0]!) : operation
+    const isVariant = isQueryVariant(operation)
+    const pathname = path.split('?', 1)[0]!
+    const declared = isVariant ? this.declaredWithin(operation, pathname) : null
+    if (declared !== null) return declared
+    const bare = isVariant ? this.resolveSpelled(method, pathname) : operation
     return bare === null ? null : this.branchOf(bare, spelledParamNamesOf(path, 'request'))
+  }
+
+  /** The declared variant whose pairs `sent` holds: the one holding every other such variant's, else `null`. */
+  private declaredWithin(sent: SurfaceOperation, pathname: string): SurfaceOperation | null {
+    const held = [...(this.variants.get(sent.method)?.keys() ?? [])].flatMap(dispatch => {
+      if (!isWithin(dispatch, sent.dispatch)) return []
+      const variant = this.resolveSpelled(sent.method, `${pathname}?${dispatch}`)
+      return variant !== null && this.declaresVariant(variant) ? [variant] : []
+    })
+    return held.find(v => held.every(other => isWithin(other.dispatch, v.dispatch))) ?? null
   }
 
   /** The one declared branch of `bare` a request sending `names` took; `bare` when it names none, or several. */
@@ -90,7 +120,7 @@ export class OperationTemplateIndex {
   }
 
   private declaresVariant({ method, dispatch, template }: SurfaceOperation): boolean {
-    const declared = this.variants.get(`${method} ?${dispatch}`) ?? new Set<string>()
+    const declared = this.variants.get(method)?.get(dispatch) ?? new Set<string>()
     return [...declared].some(t => t === template || isMountRedirect(t, template))
   }
 

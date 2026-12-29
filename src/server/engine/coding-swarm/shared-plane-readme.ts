@@ -90,7 +90,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
       'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
-      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write and each query ' +
+      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write, each page ' +
+      'one script picks by query (`GET /page.php?view=a/b.php`, a space as %20) and each query ' +
       'parameter the handler branches on, by bare name (`GET /items/new?source_id`, never page / sort / filter ones): ' +
       'give it one row. The host checks each file:line against /repos; ' +
       'one bad row exits 2 and registers nothing. ' +
@@ -173,8 +174,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
-      'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write has its own ' +
-      'row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
+      'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
+      'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
       'names it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
