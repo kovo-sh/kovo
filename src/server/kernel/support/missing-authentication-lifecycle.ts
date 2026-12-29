@@ -93,6 +93,39 @@ function leadRulesOutJson(body: string): boolean {
   return body[i] === ':'
 }
 
+// @syntactic-regex: wire-grammar RFC 3986 percent escape of an ASCII octet, nested escapes (`%252D`) included
+const NESTED_PERCENT_ESCAPE = /%(?:25)*([2-7][0-9a-f])/gi
+// @syntactic-regex: wire-grammar RFC 3986 unreserved characters: the runs no URL or form encoding rewrites
+const UNRESERVED_RUN = /[\w.~-]+/g
+// @syntactic-regex: wire-grammar RFC 3986 unreserved ALPHA / DIGIT runs, the rest of the unreserved set delimiting them
+const ALNUM_RUN = /[A-Za-z0-9]+/g
+/** The shortest value the credential-carrier scan compares: a shorter one coincides with unrelated text. */
+const MIN_CREDENTIAL_CHARS = 8
+
+/**
+ * c60-6e3b2aa8fedc: the values a longer response literal embeds (a URL query value or path segment, a scheme-prefixed
+ * value), read raw and percent-decoded. Each alphanumeric run of an unreserved run opens one candidate: the shortest
+ * text from there that ends with a run and is long enough to compare. Any longer value opening there starts with it,
+ * so a sent text holding none of the candidates holds no value delimited inside the literal.
+ */
+function embeddedValues(literal: string): string[] {
+  const decoded = literal.replace(NESTED_PERCENT_ESCAPE, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+  const out: string[] = []
+  for (const [text] of `${literal}\n${decoded}`.matchAll(UNRESERVED_RUN)) {
+    const runs = [...text.matchAll(ALNUM_RUN)].map(m => [m.index, m.index + m[0].length] as const)
+    runs.forEach(([start], i) => {
+      for (let j = i; j < runs.length; j += 1) {
+        if (runs[j]![1] - start < MIN_CREDENTIAL_CHARS) continue
+        out.push(text.slice(start, runs[j]![1]))
+        break
+      }
+    })
+  }
+  return out
+}
+
 /** The rule 2 / rule 3 predicates over the injected `ports`. */
 export function missingAuthLifecycle(ports: LifecyclePorts) {
   const {
@@ -123,9 +156,10 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   /**
    * recall-ae3e5c1feb: the credential candidates of another exchange's response JSON: the minted-credential leaves of
    * its reading, else (unseen) every literal scalar spelling of its whole raw text (`literalWireValues`), else `null`:
-   * a cut or escaped unseen body may hide a credential (fail closed). A literal unseen body no probe value echoes (an
-   * unrelated script or stream) no longer vetoes the whole anonymous attempt. recall-8454b2a948: an unseen body whose
-   * lead rules out JSON (`cutNonJson`: a cut event stream) holds none, exactly as its uncut `absent` twin.
+   * a cut or escaped unseen body may hide a credential (fail closed). A literal unseen body the probe echoes no
+   * value of, whole or embedded in a longer literal (`embeddedValues`), no longer vetoes the whole anonymous attempt.
+   * recall-8454b2a948: an unseen body whose lead rules out JSON (`cutNonJson`: a cut event stream) holds none, exactly
+   * as its uncut `absent` twin.
    */
   const responseSecrets = (step: ImpactStep): readonly string[] | null =>
     unseenResponse(step)
@@ -194,9 +228,15 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
       ].join('\n'),
     }
     const carried = (v: string): boolean =>
-      v.trim().length >= 8 && carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim())
-    // The literal spellings of an unseen response the probe carries: still an unseen credential value.
-    if (others.some(e => unseenResponse(e.step) && (responseSecrets(e.step) ?? []).some(carried)))
+      v.trim().length >= MIN_CREDENTIAL_CHARS &&
+      carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim())
+    // A literal of an unseen response, or a value embedded in one, that the probe carries: an unseen credential value.
+    const unseenCarried = (v: string): boolean => carried(v) || embeddedValues(v).some(carried)
+    if (
+      others.some(
+        e => unseenResponse(e.step) && (responseSecrets(e.step) ?? []).some(unseenCarried),
+      )
+    )
       return UNSEEN_CREDENTIAL
     const secrets = others.flatMap(e => [
       ...(isCredentialFree(e, anon) ? [] : Object.entries(e.step.requestHeaders ?? {}))
