@@ -126,7 +126,11 @@ const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =
       .map(([persona]) => canonicalPersonaId(persona)),
   ).size
 
-export function wireStateOf({ row, sibling2xxPersonas, crossRankServed }: OperationItem): WireState {
+export function wireStateOf({
+  row,
+  sibling2xxPersonas,
+  crossRankServed,
+}: OperationItem): WireState {
   if (crossRankServed.length > 0) return 'cross_rank_owner_unproved'
   const isWrite = isStateChangingMethod(row.method)
   switch (row.personaCoverage) {

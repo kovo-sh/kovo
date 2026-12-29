@@ -94,8 +94,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       verdict: { kind: 'kernel_judged', outcome: settles ? 'enforced_control' : 'open' },
       reasonCode: settles ? 'public_operation_veto' : null,
     })
-  const items = () =>
-    adapter.frontier().filter((i): i is OperationItem => i.kind === 'operation')
+  const items = () => adapter.frontier().filter((i): i is OperationItem => i.kind === 'operation')
   const nameOf = (i: OperationItem) => `${i.row.method} ${i.row.pathTemplate}`
   const item = (op: string): OperationItem => {
     const found = items().find(i => nameOf(i) === op)
@@ -178,7 +177,7 @@ describe('the owners explored answers name', () => {
   })
 })
 
-describe('a lower-ranked persona served a higher-ranked owner\'s object', () => {
+describe("a lower-ranked persona served a higher-ranked owner's object", () => {
   it('comes first, get-only object path or not, until a round as that persona settles it', t => {
     const s = surface(t)
     for (const persona of ['bob', 'cy']) s.explore('GET /shared', persona, 200)
