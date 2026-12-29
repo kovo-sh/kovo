@@ -42,6 +42,7 @@ interface OperationEntry {
   readonly identity: OperationIdentity
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
+  readonly handlers: Set<string>
   /** First answer per `answerSlot`. */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
@@ -117,6 +118,7 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   identity: e.identity,
   sources: [...e.sources],
   spelledInSource: e.spelledInSource,
+  handlers: [...e.handlers],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   liveExemplar: e.liveExemplar,
@@ -157,6 +159,14 @@ export class RunSurfaceLedger {
     const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).spelledInSource = true
+    return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The host-verified `path:line` a `source_attested` route was registered at. */
+  recordSourceHandler(route: OperationSpelling, at: string): SurfaceRecordResult {
+    const result = sourceIdentityOf(route)
+    if (result.kind === 'rejected') return this.reject(result.reason)
+    this.entryOf(result.identity).handlers.add(at)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -222,8 +232,16 @@ export class RunSurfaceLedger {
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
   restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
-    for (const { identity, sources, spelledInSource, answers, proofs } of prior.operations) {
+    for (const {
+      identity,
+      sources,
+      spelledInSource,
+      handlers,
+      answers,
+      proofs,
+    } of prior.operations) {
       const entry = this.entryOf(identity)
+      for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) entry.sources.add(s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) {
@@ -292,6 +310,7 @@ export class RunSurfaceLedger {
       identity,
       sources: new Set(),
       spelledInSource: false,
+      handlers: new Set(),
       answers: new Map(),
       proofs: new Map(),
       liveExemplar: null,

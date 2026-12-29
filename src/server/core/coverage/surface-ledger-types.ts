@@ -142,6 +142,8 @@ export interface SurfaceOperationRecord {
   readonly sources: readonly SurfaceDiscoverySource[]
   /** The host read the operation's words in the source file a registration anchored it at (never the worker's word). */
   readonly spelledInSource: boolean
+  /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
+  readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */

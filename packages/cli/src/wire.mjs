@@ -240,6 +240,7 @@ export const SERVER_FNS = Object.freeze({
   commandRun: fn('src/actions.ts', 'POST'),
   downloadReportMarkdown: fn('src/actions.ts', 'GET'),
   exportSarifAction: fn('src/actions.ts', 'GET'),
+  findingReproductionsAction: fn('src/actions.ts', 'GET'),
   triageFindingAction: fn('src/actions-triage.ts', 'POST'),
   saveModel: fn('src/actions.ts', 'POST'),
   testModel: fn('src/actions.ts', 'POST'),

@@ -15,14 +15,17 @@ import { assertNever } from '../../shared/run-status.ts'
 import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
 import {
   surfaceOutcomeOf,
+  type SurfaceAnswer,
   type SurfaceOperationRecord,
   type SurfacePhase,
 } from '../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
-import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
+import { splitLeadOperationKey, type SurfaceOperation } from '../core/url/lead-operation-key.ts'
+import { isMountRedirect } from '../core/url/mount-prefix.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import {
+  isRedirect,
   mountedSpellingsOf,
   placeOf,
   type MountedSpelling,
@@ -118,33 +121,117 @@ const asOneSession = ({ operations, mounts }: RestorableSurface): RestorableSurf
 const isProved = ({ proofs }: SurfaceOperationRecord): boolean =>
   proofs.some(p => isOwnFact(p) && p.verdict.kind !== 'host_unarmed')
 
-/** One route of the report; `record` is `null` for a mounted operation nothing named or sent on its own. */
-interface CountedRoute extends MountedSpelling {
+/** One route of the report, and every operation on record that is a spelling of it. */
+interface CountedRoute {
   readonly origin: CanonicalOrigin
+  readonly operation: SurfaceOperation
+  readonly spellings: readonly SurfaceOperationRecord[]
 }
 
-const routeKeyOf = ({ origin, operation }: CountedRoute): string => placeOf(origin, operation.key)
+const routeKeyOf = ({ origin, operation }: Pick<CountedRoute, 'origin' | 'operation'>): string =>
+  placeOf(origin, operation.key)
+
+/** The same operation, told apart from its siblings by everything but its path. */
+const siblingKeyOf = ({ identity }: SurfaceOperationRecord): string => {
+  const { method, dispatch, opId } = identity.operation
+  return JSON.stringify([identity.origin, method, dispatch, opId])
+}
+
+/** The part of an origin a path belongs to: its first segment. */
+const areaOf = (origin: CanonicalOrigin, template: string): string =>
+  placeOf(origin, template.split('/')[1] ?? '')
+
+/** What this run was itself answered on an operation. */
+const ownAnswersOf = ({ answers }: SurfaceOperationRecord): readonly SurfaceAnswer[] =>
+  answers.filter(isOwnFact)
+
+/** Whether the app answered on this very spelling: neither `404`, nor a redirect that sends the client elsewhere. */
+const isServedAsSpelled = (o: SurfaceOperationRecord): boolean =>
+  ownAnswersOf(o).some(a => a.status !== 404 && !isRedirect(a.status))
 
 /**
- * Reads the operations a route counts as. Source spells a route without the prefix the app mounts it under, so
- * `/users` and `/en/users` are one route: the prefixed one, where requests arrive. They are one only when the app's
- * answers showed it (`mountedSpellingsOf`). Served under several mounts it is one route per mount, each requested and
- * proved on its own. A route no mount has on record stays its own and is listed: a page and an API route can have the
- * same name. So does a spelling that a proof judged.
+ * The prefixes the app itself puts in front of an area: it redirected a request there to the same path under the prefix, and
+ * the path under the prefix exists. Any lab copy of the app speaks for it. An area where it answers any path as spelled has
+ * none, since an unsent path may be served that way too.
+ */
+function areaPrefixesOf(
+  operations: readonly SurfaceOperationRecord[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const exists = new Set(
+    operations
+      .filter(o => ownAnswersOf(o).some(a => a.status !== 404))
+      .map(({ identity }) => placeOf(identity.origin, identity.operation.template)),
+  )
+  const prefixes = new Map<string, Set<string>>()
+  const served = new Set<string>()
+  for (const o of operations) {
+    const { origin, operation } = o.identity
+    const area = areaOf(origin, operation.template)
+    if (isServedAsSpelled(o)) served.add(area)
+    for (const { status, locationTemplate: to } of ownAnswersOf(o)) {
+      if (!isRedirect(status) || to === null || !isMountRedirect(operation.template, to)) continue
+      if (!exists.has(placeOf(origin, to))) continue
+      const prefix = to.slice(0, -operation.template.length)
+      prefixes.set(area, (prefixes.get(area) ?? new Set()).add(prefix))
+    }
+  }
+  return new Map([...prefixes].filter(([area]) => !served.has(area)))
+}
+
+/**
+ * Reads the routes an operation counts as. `/users` and `/en/users` are one route, the prefixed one, only where the app
+ * shows it: its answers did (`mountedSpellingsOf`), its source registers both at one handler, or it redirects that area
+ * of its paths to the prefix (`areaPrefixesOf`). Served under several mounts it is one route per mount, each requested
+ * and proved on its own; a spelling a proof judged then stays its own, for the proof names no mount. A route no mount has
+ * on record is listed as spelled.
  */
 function countedRoutesOf({
   operations,
   mounts,
 }: RestorableSurface): (o: SurfaceOperationRecord) => readonly CountedRoute[] {
   const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const areaPrefixes = areaPrefixesOf(operations)
+  const siblings = Map.groupBy(operations, siblingKeyOf)
+  /** The records under a prefix the app's source or its redirects tie to `o`. */
+  const shownBy = (o: SurfaceOperationRecord): readonly SurfaceOperationRecord[] => {
+    const { origin, operation } = o.identity
+    const { template } = operation
+    const prefixes = areaPrefixes.get(areaOf(origin, template)) ?? new Set<string>()
+    const handlers = new Set(o.handlers)
+    return (siblings.get(siblingKeyOf(o)) ?? []).filter(({ identity, handlers: others }) => {
+      const to = identity.operation.template
+      if (!isMountRedirect(template, to)) return false
+      return prefixes.has(to.slice(0, -template.length)) || others.some(at => handlers.has(at))
+    })
+  }
   // Each step puts a mount in front, so the path grows until no longer spelling is on record.
   const countedAs = (o: SurfaceOperationRecord): readonly CountedRoute[] => {
     const { origin, operation } = o.identity
-    const mounted = isProved(o) ? [] : spellingsOf(o)
-    if (mounted.every(m => m.record === null)) return [{ origin, operation, record: o }]
-    return mounted.flatMap(m => (m.record === null ? [{ origin, ...m }] : countedAs(m.record)))
+    const byKey = new Map<string, MountedSpelling>(
+      shownBy(o).map(record => {
+        const { operation: at } = record.identity
+        return [at.key, { operation: at, record }]
+      }),
+    )
+    for (const m of spellingsOf(o)) byKey.set(m.operation.key, m)
+    const mounted = [...byKey.values()]
+    const staysOwn = mounted.every(m => m.record === null) || (mounted.length > 1 && isProved(o))
+    if (staysOwn) return [{ origin, operation, spellings: [o] }]
+    return mounted.flatMap(m =>
+      m.record === null
+        ? [{ origin, operation: m.operation, spellings: [o] }]
+        : countedAs(m.record).map(r => ({ ...r, spellings: [o, ...r.spellings] })),
+    )
   }
   return countedAs
+}
+
+/** The counted routes, each once, with every spelling of it. */
+function mergedRoutesOf(counted: readonly CountedRoute[]): readonly CountedRoute[] {
+  return [...Map.groupBy(counted, routeKeyOf).values()].flatMap(same => {
+    const [first] = same
+    return first === undefined ? [] : [{ ...first, spellings: same.flatMap(r => r.spellings) }]
+  })
 }
 
 /** The operations this run sent a request to: one an answer or a judged proof shows, or a recorded exchange reached. */
@@ -174,10 +261,13 @@ function coverageSurfaceOf(
   const surface = asOneSession(saved)
   const requestedKeys = requestedKeysOf(surface.operations, observed)
   const counted = surface.operations.filter(isFound).flatMap(countedRoutesOf(surface))
-  const found = [...new Map(counted.map(r => [routeKeyOf(r), r])).values()]
+  const found = mergedRoutesOf(counted)
+  // An address the app only answered `404` or a redirect on is the wrong one: the route itself was not requested there.
+  const isRequested = (r: CountedRoute): boolean =>
+    requestedKeys.has(routeKeyOf(r)) || r.spellings.some(o => isProved(o) || isServedAsSpelled(o))
   const isOneOrigin = new Set(found.map(r => r.origin)).size <= 1
   const notRequested = found
-    .filter(r => !requestedKeys.has(routeKeyOf(r)))
+    .filter(r => !isRequested(r))
     .map(({ origin, operation }) => {
       const { method, path } = splitLeadOperationKey(operation.key)
       return { method, address: isOneOrigin ? path : `${origin}${path}` }
@@ -188,7 +278,7 @@ function coverageSurfaceOf(
     kind: 'recorded',
     found: found.length,
     requested: found.length - notRequested.length,
-    proved: found.filter(r => r.record !== null && isProved(r.record)).length,
+    proved: found.filter(r => r.spellings.some(isProved)).length,
     notRequested,
   }
 }

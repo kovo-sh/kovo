@@ -278,7 +278,8 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
-    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
+    'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
+    'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])

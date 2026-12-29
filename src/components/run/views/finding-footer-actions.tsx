@@ -38,7 +38,7 @@ import {
   RETEST_TONE,
 } from './finding-verify-dag.tsx'
 import { PatchProposalCard } from './finding-patch-proposals.tsx'
-import { redactedCurlFor } from './queue-read.tsx'
+import { reproScriptFor } from './queue-read.tsx'
 
 /** 12px spinner for in-flight actions; static under reduced motion. */
 function BusySpinner() {
@@ -231,8 +231,9 @@ function FindingCopyMenu({
   const receiptCurl = receiptTargetCurl(prompt.reproFallback)
   const curlFor = async (): Promise<string | null> => {
     if (primaryExchangeId) {
-      const out = await redactedCurlFor(
+      const out = await reproScriptFor(
         runId,
+        f.id,
         primaryExchangeId,
         model.exchangeById.get(primaryExchangeId),
       ).catch(() => null)

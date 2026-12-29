@@ -4,7 +4,8 @@
 // messages ONLY; every diagnostic goes to stderr. Tools are thin wrappers over Kovo's real
 // production Web-RPC server functions (see rpc.mjs) and every tool result is secret-redacted.
 import { createInterface } from 'node:readline'
-import { getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
+import { reproductionOf } from './report-steps.mjs'
+import { findingReproductions, getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
 import { readState } from './stack.mjs'
 import {
   SEVERITY_RANK,
@@ -233,7 +234,8 @@ async function toolListFindings(ctx, conn, raw) {
 async function toolGetFinding(ctx, conn, raw) {
   const a = args(raw, ['findingId', 'runId'])
   const { runId, data, finding } = await loadFinding(ctx, conn, reqFindingId(a.findingId), optUuid(a.runId, 'runId'))
-  const detail = findingDetail(finding, data, runId)
+  const steps = await findingReproductions(ctx, conn, { runId, findingId: finding.id })
+  const detail = findingDetail(finding, data, runId, reproductionOf(steps, finding.id))
   const fixPrompt = formatFixPrompt(detail)
   return {
     content: [

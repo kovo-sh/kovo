@@ -1,0 +1,41 @@
+/**
+ * How a reader repeats one finding by hand, as the server reads it from the run's evidence. The CLI's report and fix brief
+ * and the dashboard all show these steps. Browser-safe. Every text is finished English and already redacted.
+ */
+
+/** One thing to do, in order. */
+export interface ReproductionStep {
+  /** Who does what, and how it differs from an earlier step. */
+  readonly text: string
+  /** The request as a cURL command. `null`: an earlier step's command again, or something done in a browser. */
+  readonly command: string | null
+  /** What belongs in each `[redacted]` of the command. */
+  readonly fills: readonly string[]
+  /** What the app answered, and where the answer shows the finding. */
+  readonly look: string
+}
+
+export type ReproductionSteps =
+  | {
+      readonly kind: 'steps'
+      /** Each test account the steps use, with its role. */
+      readonly accounts: readonly string[]
+      readonly steps: readonly ReproductionStep[]
+      /** All steps as one commented shell script. */
+      readonly script: string
+    }
+  /** The evidence lacks a step, so the rest would show nothing: `why` says which, in one sentence. */
+  | { readonly kind: 'incomplete'; readonly why: string }
+  /** The finding cites no recorded request at all; what its replay spec names is all there is. */
+  | { readonly kind: 'no_request'; readonly why: string }
+
+export interface FindingReproduction {
+  readonly findingId: string
+  /** What is wrong and what it means for the app, in plain words. */
+  readonly title: string
+  /** What the finding is called in its class (`cross-site scripting`); `null`: the class is not known. */
+  readonly className: string | null
+  /** What the scan itself wrote on the finding, with its test accounts; `null`: nothing beyond the title. */
+  readonly note: string | null
+  readonly reproduction: ReproductionSteps
+}

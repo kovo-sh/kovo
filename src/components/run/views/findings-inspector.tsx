@@ -328,7 +328,7 @@ function ProofBeat({ f, st, replay, dag, exIds, view, cards }: {
         {dag && <CompositeProofDagCard summary={dag} variant="plain"><LazyDagRail summary={dag} /></CompositeProofDagCard>}
         {replay && cards.cv.show && <ReceiptView diff={replay.lastVerificationDiff} proofReceipt={replay.proofReceipt} exchangeIds={exIds} pair={cards.cv.pair} />}
       </Suspense>
-      {hasRepro && <ReproduceBlock key={f.id} exchangeId={cards.reproId} fallback={cards.reproFallback} />}
+      {hasRepro && <ReproduceBlock key={f.id} findingId={f.id} exchangeId={cards.reproId} fallback={cards.reproFallback} />}
       {exIds.length > 0 && <div data-slot="proof-exchanges" className="mb-1">
         {exIds.slice(0, 3).map(id => <ExchangeLink key={id} id={id} showHost={model.exchangeById.get(id)?.origin !== f.origin} />)}
         {exIds.length > 3 && <p className="mt-1! text-[12px]! text-fg-subtle!">{plural(exIds.length - 3, 'more exchange')} under Technical details.</p>}

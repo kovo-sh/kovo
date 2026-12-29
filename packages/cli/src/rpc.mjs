@@ -394,6 +394,22 @@ export async function listWorkspace(ctx, conn) {
   }
 }
 
+/**
+ * The server's plain title and steps for each finding of a run, or for the one named. `not_given`: an older server, or one that
+ * cannot read them now; the finding itself is still good, so a caller goes on without them and says why.
+ * @param {{ runId: string, findingId?: string }} which
+ * @returns {Promise<import('./report-steps.mjs').ReproductionsRead>}
+ */
+export async function findingReproductions(ctx, conn, which) {
+  try {
+    const found = await rpcCall(ctx, conn, 'findingReproductionsAction', which)
+    return Array.isArray(found) ? { kind: 'given', found } : { kind: 'not_given', reason: 'The server gave no list.' }
+  } catch (error) {
+    if (!(error instanceof CliError) || error instanceof RpcError) throw error
+    return { kind: 'not_given', reason: error.message }
+  }
+}
+
 /** `runData({ runId })` -> bounded run projection (run, findings, replaySpecs, retestRuns, assignments, ...). */
 export function getRunData(ctx, conn, runId) {
   return rpcCall(ctx, conn, 'runData', { runId })

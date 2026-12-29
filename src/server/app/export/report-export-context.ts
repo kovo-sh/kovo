@@ -18,6 +18,8 @@ import {
   retestRuns,
 } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
+import type { FindingReproduction } from '../../../shared/finding-reproduction.ts'
+import { findingReproductionsOf } from './reproduction/finding-reproduction.ts'
 
 export type ReportExportRun = ReturnType<Store['run']>
 export type ReportExportRow = typeof reports.$inferSelect
@@ -39,6 +41,8 @@ export interface ReportExportContext {
   readonly runExchanges: Map<string, typeof brokerExchanges.$inferSelect>
   readonly runRetests: RetestRow[]
   readonly retestsByFinding: Map<string, RetestRow[]>
+  /** The plain steps of each finding, as the CLI's report and the dashboard show them. */
+  readonly reproductions: ReadonlyMap<string, FindingReproduction>
 }
 
 export function loadReportExportContext(
@@ -101,6 +105,12 @@ export function loadReportExportContext(
     runExchanges,
     runRetests,
     retestsByFinding,
+    reproductions: new Map(
+      findingReproductionsOf(storage, run.id, { secrets: policy.secrets }).map(r => [
+        r.findingId,
+        r,
+      ]),
+    ),
   }
 }
 

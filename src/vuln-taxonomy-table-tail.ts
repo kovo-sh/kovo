@@ -19,6 +19,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'cryptographic scope replay / signature forgery',
+    plainTitle: 'A signature or token made for one thing is accepted for another',
     impact:
       'A signed token or webhook signature was forged or replayed across tenant or scope boundaries.',
     remediation:
@@ -60,6 +61,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'authentication bypass',
+    plainTitle: 'A request can get past the sign-in',
     impact:
       'A crafted authentication header, token, or bypass parameter granted access to a route that denies unauthenticated callers.',
     remediation:
@@ -81,6 +83,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'missing authentication',
+    plainTitle: 'Anyone can use this without signing in',
     impact:
       'A protected endpoint returned a successful response to a request carrying no session or valid credential, so anyone who can reach it can use it anonymously.',
     remediation:
@@ -100,6 +103,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'weak password recovery',
+    plainTitle: 'The password reset lets someone take over an account that is not theirs',
     impact:
       'The password recovery flow let an actor reset or take over another account without proving control of it.',
     remediation:
@@ -124,6 +128,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'stale or revoked credential acceptance',
+    plainTitle: 'Access that was ended still works',
     impact:
       'A revoked or demoted credential remained honored on a secondary surface after primary revocation.',
     remediation:
@@ -148,6 +153,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'race condition',
+    plainTitle:
+      'Requests sent at the same time get past a limit that holds for one after the other',
     impact:
       'A synchronized burst of the same request produced divergent outcomes (over-spend or duplicate effect).',
     remediation: 'Serialize the state transition (unique constraint, lock, or idempotency key).',
@@ -161,6 +168,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'client-controlled price manipulation',
+    plainTitle: 'A buyer can set the price they pay',
     impact:
       'The server trusted a client-supplied price or amount instead of computing authoritative totals server-side.',
     remediation:
@@ -205,6 +213,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'business-logic invariant violation',
+    plainTitle: 'The app accepts a step that its own rules should not allow',
     impact: 'A workflow or conservation invariant was violated by a multi-step sequence.',
     remediation:
       'Enforce the invariant server-side atomically and re-validate workflow state on every transition.',
@@ -228,6 +237,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'information disclosure',
+    plainTitle: 'The app shows information that should stay inside',
     impact: 'The response exposed data the requesting actor was not entitled to read.',
     remediation: 'Filter responses server-side to the fields the caller is authorized to see.',
   },
@@ -241,6 +251,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'business-logic-race',
     label: 'rate-limit bypass',
+    plainTitle:
+      'A client can get around the limit on requests by naming another address in a header',
     impact:
       'A client reset or evaded a rate limit by spoofing client-controlled identity (such as X-Forwarded-For), defeating brute-force and abuse protections.',
     remediation:
@@ -261,6 +273,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'business-logic-race',
     label: 'uncontrolled resource consumption',
+    plainTitle: "A small request can use up the server's time or memory",
     impact:
       'A request consumed unbounded server resources (CPU, memory, storage, or time), degrading availability for other users.',
     remediation:
@@ -281,6 +294,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'upload-storage',
     label: 'unrestricted upload policy',
+    plainTitle: 'An upload link of the app allows larger or other files than it should',
     impact:
       'An actor could upload files without server-enforced size, type, or destination limits, enabling storage abuse and hosting of unwanted content.',
     remediation:
@@ -302,6 +316,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'misconfig-exposure',
     label: 'vulnerable third-party component',
+    plainTitle: 'The app uses a library version with a known security problem',
     impact:
       'A deployed dependency version with a known vulnerability is reachable through a live route.',
     remediation:
@@ -316,6 +331,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'prototype pollution',
+    plainTitle:
+      'Input from a request can change the built-in objects that all code of the app uses',
     impact:
       'Untrusted input modified a shared JavaScript object prototype, changing behavior for unrelated code paths.',
     remediation:
@@ -330,6 +347,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'injection-input',
     label: 'insecure deserialization',
+    plainTitle:
+      'The app turns data from a request into objects without a check, which can run code on the server',
     impact:
       'The server deserialized untrusted data into live objects, allowing an actor to influence object types or code paths.',
     remediation:
@@ -344,6 +363,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'dns-takeover-infra',
     label: 'subdomain takeover',
+    plainTitle:
+      'An address of the app points to a service nobody holds, so someone else can claim it',
     impact:
       'A DNS record points at an unclaimed external resource that an attacker could register to serve content under your domain.',
     remediation:
@@ -358,6 +379,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'llm-ai-security',
     label: 'prompt injection',
+    plainTitle: "Text from a user can make the app's AI model act against its instructions",
     impact:
       'Untrusted content steered a model into ignoring its instructions or invoking tools on the attacker’s behalf.',
     remediation:
@@ -372,6 +394,8 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'access_control',
     owaspCategory: 'auth-identity',
     label: 'SSO authorization artifact leak',
+    plainTitle:
+      'The sign-in through another service gives away what someone needs to sign in as the user',
     impact:
       'An SSO authorization artifact reached a cross-site receiver and redeemed without the victim’s session, signing the attacker in as the victim.',
     remediation:
@@ -386,6 +410,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'SSO login CSRF',
+    plainTitle: 'Another website can sign a visitor in to an account that is not theirs',
     impact:
       'A cross-site SSO callback signed the victim’s browser into the attacker’s account, so the victim’s later activity lands in an attacker-controlled session.',
     remediation:
@@ -400,6 +425,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'credentialed CORS read',
+    plainTitle: 'Another website can read what the app shows a signed-in user',
     impact:
       'A cross-origin page read an authenticated response with the victim’s credentials because the server trusted an untrusted Origin.',
     remediation:
@@ -414,6 +440,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'cross-site WebSocket hijacking',
+    plainTitle: 'Another website can open a live connection to the app as the signed-in user',
     impact:
       'A cross-site page’s WebSocket carried the victim’s cookies and read private data or changed state as the victim.',
     remediation:
@@ -428,6 +455,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     reviewScope: 'not_access_control',
     owaspCategory: 'cors-client-side',
     label: 'clickjacking',
+    plainTitle: 'Another website can show the app in a hidden frame and lead a user to click in it',
     impact:
       'A cross-site page framed the application, and one click inside that frame changed state as the victim.',
     remediation:

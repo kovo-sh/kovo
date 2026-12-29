@@ -1,7 +1,7 @@
 // Readable scan results in the user's repo: after a scan, Kovo writes `<repo>/.kovo/runs/<run-id>/` (gitignored
 // through `.kovo/.gitignore`) with
 //
-//   report.md       summary + one section per reportable finding (title, severity, route, proof, how to reproduce)
+//   report.md       summary + one section per reportable finding (title, severity, source, route, proof, the steps to repeat it)
 //                   + the routes Kovo found and never sent a request to, and whether the scan had private copies of the lab
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
@@ -18,6 +18,7 @@ import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSen
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { databaseGap } from './lab-database.mjs'
 import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
+import { reproduceLines, reproductionOf } from './report-steps.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
 
 /**
@@ -94,7 +95,8 @@ const EXPORT_SCHEMA = 'kovo.run-export/v1'
  *   (`sarifReportableFindings` in runs.mjs)
  * @typedef {{ kind: 'flag', repo: string } | { kind: 'auto' }} RepoChoice `flag`: `--repo <path>` names the repo
  * @typedef {{ home: string, cwd: string, nowMs: number, runData: any, sarifContent: string,
- *   reportable: ReportableRef[], repo: RepoChoice, endedAt: string | null, dashboardUrl: string }} RunExportInput
+ *   reportable: ReportableRef[], repo: RepoChoice, endedAt: string | null, dashboardUrl: string,
+ *   reproductions: import('./report-steps.mjs').ReproductionsRead }} RunExportInput
  *   `endedAt` is when the CLI saw the run reach a terminal status (the server keeps no end time), else null
  * @typedef {{ kind: 'written', dir: string, report: string, files: string[] }
  *   | { kind: 'skipped', reason: string }} RunExportResult
@@ -179,7 +181,7 @@ function buildFiles(input, repo) {
   const reportableIds = new Map(input.reportable.map(r => [r.id, r]))
   const findings = (Array.isArray(data.findings) ? data.findings : [])
     .filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
-    .map(f => ({ ...findingDetail(f, data, run.id), reportable: reportableIds.has(f.id) }))
+    .map(f => ({ ...findingDetail(f, data, run.id, reproductionOf(input.reproductions, f.id)), reportable: reportableIds.has(f.id) }))
     .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
   const copies = labCopiesOf(data)
   const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
@@ -200,7 +202,13 @@ function buildFiles(input, repo) {
   })
   const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
   return {
-    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data), gaps, copyLines(copies, gaps)), { max: Number.POSITIVE_INFINITY }),
+    'report.md': redactText(
+      reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
+        copies: copyLines(copies, gaps),
+        reproductions: input.reproductions,
+      }),
+      { max: Number.POSITIVE_INFINITY },
+    ),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
     'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
@@ -227,11 +235,6 @@ function redactDeep(value) {
   return value
 }
 
-/** Markdown fence that never closes early on content holding backticks. */
-function fenced(lang, text) {
-  return `\`\`\`${lang}\n${String(text).replace(/```/g, "'''")}\n\`\`\``
-}
-
 /** @param {ReturnType<typeof leftOut>} gaps @returns {string[]} */
 function gapLines(gaps) {
   const unread = gaps.kind === 'unread' ? ['', `Kovo could not read which services the lab leaves out: ${gaps.reason}`] : []
@@ -254,9 +257,11 @@ function routeLines(surface) {
   ]
 }
 
-/** @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
- * @param {string[]} copies */
-function reportMarkdown(runInfo, findings, surface, gaps, copies) {
+/**
+ * @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
+ * @param {{ copies: string[], reproductions: import('./report-steps.mjs').ReproductionsRead }} given
+ */
+function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions }) {
   const reportable = findings.filter(f => f.reportable)
   const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -278,14 +283,17 @@ function reportMarkdown(runInfo, findings, surface, gaps, copies) {
   if (leads > 0) lines.push('', `${leads} unverified lead(s) Kovo did not confirm are listed in findings.json (\`reportable: false\`).`)
   if (reportable.length === 0) lines.push('', 'Kovo verified no findings in this run.')
   lines.push(...gapLines(gaps))
-  reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1)))
+  reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1, reproductions, runInfo.dashboardUrl)))
   if (surface.kind === 'recorded' && surface.notRequested.length > 0) {
     lines.push('', `## Found but not requested (${surface.notRequested.length})`, '', ...surface.notRequested.map(name => `- ${name}`))
   }
   return `${lines.join('\n')}\n`
 }
 
-function findingSection(f, n) {
+/** The places in the source a finding carries, each as an editor opens it. */
+const sourceLines = f => f.codeLocations.map(({ file, startLine }) => `- **Source:** \`${file}:${startLine}\``)
+
+function findingSection(f, n, reproductions, runUrl) {
   const kind = f.disposition === 'advisory' ? 'verified statically (not runtime-confirmed)' : 'confirmed at runtime'
   const proof = f.proof ?? {}
   const proofLines = [
@@ -296,6 +304,7 @@ function findingSection(f, n) {
   const out = [
     `## ${n}. ${f.title}`,
     '',
+    ...sourceLines(f),
     `- **Severity:** ${String(f.severity).toUpperCase()}${f.cwe ? ` · ${f.cwe}` : ''}`,
     `- **Route:** ${f.endpoint ? `\`${f.endpoint}\`` : f.origin ?? 'unknown'}`,
     `- **Status:** ${kind}`,
@@ -306,13 +315,7 @@ function findingSection(f, n) {
     f.reason || 'No summary recorded.',
   ]
   if (proofLines.length) out.push('', ...proofLines.map(l => `- ${l}`))
-  out.push('', '### How to reproduce', '')
-  if (f.curl) {
-    out.push('Run only against an environment you are authorized to test; replace `[redacted]` with a test account\'s credentials.')
-    out.push('', fenced('bash', f.curl))
-  } else {
-    out.push('Kovo recorded no replayable request for this finding; see the dashboard for the evidence.')
-  }
+  out.push('', '### How to reproduce', '', ...reproduceLines(reproductions, f, runUrl))
   if (f.remediation) out.push('', '### Fix', '', f.remediation)
   return out
 }
