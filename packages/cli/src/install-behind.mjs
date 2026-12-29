@@ -62,7 +62,10 @@ export function updateCommand(ctx, newer = 'unknown') {
   return way.kind === 'pinned' ? way : { kind: 'command', command: way.command }
 }
 
-/** {@link updateCommand}, with how this Kovo was installed. @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay} */
+/**
+ * {@link updateCommand}, with how this Kovo was installed.
+ * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay}
+ */
 export function updateWay(ctx, newer = 'unknown') {
   const source = (ctx.installSource ?? installSource)()
   const what = pinnedTo(source)
