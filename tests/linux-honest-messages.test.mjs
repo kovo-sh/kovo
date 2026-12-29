@@ -168,7 +168,7 @@ async function purge(t, etc) {
     },
   })
   assert.ok(!existsSync(join(home, '.kovo')))
-  return { envelope: JSON.parse(stdout), script: join(home, '.kovo-uninstall-root.sh') }
+  return { envelope: JSON.parse(stdout), home, script: join(home, '.kovo-uninstall-root.sh') }
 }
 
 const OFFER = 'uidmap: run `sudo apt-get remove uidmap` if nothing else needs it'
@@ -184,11 +184,12 @@ test('an uninstall that leaves only packages is ok, writes no script and offers 
 
 test('an uninstall that leaves a sysctl file still needs the script, with the package optional', async t => {
   const file = '/etc/sysctl.d/99-kovo-user-max_user_namespaces.conf'
-  const { envelope, script } = await purge(t, [file])
+  const { envelope, home, script } = await purge(t, [file])
   assert.equal(envelope.status, 'needs_human', JSON.stringify(envelope))
   assert.equal(envelope.remediation[0].command, `sudo sh ${script}`)
   assert.ok(envelope.remediation[0].message.includes(file))
-  assert.doesNotMatch(envelope.remediation[0].message, /uidmap/)
+  // The random name of the home can spell the word.
+  assert.doesNotMatch(envelope.remediation[0].message.replaceAll(home, '~'), /uidmap/)
   assert.ok(envelope.data.message.includes(OFFER), envelope.data.message)
   const text = readFileSync(script, 'utf8')
   assert.ok(text.includes(`\nrm -f ${file}\n`), text)

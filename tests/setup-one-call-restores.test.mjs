@@ -332,7 +332,11 @@ test('an uninstall names the lab files it leaves in the app, and only when they 
       out.data.message,
     )
     assert.match(out.data.message, /secrets in its \.env/)
-    assert.doesNotMatch(out.data.message, /WSL/)
+    // The random name of the folder can spell the word.
+    assert.doesNotMatch(
+      out.data.message.replaceAll(h.repo, '<repo>').replaceAll(h.home, '<home>'),
+      /WSL/,
+    )
     assert.ok(existsSync(join(h.repo, '.kovo', '.env')) && !existsSync(h.home))
 
     const plain = await installed(t, platform, { env: false })

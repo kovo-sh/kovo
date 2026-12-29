@@ -442,7 +442,8 @@ function ownStack(t) {
   const ask = async (args, options) => {
     state.seen = ''
     const { stderr } = await run(args, options)
-    return state.seen + stderr
+    // The random name of the home can spell a part of a value.
+    return (state.seen + stderr).replaceAll(pc.home, '<home>')
   }
   return { pc, state, run, ask, env: text => writeFileSync(join(pc.home, '.env'), text) }
 }
