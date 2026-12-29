@@ -297,7 +297,12 @@ describe('CT-4: the harness catches what it claims to', () => {
 
   test('a host slower than the request window times out no model request', async () => {
     const client = new OpenAI({
-      ...{ apiKey: 'sk-sim', baseURL: 'https://models.kovo-sim.example', maxRetries: 0, timeout: 1 },
+      ...{
+        apiKey: 'sk-sim',
+        baseURL: 'https://models.kovo-sim.example',
+        maxRetries: 0,
+        timeout: 1,
+      },
       fetch: async (_url, init) => {
         const slowUntil = performance.now() + 20
         while (performance.now() < slowUntil) await new Promise(resolve => setImmediate(resolve))

@@ -130,7 +130,10 @@ function installSyncFsPromises(): void {
     const twin = NO_SYNC_TWIN.has(name) ? undefined : twins[`${name}Sync`]
     const settled = async (args: unknown[]): Promise<unknown> => {
       if (typeof twin !== 'function')
-        throw new InvariantFailure('sim:foreign_async', `fs/promises.${name} has no synchronous twin`)
+        throw new InvariantFailure(
+          'sim:foreign_async',
+          `fs/promises.${name} has no synchronous twin`,
+        )
       return Reflect.apply(twin, fs, args)
     }
     calls[name] = function (this: unknown, ...args: unknown[]): unknown {
