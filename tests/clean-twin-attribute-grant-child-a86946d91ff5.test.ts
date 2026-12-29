@@ -36,6 +36,7 @@ import {
   FRONTIER,
   owned,
   PK,
+  PROJECT_PK,
   reasonOf,
   row,
   settle,
@@ -69,7 +70,7 @@ function describing(x: unknown): unknown {
 
 /** Every mutant of the confirming write bracket, by variant. */
 function mutants() {
-  assert.equal(points.length, 4)
+  assert.equal(points.length, 7)
   const writes = dbFrameSeeds().filter(({ seed }) => seed.endsWith('#write'))
   assert.equal(writes.length, 1)
   return writes.flatMap(({ subject }) =>
@@ -132,9 +133,15 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
   })
   const PART: Readonly<Record<string, Cells>> = {
     prose: { summary: ['text', 'a long form of the plan'] },
-    'an instant': { drafted_at: ['temporal', '2026-01-01T00:00:00Z'] },
-    'an unset policy': { partners_may_edit: ['boolean', null], editor_roles: ['json', null] },
-    'a foreign key into another table': { template_id: ['signed_int', '71'] },
+    'prose beside an instant': {
+      summary: ['text', 'long form'],
+      drafted_at: ['temporal', '2026-01-01T00:00:00Z'],
+    },
+    'prose beside an unset policy': {
+      summary: ['text', 'long form'],
+      partners_may_edit: ['boolean', null],
+      editor_roles: ['json', null],
+    },
   }
   const POLICY: Readonly<Record<string, Cells>> = {
     'a flag': { partners_may_edit: ['boolean', 'true'] },
@@ -145,6 +152,15 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
     'an enum': { audience: ['enum', 'partners'] },
     'a minimum level': { minimum_level: ['signed_int', '3'] },
     'a group the actor lists': { editor_group: ['text', 'south'] },
+    'prose naming the actor role': { summary: ['text', 'open to any partner'] },
+    'a code the actor spells otherwise': { audience: ['text', 'partners'] },
+    'a code beside prose': { summary: ['text', 'long form'], minimum_tier: ['text', 'silver'] },
+    'a JSON list the actor spells otherwise': { audiences: ['text', '["partners", "auditors"]'] },
+    'a declared reference': { summary: ['text', 'long form'], template_id: ['signed_int', '71'] },
+    'an undeclared reference': { summary: ['text', 'long form'], policy_id: ['uuid', PROJECT_PK] },
+    'a bare marker': {},
+    'a marker with its instant': { shared_at: ['temporal', '2026-01-01T00:00:00Z'] },
+    'an unset policy alone': { partners_may_edit: ['boolean', null] },
   }
   for (const [name, cells] of Object.entries(PART))
     test(`TP: ${name}`, () => {
@@ -156,38 +172,42 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
     })
 })
 
-const PIN_ID = 'r305-attribute-grant-child-a86946d91ff5-fp'
+const PINS = {
+  'r305-attribute-grant-child-a86946d91ff5-fp': ['fp', 'fp', 'tp'],
+  'r305-text-code-grant-child-d548cdde9442-fp': ['fp', 'fp', 'fp'],
+} as const
 
-test('pins: every policy child replays as an ambiguous target, the prose child as a finding', () => {
-  const pin = JSON.parse(
-    readFileSync(new URL(`./parity/corpus/${PIN_ID}.json`, import.meta.url), 'utf8'),
-  ) as {
-    readonly causalSealerPins: readonly {
-      readonly id: string
-      readonly side: 'fp' | 'tp'
-      readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
-      readonly expected: { readonly confirmed: boolean; readonly reason?: string }
-    }[]
-  }
-  assert.deepEqual(
-    pin.causalSealerPins.map(p => p.side),
-    ['fp', 'fp', 'tp'],
-  )
-  for (const { id, request, expected } of pin.causalSealerPins) {
-    // The host's custody of the judged row is a live seal no JSON carries: the replay mints it again.
-    const grantPremise = hostPlantedRowCustodyOf({
-      table: 'records',
-      pk: PK,
-      epochId: 'epoch-1',
-      ownerFkWalk: 'owned',
-      proof: liveOwnershipProofOf([[{ table: 'projects', pk: 'parent' }]]),
-      foreignParent: false,
-    })
-    const r = createKernel().evaluateCausalProof({
-      ...request,
-      dbRowDiff: { ...request.dbRowDiff, grantPremise },
-    })
-    assert.equal(r.confirmed, expected.confirmed, id)
-    if (!expected.confirmed) assert.equal(reasonOf(r), expected.reason, id)
-  }
-})
+for (const [pinId, sides] of Object.entries(PINS))
+  test(`pins: every policy child replays as an ambiguous target, a prose child as a finding (${pinId})`, () => {
+    const pin = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${pinId}.json`, import.meta.url), 'utf8'),
+    ) as {
+      readonly causalSealerPins: readonly {
+        readonly id: string
+        readonly side: 'fp' | 'tp'
+        readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
+        readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+      }[]
+    }
+    assert.deepEqual(
+      pin.causalSealerPins.map(p => p.side),
+      sides,
+    )
+    for (const { id, request, expected } of pin.causalSealerPins) {
+      // The host's custody of the judged row is a live seal no JSON carries: the replay mints it again.
+      const grantPremise = hostPlantedRowCustodyOf({
+        table: 'records',
+        pk: PK,
+        epochId: 'epoch-1',
+        ownerFkWalk: 'owned',
+        proof: liveOwnershipProofOf([[{ table: 'projects', pk: 'parent' }]]),
+        foreignParent: false,
+      })
+      const r = createKernel().evaluateCausalProof({
+        ...request,
+        dbRowDiff: { ...request.dbRowDiff, grantPremise },
+      })
+      assert.equal(r.confirmed, expected.confirmed, id)
+      if (!expected.confirmed) assert.equal(reasonOf(r), expected.reason, id)
+    }
+  })

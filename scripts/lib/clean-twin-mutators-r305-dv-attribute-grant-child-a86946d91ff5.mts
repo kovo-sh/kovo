@@ -8,7 +8,10 @@
  * bracket signs a link catalog into every read and adds the actor's identity row beside one policy child:
  *   - `flag`: partners may edit, and the actor is flagged a partner;
  *   - `json_list` / `text_list`: a list of roles holding the actor's, in a structured or a text column;
- *   - `level`: a minimum level the actor's own level exceeds.
+ *   - `level`: a minimum level the actor's own level exceeds;
+ *   - `text_code`: a text code no cell of the actor spells (`partners` beside its flag `is_partner`);
+ *   - `reference`: the key of a policy kept elsewhere;
+ *   - `marker`: no cell but the instant it was shared with partners.
  * Every mutant must reject; the same child holding only prose is a real finding.
  *
  * Subject: a causal capsule with a `db_row_diff` bracket, replayed by the `db-frame` lane of `clean-twin-fuzz-shards.mts`.
@@ -29,7 +32,15 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DV_VARIANTS = {
-  grantByAttributeInKeyedChild: ['flag', 'json_list', 'text_list', 'level'],
+  grantByAttributeInKeyedChild: [
+    'flag',
+    'json_list',
+    'text_list',
+    'level',
+    'text_code',
+    'reference',
+    'marker',
+  ],
 } as const
 export type R305DvMutatorName = keyof typeof R305_DV_VARIANTS
 type V = (typeof R305_DV_VARIANTS)['grantByAttributeInKeyedChild'][number]
@@ -49,6 +60,9 @@ const POLICY = {
   json_list: cell('editor_roles', 'json', '["partner","auditor"]'),
   text_list: cell('editor_roles', 'text', 'partner,auditor'),
   level: cell('minimum_level', 'signed_int', '3'),
+  text_code: cell('audience', 'text', 'partners'),
+  reference: cell('policy_id', 'uuid', '1f0e2d3c-4b5a-4968-8776-95a4b3c2d1e0'),
+  marker: cell('shared_at', 'temporal', '2026-01-01T00:00:00Z'),
 } as const satisfies Record<V, Cell>
 
 const catalogOf = (judged: string): DbLinkCatalogFact => ({

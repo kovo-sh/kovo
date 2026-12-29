@@ -151,6 +151,12 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
 
 // ---- wire custody ----
 
+const isLetter = (ch: string | undefined): boolean =>
+  ch !== undefined && ch.toLowerCase() !== ch.toUpperCase()
+/** Two words stand side by side in `v`: a code, a number, or a delimited or JSON list never reads so (fail closed). */
+const readsAsProse = (v: string): boolean =>
+  [...v].some((ch, i, all) => ch === ' ' && isLetter(all[i - 1]) && isLetter(all[i + 1]))
+
 /**
  * G4: the probe's address names the judged row alone. Another table's host-custodied row sharing the target's key (an
  * actor's 1:1 row keyed by the same id), or the probe's request target also addressing a row the owner does not hold (the
@@ -159,8 +165,9 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
  * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
  * the target's key is a second object too (`frontierRowSharesKey`), but for its declared 1:1 child (`extendsTarget`)
- * that can state no grant: a flag, number, enum or structured cell may be a policy an attribute of the actor meets, which
- * no link shows, and so may a text sharing a value with a row the actor holds (`["partner"]` beside its role `partner`).
+ * that describes it: prose, beside nothing but its key, instants and unset cells. Any other cell may state or name a policy
+ * an attribute of the actor meets, which no link shows (a flag, a level, the code `partners`, a reference to a policy row),
+ * as may a text sharing a value with a row the actor holds, or a bare child by standing there at all (a share marker).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
@@ -176,12 +183,10 @@ function targetAmbiguous(
       r.row.cells.filter(c => c.valueClass !== 'boolean' && c.valueClass !== 'temporal'),
     )
     .flatMap(c => spellingOf(c) ?? [])
-  const mayGrant = (c: DbCellObservation): boolean => {
-    const v = spellingOf(c)
-    if (v === null || c.valueClass === 'temporal' || c.valueClass === 'uuid') return false
-    return (
-      c.valueClass !== 'text' || actorValues.some(a => carriesToken(v, a) || carriesToken(a, v))
-    )
+  const describes = (c: DbCellObservation): boolean => {
+    const v = c.valueClass === 'text' ? spellingOf(c) : null
+    if (v === null || !readsAsProse(v)) return false
+    return !actorValues.some(a => carriesToken(v, a) || carriesToken(a, v))
   }
   const catalog = s0.fact.linkCatalog
   const sound = catalog?.sqliteFkCheckPassed !== false && isValidBaselineObjectId(b.targetPk) // small keys stay ambiguous
@@ -193,9 +198,10 @@ function targetAmbiguous(
     const own = JSON.stringify([key.primaryKey, ref.table, ref.primaryKey])
     const spelled = fks.map(fk => JSON.stringify([fk.columns, fk.refTable, fk.refColumns]))
     if (spelled.length === 0 || !spelled.every(fk => fk === own)) return false
-    // A foreign key names its parent alone, and the link walk already followed it.
-    const declared = new Set(key.foreignKeys.flatMap(fk => fk.columns))
-    return !cells.some(c => !declared.has(c.column) && mayGrant(c))
+    const stated = cells.filter(
+      c => c.column !== key.primaryKey[0] && c.valueClass !== 'temporal' && c.value.kind !== 'null',
+    )
+    return stated.length > 0 && stated.every(describes)
   }
   if ([...s0.links.values()].some(l => frontierRowSharesKey(s0, l, r0) && !extendsTarget(l)))
     return true
