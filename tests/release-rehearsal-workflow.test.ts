@@ -28,7 +28,7 @@ const CLI_VERIFY = 'scripts/release-cli-verify.sh'
 const SUITE = 'tests/kovo-cli.test.ts'
 const RESOLVE = 'scripts/release-resolve-candidate.sh'
 
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> }
+type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> }
 type Job = {
   uses?: string
   steps?: Step[]
@@ -478,4 +478,42 @@ test('the static checks of a new release branch start at its fork point, those o
   assert.equal(baseOf(branch, main[1]!, zeros), main[0], 'a branch cut with no commit of its own')
   assert.equal(baseOf('refs/heads/main', main[3]!, main[1]!), main[1])
   assert.equal(baseOf('refs/heads/main', main[3]!, zeros), main[2])
+})
+
+test('on a release/v* checkout the leak check fails without a local main and passes once the workflow step ran', t => {
+  const { main, release, origin } = releaseRepo(t)
+  git(origin, 'branch', 'release/v0.0.7', release[1]!)
+  const checkout = join(origin, '..', 'checkout')
+  git(origin, 'clone', '-q', '--branch', 'release/v0.0.7', origin, checkout)
+  const localBranches = () => git(checkout, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')
+  const leakCheck = () =>
+    spawnSync(process.execPath, [join(ROOT, 'scripts/check-no-oss-vuln-leaks.mts')], {
+      cwd: checkout,
+      env: ENV,
+      encoding: 'utf8',
+    })
+  assert.equal(localBranches(), 'release/v0.0.7')
+  assert.equal(git(checkout, 'rev-parse', 'refs/remotes/origin/main'), main[3])
+  const before = leakCheck()
+  assert.equal(before.status, 1, before.stdout)
+  assert.match(before.stderr, /git merge-base main HEAD .*Not a valid object name main/)
+
+  const { jobs } = workflow('.github/workflows/verify.yml')
+  for (const name of ['static-and-typecheck', 'fast-tests', 'e2e-ui']) {
+    const step = steps(jobs[name]).find(s => s.name === 'Create local main for release-branch checks')
+    assert.ok(step?.run, name)
+    // With checkout's origin/main, and without it, when the step has to fetch it.
+    for (const fetched of [true, false]) {
+      if (localBranches().includes('main')) git(checkout, 'branch', '-q', '-D', 'main')
+      if (!fetched) git(checkout, 'update-ref', '-d', 'refs/remotes/origin/main')
+      const done = spawnSync('bash', ['-e', '-c', step.run], { cwd: checkout, env: ENV, encoding: 'utf8' })
+      assert.equal(done.status, 0, done.stderr)
+      assert.equal(git(checkout, 'rev-parse', 'refs/heads/main'), main[3])
+      assert.equal(git(checkout, 'rev-parse', 'refs/remotes/origin/main'), main[3])
+      assert.equal(git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'release/v0.0.7')
+      const after = leakCheck()
+      assert.equal(after.status, 0, after.stderr)
+      assert.match(after.stdout, /check-no-oss-vuln-leaks: OK/)
+    }
+  }
 })

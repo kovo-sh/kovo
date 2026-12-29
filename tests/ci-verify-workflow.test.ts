@@ -276,3 +276,26 @@ test('a re-run of either main workflow queues under its own sha, so a later push
     assert.match(group, /\(github\.run_attempt > 1 && github\.sha\) \|\| github\.ref \}\}$/, file)
   }
 })
+
+test('every full-history job creates a local main on release/v* pushes, right after checkout', () => {
+  const { jobs } = loadWorkflow()
+  const fullHistory = Object.entries(jobs).filter(([, job]) =>
+    steps(job).some(s => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0),
+  )
+  assert.deepEqual(fullHistory.map(([name]) => name).sort(), ['e2e-ui', 'fast-tests', 'static-and-typecheck'])
+  const scripts = new Set<string>()
+  for (const [name, job] of fullHistory) {
+    const all = steps(job)
+    const checkout = all.findIndex(s => s.uses?.startsWith('actions/checkout@'))
+    const local = all.filter(s => s.name === 'Create local main for release-branch checks')
+    assert.equal(local.length, 1, `${name} must create a local main exactly once`)
+    // Next to checkout, so it precedes setup-node, the static-check base and every check or suite.
+    assert.equal(all.indexOf(local[0]!), checkout + 1, `${name} must create it right after checkout`)
+    assert.equal(local[0]!.if, "startsWith(github.ref, 'refs/heads/release/v')", name)
+    scripts.add(local[0]!.run!)
+  }
+  assert.equal(scripts.size, 1, 'the jobs must run the same script')
+  const st = steps(jobs['static-and-typecheck'])
+  const base = st.findIndex(s => s.run?.includes('--resolve-ci-base'))
+  assert.ok(base > st.findIndex(s => s.run === [...scripts][0]), 'the static-check base stays a separate, later step')
+})
