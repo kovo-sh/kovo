@@ -45,12 +45,16 @@ import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
 import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
 import {
+  LAB_MOUNT_CLONE_SUBPATH,
   copyIntoLabVolumeClone,
+  copyMountIntoLabVolumeClone,
   createLabVolumeClone,
+  dataCloneMount,
   labVolumeCloneLabels,
   removeForkVolume,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
+import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import {
@@ -209,6 +213,8 @@ export interface ClonedServerS0<
 > {
   readonly spec: ClonedServerSpec<L, X>
   readonly volume: string
+  /** Where `volume` holds what belongs at the spec's `dataMount`; every clone of it is laid out the same. */
+  readonly layout: LabDataCloneLayout
   /** Over the image, the staged dump and the script that restored the volume from it. */
   readonly digest: Sha256Hex
   readonly adapter: ClonedServerAdapter<L, X>
@@ -492,7 +498,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       { kind: 'container', name: init, scope: 'fork' },
       'removed',
     )
-    return { spec, volume, digest, adapter }
+    return { spec, volume, layout: 'volume_root', digest, adapter }
   } catch (err) {
     const failures: unknown[] = [err]
     if (initNamed) await removeContainer(io, runId, init).catch((e: unknown) => failures.push(e))
@@ -570,7 +576,7 @@ function clonedServerRunArgs(
   io: ForkIo,
   input: { runId: string; name: string; network: string; volume: string; s0: ClonedServerS0 },
 ): string[] {
-  const { spec, adapter } = input.s0
+  const { spec, adapter, layout } = input.s0
   const ownDirs = spec.socketDirs.filter(dir => dir !== '/tmp' && !covers(spec.dataMount, dir))
   const tmpfs = ['/tmp', ...ownDirs].flatMap(dir => ['--tmpfs', dir])
   const { entrypoint, args } = adapter.serverCommand(spec)
@@ -580,9 +586,43 @@ function clonedServerRunArgs(
     ...['--user', spec.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', ...tmpfs, ...labelArgs(io, input.runId, adapter.names.cloneRole)],
     ...LOGGED,
-    ...['--mount', `type=volume,source=${input.volume},target=${spec.dataMount}`],
+    ...['--mount', dataCloneMount(input.volume, spec.dataMount, layout)],
     ...['--entrypoint', entrypoint, '--', spec.image, ...args],
   ]
+}
+
+/** Copy a server's `S_0` into the fresh `volume`, laid out as `S_0` is and owned by the server's own user. */
+async function cloneServerS0(
+  { pod: { docker } }: ForkIo,
+  input: {
+    readonly s0: ClonedServerS0
+    readonly volume: string
+    readonly labels: readonly string[]
+    readonly context: string
+    readonly helperImage: string
+  },
+  signal: AbortSignal,
+): Promise<void> {
+  const { s0, volume: volumeName, labels, context, helperImage } = input
+  const { image, user, dataMount: dataDir } = s0.spec
+  switch (s0.layout) {
+    case 'volume_root': {
+      const into = {
+        kind: 'volume',
+        ...{ volumeName, volumeNonce: '', baselineVolume: null, dataDir, user },
+      } as const
+      const content = { kind: 'whole' } as const
+      const copy = { into, fromVolume: s0.volume, imageName: image, labels, context, content }
+      return copyIntoLabVolumeClone(docker, copy, signal)
+    }
+    case 'clone_subpath': {
+      const source = `type=volume,source=${s0.volume},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
+      const copy = { volumeName, user, source, imageName: helperImage, labels, context }
+      return copyMountIntoLabVolumeClone(docker, copy, signal)
+    }
+    default:
+      return assertNever(s0.layout)
+  }
 }
 
 /**
@@ -599,7 +639,7 @@ export async function startForkIsolation(
     readonly servers: readonly ClonedServerS0[]
     /** Frozen siblings, each image by its ref on the pod's engine. */
     readonly siblings: readonly OpaqueSiblingS0[]
-    /** The relay image on the pod's engine: it copies the siblings' volumes and probes their ports. */
+    /** The relay image on the pod's engine: it copies `clone_subpath` volumes and probes the siblings' ports. */
     readonly helperImage: string
     readonly env: NodeJS.ProcessEnv
     /** Live peers the bridge carries (`attestPgForkPeers`); never a live server or a front of one. */
@@ -646,14 +686,8 @@ export async function startForkIsolation(
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
     ledger.created.push({ kind: 'volume', name: volume })
     await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
-    const into = {
-      kind: 'volume',
-      ...{ volumeName: volume, volumeNonce: '', baselineVolume: null },
-      ...{ dataDir: spec.dataMount, user: spec.user },
-    } as const
     const context = `lab fork ${adapter.engine} S_0 clone`
-    const copy = { into, fromVolume: s0.volume, imageName: spec.image, labels, context }
-    await copyIntoLabVolumeClone(io.pod.docker, { ...copy, content: { kind: 'whole' } }, signal)
+    await cloneServerS0(io, { s0, volume, labels, context, helperImage: input.helperImage }, signal)
     const name = `${adapter.names.clone}${hex()}`
     const argv = clonedServerRunArgs(io, { runId, name, network, volume, s0 })
     assertSandboxRuleArgv(argv, 'lab')

@@ -303,7 +303,8 @@ async function frozenServers(h: ReturnType<typeof harness>) {
       const input = { live, networkName: NETWORK, fronts: () => [], signal: signal() }
       const spec = await inspectClonedServerSpec(PG_ADAPTER, h.io.live.exec, input)
       const volume = `kovo-lab-pgs0-00${at}`
-      return { spec, volume, adapter: PG_ADAPTER, digest: sha256OfParts([volume]) }
+      const digest = sha256OfParts([volume])
+      return { spec, volume, layout: 'volume_root' as const, adapter: PG_ADAPTER, digest }
     }),
   )
 }
