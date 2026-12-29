@@ -37,7 +37,8 @@ export async function missingServiceImages(engine, model, names) {
 /**
  * @param {LabEngine} engine @param {ServiceImage[]} images
  * @param {{ home: string, model: { services: Record<string, any> }, shown: string, fetch: typeof fetch, told: (text: string) => string,
- *   onDownload: (label: string, amount: import('./terminal-progress.mjs').Amount | null) => void }} how `shown`: the lab file as the user knows it; `told`: Docker's words without a part of a
+ *   onDownload: (label: string, amount: import('./terminal-progress.mjs').Amount | null) => void }} how
+ *   `shown`: the lab file as the user knows it; `told`: Docker's words without a part of a
  *   secret, as an image can be named in `.kovo/.env`
  * @returns {Promise<ServicePull>}
  */

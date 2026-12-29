@@ -264,7 +264,8 @@ function recordStarted(home, name, task, startedAt, pid) {
 /**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @template {JobTask} T
- * @param {JobClock & { onJobProgress?: OnJobProgress }} ctx @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
+ * @param {JobClock & { onJobProgress?: OnJobProgress }} ctx
+ * @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
  *   the same results @param {T} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
  *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean, onRunning: 'report' | 'wait' }} options

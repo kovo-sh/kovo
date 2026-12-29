@@ -130,12 +130,13 @@ async function bodyBytes(res, onAmount) {
   if (!res.body) return new Uint8Array(await res.arrayBuffer())
   // The length of a body that is compressed on the way is not that of the file.
   const total = res.headers.has('content-encoding') ? NaN : Number(res.headers.get('content-length') ?? NaN)
+  const known = Number.isFinite(total)
   const chunks = []
   let done = 0
   for await (const chunk of res.body) {
     chunks.push(chunk)
     done += chunk.length
-    onAmount(knownAmount(done, total, 'bytes'))
+    if (known) onAmount(knownAmount(done, total, 'bytes'))
   }
   return new Uint8Array(Buffer.concat(chunks))
 }

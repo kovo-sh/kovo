@@ -69,7 +69,11 @@ export const feedFile = (ctx, path, argv, onRead) =>
     },
   })
 
-/** {@link feedFile} for work that ends with its file. @param {(amount: import('../terminal-progress.mjs').Amount | null) => void} onAmount */
+/**
+ * {@link feedFile} for work that ends with its file.
+ * @param {Pick<RuntimeCtx, 'exec'>} ctx @param {string} path @param {string[]} argv
+ * @param {(amount: import('./windows-host.mjs').Amount | null) => void} onAmount
+ */
 export const feedWhole = (ctx, path, argv, onAmount) =>
   feedFile(ctx, path, argv, (bytes, size) => onAmount(knownAmount(bytes, size, 'bytes')))
 

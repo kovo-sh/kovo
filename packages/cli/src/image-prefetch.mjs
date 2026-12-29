@@ -205,8 +205,11 @@ export async function imageDownloadSize(fetchImpl, image, platformArch = ociArch
     const { config, layers } = await platformManifest(client, ref, image, platformArch)
     const bytes = [config, ...layers].reduce((sum, blob) => sum + blob.size, 0)
     if (!Number.isFinite(bytes)) return null
-    const named = layers.filter(({ digest }) => DIGEST_RE.test(String(digest)))
-    return { mb: Math.round(bytes / MB), layers: named.map(({ digest, size }) => ({ id: digest.slice('sha256:'.length, 'sha256:'.length + 12), bytes: size })) }
+    const named = layers.flatMap(({ digest, size }) => {
+      const hex = DIGEST_RE.exec(String(digest))?.[1]
+      return hex === undefined ? [] : [{ id: hex.slice(0, 12), bytes: size }]
+    })
+    return { mb: Math.round(bytes / MB), layers: named }
   } catch {
     return null
   }
@@ -265,7 +268,7 @@ export function downloadAmount(downloads, index, parts = NO_PARTS) {
   return knownAmount(sum(sizes.slice(0, index)) + here, sum(sizes), 'bytes')
 }
 
-/** @typedef {{ here: ReadonlySet<string>, total: number }} PulledParts the layers of an image: those on this computer, and how many in all */
+/** @typedef {{ here: ReadonlySet<string>, total: number }} PulledParts the layers of an image: which are here, and how many in all */
 /** @type {PulledParts} */
 const NO_PARTS = Object.freeze({ here: new Set(), total: 0 })
 

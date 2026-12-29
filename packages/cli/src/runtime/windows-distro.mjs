@@ -133,8 +133,9 @@ async function restoreExecBits(ctx, winPath, distroPath) {
  * executable bit, so the ones git records are set again. The archive is unpacked beside the copy the engine reads and then
  * merged into it (`lab-copy.mjs`): containers may be running on that copy, and what the lab wrote there stays.
  * @param {RuntimeCtx} ctx @param {string} winPath
- * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode, onAmount?: (amount: import('./windows-host.mjs').Amount | null) => void }} merge
- *   `image`: the Kovo server image, already in the distro; `onAmount` hears how much of the packed repo is unpacked there
+ * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode,
+ *   onAmount?: (amount: import('./windows-host.mjs').Amount | null) => void }} merge `image`: the Kovo server image, already in the
+ *   distro; `onAmount` hears how much of the packed repo is unpacked there
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
 export async function importRepo(ctx, winPath, merge) {

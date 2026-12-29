@@ -64,7 +64,8 @@ export {
 
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
- *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress }} JobCtx `onJobRestarted`: this command starts a killed job again by itself, and
+ *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress }} JobCtx
+ *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
@@ -204,7 +205,10 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   /** @type {import('./background-job.mjs').JobOwner} */
   let record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
   let shown = ''
-  /** An amount grows with every piece of a file: the record is written once per whole percent. @param {JobProgress} progress */
+  /**
+   * An amount grows with every piece of a file: the record is written once per whole percent.
+   * @param {JobProgress} progress
+   */
   const onProgress = progress => {
     const now = 'amount' in progress ? `${progress.label} ${progress.step} ${percentOf(progress.amount)}` : ''
     if (now !== '' && now === shown) return

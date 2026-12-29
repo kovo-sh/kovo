@@ -194,7 +194,8 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
    */
   const marked = (on, mark, text) => {
     const lead = `${margin}${pad(on.marks, mark)} `
-    return wrapWords(text, Math.max(1, on.columns() - 1 - lead.length)).map((line, i) => `${i === 0 ? lead : ' '.repeat(lead.length)}${line}`)
+    const lines = wrapWords(text, Math.max(1, on.columns() - 1 - lead.length))
+    return lines.map((line, i) => `${i === 0 ? lead : ' '.repeat(lead.length)}${line}`)
   }
 
   /** @param {Extract<Screen, { kind: 'console' }>} on @param {NonNullable<typeof open>} at @returns {string[]} */

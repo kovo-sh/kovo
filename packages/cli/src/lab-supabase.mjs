@@ -222,8 +222,9 @@ export function withSupabaseCallback(signIn, supabase) {
 
 /**
  * Pull the images the engine lacks before `compose up`, so a first download never eats the boot's wait for health.
- * @param {LabEngine} engine @param {SupabaseOn} supabase @param {(label: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onDownload
- *   hears of each download as it starts @returns {Promise<SupabasePull>}
+ * @param {LabEngine} engine @param {SupabaseOn} supabase
+ * @param {(label: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onDownload hears of each download as it
+ *   starts @returns {Promise<SupabasePull>}
  */
 export async function pullSupabaseImages(engine, supabase, onDownload) {
   const { auth, storage, rest, kong } = SUPABASE_IMAGES

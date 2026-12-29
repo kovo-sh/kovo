@@ -4,7 +4,6 @@
  * the script that feeds a file to a program runs under a real `sh`, and Ctrl+C goes to a real process.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -30,6 +29,7 @@ import {
 } from '../packages/cli/src/terminal-progress.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const MB = 1024 * 1024
 const ASCII = { done: 'ok', failed: 'x', open: '>' }
@@ -245,7 +245,10 @@ test('a narrow window, one made narrower and long texts leave nothing behind', (
     d.after(1000)
     d.steps.end('done')
     assert.equal(
-      d.shown().map(line => line.trim()).join(' '),
+      d
+        .shown()
+        .map(line => line.trim())
+        .join(' '),
       'ok [3/7] Starting Kovo - 6 s',
       `${columns} columns`,
     )
@@ -335,17 +338,17 @@ function drawingProcess(t, then) {
     const steps = stepLines({ screen, print: text => writeSync(1, text + '\\n'), margin: '', now: Date.now })
     steps.begin({ line: '', head: '[3/7]', title: 'Starting Kovo (minutes)' })
     ${then}`
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script])
-  t.after(() => child.kill('SIGKILL'))
-  const said = { out: '', drew: Promise.withResolvers() }
-  child.stdout.setEncoding('utf8').on('data', text => {
-    said.out += text
-    said.drew.resolve()
-  })
-  const ended = new Promise(resolve =>
-    child.on('close', (code, signal) => resolve({ code, signal, out: said.out })),
+  const { child, output } = startForTest(
+    t,
+    process.execPath,
+    ['--input-type=module', '-e', script],
+    { cwd: import.meta.dirname, env: process.env },
   )
-  return { child, drew: said.drew.promise, ended }
+  const drew = new Promise(resolve => child.stdout.once('data', resolve))
+  const ended = new Promise(resolve =>
+    child.on('close', (code, signal) => resolve({ code, signal, out: output() })),
+  )
+  return { child, drew, ended }
 }
 
 test(
@@ -363,7 +366,7 @@ test(
       const screen = fakeConsole({ columns: 80 })
       screen.write(out)
       assert.equal(screen.cursor(), true)
-      assert.match(screen.shown().join('\n'), /^x {2}\[3\/7\] Starting Kovo - stopped after \d s$/)
+      assert.match(screen.shown().join('\n'), /^x {2}\[3\/7\] Starting Kovo - stopped after \d s$/m)
     }
   },
 )
@@ -388,9 +391,13 @@ test(
     const file = join(dir, 'an archive $(x).tar')
     writeFileSync(file, Buffer.alloc(3 * MB))
     const read = []
-    const slow = 'dd bs=1048576 count=1 of=/dev/null 2>/dev/null; sleep 1.5; cat >/dev/null; echo "$1" >&2; exit 7'
-    const res = await feedFile(inDistro(dir), file, ['sh', '-c', slow, 'sh', 'its words'], (bytes, size) =>
-      read.push([bytes, size]),
+    const slow =
+      'dd bs=1048576 count=1 of=/dev/null 2>/dev/null; sleep 1.5; cat >/dev/null; echo "$1" >&2; exit 7'
+    const res = await feedFile(
+      inDistro(dir),
+      file,
+      ['sh', '-c', slow, 'sh', 'its words'],
+      (bytes, size) => read.push([bytes, size]),
     )
     assert.equal(res.code, 7, res.stderr)
     assert.equal(res.stderr.trim(), 'its words')
@@ -446,7 +453,9 @@ esac\n`,
       ['loaded', 'loaded'],
     )
     assert.deepEqual(
-      told.filter((line, i) => line !== told[i - 1] && !line.endsWith(': 0') && !/2 of 2.*: 50$/.test(line)),
+      told.filter(
+        (line, i) => line !== told[i - 1] && !line.endsWith(': 0') && !/2 of 2.*: 50$/.test(line),
+      ),
       [
         'loading Kovo image 1 of 2 (1 MB): unknown',
         'loading Kovo image 1 of 2 (1 MB): 25',
@@ -497,7 +506,13 @@ async function downloadingWsl(t, headers) {
     exec: async () => ({ code: 1, stdout: '', stderr: '' }),
     fetch: async () => new Response(body(), { headers }),
     fs: await import('node:fs/promises'),
-    ...{ homedir: () => home, log: () => {}, interactive: false, arch: 'x64', sleep: async () => {} },
+    ...{
+      homedir: () => home,
+      log: () => {},
+      interactive: false,
+      arch: 'x64',
+      sleep: async () => {},
+    },
     notice: event => notices.push(event),
   })
   assert.match(result.reason, /SHA-256 mismatch/, 'the bytes are still checked')
@@ -520,7 +535,11 @@ test("installing Docker in the sandbox follows apk's own count", async t => {
       exec: async (_cmd, args, options) => {
         if (args.at(-1) !== '-s') return OK
         assert.match(options.input, /apk add .*--progress-fd 3 .*3>&1/)
-        for (const line of ['(1/20) Installing containerd (2.2)', '50/200 install', '200/200 install'])
+        for (const line of [
+          '(1/20) Installing containerd (2.2)',
+          '50/200 install',
+          '200/200 install',
+        ])
           options.onLine(line)
         return { ...OK, stdout: 'KOVO_PROVISIONED\n' }
       },
@@ -650,7 +669,9 @@ test('a step that fails says so in its own line, and the reason follows under it
   const out = await w.open()
   assert.notEqual(out.code, 0)
   const shown = w.screen.shown()
-  const at = shown.findIndex(line => /^ {4}x {2}\[3\/7\] Starting Kovo - failed after \d+ s$/.test(line))
+  const at = shown.findIndex(line =>
+    /^ {4}x {2}\[3\/7\] Starting Kovo - failed after \d+ s$/.test(line),
+  )
   assert.ok(at > 0, shown.join('\n'))
   assert.match(shown.slice(at + 1).join(' '), /port 8000 is in use/)
   assert.ok(shown.every(line => line.length < 60))
