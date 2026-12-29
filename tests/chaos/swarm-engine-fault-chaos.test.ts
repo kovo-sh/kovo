@@ -460,7 +460,8 @@ const CUTOFF_WINDOW_MS = 6_000
 
 /**
  * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until the gate has
- * tripped, then settle unless their caller signal aborted), then run one command per turn until the operator cutoff stops the run. Once BOTH worker
+ * tripped, then settle unless their caller signal aborted), then run one command per turn until the operator
+ * cutoff stops the run. Once BOTH worker
  * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
  * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff. `rounds: 'hang'` never
  * settles a worker round: only its caller's abort ends it.

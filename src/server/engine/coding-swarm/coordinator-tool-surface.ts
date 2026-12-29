@@ -105,7 +105,8 @@ export const STOP_WORKER_PI_TOOL: Tool = {
     'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its ' +
     'slot frees, and its report is pushed to you as [worker events]. Other workers and the scan keep running. ' +
     'Before cancelling, read its raw counters in the latest [worker events] (status, turns, wireHops, proves, ' +
-    'confirmed, elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
+    'confirmed, elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall ' +
+    'deadline, so never stop a worker just to wrap up. ' +
     'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
