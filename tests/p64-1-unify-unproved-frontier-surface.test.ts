@@ -49,6 +49,7 @@ function rootOver(dirs: readonly string[] = []) {
       status,
       locationTemplate,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
     }
     const round = { workerId: 'w1', roundId: id, liveExemplar: null, universe }
     const out = ledger.recordExchange({ origin: A, ...spelled(op), ...by, ...round })

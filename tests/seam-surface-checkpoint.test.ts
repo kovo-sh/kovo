@@ -36,6 +36,7 @@ function recorded(): RunSurfaceLedger {
     status: 403,
     locationTemplate: null,
     wireObservedServedIdParams: [],
+    attestedOwners: [],
     workerId: 'w1',
     roundId: 'r1',
     liveExemplar: null,

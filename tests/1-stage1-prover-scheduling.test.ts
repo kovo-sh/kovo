@@ -52,6 +52,7 @@ function answersOn(ledger: RunSurfaceLedger) {
       liveExemplar: null,
       locationTemplate: null,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
     }
     const out = ledger.recordExchange({ origin: ORIGIN, method, path, ...by, ...round, universe })
     assert.equal(out.kind, 'recorded')

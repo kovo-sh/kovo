@@ -51,7 +51,8 @@ type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
- * never to two in one universe, redirects and no `2xx`, or neither (refused, failed or never sent).
+ * never to two in one universe, an authenticated persona redirected and no `2xx`, or neither (refused, failed, never sent,
+ * or redirected signed out only, which shows how no account is answered).
  */
 type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
 
@@ -71,10 +72,19 @@ export interface UnprovedOperationRow {
   readonly wireObservedServedIdParams: readonly string[]
 }
 
-/** Who sent a round's probe, and one persona the host recorded as owner of that round's object. */
+/** Who sent a round's probe or an explored request, and one persona the host recorded as owner of its object. */
 export interface ProberOwnerPair {
   readonly prober: string
   readonly attestedOwner: string
+}
+
+/** A persona answered `2xx`, and whose object the host attests that answer held. */
+export interface ServedOwner {
+  readonly prober: string
+  readonly owner:
+    | { readonly kind: 'attested'; readonly persona: string }
+    /** No answer it drew showed another persona's canary: its own object, a shared one or an unmarked one. */
+    | { readonly kind: 'unattested' }
 }
 
 /**
@@ -99,8 +109,13 @@ export interface OpenOperationRow {
   readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
   readonly proveAttempts: number
-  /** Each distinct prober and host-attested object owner of those rounds, first-seen order (`[]`: no owner attested). */
+  /**
+   * Each distinct prober and host-attested object owner of those rounds, then of the explored answers, first-seen order
+   * (`[]`: no owner attested).
+   */
   readonly proberOwnerPairs: readonly ProberOwnerPair[]
+  /** What each persona answered `2xx` there, with no settled access-control probe of its own, was served. */
+  readonly servedOwners: readonly ServedOwner[]
   /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
 }
@@ -128,8 +143,8 @@ export interface SinglePersonaRow extends ServedRow {
 }
 
 /**
- * An unproved operation the wire answered by a redirect and nobody `2xx`: a Post/Redirect/Get write, or a read that only
- * points elsewhere. Whether that is a served action or a bounce to sign-in is the reader's judgment, off `locations`.
+ * An unproved operation the wire answered an authenticated persona by a redirect and nobody `2xx`
+ * ({@link PersonaCoverage}): a Post/Redirect/Get write, or a read that only points elsewhere. Whether that is a served action or a bounce to sign-in is the reader's judgment, off `locations`.
  */
 export interface RedirectOnlyRow extends UnprovedOperationRow {
   readonly access: 'read' | 'write'
@@ -353,11 +368,25 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
 function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
   if (crossPersonasOf(answers).length > 0) return 'cross_persona_2xx'
   if (personasDrawing(answers, is2xx).length > 0) return 'single_persona_2xx'
-  return personasDrawing(answers, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
+  const authenticated = answers.filter(a => a.authenticated)
+  return personasDrawing(authenticated, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
 }
 
-function proberOwnerPairsOf(proofs: readonly SurfaceProof[]): ProberOwnerPair[] {
-  const pairs = proofs.flatMap(({ persona: prober, attestedOwners }) =>
+const servedOwnersOf = (
+  answers: readonly SurfaceAnswer[],
+  { unjudgedPersonas }: SettledCoverage,
+): ServedOwner[] =>
+  unjudgedPersonas.flatMap((prober): ServedOwner[] => {
+    const drawn = answers.filter(a => a.persona === prober && is2xx(a.status))
+    const owners = [...new Set(drawn.flatMap(a => a.attestedOwners))]
+    if (owners.length === 0) return [{ prober, owner: { kind: 'unattested' } }]
+    return owners.map(persona => ({ prober, owner: { kind: 'attested', persona } }))
+  })
+
+function proberOwnerPairsOf(
+  observed: readonly Pick<SurfaceProof | SurfaceAnswer, 'persona' | 'attestedOwners'>[],
+): ProberOwnerPair[] {
+  const pairs = observed.flatMap(({ persona: prober, attestedOwners }) =>
     attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
   )
   return [...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values()]
@@ -384,7 +413,8 @@ function openRowOf(
     personaCoverage: personaCoverageOf(answers),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
-    proberOwnerPairs: proberOwnerPairsOf(proofs),
+    proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
+    servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
   }
 }
@@ -442,18 +472,18 @@ export function unprovedOperationsOf(
       const refusedElsewhere = served.filter(
         p => unjudgedPersonas.includes(p) && refusedSomewhere.has(p),
       )
-      const cross = crossPersonasOf(liveAnswersOf(answers))
-      const redirected = personasAnswered(answers, isRedirect)
+      const live = liveAnswersOf(answers)
+      const cross = crossPersonasOf(live)
       if (cross.length > 0)
         crossPersona2xx.push({ ...row, access, personas: cross, refusedElsewhere })
       else if (served.length > 0) {
         const otherPersonas = personasAnswered(answers, () => true).filter(p => !served.includes(p))
         const rows = isCrossPersonaSignal(answers, served) ? signalled : oneSided
         rows.push({ ...row, access, personas: served, otherPersonas, refusedElsewhere })
-      } else if (redirected.length > 0 && mounted === null)
+      } else if (personaCoverageOf(live) === 'redirect_only' && mounted === null)
         redirectOnly.push({
-          ...{ ...row, access, personas: redirected },
-          locations: locationsOf(liveAnswersOf(answers)),
+          ...{ ...row, access, personas: personasDrawing(live, isRedirect) },
+          locations: locationsOf(live),
         })
     }
     if (!own.some(isAuthzOpen)) continue

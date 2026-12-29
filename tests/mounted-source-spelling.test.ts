@@ -37,6 +37,7 @@ function openRows(sent: readonly Sent[], judged = true) {
       status,
       locationTemplate: to ?? null,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
       workerId: 'w1',
       roundId: `r-${i}`,
       liveExemplar: null,
