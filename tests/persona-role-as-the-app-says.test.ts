@@ -243,6 +243,64 @@ test('a value that may be a secret is never shown, and dates say nothing', async
   assert.match(stdout, /\nada \(added as org-a, admin\): .*role: admin/)
 })
 
+/** What the app says of an account in `said`, as Kovo would show it; null for what it holds back. */
+function shownOf(said: string, redirectPath: string | null = null): (string | null)[] {
+  const persona = {
+    ...{ id: 'p-1', handle: 'ada', roleLabel: 'member', authKind: 'bearer', headerName: null },
+    ...{ originAllowlist: [], canaryMarkers: [], secret: 'pass' },
+  } as unknown as ResolvedPersona
+  const answer = (body: object, leadsTo: string | null) => ({
+    ...{ status: 200, redirectPath: leadsTo, throttled: null },
+    body: { kind: 'complete', text: JSON.stringify(body) } as const,
+  })
+  const seen = { account: [answer({ said }, redirectPath)], nobody: [answer({}, null)] } as const
+  const facts = appSays(seen, persona, 'application/json')
+  return facts.map(fact => fact.text)
+}
+
+test('an address with a part that may be a secret is held back, wherever that part stands', () => {
+  const token = 'Zk4nQ8vT2xR6bM1cYw7p'
+  const base64 = 'Zk4nQ8vT/2xR6bM1+cYw7pLd9=='
+  for (const address of [
+    `https://app-a.test/calendar/${token}/feed.ics`,
+    `https://app-a.test:3000/calendar/${token}.ics`,
+    `webcal://app-a.test/${token}`,
+    `/invite/${token}`,
+    `https://app-a.test/join?team=blue&code=${token}`,
+    `https://app-a.test/join?${token}`,
+    `https://app-a.test/join?code=${base64}`,
+    `https://app-a.test/join?code=${encodeURIComponent(base64)}`,
+    `https://app-a.test/files/${encodeURIComponent(base64)}/raw`,
+    `https://app-a.test/join#${token}`,
+    `https://app-a.test/#/join/${token}`,
+    `https://app-a.test/#code=${token}&team=blue`,
+    `https://${token}@app-a.test/feed`,
+    `https://ada:short@app-a.test/feed`,
+    `https://${token}.hooks.app-a.test/in`,
+    `https://app-a.test/login?next=https://app-a.test/invite/${token}`,
+    `https://app-a.test/login?next=${encodeURIComponent(`/invite/${token}?team=blue`)}`,
+    `https://app-a.test/login?next=${encodeURIComponent(encodeURIComponent(`/invite/${token}`))}`,
+    `mailto:in-${token}@app-a.test`,
+    `Your calendar: (https://app-a.test/calendar/${token}), keep it`,
+  ])
+    assert.deepEqual(shownOf(address), [null], address)
+  assert.deepEqual(shownOf('ok', `/invite/${token}?s=1`), [null, 'ok'])
+})
+
+test('an ordinary address is shown whole', () => {
+  for (const address of [
+    'https://app-a.test/org-a/settings',
+    'http://localhost:3000/org-a/settings/members?page=2&sort=name#top',
+    'https://app-1.preview.app-a.test:8443/teams/42/home',
+    'https://ada@app-a.test/avatars/ada%20l.png',
+    'https://app-a.test/login?next=%2Forg-a%2Fhome%3Ftab%3D2',
+    '/org-a/projects/17/edit',
+    'bob@app-1.staging.app-a.test',
+    'Team page: https://app-a.test/teams/blue, 100% done',
+  ])
+    assert.deepEqual(shownOf(address), [address])
+})
+
 test('the sign-in name shows as the handle, and only what stays the same and nobody else gets counts', () => {
   const persona = {
     ...{ id: 'p-1', handle: 'billing-1', roleLabel: 'member', authKind: 'login', headerName: null },

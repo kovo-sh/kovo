@@ -73,6 +73,30 @@ describe('what the sign-in page is still doing', () => {
     assert.equal(activity.submitted(), true)
   })
 
+  test('an address counts as sent in any case, a code only as it was typed', () => {
+    const { activity, tell } = observed()
+    const sends = (query: string, body = ''): RoutedSignInRequest => ({
+      ...{ url: () => `${APP}/api/any${query}`, postDataBuffer: () => Buffer.from(body) },
+    })
+    const submits = (request: RoutedSignInRequest): boolean => {
+      tell('request', request)
+      return activity.submitted()
+    }
+    const account = { kind: 'account', value: 'Ada.L+QA@App-A.test ' } as const
+    for (const request of [
+      sends('', '{"email":"ada.l+qa@app-a.test"}'),
+      sends('?email=ada.l%2bqa%40app-a.test'),
+      sends('', 'email=Ada.L%2BQA%40App-A.test'),
+    ]) {
+      activity.begin(account)
+      assert.equal(submits(sends('', '{"email":"bob@app-a.test"}')), false)
+      assert.equal(submits(request), true)
+    }
+    activity.begin({ kind: 'exact', value: 'Zk4nQ8' })
+    assert.equal(submits(sends('', '{"code":"zk4nq8"}')), false)
+    assert.equal(submits(sends('', '{"code":"Zk4nQ8"}')), true)
+  })
+
   test('an open event stream is silence; a document still loading is not', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const { activity, page, onPage, tell } = observed()

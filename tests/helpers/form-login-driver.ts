@@ -35,6 +35,8 @@ class LabManager extends PersonaAuthManager {
 export const ACCOUNT = { email: 'alice@lab.test', password: 'loopback-pass-1' }
 
 export interface DriveOptions {
+  /** The account's address, when it is not the one of {@link ACCOUNT}. */
+  readonly email?: string
   readonly vendorRoutes?: LabVendorRoutes
   readonly timeoutMs?: number
   readonly verifyPath?: string
@@ -64,7 +66,7 @@ export async function signInAt(
   options: DriveOptions = {},
 ): Promise<MintedPersonaSession | Error> {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
-  const { plaintext = 'local_lab' } = options
+  const { plaintext = 'local_lab', email = ACCOUNT.email } = options
   const { gateway, mail, provider, timers, resolveHost = async () => ['127.0.0.1'] } = options
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
@@ -78,9 +80,9 @@ export async function signInAt(
   return await runSignInPair(
     manager.deps(timers, options.upstreams ?? new Map()),
     {
-      ...{ kind: 'credential', persona, email: ACCOUNT.email, password: ACCOUNT.password },
+      ...{ kind: 'credential', persona, email, password: ACCOUNT.password },
       config: {
-        ...{ adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
+        ...{ adapter: 'browser_session', email, loginUrl: `${origin}/login` },
         ...(verifyPath ? { verifyPath } : {}),
         ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
         ...(provider ? { signInVia: provider } : {}),
