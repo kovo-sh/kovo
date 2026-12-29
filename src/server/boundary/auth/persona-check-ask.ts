@@ -12,9 +12,10 @@ import { redact } from '../../redact.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, type resolveRunPersonas, type ResolvedPersona } from '../custody/vault.ts'
-import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
+import type { CredentialAnswer } from './credential-place.ts'
 import { madeUpAccountOf } from './made-up-account.ts'
 import { checkWire, resolveSameOriginRedirectPath } from './persona-check-request.ts'
 import { checkAnswer, MOST_ANSWERS, type CheckAnswer } from './signed-out-differential.ts'
@@ -187,38 +188,102 @@ export async function sendCheck(
   }
 }
 
+/** Who a request of the check goes out as, and the grant that holds the credentials for it. */
+interface Asker {
+  readonly as: { readonly persona?: string }
+  readonly grant: ReturnType<typeof checkGrant>
+}
+
 /**
- * Ask for the check page once more, as an account of `grant` (`persona`) or signed out, following a redirect only where the first
- * answer's led (`followed`).
+ * Ask for the check page once more, as whoever `askerAt` names for its path, following a redirect only where the first answer's
+ * led (`followed`).
  */
-export async function askAgain(
+async function askAs(
   scope: CheckScope,
   who: CheckAsker,
-  as: { readonly persona?: string },
   followed: string | null,
-  grant: ReturnType<typeof checkGrant> = checkGrant(scope),
+  askerAt: (path: string) => Asker,
 ): Promise<CheckAnswer> {
   const { origin, request } = scope
-  let res = await sendCheck(scope, request, who, as, grant)
+  const send = (page: PersonaCheckRequest) => {
+    const { as, grant } = askerAt(page.path)
+    return sendCheck(scope, page, who, as, grant)
+  }
+  let res = await send(request)
   const location = headerCI(res.respHeaders, 'location')
   const redirectPath =
     request.method === 'GET' && res.status >= 300 && res.status < 400 && location
       ? resolveSameOriginRedirectPath(origin, location)
       : null
   if (redirectPath !== null && redirectPath === followed)
-    res = await sendCheck(scope, { method: 'GET', path: redirectPath }, who, as, grant)
+    res = await send({ method: 'GET', path: redirectPath })
   checksUnderWay.answered(scope.persona.id)
   return checkAnswer(res, redirectPath)
 }
 
-/** Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin. */
+/** {@link askAs} as the account (`persona`) or signed out. */
+export function askAgain(
+  scope: CheckScope,
+  who: CheckAsker,
+  as: { readonly persona?: string },
+  followed: string | null,
+): Promise<CheckAnswer> {
+  const asker: Asker = { as, grant: checkGrant(scope) }
+  return askAs(scope, who, followed, () => asker)
+}
+
+/**
+ * Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin: made-up cookies, a
+ * made-up token or both, exactly as the account's own request to that path carries them.
+ */
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
-  const made = madeUpAccountOf(scope.persona, scope.origin)
-  if (made === null) throw new Error('the account sends no credential Kovo could make up')
-  const { persona, secrets } = made
-  const grant = checkGrant(scope)
-  return askAgain(scope, 'with a made-up credential', { persona: persona.handle }, followed, {
-    ...grant,
-    ...{ personas: new Map([[persona.handle, persona]]), secrets: [...grant.secrets, ...secrets] },
+  const { persona: real, origin, broker } = scope
+  return askAs(scope, 'with a made-up credential', followed, path => {
+    const made = madeUpAccountOf(real, origin, broker.credentialPlaceAt(real, new URL(path, origin)))
+    if (made === null) throw new Error('the account sends no credential Kovo could make up')
+    const { persona, secrets } = made
+    const grant = checkGrant(scope)
+    return {
+      as: { persona: persona.handle },
+      grant: {
+        ...grant,
+        personas: new Map([[persona.handle, persona]]),
+        secrets: [...grant.secrets, ...secrets],
+      },
+    }
   })
+}
+
+/** What each request to a refused page was sent with and its status: the check's own, then every one Kovo tried after it. */
+export function triedCredentials(
+  { broker, persona, origin }: CheckScope,
+  path: string,
+  { status, wireCredentialProvenance: wire }: BrokerExchangeResult,
+): readonly CredentialAnswer[] {
+  const asked = broker.credentialAnswersAt(persona, new URL(path, origin))
+  if (asked.length > 0) return asked
+  const cookie = (wire?.cookieNames.length ?? 0) > 0
+  const token = wire?.vaultHeaderNames.includes('authorization') === true
+  if (!cookie && !token) return []
+  return [{ sent: cookie && token ? 'both' : cookie ? 'cookie' : 'token', status }]
+}
+
+const SENT_WORDS = {
+  both: 'the session cookies and the token together',
+  cookie: 'the session cookies alone',
+  token: 'the token alone',
+  nothing: 'neither (signed out)',
+} as const satisfies Record<CredentialAnswer['sent'], string>
+
+/** `answers` in words, with the cause only where they show one; null when there are none. */
+export function describeTried(answers: readonly CredentialAnswer[]): string | null {
+  if (answers.length === 0) return null
+  const said = answers.map(({ sent, status }) => `HTTP ${status} to ${SENT_WORDS[sent]}`).join(', ')
+  const open = answers.some(
+    ({ sent, status }) => sent === 'nothing' && status >= 200 && status < 300,
+  )
+  const why = open
+    ? 'the page is open to everyone who sends no token, so it tells nothing of the account'
+    : 'the answers do not say why'
+  return `The app answered ${said}: ${why}`
 }

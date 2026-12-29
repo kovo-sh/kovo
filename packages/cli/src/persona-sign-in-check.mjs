@@ -29,7 +29,7 @@ function checkFirst(persona) {
 const tokenAccounts = () => `"Token accounts for an API that ignores cookies" in ${guideAddress('test-accounts')}`
 
 /**
- * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
+ * What the checked page refused after Kovo signed in: the `session` (401), or this
  * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
  * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
  * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here, so
@@ -324,8 +324,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   if (refused === 'session') {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
-        + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
-        + 'not the problem.',
+        + 'The sign-in itself worked, so the sign-in page and the secret are not the problem.',
       fixes: [
         { text: `If the app's code reads a token there, add a token account: ${tokenAccounts()}`, command: null },
         ...nameOther(handles, 'Otherwise test a page the browser session opens'),

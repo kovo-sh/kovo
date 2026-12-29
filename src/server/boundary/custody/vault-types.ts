@@ -78,6 +78,16 @@ export interface ExpRefreshPoint {
   refreshAtMs: number
 }
 
+/** Which of a signed-in session's credentials a request carries: its cookies, its bearer token, or both. */
+export type CredentialPlace = 'cookie' | 'token' | 'both'
+
+/** What a request to one path of an origin carries. */
+export interface CredentialUse {
+  origin: string
+  path: string
+  place: CredentialPlace
+}
+
 /** Login-capture custody manifest (`observed-custody-manifest.ts`); holds no credential values. */
 export interface ObservedCustodyManifest {
   v: 1
@@ -88,6 +98,8 @@ export interface ObservedCustodyManifest {
   loginEntryRoutes: CustodyTuple[]
   /** Routes the capture's wire attested to end a session (`core/http/session-end-wire.ts`); never login routes. */
   sessionEndRoutes: CustodyTuple[]
+  /** Where the signed-in page sent its bearer token and where it did not (`pageCredentialUses`); absent: it sent none. */
+  credentialUses?: CredentialUse[] | undefined
   /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */
   truncated: boolean
 }

@@ -322,6 +322,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     grant: Grant,
     hop: {
       personaCookieRaw: string | undefined
+      /** The hop signs in by its token alone (`credential-place.ts`): the jar's cookies stay out as the vault's do. */
+      tokenAlone: boolean
       isCrossSiteHop: boolean
       activeMethod: BrokerHttpRequest['method']
       deny: (message: string) => never
@@ -336,7 +338,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     if (pin.kind === 'refused')
       return hop.deny(`Pinned jar snapshot refused: ${pin.why}; no request was sent.`)
     if (pin.kind === 'pinned') s.extraSecrets.push(...pinnedJarSecrets(pin.entries))
-    const jarCookies = pin.kind === 'pinned' ? pin.entries : [...(jar?.cookies.values() ?? [])]
+    const held = hop.tokenAlone ? [] : [...(jar?.cookies.values() ?? [])]
+    const jarCookies = pin.kind === 'pinned' ? pin.entries : held
     const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
     const { binding, vaultCookies, personaUpdatedAtMs } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },

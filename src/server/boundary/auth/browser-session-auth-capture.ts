@@ -54,6 +54,7 @@ import { fingerprintLoginShell } from './session-liveness.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
+import { withCredentialUses } from './session-wire-truth.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { defaultResolveHost } from '../egress/gateway.ts'
@@ -614,7 +615,11 @@ async function runInteractiveLoginCapture(
           ...jar,
           cookies: attestIssuedSameSite(jar.cookies, capture.exchanges, []),
         }
-        const custodyManifest = captureCustodyManifest(capture)
+        const custodyManifest = withCredentialUses(
+          captureCustodyManifest(capture),
+          capture.exchanges,
+          observer.snapshot().interceptedBearers,
+        )
         const meta = computeMetadata(storageState, custodyManifest)
         completedMeta = meta
         const capturedDocument = observer.snapshot().latestDocument

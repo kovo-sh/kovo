@@ -161,57 +161,81 @@ export interface CustodyHost {
 /** `probeClass` of a custody liveness probe (its own response never feeds the custody it is confirming). */
 export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
 
-/**
- * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
- * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
- * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
- * deadline.
- */
-export function createCustodyHost(io: {
+/** What a host read of one broker exchange is sent with (`CustodyHost`, `BrokerH1ExchangeBase.askCredentialPlace`). */
+export interface HostReadIo {
   readonly personaHandle: string
   /** The grant persona (login URL + liveness calibration of the first-hop classifier; `undefined` = none). */
   readonly persona: ResolvedPersona | undefined
   readonly request: Pick<
     BrokerHttpRequest,
-    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
+    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody' | 'leaseToken' | 'timeoutMs'
   >
   /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
   send(
     probe: BrokerHttpRequest,
     headers: Record<string, string> | null,
   ): Promise<LivenessProbeResponse>
-  registerSecret(label: string, value: string): void
-  event: CustodyHost['event']
-  readonly callerSignal: AbortSignal | undefined
-  now(): number
-}): CustodyHost {
-  const { request } = io
-  /** The ONE liveness GET of persona probe and anonymous control alike: first hop only, never re-authed. */
-  const firstHop = async (
-    liveness: LivenessTemplate,
-    persona: { readonly headers: Record<string, string> | null } | null,
-  ): Promise<LivenessFirstHop> => {
-    const wire: { headers: Record<string, string> | null } = { headers: null }
-    const probe: BrokerHttpRequest = {
-      origin: liveness.origin,
-      method: 'GET',
-      pathAndQuery: liveness.pathAndQuery,
-      disableAutoReauth: true,
-      followRedirects: false,
-      hopCustody: request.hopCustody,
-      egress: { plane: 'auth_handshake', roundId: null },
-      probeClass: PERSONA_LIVENESS_PROBE_CLASS,
-      onRawResponse: raw => {
-        wire.headers = raw.headers
-      },
-      ...(persona ? { personaHandle: io.personaHandle } : {}),
-      ...(request.runId !== undefined ? { runId: request.runId } : {}),
-      ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
-      ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
-    }
-    const res = await io.send(probe, persona?.headers ?? null)
-    return firstHopOf(liveness, io.persona, res, wire.headers ?? res.respHeaders)
+}
+
+/** The ONE host `GET` of a page, as the persona (`headers`) or signed out (`null`): first hop only, never re-authed. */
+export async function readFirstHop(
+  { personaHandle, persona, request, send }: HostReadIo,
+  liveness: LivenessTemplate,
+  as: { readonly headers: Record<string, string> | null } | null,
+): Promise<LivenessFirstHop> {
+  const wire: { headers: Record<string, string> | null } = { headers: null }
+  const probe: BrokerHttpRequest = {
+    origin: liveness.origin,
+    method: 'GET',
+    pathAndQuery: liveness.pathAndQuery,
+    disableAutoReauth: true,
+    followRedirects: false,
+    hopCustody: request.hopCustody,
+    egress: { plane: 'auth_handshake', roundId: null },
+    probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+    onRawResponse: raw => {
+      wire.headers = raw.headers
+    },
+    ...(as ? { personaHandle } : {}),
+    ...(request.runId !== undefined ? { runId: request.runId } : {}),
+    ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
+    ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
+    ...(request.leaseToken !== undefined ? { leaseToken: request.leaseToken } : {}),
+    ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
   }
+  const res = await send(probe, as?.headers ?? null)
+  return firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
+}
+
+/**
+ * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
+ * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
+ * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
+ * deadline.
+ */
+export function createCustodyHost(
+  io: Omit<HostReadIo, 'request'> & {
+    readonly request: Pick<
+      BrokerHttpRequest,
+      'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
+    >
+    registerSecret(label: string, value: string): void
+    event: CustodyHost['event']
+    readonly callerSignal: AbortSignal | undefined
+    now(): number
+  },
+): CustodyHost {
+  // A liveness read names its own fields: the exchange's lease and time limit are not its own.
+  const { runId, assignmentId, scopeRevision, hopCustody } = io.request
+  const request = {
+    hopCustody,
+    ...(runId !== undefined ? { runId } : {}),
+    ...(assignmentId !== undefined ? { assignmentId } : {}),
+    ...(scopeRevision !== undefined ? { scopeRevision } : {}),
+  }
+  const { personaHandle, persona, send } = io
+  const firstHop = (liveness: LivenessTemplate, as: Parameters<typeof readFirstHop>[2]) =>
+    readFirstHop({ personaHandle, persona, request, send }, liveness, as)
   return {
     probe: async (liveness, headers, control) => {
       try {
