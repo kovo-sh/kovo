@@ -12,8 +12,10 @@
  *     orders the run's other work.
  *   - A worker that dies fails the save it was on (`persist_failed`); the next save starts another one from nothing.
  *   - Loading the kernel costs a thread more than a short run's saves do, so a closing run leaves its thread, emptied of
- *     everything it was sent, to the next one ({@link spare}). No two runs ever hold the same thread at once.
+ *     everything it was sent, to the next one ({@link idle}). No two runs ever hold the same thread at once.
  */
+import { getCompileCacheDir } from 'node:module'
+import { dirname } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { resolveAppAsset } from '../../runtime/app-paths.ts'
@@ -117,12 +119,21 @@ async function rejoin<T>(clock: SaveClock, work: Promise<T>): Promise<T> {
 /** Who hears that a thread is gone: the run that holds it. */
 type OnGone = (err: unknown) => void
 
+/**
+ * Node's compiled-module cache, where this process runs with one: loading the kernel from it costs a third of compiling
+ * it. A thread takes the setting, whose folder holds the one Node names after its own version.
+ */
+function compileCacheEnv(): { readonly NODE_COMPILE_CACHE?: string } {
+  const dir = getCompileCacheDir()
+  return dir === undefined ? {} : { NODE_COMPILE_CACHE: dirname(dir) }
+}
+
 /** One live worker thread. The process stays up for it only while it owes a reply. */
 class SaveWorker {
   readonly #worker = new Worker(
     resolveAppAsset('src/server/verify/replay/kis-save-worker.ts', import.meta.url),
-    // It handles recorded target bytes: no host environment, no inherited flags.
-    { execArgv: [], env: {} },
+    // It handles recorded target bytes: no host environment but where compiled modules are kept, no inherited flags.
+    { execArgv: [], env: compileCacheEnv() },
   )
   #owed: PromiseWithResolvers<KisSaveReply> | null = null
   /** Why the thread is gone: a message to it would never be answered. */
@@ -132,7 +143,7 @@ class SaveWorker {
 
   constructor() {
     const gone = (err: unknown): void => {
-      if (spare === this) spare = null
+      idle.delete(this)
       this.#gone ??= { err }
       const owed = this.#owed
       this.#owed = null
@@ -155,10 +166,10 @@ class SaveWorker {
     )
   }
 
-  /** The thread an earlier run left, or a new one. */
+  /** A thread an earlier run left, or a new one. */
   static hold(onGone: OnGone): SaveWorker {
-    const held = spare ?? new SaveWorker()
-    spare = null
+    const [held = new SaveWorker()] = idle
+    idle.delete(held)
     held.#holder = onGone
     return held
   }
@@ -173,25 +184,25 @@ class SaveWorker {
   }
 
   /**
-   * The holder is done with it. One thread stays for the next run; any other, and one that still owes this run a reply,
-   * ends. The run does not wait for the exit: nothing it does hangs on it, and the thread takes as long as the host lets
-   * it. Node holds the process until the thread is gone.
+   * The holder is done with it: the thread stays for the next run, unless it still owes this one a reply. The run does
+   * not wait for that thread's exit: nothing it does hangs on it, and the thread takes as long as the host lets it. Node
+   * holds the process until the thread is gone.
    */
   leave(): void {
     this.#holder = null
     if (this.#gone !== null) return
-    if (spare !== null || this.#owed !== null) {
+    if (this.#owed !== null) {
       void this.#worker.terminate()
       return
     }
     const forget: KisSaveForget = { kind: 'forget' }
     this.#worker.postMessage(forget)
-    spare = this
+    idle.add(this)
   }
 }
 
-/** The thread no run holds, its modules loaded and its state empty. */
-let spare: SaveWorker | null = null
+/** The threads no run holds, modules loaded and state empty: at most as many as runs were ever open at once. */
+const idle = new Set<SaveWorker>()
 
 /** One run's hold on a thread, and what the run sent it. */
 class SaveLease {

@@ -225,7 +225,7 @@ export async function prove(
       },
     },
   }
-  const kis = loopbackKisCapture(live.origin, personas)
+  const kis = loopbackKisCapture(t, live.origin, personas)
   const ports = { dbSnapshots: live.dbSnapshots, forkUniverse, kernelSnapshots: kis.port }
   const { host, counters, factLog } = loopbackProveHost(t, live.origin, personas, ports)
   const attested = HANDLES.filter(h => h !== 'alice' || aliceIdentity === 'resolved')

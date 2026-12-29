@@ -327,7 +327,7 @@ type BrowserPort = NonNullable<LoopbackProveHostPorts['browserPort']>
 async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => BrowserPort) {
   const origin = await startJsonFixture(t, VIEWER, () => [200, { page: 'plain' }])
   const { host, factLog } = loopbackProveHost(t, origin, VIEWER, {
-    kernelSnapshots: loopbackKisCapture(origin, VIEWER).port,
+    kernelSnapshots: loopbackKisCapture(t, origin, VIEWER).port,
     browserPort: wrap(browserBinding(origin)),
   })
   const { outcome, hostGap } = await host.runProofScriptDecisive({
