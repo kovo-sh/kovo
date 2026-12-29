@@ -48,6 +48,7 @@ import {
 } from './lab-ebpf-sensor-wire.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
+import type { TapDrain } from './lab-tap-statement-log.ts'
 import { resolveSqliteUprobeTargets } from './lab-sqlite-uprobe-resolver.ts'
 import type {
   LabPhysicalSensorJournal,
@@ -174,6 +175,24 @@ const errText = (err: unknown): string => {
   return code === undefined ? message : `${code}: ${message}`
 }
 
+/** `work`, or the abort of `signal` if that comes first; `signal` bounds only the wait. */
+async function orAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T | { readonly kind: 'aborted'; readonly detail: string }> {
+  let onAbort = (): void => undefined
+  const aborted = new Promise<{ kind: 'aborted'; detail: string }>(resolve => {
+    onAbort = () => resolve({ kind: 'aborted', detail: String(signal.reason) })
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (signal.aborted) onAbort()
+  })
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 /** One live, dynamically re-scoped subscription to the daemon for one lab's target cgroups. */
 export class LabEbpfSensorCollector {
   readonly #journal: LabPhysicalSensorJournal
@@ -194,12 +213,15 @@ export class LabEbpfSensorCollector {
     gapObservations: 0,
   }
   readonly #targets: readonly TargetCgroup[]
-  readonly #sqlite = new LabSqliteStatementLog(async signal => {
-    const fenced = await this.fence(signal)
-    return fenced.kind === 'drained'
-      ? fenced
-      : { kind: 'undrained', cause: `sqlite_sensor_${fenced.kind}` }
-  })
+  readonly #sqlite = new LabSqliteStatementLog(
+    async signal => {
+      const fenced = await this.fence(signal)
+      return fenced.kind === 'drained'
+        ? fenced
+        : { kind: 'undrained', cause: `sqlite_sensor_${fenced.kind}` }
+    },
+    signal => this.#coverSqlite(signal),
+  )
   #sqliteUprobe: LabSqliteUprobeStatus = { kind: 'resolving' }
   /** `dev:inode` of every mapped file already judged for SQLite symbols. */
   readonly #judgedFiles = new Set<string>()
@@ -298,7 +320,7 @@ export class LabEbpfSensorCollector {
     if (acked.kind === 'absent')
       return { kind: 'unavailable', reason: 'bpf_daemon_absent', detail: acked.detail }
     const collector = new LabEbpfSensorCollector(journal, acked.socket, targets, target, acked.rest)
-    collector.#scanSqlite()
+    void collector.#scanSqlite()
     return { kind: 'attached', collector }
   }
 
@@ -325,11 +347,12 @@ export class LabEbpfSensorCollector {
 
   /**
    * The live target's SQLite statement log, once the target prepared a statement under an attached uprobe; `null` before
-   * that. A runtime loads its SQLite addon as late as its first query, so an unused log rescans for new mappings.
+   * that. A runtime loads its SQLite addon as late as its first query, so an unused log rescans for new mappings; a log
+   * in use rescans at each bracket's open and close.
    */
   sqliteStatementLog(): LabSqliteStatementLog | null {
     if (this.#state.kind !== 'streaming') return null
-    if (!this.#sqlite.inUse) this.#scanSqlite()
+    if (!this.#sqlite.inUse) void this.#scanSqlite()
     return this.#sqlite.inUse && this.#sqliteUprobe.kind === 'attached' ? this.#sqlite : null
   }
 
@@ -359,20 +382,11 @@ export class LabEbpfSensorCollector {
   async fence(signal: AbortSignal): Promise<LabEbpfFenceOutcome> {
     if (signal.aborted) return { kind: 'aborted', detail: String(signal.reason) }
     this.#fenceSeq += 1n
-    const outcome = this.#request({ op: 'fence', seq: this.#fenceSeq.toString() })
-    let onAbort = (): void => undefined
-    const aborted = new Promise<LabEbpfFenceOutcome>(resolve => {
-      onAbort = () => resolve({ kind: 'aborted', detail: String(signal.reason) })
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
-    try {
-      return await Promise.race([
-        outcome.then((o): LabEbpfFenceOutcome => (o.kind === 'acked' ? { kind: 'drained' } : o)),
-        aborted,
-      ])
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
+    const outcome = await orAborted(
+      this.#request({ op: 'fence', seq: this.#fenceSeq.toString() }),
+      signal,
+    )
+    return outcome.kind === 'acked' ? { kind: 'drained' } : outcome
   }
 
   /** Ends the subscription; frames already received are journaled, nothing later is. */
@@ -393,19 +407,36 @@ export class LabEbpfSensorCollector {
   }
 
   /** Scan the targets for SQLite uprobes in the background, one scan at a time; a failure is the reported status. */
-  #scanSqlite(): void {
+  #scanSqlite(): Promise<void> {
     this.#sqliteScan ??= this.#attachSqliteUprobes()
       .catch((err: unknown) => {
-        if (this.#sqliteUprobe.kind !== 'attached')
-          this.#sqliteUprobe = {
-            kind: 'absent',
-            reason: 'sqlite_uprobe_symbol_absent',
-            detail: errText(err),
-          }
+        // The files of a failed scan are already marked judged: under an attached log, one may stay unhooked for good.
+        const attached = this.#sqliteUprobe.kind === 'attached'
+        this.#sqliteUprobe = {
+          kind: 'absent',
+          reason: attached ? 'sqlite_uprobe_attach_failed' : 'sqlite_uprobe_symbol_absent',
+          detail: errText(err),
+        }
       })
       .finally(() => {
         this.#sqliteScan = null
       })
+    return this.#sqliteScan
+  }
+
+  /** Hook every SQLite library mapped at the call: a scan already running may have read the mappings before it. */
+  async #coverSqlite(signal: AbortSignal): Promise<TapDrain> {
+    const scan = async (): Promise<{ readonly kind: 'scanned' }> => {
+      while (this.#sqliteScan !== null) await this.#sqliteScan
+      await this.#scanSqlite()
+      return { kind: 'scanned' }
+    }
+    const scanned = await orAborted(scan(), signal)
+    if (scanned.kind === 'aborted')
+      return { kind: 'undrained', cause: 'sqlite_uprobe_scan_aborted' }
+    return this.#sqliteUprobe.kind === 'attached'
+      ? { kind: 'drained' }
+      : { kind: 'undrained', cause: `sqlite_uprobe_${this.#sqliteUprobe.kind}` }
   }
 
   /** Attach a uprobe on every prepare entry mapped since the last scan. One refused attach means no log: never a partial one. */
@@ -419,6 +450,8 @@ export class LabEbpfSensorCollector {
         absent.push(resolved.detail)
         continue
       }
+      // An open bracket ran without these hooks: a statement prepared there went unseen.
+      this.#sqlite.gap('sqlite_uprobe_attached_late')
       for (const { hostPath, symbol, fileOffset } of resolved.targets) {
         const offset = fileOffset.toString()
         const path = Buffer.from(hostPath, 'utf8').toString('base64')
