@@ -28,13 +28,13 @@
  * `high` waits): it fills spare slots, leads when nothing higher is ready, and its age boost lifts it to `normal`.
  *
  * Overdue P0 lead (P0-FIX-ORDER a): with no ticket enqueued `critical` waiting, a ready ticket that claims an OPEN,
- * non-deferred post-merge P0 past its 60 min resolve target leads the next HEAD batch, oldest P0 first, ahead of the
+ * non-deferred post-merge P0 past its 60 min resolve target leads the next batch, head or stacked, oldest P0 first, ahead of the
  * lane, drum, starvation-turn, rest-before-kernel and gate-lane choices (`leadWithOverdueP0`, merge-train-overdue-p0.mts).
  * The oldest P0's ticket sets the kernel class and gate lane; the other overdue tickets of both lead beside it, the
- * rest of the batch fills in the usual order, and overdue tickets of the other class lead a next head batch. Queue
+ * rest of the batch fills in the usual order, and overdue tickets of the other class lead a next batch. Queue
  * order only: nothing running is preempted, the ticket stays `high`, every gate is unchanged. A head that already
  * failed (`failedHeads`, merge-train-batch-size.mts) leads no more until its sha changes; an unreadable P0 ledger
- * leaves the usual order. A candidate stacked on a head and tickets joining a red batch's retest keep the usual order.
+ * leaves the usual order. Tickets joining a red batch's retest keep the usual order.
  *
  * Fleet lanes (FLEET-PRIORITY-LANES): `p0|p1|p2|p3` (any case) alias `critical|high|normal|low` everywhere a priority
  * is accepted (kovo-dispatch `--priority` / `--merge-priority`, DAG `priority` / `mergePriority`, the queue CLI,

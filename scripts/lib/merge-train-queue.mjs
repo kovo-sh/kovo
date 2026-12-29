@@ -111,7 +111,7 @@ const pidAliveIn =
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * Oldest = `queueAgeStart` (merge-train-first-enqueue.mts): a conflict repair keeps its place, a gate failure does not.
  * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules);
- * a head claim is led by the fix of a post-merge P0 past its resolve target (merge-train-overdue-p0.mts).
+ * a batch is led by the fix of a post-merge P0 past its resolve target (merge-train-overdue-p0.mts).
  * A queued `fix-p0-<id>` ticket whose P0 closed meanwhile is settled SUPERSEDED, never claimed.
  * Open post-merge reviews never hold a claim (`DECISION: REVIEW-LIMIT-2`): they block release cuts only.
  * `criticalOnly`: claim only `critical` tickets of that scope (merge-train-critical-scope.mts): the critical lane
@@ -214,7 +214,7 @@ export function dequeueReadyBatch({
 /**
  * The batch a claim makes of `tickets` on `q` (claims nothing; writes only `q.batchCeiling`): the highest lane's
  * tickets, oldest first, of one class and gate lane, cut to that pass-rate lane's own batch size and to `max`, less the
- * `joined` tickets already in it. A head batch (no `joined`) is led by its overdue P0 fixes (`overdue`).
+ * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
 function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
   const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
@@ -222,7 +222,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
   const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
   const activeDrum = drumLane.activeDrumId(drum)
   const usual = lane.selectPriorityBatch(queued, lane.queueLastLane(q), Infinity, aging, activeDrum)
-  const fixes = role.kind === 'head' && !joined ? queued : []
+  const fixes = joined ? [] : queued
   const overdue = overdueP0Tickets(fixes, size.failedHeads(q.entries), now(), env)
   const sel =
     overdue.kind === 'known'

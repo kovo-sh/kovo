@@ -1,6 +1,6 @@
 /**
  * Overdue post-merge P0s (P0-FIX-ORDER a): which queued tickets carry a fix for an open P0 past its resolve target.
- * merge-train-priority.mts `leadWithOverdueP0` lets them lead the next head batch. Queue order only: a post-merge P0 is
+ * merge-train-priority.mts `leadWithOverdueP0` lets them lead the next batch. Queue order only: a post-merge P0 is
  * still no emergency (STRICT-CRITICAL), so no lane, gate, review or red-lock rule reads this.
  */
 import {

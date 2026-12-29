@@ -318,7 +318,7 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     assert.deepEqual(f.claim().branches, ['agents/rest1'])
   })
 
-  test('a P0 at the target or younger leaves the usual order, and so does a stacked candidate', t => {
+  test('a P0 at the target or younger leaves the usual order; an overdue one leads a stacked candidate too', t => {
     const f = train(t)
     f.p0(OPEN_ID, POST_MERGE_P0_RESOLVE_TARGET_MS / MIN)
     f.add('agents/rest1', 1, 50, REST)
@@ -332,7 +332,7 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     s.add('agents/rest1', 1, 50, REST)
     s.add('agents/k-fix', 3, 10, { ...KERNEL, p0s: [OPEN_ID] })
     const stacked = s.claim({ role: { kind: 'stacked', on: 'kernel' } })
-    assert.deepEqual(stacked.branches, ['agents/rest1'])
+    assert.deepEqual(stacked.branches, ['agents/k-fix'])
   })
 
   test('a waiting critical ticket still goes first', t => {
