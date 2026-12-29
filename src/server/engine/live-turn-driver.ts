@@ -9,35 +9,24 @@
  * failover hop re-routes through the shared circuit (a profile cooled mid-turn is skipped in 0ms), and a
  * stall trip preempts sibling attempts still waiting on the same profile without any streamed content.
  */
-import { normalizeContext, type Tool } from '@earendil-works/pi-ai'
-import {
-  overflowHalveWindow, type ProviderCallPurpose, providerOptionsFor, resolveProviderRuntimePolicy,
-} from '../provider-runtime-policy.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import { normalizeContext } from '@earendil-works/pi-ai'
+import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
+import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
-import {
-  createTelemetryEmitter, defaultTransportRetryBaseMs, noProviderTestSeams, type ProviderTestSeams,
-} from '../runtime/llm/provider-core-options.ts'
+import { createTelemetryEmitter, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import { buildProviderModel, openProfileStream, type OpenProfileStream } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
 import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
-import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
-import type { Run, Store } from '../store.ts'
-import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
+import { createKvPrefixGuard } from './live-turn-kv-prefix.ts'
 import { createCassetteRecorder } from './cassette.ts'
 import { outsizesOverflow } from '../runtime/llm/model-pool.ts'
-import { computeProviderRetryBackoffMs, shouldRetryProviderTransport } from '../runtime/llm/retry-backoff.ts'
+import { shouldRetryProviderTransport } from '../runtime/llm/retry-backoff.ts'
 import { v9SessionKey } from './v9-session-key.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
 import { attachTurnStopReason, turnStopReasonOf } from './turn-stop-reason.ts'
-import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
-import {
-  FINISH_SCAN_PI_TOOL, MESSAGE_WORKER_PI_TOOL, requestsCoordinatorTools, SPAWN_WORKER_PI_TOOL, STOP_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
-} from './coding-swarm/coordinator-tool-surface.ts'
 import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
@@ -54,11 +43,9 @@ import {
   emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
-import type { HostRuntime, HostTimer } from '../core/fx/host-runtime.ts'
-import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
-import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
+import type { HostTimer } from '../core/fx/host-runtime.ts'
+import type { LlmSpendLedger } from './llm-spend-ledger.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
-import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 import {
   createServedCallOrigins, TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, toV9PiMessages, turnWireOrigin, type ServedCallOrigins,
 } from './live-turn-call-ids.ts'
@@ -67,101 +54,25 @@ import { LLM_COUNTERS } from '../core/ports/llm-telemetry.ts'
 import {
   type AssistantContentPart, createLlmTurnTally, extractActionsFromContent, type LlmTurnTally,
 } from './live-turn-output.ts'
-import { resolveV9TurnTimeouts, type V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
+import { resolveV9TurnTimeouts } from './live-turn-timeouts.ts'
+import { resolveCassetteOrigins, toCircuitFailureKind, waitSingleProfileRetry } from './live-turn-attempt-support.ts'
+import {
+  ASSISTANT_OUTPUT_TRUNCATED_COUNTER, ASSISTANT_TEXT_PRESERVED_COUNTER, bumpTraceCounter, CASSETTE_RECORD_DROPPED_COUNTER,
+  createTurnDriverSubstrate, type V9TurnDriverDeps,
+} from './live-turn-driver-deps.ts'
+import {
+  isOneShotPlannerRequest, noteToolSurface, option7ActiveTools, type Option7SurfaceTurnRequest,
+} from './live-turn-tool-surface.ts'
 import { LLM_REPLAY_ARGS_WIRE_COERCED_COUNTER, LLM_REPLAY_PARTS_PRESERVED_COUNTER } from './assistant-parts-codec.ts'
 
-export interface V9TurnDriverMetrics {
-  costUsd: number
-  tokens: number
-  terminationReason: 'completed' | 'budget_exhausted' | 'timed_out' | 'aborted'
-  /** Immutable messages[0..1] KV-cache prefix telemetry (`kvPrefixHash`, `kvPrefixStable`, `kvPrefixMutations` must stay 0). */
-  kvPrefix?: KvPrefixTelemetry
-  /** Live-trace counters (C17-E2 `swarm.turn.assistant_text_preserved`: sent turns whose history replayed Flash's own prose). */
-  traceCounters?: Record<string, number>
-}
-
-/** C17-E2 live-trace counter key. */
-export const ASSISTANT_TEXT_PRESERVED_COUNTER = 'swarm.turn.assistant_text_preserved'
-/** Live-trace counter: a served turn the cassette recorder refused (write failure / unredactable secret). */
-export const CASSETTE_RECORD_DROPPED_COUNTER = 'cassette.record_dropped'
-/** Live-trace counter: durable-transcript thinking prose clipped at its run-safety ceiling (replay stays verbatim). */
-export const ASSISTANT_OUTPUT_TRUNCATED_COUNTER = 'swarm.turn.assistant_output_truncated'
-
-export interface V9TurnDriverDeps {
-  readonly storage: Store
-  /** The run's clock + timer source: every guard, backoff, cooldown and stamp of a turn. */
-  readonly runtime: HostRuntime
-  /** Transport seams of the provider wire (default `noProviderTestSeams`: the egress gateway). */
-  readonly providerSeams?: ProviderTestSeams
-  readonly signal: AbortSignal
-  readonly run: Run
-  readonly pool: readonly ResolvedModelProfile[]
-  readonly secrets: readonly NamedSecret[]
-  readonly metrics: V9TurnDriverMetrics
-  /** The run's ONE stall-credited horizon: the driver credits discarded provider waits onto it and reads it live. */
-  readonly horizon: StallCreditedRunTimeHorizon
-  readonly turnTimeouts?: V9TurnTimeoutOverrides
-  readonly checkRunLimit: () => V9TurnDriverMetrics['terminationReason'] | null
-  readonly assertRunLimit: () => void
-  /** Caller-owned provider tool surface (`kovo seed synthesize`); absent: `OPTION7_PI_TOOLS` (every scan caller). */
-  readonly tools?: readonly Tool[]
-  /** What the turns are for, when the tool surface does not say it (a one-shot judge offering its report tool). */
-  readonly purpose?: ProviderCallPurpose
-  /**
-   * Re-sends of one turn to the same profile: a lone profile's transient failures (absent: until the run horizon ends), or
-   * a multi-profile pool's peak-load rejections (absent: one).
-   */
-  readonly maxTransportRetries?: number
-  /** Provider state shared with the sibling drivers of one pass; absent: this driver's own. */
-  readonly substrate?: TurnDriverSubstrate
-}
-
-/** What concurrent drivers of one pass must agree on: who is in flight, which profiles are dead, and unpersisted spend. */
-export interface TurnDriverSubstrate {
-  readonly inFlight: Map<string, Set<InFlightAttempt>>
-  /** Auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
-  readonly hardFailed: HardFailedProfiles
-  readonly spend: LlmSpendLedger
-}
-
-export function createTurnDriverSubstrate(
-  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'runtime' | 'metrics'>,
-): TurnDriverSubstrate {
-  return {
-    inFlight: new Map(),
-    hardFailed: new HardFailedProfiles(deps.runtime),
-    spend: createLlmSpendLedger(deps.storage, deps.run.id, f => bumpTraceCounter(deps, LLM_SPEND_PERSIST_FAILED_COUNTER, f)),
-  }
-}
-
-/** True for empty-tool turns whose prompts must never poison normal exploration turns. */
-export function isOneShotPlannerRequest(req: Pick<Option7TurnRequest, 'asset' | 'toolNames'>): boolean {
-  return req.toolNames.length === 0
-}
-
-/**
- * Provider tool schemas the live driver can offer: the coding swarm's `CODING_SWARM_TOOLS` surface plus every Coordinator
- * tool (`COORDINATOR_SWARM_TOOLS`), in provider shape. A turn is offered only the schemas it names, so worker sessions
- * (`bash`) keep a byte-identical tool list. `scripts/check-seam-reachability.ts` fails any element outside both lists
- * and any Coordinator schema missing here (`stripped_coordinator_tool`).
- */
-export const OPTION7_PI_TOOLS: readonly Tool[] = [
-  CODING_SWARM_BASH_PI_TOOL, SPAWN_WORKER_PI_TOOL, WAIT_FOR_WORKERS_PI_TOOL, MESSAGE_WORKER_PI_TOOL, STOP_WORKER_PI_TOOL,
-  FINISH_SCAN_PI_TOOL,
-]
-/** Live-trace counter: a turn requested a tool name with no `OPTION7_PI_TOOLS` schema (dropped from the provider turn). */
-export const UNDECLARED_TOOL_DROPPED_COUNTER = 'swarm.turn.undeclared_tool_dropped'
-/** Live-trace counter: a Coordinator session turn (its surface requested >= 1 `COORDINATOR_SWARM_TOOLS` schema). */
-export const COORDINATOR_TURN_COUNTER = 'swarm.turn.coordinator_surface'
-
-/** Turn request served by the live driver; `toolNames` are offered verbatim (`expand` admits only `false`). */
-export interface Option7SurfaceTurnRequest extends Option7TurnRequest { readonly expand?: false }
-/** Provider tool schemas offered on one turn (`declared` schemas filtered by the turn surface; empty turn => none). */
-export function option7ActiveTools(toolNames: readonly string[], declared: readonly Tool[] = OPTION7_PI_TOOLS): Tool[] {
-  const allowed = new Set(toolNames)
-  return declared.filter(t => allowed.has(t.name))
-}
-
+export {
+  ASSISTANT_OUTPUT_TRUNCATED_COUNTER, ASSISTANT_TEXT_PRESERVED_COUNTER, CASSETTE_RECORD_DROPPED_COUNTER,
+  createTurnDriverSubstrate, type TurnDriverSubstrate, type V9TurnDriverDeps, type V9TurnDriverMetrics,
+} from './live-turn-driver-deps.ts'
+export {
+  COORDINATOR_TURN_COUNTER, isOneShotPlannerRequest, OPTION7_PI_TOOLS, option7ActiveTools, type Option7SurfaceTurnRequest,
+  UNDECLARED_TOOL_DROPPED_COUNTER,
+} from './live-turn-tool-surface.ts'
 export { v9SessionKey } from './v9-session-key.ts'
 export { resolveV9TurnTimeouts, type V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
 export { extractActionsFromContent, type LlmTurnCounters, readTurnLlmCounters } from './live-turn-output.ts'
@@ -169,39 +80,6 @@ export { extractActionsFromContent, type LlmTurnCounters, readTurnLlmCounters } 
 /** Prompt-token estimate of one request (BPE prior); feeds the prefill-aware first-event window. */
 const estimateRequestTokens = (messages: readonly ContextMessage[]): number =>
   messages.reduce((n, m) => n + estimatePromptTokens(m.content), 0)
-
-/** Durable run event carrying C17 live-trace counters (`metrics.traceCounters`). */
-const TRACE_COUNTER_EVENT = 'v9.turn.trace_counter'
-
-/**
- * Bump a C17 live-trace counter on `metrics.traceCounters` and surface it as a durable {@link TRACE_COUNTER_EVENT}: every
- * truncation (rare; carries the clipped field) and every power-of-two milestone of other counters (log-bounded volume).
- */
-function bumpTraceCounter(
-  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'metrics'>, key: string, detail: Readonly<Record<string, unknown>> = {},
-): void {
-  const counters = deps.metrics.traceCounters ??= {}
-  const count = counters[key] = (counters[key] ?? 0) + 1
-  if (key !== ASSISTANT_OUTPUT_TRUNCATED_COUNTER && (count & (count - 1)) !== 0) return
-  try {
-    const message = `Option 7 v9 live-trace counter ${key} reached ${count}.`
-    deps.storage.event(deps.run.id, TRACE_COUNTER_EVENT, message, { key, count, ...detail, counters: { ...counters } })
-  } catch { /* telemetry is additive; the counter on metrics.traceCounters stays authoritative */ }
-}
-
-/** Count a turn's tool surface once per logical turn: Coordinator sessions and requested-but-undeclared tool names. */
-function noteToolSurface(deps: V9TurnDriverDeps, toolNames: readonly string[]): void {
-  if (requestsCoordinatorTools(toolNames)) bumpTraceCounter(deps, COORDINATOR_TURN_COUNTER)
-  const declared = new Set((deps.tools ?? OPTION7_PI_TOOLS).map(t => t.name))
-  const dropped = toolNames.filter(n => !declared.has(n))
-  if (dropped.length > 0) bumpTraceCounter(deps, UNDECLARED_TOOL_DROPPED_COUNTER, { dropped })
-}
-
-function toCircuitFailureKind(typed: ProviderFailureError | null): ProviderCircuitFailureKind {
-  if (!typed) return 'other'
-  if (typed.kind === 'stall') return 'stall_timeout'
-  return typed.kind
-}
 
 interface CandidateAttemptOutcome {
   readonly ok: boolean
@@ -406,52 +284,6 @@ async function runCandidateAttempt(
     attempt.maxEventLoopDelayMs = opened?.attempt.loopDelay.maxMs() ?? null
     hardTimer?.dispose()
   }
-}
-
-/**
- * Single-profile re-send backoff: the shared transport backoff (`computeProviderRetryBackoffMs`, indexed by the retry
- * number) floored under the provider's clamped `Retry-After`, then clamped to the run horizon. Aborts end the wait
- * early; the loop head re-checks run limits. Returns the milliseconds waited.
- */
-async function waitSingleProfileRetry(
-  deps: V9TurnDriverDeps, req: Option7TurnRequest, profileId: string, kind: ProviderCircuitFailureKind,
-  retryAfterMs: number | null, retry: number,
-): Promise<number> {
-  const { random } = defaultRuntimeEnv()
-  const backoffMs = computeProviderRetryBackoffMs({ attempt: retry, baseMs: defaultTransportRetryBaseMs, random })
-  const hintedMs = retryAfterMs === null ? 0 : computeProviderRetryBackoffMs({ retryAfterMs, attempt: retry, baseMs: 0, random })
-  const waitMs = Math.max(0, Math.min(Math.max(backoffMs, hintedMs), deps.horizon.remainingMs()))
-  if (retryAfterMs !== null) {
-    try {
-      const message = `Option 7 v9 honoring Retry-After ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`
-      deps.storage.event(deps.run.id, 'v9.option7.provider_retry_after', message, {
-        assetId: req.asset.assetId, turn: req.turn, profileId, failureKind: kind, retryAfterMs, waitMs,
-      })
-    } catch { /* telemetry is additive */ }
-  }
-  if (waitMs <= 0) return 0
-  const signal = AbortSignal.any(req.signal ? [deps.signal, req.signal] : [deps.signal])
-  try {
-    await deps.runtime.sleep(waitMs, signal)
-  } catch (err) {
-    if (!signal.aborted) throw err
-  }
-  return waitMs
-}
-
-function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
-  const out: string[] = []
-  const add = (raw: string): void => {
-    try { const o = new URL(raw).origin.toLowerCase(); if (!out.includes(o)) out.push(o) } catch { /* ignore */ }
-  }
-  try {
-    const project = (deps.storage as { project?: (id: string) => { seeds?: readonly string[] } | undefined }).project?.(deps.run.projectId)
-    for (const seed of project?.seeds ?? []) add(seed)
-  } catch { /* minimal mock store */ }
-  const approved = new Set(deps.run.approved ?? [])
-  const cands = (deps.run.candidates ?? []).filter(c => approved.size === 0 || approved.has(c.id))
-  for (const origin of cands.map(c => c.origin).sort()) add(origin)
-  return out
 }
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */

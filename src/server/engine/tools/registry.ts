@@ -1,6 +1,6 @@
 /**
  * The live turn driver's action contract (C38 W3). The only model-facing tool schema is the coding swarm's `bash`
- * (`coding-swarm/tool-surface.ts` `CODING_SWARM_TOOLS`, offered by `live-turn-driver.ts` `OPTION7_PI_TOOLS`); the
+ * (`coding-swarm/tool-surface.ts` `CODING_SWARM_TOOLS`, offered by `live-turn-tool-surface.ts` `OPTION7_PI_TOOLS`); the
  * driver decodes each provider tool call into an `InvestigatorAction` and synthesizes a `complete` settle action for a
  * text-only reply. Every Option-7 / C17 schema (`http_send`, `verify_finding`, `run_sandbox_script`, `spawn_worker`,
  * `read_source`, `code_graph`, `emit_blueprint`, ...) is retired: no provider turn can offer them.

@@ -22,7 +22,7 @@
  *      unresolved_schema    — a `CODING_SWARM_TOOLS` / `OPTION7_PI_TOOLS` element whose `name` cannot be statically
  *                             resolved.
  *      undeclared_driver_tool — a provider schema the live turn driver can offer (`OPTION7_PI_TOOLS` in
- *                             `src/server/engine/live-turn-driver.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
+ *                             `src/server/engine/live-turn-tool-surface.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
  *                             dead / retired tool schema can never sneak back onto a provider turn) nor a Coordinator
  *                             schema (`COORDINATOR_SWARM_TOOLS` in `coding-swarm/coordinator-tool-surface.ts`).
  *      stripped_coordinator_tool — a `COORDINATOR_SWARM_TOOLS` schema missing from `OPTION7_PI_TOOLS` (the live driver
@@ -62,7 +62,7 @@ const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]s$/
 const SKIP_DIRS: ReadonlySet<string> = new Set(['node_modules', 'dist', 'build', '.git', 'tests', '__tests__'])
 
 export const TOOL_SURFACE_FILE = 'src/server/engine/coding-swarm/tool-surface.ts'
-export const LIVE_DRIVER_FILE = 'src/server/engine/live-turn-driver.ts'
+export const LIVE_DRIVER_FILE = 'src/server/engine/live-turn-tool-surface.ts'
 export const LIVE_DRIVER_SCHEMA_CONST = 'OPTION7_PI_TOOLS'
 export const COORDINATOR_TOOL_SURFACE_FILE = 'src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 export const COORDINATOR_SCHEMA_CONST = 'COORDINATOR_SWARM_TOOLS'
