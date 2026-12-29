@@ -7,14 +7,21 @@
  * primitive: own commits, revert-aware, or the train's MERGED record of that exact tip). Otherwise the train's ticket
  * for the heal branch decides, at whatever head it stands: the enqueue's formatting commit and the train's sibling
  * rebase both move a ticket past the head that was handed over (2026-12-29). A live ticket (queued / in_flight, or
- * `landed` on the train with the push not fetched yet) is still in flight; any other state, or no ticket at all, is
- * rejected and the run heals on. Every move takes the branch ref along, so a `landed` ticket at another head than the
+ * `landed` on the train with the push not fetched yet) is still in flight; so is a `failed` one whose branch a live
+ * repair owner holds (`readRepairOwner`, the claim the orphan sweep and every repair dispatch take): the repair pushes a
+ * new head under the same ticket. An owner that cannot be read counts as live, one HEAL_REPAIR_OWNER_UNREADABLE line per
+ * tick, until the ticket stood for the repair waiters' own deadline (MERGE_LOCK_TIMEOUT_MS). Any other state, or no
+ * ticket at all, is rejected and the run heals on. Every move takes the branch ref along, so a `landed` ticket at another head than the
  * branch's tip is an earlier handoff of a reused branch: no ticket of this one. An unreadable queue is a fault: no
  * verdict, never a second dispatch over a heal that may still land.
  */
 import { MERGE_TRAIN_QUEUE_CLI } from './ci-heal-enqueue.mts'
 import { HEAL_ALREADY_ON_MAIN } from './ci-heal-state.mts'
+import { MERGE_LOCK_TIMEOUT_MS } from './kovo-dispatch-merge-lock.mjs'
+import { type RepairOwner, readRepairOwner } from './kovo-dispatch-repair-claim.mts'
 import { type LandingRecord, landedOnMain, spawnGitRun } from './landed-on-main.mts'
+import { assertNever } from './merge-infra-verdict.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 
 interface ExecResult {
   readonly code: number
@@ -38,12 +45,18 @@ export interface TrainTicketFate {
   readonly sha: string | null
   readonly state: string | null
   readonly status: string | null
+  readonly updatedAt: string | null
 }
 
 export type HealHandoffFate =
   | { readonly kind: 'none' }
   | { readonly kind: 'landed'; readonly via: string; readonly branch: string }
-  | { readonly kind: 'in_train'; readonly ticket: TrainTicketFate }
+  /** `repair`: the owner repairing a `failed` ticket's branch; null: the train itself still holds the ticket. */
+  | {
+      readonly kind: 'in_train'
+      readonly ticket: TrainTicketFate
+      readonly repair: RepairOwner | null
+    }
   | { readonly kind: 'rejected'; readonly tickets: readonly TrainTicketFate[] }
   | { readonly kind: 'fault'; readonly detail: string }
 
@@ -78,6 +91,7 @@ interface QueueEntry {
   readonly sha?: unknown
   readonly state?: unknown
   readonly status?: unknown
+  readonly updatedAt?: unknown
 }
 
 /** The queue `status` CLI's last stdout line is the queue JSON document (`{ schema, entries }`). */
@@ -120,7 +134,42 @@ function ticketFor(
   const earlier = newest?.state === 'landed' && tip !== undefined && newest.sha !== tip
   const e = earlier ? undefined : newest
   const str = (v: unknown) => (typeof v === 'string' ? v : null)
-  return { branch, sha: shaOf(e?.sha), state: str(e?.state), status: str(e?.status) }
+  return {
+    branch,
+    sha: shaOf(e?.sha),
+    state: str(e?.state),
+    status: str(e?.status),
+    updatedAt: str(e?.updatedAt),
+  }
+}
+
+/** The live (or, within the deadline, unreadable) owner repairing a `failed` ticket's branch; null: nobody does. */
+function repairOwnerOf(
+  t: TrainTicketFate,
+  env: NodeJS.ProcessEnv,
+  say: (line: string) => void,
+): RepairOwner | null {
+  if (t.state !== 'failed') return null
+  const owner = readRepairOwner(streamKeyOf(t.branch), env)
+  switch (owner.kind) {
+    case 'holding':
+    case 'between_passes':
+      return owner
+    case 'ended':
+    case 'unclaimed':
+      return null
+    case 'unreadable': {
+      // A ticket without a readable clock is past it: a wait is never unbounded.
+      const pending = Date.now() - Date.parse(t.updatedAt ?? '') < MERGE_LOCK_TIMEOUT_MS
+      say(
+        `HEAL_REPAIR_OWNER_UNREADABLE branch=${t.branch} failed_at=${t.updatedAt ?? '-'} ` +
+          `deadline_h=${MERGE_LOCK_TIMEOUT_MS / 3_600_000} verdict=${pending ? 'pending' : 'rejected'} ${owner.detail}`,
+      )
+      return pending ? owner : null
+    }
+    default:
+      return assertNever(owner)
+  }
 }
 
 /**
@@ -129,12 +178,17 @@ function ticketFor(
  */
 export function healHandoffFate({
   exec,
+  env,
+  say,
   root,
   branch,
   failedHead,
   rs,
 }: {
   exec: Exec
+  /** Names the state dir of the repair claims. */
+  env: NodeJS.ProcessEnv
+  say: (line: string) => void
   root: string
   branch: string
   failedHead: string
@@ -175,7 +229,12 @@ export function healHandoffFate({
   }
   const tickets = [...enqueued].map(b => ticketFor(read, b, tips.get(b)))
   const live = tickets.find(inTrain)
-  return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
+  if (live) return { kind: 'in_train', ticket: live, repair: null }
+  for (const ticket of tickets) {
+    const repair = repairOwnerOf(ticket, env, say)
+    if (repair) return { kind: 'in_train', ticket, repair }
+  }
+  return { kind: 'rejected', tickets }
 }
 
 export type HandFixes =

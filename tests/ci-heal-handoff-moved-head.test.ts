@@ -1,7 +1,8 @@
 /**
  * A CI heal handed to the merge train stays in flight when its ticket head moves: the enqueue autofix commits an oxfmt
  * fix on top of the heal, or the train rebases the ticket onto a new main. The next `ci-auto-heal --heal` tick must
- * wait on that live ticket, never read it as rejected and dispatch a second heal worker.
+ * wait on that live ticket, never read it as rejected and dispatch a second heal worker. A failed ticket whose branch a
+ * live repair owner holds (its stream claim) is still pending too; without a live owner it is rejected as before.
  * Real processes: scripts/ci-auto-heal.mjs and the real merge-train-queue.mjs CLI (its pre-enqueue check is unplaced on
  * a pool with no local node, so it defers) against a sandbox git repo; only `gh` and kovo-dispatch.mjs are stubs. No network.
  */
@@ -13,6 +14,8 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { acquireRepairClaim, repairClaimPath } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import { MERGE_LOCK_TIMEOUT_MS } from '../scripts/lib/kovo-dispatch-merge-lock.mjs'
 import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
 import { dequeueReadyBatch } from '../scripts/lib/merge-train-queue.mjs'
 import { readQueue, withQueue } from '../scripts/lib/merge-train-queue-store.mts'
@@ -132,7 +135,7 @@ function sandbox(t: TestContext, fixText: string) {
   )
   const queueFile = join(state, 'merge-train-queue.json')
   return {
-    ...{ git, commit, head, healSha, queueFile },
+    ...{ git, commit, head, healSha, queueFile, env },
     /** One `--heal` tick (async: the cases run concurrently). */
     async heal() {
       const cli = join(REPO_ROOT, 'scripts/ci-auto-heal.mjs')
@@ -233,5 +236,67 @@ describe('a handed-off CI heal whose ticket head moved', { concurrency: true }, 
     const next = await sb.heal()
     assert.deepEqual([next.json.status, next.json.attempt], ['HEAL_ENQUEUED', 2], next.why)
     assert.equal(sb.dispatches(), 2)
+  })
+})
+
+/** A handed-off heal whose ticket the train failed, with the next heal worker's new commit ready to enqueue. */
+async function failedHeal(t: TestContext) {
+  const sb = sandbox(t, FORMATTED)
+  const first = await sb.heal()
+  assert.equal(first.json.status, 'HEAL_ENQUEUED', first.why)
+  const failure = { status: 'GATE_FAILED', reason: 'gate', mainSha: sb.head }
+  assert.equal(markFailed(HEAL_BRANCH, sb.healSha, { file: sb.queueFile, ...failure }), true)
+  const stream = `ci-heal-${RUN}`
+  const claim = repairClaimPath(stream, sb.env)
+  const healsAgain = async () => {
+    sb.git('checkout', '-q', HEAL_BRANCH)
+    sb.commit('scripts/fix2.mts', FORMATTED)
+    sb.git('checkout', '-q', 'main')
+    const next = await sb.heal()
+    assert.deepEqual([next.json.status, next.json.attempt], ['HEAL_ENQUEUED', 2], next.why)
+    assert.equal(sb.dispatches(), 2)
+    return next
+  }
+  return { ...sb, stream, claim, healsAgain }
+}
+
+describe('a failed CI heal ticket under repair', { concurrency: true }, () => {
+  it('is pending while the repair owner holds the claim or lives between passes, rejected once it ended', async t => {
+    const sb = await failedHeal(t)
+    const owner = acquireRepairClaim(sb.stream, { env: sb.env })
+    assert.ok(owner)
+    for (const kind of ['holding', 'between_passes']) {
+      if (kind === 'between_passes') owner.release()
+      const next = await sb.heal()
+      assert.equal(next.json.status, 'NOOP_HEAL_ENQUEUED', next.why)
+      assert.deepEqual(next.json.repair, { kind, pid: String(process.pid) }, next.why)
+      assert.equal(sb.dispatches(), 1, 'no second worker beside the live repair')
+    }
+    const ended = Number(
+      execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }),
+    )
+    writeFileSync(`${sb.claim}.holder`, `pid=${ended}\n`)
+    await sb.healsAgain()
+  })
+
+  it('an unreadable owner is pending with a log line, until the repair waiters deadline', async t => {
+    const sb = await failedHeal(t)
+    mkdirSync(dirname(sb.claim), { recursive: true })
+    writeFileSync(sb.claim, '')
+    writeFileSync(`${sb.claim}.holder`, 'torn')
+    const next = await sb.heal()
+    assert.equal(next.json.status, 'NOOP_HEAL_ENQUEUED', next.why)
+    assert.match(
+      next.why,
+      /HEAL_REPAIR_OWNER_UNREADABLE .*verdict=pending .*malformed holder record/,
+    )
+    assert.equal(sb.dispatches(), 1)
+    withQueue(sb.queueFile, q => {
+      const e = q.entries.find(x => x.branch === HEAL_BRANCH)
+      assert.ok(e)
+      e.updatedAt = new Date(Date.now() - MERGE_LOCK_TIMEOUT_MS).toISOString()
+    })
+    const late = await sb.healsAgain()
+    assert.match(late.why, /HEAL_REPAIR_OWNER_UNREADABLE .*verdict=rejected/)
   })
 })

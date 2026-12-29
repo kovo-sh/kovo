@@ -30,7 +30,7 @@
  * landing record is inconsistent (a landing merges in another landed ticket's head, a head two tickets claim), the
  * bisect isolates a ticketless direct commit (`direct_commit_culprit`: probed like any landing, never reverted),
  * the red sha is not red / the bound is not green now, the current head is no longer red (`head_healed`: CI healed
- * main after the lock, logged as `RED_REVERT_SKIPPED`), any probe is ambiguous / inconclusive (the break cannot be isolated to
+ * main after the lock, logged as `RED_REVERT_SKIPPED`; the lock is cleared once all it names passes there), any probe is ambiguous / inconclusive (the break cannot be isolated to
  * ONE landing), the culprit touches the kernel lane (`src/server/kernel/**` or a kernel-manifest
  * file: a revert is a kernel diff that needs independent review), the revert conflicts, the revert branch already
  * exists, or the gate does not land it (a transient gate verdict, merge lock busy / base moved, is re-run within the
@@ -140,7 +140,7 @@ export interface RedRevertDeps {
    * runs off the daemon's event loop (signals, watch wakes and timers stay live for the whole gate).
    */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
-  /** The clear of a landing whose gate child left no verdict (else merge-batch's own post-landing step clears). */
+  /** The clear of a landing whose gate child left no verdict, or of a healed head (else merge-batch's own step clears). */
   readonly clearProvenLock: ClearProvenLock
   /** Budget for re-running a transient gate verdict (merge-train-terminal-state.mts): the merge-lock wait budget. */
   readonly landingWait: TransientWait
@@ -478,10 +478,13 @@ export function settleOwedReopen(d: ReopenIo & Pick<RedRevertDeps, 'stateDir'>):
 /**
  * The lock's red sha is history: a lock can outlive a CI heal. Re-probe the failing tests on the head the revert would
  * be built on (the bisect already confirmed `red` itself in this attempt). Green -> RED_REVERT_SKIPPED + head_healed
- * (fail closed: no revert onto a green main, the lock owner clears it); ambiguous / inconclusive -> fail closed.
+ * (no revert onto a green main): whatever healed it left the lock, and this attempt is the lock's last, so the lock is
+ * cleared here once everything it names passes on that head (`clearProvenLock`; no verdict: the proof stays owed).
+ * Ambiguous / inconclusive -> fail closed.
  */
 async function requireHeadStillRed(
   d: RedRevertDeps,
+  lockToken: string,
   head: string,
   red: string,
   files: readonly string[],
@@ -491,9 +494,10 @@ async function requireHeadStillRed(
   const p = await probe(d, head, files)
   if (p.kind === 'green') {
     d.log(`RED_REVERT_SKIPPED reason=head_healed head=${head}`)
+    const cleared = await d.clearProvenLock(cur => cur.token === lockToken, head)
     throw new FailClosed(
       'head_healed',
-      `${d.base} head ${short(head)} passes ${files.join(',')} (red at ${short(red)}): no revert`,
+      `${d.base} head ${short(head)} passes ${files.join(',')} (red at ${short(red)}): no revert, lock_cleared=${cleared}`,
       culprit,
     )
   }
@@ -534,7 +538,7 @@ async function revertCulprit(
       `ticket=${landing.ticket.branch}`,
   )
   const head = mustGit(d.repo, ['rev-parse', '--verify', `refs/heads/${d.base}^{commit}`])
-  await requireHeadStillRed(d, head, red, base.tests, culprit)
+  await requireHeadStillRed(d, lockToken, head, red, base.tests, culprit)
   const changed = changedPathsOf(mustGit(d.repo, changedPathsArgv(landing.pre, culprit)))
   const kernel = kernelFiles(d, [culprit, head], changed)
   if (kernel.length)
@@ -629,7 +633,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
         ? '(stop signal: retried on the next wake)'
         : rec.outcome === 'INFRA_RETRY'
           ? `attempt=${rec.attempt} (infra fault: retried at ${rec.retryAt})`
-          : '(train stays idle on the lock)'
+          : '(no revert; the train idles while the lock stays)'
     d.log(`RED_REVERT_${rec.outcome} reason=${fc.reason} detail=${fc.detail} ${then}`)
   } finally {
     flock.release()

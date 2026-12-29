@@ -13,6 +13,8 @@
  *   - No verdict (an infra fault, a stopping daemon, a killed process) leaves the proof owed in
  *     `main-red-proof.json` beside the lock: the train's red-lock wake runs it again after a backoff
  *     (merge-train-red-fix-forward.mts `reproveLanding`), so a passing fault never idles a green main.
+ *   - A landing outside the train owes its proof too: a CI heal that landed over a waived lock never clears it, it
+ *     records the proof (`deferRedLockProof`, ci-heal-job.mts) and the same wake settles it.
  *   - The clear is bound to the exact text that was proven: a lock re-stamped during the re-run stays.
  *   - A lock that names no test and no check (an operator hold under the operator's own `--clear-red-lock`) has nothing
  *     to re-run: the waiver alone clears it.
@@ -151,18 +153,25 @@ function owe(io: PendingIo, lock: RedLock, sha: string, attempt: number, delayMs
   }
 }
 
-/** How many proofs of this exact lock on `sha` already ended without a verdict (an unreadable record counts none). */
-function priorAttempts(io: PendingIo, lock: RedLock, sha: string): number {
+/** The proof of this exact lock owed on `sha` (null: none, another landing's, or an unreadable record). */
+function owedOn(io: PendingIo, lock: RedLock, sha: string): PendingRedLockProof | null {
   try {
     const p = pendingRedLockProof(io.lockFile, lock)
-    return p?.sha === sha ? p.attempt : 0
+    return p?.sha === sha ? p : null
   } catch (err) {
     io.say(`RED_LOCK_PROOF_UNREADABLE lock=${lock.token} ${errText(err)}`)
-    return 0
+    return null
   }
 }
 
-/** A landing whose proof cannot run now (the daemon is stopping): keep the lock `owns` accepts, owe the proof. */
+/** How many proofs of this exact lock on `sha` already ended without a verdict. */
+const priorAttempts = (io: PendingIo, lock: RedLock, sha: string): number =>
+  owedOn(io, lock, sha)?.attempt ?? 0
+
+/**
+ * A landing whose proof cannot run now (the daemon is stopping, or a CI heal landed it outside the train): keep the
+ * lock `owns` accepts, owe the proof. Another lock on disk: nothing is recorded.
+ */
 export function deferRedLockProof(
   io: PendingIo,
   sha: string,
@@ -208,7 +217,8 @@ export async function clearProvenRedLock(
     const cleared =
       proof.kind === 'green' &&
       clearOwnedRedLock(io.lockFile, cur => owns(cur) && cur.ino === ino && cur.text === text)
-    rmSync(pendingFile(io.lockFile), { force: true }) // a verdict: nothing is owed
+    // A verdict on `sha`: its proof is settled. One recorded meanwhile for a later landing (a CI heal) stays owed.
+    if (owedOn(io, lock, sha)) rmSync(pendingFile(io.lockFile), { force: true })
     const next = 'land the fix, or an operator clears the lock'
     if (proof.kind === 'still_red') return kept(proof.kind, proof.detail, next)
     if (!cleared)

@@ -24,6 +24,7 @@ import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { redact } from './log-redact.mts'
 import { ALREADY_FIXED_AFTER_FLAG, SHA_RE } from './kovo-dispatch-usage.mts'
 import { readRedLock } from './main-red-lock-ownership.mts'
+import { deferRedLockProof } from './main-red-lock-proof.mts'
 import {
   type ChildExit,
   type InfraVerdict,
@@ -201,7 +202,12 @@ export function detectKernelFiles({
 }
 
 /** merge-stream.sh `--json` result (its last stdout line); `{}` when it printed none, so the reason falls back to the exit. */
-function mergeStreamJson(stdout: string): { status?: unknown; reason?: unknown; log?: unknown } {
+function mergeStreamJson(stdout: string): {
+  status?: unknown
+  reason?: unknown
+  log?: unknown
+  newSha?: unknown
+} {
   const last =
     String(stdout ?? '')
       .trim()
@@ -253,6 +259,30 @@ export function stopOnRedLock(
   return { code: EXIT.BLOCKED, result: out }
 }
 
+/**
+ * The heal landed over `waiveLock` and is pushed: main may be green, but only our own gates retire that lock. Owe its
+ * proof on the landed sha (main-red-lock-proof.mts), so the standing consumer's next red-lock wake re-runs what the lock
+ * names there and clears it on a pass. Another lock on disk by now: nothing is recorded. Every line is also ONE
+ * `heal_red_lock_proof` ledger row; a proof that could not be recorded never fails the landed heal.
+ */
+function oweWaivedLockProof(tick: HealTick, job: HealJob, waiveLock: string, landedSha: unknown) {
+  const lines: string[] = []
+  const say = (line: string) => {
+    lines.push(line)
+    tick.stderr(`${line}\n`)
+  }
+  try {
+    if (typeof landedSha !== 'string' || !SHA_RE.test(landedSha))
+      throw new Error('merge-stream reported no landed sha')
+    const io = { lockFile: tick.paths.lockFile, say, now: tick.now }
+    deferRedLockProof(io, landedSha, cur => cur.token === waiveLock, 'ci_heal_landed')
+  } catch (err) {
+    say(`RED_LOCK_PROOF_UNRECORDED lock=${waiveLock} ${(err as Error).message}`)
+  }
+  if (lines.length)
+    tick.event({ type: 'heal_red_lock_proof', ...tick.base, attempt: job.attempt, lines })
+}
+
 const dispatch = (r: HealExecResult, label: string) =>
   DISPATCH_INFRA_EXIT_CODES.has(r.code)
     ? inconclusive('setup', `${label}: exit ${r.code} (dispatch unavailable)`)
@@ -266,7 +296,7 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
   const { opts, exec, remote, env, paths, root, event, base, runId, dossier, escalate } = tick
   const dispatchOpts = { ...DISPATCH_EXEC_OPTIONS, cwd: root }
   // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream skips the waived main-red.lock but leaves it in place: a
-  // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal.
+  // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal (`oweWaivedLockProof`).
   const mergeEnv = { ...process.env, ...env, KOVO_DEFER_RED_LOCK_CLEAR: '1' }
   const healBranch = `agents/${job.stream}`
   const failedHeadSha = dossier.headSha
@@ -395,6 +425,7 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
       p.timedOut ? 'push_timed_out_after_local_merge' : 'push_failed_after_local_merge',
     )
   }
+  oweWaivedLockProof(tick, job, waiveLock, mergeStreamJson(m.stdout).newSha)
   job.finish('merged', { kernelFiles: kernel.files })
   const kernelReviewed = kernel.files.length > 0
   return {
