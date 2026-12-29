@@ -35,11 +35,25 @@ export function dispatchPairsOf(url: URL): string[] {
 }
 
 /**
- * `?name=token[&...]` (sorted) of a `POST` to a script entry, else `''`. A read's query and any REST path's query
- * (`?sort=`, `?tab=`, `?filter=`) never key an operation; id-shaped, opaque and credential-shaped values never do either.
+ * Whether a path is a directory's index (`/`, `/index.php`): the one script whose name says nothing about what it serves.
+ * Any other script (`/list.php`) is a page its path already names, so a read's query only filters that page.
+ */
+const isDirectoryIndex = (pathname: string): boolean =>
+  isScriptEntry(pathname) && (pathname === '/' || pathname.split('/').at(-1)!.startsWith('index.'))
+
+/** Whether a request's query may name its action: a `POST` to any script entry, a `GET` to a directory index only. */
+function mayDispatch(method: string, pathname: string): boolean {
+  const verb = canonicalMethod(method)
+  return verb === 'POST' || (verb === 'GET' && isDirectoryIndex(pathname))
+}
+
+/**
+ * `?name=token[&...]` (sorted) of a request whose query may name its action, else `''`. A REST path's query (`?sort=`,
+ * `?tab=`, `?filter=`) never keys an operation; id-shaped, opaque and credential-shaped values never do either. No
+ * parameter name is special, so a literal `?sort=asc` on a front controller reads as a dispatch pair too.
  */
 export function dispatchQueryOf(method: string, url: URL): string {
-  const pairs = canonicalMethod(method) === 'POST' ? dispatchPairsOf(url) : []
+  const pairs = mayDispatch(method, url.pathname) ? dispatchPairsOf(url) : []
   return pairs.length === 0 ? '' : `?${pairs.join('&')}`
 }
 
