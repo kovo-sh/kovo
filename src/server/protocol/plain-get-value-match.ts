@@ -4,6 +4,7 @@
  */
 import { hasMediaType } from '../core/http/header-read.ts'
 import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
+import { htmlDomTokens } from '../core/http/html-dom-codec.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { inspectGraphqlRequestView } from './codecs/graphql.ts'
 import { isSubstantive } from './codecs/rest.ts'
@@ -72,7 +73,7 @@ export function plainGetServesNoneOf(anon: AnsweredExchange, probe: AnsweredExch
     return (
       hasMediaType(lowerHeaders(anon.res.headers), 'text/html') &&
       text.toLowerCase().includes('</html') &&
-      !showsValue(text)
+      !showsValue(servedMarkup(text))
     )
   const fields = new Set(
     slots.flatMap(s => s.rootSelections.flatMap(r => [r.field, r.responseKey])),
@@ -87,6 +88,36 @@ export function plainGetServesNoneOf(anon: AnsweredExchange, probe: AnsweredExch
       !showsValue([text, ...names, ...shown].join('\n'))
     )
   })
+}
+
+/** Elements whose content no longer tokenizes, or nests, as plain HTML: a `<style>` in there need not be a stylesheet. */
+// @syntactic-regex: lexer WHATWG HTML §13.2.6 — foreign-content roots and the select insertion mode
+const OTHER_CONTENT: ReadonlySet<string> = new Set(['svg', 'math', 'select'])
+
+/**
+ * An HTML document without what is never record content: the text of its `<style>` elements and the values of its `lang`
+ * attributes (WHATWG HTML §4.2.6, §3.2.6.2). Everything else stays as written, a `<style>` that is never closed, or that
+ * only a comment or a script spells, included; so does all that follows a start tag of {@link OTHER_CONTENT}.
+ */
+function servedMarkup(html: string): string {
+  let kept = ''
+  let from = 0
+  const cut = (at: number, length: number, instead: string): void => {
+    kept += html.slice(from, at) + instead
+    from = at + length
+  }
+  for (const token of htmlDomTokens(html).tokens) {
+    if (token.kind !== 'startTag' && token.kind !== 'rawText') continue
+    if (OTHER_CONTENT.has(token.name)) break
+    const lang = token.attributes.find(a => a.name === 'lang')
+    if (lang && lang.value !== '') {
+      const isQuoted = html[lang.at - 1] === '"' || html[lang.at - 1] === "'"
+      cut(lang.at, lang.value.length, isQuoted ? '' : '""')
+    }
+    if (token.kind === 'rawText' && token.name === 'style' && token.terminated)
+      cut(token.textStart, token.text.length, ' ')
+  }
+  return kept + html.slice(from)
 }
 
 interface ServedLeaves {
