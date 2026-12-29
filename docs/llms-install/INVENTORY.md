@@ -154,6 +154,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-28 [ref:lab-file] No Dockerfile: write one in `.kovo/`; a build that reads the database runs when the app starts. «Write one in `.kovo/`» «no lab service runs during a build»
 - S4-29 [ref:lab-file] What of `.kovo/` reaches an image: only files whose path is named, so mount test data. «Changing any other file there does not build the app again»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
+- S4-34 [ref:lab-file] What a scan can prove with which database; keep the app's own. «It cannot prove a change that only the database shows.» «Do not swap the app's database for another»
+- S4-35 [ref:lab-file] MySQL, MariaDB and MongoDB: a health check over the network and a named volume; fresh, made-up data. «The health check must pass only once the database takes connections from other containers.» «never a copy of a real one»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-32 [ref:lab-file] A seed that stops on a filled database runs once per lab data. «`sh.kovo.one-shot: 'once'`» «write no wrapper around it»
 - S4-33 [ref:lab-file] Every service such a seed writes to has a named volume; a label names the volumes when Kovo cannot tell. «Every service the seed writes to needs a named volume for its data folder» «sh.kovo.one-shot-data: 'db-data'»

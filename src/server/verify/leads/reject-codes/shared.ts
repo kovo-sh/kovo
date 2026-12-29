@@ -140,6 +140,9 @@ const KERNEL = {
   absent_control_custody_invalid: 'flash_suppliable',
   anon_refusal_varying_member_unscoped: 'inconclusive',
   anon_refusal_differs_from_absent: 'inconclusive',
+  // The probe's exact anonymous replay was refused, but not at a time that speaks for the probe (a `403` after a
+  // state-changing probe may be the spent operation's own): a replay sent first may decide it, so nothing is refuted.
+  anon_operation_undetermined: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<
     SharedOracleRejectCode | UniverseIsolationRejectCode | AbsentRefusalUndecidableReason,

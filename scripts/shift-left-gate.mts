@@ -28,6 +28,7 @@
  */
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { kernelMembership } from './check-plain-object-wire-keys.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import './lib/script-beacon.mts' // [stale-watch]
@@ -93,17 +94,20 @@ const RUN_RETENTION = 50
 const STATE_DIR = resolveKovoStateDir()
 const GATE_DIR = resolveKovoStatePath('gate')
 
-/** The 12 canonical shift-left lenses: one per real subsystem / failure-surface boundary. */
-const SHIFT_LEFT_LENSES = Object.freeze([
-  {
-    id: 'kernel-oracles',
-    scopeGlobs: ['src/server/kernel/**', 'src/server/proof-kernel/**', 'src/server/oracle-*.ts'],
-    focus:
-      'Verdict soundness: 0-FP clean-twin vetoes, oracle invariants, receipt custody, fail-closed slots.',
-  },
+interface ShiftLeftLens {
+  id: string
+  scopeGlobs: readonly string[]
+  /** `recommendedLenses` narrows `scopeGlobs` to the tracked files under them that are no kernel files. */
+  nonKernelOnly?: true
+  focus: string
+}
+
+/** The 11 canonical shift-left lenses: one per real subsystem / failure-surface boundary. */
+const SHIFT_LEFT_LENSES: readonly ShiftLeftLens[] = Object.freeze([
   {
     id: 'protocol-codecs',
     scopeGlobs: ['src/server/protocol/**'],
+    nonKernelOnly: true,
     focus:
       'Wire codec fidelity across REST / GraphQL / tRPC / next-action; operation keys and IR drift.',
   },
@@ -176,6 +180,18 @@ const SHIFT_LEFT_LENSES = Object.freeze([
       'Gates, dispatch and merge train: fail-open checks, lock races, ratchets that never fire.',
   },
 ])
+
+/** The lenses as emitted: a `nonKernelOnly` scope follows the kernel manifest; one left with no file is dropped. */
+function recommendedLenses(repo: string): ShiftLeftLens[] {
+  const isKernel = kernelMembership(repo)
+  return SHIFT_LEFT_LENSES.flatMap(lens => {
+    if (!lens.nonKernelOnly) return [lens]
+    const specs = lens.scopeGlobs.map(glob => `:(glob)${glob}`)
+    const tracked = (lib.git(repo, ['ls-files', '-z', '--', ...specs]) as string).split('\0')
+    const scopeGlobs = tracked.filter(file => file && !isKernel(file))
+    return scopeGlobs.length ? [{ ...lens, scopeGlobs }] : []
+  })
+}
 
 /** Registry + pool checks; returns the first yield reason, or null with the observed signals. */
 async function clusterYield(poolJson: string | null): Promise<Json> {
@@ -260,7 +276,7 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
     ...gateFacts,
     ...signals,
     ...bugHunt.activeLeases(o.repo),
-    recommendedLenses: SHIFT_LEFT_LENSES,
+    recommendedLenses: recommendedLenses(o.repo),
     ...bugHunt.fingerprintsByStatus(ledger),
     classFlushAlerts,
     ledger: o.ledgerPath,

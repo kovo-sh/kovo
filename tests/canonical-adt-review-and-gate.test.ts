@@ -1,14 +1,15 @@
 /**
  * Canonical type-safety review + gate: seam rules R6/R8 name the silent default-scope, `StateUniverse`-blind and
  * duplicated reject-code shapes on both surfaces (no R9, P0 bar intact), and the real `scripts/bug-hunt-gate.mjs` CLI
- * emits the `$0` `adtDebtHotspots` on RUN_FULL only.
+ * emits the `$0` `adtDebtHotspots` on RUN_FULL only. That CLI and `scripts/shift-left-gate.mts` name kernel code only
+ * where it changed: no standing kernel lens, hotspot or sibling sweep.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { rankClusters, scanRepo } from '../scripts/check-adt-primitive-debt.mts'
 import { SEAM_CONTRACT_PREAMBLE } from '../scripts/lib/kovo-dispatch-velocity.mjs'
 import {
@@ -149,4 +150,148 @@ test('the gate CLI emits the top ADT-debt clusters on RUN_FULL only', () => {
   const red = gate(null, redLock)
   assert.equal(red.action, 'YIELD_RED_MAIN')
   for (const out of [soak, red]) assert.ok(!JSON.stringify(out).includes('adtDebtHotspots'))
+})
+
+/** A repo of its own with its own kernel manifest, and the real gate CLI run on it. */
+function kernelFixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-kernel-scope-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'repo')
+  const ledger = join(dir, 'ledger.json')
+  const run = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.email=qa@example.test', '-c', 'user.name=qa', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+    }).trim()
+  const commit = (files: Record<string, string>) => {
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true })
+      writeFileSync(join(root, rel), text)
+    }
+    run('add', '.')
+    run('commit', '-qm', 'files')
+    return run('rev-parse', 'HEAD')
+  }
+  const cli = (script: string, ...args: string[]) => {
+    const argv = [join(ROOT, script), '--json', '--repo', root, '--ledger', ledger, ...args]
+    const env = { ...process.env, KOVO_GATE_STATE_DIR: dir }
+    const res = spawnSync(process.execPath, argv, { encoding: 'utf8', env })
+    assert.equal(res.status, 0, res.stderr)
+    return JSON.parse(res.stdout)
+  }
+  mkdirSync(root)
+  run('init', '-q', '-b', 'main')
+  return { dir, ledger, commit, cli }
+}
+const manifest = (...files: string[]) => JSON.stringify({ version: 1, files })
+const MANIFEST = 'scripts/kernel-manifest.json'
+
+test('bug-hunt gate: kernel code reaches the hunt only through delta shards', t => {
+  const { dir, ledger, commit, cli } = kernelFixture(t)
+  const base = commit({
+    [MANIFEST]: manifest('src/server/mixed/a.ts', 'src/server/mixed/b.ts', 'src/server/half/a.ts'),
+    // Unlisted, but under the kernel directories: kernel files by path.
+    'src/server/kernel/k.ts': '1\n',
+    'src/server/proof-kernel/p.ts': '1\n',
+    'src/server/mixed/a.ts': '1\n',
+    'src/server/mixed/b.ts': '1\n',
+    'src/server/mixed/plain.ts': '1\n',
+    // Test files never count: they must not turn a mostly-kernel directory into a plain one.
+    'src/server/mixed/x.test.ts': '1\n',
+    'src/server/mixed/y.test.ts': '1\n',
+    'src/server/half/a.ts': '1\n',
+    'src/server/half/b.ts': '1\n',
+    'src/server/plain/a.ts': '1\n',
+    'src/server/third/a.ts': '1\n',
+    'src/server/kernel/one/debt.ts': bodyPair('K1') + bodyPair('K2'),
+    'src/server/third/one/debt.ts': bodyPair('T1'),
+  })
+  commit({ 'src/server/kernel/k.ts': '2\n'.repeat(300) })
+  const fixedAt = new Date(Date.now() + 60_000).toISOString()
+  const findings = Object.fromEntries(
+    Object.entries({
+      'src/server/kernel/k.ts': 9,
+      'src/server/proof-kernel/p.ts': 8,
+      'src/server/mixed/plain.ts': 7,
+      'src/server/mixed/a.ts': 1,
+      'src/server/half/b.ts': 6,
+      'src/server/plain/a.ts': 5,
+      'src/server/third/a.ts': 5,
+    }).flatMap(([file, n]) =>
+      Array.from({ length: n }, (_, i) => {
+        const id = `${file}#${i}`
+        const history = [{ at: fixedAt, status: 'fixed', fixBranch: null }]
+        return [id, { id, file, severity: 'P1', status: 'fixed', updatedAt: fixedAt, history }]
+      }),
+    ),
+  )
+  // 13 is past the lens count: a cursor stored under a longer lens list still loads, wrapped.
+  const seed = { lastAuditedSha: base, rotationCursor: 13, runs: [], findings }
+  writeFileSync(ledger, JSON.stringify(seed))
+  const out = cli('scripts/bug-hunt-gate.mjs', '--red-lock', join(dir, 'no.lock'))
+  assert.equal(out.action, 'RUN_FULL')
+
+  const names = out.lenses.map((l: { lens: string }) => l.lens)
+  assert.deepEqual(names, [
+    'storage-ui-mcp',
+    'c16-protocol-floor',
+    'real-cve-circularity',
+    'lifecycle-concurrency',
+    'accel-vel-infra',
+    'golden-arch',
+  ])
+  assert.equal(out.rotationCursor, 13 % names.length)
+  const scoped = out.lenses.filter((l: { scope?: string }) => l.scope !== undefined)
+  assert.deepEqual(
+    scoped.map((l: { lens: string }) => l.lens),
+    ['c16-protocol-floor'],
+  )
+  assert.match(scoped[0].scope, /^only files that are no kernel files/)
+
+  // kernel, proof-kernel and mixed (2 of 3) are passed over; half (1 of 2) is not mostly kernel.
+  assert.deepEqual(
+    out.hotspotLenses.map((l: { paths: string[] }) => l.paths),
+    [['src/server/half'], ['src/server/plain']],
+  )
+  assert.deepEqual(
+    out.adtDebtHotspots.map((c: { cluster: string }) => c.cluster),
+    ['third/one'],
+  )
+  const swept = new Set(out.siblingSweeps.map((s: { file: string }) => s.file))
+  assert.deepEqual([...swept].sort(), [
+    'src/server/half/b.ts',
+    'src/server/mixed/plain.ts',
+    'src/server/plain/a.ts',
+    'src/server/third/a.ts',
+  ])
+  assert.deepEqual(
+    out.deltaShards.flatMap((s: { files: string[] }) => s.files),
+    ['src/server/kernel/k.ts'],
+  )
+})
+
+test('shift-left gate: no kernel lens, and protocol-codecs follows the kernel manifest', t => {
+  const { commit, cli } = kernelFixture(t)
+  const lenses = (): { id: string; scopeGlobs: string[] }[] => {
+    const out = cli('scripts/shift-left-gate.mts', '--no-pool-check')
+    assert.equal(out.action, 'RUN_SWEEP')
+    return out.recommendedLenses
+  }
+  const protocol = () => lenses().find(l => l.id === 'protocol-codecs')?.scopeGlobs
+  commit({
+    [MANIFEST]: manifest('src/server/protocol/ir.ts'),
+    'src/server/protocol/ir.ts': '1\n',
+    'src/server/protocol/target.ts': '1\n',
+    'src/server/protocol/codecs/form.ts': '1\n',
+  })
+  const ids = lenses().map(l => l.id)
+  assert.equal(ids.length, 11)
+  assert.ok(!ids.includes('kernel-oracles'))
+  assert.deepEqual(protocol(), [
+    'src/server/protocol/codecs/form.ts',
+    'src/server/protocol/target.ts',
+  ])
+
+  commit({ [MANIFEST]: manifest('src/server/protocol/ir.ts', 'src/server/protocol/target.ts') })
+  assert.deepEqual(protocol(), ['src/server/protocol/codecs/form.ts'])
 })

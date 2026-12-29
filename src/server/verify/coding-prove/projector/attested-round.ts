@@ -15,7 +15,8 @@ import type {
 import { sealLiveEvidenceView } from '../../../kernel/evidence-view/seal.ts'
 import type { EvidenceView } from '../../../kernel/evidence-view/types.ts'
 import { buildEvidenceFactGraph } from '../../../kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
+import { publicVetoReadings } from '../../../kernel/fact-graph/predicates.ts'
+import type { EvidenceFactGraph, RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import type { SightingExchange } from '../../../kernel/support/first-sight.ts'
 import {
   projectFactEvidence,
@@ -38,6 +39,11 @@ import { canonicalLiveUniverseOf, liveWitnessOf } from './live-universe.ts'
 export const AUTHZ_UNIVERSE_ATTESTED = 'coding_prove.authz.hermetic_universe_sealed'
 /** Live counter: live rounds of a target that can never fork, sealed with their sibling control and quiet window. */
 export const AUTHZ_LIVE_UNIVERSE_ATTESTED = 'coding_prove.authz.canonical_live_universe_sealed'
+
+/** Live counter: anonymous sightings on the probe's origin whose request decodes to another transport than its own. */
+export const PUBLIC_VETO_CROSS_TRANSPORT = 'kernel.public_veto.cross_transport_checked'
+/** Live counter: anonymous sightings on the probe's address scoped out by its refused exact anonymous replay. */
+export const PUBLIC_VETO_ANON_TWIN = 'kernel.public_veto.anon_twin_scoped_out'
 
 export interface AttestedRound {
   readonly view: EvidenceView
@@ -75,7 +81,10 @@ function roundProjectionOf(
   core: ProveHostCore,
   state: RoundState,
   exchanges: readonly RecordedProveExchange[],
-): Pick<AttestedRound, 'rawExchanges'> & { readonly p: FactEvidenceProjection | null } {
+): Pick<AttestedRound, 'rawExchanges'> & {
+  readonly graph: EvidenceFactGraph
+  readonly p: FactEvidenceProjection | null
+} {
   // A reading of its own, not a settlement: it counts no sealed envelope.
   const envelope = sealRoundEnvelope({ ...core, onCounter: () => {} }, state)
   const { mintedCanaries } = envelope
@@ -84,7 +93,20 @@ function roundProjectionOf(
     ({ absentAnonControls: _unread, ...fact }): RawFactExchangeInput => fact,
   )
   const graph = buildEvidenceFactGraph({ exchanges: rawExchanges, mintedCanaries })
-  return { rawExchanges, p: projectFactEvidence(graph.exchanges, sealLiveEvidenceView) }
+  return { rawExchanges, graph, p: projectFactEvidence(graph.exchanges, sealLiveEvidenceView) }
+}
+
+/** Counts how the kernel's public-access veto scopes the round's anonymous sightings (telemetry, no verdict input). */
+export function countPublicVetoScopes(
+  graph: EvidenceFactGraph,
+  probeExchangeId: string,
+  onCounter: ProveHostCore['onCounter'],
+): void {
+  for (const { crossTransport, decision } of publicVetoReadings(graph, { probeExchangeId })) {
+    if (crossTransport) onCounter?.(PUBLIC_VETO_CROSS_TRANSPORT)
+    if (decision.kind === 'scoped_out' && decision.witness.kind === 'anon_twin_refused')
+      onCounter?.(PUBLIC_VETO_ANON_TWIN)
+  }
 }
 
 /** The round's armed DB write bracket on the arms `p` seals (`null`: none, or one of its arms is not sealed here). */
@@ -119,10 +141,11 @@ export function sealAttestedRound(core: ProveHostCore, state: RoundState): Attes
   if (slot.kind !== 'one') return null
   const sentAt = (id: string): number => state.hostClock.byId.get(id)?.sentOrder ?? 0
   const inOrder = [...state.exchanges].sort((a, b) => sentAt(a.exchangeId) - sentAt(b.exchangeId))
-  const { rawExchanges, p } = roundProjectionOf(core, state, inOrder)
+  const { rawExchanges, graph, p } = roundProjectionOf(core, state, inOrder)
   const hops = p && sealRoundSightings(evidenceFactLog(core.evidence) ?? null, inOrder, p.view)
   const probe = hops?.find(h => h.ex === slot.probe)
   if (!p || !hops || !probe) return null
+  countPublicVetoScopes(graph, slot.probe.exchangeId, core.onCounter)
   const { view } = p
   const isRead = (h: SealedSighting): boolean => {
     const operation = view.decodedOperation(h.at.ref)

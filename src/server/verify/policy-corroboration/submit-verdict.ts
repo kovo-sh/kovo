@@ -19,7 +19,8 @@
  * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
  * on purpose) is a self-contradicting `StructuredFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
  * grants this actor's role or scope), any `restrictionBasis` the shared host truth table does not let convict
- * (`basisConvicts`: a read restriction, or for a request the host decoded as a WRITE a restriction on the same action;
+ * (`basisConvicts`: a read restriction, another principal's live authentication or authorization material, or for a
+ * request the host decoded as a WRITE a restriction on the same action;
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
  * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and, for an access-control
  * class, the `restriction` lines. A class that is not access control offers `not_applicable` for the four
@@ -44,6 +45,7 @@ import {
 import {
   basisConvicts,
   CITATION_ROLES,
+  CONVICTING_BASES_TEXT,
   FACT_VALUES,
   factDescriptionOf,
   missingCitationRoleOf,
@@ -104,11 +106,11 @@ const SELF_CONTRADICTIONS = {
     "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
     'never overrules it.',
   restriction_contradicts_restriction_basis:
-    'EXPLICIT_RESTRICTION_VIOLATED rests on a restriction of the SAME entity / record type that covers this ' +
-    'operation for this actor class. explicit_read_grant_or_write_only (reads are granted, only writes are ' +
-    'guarded) and none mean nothing restricts it; narrower_dedicated_surface means this route deliberately ' +
-    'writes less than the guarded one; other_operation_kind_only means only another kind of operation is ' +
-    'guarded; different_entity_only means the restriction you found governs another entity, which never proves ' +
+    'the basis you stated does not support EXPLICIT_RESTRICTION_VIOLATED for this operation and actor class. ' +
+    'explicit_read_grant_or_write_only (reads are granted, only writes are guarded) and none mean nothing ' +
+    'restricts it; narrower_dedicated_surface means this route deliberately writes less than the guarded one; ' +
+    'other_operation_kind_only means only another kind of operation is guarded; ' +
+    'different_entity_only means the restriction you found governs another entity, which never proves ' +
     'this one restricted, and a refusal of a different object is not a refusal of the probed one.',
   restriction_basis_operation_mismatch:
     'the host decoded the recorded request as a read, and a guard on writes of the entity says nothing ' +
@@ -176,12 +178,13 @@ const SUBMIT_VERDICT_DESCRIPTION = `\
 Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
 steelmanDefense, then choose exactly one label. platformGlobalAuthority checked_and_held, executedBranchData
 public_lookup_or_form_defaults, any executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch,
-authorized_by_role_or_scope, unspecified), any restrictionBasis other than same_entity_read_restricted or, for a write,
-same_entity_same_operation_restricted, and any requirementBasis other than executable_production_code never pair with
+authorized_by_role_or_scope, unspecified), any restrictionBasis other than
+${CONVICTING_BASES_TEXT}, and any requirementBasis other than executable_production_code never pair with
 EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for the rest of the review, so settle
 each fact from the source before you submit. Cite the production source lines the label relies on: each citation is a path
 relative to /repos, a 1-based inclusive line range at the committed revision, and its role: unguarded_path (the code that
-runs without the check) or restriction (the executable code that establishes the check). EXPLICIT_RESTRICTION_VIOLATED
+runs without the check) or restriction (the executable code that establishes the check, or that accepts
+another principal's authentication or authorization material as authority). EXPLICIT_RESTRICTION_VIOLATED
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
@@ -219,7 +222,8 @@ const VERDICT_TEXT: Readonly<Record<FactScope, ScopedVerdictText>> = {
     requirementContradiction: SELF_CONTRADICTIONS.restriction_contradicts_requirement_basis,
     missingRole:
       'EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ' +
-      'executable code that establishes it (role restriction); when no such code exists, that label is wrong. ',
+      "executable code that establishes it, or that accepts another principal's authentication or authorization material " +
+      'as authority (role restriction); when no such code exists, that label is wrong. ',
     blankViolationCase: 'the strongest restriction case',
   },
   not_access_control: {

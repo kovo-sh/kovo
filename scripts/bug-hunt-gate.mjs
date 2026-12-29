@@ -4,13 +4,15 @@
  * with zero LLM calls, whether the recurring defensive QA audit runs the full multi-lens sweep
  * (`RUN_FULL`), only the `$0` soak (`SOAK_ONLY`), or yields to a red main (`YIELD_RED_MAIN`).
  * `RUN_FULL` emits the wide fan-out plan (BUG-HUNT-UPGRADE a):
- *   - `lenses`: every lens, all on `opus`;
- *   - `hotspotLenses`: the top P0/P1-density directory buckets from the ledger;
+ *   - `lenses`: every lens, all on `opus`; a lens with a `scope` covers only what that field says;
+ *   - `hotspotLenses`: the top P0/P1-density directory buckets from the ledger, minus kernel directories;
  *   - `deltaShards`: `lastAuditedSha..HEAD` production changes grouped into directory shards, each with a
  *     git `pathspec` the room renders as one `git diff` per shard;
- *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
- *   - `adtDebtHotspots`: the top primitive-obsession clusters (`check-adt-primitive-debt.mts` scan, in-process),
- *     attached to the `golden-arch` lens as context and repeated top-level for Step 3d structural briefs.
+ *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep), minus kernel files.
+ *   - `adtDebtHotspots`: the top primitive-obsession clusters outside kernel files (`check-adt-primitive-debt.mts` scan,
+ *     in-process), attached to the `golden-arch` lens as context and repeated top-level for Step 3d structural briefs.
+ * Kernel code (`kernelMembership`) is read only where it changed, through `deltaShards`: no standing lens,
+ * hotspot, debt cluster or sibling sweep names it (BUGHUNT-REAL-CASES c).
  * Every non-red output also carries `classFlushAlerts` and `structuralEscalations` (recurring P0/P1 classes
  * to escalate to the coordinator for a structural fix: `burst` / `recurred_after_fix` / `consecutive_cycles`).
  * Consumer: the bug-hunt room reading this `--json` output; the room-doc step listing these fields
@@ -28,6 +30,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { rankClusters, scanRepo } from './check-adt-primitive-debt.mts'
+import { kernelMembership } from './check-plain-object-wire-keys.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-ledger.mjs'
@@ -42,10 +45,15 @@ import {
 } from './lib/fingerprint-ledger.mjs'
 
 export const LENSES = Object.freeze([
-  ...['storage-ui-mcp', 'kernel-replay-narrative', 'c16-protocol-floor'],
-  ...['real-cve-circularity', 'lifecycle-concurrency', 'accel-vel-infra'],
-  'golden-arch',
+  ...['storage-ui-mcp', 'c16-protocol-floor', 'real-cve-circularity'],
+  ...['lifecycle-concurrency', 'accel-vel-infra', 'golden-arch'],
 ])
+/** What a lens leaves out, emitted as its `scope`; a lens without an entry has no such limit. */
+const LENS_SCOPES = Object.freeze({
+  'c16-protocol-floor':
+    'only files that are no kernel files: skip every file listed in scripts/kernel-manifest.json, ' +
+    'src/server/kernel/** and src/server/proof-kernel/**',
+})
 /** Every lens runs on regular `opus`. */
 const LENS_MODEL = 'opus'
 /** Production paths only: test dirs and `*.test.*` files never count toward the diff gate. */
@@ -73,7 +81,12 @@ const LOAD_OPTIONS = Object.freeze({ rotationModulo: LENSES.length })
 export const loadLedger = path => loadSharedLedger(path, LOAD_OPTIONS)
 
 /** Every lens on `opus`, every cycle. */
-export const selectLenses = () => LENSES.map(lens => ({ lens, model: LENS_MODEL }))
+export const selectLenses = () =>
+  LENSES.map(lens => ({
+    lens,
+    model: LENS_MODEL,
+    ...(LENS_SCOPES[lens] ? { scope: LENS_SCOPES[lens] } : {}),
+  }))
 
 /**
  * Per-file changed LOC (added + deleted) for production paths in `range`. `-z` keeps paths unquoted;
@@ -120,9 +133,21 @@ function bucketOf(path) {
 
 const TEST_EXCLUDES = PRODUCTION_PATHSPEC.filter(p => p.startsWith(':(exclude'))
 
-/** Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. */
+/** Are more than half of the production files `spec` covers in `repo` kernel files? */
+function isMostlyKernel(repo, spec, isKernel) {
+  const out = git(repo, ['ls-files', '-z', '--', spec, ...TEST_EXCLUDES])
+  const files = out.split('\0').filter(Boolean)
+  return files.filter(isKernel).length * 2 > files.length
+}
+
+/**
+ * Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. A bucket of all or
+ * mostly kernel files is passed over and the next one takes its place.
+ */
 function selectHotspotLenses(
+  repo,
   ledger,
+  isKernel,
   { count = HOTSPOT_LENS_COUNT, minP1s = HOTSPOT_MIN_P1S } = {},
 ) {
   const byBucket = new Map()
@@ -134,7 +159,7 @@ function selectHotspotLenses(
     byBucket.set(bucket, entry)
   }
   return [...byBucket.values()]
-    .filter(b => b.p1Count >= minP1s)
+    .filter(b => b.p1Count >= minP1s && !isMostlyKernel(repo, b.spec, isKernel))
     .sort((a, b) => b.p1Count - a.p1Count || a.bucket.localeCompare(b.bucket))
     .slice(0, count)
     .map(b => ({
@@ -315,14 +340,18 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
 function fanOutPlan(repo, ledger, range) {
   // `range` is null exactly on an initial run (no reachable prior audit): every fixed P0/P1 is a sweep.
   const sinceMs = range ? previousAuditMs(repo, ledger) : null
-  const adtDebtHotspots = rankClusters(scanRepo(repo).hits).slice(0, HOTSPOT_LENS_COUNT)
+  const isKernel = kernelMembership(repo)
+  const debtHits = scanRepo(repo).hits.filter(h => !isKernel(h.file))
+  const adtDebtHotspots = rankClusters(debtHits).slice(0, HOTSPOT_LENS_COUNT)
   return {
     lenses: selectLenses().map(l => (l.lens === 'golden-arch' ? { ...l, adtDebtHotspots } : l)),
     adtDebtHotspots,
-    hotspotLenses: selectHotspotLenses(ledger),
+    hotspotLenses: selectHotspotLenses(repo, ledger, isKernel),
     deltaShards: range ? planDeltaShards(changedFileLoc(repo, range)) : [],
     siblingSweepsSince: sinceMs === null ? null : new Date(sinceMs).toISOString(),
-    siblingSweeps: fixedSiblingSweeps(ledger, { sinceMs }),
+    siblingSweeps: fixedSiblingSweeps(ledger, { sinceMs }).filter(
+      s => typeof s.file !== 'string' || !isKernel(s.file.trim()),
+    ),
   }
 }
 

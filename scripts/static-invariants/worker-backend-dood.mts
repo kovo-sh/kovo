@@ -12,6 +12,7 @@ const DOCKERIGNORE = '.dockerignore'
 const COMPOSE = 'docker-compose.yml'
 const PUBLISH = '.github/workflows/docker-publish.yml'
 const RELEASE = '.github/workflows/release.yml'
+const RESOLVE = 'scripts/release-resolve-candidate.sh'
 const SANDBOX_FILES = ['worker-backend.ts', 'worker-backend-session.ts', 'worker-ipc.ts'].map(
   f => `src/server/runtime/sandbox/${f}`,
 )
@@ -74,13 +75,13 @@ const MUST: ReadonlyArray<readonly [string, readonly RegExp[]]> = [
       /RELEASE_APP_ID/,
       /RELEASE_APP_PRIVATE_KEY/,
       /permission-contents:\s*write/,
-      /verify\.yml\/runs/,
-      /git merge-base --is-ancestor/,
+      /resolved="\$\(bash scripts\/release-resolve-candidate\.sh /,
       /uses:\s*\.\/\.github\/workflows\/docker-publish\.yml/,
       /needs:\s*\[prepare,\s*approve-and-tag\]/,
       /needs:\s*\[prepare,\s*approve-and-tag,\s*publish-containers,\s*promote-containers\]/,
     ],
   ],
+  [RESOLVE, [/verify\.yml\/runs/, /git merge-base --is-ancestor/]],
 ]
 const MUST_NOT: ReadonlyArray<readonly [string, readonly RegExp[]]> = [
   [PUBLISH, [/tags:\s*\['v\*'\]/, /github\.event_name\s*==\s*'workflow_call'/]],
@@ -123,11 +124,12 @@ steps: [actions/attest-build-provenance@v2, scripts/docker-smoke.sh]
   [RELEASE]: `on: workflow_dispatch:
 environment: release
 uses: actions/create-github-app-token@v2 # RELEASE_APP_ID RELEASE_APP_PRIVATE_KEY permission-contents: write
-run: gh api verify.yml/runs && git merge-base --is-ancestor
+run: resolved="$(bash scripts/release-resolve-candidate.sh --ref main)"
 uses: ./.github/workflows/docker-publish.yml
 needs: [prepare, approve-and-tag]
 needs: [prepare, approve-and-tag, publish-containers, promote-containers]
 `,
+  [RESOLVE]: 'gh api verify.yml/runs && git merge-base --is-ancestor\n',
   ...Object.fromEntries(SANDBOX_FILES.map(f => [f, "const args = ['container', 'run', image]\n"])),
 }
 

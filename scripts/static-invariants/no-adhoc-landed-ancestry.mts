@@ -314,6 +314,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('bundle shipping: which prerequisites / extra refs the node already has'),
   ],
   [
+    'scripts/release-resolve-candidate.sh#<top-level>',
+    not('release scope: only a commit in origin/main history may be released'),
+  ],
+  [
     'scripts/sync-remote-main.mjs#planSync',
     not('sync planning: incremental fast-forward vs REMOTE_AHEAD (never rewinds)'),
   ],

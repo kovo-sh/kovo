@@ -507,10 +507,14 @@ describe('write-side guard basis', () => {
   test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
     const convicting = (effect: 'read' | 'write') =>
       RESTRICTION_BASES.filter(b => basisConvicts(b, { kind: 'decoded', effect }))
-    assert.deepEqual(convicting('read'), ['same_entity_read_restricted'])
+    assert.deepEqual(convicting('read'), [
+      'same_entity_read_restricted',
+      'cross_principal_auth_material',
+    ])
     assert.deepEqual(convicting('write'), [
       'same_entity_read_restricted',
       'same_entity_same_operation_restricted',
+      'cross_principal_auth_material',
     ])
     assert.equal(reasonOf(conviction()), 'parsed')
     assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
