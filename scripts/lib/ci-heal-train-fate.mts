@@ -6,9 +6,11 @@
  * Landed means the heal branch landed on `origin/<branch>` past the failed head (`landedOnMain`, the one landing
  * primitive: own commits, revert-aware, or the train's MERGED record of that exact tip). Otherwise the train's ticket
  * for the heal branch decides, at whatever head it stands: the enqueue's formatting commit and the train's sibling
- * rebase both move a ticket past the head that was handed over (2026-12-29). A live ticket (queued / in_flight, or `landed` on the train with the push not fetched
- * yet) is still in flight; any other state, or no ticket at all, is rejected and the run heals on. An unreadable queue
- * is a fault: no verdict, never a second dispatch over a heal that may still land.
+ * rebase both move a ticket past the head that was handed over (2026-12-29). A live ticket (queued / in_flight, or
+ * `landed` on the train with the push not fetched yet) is still in flight; any other state, or no ticket at all, is
+ * rejected and the run heals on. Every move takes the branch ref along, so a `landed` ticket at another head than the
+ * branch's tip is an earlier handoff of a reused branch: no ticket of this one. An unreadable queue is a fault: no
+ * verdict, never a second dispatch over a heal that may still land.
  */
 import { MERGE_TRAIN_QUEUE_CLI } from './ci-heal-enqueue.mts'
 import { HEAL_ALREADY_ON_MAIN } from './ci-heal-state.mts'
@@ -105,9 +107,18 @@ const landingRecordsOf = (entries: readonly QueueEntry[]): LandingRecord[] =>
       : [],
   )
 
-/** The train holds one ticket per branch: the newest entry is the heal's, wherever its head moved since. */
-function ticketFor(entries: readonly QueueEntry[], branch: string): TrainTicketFate {
-  const e = entries.findLast(x => x?.branch === branch)
+/**
+ * The train holds one ticket per branch: the newest entry is the heal's, wherever its head moved since, unless it
+ * landed an earlier head than the branch's `tip` (undefined: the branch resolves to none, so nothing contradicts it).
+ */
+function ticketFor(
+  entries: readonly QueueEntry[],
+  branch: string,
+  tip: string | undefined,
+): TrainTicketFate {
+  const newest = entries.findLast(x => x?.branch === branch)
+  const earlier = newest?.state === 'landed' && tip !== undefined && newest.sha !== tip
+  const e = earlier ? undefined : newest
   const str = (v: unknown) => (typeof v === 'string' ? v : null)
   return { branch, sha: shaOf(e?.sha), state: str(e?.state), status: str(e?.status) }
 }
@@ -137,6 +148,7 @@ export function healHandoffFate({
     exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
   )
   if (typeof read === 'string') return { kind: 'fault', detail: read }
+  const tips = new Map<string, string>()
   if (SHA_RE.test(failedHead)) {
     const landingRecords = landingRecordsOf(read)
     for (const b of enqueued) {
@@ -158,9 +170,10 @@ export function healHandoffFate({
       }
       // `main_absent` (origin/<branch> unresolvable) judges nothing landed: the ticket decides.
       if (v.kind === 'landed') return { kind: 'landed', via: v.via, branch: b }
+      if ('tip' in v) tips.set(b, v.tip)
     }
   }
-  const tickets = [...enqueued].map(b => ticketFor(read, b))
+  const tickets = [...enqueued].map(b => ticketFor(read, b, tips.get(b)))
   const live = tickets.find(inTrain)
   return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
 }

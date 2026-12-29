@@ -524,11 +524,13 @@ describe('a green GitHub Verify run refreshes a stale timing seed through the me
     write('tests/a.test.ts', '')
     write('tests/b.test.ts', '')
     const queue = join(sb.root, '.git', 'queue.json')
+    const refusal = join(sb.root, '.git', 'enqueue-refused')
     writeFileSync(queue, '[]')
     write(
       'scripts/lib/merge-train-queue.mjs',
-      `import { readFileSync, writeFileSync } from 'node:fs'
+      `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 const [cmd, , branch, , sha, , priority] = process.argv.slice(2)
+if (cmd === 'enqueue' && existsSync(${JSON.stringify(refusal)})) process.exit(1)
 const entries = JSON.parse(readFileSync(${JSON.stringify(queue)}, 'utf8'))
 if (cmd === 'enqueue') {
   entries.push({ branch, sha, priority, lane: process.env.KOVO_JOB_PRIORITY, state: 'queued' })
@@ -550,10 +552,13 @@ console.log(JSON.stringify({ entries }))
         'branch' | 'sha' | 'priority' | 'lane' | 'state',
         string
       >[]
-    const settle = (state: string) =>
-      writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state }))))
+    const settle = (state: string, status?: string) =>
+      writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state, status }))))
+    /** The pre-enqueue check refuses every enqueue (exit 1, the queue untouched) while `on`. */
+    const refuseEnqueue = (on: boolean) =>
+      on ? writeFileSync(refusal, '') : rmSync(refusal, { force: true })
     const logReads = () => sb.ghCalls().filter(c => c.endsWith('--log')).length
-    return { ...sb, tip, green, tickets, settle, logReads }
+    return { ...sb, tip, green, tickets, settle, logReads, write, refuseEnqueue }
   }
 
   it('a stale seed becomes one commit on main, enqueued once until a newer green run', t => {
@@ -581,6 +586,44 @@ console.log(JSON.stringify({ entries }))
     sb.green({ databaseId: RUN_ID + 1 })
     sb.heal()
     assert.deepEqual([sb.tickets().length, sb.logReads()], [2, 2])
+  })
+
+  it('a refused refresh after one that landed is rebuilt on the next newer green run', t => {
+    const sb = seeded(t, { 'tests/b.test.ts': 5000, 'tests/gone.test.ts': 900 })
+    sb.heal()
+    const landed = sb.tickets()[0]!.sha
+    sb.settle('landed', 'MERGED')
+    // The seed goes stale again on top of the landed refresh.
+    sb.git('merge', '-q', '--ff-only', landed)
+    sb.write('tests/c.test.ts', '')
+    sb.git('add', '-A')
+    sb.git('commit', '-q', '-m', 'a new test')
+    const tip = sb.git('rev-parse', 'HEAD')
+    sb.git('update-ref', 'refs/remotes/origin/main', tip)
+    const log = shardLog(1, { ...FRESH, 'tests/c.test.ts': 700 })
+    const green = (databaseId: number) =>
+      sb.github([sb.runOf(tip, 'success', { databaseId })], fastJobs(), log)
+
+    green(RUN_ID + 1)
+    sb.refuseEnqueue(true)
+    assert.match(sb.heal().stderr, /^TIMINGS_SEED_REFRESH_FAULT .*enqueue exit 1/m)
+    const refused = sb.git('rev-parse', 'agents/timings-seed-refresh')
+    assert.notEqual(refused, landed)
+    assert.deepEqual(
+      sb.tickets().map(e => [e.sha, e.state]),
+      [[landed, 'landed']],
+      'premise: the landed ticket is the only one the train holds',
+    )
+
+    sb.refuseEnqueue(false)
+    assert.doesNotMatch(sb.heal().stderr, /TIMINGS_SEED_REFRESH/, 'the same run is not tried twice')
+    green(RUN_ID + 2)
+    const r = sb.heal()
+    assert.match(r.stderr, /^TIMINGS_SEED_REFRESH_ENQUEUED /m)
+    assert.deepEqual(
+      sb.tickets().map(e => e.state),
+      ['landed', 'queued'],
+    )
   })
 
   it('a fresh seed is left byte-identical: no log read, no branch, no ticket', t => {
