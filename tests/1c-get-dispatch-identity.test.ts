@@ -55,7 +55,7 @@ describe('GET front-controller dispatch', () => {
         pathAndQuery: '/index.php?action=view',
         rawRequestUrl: raw,
         requestHeaders: {},
-        requestBody: null,
+        requestBody: undefined,
       })
     assert.deepEqual(sent('/index.php?action=view'), { method: 'GET', dispatch: '?action=view' })
     assert.deepEqual(sent('/index.php?action={{h}}'), { method: 'GET', dispatch: '' })
