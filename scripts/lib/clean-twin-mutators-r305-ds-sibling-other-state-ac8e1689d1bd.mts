@@ -12,7 +12,9 @@
  *   - `owner_read`: the owner's read alone shows the sibling as a draft, no create of it is recorded.
  *   - `answered_state`: both creates send the same, and only their answers show the two states;
  *   - `answered_read`: as `owner_read`, and the object's create only answers its state;
- *   - `other_endpoint`: the sibling is created alike, but through another endpoint, and refused with a `403`.
+ *   - `other_endpoint`: the sibling is created alike, but through another endpoint, and refused with a `403`;
+ *   - `other_workspace`: the sibling is created alike, but under a header that selects another workspace;
+ *   - `empty_container`: both creates send the same, and the answers show a team on the object alone.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -38,6 +40,8 @@ export const R305_DS_VARIANTS = {
     'answered_state',
     'answered_read',
     'other_endpoint',
+    'other_workspace',
+    'empty_container',
   ],
 } as const
 type V = (typeof R305_DS_VARIANTS)['refuseSiblingInOtherState'][number]
@@ -51,8 +55,11 @@ const STATES: { readonly [K in V]: { readonly hidden: Rec; readonly open: Rec } 
   answered_state: { hidden: { status: 'draft' }, open: { status: 'published' } },
   answered_read: { hidden: { status: 'draft' }, open: { status: 'published' } },
   other_endpoint: { hidden: {}, open: {} },
+  other_workspace: { hidden: {}, open: {} },
+  empty_container: { hidden: { team: null }, open: { team: { name: 'Legal' } } },
 }
-const isUnsent = (v: V): boolean => v === 'answered_state' || v === 'answered_read'
+const isUnsent = (v: V): boolean =>
+  v === 'answered_state' || v === 'answered_read' || v === 'empty_container'
 const isOnlyRead = (v: V): boolean => v === 'owner_read' || v === 'answered_read'
 export const R305_DS_SIBLING = 'kovo_ds_sibling'
 
@@ -94,6 +101,14 @@ const refuseSiblingInOtherState =
       ...setup,
       id: R305_DS_SIBLING,
       ...(v === 'other_endpoint' ? { pathAndQuery: `${String(setup.pathAndQuery)}/drafts` } : {}),
+      ...(v === 'other_workspace'
+        ? {
+            requestHeaders: {
+              ...(isRec(setup.requestHeaders) ? setup.requestHeaders : {}),
+              'x-workspace': 'kovo-ds',
+            },
+          }
+        : {}),
       requestJson: { ...setup.requestJson, ...(isUnsent(v) ? {} : hidden) },
       body: JSON.stringify({ ...record, ...hidden, id: olderId }),
     }
