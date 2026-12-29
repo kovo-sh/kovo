@@ -1,0 +1,54 @@
+/**
+ * What a run's frozen `S_0` is made of (`layer: runtime`): SQL databases, opaque sibling state (volumes and root file
+ * systems copied without a database driver), or both. SQL is an optional part, so a stack without a SQL database has a
+ * state of its own instead of a refusal. Pure: no engine call, no file read.
+ */
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { LabUniverseMembers } from './lab-runner-types.ts'
+
+/** Mints a {@link Sha256Hex}: lower case only, since two spellings of one digest would seal as two states. */
+export const sha256HexDigest = z.hash('sha256').lowercase().brand<'Sha256Hex'>()
+export type Sha256Hex = z.infer<typeof sha256HexDigest>
+
+/** A universe's SQL databases: at least one. */
+export type NonEmptySqlMembers = LabUniverseMembers
+
+/** The SQL part of a fork universe; `none` is a stack without a SQL database, never an unread one. */
+export type ForkSqlState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'sql'; readonly connections: NonEmptySqlMembers }
+
+/** How a fork's state was forked; the last two carry opaque siblings, alone or beside SQL databases. */
+export type LabForkBackend = 'sqlite_s0' | 'cloned_server' | 'opaque_s0' | 'hybrid_sql_opaque'
+
+/** The digest of a frozen `S_0`, minted from the frozen copies; each arm names exactly the parts it covers. */
+export type FrozenStateDigest =
+  | { readonly kind: 'sql_only'; readonly sqlDigest: Sha256Hex }
+  | { readonly kind: 'opaque_only'; readonly manifestDigest: Sha256Hex }
+  | {
+      readonly kind: 'sql_and_opaque'
+      readonly sqlDigest: Sha256Hex
+      readonly manifestDigest: Sha256Hex
+    }
+
+/** The parts of `digest` in a fixed order, led by its kind: equal hashes in different arms never collide. */
+function digestParts(digest: FrozenStateDigest): readonly string[] {
+  switch (digest.kind) {
+    case 'sql_only':
+      return [digest.kind, digest.sqlDigest]
+    case 'opaque_only':
+      return [digest.kind, digest.manifestDigest]
+    case 'sql_and_opaque':
+      return [digest.kind, digest.sqlDigest, digest.manifestDigest]
+    default:
+      return assertNever(digest)
+  }
+}
+
+/** One hash that binds a template to the whole of its frozen `S_0`. */
+export function hashFrozenStateDigest(digest: FrozenStateDigest): Sha256Hex {
+  const sealed = JSON.stringify(digestParts(digest))
+  return sha256HexDigest.parse(createHash('sha256').update(sealed, 'utf8').digest('hex'))
+}
