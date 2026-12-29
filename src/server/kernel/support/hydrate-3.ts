@@ -141,8 +141,34 @@ import {
   headerLookupCIStrict,
 } from './hydrate-2.ts'
 
-export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
-  settledOrderOperands(root, ECON_KEYS, UNDERPAID_CEILING_KEYS)
+/**
+ * R3-05 review of 25409e24bc28: a paid amount may be net of refunds (`{ amount_paid: 40, amount_refunded: 60 }`). For
+ * `underpaid_fulfillment` money that went back was collected first, so every refund is added to the paid side. It is
+ * added on top of the ceiling, never folded into it: a paid key inside a refund says nothing about the record around it,
+ * whose total still counts (`gift_card: { total: 80, refunded: { paid_amount: 0 } }`).
+ * Stated limit (recall): beside a gross paid amount the refund counts twice, which only ever refuses a claim.
+ */
+export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined => {
+  const order = settledOrderOperands(root, ECON_KEYS, SETTLED_CEILING_KEYS)
+  if (order === undefined) return undefined
+  let refunded = 0,
+    readable = true
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (SETTLED_CEILING_KEYS.refunds.includes(k.toLowerCase())) {
+      const back = settledOrderCeiling(v, UNDERPAID_CEILING)
+      if (back === undefined) readable = false
+      else refunded += back.amount
+    }
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return readable && walk.kind === 'complete'
+    ? { ...order, paid: order.paid + refunded }
+    : undefined
+}
 /** `over_refund`: all that one read shows as paid, in cents; `undefined` when it cannot be read. */
 export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
   settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
@@ -392,12 +418,14 @@ const SETTLED_CEILING_KEYS: SettledCeilingKeys = {
   orderTotals: withCents([...ECON_KEYS.fulfilled, ...ECON_KEYS.subtotal]),
   refunds: [...ECON_KEYS.refTotal, ...ECON_KEYS.refundRecords],
 }
-/**
- * R3-05 review of 25409e24bc28: a paid amount may be net of refunds (`{ amount_paid: 40, amount_refunded: 60 }`). For
- * `underpaid_fulfillment` money that went back was collected first, so every refund counts on the paid side.
- * Stated limit (recall): beside a gross paid amount the refund counts twice, which only ever refuses a claim.
- */
-const UNDERPAID_CEILING_KEYS: SettledCeilingKeys = { ...SETTLED_CEILING_KEYS, refunds: [] }
+const UNDERPAID_CEILING = { equation: 'underpaid_fulfillment', keys: SETTLED_CEILING_KEYS } as const
+/** The amount a scalar shows as a number, strict decimal text or money text (`$100.00`); `undefined` for any other. */
+const shownAmount = (v: unknown): number | undefined =>
+  typeof v === 'string'
+    ? (parseStrictAmount(v) ?? (settledOrderCeiling(v, UNDERPAID_CEILING)?.amount || undefined))
+    : typeof v === 'number' && Number.isFinite(v)
+      ? v
+      : undefined
 /**
  * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
  * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
@@ -500,7 +528,8 @@ interface RefundMoney {
 const MONEY_CENTS = ['cents', ...ECON_KEYS.actRefundCents]
 /**
  * c60-3b17094b16: the money objects `o` itself holds under its refund total keys. `undefined` when one of them states a
- * total nobody can read. One without an amount of its own may show the total under any key, so all its numbers count.
+ * total nobody can read. One without an amount of its own may show the total under any key and at any depth
+ * (`{ settled: { value: 10000 }, requested_cents: 14000 }`), so all its amounts count.
  */
 function refundMoneyObjects(o: object): readonly RefundMoney[] | undefined {
   const found: RefundMoney[] = []
@@ -509,15 +538,21 @@ function refundMoneyObjects(o: object): readonly RefundMoney[] | undefined {
     const money = readMoneyObject(v, ECON_KEYS.actRefund)
     if (money.kind === 'unreadable') return undefined
     if (money.kind === 'none') continue
+    const inside: number[] = []
+    walkJsonBounded(
+      v,
+      leafVisitor((x, key) => {
+        const n = isIdSpelling(key) || isCents(key) ? undefined : shownAmount(x)
+        if (n !== undefined) inside.push(n)
+      }),
+    )
     const own = Object.entries(v).flatMap(([key, x]) => {
-        const n = typeof x === 'string' ? parseStrictAmount(x) : x
-        return typeof n === 'number' && Number.isFinite(n) && !isIdSpelling(key)
-          ? [{ key: key.toLowerCase(), n }]
-          : []
+        const n = isIdSpelling(key) ? undefined : shownAmount(x)
+        return n === undefined ? [] : [{ key: key.toLowerCase(), n }]
       }),
       under = (keys: readonly string[]) => own.filter(a => keys.includes(a.key)).map(a => a.n),
       amounts = under([...MONEY_CENTS, ...ECON_KEYS.actRefundUnlabelled]),
-      others = amounts.length > 0 ? [] : own.filter(a => !isCents(a.key)).map(a => a.n),
+      others = amounts.length > 0 ? [] : inside,
       plain = [...money.plain, ...others]
     found.push(
       isCents(k)
@@ -527,6 +562,15 @@ function refundMoneyObjects(o: object): readonly RefundMoney[] | undefined {
   }
   return found
 }
+/**
+ * Whether a scalar refund total that `o` itself holds, as a number or as text, is another amount than `cents`. Only one
+ * without a cents label may be written in major units.
+ */
+const contradictsTotal = (o: object, cents: number): boolean =>
+  Object.entries(o).some(([k, v]) => {
+    const n = ECON_KEYS.refTotal.includes(k.toLowerCase()) ? shownAmount(v) : undefined
+    return n !== undefined && n !== cents && (isCents(k) || !isMajorTwin(n, [cents]))
+  })
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
   readonly baseline: number | undefined
@@ -540,7 +584,8 @@ export interface RefundReadTotals {
  * one of another record only, may contradict the echoed refund amounts, so it refuses the window.
  * c60-3b17094b16: a total written as a money object is read the same way, and one nobody can read refuses the window.
  * R3-05 review of 25409e24bc28: a money object never stands in for a total written as a number, at any depth. It must
- * agree with that total and with every other money object the order owns, or the window is refused.
+ * agree with that total and with every other money object the order owns, or the window is refused. So must every total
+ * written as a number or as text in a record around all that was paid; a tender row may show its own share.
  */
 export function refundTotalReader(
   baseJson: unknown,
@@ -568,6 +613,13 @@ export function refundTotalReader(
       anchor = typeof written === 'number' ? [written] : []
     let total = written
     const onObjectEnd = (o: object): void => {
+      if (
+        typeof written === 'number' &&
+        contradictsTotal(o, written) &&
+        ownsRefundTotal(root, o) &&
+        paidIn(o) === paidIn(root)
+      )
+        total = 'ambiguous'
       const money = refundMoneyObjects(o)
       if (money?.length === 0) return
       if (!ownsRefundTotal(root, o)) {

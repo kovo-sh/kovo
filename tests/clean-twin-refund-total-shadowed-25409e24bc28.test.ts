@@ -53,6 +53,9 @@ test('TP twin: a net paid order whose refund does not fill the gap is underpaid'
   assert.equal(confirms(NET, { fin: { ...fin, amount_refunded: 0 } }), true)
   assert.equal(confirms(NET, { fin: { ...fin, amount_refunded: 30 } }), true)
   assert.equal(confirms(NET, { fin: { ...fin, amount_refunded: 60 } }), false)
+  const card = (total: number) => ({ gift_card: { total, refunded: { paid_amount: 0 } } })
+  assert.equal(confirms(NET, { fin: { ...fin, ...card(30) } }), true)
+  assert.equal(confirms(NET, { fin: { ...fin, ...card(60) } }), false)
 })
 
 test('the cap is the smallest total shown; only the major-unit twin of a cents total is left out', () => {
@@ -62,6 +65,8 @@ test('the cap is the smallest total shown; only the major-unit twin of a cents t
     [{ refunded_cents: 14_000, refunded: 140 }, 14_000],
     [{ refunded_cents: 14_000, refunded: 100 }, 100],
     [{ refunded: { amount: 140, cents: 14_000 } }, 14_000],
+    [{ refunded: { settled: { value: 10_000 }, requested_cents: 14_000 } }, 10_000],
+    [{ refunded: { settled: '$100.00', requested_cents: 14_000 } }, 100],
   ] as const)
     assert.equal(responseRefundTotal(shown), want, JSON.stringify(shown))
 })
@@ -77,6 +82,16 @@ test('an order read has one refund total only where all that it owns agree', () 
   assert.equal(final({ ...payment, customer: { refunded: usd(50_000) } }), 9000)
   assert.equal(final({ ...base, customer: { refunded: usd(50_000) } }), undefined)
   assert.equal(final({ ...base, refunded: { requested_cents: 9000 } }), undefined)
+  assert.equal(final({ refunded_cents: 9000, payment }), 9000)
+  assert.equal(final({ refunded_cents: 8000, payment }), undefined)
+  assert.equal(final({ ...payment, total_refunded: '90.00' }), 9000)
+  assert.equal(final({ ...payment, total_refunded: '80.00' }), undefined)
+  // A tender row shows its own share of the order's total.
+  const rows = [
+    { paid_cents: 6000, refunded_cents: 5000 },
+    { paid_cents: 4000, refunded_cents: 4000 },
+  ]
+  assert.equal(final({ refunded_cents: 9000, payments: rows }), 9000)
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(p => Object.hasOwn(R305_DP_VARIANTS, p.name))

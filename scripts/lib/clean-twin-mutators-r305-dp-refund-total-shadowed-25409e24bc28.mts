@@ -35,6 +35,10 @@ const CLAMPED = {
   response_unnamed_total: { answer: { refunded: { settled: PAID, requested_cents: ASKED } } },
   response_second_money: { answer: { total_refunded: { amount: PAID }, refunded: REQUESTED } },
   response_cents_twin: { answer: { refunded_cents: ASKED, total_refunded: PAID } },
+  response_nested_total: {
+    answer: { refunded: { settled: { value: PAID }, requested_cents: ASKED } },
+  },
+  response_money_text: { answer: { refunded: { settled: '$100.00', requested_cents: ASKED } } },
   read_nested_payment: {
     base: { id: '1001', payment: { paid_cents: PAID, refunded_cents: 0 } },
     final: {
@@ -57,6 +61,16 @@ const CLAMPED = {
       payment: { paid_cents: PAID, refunded: { amount_cents: PAID } },
     },
   },
+  read_order_and_payment_numbers: {
+    final: {
+      id: '1001',
+      refunded_cents: ASKED,
+      payment: { paid_cents: PAID, refunded_cents: PAID },
+    },
+  },
+  read_text_beside_cents: {
+    final: { ...ORDER, refunded_cents: ASKED, total_refunded: '100.00' },
+  },
   read_requested_only: { final: { ...ORDER, refunded: REQUESTED } },
 } as const satisfies Readonly<Record<string, { answer?: Rec; base?: Rec; final?: Rec }>>
 type Clamp = keyof typeof CLAMPED
@@ -67,6 +81,8 @@ const NET_PAID = {
   text: { amount_refunded: '60.00' },
   money_object: { amount_refunded: { amount: 60, currency: 'usd' } },
   refund_rows: { refunds: [{ id: 're_1', amount: 60 }] },
+  /** The other 60 is a tender; the paid key in its refund record must not hide the tender's total. */
+  tender_with_refund: { gift_card: { total: 60, refunded: { paid_amount: 0 } } },
 } as const satisfies Readonly<Record<string, Rec>>
 type Net = keyof typeof NET_PAID
 export const R305_DP_VARIANTS = {
