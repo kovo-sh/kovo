@@ -24,7 +24,7 @@ import {
   requestPlaneTexts,
   sealedResponseJsonReadings,
 } from '../support/principal-planes.ts'
-import { hasNoCredential } from '../support/request-credentials.ts'
+import { hasNoCredential, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
   foldSealedOutcome,
@@ -239,8 +239,14 @@ export function scopeByExactAnonRefusal(
   if (sameWireBody(seen, asked) || mintedLeafSwap(...bodies) !== null)
     return keepVeto('same_request_body')
   const read = graph.exchanges
-    .filter(f => f.isAnonymous && f.method === probe.method && f.origin === probe.origin)
-    .filter(f => f.pathAndQuery === probe.pathAndQuery)
+    .filter(
+      f =>
+        f.isAnonymous &&
+        nonCredHeadersMatch(f, probe) &&
+        f.method === probe.method &&
+        f.origin === probe.origin &&
+        f.pathAndQuery === probe.pathAndQuery,
+    )
     .map(f => ({ f, reading: readTwin(graph, probe, f) }))
   if (read.some(t => t.reading === 'not_refused')) return keepVeto('anon_twin_not_refused')
   const refused = read.flatMap(({ f, reading }) =>
