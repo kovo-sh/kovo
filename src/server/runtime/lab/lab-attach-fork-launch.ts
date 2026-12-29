@@ -200,16 +200,31 @@ const mountCovers = (target: string, path: string): boolean => {
   return t === '/' || path === t || path.startsWith(`${t}/`)
 }
 
-/** The most specific primary mount covering `path` (longest normalized target), or null. */
-function coveringMount(t: AttachForkTemplate, path: string): AttachMount | null {
+/** The most specific of `mounts` covering `path` (longest normalized target), or null. */
+function coveringMount(mounts: readonly AttachMount[], path: string): AttachMount | null {
   let best: AttachMount | null = null
-  for (const m of t.mounts)
+  for (const m of mounts)
     if (
       mountCovers(m.target, path) &&
       (best === null || posix.normalize(m.target).length > posix.normalize(best.target).length)
     )
       best = m
   return best
+}
+
+/** The one writable volume of a container's `mounts` holding its SQLite file `liveFile` and each journal sibling, or null. */
+export function writableVolumeOf(
+  mounts: readonly AttachMount[],
+  liveFile: string,
+): Extract<AttachMount, { readonly kind: 'volume' }> | null {
+  if (!posix.isAbsolute(liveFile)) return null
+  const file = posix.normalize(liveFile)
+  const [volume, ...siblings] = [file, `${file}-wal`, `${file}-shm`, `${file}-journal`].map(p =>
+    coveringMount(mounts, p),
+  )
+  return volume?.kind !== 'volume' || volume.readOnly || siblings.some(m => m !== volume)
+    ? null
+    : volume
 }
 
 /**
@@ -219,14 +234,9 @@ function coveringMount(t: AttachForkTemplate, path: string): AttachMount | null 
  * bind mount, tmpfs or rootfs file) is `none` -> host-staged.
  */
 export function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): LabPrimaryData {
-  if (live.engine !== 'sqlite' || t.user.kind !== 'non_root' || !posix.isAbsolute(live.file))
-    return { kind: 'none' }
-  const file = posix.normalize(live.file)
-  const [volume, ...siblings] = [file, `${file}-wal`, `${file}-shm`, `${file}-journal`].map(p =>
-    coveringMount(t, p),
-  )
-  if (volume?.kind !== 'volume' || volume.readOnly || siblings.some(m => m !== volume))
-    return { kind: 'none' }
+  if (live.engine !== 'sqlite' || t.user.kind !== 'non_root') return { kind: 'none' }
+  const volume = writableVolumeOf(t.mounts, live.file)
+  if (volume === null) return { kind: 'none' }
   return {
     kind: 'volume',
     volumeName: volume.name,
