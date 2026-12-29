@@ -35,12 +35,18 @@ const DARWIN_VM_STAT_TIMEOUT_MS = 1_000
  * pages. `null` when the page size or a required counter is missing, or nothing is available.
  */
 export function parseDarwinVmStatAvailBytes(stdout: string): number | null {
-  const pages = (counter: string): number =>
-    Number(new RegExp(`^Pages ${counter}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(stdout)?.[1])
-  const pageBytes = Number(/page size of (\d+) bytes/.exec(stdout)?.[1])
-  const purgeable = /^Pages purgeable:/m.test(stdout) ? pages('purgeable') : 0
-  const bytes =
-    (pages('free') + pages('inactive') + pages('speculative') + purgeable) * pageBytes
+  const pageBytes = Number.parseInt(stdout.split('(page size of ')[1] ?? '', 10)
+  const pages = new Map(
+    stdout.split('\n').map(line => {
+      const [counter = '', count = ''] = line.split(':')
+      return [counter, Number.parseInt(count, 10)] as const
+    }),
+  )
+  const counted = ['Pages free', 'Pages inactive', 'Pages speculative'].map(
+    counter => pages.get(counter) ?? NaN,
+  )
+  const available = counted.reduce((sum, count) => sum + count, pages.get('Pages purgeable') ?? 0)
+  const bytes = available * pageBytes
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null
 }
 
@@ -48,7 +54,6 @@ export function parseDarwinVmStatAvailBytes(stdout: string): number | null {
 function readDarwinAvailMemBytes(): number | null {
   // `spawnSync` reports a failed spawn or a timeout in its result: `status` is `null` then.
   const { status, stdout } = spawnSync('vm_stat', [], {
-    env: { PATH: process.env.PATH },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     timeout: DARWIN_VM_STAT_TIMEOUT_MS,
