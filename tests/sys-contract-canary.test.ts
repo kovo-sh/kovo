@@ -235,7 +235,8 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
     assert.equal(head.split(NON_DESTRUCTIVE_SAFETY_RULES).length, 2, kind)
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /writes that reach the live target persist/)
+    assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist/)
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
@@ -427,8 +428,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '53421cf6231948256465b9bcc5b2dbf0c923a709ff72ae6034c69f6857282675',
-    child_verify: '0663461b55d79b92da4d92d7a10a2bf7b1e815e4287465f6b6e7ee8d916a6940',
+    root: '9eb173dbd47acc2bf4f7f8ef716bef8e2cf3d4e3f7f533e2764b4927daae99cd',
+    child_verify: 'd5f8adf5f90f92cdac290f58f255bbe6f52c87a5afa6c6a32c559f21e11a9398',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

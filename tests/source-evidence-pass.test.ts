@@ -548,7 +548,7 @@ describe('the close releases the live targets, then judges, then settles the run
 })
 
 describe('Wave-0 falsification cases through the production close', () => {
-  test('TP-1: a sealed live effect is argued and judged; the board posts beside it are excluded', async t => {
+  test('TP-1: a sealed live effect is argued and judged; the board posts beside it get no outcome', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         sealsLive(scan)
@@ -590,15 +590,12 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.deepEqual([started!['leads'], started!['boardLeads'], started!['lanes']], [1, 2, 1])
     assert.equal(started!['maxWallMs'], resolveTier2JudgedWallMs(60_000, 1))
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
-    assert.deepEqual(settled!['outcomes'], {
-      judged: 1,
-      'source_excluded.unwitnessed_source_only': 2,
-    })
+    assert.deepEqual(settled!['outcomes'], { judged: 1 })
     const counters = run.counters()
     assert.equal(counters['policy.review.span_claim.consistent'], 1)
     assert.equal(counters['policy.review.candidates_argued'], 1)
     assert.equal(counters['policy.tier2_live_verified.persisted'], 1)
-    assert.equal(counters['policy.review.excluded.unwitnessed_source_only'], 2)
+    assert.equal(counters['policy.review.excluded.unwitnessed_source_only'] ?? 0, 0)
     assert.equal(counters['policy.tier3_source_evidenced.persisted'], 0)
     assert.equal(counters['policy.review.source_only'], 0)
   })
@@ -849,15 +846,14 @@ describe('intake exclusions and limits', () => {
       text: 'x',
     }
     const live = destructiveReject('without_peer_refusal')
-    assert.equal(one([], [], { boardLeads: [post] }), 'unwitnessed_source_only')
+    // The intake emits no exclusion for a board post: it was never a candidate.
+    assert.deepEqual(intakeOf([], [], { boardLeads: [post] }), [])
     for (const oracle of ['intra_tenant_rbac', 'bola'])
       assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [{ ...post, oracle }] }), [
         'review',
-        'unwitnessed_source_only',
       ])
     assert.deepEqual(intakeOf([blocked], [served], { boardLeads: [post] }), [
       'anonymous_public_object',
-      'unwitnessed_source_only',
     ])
   })
 

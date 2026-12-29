@@ -189,7 +189,7 @@ test('a host failure is told apart by its typed error, and the time limit by the
   assert.ok(last.leads[0]!.durationMs! > 0)
 })
 
-test('no lead disappears: the argued lead keeps its result, every skipped post its reason', async t => {
+test('the argued lead keeps its result across closes; board posts stay on the board and get no review row', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
   board(s, 1, REVOKE, 'No role check.')
@@ -206,13 +206,9 @@ test('no lead disappears: the argued lead keeps its result, every skipped post i
   const results = new Map(last.leads.map(row => [row.leadId, row.result]))
   const [first] = argued
   assert.equal(argued.length, 1)
-  assert.deepEqual([...results.keys()].sort(), [first!, ...posts].sort())
+  assert.equal(posts.length, 3, 'every post stays stored')
+  assert.deepEqual([...results.keys()], [first!])
   assert.equal(results.get(first!)?.kind, 'no_violation')
-  const skipped = { kind: 'skipped', reason: 'unwitnessed_source_only', detail: null }
-  assert.deepEqual(
-    posts.map(id => results.get(id)),
-    [skipped, skipped, skipped],
-  )
 
   // The next close of the run has its own rows, and skips what this one acquitted.
   await close(s, scripted(argue))
