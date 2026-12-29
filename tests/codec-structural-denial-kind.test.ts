@@ -30,7 +30,7 @@ import { frameTypeFacts } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
 /** REST / Socket.IO response decodes read the request's operation kind (a read's 2xx answer is the resource). */
-const GENERIC = { kind: 'generic' } as const
+const GENERIC = { kind: 'generic', typeCandidates: new Map<string, string>() } as const
 const READ = { isReadOperation: true } as const
 
 /** The minted 401 / 403 kind; `null` when the reply is no denial. */

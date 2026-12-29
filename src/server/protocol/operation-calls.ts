@@ -21,7 +21,7 @@ export function operationIsBatch(op: DecodedOperation): boolean {
     case 'socketio':
       return op.isBatch
     case 'ws':
-      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.batchIntegrity !== 'single'
     case 'rest':
     case 'next-action':
       return false
@@ -40,7 +40,7 @@ export function operationCallIds(op: DecodedOperation): readonly string[] {
     case 'jsonrpc':
       return op.isBatch ? op.calls.map(rpcCallOpId) : [op.opId]
     case 'ws':
-      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.batchIntegrity !== 'single'
         ? op.framing.calls.map(rpcCallOpId)
         : [op.opId]
     case 'rest':

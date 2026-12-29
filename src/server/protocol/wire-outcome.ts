@@ -25,6 +25,7 @@ import { isCanonicalPathMove, normRedirectPath } from '../core/http/canonical-pa
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
+  HTTP_MULTI_STATUS,
   type DecodedRequest,
   type ProtocolRequestInput,
 } from './operation-ir.ts'
@@ -312,8 +313,6 @@ export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden'
 /** How a caller reads an outcome: `credit` needs the wire to prove it; `veto` stands unless the wire rules it out. */
 export type OutcomePolarity = 'credit' | 'veto'
-/** `207 Multi-Status` (RFC 4918) and `208 Already Reported` (RFC 5842): 2xx whose outcomes live per item in the body. */
-const HTTP_MULTI_STATUS: ReadonlySet<number | null> = new Set([207, 208])
 /**
  * c60-aad491dbcf (Leak 7): THE kernel's one typed 2xx status reading. `whole_ok` attests the whole request;
  * `multi_status` is a per-item `207` / `208` whose items may each have succeeded or been refused; `not_ok` is the rest.
