@@ -77,6 +77,9 @@ function writeDockerShim(
 const fs = require('node:fs'), path = require('node:path')
 const DIR = path.dirname(process.argv[1]), a = process.argv.slice(2)
 const log = v => fs.appendFileSync(path.join(DIR, 'calls.jsonl'), JSON.stringify(v) + '\\n')
+// Before the call is logged: the test may close the session, and so end this process, as soon as it reads the call.
+let leave = code => process.exit(code)
+process.on('SIGTERM', () => leave(143))
 log(a)
 const CFG = ${JSON.stringify(cfg)}
 const ID = ${JSON.stringify('c0ffee'.padEnd(64, '0'))}, PROJECT = 'app-a'
@@ -85,8 +88,7 @@ const ENV = ['DATABASE_URL=sqlite:///data/app.db']
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 const blockOn = (gate, what, then) => {
-  const leave = code => { log({ exit: what, code }); if (code === 0) then(); else process.exit(code) }
-  process.on('SIGTERM', () => leave(143))
+  leave = code => { log({ exit: what, code }); if (code === 0) then(); else process.exit(code) }
   const poll = () => (fs.existsSync(path.join(DIR, gate)) ? setTimeout(poll, 10) : leave(0))
   poll()
 }
