@@ -22,6 +22,7 @@ declare const scopedArtifactPathTag: unique symbol
 declare const exchangeIdTag: unique symbol
 declare const kernelConfirmedVerdictTag: unique symbol
 declare const redactedWireBodyTag: unique symbol
+declare const shownTextTag: unique symbol
 declare const evidenceViewSealTag: unique symbol
 declare const attestedExchangeRefTag: unique symbol
 declare const boundEvidenceTag: unique symbol
@@ -92,6 +93,12 @@ export type ScopedArtifactPath = ScopedPath & { readonly [scopedArtifactPathTag]
  * plain `string`; only `src/server/core/redact/redact-heuristic.ts` mints this brand.
  */
 export type RedactedWireBody = string & { readonly [redactedWireBodyTag]: true }
+
+/**
+ * Text that tells how to repeat a finding: only fixed words and values that went through the run's whole redaction policy.
+ * Only `src/server/app/export/reproduction/shown-text.ts` mints it, so no sentence, command or script holds a raw value.
+ */
+export type ShownText = string & { readonly [shownTextTag]: true }
 
 /*
  * C60 typed-kernel EvidenceView brands (value-less). The single owner and minter is

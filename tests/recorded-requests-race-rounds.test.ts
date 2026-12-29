@@ -2,10 +2,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  lastRoundOf,
+  lastRoundOf as lastRound,
   type RecordedRequest,
 } from '../src/server/app/export/reproduction/recorded-requests.ts'
 import { requestStepsOf } from '../src/server/app/export/reproduction/request-steps.ts'
+import { redactorOf } from '../src/server/app/export/reproduction/shown-text.ts'
+
+const clean = redactorOf({ zdr: false, secrets: [] })
+const lastRoundOf = (requests: readonly RecordedRequest[]) => lastRound(requests, clean.hides)
 
 let clock = 0
 
@@ -47,7 +51,7 @@ test('a race keeps the simultaneous requests of its last round beside the serial
   const round = lastRoundOf([...burst('a1'), ...serial('b1'), ...burst('a2'), ...serial('b2')])
   assert.deepEqual(forksOf(round), ['a2', 'b2'])
   const proof = { storesContent: false, computes: false }
-  const texts = requestStepsOf(round, proof, text => text, []).map(s => s.text)
+  const texts = requestStepsOf(round, proof, clean).map(s => s.text)
   assert.ok(
     texts.some(t => t.includes('2 times, all at the same time')),
     texts.join('\n'),

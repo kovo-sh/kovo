@@ -39,9 +39,19 @@ function piecesOf(answer: string): readonly AnswerPiece[] {
   })
 }
 
-const valuesOf = (answer: string): readonly string[] => [
-  ...new Set(piecesOf(answer).flatMap(({ value }) => (value === '' ? [] : [value]))),
-]
+/** One value of an answer, and every place that shows it: its name says whether it is a secret. */
+export interface AnswerValue {
+  readonly value: string
+  readonly places: readonly string[]
+}
+
+function valuesOf(answer: string): readonly AnswerValue[] {
+  const pieces = piecesOf(answer).filter(({ value }) => value !== '')
+  return [...Map.groupBy(pieces, p => p.value)].map(([value, shown]) => ({
+    value,
+    places: [...new Set(shown.map(p => p.place))],
+  }))
+}
 
 export const isDigit = (c: string): boolean => c >= '0' && c <= '9'
 
@@ -63,7 +73,7 @@ export function holdsValue(text: string, value: string): boolean {
 export type AnswerChange =
   | { readonly kind: 'same' }
   /** One value stands here that the earlier answer did not have; `before`: the one value it had instead. */
-  | { readonly kind: 'one'; readonly value: string; readonly before: string | null }
+  | { readonly kind: 'one'; readonly value: AnswerValue; readonly before: AnswerValue | null }
   /** They differ in several places. */
   | { readonly kind: 'several' }
 
@@ -75,9 +85,9 @@ export function answerChangeOf(
 ): AnswerChange {
   if (answer === earlier) return { kind: 'same' }
   const [here, there] = [valuesOf(answer), valuesOf(earlier)]
-  const fresh = here.filter(v => !there.includes(v))
-  const gone = there.filter(v => !here.includes(v))
-  const echoing = fresh.filter(v => sent.some(s => holdsValue(v, s)))
+  const fresh = here.filter(v => !there.some(t => t.value === v.value))
+  const gone = there.filter(v => !here.some(h => h.value === v.value))
+  const echoing = fresh.filter(v => sent.some(s => holdsValue(v.value, s)))
   const [value, ...others] = echoing.length === 1 ? echoing : fresh
   if (value === undefined || others.length > 0) return { kind: 'several' }
   const before = fresh.length === 1 && gone.length === 1 ? gone[0]! : null
@@ -86,4 +96,4 @@ export function answerChangeOf(
 
 /** Whether the answer shows `value` as one of its values or inside one. */
 export const answerShows = (answer: string, value: string): boolean =>
-  valuesOf(answer).some(v => holdsValue(v, value))
+  valuesOf(answer).some(v => holdsValue(v.value, value))

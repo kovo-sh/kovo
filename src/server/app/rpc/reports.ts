@@ -24,12 +24,12 @@ function exportSarif({ store }: ActionContext, data: { runId: string; reportId?:
 /** How to repeat each finding (or the one named) by hand; the CLI's report and fix brief and the dashboard show these steps. */
 function findingReproductions({ store }: ActionContext, data: { runId: string; findingId?: string }) {
   const storage = store()
-  const { secrets } = loadExportRedactionPolicy(storage, storage.run(data.runId), {
+  const policy = loadExportRedactionPolicy(storage, storage.run(data.runId), {
     zdr: isZdrModeEnabled(),
     extraSecrets: [],
     context: 'finding steps',
   })
-  return findingReproductionsOf(storage, data.runId, { ...data, secrets })
+  return findingReproductionsOf(storage, data.runId, { ...data, policy })
 }
 
 async function generatePatch({ execution }: ActionContext, data: { runId: string; findingId: string; repo?: string }) {

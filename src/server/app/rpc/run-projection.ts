@@ -30,6 +30,7 @@ import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
 import { liveVerifiedCountsByRun } from '../../storage/repos/reviewed-leads.ts'
 import { countReviewedLeads } from './leads.ts'
+import { findingTextOf } from './run-finding-text.ts'
 import { runLabCopies } from './run-lab-copies.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 import type { ScopeRankingDeps } from './scope-ranking.ts'
@@ -363,8 +364,10 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     lt,
     sql,
   })
+  const { findings, replaySpecs, retestRuns, exchangesSummary, reports } = projected
   return {
     ...projected,
+    ...findingTextOf(db, projected.run, { findings, replaySpecs, retestRuns, exchangesSummary, reports }),
     labTarget: serializeLabTarget(execution().labRunner.getTarget(data.runId)),
     localLabEnvEnabled: isLocalLabEnvEnabled(),
     labCopies: runLabCopies(db, projected.run),

@@ -83,9 +83,40 @@ function redactExportChunk(chunk: string, policy: RedactionPolicy): string {
  */
 export function redactExportText(text: string, policy: RedactionPolicy): string {
   if (!text) return text
-  const chunks = splitForRedaction(text)
-  if (chunks.length === 1) return redactExportChunk(text, policy)
-  return chunks.map(chunk => redactExportChunk(chunk, policy)).join('')
+  const plain = splitForRedaction(text)
+    .map(chunk => redactExportChunk(chunk, policy))
+    .join('')
+  return plain.includes('%') ? redactEncodedRuns(plain, policy) : plain
+}
+
+// @syntactic-regex: rfc RFC 3986 §2 — one run of unreserved and percent-encoded characters (and `+`)
+const URL_RUN = /[\w.~+%-]+/g
+
+// @syntactic-regex: redaction `[redacted:<kind>]` / `[persona:<handle>:secret]` / `[pii:<kind>]` — the host's own placeholders
+const PLACEHOLDERS = /(\[(?:redacted|persona|pii)(?::[^\]\n]*)?\])/
+
+/** The value of a query or form pair as text. It never throws: a broken escape stays as it is. */
+export const decodeUrlValue = (value: string): string =>
+  new URLSearchParams(`v=${value}`).get('v') ?? value
+
+/** `text` as the value of a query or form pair, its placeholders left readable. */
+export const encodeAroundPlaceholders = (text: string): string =>
+  text
+    .split(PLACEHOLDERS)
+    .map((part, i) =>
+      i % 2 === 1 ? part : new URLSearchParams({ v: part }).toString().slice('v='.length),
+    )
+    .join('')
+
+/** `owner%40example.com` is an e-mail address too: an encoded run is redacted as the text it stands for. */
+function redactEncodedRuns(text: string, policy: RedactionPolicy): string {
+  return text.replace(URL_RUN, run => {
+    // Outside of a form value a `+` is a plus.
+    const decoded = run.includes('%') ? decodeUrlValue(run.replaceAll('+', '%2B')) : run
+    if (decoded === run) return run
+    const shown = redactExportText(decoded, policy)
+    return shown === decoded ? run : encodeAroundPlaceholders(shown)
+  })
 }
 
 /**
