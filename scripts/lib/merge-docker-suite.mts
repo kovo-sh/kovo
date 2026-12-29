@@ -43,6 +43,8 @@ const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 /** The whole wait for a row tool, and the last tenth of it: half to end the suite, half to bring its output back. */
 const WAIT_SEC = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000
 const KILL_AFTER_SEC = Math.floor(WAIT_SEC / 20)
+/** Starts the line that names each failed test and its cause; the suite's own last lines come before it. */
+const WHY_MARK = 'suite failed because: '
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [
@@ -122,7 +124,8 @@ export const RUN_SUITE = [
   `  exit ${SUITE_TIMED_OUT_EXIT}`,
   'fi',
   // The caller keeps the last lines only: the failing cases and their errors become one of them.
-  '[ "$rc" = 0 ] || printf "%s\\n" "${out##*failing tests:}" | grep -vE "^ +at |^$" | paste -sd "|" - >&2',
+  // One line, its cause first: a report keeps the first few hundred characters of it, and the last lines of the output.
+  `[ "$rc" = 0 ] || printf "%s%s\\n" '${WHY_MARK}' "$(printf "%s\\n" "\${out##*failing tests:}" | grep -vE '^ +at |^$|^test at |^ +(generatedMessage|code|operator|diff): |^ +}$' | paste -sd "|" -)" >&2`,
   'exit "$rc"',
 ].join('\n')
 
@@ -135,6 +138,12 @@ type SuiteRun =
   /** Never placed, transport lost, host fault, or timed out on this host, which has no second one to ask. */
   | { readonly kind: 'no_verdict'; readonly why: string }
 
+/** `note` from its marked line on (the last mark: the command before it holds the script), without the output around it. */
+const causeOf = (note: string): string => {
+  const at = note.lastIndexOf(WHY_MARK)
+  return at === -1 ? note : note.slice(at + WHY_MARK.length)
+}
+
 function suiteRun(out: RowToolOutcome): SuiteRun {
   if (
     out.kind === 'failed' &&
@@ -146,7 +155,7 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
   const fail = toolFail(out)
   if (fail === null) return { kind: 'passed' }
   return fail.kind === 'violation'
-    ? { kind: 'failed', why: fail.note }
+    ? { kind: 'failed', why: causeOf(fail.note) }
     : { kind: 'no_verdict', why: fail.detail }
 }
 
