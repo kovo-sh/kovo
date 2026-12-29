@@ -480,7 +480,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     if (target.kind === 'unsettled') return target
     const admission = this.#admission(runId, target, { sql: planned, siblings: [] }, signal)
     const plan = await planForkSiblings(metered, admission)
-    if (plan.kind !== 'planned') return plan
+    if (plan.kind !== 'planned') return this.#refusedOver(planned, plan)
     const opaque = await this.#cloneFaultAsFinding(() =>
       freezeOpaqueS0(metered, {
         ...{ runId, primary: target.primary, forkUser: target.forkUser, signal },
@@ -651,7 +651,27 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     } else target = this.#targetNow(runId, facts)
     if (target.kind === 'unsettled') return target
     const live = { ...this.#deps.live, exec }
-    return findForkIsolation({ live }, this.#admission(runId, target, s0, signal))
+    const finding = await findForkIsolation({ live }, this.#admission(runId, target, s0, signal))
+    return finding.kind === 'forkable' ? finding : this.#refusedOver(s0.sql, finding)
+  }
+
+  /**
+   * `finding` about a target whose databases are `sql`. Nothing lists an attached stack whole, so one no database was
+   * found in may hold a missed one: it is never refused for good, or its proofs would run on the live target.
+   */
+  #refusedOver(sql: Pick<SqlS0 | SqlPlan, 'kind'>, finding: RefusedFinding): RefusedFinding {
+    if (finding.kind !== 'standing' || sql.kind !== 'none') return finding
+    const { mode } = this.#adapter
+    switch (mode) {
+      case 'booted':
+        return finding
+      case 'attach': {
+        const detail = `${finding.reason}, but a database of the attached stack may have been missed`
+        return unsettled(checkoutFaultOf(finding.reason), detail)
+      }
+      default:
+        return assertNever(mode)
+    }
   }
 
   #admission(
