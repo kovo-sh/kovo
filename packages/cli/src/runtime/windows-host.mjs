@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
- * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string>, timeoutMs?: number }) => Promise<ExecResult>} Exec
+ * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string>, timeoutMs?: number,
+ *   onLine?: (line: string) => void }) => Promise<ExecResult>} Exec
  * @typedef {{
  *   mkdir(path: string, opts: { recursive: true }): Promise<unknown>,
  *   writeFile(path: string, data: Uint8Array | string): Promise<void>,
@@ -20,7 +21,9 @@ import { fileURLToPath } from 'node:url'
  *   interactive: boolean, arch: 'x64' | 'arm64', notice: (event: RuntimeNotice) => void,
  *   sleep: (ms: number) => Promise<void>,
  * }} RuntimeCtx
- * @typedef {{ kind: 'uac_waiting', message: string } | { kind: 'uac_settled' } | { kind: 'windows_busy' }} RuntimeNotice
+ * @typedef {import('../terminal-progress.mjs').Amount} Amount
+ * @typedef {{ kind: 'uac_waiting', message: string } | { kind: 'uac_settled' } | { kind: 'windows_busy' }
+ *   | { kind: 'progress', label: string, step: number, total: number, amount: Amount | null }} RuntimeNotice
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ kind: 'ready', engine: 'docker-desktop' | 'wsl-kovo',
  *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
@@ -55,6 +58,16 @@ export const withoutBugReport = text =>
 /** Why a `wsl` call failed: its stderr, else its stdout, else its exit code (never an empty reason). */
 export const wslFailure = r =>
   withoutBugReport(wslText(r.stderr)) || withoutBugReport(wslText(r.stdout)) || `wsl exited with code ${r.code}`
+
+/** The parts of an install: what it needs from Windows, then the sandbox itself. */
+const INSTALL_PARTS = 2
+
+/**
+ * Tell what the install does now, and how much of it is done where that is known.
+ * @param {RuntimeCtx} ctx @param {1 | 2} step @param {string} label @param {Amount | null} [amount]
+ */
+export const tellPart = (ctx, step, label, amount = null) =>
+  ctx.notice({ kind: 'progress', label, step, total: INSTALL_PARTS, amount })
 
 export async function run(ctx, cmd, args, opts) {
   try {

@@ -58,6 +58,8 @@ export function harness(t: TestContext, platform = 'linux') {
   }
   const setup = {
     interactive: true, // --json must suppress prompting even when there is a terminal.
+    // Also when the tests run in a terminal: `setup-window-progress.test.mjs` has a stand-in console.
+    screen: { kind: 'plain' } as Record<string, unknown>,
     // Background jobs run inline with these same fakes: tests never spawn a detached process.
     spawnJob:
       (ctx: unknown, deps: unknown) =>

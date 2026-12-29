@@ -4,9 +4,12 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { folderPlace, placeRefusal } from '../folder-place.mjs'
 import { MERGE_NEXT, mergeContainer, mergeProgram } from '../lab-copy.mjs'
+import { knownAmount } from '../terminal-progress.mjs'
 import { hideDistro } from './windows-desktop.mjs'
-import { dockerdFailedMarker, ensureDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
-import { ASSETS, blocked, DISTRO, distroDir, distroDisk, kovoDir, RESUME_COMMAND, run, wslFailure, wslText } from './windows-host.mjs'
+import { dockerdFailedMarker, ensureDistroDockerd, feedWhole, toWslPath, wslRuntime } from './windows-engine.mjs'
+import {
+  ASSETS, blocked, DISTRO, distroDir, distroDisk, kovoDir, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
+} from './windows-host.mjs'
 
 /**
  * @typedef {import('./windows-host.mjs').RuntimeCtx} RuntimeCtx
@@ -63,10 +66,19 @@ export async function earlierDisk(ctx) {
   return 'none'
 }
 
+/** What `provision.sh` lets apk print: how much of the packages is installed, in apk's own count of bytes and packages. */
+const APK_PROGRESS = /^(\d+)\/(\d+)( \w+)?$/
+
 /** @param {RuntimeCtx} ctx @param {Remediation} fix what to do when it fails @returns {Promise<InstallResult>} */
 export async function provisionDistro(ctx, fix) {
   const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
-  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script })
+  const label = 'installing Docker in the sandbox'
+  tellPart(ctx, 2, label)
+  const onLine = line => {
+    const done = APK_PROGRESS.exec(line.trim())
+    if (done !== null) tellPart(ctx, 2, label, knownAmount(Number(done[1]), Number(done[2]), 'units'))
+  }
+  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script, onLine })
   if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
     return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [fix])
   }
@@ -77,6 +89,7 @@ export async function provisionDistro(ctx, fix) {
 
 /** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
 async function startDistro(ctx) {
+  tellPart(ctx, 2, 'starting Docker in the sandbox')
   const engine = await ensureDistroDockerd(ctx)
   if (engine.kind !== 'up') return engine
   // WSL has just registered it, whatever an earlier one was.
@@ -120,7 +133,8 @@ async function restoreExecBits(ctx, winPath, distroPath) {
  * executable bit, so the ones git records are set again. The archive is unpacked beside the copy the engine reads and then
  * merged into it (`lab-copy.mjs`): containers may be running on that copy, and what the lab wrote there stays.
  * @param {RuntimeCtx} ctx @param {string} winPath
- * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode }} merge `image`: the Kovo server image, already in the distro
+ * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode, onAmount?: (amount: import('./windows-host.mjs').Amount | null) => void }} merge
+ *   `image`: the Kovo server image, already in the distro; `onAmount` hears how much of the packed repo is unpacked there
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
 export async function importRepo(ctx, winPath, merge) {
@@ -130,6 +144,7 @@ export async function importRepo(ctx, winPath, merge) {
   if (!/^[A-Za-z]:\\[^"%^&|<>\r\n]*$/.test(winPath)) {
     return blocked(`Unsupported repo path for import (need an absolute drive path without " % ^ & | < >): ${winPath}`)
   }
+  const { onAmount = () => {}, ...how } = merge
   const trimmed = winPath.replace(/\\+$/, '')
   const slug = basename(trimmed.replaceAll('\\', '/')).replace(/[^A-Za-z0-9._-]/g, '_') || 'app'
   const id = createHash('sha256').update(trimmed.toLowerCase()).digest('hex').slice(0, 8)
@@ -151,14 +166,15 @@ export async function importRepo(ctx, winPath, merge) {
   try {
     const pack = await run(ctx, 'tar.exe', ['-cf', archive, '--exclude=node_modules', '-C', trimmed, '.'])
     if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
-    const unpack = await inDistro(['tar', '-xf', toWslPath(archive), '-C', next])
+    const unpack = await feedWhole(ctx, toWslPath(archive), ['tar', '-xf', '-', '-C', next], onAmount)
+    onAmount(null)
     if (unpack.code !== 0) {
       return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
     }
     const modes = await restoreExecBits(ctx, trimmed, next)
     if (modes.kind === 'blocked') return modes
     const place = { copy: distroPath, state: `${apps}/.${slug}-${id}.state`, mounts: ['-v', `${next}:${MERGE_NEXT}:ro`] }
-    const merged = await inDistro(['docker', 'run', '--rm', ...mergeContainer({ ...place, ...merge })], { input: mergeProgram() })
+    const merged = await inDistro(['docker', 'run', '--rm', ...mergeContainer({ ...place, ...how })], { input: mergeProgram() })
     if (merged.code !== 0) {
       return blocked(`Updating the copy of the app in the distro failed (code ${merged.code}): ${wslFailure(merged).slice(-400)}`)
     }

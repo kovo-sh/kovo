@@ -23,7 +23,7 @@ import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE, readOverride } from './lab-egress.mjs'
-import { downloadLabel, missingImages, ociArch } from './image-prefetch.mjs'
+import { downloadAmount, downloadLabel, missingImages, ociArch } from './image-prefetch.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
@@ -222,15 +222,15 @@ export function withSupabaseCallback(signIn, supabase) {
 
 /**
  * Pull the images the engine lacks before `compose up`, so a first download never eats the boot's wait for health.
- * @param {LabEngine} engine @param {SupabaseOn} supabase @param {(label: string) => void} onDownload hears of each download as it
- *   starts @returns {Promise<SupabasePull>}
+ * @param {LabEngine} engine @param {SupabaseOn} supabase @param {(label: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onDownload
+ *   hears of each download as it starts @returns {Promise<SupabasePull>}
  */
 export async function pullSupabaseImages(engine, supabase, onDownload) {
   const { auth, storage, rest, kong } = SUPABASE_IMAGES
   const images = [dbImage(supabase), auth, storage, rest, kong]
   const downloads = await missingImages(args => engine.docker(args), images, supabaseDownloadMb)
   for (const [index, { image }] of downloads.entries()) {
-    onDownload(downloadLabel('the Supabase images', downloads, index))
+    onDownload(downloadLabel('the Supabase images', downloads, index), downloadAmount(downloads, index))
     const pulled = await engine.docker(['pull', image])
     if (pulled.code === 0) continue
     const logTail = boundedLogTail(output(pulled))

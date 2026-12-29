@@ -35,7 +35,8 @@ const BOOT_SLACK_MS = 5_000
 
 /**
  * @typedef {{ label: string, step: number, total: number | null }} StageProgress
- * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })} JobProgress
+ * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })
+ *   | (StageProgress & { amount: import('./terminal-progress.mjs').Amount })} JobProgress `amount`: only where it is known
  * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult every result a job stores: writers and readers share this one type
  * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner
@@ -48,6 +49,7 @@ const BOOT_SLACK_MS = 5_000
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} JobClock
+ * @typedef {(running: { progress: JobProgress, startedAt: number }) => void} OnJobProgress hears what the job does at each look at it
  * @typedef {(home: string, name: string, task: JobTask, startedAt: number) => Promise<number>} SpawnJob starts the
  *   job and returns its pid; the job itself publishes progress and its result with {@link publishJob}
  */
@@ -262,7 +264,7 @@ function recordStarted(home, name, task, startedAt, pid) {
 /**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @template {JobTask} T
- * @param {JobClock} ctx @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
+ * @param {JobClock & { onJobProgress?: OnJobProgress }} ctx @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
  *   the same results @param {T} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
  *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean, onRunning: 'report' | 'wait' }} options
@@ -292,6 +294,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
       await ctx.sleep(JOB_POLL_MS)
       continue
     }
+    if (view.kind === 'running') ctx.onJobProgress?.(view.record)
     // After the minimum wait, so a caller that re-polls in a loop (the resume window) never spins.
     const reportNow = view.kind === 'running' && ((onRunning === 'report' && !startedHere) || yieldOn(view.record.progress))
     if (reportNow && ctx.now() >= minUntil)

@@ -5,6 +5,7 @@
 // Every process / network / file effect goes through the injected `ctx`, so tests drive it with fakes.
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
+import { knownAmount } from '../terminal-progress.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
 import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
@@ -13,14 +14,14 @@ import {
   elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
 } from './windows-features.mjs'
 import {
-  blocked, DISTRO, distroDir, distroDisk, exists, kovoDir, listsKovo, RESUME_COMMAND, run, wslFailure, wslText,
+  blocked, DISTRO, distroDir, distroDisk, exists, kovoDir, listsKovo, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
 } from './windows-host.mjs'
 
 export {
   APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
-export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { distroStopped, feedFile, toWslPath, wslComposeArgv } from './windows-engine.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
 export { DISTRO, RESUME_COMMAND, wslFailure } from './windows-host.mjs'
 
@@ -121,14 +122,34 @@ export function ensureRunning(ctx) {
   return detect(ctx)
 }
 
+/**
+ * The bytes of an answer. `onAmount` hears how much is here when the server says how much comes.
+ * @param {Response} res @param {(amount: import('./windows-host.mjs').Amount | null) => void} onAmount
+ */
+async function bodyBytes(res, onAmount) {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer())
+  // The length of a body that is compressed on the way is not that of the file.
+  const total = res.headers.has('content-encoding') ? NaN : Number(res.headers.get('content-length') ?? NaN)
+  const chunks = []
+  let done = 0
+  for await (const chunk of res.body) {
+    chunks.push(chunk)
+    done += chunk.length
+    onAmount(knownAmount(done, total, 'bytes'))
+  }
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
 /** Fetch a pinned artifact into ~/.kovo/downloads/windows, verifying SHA-256 before it is written or used. */
-async function download(ctx, pin) {
+async function download(ctx, pin, step, label) {
+  const tell = amount => tellPart(ctx, step, label, amount)
+  tell(null)
   const dest = join(downloadsDir(ctx), basename(new URL(pin.url).pathname))
   let bytes
   try {
     const res = await ctx.fetch(pin.url)
     if (!res.ok) return { kind: 'failed', reason: `Download failed (${res.status}) for ${pin.url}` }
-    bytes = new Uint8Array(await res.arrayBuffer())
+    bytes = await bodyBytes(res, tell)
   } catch (error) {
     return { kind: 'failed', reason: downloadErrorText(pin.url, error) }
   }
@@ -147,8 +168,9 @@ async function createDistro(ctx) {
     return blocked(`Kovo could not check whether the disk of its sandbox is still at ${distroDisk(ctx)}: the folder is a link that ` +
       'leads nowhere. Setup installed nothing. If it is on a drive that is not connected, connect it, then run setup again.')
   }
-  const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch])
+  const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch], 2, 'downloading Alpine Linux for the sandbox')
   if (rootfs.kind === 'failed') return blocked(rootfs.reason)
+  tellPart(ctx, 2, 'creating the sandbox')
   await ctx.fs.mkdir(distroDir(ctx), { recursive: true })
   const imp = await run(ctx, 'wsl', ['--import', DISTRO, distroDir(ctx), rootfs.path, '--version', '2'])
   if (imp.code !== 0) return blocked(`wsl --import failed (code ${imp.code}): ${wslText(imp.stderr || imp.stdout).trim()}`)
@@ -168,7 +190,7 @@ export async function install(ctx) {
     let msi
     if (needMsi) {
       const pin = PINS.wslMsi[ctx.arch]
-      const got = await download(ctx, pin)
+      const got = await download(ctx, pin, 1, 'downloading WSL')
       if (got.kind === 'failed') return blocked(got.reason)
       msi = { path: got.path, sha256: pin.sha256 }
     }
