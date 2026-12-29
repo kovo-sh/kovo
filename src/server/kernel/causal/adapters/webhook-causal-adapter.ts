@@ -472,8 +472,11 @@ function keySpellings(key: string): KeySpellings {
     ])
     .flatMap(canaryByteForms)
     .concat(sources.flatMap(b => [...base32Cores(b), ...asWholeNumber(b)].map(lowerCase)))
+  const runs = new Set<string>()
+  for (const form of new Set([...forms, ...forms.map(joinedChars)]))
+    for (const run of runsOf(form)) runs.add(run)
   return {
-    runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(form => [...runsOf(form)])),
+    runs,
     short: forms.filter(form => form.length < KEY_RUN_CHARS),
     pieceStarts: pieceStartsOf([
       ...text.flatMap(b => textPieces(b.toString('latin1'))),
