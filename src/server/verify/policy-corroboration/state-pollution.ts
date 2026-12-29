@@ -178,12 +178,12 @@ function grantCandidatesOf(
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const reach = probeReachOf(snapshot, probe)
-  const isBefore = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, true)
+  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
+  const isBefore = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
   const round = { probe, facts, routes, isBefore }
   const tieOf = (f: KisFact): GrantCandidate['tie'] | null => {
     if (arms.has(f.exchangeId)) return null
-    const inRound = !runWide.has(f.exchangeId)
-    if (surelyBefore(probe, f, inRound)) return null
+    if (isBefore(probe, f)) return null
     const mayGrant = !isSafeMethod(f.method) || f.isShareOrGrantMutation === true
     if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
     const sealed = sealedFactOf(f)
@@ -192,7 +192,7 @@ function grantCandidatesOf(
     if (reach.actor(f)) return 'tied'
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return 'tied'
-    if (!inRound || (open !== undefined && surelyBefore(f, open, true))) return null
+    if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
     const isUntied = f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes)
     return isUntied ? 'window_only' : 'tied'
   }
