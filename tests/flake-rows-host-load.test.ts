@@ -1,6 +1,6 @@
 /**
  * Every flake-ledger row carries one required host block (scripts/lib/flake-ledger-sink.mts FlakeRowHost): the host
- * name, its cores, load1 when the failure was seen, and the failing child's slot wait / slots held / slot total from
+ * name, its pool node, its cores, load1 when the failure was seen, and the failing child's slot wait / slots held / slot total from
  * the real pid-claim slot pool (scripts/run-fast-tests.mjs createTestSlotPool). A shard-harvested row keeps the
  * shard's block; a row written before the block existed is skipped explicitly, never crashed on.
  * A row also carries the `cause` of its failing runs: a test that only ever timed out starts no fix worker
@@ -18,6 +18,7 @@ import {
   type ChildSlotSample,
   type FlakeCause,
   type FlakeRowHost,
+  poolNodeOf,
   readFlakeRowHost,
   recordShardFlakeRows,
   sampleFlakeRowHost,
@@ -49,7 +50,7 @@ const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   isTimeoutFlakeRow(row: unknown): boolean
 }
 
-const HOST_KEYS = ['cores', 'load1', 'name', 'slotWaitMs', 'slotsHeld', 'slotsTotal']
+const HOST_KEYS = ['cores', 'load1', 'name', 'node', 'slotWaitMs', 'slotsHeld', 'slotsTotal']
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-flake-host-'))
@@ -77,7 +78,7 @@ async function waitedChildHost(t: TestContext): Promise<FlakeRowHost> {
   return host
 }
 
-test('a timeout flake row carries all six host fields from the real slot pool', async t => {
+test('a timeout flake row carries every host field from the real slot pool', async t => {
   const host = await waitedChildHost(t)
   const rows = fast.flakeLedgerEntries(
     [
@@ -167,7 +168,14 @@ test('a cleared contended timeout ledgers its first run host block', async t => 
   const out = await retryContendedTimeouts([first], {
     enabled: true,
     isolated: new Set(),
-    load: { host: 'h', loadavg1m: 0, cores: 32, slotWaitMs: 0, loadShare: 0 },
+    load: {
+      host: 'h',
+      node: 'kovo-worker-7',
+      loadavg1m: 0,
+      cores: 32,
+      slotWaitMs: 0,
+      loadShare: 0,
+    },
     rerun: async file => ({ file, ok: true, ms: 900, unlistedFailures: [], host }),
     nowMs: () => 0,
     nowIso: () => '2026-12-18T00:00:00.000Z',
@@ -183,6 +191,7 @@ test('a cleared contended timeout ledgers its first run host block', async t => 
 test('a shard-harvested row keeps the shard host; a row without a host block is skipped explicitly', t => {
   const shardHost: FlakeRowHost = {
     name: 'shard-node-7',
+    node: 'kovo-worker-7',
     cores: 16,
     load1: 22.5,
     slotWaitMs: 6100,
@@ -211,6 +220,19 @@ test('a shard-harvested row keeps the shard host; a row without a host block is 
   assert.deepEqual(rows[0]!.host, shardHost, 'never overwritten with the coordinator host')
   assert.notEqual((rows[0]!.host as FlakeRowHost).name, hostname())
   assert.ok(said.includes('FLAKE_LEDGER_NO_HOST source=shard-log skipped=1'), said.join('\n'))
+})
+
+test('a row names the pool node its run was placed on, and says unknown when nothing did', () => {
+  assert.equal(poolNodeOf({ KOVO_POOL_NODE: 'kovo-worker-2' }), 'kovo-worker-2')
+  assert.equal(poolNodeOf({}), 'unknown')
+  const host = sampleFlakeRowHost({ slotWaitMs: 0, slotsHeld: 1, slotsTotal: 2 })
+  assert.equal(host.node, poolNodeOf(process.env))
+  const { node: _node, ...before } = host
+  assert.deepEqual(
+    readFlakeRowHost({ host: before }),
+    { ...before, node: 'unknown' },
+    'an old row still counts',
+  )
 })
 
 test("a row's cause is read from the failing cases of every failing run, never from the reason text", () => {

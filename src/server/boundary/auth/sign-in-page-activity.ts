@@ -7,10 +7,14 @@ import { comparableAddress } from './account-address.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import type { PlaywrightCdpSession } from '../browser/launch.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** The Playwright `Request` surface this follows. */
 export interface RoutedSignInRequest {
   url(): string
+  method?(): string
   resourceType?(): string
   isNavigationRequest?(): boolean
   postDataBuffer?(): Buffer | null
@@ -55,6 +59,32 @@ function opensNoDocument(response: SignInResponse): boolean {
   return disposition.split(';')[0]?.trim().toLowerCase() === 'attachment'
 }
 
+/** What Playwright and CDP both tell of a request. */
+export function requestKey(method: string, url: string): string {
+  const at = URL.parse(url)
+  if (at !== null) at.hash = ''
+  return `${canonicalMethod(method)} ${at?.href ?? url}`
+}
+
+const keyOf = (request: RoutedSignInRequest): string =>
+  requestKey(request.method?.() ?? '', request.url())
+
+/** The DevTools session of a page, or of one frame of it. */
+type PageSession = Pick<PlaywrightCdpSession, 'send'>
+
+/**
+ * The page behind `session` had its turn: what it had to do by now is done, and the session has told all that it asked for.
+ * Kovo's clock runs on while a busy machine gives the page, the browser or Kovo itself no processor, so time that passed
+ * without a word shows nothing until this resolves. It needs no limit: a page that goes elsewhere or is closed ends it.
+ */
+export async function pageTurn(session: PageSession): Promise<void> {
+  // Behind every timer of the page that is due.
+  const expression = 'new Promise(done => setTimeout(done))'
+  await session
+    .send('Runtime.evaluate', { expression, awaitPromise: true })
+    .catch(reportCustodyFailure('page_settle'))
+}
+
 /** The timer source of a sign-in's quiet window. */
 export type SignInTimers = Pick<HostRuntime, 'schedule'>
 
@@ -65,14 +95,22 @@ type TypedInStep =
 
 export class SignInPageActivity {
   readonly #timers: SignInTimers
-  readonly #inFlight = new Set<object>()
+  readonly #inFlight = new Set<RoutedSignInRequest>()
+  /**
+   * By loader id, what the page's own session told and Playwright did not yet: it waits until the browser's network process
+   * has the request too, which may be long after the page sent it.
+   */
+  readonly #announced = new Map<string, string>()
+  /** The page's own session; null in a driver without CDP, where silence is all there is to go by. */
+  #session: PageSession | null = null
   #page: AuthBrowserPage | null = null
   /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
   #loading: object | null = null
   #typed: TypedInStep | null = null
   #submitted = false
   #sent = false
-  #changed: () => void = () => undefined
+  /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
+  readonly #waiting = new Set<() => void>()
 
   constructor(timers: SignInTimers) {
     this.#timers = timers
@@ -89,6 +127,10 @@ export class SignInPageActivity {
     context.on?.('response', response => {
       if (opensNoDocument(response) && this.#isLoading(response.request())) this.#loaded()
     })
+  }
+
+  #changed(): void {
+    for (const wake of this.#waiting) wake()
   }
 
   /** Whether `request` is the page's navigation, or a later hop of it. */
@@ -109,9 +151,29 @@ export class SignInPageActivity {
     for (const event of ['load', 'download'] as const) page.on?.(event, () => this.#loaded())
   }
 
+  /** Follows what the page's own session tells. Call it before the page goes anywhere. */
+  async followSession(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): Promise<void> {
+    session.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
+      if (type === 'EventSource') return
+      const key = requestKey(request.method, request.url)
+      // Either of the two sessions may be the first to tell.
+      if ([...this.#inFlight].some(told => keyOf(told) === key)) return
+      this.#announced.set(requestId, key)
+      this.#changed()
+    })
+    const ended = ({ requestId }: { requestId: string }): void => {
+      if (this.#announced.delete(requestId)) this.#changed()
+    }
+    session.on('Network.loadingFinished', ended)
+    session.on('Network.loadingFailed', ended)
+    await session.send('Network.enable')
+    this.#session = session
+  }
+
   /** A step starts: what was under way before is not its own. `typed`: the value whose sending means it submitted. */
   begin(typed: TypedInStep | null): void {
     this.#inFlight.clear()
+    this.#announced.clear()
     this.#loading = null
     this.#typed = typed
     this.#submitted = false
@@ -139,10 +201,14 @@ export class SignInPageActivity {
 
   #started(request: RoutedSignInRequest): void {
     this.#sent = true
+    const key = keyOf(request)
+    const announced = [...this.#announced].find(([, told]) => told === key)
+    if (announced !== undefined) this.#announced.delete(announced[0])
     const at = navigatedPage(request)
     if (at !== null && at.page === this.#page) {
       // The document that asked for these is going away, and may never say how they ended.
       this.#inFlight.clear()
+      this.#announced.clear()
       this.#submitted = true
       this.#loading = request
     }
@@ -152,7 +218,10 @@ export class SignInPageActivity {
     this.#changed()
   }
 
-  /** Resolves when `over` aborts, when the loaded page has sent nothing for `silenceMs`, or at `timeoutMs`. */
+  /**
+   * Resolves when `over` aborts, when the loaded page has sent nothing for `silenceMs` and then had its turn without sending
+   * anything either ({@link pageTurn}), or at `timeoutMs`.
+   */
   async quiet(
     over: AbortSignal,
     timeoutMs: number,
@@ -164,17 +233,26 @@ export class SignInPageActivity {
     over.addEventListener('abort', stop, { once: true })
     const deadline = this.#timers.schedule(timeoutMs, stop, 'ref')
     let still: HostTimer | undefined
-    this.#changed = () => {
-      still?.dispose()
-      if (this.#inFlight.size === 0 && this.#loading === null)
-        still = this.#timers.schedule(silenceMs, stop, 'ref')
+    /** Counts what changed, so that a silence is over when something came while the page was asked. */
+    let changes = 0
+    const askPage = async (): Promise<void> => {
+      const before = changes
+      if (this.#session !== null) await pageTurn(this.#session)
+      if (changes === before) stop()
     }
-    this.#changed()
+    const wake = (): void => {
+      changes++
+      still?.dispose()
+      if (this.#inFlight.size === 0 && this.#announced.size === 0 && this.#loading === null)
+        still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
+    }
+    this.#waiting.add(wake)
+    wake()
     try {
       await done.promise
     } finally {
       over.removeEventListener('abort', stop)
-      this.#changed = () => undefined
+      this.#waiting.delete(wake)
       still?.dispose()
       deadline.dispose()
     }

@@ -9,7 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { makeClosedNetwork, proveClosed } from './closed-network.ts'
 import { isMissing } from './engine.ts'
 import type { Engine } from './engine.ts'
-import { isNameOf, nameOf } from './journal.ts'
+import { isGateName, nameOf } from './journal.ts'
 import type { Journal, Made, Thing } from './journal.ts'
 import { stateOf } from './original.ts'
 import { asList, asRecord, asText } from './refusal.ts'
@@ -22,7 +22,10 @@ export interface Owner {
 
 export type Log = (event: string, err: unknown) => void
 
-/** On everything a gate makes, with the id of its {@link Owner}. `kovo down` and `kovo uninstall` go by it too. */
+/**
+ * On everything a gate makes, with the lab as its value: `kovo down` finds by it what a gate left that lost its journal
+ * (`LAB_COPY_LABEL` in `packages/cli/src/lab-copy-leftovers.mjs`, which the server image does not have).
+ */
 export const COPY_LABEL = 'sh.kovo.lab-copy'
 /** Beside it, which gate made it: several may share one engine, and none may take away what another still uses. */
 export const GATE_LABEL = 'sh.kovo.lab-copy-gate'
@@ -87,8 +90,8 @@ export class Workshop {
     return name
   }
 
-  #labels({ id }: Owner): Readonly<Record<string, string>> {
-    return { [COPY_LABEL]: id, [GATE_LABEL]: this.#gate }
+  #labels({ lab }: Owner): Readonly<Record<string, string>> {
+    return { [COPY_LABEL]: lab, [GATE_LABEL]: this.#gate }
   }
 
   async volume(owner: Owner, suffix: string): Promise<string> {
@@ -205,15 +208,13 @@ export class Workshop {
     await byJournal
   }
 
-  /** What the engine holds with the labels of this gate and a name that fits them. */
+  /** What the engine holds with both labels of this gate and a name only a gate gives. */
   async #labelled(): Promise<Thing[]> {
     const filters = JSON.stringify({ label: [COPY_LABEL, `${GATE_LABEL}=${this.#gate}`] })
     const ofKind = (kind: Thing['kind'], list: unknown, namesOf: (one: Entry) => unknown[]) =>
       asList(list).flatMap(raw => {
-        const one = asRecord(raw)
-        const owner = asText(asRecord(one.Labels)[COPY_LABEL])
-        const names = namesOf(one).map(asText)
-        return names.filter(name => isNameOf(name, owner)).map(name => ({ kind, name }))
+        const names = namesOf(asRecord(raw)).map(asText)
+        return names.filter(isGateName).map(name => ({ kind, name }))
       })
     const list = (path: readonly string[], query: Readonly<Record<string, string>> = {}) =>
       this.engine.get(path, { ...query, filters })

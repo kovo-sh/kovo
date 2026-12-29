@@ -12,7 +12,8 @@
  *     dispatcher names it on every manifest (`writeP0DagManifest`, ref = its `fix-p0-<id>` stream): refusing that
  *     worker would leave the P0 without an owner while its file stays hot. It never covers a kernel file
  *     (post-merge-p0-kernel.mts `isKernelFile`, KERNEL-REVIEW-FIRST a): patching the same rule again and again is what
- *     that block is for, so such a P0 needs a redesign report, not another automatic patch.
+ *     that block is for, so such a P0 needs a redesign report, not another automatic patch. While `main-red.lock` is
+ *     on disk the red-main exemption applies to it instead, kernel files included.
  * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
  * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus every other conventional-commit type (`feat:`,
@@ -394,8 +395,9 @@ export function assertRepeatPatchTripwire(
     }
   }
   for (const { stream, named, hits } of tripped) {
-    const exemption: Exemption =
-      named.kind === 'none' && redMain ? { kind: 'red-main', source: 'main-red.lock' } : named
+    // The lock admits any job, so naming post-merge-p0 (refused on kernel files) must not lose that.
+    const lockApplies = redMain && (named.kind === 'none' || named.kind === 'post-merge-p0')
+    const exemption: Exemption = lockApplies ? { kind: 'red-main', source: 'main-red.lock' } : named
     if (exemption.kind === 'none') blocked.push(`job ${stream}: ${formatRepeatPatchHits(hits)}`)
     else if (exemption.kind === 'post-merge-p0' && kernelHits(hits).length > 0)
       blocked.push(

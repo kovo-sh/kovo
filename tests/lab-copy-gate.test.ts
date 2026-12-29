@@ -230,14 +230,14 @@ test('a block another network took meanwhile is no failure, and any other error 
       response.writeHead(status).end('{}')
     })
   })
-  await makeClosedNetwork(engine, 'one')
+  await makeClosedNetwork(engine, 'one', {})
   assert.equal(made.length, 1)
   assert.notEqual(made[0], taken[0])
 
   taken = []
   let calls = 0
   refuse = () => (calls++, 500)
-  await assert.rejects(makeClosedNetwork(engine, 'two'), /500/)
+  await assert.rejects(makeClosedNetwork(engine, 'two', {}), /500/)
   assert.equal(calls, 1)
 })
 
@@ -274,7 +274,7 @@ class Client extends Engine {
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const
 
 test('one thing that cannot be removed keeps nothing else from its removal', async t => {
-  const mine = { 'sh.kovo.lab-copy': id, 'sh.kovo.lab-copy-gate': 'reach' }
+  const mine = { 'sh.kovo.lab-copy': lab, 'sh.kovo.lab-copy-gate': 'reach' }
   const [stuck, lost] = [`kovo-copy-${id}-data0`, `kovo-copy-${id}-data1`]
   const asked: string[] = []
   const engine = await fakeEngine(t, (call, response) => {

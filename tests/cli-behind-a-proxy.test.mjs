@@ -76,6 +76,10 @@ const jobs = {
     const { probeRunningApp } = await import(${JSON.stringify(src('setup-app.mjs'))})
     return [(await httpRequest(env.TEST_LOCAL)).text, await probeRunningApp(createContext(), env.TEST_LOCAL)]
   },
+  async appUrl() {
+    const { probeRunningApp } = await import(${JSON.stringify(src('setup-app.mjs'))})
+    return Promise.all(env.TEST_APPS.split(' ').map(url => probeRunningApp(createContext(), url)))
+  },
   async localFetch() {
     const { outsideFetch } = await import(${JSON.stringify(src('outside-request.mjs'))})
     return (await outsideFetch(env.TEST_LOCAL)).text()
@@ -153,6 +157,8 @@ before(async () => {
     if (login !== `${NAME}:${PASSWORD}`)
       return void socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
     seen.push(String(req.url))
+    if (!HOSTS.includes(String(req.url).replace(/:443$/, '')))
+      return void socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
     const out = net.connect(outside, '127.0.0.1', () => {
       socket.write('HTTP/1.1 200 OK\r\n\r\n')
       out.pipe(socket).pipe(out)
@@ -314,6 +320,23 @@ test('NO_PROXY with a * among other hosts turns the proxy off', async t => {
   )
   assert.deepEqual(hosts, [])
   assert.deepEqual([...new Set(asked)].sort(), ['ghcr.io', 'nodejs.org', 'openrouter.ai'])
+})
+
+test("the proxy's own answer is not taken for one of the app: an http app is asked directly", async t => {
+  const vars = {
+    ...{ HTTPS_PROXY: proxy(), HTTP_PROXY: proxy() },
+    TEST_APPS: `http://shop.example:8080 https://shop.example https://ghcr.io http://127.0.0.1:${port.local}`,
+  }
+  const { results, asked, seen: hosts } = await run(t, vars, 'appUrl')
+  const [plain, down, up, here] = results.appUrl
+  assert.equal(plain.kind, 'unreachable', JSON.stringify(plain))
+  assert.match(plain.reason, /ENOTFOUND shop\.example; Kovo asked it directly, because a proxy can/)
+  assert.equal(down.kind, 'unreachable', JSON.stringify(down))
+  assert.match(down.reason, /did not connect to shop\.example \(HTTP 502\)/)
+  assert.deepEqual(up, { kind: 'reachable', status: 200 })
+  assert.deepEqual(here, { kind: 'reachable', status: 200 })
+  assert.deepEqual(asked, ['shop.example'])
+  assert.deepEqual(hosts, ['ghcr.io:443', 'shop.example:443'])
 })
 
 test('this computer is asked directly, also after a request through the proxy', async t => {

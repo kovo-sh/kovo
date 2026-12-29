@@ -3,7 +3,7 @@
  * hydration ran out of budget (`quiescence.kind = 'budget_exhausted'`, requests still in flight) never observed the
  * page settle, so a missing binding call is NOT a refutation of the sink. The host must carry that outcome into the
  * recorded navigation so the `browser_exec` settlement can fail closed (inconclusive) instead of relaying the kernel's
- * `binding_not_invoked`, which `BROWSER_REJECT_CODES` lists as `refuted` (lead poisoned, retest reads "fixed").
+ * `binding_not_invoked`, which refutes the sink on a page rendered without the nonce (lead poisoned, retest reads "fixed").
  *
  * Drives the REAL scoped-browser grant projection (`bindScopedBrowserGrant`) into the REAL render-sweep port
  * and the record the settlement judges. Clean-twin positive: a quiesced probe visit records the same way and carries no budget flag.
@@ -22,7 +22,11 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { silentUnsettled } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import { BROWSER_REJECT_CODES } from '../src/server/verify/leads/reject-codes/browser.ts'
+import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
+import {
+  classifyKernelRejectCode,
+  refutedReadingOf,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { sweptNavigation } from './helpers/armed-navigation-record.ts'
 
@@ -104,8 +108,14 @@ async function recordProbe(quiescence: BrowserHydrationQuiescence) {
 }
 
 describe('armed probe visit: hydration budget custody', () => {
-  test('premise: the kernel code an un-invoked binding relays is a refutation', () => {
-    assert.equal(BROWSER_REJECT_CODES.refuted.binding_not_invoked, 'target_safe')
+  test('premise: an un-invoked binding shows the target safe only on a page rendered without the nonce', () => {
+    const read = (reflection?: NonceReflection) =>
+      refutedReadingOf('binding_not_invoked', 'unattested', reflection)
+    assert.equal(classifyKernelRejectCode('binding_not_invoked'), 'refuted')
+    // `renderedMarkupCarriesNonce: false`, then `true`, then no host fact at all.
+    assert.equal(read('absent'), 'target_safe')
+    assert.equal(read('live_markup'), 'attempt_defect')
+    assert.equal(read(), 'attempt_defect')
   })
 
   test('a budget-exhausted probe visit carries its hydration outcome into round custody', async () => {

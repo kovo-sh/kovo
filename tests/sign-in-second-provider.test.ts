@@ -34,6 +34,8 @@ import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { postForm, startIdpLab, type IdpLab } from './helpers/lab-idp-lab.ts'
 import { ON_LOAD_WRITE, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const GOOGLE = 'https://accounts.google.com'
@@ -264,7 +266,9 @@ function scriptedPages(controls: readonly Control[]) {
     await load()
     const held = () => [{ name: 'sid', value: cookie, domain: 'app-a-web', path: '/' }]
     const context = { storageState: async () => ({ cookies: held(), origins: [] }) }
-    return { page, context, isApp: (origin: string) => origin === APP } as unknown as SignInTab
+    const activity = new SignInPageActivity(liveHostRuntime)
+    const isApp = (origin: string) => origin === APP
+    return { page, context, activity, isApp } as unknown as SignInTab
   }
   const search = {
     ...{ loginUrl: `${APP}/login`, timeoutMs: 2_000, blocks: createSignInBlockRecorder() },

@@ -36,6 +36,7 @@ import {
   buildCells,
   type CellExecutor,
   cellGroups,
+  cellRunLabel,
   type MatrixCell,
   prepareGatedCellDataDirs,
   spawnCell,
@@ -49,6 +50,7 @@ import {
   renderMatrixTable,
   renderParallelStatus,
   summarizeMatrix,
+  unlaunchedCellResult,
 } from './benchmark-agentic-matrix-results.ts'
 import { CellReaper, ModelGate, ResourceGuard } from './benchmark-parallel.ts'
 import { resolveObservedEffectiveConfigForRunner } from './benchmark-realistic.ts'
@@ -102,13 +104,16 @@ export {
 export { HELDOUT_SEED_FLOOR, recordMatrixSeedExposure }
 
 export interface MatrixRunHooks {
-  /** Called before a cell launches (RAM/worker watermark guard). */
-  beforeCell?: (cell: MatrixCell) => Promise<void> | void
+  /** Called before a cell launches (RAM/worker watermark guard). A rejection stops all further launches and aborts `signal`. */
+  beforeCell?: (cell: MatrixCell, signal: AbortSignal) => Promise<void> | void
   /** Called after a cell completes (cell-labeled reaping). */
   afterCell?: (cell: MatrixCell, result: MatrixCellResult) => Promise<void> | void
 }
 
-/** Run cells with bounded concurrency; injectable executor keeps scheduling testable. */
+/**
+ * Run cells with bounded concurrency; injectable executor keeps scheduling testable. A rejected `beforeCell` stops
+ * further launches but never loses paid work: running cells finish, and each unlaunched cell gets a failed result.
+ */
 export async function runMatrix(
   args: MatrixArgs,
   execute: CellExecutor = spawnCell,
@@ -117,13 +122,24 @@ export async function runMatrix(
   const cells = buildCells(args)
   mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
   const results: MatrixCellResult[] = []
+  const launches = new AbortController()
   let next = 0
   const width = Math.min(args.concurrency, cells.length)
   const worker = async (): Promise<void> => {
     while (next < cells.length) {
       const cell = cells[next]!
       next += 1
-      await hooks.beforeCell?.(cell)
+      try {
+        launches.signal.throwIfAborted()
+        await hooks.beforeCell?.(cell, launches.signal)
+        // Another worker's check may have failed while this one was waiting.
+        launches.signal.throwIfAborted()
+      } catch (error) {
+        launches.abort(error) // keeps the first reason
+        const { reason } = launches.signal
+        results.push(unlaunchedCellResult(cell, args, reason instanceof Error ? reason.message : String(reason)))
+        continue
+      }
       let result: MatrixCellResult
       try {
         const outcome = await execute(cell, args)
@@ -165,7 +181,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     return 2
   }
   const started = Date.now()
-  const runId = `agentic-matrix-${new Date(started).toISOString().replace(/[:.]/g, '-')}-${process.pid}`
+  const { runId } = args
   // Provenance is resolved once, before any spend: a certifying ledger row refuses a dirty tree, so fail
   // now rather than after the matrix budget; the exposure registry write below never flips `dirty`.
   const gitState = resolveGitState()
@@ -182,7 +198,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
   let gate: ModelGate | undefined
   const cells = buildCells(args)
-  const reaper = new CellReaper(cells.map(cell => cell.label))
+  const reaper = new CellReaper(cells.map(cell => cellRunLabel(runId, cell)))
   // Signals reap every cell group; any exit path (incl. CellReaper's process.exit) SIGKILLs survivors.
   const unbindCellGroups = cellGroups.bindProcessTeardown()
   const guard = new ResourceGuard({
@@ -212,8 +228,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     }
     reaper.install()
     const results = await runMatrix(args, spawnCell, {
-      beforeCell: () => guard.waitForCapacity(),
-      afterCell: async cell => { await reaper.reap(cell.label) },
+      beforeCell: (_cell, signal) => guard.waitForCapacity(signal),
+      afterCell: async cell => { await reaper.reap(cellRunLabel(runId, cell)) },
     })
     // Reap once more after the last cell (its exit hook may still be finishing) before counting.
     await reaper.reapAll()

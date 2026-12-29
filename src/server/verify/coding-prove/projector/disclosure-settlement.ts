@@ -23,7 +23,7 @@ import {
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { isWireOk } from '../support/wire-reading.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
-import { resolveOracleRoute } from '../prove-oracle-routing.ts'
+import { resolveOracleRoute, roleTagsWithSynonyms } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
@@ -111,13 +111,16 @@ function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
 }
 
 /**
- * Whether the round recorded an anonymous send of every exposure's own request and none was served. The producer names a
+ * Whether the round recorded an anonymous send of every exposure's own request and none was served. An exposure is any
+ * arm the route's registry reads as one: tagged `exposure`, or an alias such as the marked `probe`. The producer names a
  * mint gap before it looks for that control, and the Tier 2 anonymous veto skips this family, so it is read here.
  */
 function anonymousRefusedEveryExposure({
   exchanges,
 }: Pick<ProofRoundEnvelope, 'exchanges'>): boolean {
-  const exposures = exchanges.filter(e => e.roleTag === 'exposure')
+  const modes = resolveOracleRoute(SENSITIVE_DISCLOSURE_ORACLE)?.spec.modes ?? []
+  const tags = new Set(roleTagsWithSynonyms(modes, 'exposure'))
+  const exposures = exchanges.filter(e => e.roleTag !== undefined && tags.has(e.roleTag))
   return (
     exposures.length > 0 &&
     exposures.every(exposure => {

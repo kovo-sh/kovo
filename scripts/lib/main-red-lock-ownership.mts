@@ -159,20 +159,24 @@ export function clearRedLockById(lockFile: string, token: string): boolean {
 
 /**
  * Stamp `body` (`key=value` lines; any `lockId=` line in it is dropped) as main-red.lock under `mode`, appending
- * `lockId=` — a fresh id on create / a different writer's replace, the old lock's id on a same-source rewrite.
+ * `lockId=` — a fresh id on create / a different writer's replace, the old lock's id on a same-source rewrite. A
+ * function builds the body from the text of the lock it rewrites ('' when it creates one), re-judged with that lock.
  */
 export function stampRedLock(
   lockFile: string,
-  body: string,
+  body: string | ((heldText: string) => string),
   mode: RedLockStampMode,
 ): RedLockStampResult {
-  const clean = body.replace(LOCK_ID_LINE_RE, '')
-  const head = clean === '' || clean.endsWith('\n') ? clean : `${clean}\n`
-  const source = SOURCE_RE.exec(head)?.[1] ?? ''
   const fresh = `rl-${randomBytes(12).toString('hex')}`
   mkdirSync(dirname(lockFile), { recursive: true })
   for (;;) {
     const cur = readRedLock(lockFile)
+    const clean = (typeof body === 'string' ? body : body(cur?.text ?? '')).replace(
+      LOCK_ID_LINE_RE,
+      '',
+    )
+    const head = clean === '' || clean.endsWith('\n') ? clean : `${clean}\n`
+    const source = SOURCE_RE.exec(head)?.[1] ?? ''
     const sameWriter = cur !== null && writerOf(cur.source) === writerOf(source)
     if (cur && mode === 'create') return { outcome: 'kept', lock: cur }
     if (cur && mode === 'refresh-own' && !sameWriter) return { outcome: 'kept', lock: cur }

@@ -34,9 +34,9 @@ describe('what the lab copy gate leaves', { skip }, () => {
   after(() => rig?.close())
 
   const journalFile = (): string => join(rig.root, 'state', 'journal.json')
-  /** Everything of the engine that carries the label of the gate's owner `id`. */
-  const labelled = async (id: string): Promise<string[]> => {
-    const filter = ['--filter', `label=${COPY_LABEL}=${id}`]
+  /** Everything of the engine that carries the gate's label for `lab`. */
+  const labelled = async (lab: string): Promise<string[]> => {
+    const filter = ['--filter', `label=${COPY_LABEL}=${lab}`]
     const lists = await Promise.all([
       docker('ps', '--all', '--format', '{{.Names}}', ...filter),
       docker('volume', 'ls', '--format', '{{.Name}}', ...filter),
@@ -79,11 +79,11 @@ describe('what the lab copy gate leaves', { skip }, () => {
     const lab = rig.record('lost', app)
     const { frozen } = expectKind(await rig.ask({ kind: 'freeze', lab }), 'frozen')
     const made = rig.journal(lab).made.map(({ name }) => name)
-    assert.deepEqual((await labelled(frozen)).sort(), made.sort(), 'all of it carries the label')
+    assert.deepEqual((await labelled(lab)).sort(), made.sort(), 'all of it carries the label')
 
     const other = 'cd'.repeat(16)
     const labels = (gate: string): string[] =>
-      [`${COPY_LABEL}=${other}`, `${GATE_LABEL}=${gate}`].flatMap(label => ['--label', label])
+      [`${COPY_LABEL}=${lab}`, `${GATE_LABEL}=${gate}`].flatMap(label => ['--label', label])
     const [anothers, renamed] = [`kovo-copy-${other}-data0`, `${rig.tag}-by-hand`]
     await docker('volume', 'create', ...labels(`${rig.tag}-other`), anothers)
     await docker('volume', 'create', ...labels(rig.reachNetwork), renamed)
@@ -97,8 +97,8 @@ describe('what the lab copy gate leaves', { skip }, () => {
     await rig.becomes(app, 'running')
     while (!(await gateLog()).slice(before).includes('"listening"'))
       assert.equal(await stateNow(await inspect(rig.gate, '{{.Id}}')), 'running')
-    assert.deepEqual([await labelled(frozen), await named(frozen)], [[], []])
-    assert.deepEqual(await labelled(other), [anothers, renamed].sort())
+    assert.deepEqual(await named(frozen), [])
+    assert.deepEqual((await labelled(lab)).sort(), [anothers, renamed].sort())
     await docker('volume', 'rm', anothers, renamed)
     await rig.drop(lab, [app])
   })

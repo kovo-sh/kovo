@@ -194,7 +194,7 @@ export class Rig {
       egressFile: '/egress.mjs',
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
-    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name)))
+    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, {})))
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
       this.container('gate', [
@@ -307,7 +307,7 @@ export class Rig {
     names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
   ): Promise<Lab> {
     const network = `${this.tag}-${name}`
-    await makeClosedNetwork(engine, network)
+    await makeClosedNetwork(engine, network, {})
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([

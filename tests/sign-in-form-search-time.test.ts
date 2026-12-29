@@ -75,7 +75,10 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
       page: page as unknown as AuthBrowserPage,
       context: { storageState: async () => ({ cookies: [], origins: [] }) },
       isApp: (origin: string) => origin === APP,
-      activity: { quiet: async (_over: AbortSignal, _limit: number, ms = 0) => await pass(ms) },
+      activity: {
+        begin: () => undefined,
+        quiet: async (_over: AbortSignal, _limit: number, ms = 0) => await pass(ms),
+      },
     }
   }
   const startedMs = Date.now()

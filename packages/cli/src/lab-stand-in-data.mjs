@@ -1,8 +1,8 @@
 // What an app stores at the lab's stand-ins for outside services stays while the lab is stopped, as its database does. Each
 // Emulate sidecar Kovo builds gets a named volume, where the compatibility layer saves its data (`assets/emulate-compat/keep/`).
 // The volume belongs to the lab's compose project, so `kovo lab down` deletes it with the lab's other volumes. The layer
-// writes there what each service's data became at its last start; when that was not "restored" after a restart, the
-// restore tells the agent which pages of the app may fail.
+// writes there what each service's data became at its last start; when that was not "restored" after a restart, or "older"
+// because the last changes could not be saved, the agent is told which pages of the app may fail.
 import { ranThrough } from './lab-boot-diagnostics.mjs'
 import { runsKovoEmulate, STAND_IN_DATA_DIR, STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
 import { serviceContainer } from './lab-network.mjs'
@@ -12,7 +12,7 @@ import { vendorCatalog } from './lab-vendor-catalog.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').EmulateProbe} EmulateProbe
  * @typedef {import('./lab-boot-diagnostics.mjs').ContainerStops} ContainerStops
- * @typedef {{ service: string, data: 'restored' | 'new' } | { service: string, data: 'lost', why: string }} DataRow as the
+ * @typedef {{ service: string, data: 'restored' | 'older' | 'new' } | { service: string, data: 'lost', why: string }} DataRow as the
  *   layer reports it (`keep/keeper.mjs`)
  * @typedef {{ code: 'lab_stand_in_data_lost', message: string }} DataLostWarning
  */
@@ -65,12 +65,13 @@ const WHY = new Map([
   ['unreadable', 'the saved data could not be read'],
   ['other_version', 'another version of Kovo saved it'],
   ['other_emulate', 'another version of Emulate saved it'],
+  ['not_saved', 'it could not save anything before it stopped'],
 ])
 
 /**
- * The warnings for stand-ins whose data is gone. After a `restart` every service that did not get its data back is one,
- * unless its container never stopped; a `boot` starts most labs for the first time, so there only data that was saved and
- * not used is.
+ * The warnings for stand-ins whose data, or the last of it, is gone. After a `restart` every service that did not get its data
+ * back is one, unless its container never stopped; a `boot` starts most labs for the first time, so there only a service that
+ * says it lost something is.
  * @param {LabEngine} engine
  * @param {{ project: string, probes: EmulateProbe[], after: { kind: 'boot' } | { kind: 'restart', before: ContainerStops } }} lab
  * @returns {Promise<DataLostWarning[]>}
@@ -86,16 +87,20 @@ export async function lostStandInData(engine, { project, probes, after }) {
     const rows = await dataRows(engine, container.id)
     for (const { service } of probes.filter(p => p.composeService === sidecar)) {
       const row = rows?.find(r => r.service === service)
-      if (row?.data === 'restored' || (after.kind === 'boot' && row?.data !== 'lost')) continue
+      if (row?.data === 'restored' || (after.kind === 'boot' && (row === undefined || row.data === 'new'))) continue
       const spec = catalog.get(service)
       // Nothing an app reads back is stored there.
       if (spec === undefined || spec.dataPages === null) continue
       const why = row?.data === 'lost' ? WHY.get(row.why) : undefined
+      const lost = row?.data === 'older'
+        ? 'stand-in could not save the last changes before it stopped, and started with what it had saved before them: what the ' +
+          'app stored there last may be'
+        : `stand-in started empty${why === undefined ? '' : ` (${why})`}: what the app stored there is`
       out.push({
         code: 'lab_stand_in_data_lost',
         message:
-          `Kovo's ${spec.label} stand-in started empty${why === undefined ? '' : ` (${why})`}: what the app stored there is ` +
-          `gone, and the app's own database may still name it. Pages that may fail: ${spec.dataPages}. To start clean, run ` +
+          `Kovo's ${spec.label} ${lost} gone, and the app's own database may still name it. Pages that may fail: ` +
+          `${spec.dataPages}. To start clean, run ` +
           '`kovo lab down --json`, then `kovo lab boot --json`.',
       })
     }

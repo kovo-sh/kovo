@@ -112,6 +112,15 @@ function replyAlone(graph: EvidenceFactGraph, anon: FactExchange): SoftErrorVeto
 
 type Ids = readonly [target: string, absent1: string, absent2: string]
 const encoded = (id: string): string => encodeURIComponent(id.toWellFormed())
+/**
+ * How the target and both control ids are spelled in their slot. The host always percent-encodes a control id, while a
+ * client may send a path-legal reserved character (`:`, `@`, `,`, `+`) of the real one raw (RFC 3986 3.3).
+ */
+const SLOT_SPELLINGS = [
+  { target: String, absent: String },
+  { target: String, absent: encoded },
+  { target: encoded, absent: encoded },
+] as const
 const names = (text: string, id: string): boolean =>
   [id, encoded(id)].some(t => boundedIn(text.toLowerCase(), t.toLowerCase()))
 // @syntactic-regex: rfc RFC 3986 3 — the delimiters between path segments and query names / values
@@ -170,13 +179,13 @@ function swapsOneSlot(
   const objects = [ids[0], want, ...(isWant ? [] : anon.objectIds)].filter(id => id !== '')
   const slots = anon.pathAndQuery.split(ADDRESS_DELIMITER)
   const query = slots.includes('?') ? slots.indexOf('?') : slots.length
-  return [(id: string) => id, encoded].some(spell => {
-    const at = slots.indexOf(spell(ids[0]))
+  return SLOT_SPELLINGS.some(({ target, absent }) => {
+    const at = slots.indexOf(target(ids[0]))
     const others = [...slots.filter((_, i) => i !== at), ...beside]
     if (at < 0 || others.some(s => objects.some(id => carries(s, id)))) return false
     const values = [...slots.filter((_, i) => i > query && i !== at), ...beside]
     if (values.some(s => isKey(s, keys))) return false
-    return c.every((x, n) => x.pathAndQuery === slots.with(at, spell(ids[n + 1]!)).join(''))
+    return c.every((x, n) => x.pathAndQuery === slots.with(at, absent(ids[n + 1]!)).join(''))
   })
 }
 /** `f` names `id` in some byte it sent or got, raw or decoded; a body no seal can read whole may name anything. */

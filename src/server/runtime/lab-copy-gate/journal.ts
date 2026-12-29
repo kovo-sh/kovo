@@ -39,15 +39,18 @@ const NAME_START = 'kovo-copy-'
 export const nameOf = (owner: FrozenId | CopyId, suffix: string): string =>
   `${NAME_START}${owner}-${suffix}`
 /** Whether a gate could have given `name` to a thing it made for `owner`. */
-export const isNameOf = (name: string, owner: string): boolean =>
+const isNameOf = (name: string, owner: string): boolean =>
   (isFrozenId(owner) || isCopyId(owner)) &&
   name.startsWith(nameOf(owner, '')) &&
   name.length > nameOf(owner, '').length
 
+/** Whether a gate could have given `name` to a thing it made, for whatever owner. */
+export const isGateName = (name: string): boolean =>
+  isNameOf(name, name.slice(NAME_START.length).split('-')[0] ?? '')
+
 /** A container a gate pauses: one of a lab by its full id, or the app of a copy by the name the gate gave it. */
 const isPausable = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  (isNameOf(value, value.slice(NAME_START.length).split('-')[0] ?? '') || isFullContainerId(value))
+  typeof value === 'string' && (isGateName(value) || isFullContainerId(value))
 
 function madeOf(raw: unknown): Made[] {
   const { kind, name, lab, owner } = asRecord(raw)

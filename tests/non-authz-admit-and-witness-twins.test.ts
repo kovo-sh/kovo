@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { type LeadRejectClass } from '../src/lead.ts'
+import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
 import { selectWireLeads, type LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
@@ -183,9 +184,21 @@ test('CE-4: a causal sink claim is read by its leaf reason, an access-control on
     [lead?.admitClass, lead?.reasonCode, lead?.oracle],
     ['structural_block', 'oob_external_blind_webhook_only', 'oob_custody'],
   )
-  // Clean twins: a refuted leaf is no lead and vetoes, an unregistered one keeps the stage code.
-  const safe = select([causal('browser_exec', 'binding_not_invoked')])
-  assert.deepEqual([safe.leads.length, safe.wireVetoes.length], [0, 1])
+  // Clean twin: an uninvoked binding vetoes on the host fact that the page rendered without the nonce. TP twin: a nonce
+  // in live markup, or a capsule that sealed no such fact, leaves the sink open. None of them is ever a lead.
+  const silent = (nonceReflection?: NonceReflection) =>
+    select([
+      {
+        ...causal('browser_exec', 'binding_not_invoked'),
+        ...(nonceReflection === undefined ? {} : { nonceReflection }),
+      } as KernelInputSnapshotV1,
+    ])
+  const settledBy = (s: ReturnType<typeof silent>) => [s.leads.length, s.wireVetoes.length]
+  assert.deepEqual(settledBy(silent('absent')), [0, 1])
+  assert.deepEqual(settledBy(silent('live_markup')), [0, 0])
+  assert.deepEqual(settledBy(silent('unattested')), [0, 0])
+  assert.deepEqual(settledBy(silent()), [0, 0])
+  // An unregistered leaf keeps the stage code.
   const unknown = select([causal('browser_exec', 'no_such_leaf')])
   assert.deepEqual([unknown.leads.length, unknown.wireVetoes.length], [0, 0])
   const access = select([causal('intra_tenant_rbac', 'binding_not_invoked')])

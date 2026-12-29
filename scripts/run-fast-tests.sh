@@ -893,9 +893,7 @@ if (
             [remoteCmd],
           )
           return {
-            exitCode: res.exitCode,
-            fallbackLocal: Boolean(res.fallbackLocal),
-            reason: res.reason,
+            ...poolExecMod.remoteShardOutcome(res),
             stdout: out,
             stderr: err,
             wallSec: Number(((Date.now() - t0) / 1000).toFixed(1)),
@@ -908,13 +906,12 @@ if (
         ])
 
         let remoteShardRes = rawRemoteShardRes
-        let remoteRanLocally = false
-        if (rawRemoteShardRes.fallbackLocal) {
+        const remoteNotRun = rawRemoteShardRes.kind === 'not_run' ? rawRemoteShardRes.detail : null
+        if (remoteNotRun) {
           if (!jsonOut) {
-            console.error(`[run-fast-tests --pool] remote ${target.remoteNode.name} unreachable (${rawRemoteShardRes.reason}); running remote shard locally`)
+            console.error(`[run-fast-tests --pool] remote ${target.remoteNode.name} ${remoteNotRun}; running remote shard locally`)
           }
           remoteShardRes = await runLocalShardList(remoteListPath)
-          remoteRanLocally = true
         }
 
         // Each shard child wrote its own manifest to its stderr: adopt its verdicts; files it never settled are
@@ -931,7 +928,8 @@ if (
           expectedFiles: orderedRunFiles,
           meta: {
             localNode: target.localNode.name,
-            remoteNode: remoteRanLocally ? 'local(fallback)' : target.remoteNode.name,
+            remoteNode: remoteNotRun ? 'local(fallback)' : target.remoteNode.name,
+            ...(remoteNotRun ? { remoteFallback: `${target.remoteNode.name} ${remoteNotRun}` } : {}),
             localShare: split.localShare,
             remoteShare: split.remoteShare,
             localFilesCount: split.localFiles.length,
@@ -1670,7 +1668,7 @@ async function retryContendedTimeouts(failed) {
   const out = await contendedMod.retryContendedTimeouts(failed, {
     enabled: flakeRetryEnabled,
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
-    load: { host: hostname(), loadavg1m: loadavg()[0], cores: availableParallelism(),
+    load: { host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
       slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
     rerun: file => runOne(file, 'contended_timeout_retry'),
     nowMs: () => Date.now(),
@@ -1704,6 +1702,11 @@ const poolSource = filesStreamToken
       env: process.env,
       write: jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line),
       waitMs: null,
+      hostSlots: () => {
+        if (!testSlots) return null
+        const { capacity, minCapacity, rank } = testSlots.stats()
+        return { capacity, minCapacity, rank }
+      },
     })
   : poolMod.staticUnitSource(plannedUnits)
 let poolOutcome

@@ -18,6 +18,7 @@ import type {
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
@@ -335,6 +336,7 @@ export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
+  readonly nonceReflection?: NonceReflection
   readonly headerContract?: never
 }
 /**
@@ -360,12 +362,10 @@ export interface KisCaptureMeta extends Partial<CapsuleCustody> {
   readonly opId?: string | null
   readonly failedStage?: string | null
   readonly personas?: readonly KisPersona[]
+  readonly nonceReflection?: NonceReflection | undefined
 }
 
-// ------------------------------------------------------------------------------------------------
 // Capture (native kernel input -> snapshot)
-// ------------------------------------------------------------------------------------------------
-
 export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 /** Tenancy window stamps (fact-log seq for the `priorRunGrants` handle veto, stale tag, custody header names, absent-object controls); absent stays absent. */
 // DJ-RCP S3: + the hop's sealed `jarLineage` (absent on legacy snapshots stays absent -> `legacy_absent`, never bridged).

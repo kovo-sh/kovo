@@ -18,6 +18,7 @@ import { LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
+import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** A control followed to a provider has done all it does once the page asked for nothing more for this long. */
@@ -28,6 +29,7 @@ const POLL_MS = 50
 export interface SignInTab {
   readonly page: AuthBrowserPage
   readonly context: Pick<AuthBrowserContext, 'storageState'>
+  readonly activity: Pick<SignInPageActivity, 'begin' | 'quiet'>
   /** Whether `origin` is one the account's credentials may go to. */
   readonly isApp: (origin: string) => boolean
 }
@@ -100,30 +102,19 @@ interface PageRequest {
 
 /** What the page asks for once a control is followed. */
 function watchPage(page: AuthBrowserPage, signIn: PersonaSignIn) {
-  const open = new Set<unknown>()
   let provider: string | null = null
-  let lastMs = Date.now()
   let [navigated, acted] = [false, false]
   page.on?.('request', raw => {
     const request = raw as PageRequest
-    open.add(raw)
-    lastMs = Date.now()
     if (!isReplaySafeReadMethod(request.method())) acted = true
     if (!request.isNavigationRequest() || request.frame() !== page.mainFrame?.()) return
     navigated = true
     if (request.redirectedFrom() !== null) acted = true
     provider ??= signInProviderOrigin(signIn, request.url())
   })
-  const ended = (raw: unknown): void => {
-    open.delete(raw)
-    lastMs = Date.now()
-  }
-  page.on?.('requestfinished', ended)
-  page.on?.('requestfailed', ended)
   return {
     /** The provider the page's main frame was sent to. */
     provider: (): string | null => provider,
-    quiet: (forMs: number): boolean => open.size === 0 && Date.now() - lastMs >= forMs,
     navigated: (): boolean => navigated,
     /** The page wrote something, or the app sent it on from where the control led: more than opening another page. */
     acted: (): boolean => acted,
@@ -200,10 +191,11 @@ export async function followControl(
   { clickMs, quietMs, timeoutMs }: FollowLimits,
   reached: (provider: string | null) => boolean,
 ) {
-  const { page } = tab
+  const { page, activity } = tab
   const before = { signInPage: pathOf(page.url()), held: await heldBy(tab) }
   const forgetRefusals = blocks.checkpoint()
   const watch = watchPage(page, signIn)
+  activity.begin(null)
   await page
     .locator(control)
     .click({ timeout: clickMs })
@@ -211,7 +203,11 @@ export async function followControl(
       const reason = error instanceof Error ? error.name : typeof error
       console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', control, reason }))
     })
-  await until(page, () => reached(watch.provider()) || watch.quiet(quietMs), timeoutMs)
+  const over = new AbortController()
+  const silent = activity.quiet(over.signal, timeoutMs, quietMs).then(() => over.abort())
+  await until(page, () => reached(watch.provider()) || over.signal.aborted, timeoutMs)
+  over.abort()
+  await silent
   return {
     provider: watch.provider(),
     /** The sign-in did not go through this control: what was refused since cost it nothing. */

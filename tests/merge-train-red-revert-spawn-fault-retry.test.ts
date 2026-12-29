@@ -5,14 +5,27 @@
  * (`fault`) with the bounded backoff, the unlanded revert branch is dropped so the retry rebuilds it (never
  * `revert_branch_exists`), and once the gate spawns the retry lands the revert and re-opens the culprit's ticket.
  * Real git repo (a merge landing of one ticket turns `tests/x.test.ts` red); the base re-run reads the tree.
+ *
+ * Also: no verdict of the lane is final while the lock is live. Whatever ended the attempt, the lock owes a proof on
+ * main's current head (main-red-lock-proof.mts), again once main moved, so a green main never stays locked; one head is
+ * settled once, and a lock another writer stamped is never proven.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { clearProvenRedLock } from '../scripts/lib/main-red-lock-proof.mts'
+import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import {
   attemptRedRevert,
   type RedRevertDeps,
@@ -110,7 +123,7 @@ function rig(t: TestContext) {
       gate.onLanded()
       return { verdict: 'reported', status: 'MERGED', sha: tip, note: '', fault: null }
     },
-    clearProvenLock: async () => assert.fail('no rowless landing here'),
+    clearProvenLock: async () => false, // main is still red: `lockRig` runs the real proof
     landingWait: {
       budgetMs: 0,
       pollMs: 1,
@@ -192,4 +205,207 @@ test('a queue that cannot be written when the revert lands: the ticket stays owe
   const settled = readRedRevertRecord(stateDir)
   assert.ok(settled?.outcome === 'REVERTED')
   assert.deepEqual(settled.ticket, { kind: 'reopened', branch: 'agents/culprit' })
+})
+
+/** `rig` with the real proof over the same tree-reading re-runs; `runs` counts every re-run of a test or check. */
+function lockRig(t: TestContext) {
+  const r = rig(t)
+  const count = { runs: 0 }
+  const rerunOnBase: RedRevertDeps['rerunOnBase'] = req => {
+    count.runs += 1
+    return r.deps.rerunOnBase(req)
+  }
+  const broken = (sha: string) => r.git('show', `${sha}:${TEST_FILE}`) === 'broken'
+  const { repo, lockFile, now, log } = r.deps
+  const deps: RedRevertDeps = {
+    ...r.deps,
+    rerunOnBase,
+    clearProvenLock: (owns, sha) =>
+      clearProvenRedLock(
+        {
+          ...{ repo, lockFile, now, say: log, rerunOnBase: req => deps.rerunOnBase(req) },
+          rerunChecksOnBase: async ({ baseSha, phases }) => {
+            count.runs += 1
+            return conclusive({ failing: new Map(phases.map(p => [p, broken(baseSha)])) })
+          },
+        },
+        sha,
+        owns,
+      ),
+  }
+  /** A commit pushed straight to main: `body` is what the locked test (and check) sees there. */
+  const push = (body: string) => {
+    writeFileSync(join(repo, TEST_FILE), `${body}\n`)
+    r.git('commit', '-q', '--allow-empty', '-am', `main is ${body}`)
+    return r.git('rev-parse', 'HEAD')
+  }
+  /** Every later wake (one per hour: past any backoff). */
+  const wake = async (d: RedRevertDeps = deps) => {
+    r.clock.nowMs += 3_600_000
+    return attemptRedRevert(d)
+  }
+  return { ...r, deps, count, push, wake, log: () => r.lines.join('\n') }
+}
+type LockRig = ReturnType<typeof lockRig>
+
+const LOCK = (red: string, names = `failed_tests=${TEST_FILE}`) =>
+  `source=merge_batch_main_red\nsha=${red}\n${names}\nreason=red\n`
+
+test('red_sha_not_red: a lock whose own head passes is cleared, not left on a green main', async t => {
+  const r = lockRig(t)
+  const head = r.push('ok') // one flaky base run locked a green head: nothing fails when it is probed again
+  writeFileSync(r.lockFile, LOCK(head))
+  const rec = await attemptRedRevert(r.deps)
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'red_sha_not_red', r.log())
+  await r.wake()
+  assert.equal(existsSync(r.lockFile), false, `the lock outlived a green main:\n${r.log()}`)
+  assert.deepEqual(r.gateCalls, [], 'nothing was reverted')
+})
+
+/** Each verdict that reverts nothing, and how main gets there. */
+const NO_REVERT: Record<string, (r: LockRig) => Partial<RedRevertDeps>> = {
+  direct_commit_culprit: r => {
+    writeFileSync(r.queueFile, readFileSync(r.queueFile, 'utf8').replace('"landed"', '"dropped"'))
+    return {}
+  },
+  no_green_bound: () => ({ greenBound: () => null }),
+  unmapped_landing: r => {
+    const q = JSON.parse(readFileSync(r.queueFile, 'utf8')) as { entries: { branch: string }[] }
+    q.entries.push({ ...q.entries[0]!, branch: 'agents/same-head' })
+    writeFileSync(r.queueFile, JSON.stringify(q))
+    return {}
+  },
+  no_failing_tests: r => {
+    writeFileSync(r.lockFile, LOCK(r.red, 'failed_jobs=static: a, b'))
+    return {}
+  },
+  land_failed: () => ({
+    runMergeBatch: async () => ({
+      ...{ verdict: 'reported', status: 'GATE_FAILED', sha: '', note: '', fault: null },
+    }),
+  }),
+}
+
+for (const [reason, arrange] of Object.entries(NO_REVERT))
+  test(`${reason}: the lock stays while main is red, is proven once per head, and clears once main is repaired`, async t => {
+    const r = lockRig(t)
+    const deps = { ...r.deps, ...arrange(r) }
+    const rec = await attemptRedRevert(deps)
+    assert.ok(
+      rec?.outcome === 'FAIL_CLOSED' && rec.reason === reason,
+      `${rec?.outcome}\n${r.log()}`,
+    )
+    assert.ok(existsSync(r.lockFile), 'main is still red')
+    const settled = r.count.runs
+    await r.wake(deps)
+    await r.wake(deps)
+    assert.equal(r.count.runs, settled, `the same red head is not proven again:\n${r.log()}`)
+
+    r.push('broken') // main moved and is still red: one more proof, then settled again
+    await r.wake(deps)
+    assert.ok(existsSync(r.lockFile), r.log())
+    const moved = r.count.runs
+    assert.ok(moved > settled, 'a moved main is proven again')
+    await r.wake(deps)
+    assert.equal(r.count.runs, moved)
+
+    r.push('ok')
+    await r.wake(deps)
+    assert.equal(existsSync(r.lockFile), false, `the lock outlived the repair:\n${r.log()}`)
+  })
+
+test('ambiguous: a probe that flips between runs keeps no lock once every named test passes on the head', async t => {
+  const r = lockRig(t)
+  let flips = 0
+  const flipping: RedRevertDeps['rerunOnBase'] = async req => {
+    req.ranOn('h1')
+    const failed: Record<string, readonly string[]> = flips++ ? {} : { [TEST_FILE]: ['case'] }
+    return conclusive(failed)
+  }
+  Object.assign(r.deps, { rerunOnBase: flipping })
+  const rec = await attemptRedRevert(r.deps)
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'ambiguous', r.log())
+  await r.wake()
+  assert.equal(existsSync(r.lockFile), false, r.log())
+})
+
+test('landing_unknown: once origin answers again, the lock is proven on what main is then', async t => {
+  const r = lockRig(t)
+  const deps: RedRevertDeps = {
+    ...r.deps,
+    push: true, // origin is unreachable (none yet): whether the revert landed cannot be read
+    runMergeBatch: async () => ({
+      ...{
+        verdict: 'unreported',
+        status: 'INVALID_SUMMARY rc=137',
+        sha: '',
+        note: '',
+        fault: null,
+      },
+    }),
+  }
+  const rec = await attemptRedRevert(deps)
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'landing_unknown', r.log())
+  await r.wake(deps)
+  assert.ok(existsSync(r.lockFile), "main's head is unknown: no verdict")
+  const origin = join(r.deps.repo, '..', 'origin.git')
+  r.git('init', '-q', '--bare', '-b', 'main', origin)
+  r.git('remote', 'add', 'origin', origin)
+  r.push('ok')
+  r.git('push', '-q', 'origin', 'main')
+  r.git('reset', '-q', '--hard', r.red) // the repair is on origin only: the local main lags
+  await r.wake(deps)
+  assert.equal(existsSync(r.lockFile), false, r.log())
+})
+
+test('an operator hold over a green main is never proven or cleared', async t => {
+  const r = lockRig(t)
+  r.push('ok')
+  for (const source of ['', 'source=manual\n']) {
+    const hold = `${source}reason=operator hold\nsha=${r.red}\nfailed_tests=${TEST_FILE}\n`
+    writeFileSync(r.lockFile, hold)
+    await r.wake()
+    await r.wake()
+    assert.equal(readFileSync(r.lockFile, 'utf8'), hold)
+  }
+  assert.equal(r.count.runs, 0, r.log())
+})
+
+test('a fault never clears the lock and is retried after a backoff', async t => {
+  const r = lockRig(t)
+  const down = {
+    ...r.deps,
+    greenBound: () => null,
+    rerunOnBase: async () => ((r.count.runs += 1), inconclusive('remote', 'no node')),
+  }
+  Object.assign(r.deps, { rerunOnBase: down.rerunOnBase })
+  r.push('ok')
+  await attemptRedRevert(down)
+  const runs = r.count.runs
+  assert.ok(runs > 0 && existsSync(r.lockFile), r.log())
+  r.clock.nowMs += 30_000
+  await attemptRedRevert(down)
+  assert.equal(r.count.runs, runs, 'inside the backoff nothing is re-run')
+  r.clock.nowMs += 31_000
+  await attemptRedRevert(down)
+  assert.ok(r.count.runs > runs && existsSync(r.lockFile), r.log())
+})
+
+test('main that moves during its proof is not cleared on the head it left', async t => {
+  const r = lockRig(t)
+  r.push('ok')
+  const real = r.deps.rerunOnBase
+  let moved = ''
+  Object.assign(r.deps, {
+    greenBound: () => null,
+    rerunOnBase: (req: Parameters<typeof real>[0]) => {
+      moved ||= r.push('broken')
+      return real(req)
+    },
+  })
+  await attemptRedRevert(r.deps)
+  assert.ok(existsSync(r.lockFile), `cleared on a head main had left:\n${r.log()}`)
+  await r.wake()
+  assert.match(r.log(), new RegExp(`RED_LOCK_KEPT .*sha=${moved.slice(0, 12)} reason=still_red`))
+  assert.ok(existsSync(r.lockFile))
 })

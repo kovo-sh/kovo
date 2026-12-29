@@ -1,39 +1,33 @@
 /**
  * A CI heal that lands over a `source=merge_batch_main_red` lock leaves main green, so the lock must not outlive it:
- * the heal clears it, or records an owed proof (`main-red-proof.json`) the merge train's next red-lock wake settles.
+ * main moved, so the lock owes a proof on the new head, and the merge train's next red-lock wake runs it.
  * Otherwise every normal ticket stays blocked behind a lock on a main that already passes what the lock names.
  *   - the heal repairs the test the lock names, the gate passes, main is pushed: after one red-lock wake (the standing
  *     consumer's order: fix-forward lane, then red-revert lane) the lock is gone;
  *   - also when the red-revert lane already settled that lock before the heal landed (it judges a lock once);
  *   - clean twin: the heal does not repair that test, the gate rejects it: main does not move and the lock stays;
- *   - a lock another writer stamped meanwhile owes nothing, and a proof that cannot be recorded never fails the heal;
- *   - a repair pushed past the train owes no proof: the red-revert lane's `head_healed` clears the proven lock itself.
+ *   - a lock another writer stamped meanwhile stays, and a train ledger that cannot be written never fails the heal;
+ *   - a heal that finds the repair already on main (HEAL_ALREADY_ON_MAIN) lands nothing, and the lock clears all the same;
+ *   - a repair pushed past the train: also when the red-revert lane found it (`head_healed`).
  * Real processes: scripts/ci-auto-heal.mjs --heal and the real scripts/merge-stream.sh over a temp repo with a bare
  * origin. Stubbed: `gh`, the heal worker dispatch, and the gate command (the repo's own one-test runner). The wake runs
  * the real lane functions in process; only their base re-run is faked (it reads the test file at the probed commit).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { readRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
-import { clearProvenRedLock, pendingRedLockProof } from '../scripts/lib/main-red-lock-proof.mts'
+import { clearProvenRedLock, lastRedLockProof } from '../scripts/lib/main-red-lock-proof.mts'
 import { type RerunOnBase, writeMainRedLock } from '../scripts/lib/merge-batch-main-red.mts'
 import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import { attemptRedFixForward } from '../scripts/lib/merge-train-red-fix-forward.mts'
 import { readRedRevertRecord } from '../scripts/lib/merge-train-red-revert-record.mts'
 import type { ClearProvenLock } from '../scripts/lib/merge-train-red-revert-landing.mts'
 import { attemptRedRevert } from '../scripts/lib/merge-train-red-revert.mts'
+import { formatNoCommitsLine } from '../scripts/lib/no-commits-outcome.mts'
 import { markLanded } from '../scripts/lib/merge-train-settlement.mts'
 import { enqueueBranch } from '../scripts/lib/merge-train-queue-store.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
@@ -167,7 +161,11 @@ function heal(e: Env) {
 }
 
 /** One red-lock wake of the standing consumer (merge-queue-consumer.mts): fix-forward lane, then red-revert lane. */
-async function redLockWake(e: Env, redCheck: string | null = null): Promise<string[]> {
+async function redLockWake(
+  e: Env,
+  redCheck: string | null = null,
+  lanes: 'both' | 'revert' = 'both',
+): Promise<string[]> {
   const lines: string[] = []
   const log = (l: string) => void lines.push(l)
   const now = () => new Date(Date.now() + 3_600_000).toISOString() // past any owed proof's backoff
@@ -190,11 +188,12 @@ async function redLockWake(e: Env, redCheck: string | null = null): Promise<stri
     acquireLock: () => ({ release() {} }),
     clearProvenLock,
   }
-  await attemptRedFixForward({
-    ...shared,
-    abortSignal: signal,
-    runMergeBatch: async () => assert.fail('no emergency ticket is queued'),
-  })
+  if (lanes === 'both')
+    await attemptRedFixForward({
+      ...shared,
+      abortSignal: signal,
+      runMergeBatch: async () => assert.fail('no emergency ticket is queued'),
+    })
   if (!existsSync(lockFile)) return lines
   await attemptRedRevert({
     ...shared,
@@ -253,10 +252,11 @@ describe('a CI heal over a merge_batch_main_red lock', { concurrency: true }, ()
     assert.equal(r.status, 'HEALED', r.ctx)
     const lock = readRedLock(e.lockFile)
     assert.ok(lock, 'the heal itself never clears the lock')
-    assert.equal(pendingRedLockProof(e.lockFile, lock)?.sha, e.git('rev-parse', 'main'), r.ctx)
+    assert.equal(lastRedLockProof(e.lockFile, lock)?.sha, e.red, 'proven red before the heal only')
     const lines = await redLockWake(e)
     assert.equal(readRedLock(e.lockFile), null, lines.join('\n'))
-    assert.match(lines.join('\n'), /RED_LOCK_REPROVE .*observed=landed/)
+    const head = e.git('rev-parse', 'main').slice(0, 12)
+    assert.match(lines.join('\n'), new RegExp(`RED_LOCK_PROVE .*head=${head}`))
   })
 
   test('a lock another writer stamped before the push ended owes no proof and stays', async t => {
@@ -273,31 +273,65 @@ describe('a CI heal over a merge_batch_main_red lock', { concurrency: true }, ()
     assert.equal(r.status, 'HEALED', r.ctx)
     const lock = readRedLock(e.lockFile)
     assert.match(lock?.text ?? '', /operator hold/, r.ctx)
-    assert.equal(existsSync(join(e.state, 'main-red-proof.json')), false, r.ctx)
     await redLockWake(e)
+    assert.equal(existsSync(join(e.state, 'main-red-proof.json')), false, r.ctx)
     assert.equal(readRedLock(e.lockFile)?.token, lock?.token)
   })
 
-  test('a proof that cannot be recorded is a ledger row, never a failed heal', async t => {
+  test('a proof that cannot be recorded never fails the heal, is not run unpaced, and clears once it can', async t => {
     const e = setup(t, RED_TEST)
     mkdirSync(join(e.state, 'main-red-proof.json')) // the atomic rename onto a directory fails
     const r = heal(e)
     assert.equal(r.status, 'HEALED', r.ctx)
-    assert.match(r.ctx, /RED_LOCK_PROOF_UNRECORDED lock=rl-/)
-    const ledgers = readdirSync(e.state).filter(f => /\.(jsonl|log)$/.test(f))
-    const rows = ledgers.map(f => readFileSync(join(e.state, f), 'utf8')).join('\n')
-    assert.match(rows, /"type":"heal_red_lock_proof".*RED_LOCK_PROOF_UNRECORDED/)
+    assert.match(
+      (await redLockWake(e)).join('\n'),
+      /RED_LOCK_PROVE_FAILED|RED_LOCK_KEPT .*reason=fault/,
+    )
+    assert.ok(readRedLock(e.lockFile))
+    rmdirSync(join(e.state, 'main-red-proof.json'))
+    const lines = await redLockWake(e)
+    assert.equal(readRedLock(e.lockFile), null, lines.join('\n'))
+  })
+
+  test('HEAL_ALREADY_ON_MAIN over the lock: nothing lands, and the next red-lock wake clears it', async t => {
+    const e = setup(t, RED_TEST)
+    await redLockWake(e) // the lock's one revert attempt is spent on the red main
+    assert.ok(readRedLock(e.lockFile))
+    e.git('merge', '-q', '--ff-only', HEAL_BRANCH) // the same repair lands first, by hand
+    const stream = HEAL_BRANCH.replace('agents/', '')
+    const proof = formatNoCommitsLine(stream, {
+      kind: 'already_on_main',
+      verifiedBy: 'cited_ancestor_and_deliverable',
+      citedSha: e.git('rev-parse', 'main'),
+    })
+    writeFileSync(
+      join(e.repo, 'scripts/kovo-dispatch.mjs'),
+      `process.stderr.write(${JSON.stringify(`${proof}\n`)})\n`,
+    )
+    const r = heal(e)
+    assert.equal(r.status, 'HEAL_ALREADY_ON_MAIN', r.ctx)
+    assert.ok(readRedLock(e.lockFile), 'the heal itself never clears the lock')
+    const lines = await redLockWake(e)
+    assert.equal(readRedLock(e.lockFile), null, lines.join('\n'))
   })
 
   for (const redCheck of [null, 'static: a'])
     test(`a repair pushed past the train: head_healed ${redCheck ? 'keeps the lock of a red check' : 'clears the lock'}`, async t => {
       const e = setup(t, RED_TEST, redCheck ? [redCheck] : [])
       e.git('merge', '-q', '--ff-only', HEAL_BRANCH) // no heal, no ticket, no owed proof
-      const lines = await redLockWake(e, redCheck)
+      const lines = await redLockWake(e, redCheck, 'revert')
       const rec = readRedRevertRecord(e.state)
       assert.equal(rec?.outcome === 'FAIL_CLOSED' && rec.reason, 'head_healed', lines.join('\n'))
       assert.equal(readRedLock(e.lockFile) !== null, redCheck !== null, lines.join('\n'))
       if (redCheck)
         assert.match(lines.join('\n'), /RED_LOCK_KEPT .*reason=still_red checks=static: a/)
     })
+
+  test('a repair pushed past the train: a full wake clears the lock before any bisect', async t => {
+    const e = setup(t, RED_TEST)
+    e.git('merge', '-q', '--ff-only', HEAL_BRANCH)
+    const lines = await redLockWake(e)
+    assert.equal(readRedLock(e.lockFile), null, lines.join('\n'))
+    assert.equal(readRedRevertRecord(e.state), null, 'nothing left to revert')
+  })
 })

@@ -180,6 +180,7 @@ async function bootWithBuild(t: test.TestContext, build: Res) {
   const { compose } = engine
   engine.compose = async (args: string[], options?: { input?: Buffer }) => {
     if (startsBuildGate(args)) return compose(args, options)
+    if (args.includes('version')) return ok('5.8.1\n')
     let rest = args.slice(args.lastIndexOf('-f') + 2)
     while (rest[0] === '--env-file') rest = rest.slice(2)
     if (rest[0] === 'config') return ok(JSON.stringify(model))

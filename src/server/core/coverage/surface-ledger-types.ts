@@ -1,6 +1,7 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
+import type { NonceReflection } from './nonce-reflection.ts'
 import type { ObligationOutcome } from '../ports/kovo-scan-runtime.ts'
 import type {
   OperationIdentity,
@@ -91,6 +92,8 @@ export interface SurfaceProve extends OperationSpelling {
   readonly wireObservedServedIdParams: readonly string[]
   readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
+  /** A browser round's host fact beside its code; left out, it is `unattested`, which settles nothing. */
+  readonly nonceReflection?: NonceReflection | undefined
 }
 
 /**

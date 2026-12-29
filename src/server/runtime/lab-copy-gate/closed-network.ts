@@ -53,7 +53,7 @@ const NO_HOST_ADDRESS = 'com.docker.network.bridge.inhibit_ipv4'
 export async function makeClosedNetwork(
   engine: Engine,
   name: string,
-  labels: Readonly<Record<string, string>> = {},
+  Labels: Readonly<Record<string, string>>,
 ): Promise<void> {
   const freeNow = async (): Promise<string[]> => freeBlocks(asList(await engine.get(['networks'])))
   for (let free = await freeNow(); ;) {
@@ -62,8 +62,8 @@ export async function makeClosedNetwork(
     try {
       await engine.post(['networks', 'create'], {
         ...{ Name: name, Driver: 'bridge', Internal: true, EnableIPv6: false },
+        Labels,
         Options: { [NO_HOST_ADDRESS]: 'true' },
-        Labels: labels,
         IPAM: { Config: [{ Subnet }] },
       })
       return

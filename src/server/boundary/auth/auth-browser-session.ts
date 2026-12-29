@@ -165,6 +165,7 @@ export async function openAuthBrowserSession(
     throwIfRefreshAborted(signal, 'during page setup')
     await installed.attachPage(page)
     activity.attachPage(page)
+    if (context.newCDPSession) await activity.followSession(await context.newCDPSession(page))
     request.observer.attach(page)
     return { context, page, activity, close }
   } catch (err) {

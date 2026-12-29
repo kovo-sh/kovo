@@ -13,7 +13,8 @@
  *             `--interval` polling as fallback), takes the shared consumer flock non-blocking, drains one
  *             rolling train, repeats. `main-red.lock` -> land the oldest emergency fix-forward ticket alone (one per
  *             wake, RED_FIX_FORWARD lines), then one red-revert attempt per lock (revert the culprit landing
- *             through the gate: lib/merge-train-red-revert.mts, RED_REVERT_* lines), else idle. SIGINT/SIGTERM
+ *             through the gate: lib/merge-train-red-revert.mts, RED_REVERT_* lines) and the proof the lock owes on
+ *             main's current head (RED_LOCK_* lines), else idle. SIGINT/SIGTERM
  *             finish the current cycle and exit 0; a second signal kills the in-flight merge-batch process group.
  *   --once    one rolling train of the queued tickets, like `--drain`, except that it lands nothing while
  *             `main-red.lock` is present, exits 1 when a ticket failed and exits 0 when the consumer lock is busy.
@@ -363,8 +364,8 @@ export async function main(argv, stdout = (text) => process.stdout.write(text)) 
       if (acquired.kind === 'yield_fast_lane') log(yieldFastLaneLine(acquired.fastLane))
       return acquired.kind === 'acquired' ? acquired.lock : null
     } }
-  const onRedLock = async (abortSignal) => (await attemptRedRevert(
-    await defaultRedRevertDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED'
+  const onRedLock = async (abortSignal) => (await attemptRedRevert(await defaultRedRevertDeps(
+    { ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED' || !existsSync(p.redLock)
   const onRedFixForward = (abortSignal) => attemptRedFixForward(
     defaultRedFixForwardDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal }))
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
