@@ -42,8 +42,11 @@ const copyDueFile = (home, project) => join(home, 'labs', `${project}.copy-due`)
  */
 function beforeLabWrites(home, project, repo) {
   rememberLabFolder(home, project, repo)
-  writeFileDurable(copyDueFile(home, project), '', 0o600)
+  markCopyDue(home, project)
 }
+
+/** The next restore makes the engine's copy. @param {string} home @param {string} project */
+export const markCopyDue = (home, project) => writeFileDurable(copyDueFile(home, project), '', 0o600)
 
 /** The engine reads what `.kovo/` holds now. @param {string} home @param {string} project */
 export const clearCopyDue = (home, project) => rmSync(copyDueFile(home, project), { force: true })

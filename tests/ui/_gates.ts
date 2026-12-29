@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Locator, Page } from '@playwright/test'
 
 export interface LayoutGateOptions {
@@ -143,4 +144,17 @@ export async function settleUi(page: Page): Promise<void> {
     await Promise.allSettled(running.map(a => a.finished))
     await new Promise<void>(r => requestAnimationFrame(() => r()))
   })
+}
+
+/** The clipboard once it starts with `prefix`. (`page.waitForFunction` takes the promise of an async predicate for a yes.) */
+export async function waitClip(page: Page, prefix: string): Promise<string> {
+  let last = ''
+  for (let i = 0; i < 100; i += 1) {
+    last = await page.evaluate(() => navigator.clipboard.readText())
+    if (last.startsWith(prefix)) return last
+    await delay(50)
+  }
+  throw new Error(
+    `clipboard never started with ${JSON.stringify(prefix)}; last value: ${JSON.stringify(last.slice(0, 200))}`,
+  )
 }

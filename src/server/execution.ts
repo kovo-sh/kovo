@@ -196,7 +196,7 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
   /**
    * Wall-clock ceiling the harness will allow for the whole run. The concurrent lane derives its
    * own deadline as `min(240 s, 40% × maxDurationMs)`. Falls back to
-   * `KOVO_MAX_DURATION_MS`, then 600 s (which keeps the 240 s lane cap).
+   * `KOVO_MAX_DURATION_MS`, then the workload-scaled budget (which keeps the 240 s lane cap).
    */
   maxDurationMs?: number
   /**

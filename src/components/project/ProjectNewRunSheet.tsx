@@ -450,7 +450,7 @@ export function ProjectNewRunSheet({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-[12.5px] font-semibold text-fg">Budget cap</div>
-                    <div className="text-[11.5px] text-fg-subtle">Hard stop when spend reaches limit</div>
+                    <div className="text-[11.5px] text-fg-subtle">The scan never spends more. One app takes up to 25 minutes, then its findings are checked.</div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {BUDGET_CHIPS.map(({ name, usd: v }) => {

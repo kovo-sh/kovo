@@ -224,7 +224,7 @@ export const OWASP_CATEGORY_META: Readonly<Record<OwaspCategory, OwaspCategoryMe
   'auth-identity': { title: 'Auth & Identity', label: 'Auth & identity', letter: 'A', short: 'Auth' },
   'broken-access-control': { title: 'Broken Access Control', label: 'Access control', letter: 'B', short: 'Access' },
   'injection-input': { title: 'Injection & Input', label: 'Injection & input', letter: 'C', short: 'Injection' },
-  'cors-client-side': { title: 'CORS & Client-Side', label: 'CORS & client-side', letter: 'D', short: 'CORS' },
+  'cors-client-side': { title: 'Browser & Client-Side', label: 'Browser & client-side', letter: 'D', short: 'Browser' },
   'misconfig-exposure': { title: 'Misconfiguration & Exposure', label: 'Misconfig & exposure', letter: 'E', short: 'Config' },
   'crypto-tls-transport': { title: 'Crypto, TLS & Transport', label: 'TLS & transport', letter: 'F', short: 'TLS' },
   'dns-takeover-infra': { title: 'DNS Takeover & Infra', label: 'DNS & infra', letter: 'G', short: 'DNS' },

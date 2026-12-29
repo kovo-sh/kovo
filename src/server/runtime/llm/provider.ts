@@ -33,6 +33,7 @@ export { SseToolCallArgTracker, TOOL_CALL_ARGS_ERROR_PREFIX } from './provider-c
 export { classifyProviderFailure } from './provider-fetch-transport.ts'
 export {
   BudgetExceededError,
+  LlmCallOverBudgetError,
   ProviderFailureError,
   QuotaExhaustedError,
 } from './provider-core-errors.ts'

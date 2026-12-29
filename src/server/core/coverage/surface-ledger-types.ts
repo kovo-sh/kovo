@@ -38,8 +38,8 @@ export interface SurfaceSighting {
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
   /**
-   * The query parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
-   * only; `[]`: none, or no tapped hop shows the query).
+   * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
+   * only; `[]`: none, or no tapped hop shows the request).
    */
   readonly wireObservedServedIdParams: readonly string[]
   /**
@@ -142,6 +142,8 @@ export interface SurfaceOperationRecord {
   readonly sources: readonly SurfaceDiscoverySource[]
   /** The host read the operation's words in the source file a registration anchored it at (never the worker's word). */
   readonly spelledInSource: boolean
+  /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
+  readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */

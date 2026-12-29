@@ -13,6 +13,7 @@
  * and `classifyFailure` reports `null` (no transient retry).
  */
 import type { ProviderSettings } from '../../../domain.ts'
+import type { LlmSpendMeter } from './llm-spend.ts'
 import type { NamedSecret } from '../../redact.ts'
 
 export type UsageCostSource = 'provider_reported' | 'token_rates' | 'abort_delta_estimate'
@@ -64,7 +65,7 @@ export interface LlmJudgeStreamOptions {
   runId: string | undefined
   signal: AbortSignal | undefined
   secrets?: readonly NamedSecret[]
-  onUsage?: UsageCallback
+  spend?: LlmSpendMeter
   fetch?: typeof fetch
 }
 

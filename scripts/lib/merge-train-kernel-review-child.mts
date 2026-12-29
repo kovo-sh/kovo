@@ -38,7 +38,7 @@ export const TRAIN_KERNEL_REVIEW_CLI = join(
 export const TRAIN_CHILD_KILL_AFTER_MS = 30_000
 
 /** `exec` keeps the group leader's pid for the command; the watcher reads EOF on fd 3 when the owner is gone. */
-const WATCH_OWNER =
+export const WATCH_OWNER =
   `{ read -r _; trap '' TERM; kill -TERM 0; sleep ${TRAIN_CHILD_KILL_AFTER_MS / 1000}; kill -KILL 0; } ` +
   '<&3 >/dev/null 2>&1 &\nexec "$@" 3<&-'
 

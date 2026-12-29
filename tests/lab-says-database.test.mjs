@@ -132,6 +132,7 @@ async function bootOf(t, services, { answer, sqlite = false } = {}) {
   const { status, data, message } = JSON.parse(stdout)
   assert.equal(status, 'ok', stdout)
   const written = await exportRunToRepo({
+    reproductions: { kind: 'given', found: [] },
     ...{ home: h.home, cwd: h.repo, nowMs: 0, endedAt: null, reportable: [], sarifContent: '{}' },
     ...{ repo: { kind: 'flag', repo: h.repo }, dashboardUrl: 'http://127.0.0.1:8000' },
     runData: { run: { id: RUN, projectId: data.projectId }, findings: [] },

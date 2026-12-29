@@ -26,6 +26,7 @@ import {
 import { assertNever } from '../../run-status.ts'
 import {
   compactWireSessionKey,
+  maxCallCostUsd,
   providerId,
   resolveProviderTimeouts,
   type Protocol,
@@ -43,7 +44,8 @@ import {
   type LlmConcurrencyGovernor,
 } from './llm-concurrency-governor.ts'
 import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
-import { makeFetch } from './provider-fetch-transport.ts'
+import { makeFetch, providerWireFetch } from './provider-fetch-transport.ts'
+import { dearestListedRates } from './provider-routing.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
 
@@ -159,8 +161,35 @@ export interface OpenProfileStream {
 }
 
 /**
- * Open exactly one attempt on `settings`: run-limit check, one AIMD permit, one upstream request. It never retries or
- * fails over; `attempt` carries what the transport typed once the stream settles.
+ * What the wire format adds to a transcript, set aside with it: the body does not exist yet when a call queues, and a hold
+ * that must grow afterwards competes with every other call. Not a limit: the exact body decides the final hold.
+ */
+const WIRE_FRAMING_BYTES = 4_096
+
+/**
+ * Set aside the most this attempt can cost, before it queues for a permit: waiting for money holds up no sibling and is
+ * never provider time. `makeFetch` sizes the hold to the exact body.
+ */
+async function reserveAttempt(
+  settings: ProviderConfig,
+  scenario: string,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+  transcript: ProfileStreamCall['transcript'],
+): Promise<ProviderAttemptState['budget']> {
+  if (!options.spend) return null
+  const { policy } = resolveAttemptPolicy(settings, scenario, options)
+  const { totalMs } = resolveProviderTimeouts(options.timeouts, policy)
+  const wireFetch = providerWireFetch(options, testSeams, totalMs)
+  const listed = await dearestListedRates(settings, options.spend.listedRates, wireFetch)
+  const requestBytes = WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(transcript), 'utf8')
+  const maxUsd = maxCallCostUsd(settings, requestBytes, policy.maxTokens, listed)
+  return { hold: await options.spend.reserve(maxUsd, options.signal), listed }
+}
+
+/**
+ * Open exactly one attempt on `settings`: its money, the run-limit check, one AIMD permit, one upstream request. It never
+ * retries or fails over; `attempt` carries what the transport typed once the stream settles.
  */
 export async function openProfileStream(
   settings: ProviderConfig,
@@ -169,13 +198,21 @@ export async function openProfileStream(
   testSeams: ProviderTestSeams,
   call: ProfileStreamCall,
 ): Promise<OpenProfileStream> {
-  options.beforeCall?.()
+  const budget = await reserveAttempt(settings, scenario, options, testSeams, call.transcript)
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
-  const releasePermit = await governor.acquire(options.signal)
+  let releasePermit: () => void
+  try {
+    options.beforeCall?.()
+    releasePermit = await governor.acquire(options.signal)
+  } catch (error) {
+    budget?.hold.release()
+    throw error
+  }
   const loopDelay = startEventLoopDelayMonitor()
   const release = (): void => {
     loopDelay.stop()
     releasePermit()
+    budget?.hold.release()
   }
   try {
     options.onPermitGranted?.()
@@ -184,6 +221,7 @@ export async function openProfileStream(
       outputStarted: false,
       telemetryRecorded: false,
       loopDelay,
+      budget,
     }
     const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt)
     return { stream, attempt, governor, release }

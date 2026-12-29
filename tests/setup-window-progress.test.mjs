@@ -660,6 +660,47 @@ test('a lab that takes longer than one look at its job stays one step', async t 
   assert.ok(w.frames.some(lines => /^ {7}\S {2}1 min \d+ s {2}building web$/.test(lines.at(-1))))
 })
 
+/** The steps on the screen, in the order they are listed. */
+const listedSteps = lines => lines.flatMap(line => /\[(\d)\/7\]/.exec(line)?.[1] ?? [])
+
+test('a server that restarts for local labs is told under the lab step, and no step comes back', async t => {
+  const w = setupWindow(t)
+  const { labBoot } = w.h.setup
+  let up = true
+  w.h.setup.checkHealth = async () => ({ ok: up, status: up ? 200 : 0 })
+  w.h.setup.loadImages = async (_ctx, _home, tell) => {
+    if (up) return
+    tell(LOADING, null)
+    await w.until(5000)
+  }
+  w.h.setup.enableLocalLab = async () => {
+    up = false
+    await w.until(80_000)
+    up = true
+    return { kind: 'enabled' }
+  }
+  w.h.setup.labBoot = async (ctx, input) => {
+    input.onProgress({ label: 'connecting Kovo to the lab', step: 4, total: 6 })
+    assert.deepEqual(await input.enableLocalLab(), { kind: 'enabled' })
+    input.onProgress({ label: 'waiting for the app', step: 5, total: 6 })
+    await w.until(5000)
+    return labBoot(ctx, input)
+  }
+  const out = await w.open()
+  assert.equal(out.code, 0, w.screen.shown().join('\n'))
+  for (const lines of [...w.frames, w.screen.shown()]) {
+    const steps = listedSteps(lines)
+    assert.deepEqual(steps, [...new Set(steps)].sort(), lines.join('\n'))
+  }
+  assert.deepEqual(listedSteps(w.screen.shown()), ['1', '2', '3', '6', '7'])
+  assert.doesNotMatch(w.screen.shown().join('\n'), /not finished yet/)
+  const said = text =>
+    w.frames.some(lines => /\[6\/7\]/.test(lines.at(-2)) && lines.at(-1).endsWith(text))
+  assert.ok(said('restarting Kovo to switch on local labs'), w.frames.at(-1).join('\n'))
+  assert.ok(said(`Starting Kovo again: ${LOADING}`))
+  assert.ok(said('waiting for the app'))
+})
+
 test('a step that fails says so in its own line, and the reason follows under it', async t => {
   const w = setupWindow(t, { columns: 60 })
   w.h.setup.startStack = async () => {

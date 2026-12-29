@@ -17,9 +17,10 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { resolveHome } from './rpc.mjs'
+import { machineOff, machineOffText } from './sandbox-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
-import { loadSetupState } from './setup-state.mjs'
+import { loadSetupState, STEP_COMMANDS } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -133,6 +134,11 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, lab)
     const range = logRange(flags)
+    const off = await machineOff(ctx, home)
+    if (off !== null) {
+      const message = `${machineOffText(off, ctx)} What the lab has logged can be read once it runs again.`
+      return emit('ok', message, { logs: [] }, [remediation('Start Kovo and its lab again', STEP_COMMANDS.start)])
+    }
     const engine = deps.labEngine(ctx, home)
     const listed = await labContainers(engine, labProjectName(lab.repo))
     if (listed.kind === 'failed')

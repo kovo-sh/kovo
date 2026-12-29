@@ -1,7 +1,7 @@
 /**
  * `merge-train-queue.mjs enqueue` on a kernel branch (merge-train-enqueue-kernel-lane.mts): it enqueues only with its
  * pre-landing review and stamps nothing. Every case spawns the real CLI and checker on a hermetic repo; the reviewed,
- * unreviewed, stamped, equivalent-only and non-kernel branches are in tests/kernel-review-first-gate.test.ts.
+ * unreviewed, stamped, equivalent-only and non-kernel branches are in tests/kernel-review-first-{gate,enqueue}.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

@@ -13,6 +13,12 @@ export const CONTROL_OPTIONS_HINT =
   'await kovo.control(fn, { observe: () => owner.fetch(url) }). ' +
   `kovo.probe(fn, opts) is the one that takes ${PROBE_KEYS.map(k => `{ ${k} }`).join(' / ')}`
 
+/** A write that only queues a job: where its create request and its polling reads go. */
+export const QUEUED_JOB_READS =
+  'Queued job: send any baseline read first (kovo.setup), return only the create POST response from kovo.control / ' +
+  'kovo.probe (capture the job id there), and run every polling read inside { observe: () => poll(jobId) }; never ' +
+  'poll inside control / probe, and never combine { observe } with { after }'
+
 /** The repair of reading a response member off what `kovo.probe` returned. */
 export const PROVE_RESULT_HINT =
   'kovo.probe returns { probe, control, before, after }, each a user.fetch response or null (kovo.control returns its ' +

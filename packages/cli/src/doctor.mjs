@@ -8,7 +8,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import {
-  check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE,
+  check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE,
   scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
@@ -505,7 +505,7 @@ function stackFilesCheck(home, paths) {
  * `docker buildx version` through the client Kovo drives: lab boot refuses to build without it, so a missing or broken
  * plugin fails here rather than only at the first lab boot. On macOS setup installs Kovo's pinned buildx for any
  * engine's client (`runtime/macos.mjs`); elsewhere only for Kovo's own engine.
- * @param {{ code: number, stdout?: string, stderr?: string }} res @param {string} platform `process.platform`
+ * @param {{ code: number, stdout?: string, stderr?: string }} res @param {import('./runtime/docker-tools.mjs').KovoPlatform} platform
  * @param {string} composeSaid what `docker compose version --short` printed: a new Compose needs a new buildx
  */
 function buildxCheck(res, platform, composeSaid) {
@@ -774,6 +774,7 @@ export async function runDoctor(ctx, flags) {
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
+      ...(await foldersCheck(ctx, config)),
       ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))

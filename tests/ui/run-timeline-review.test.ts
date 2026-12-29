@@ -328,7 +328,7 @@ test('run timeline page: results and review', async t => {
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
     assert.equal(await resultOf('Root (1 turn)'), '1 confirmed')
     assert.equal(await resultOf('Continuous loop'), '1 confirmed')
-    for (const name of ['Turn-0', 'Run persona auth preflight', 'Post-loop review'])
+    for (const name of ['Turn-0', 'Run persona auth preflight', 'Tier 2 policy reviewer'])
       assert.equal(await resultOf(name), '', name)
 
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -405,9 +405,9 @@ test('run timeline page: results and review', async t => {
 
   await t.test('the post-loop review opens to how the leads were chosen', async () => {
     await page.goto(`${origin}/runs/${reviewedRunId}`)
-    await row('Post-loop review').getByText('partly recorded').waitFor()
+    await row('Tier 2 policy reviewer').getByText('partly recorded').waitFor()
     assert.equal(await page.locator('[data-row]').count(), 3, 'collapsed at first')
-    await row('Post-loop review').click()
+    await row('Tier 2 policy reviewer').click()
     await row('Choose the leads to review').click()
     const names = page.locator('[data-row][aria-level="3"] [role=gridcell]:first-child')
     await names.first().waitFor()
@@ -478,7 +478,7 @@ test('run timeline page: results and review', async t => {
       ['POST /cleared/{id}', 'ok', 'no violation'],
       ['POST /refused/{id}', 'failed', 'budget spent'],
     ])
-    for (const container of [row('Review the leads'), row('Post-loop review')])
+    for (const container of [row('Review the leads'), row('Tier 2 policy reviewer')])
       await assertOnlyLabelRed(container)
     assert.equal(await colorOf(row('POST /refused')), await tokenColor('text-danger'))
     await checkLayout('post-loop-leads')

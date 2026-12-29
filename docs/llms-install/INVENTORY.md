@@ -368,6 +368,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
 - S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»

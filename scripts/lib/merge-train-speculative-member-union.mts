@@ -28,6 +28,8 @@ export interface MemberPlanAt {
   readonly onSha: string
   readonly gateTip: string
   readonly member: SpecMember
+  /** Aborted once the train drops the batch: the plan is cancelled. */
+  readonly dropped: AbortSignal
 }
 /** A member's own selection: scoped test files (present in the gate tip), the full lane, or no answer. */
 export type MemberSelection =
@@ -63,6 +65,7 @@ export async function memberUnionRequest(
     readonly onSha: string
     readonly gateTip: string
     readonly members: readonly SpecMember[]
+    readonly dropped: AbortSignal
   },
   select: SelectMember,
   log: (line: string) => void,
@@ -74,7 +77,7 @@ export async function memberUnionRequest(
   }
   const picks = await Promise.all(
     at.members.map(member =>
-      select({ onSha: at.onSha, gateTip: at.gateTip, member }).catch(
+      select({ onSha: at.onSha, gateTip: at.gateTip, member, dropped: at.dropped }).catch(
         (err: unknown): MemberSelection => ({
           kind: 'unavailable',
           reason: `member select threw: ${errText(err)}`,
@@ -114,7 +117,7 @@ export async function memberUnionRequest(
  * the gate's own selection uses. A plan deferred to a shard node (pool capacity) has no node here: `unavailable`.
  */
 export function memberSelector(tipPlans: TipPlans, repo: string, baseRef: string): SelectMember {
-  return async ({ onSha, gateTip, member }) => {
+  return async ({ onSha, gateTip, member, dropped }) => {
     const mb = gitVerdict(
       trainGit(repo, ['merge-base', onSha, member.sha], process.env),
       'git merge-base',
@@ -137,6 +140,7 @@ export function memberSelector(tipPlans: TipPlans, repo: string, baseRef: string
       gateCmd: '',
       logPath: '',
       timingsPath: '',
+      dropped,
       placeFirst: () => Promise.reject(new Error('a member plan never places a shard')),
     })
     switch (sel.kind) {

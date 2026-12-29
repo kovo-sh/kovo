@@ -40,6 +40,7 @@ import {
   leasePage,
   newState,
 } from './helpers/live-witness-round.ts'
+import { loopTurnGap } from './helpers/loop-turn-gap.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -65,7 +66,7 @@ async function startCopy(t: TestContext, app: App) {
     const order = orders.get(id)!
     if (order.state !== 'open') return false
     if (atomic) order.state = state
-    await new Promise<void>(r => setTimeout(r, 25))
+    await loopTurnGap(25)
     order.state = state
     order.memos.push(memo)
     return true
@@ -74,7 +75,7 @@ async function startCopy(t: TestContext, app: App) {
     const order = orders.get(id)!
     if (order.credit < 10) return false
     if (atomic) order.credit -= 10
-    await new Promise<void>(r => setTimeout(r, 25))
+    await loopTurnGap(25)
     if (!atomic) order.credit -= 10
     return true
   }
@@ -166,6 +167,9 @@ async function raceOn(t: TestContext, app: App, oracle: string, script: string) 
   return { out, live, forks, ran, dump: JSON.stringify(out) }
 }
 
+// Every race below owns its loopback apps, store, broker and runtime, so the cases of a suite run side by side: most of a
+// proof's wall time is spent waiting for its run's snapshot thread, which loads its modules anew for each run.
+
 /** How one operation of the order app is sent: the same two operations on three transports. */
 const SEND = {
   rest: `(op, memo) => owner.fetch('/orders/' + id, { method: 'PATCH', json: { state: op, memo } })`,
@@ -202,27 +206,31 @@ const closeTwice = (
 const SHIP_CANCEL = ['ship', 'cancel'] as const
 const LIMIT = 'params: { allowedLimit: 1 }'
 
-describe('two operations that exclude each other race as a burst and both serial orders', () => {
-  for (const transport of Object.keys(SEND) as Transport[])
-    for (const app of ['vulnerable', 'clean'] as const)
-      it(`${transport}, ${app}`, async t => {
-        const script = closeTwice(transport, SHIP_CANCEL)
-        const { out, live, forks, ran, dump } = await raceOn(t, app, 'protocol_state', script)
-        assert.equal(out.confirmed, app === 'vulnerable', dump)
-        if (app === 'clean')
-          assert.equal(out.reasonCode, 'mixed_op_race_parallel_effect_unattested', dump)
-        assert.ok(ran('race_mutual') > 0, dump)
-        assert.equal(ran('race'), 0)
-        assert.deepEqual(live.hits, [], 'the live target is never raced')
-        // Each round checks out its own fork, then one per twin.
-        assert.equal(forks.length % 4, 0, dump)
-        for (const hits of forks)
-          assert.equal(hits.filter(h => h === 'POST /orders').length, 1, 'one setup run per fork')
-        assert.deepEqual(out.cleanupWarnings ?? [], [], 'no cleanup outlives its fork')
-      })
-})
+describe(
+  'two operations that exclude each other race as a burst and both serial orders',
+  { concurrency: true },
+  () => {
+    for (const transport of Object.keys(SEND) as Transport[])
+      for (const app of ['vulnerable', 'clean'] as const)
+        it(`${transport}, ${app}`, async t => {
+          const script = closeTwice(transport, SHIP_CANCEL)
+          const { out, live, forks, ran, dump } = await raceOn(t, app, 'protocol_state', script)
+          assert.equal(out.confirmed, app === 'vulnerable', dump)
+          if (app === 'clean')
+            assert.equal(out.reasonCode, 'mixed_op_race_parallel_effect_unattested', dump)
+          assert.ok(ran('race_mutual') > 0, dump)
+          assert.equal(ran('race'), 0)
+          assert.deepEqual(live.hits, [], 'the live target is never raced')
+          // Each round checks out its own fork, then one per twin.
+          assert.equal(forks.length % 4, 0, dump)
+          for (const hits of forks)
+            assert.equal(hits.filter(h => h === 'POST /orders').length, 1, 'one setup run per fork')
+          assert.deepEqual(out.cleanupWarnings ?? [], [], 'no cleanup outlives its fork')
+        })
+  },
+)
 
-describe('any other race runs as a burst and one serial twin', () => {
+describe('any other race runs as a burst and one serial twin', { concurrency: true }, () => {
   const cases = [
     ['one operation twice', closeTwice('rest', ['ship', 'ship'])],
     ['a stated allowedLimit', closeTwice('rest', SHIP_CANCEL, LIMIT)],
@@ -283,24 +291,28 @@ describe('any other race runs as a burst and one serial twin', () => {
     })
 })
 
-describe('an after readback its re-read disagrees with fails closed on both plans', () => {
-  const plans = [
-    ['race', closeTwice('rest', ['ship', 'ship'], LIMIT)],
-    ['race_mutual', closeTwice('rest', SHIP_CANCEL)],
-  ] as const
-  for (const [plan, script] of plans) {
-    for (const app of ['lagging_vulnerable', 'lagging_clean'] as const)
-      it(`${plan}, ${app}`, async t => {
-        const { out, ran, dump } = await raceOn(t, app, 'protocol_state', script)
-        assert.ok(ran(plan) > 0, dump)
-        assert.deepEqual([out.confirmed, out.reasonCode], [false, 'after_read_unsettled'], dump)
+describe(
+  'an after readback its re-read disagrees with fails closed on both plans',
+  { concurrency: true },
+  () => {
+    const plans = [
+      ['race', closeTwice('rest', ['ship', 'ship'], LIMIT)],
+      ['race_mutual', closeTwice('rest', SHIP_CANCEL)],
+    ] as const
+    for (const [plan, script] of plans) {
+      for (const app of ['lagging_vulnerable', 'lagging_clean'] as const)
+        it(`${plan}, ${app}`, async t => {
+          const { out, ran, dump } = await raceOn(t, app, 'protocol_state', script)
+          assert.ok(ran(plan) > 0, dump)
+          assert.deepEqual([out.confirmed, out.reasonCode], [false, 'after_read_unsettled'], dump)
+        })
+      it(`${plan}: the same race with settled reads confirms`, async t => {
+        const { out, dump } = await raceOn(t, 'vulnerable', 'protocol_state', script)
+        assert.equal(out.confirmed, true, dump)
       })
-    it(`${plan}: the same race with settled reads confirms`, async t => {
-      const { out, dump } = await raceOn(t, 'vulnerable', 'protocol_state', script)
-      assert.equal(out.confirmed, true, dump)
-    })
-  }
-})
+    }
+  },
+)
 
 describe('rewindScriptRun', () => {
   it('drops the cleanups a script run added, never earlier ones or host teardown', () => {

@@ -434,15 +434,23 @@ export function curlForRequest(req, { fallbackOrigin } = {}) {
   return parts.join(' \\\n  ')
 }
 
-/** Redacted cURL reproduction (control + probe steps first), or `null` when no replayable request is known. */
+/**
+ * Redacted cURL of the requests a replay spec names, each once, or `null` when no replayable request is known. The spec of a
+ * proof names the request that shows the finding twice (probe and control): that is one command, not a comparison.
+ */
 export function redactedCurl(finding, spec, runData) {
   const steps = replaySteps(spec?.spec)
   if (steps.length) {
-    const runnable = steps.filter(s => s.role !== 'cleanup')
-    const blocks = runnable.slice(0, MAX_CURL_STEPS).map(s => {
+    const byCommand = new Map()
+    for (const s of steps.filter(s => s.role !== 'cleanup')) {
+      const command = curlForRequest(s.request, { fallbackOrigin: finding?.origin })
+      if (!byCommand.has(command)) byCommand.set(command, s)
+    }
+    const runnable = [...byCommand]
+    const blocks = runnable.slice(0, MAX_CURL_STEPS).map(([command, s]) => {
       const label = [s.role, s.id].filter(Boolean).join(' ')
       const desc = s.description ? ` — ${redactText(s.description, { max: 160 }).replace(/\s+/g, ' ')}` : ''
-      return `# ${label || 'step'}${desc}\n${curlForRequest(s.request, { fallbackOrigin: finding?.origin })}`
+      return `# ${label || 'step'}${desc}\n${command}`
     })
     const omitted = runnable.length - MAX_CURL_STEPS
     if (omitted > 0) blocks.push(`# … ${omitted} more step(s) omitted; the full chain is in the replay spec (kovo_verify_fix replays all of it).`)
@@ -479,13 +487,26 @@ export function summarizeFinding(finding, runData, runId) {
   }
 }
 
-/** Full structured, redacted finding detail for `kovo_get_finding`. */
-export function findingDetail(finding, runData, runId) {
+/** The steps as one script, `null` when the server says one is missing; else what the replay spec names. */
+function wholeWay(found, named) {
+  const steps = found?.reproduction
+  if (steps?.kind === 'steps') return redactText(steps.script, { max: Number.POSITIVE_INFINITY })
+  return steps?.kind === 'incomplete' ? null : named()
+}
+
+/**
+ * Full structured, redacted finding detail for `kovo_get_finding` and `findings.json`. `found`: the server's plain title and
+ * steps for it (`report-steps.mjs`); `null` when the server gave none.
+ * @param {any} finding @param {any} runData @param {string} runId
+ * @param {import('./report-steps.mjs').FindingReproduction | null} found
+ */
+export function findingDetail(finding, runData, runId, found = null) {
   const spec = findReplaySpec(runData, finding)
   const retests = retestHistory(runData, finding.id)
   const codeLocations = Array.isArray(finding.codeLocations) ? finding.codeLocations : []
   return {
     ...summarizeFinding(finding, runData, runId),
+    ...(found === null ? {} : { title: redactText(found.title), category: found.className ?? finding.category ?? null }),
     verificationStatus: finding.verificationStatus ?? null,
     disposition: findingDisposition(finding),
     project: runData?.project?.name ?? null,
@@ -523,7 +544,8 @@ export function findingDetail(finding, runData, runId) {
       codeLocations: Math.max(0, codeLocations.length - MAX_CODE_LOCATIONS),
       retests: Math.max(0, retests.length - MAX_RETESTS),
     },
-    curl: redactedCurl(finding, spec, runData),
+    curl: wholeWay(found, () => redactedCurl(finding, spec, runData)),
+    reproduction: found?.reproduction ?? null,
   }
 }
 

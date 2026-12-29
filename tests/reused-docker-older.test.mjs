@@ -17,6 +17,8 @@ import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const bad = stderr => ({ code: 1, stdout: '', stderr })
+/** What `docker` answers for a program: its version, or null for one that is not there. */
+const answer = said => (said === null ? bad('docker: unknown command\n') : ok(said))
 const DEBIAN_13 = {
   compose: '2.26.1-4\n',
   buildx: 'github.com/docker/buildx 0.13.1+ds1 0.13.1+ds1-3\n',
@@ -52,7 +54,7 @@ function olderEngine(
       docker: async args => assert.fail(`docker ${args.join(' ')}`),
       compose,
     },
-    { calls, buildxVersion: ok(says.buildx), composeVersion: ok(says.compose) },
+    { calls, buildxVersion: answer(says.buildx), composeVersion: answer(says.compose) },
   )
   const docker = async (args, options) => {
     const res = await engine.docker(args, options)
@@ -154,7 +156,7 @@ test('a buildx that is too old is named before anything is made in the Docker', 
 })
 
 /** `kovo lab boot` of a lab with one image build, on a Docker with these programs. */
-async function boot(t, says) {
+async function boot(t, says, platform = 'linux') {
   const { root, repo } = tempRepo(t)
   writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services: {}\n')
   const project = labProjectName(repo)
@@ -167,7 +169,7 @@ async function boot(t, says) {
   })
   const result = await labBoot(
     {
-      ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
+      ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform },
       runner: async () => assert.fail('a plain folder never runs git'),
     },
     {
@@ -204,21 +206,26 @@ test('a boot names the buildx that the Compose of this Docker refuses', async t 
   assert.match(result.hint, /buildx 0\.13\.1, but Docker Compose 5\.8\.1 .* 0\.17\.0 or newer/)
 })
 
-/** The `compose` and `buildx` rows of `kovo doctor` with the user's own programs. */
-async function doctorRows(t, says) {
-  const h = harness(t)
-  const out = await h.cli(['doctor', '--json'], {
+/** What `kovo doctor` prints with the user's own programs. */
+async function doctor(t, says, args = [], platform = 'linux') {
+  const { stdout } = await harness(t, platform).cli(['doctor', ...args], {
+    latestRelease: async () => null,
     runner: async (_cmd, args) => {
       const line = args.join(' ')
-      if (line.includes('compose') && line.includes('version')) return ok(says.compose)
-      if (line.includes('buildx version')) return ok(says.buildx)
+      if (line.includes('compose') && line.includes('version')) return answer(says.compose)
+      if (line.includes('buildx version')) return answer(says.buildx)
       return line.startsWith('info') ? ok('26.1.5\n') : bad('not asked in this test')
     },
     request: async () => {
       throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },
   })
-  const rows = JSON.parse(out.stdout).data.checks
+  return stdout
+}
+
+/** Its rows, by their id. */
+async function doctorRows(t, says) {
+  const rows = JSON.parse(await doctor(t, says, ['--json'])).data.checks
   return Object.fromEntries(rows.map(row => [row.id, row]))
 }
 
@@ -234,6 +241,76 @@ test('the doctor takes the programs of Debian 13, and names the one that is too 
   assert.match(old.buildx.detail, /0\.12\.1, and Kovo needs 0\.13\.0/)
   for (const row of [old.compose, old.buildx])
     assert.match(row.hint, /kovo setup --runtime vm --json/)
+})
+
+const TOO_OLD = { compose: '2.23.3\n', buildx: 'github.com/docker/buildx v0.12.1 30feaa1\n' }
+
+/** Kovo's own command line takes every `kovo` command that `hint` names: exit code 8 is a command it does not have here. */
+async function takesCommandsOf(t, hint, platform) {
+  const commands = [...hint.matchAll(/`kovo ([^`]+)`/g)].map(found => found[1])
+  for (const command of commands) {
+    const h = harness(t, platform)
+    const seams = {
+      runner: async () => bad('not asked in this test'),
+      request: async () => {
+        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      },
+    }
+    // The hints are for a Kovo that is set up: `kovo lab boot` boots the app that setup knows.
+    const ready = await h.cli(['setup', '--app-current', '--json'], seams)
+    assert.equal(ready.code, 0, ready.stdout)
+    const { code, stdout, stderr } = await h.cli(command.split(' '), seams)
+    assert.notEqual(code, 8, `${platform}: kovo ${command}: ${stdout}${stderr}`)
+  }
+  return commands
+}
+
+/** The hints for a Compose and a buildx that are too old name these commands, and say this. */
+const FIXES = {
+  linux: {
+    command: 'setup --runtime vm --json',
+    says: /Update (Compose|buildx), or use Kovo's own/,
+  },
+  darwin: { command: 'setup --json', says: /Kovo then uses its own (Compose|buildx)/ },
+  win32: { command: null, says: /Update Docker Desktop, which brings Compose and buildx\./ },
+}
+
+for (const [platform, { command, says }] of Object.entries(FIXES)) {
+  test(`on ${platform} the hints for older programs name only commands that work there`, async t => {
+    const named = command === null ? [] : [command]
+    for (const plugin of ['Compose', 'buildx']) {
+      const hint = tools.updateDockerTool(plugin, platform)
+      assert.deepEqual(await takesCommandsOf(t, hint, platform), named)
+      assert.match(hint, says)
+    }
+    const boots = [
+      await boot(t, { ...DEBIAN_13, compose: TOO_OLD.compose }, platform),
+      await boot(t, { ...DEBIAN_13, buildx: TOO_OLD.buildx }, platform),
+    ]
+    for (const { hint } of boots) {
+      assert.deepEqual(await takesCommandsOf(t, hint, platform), [...named, 'lab boot --json'])
+      assert.match(hint, says)
+    }
+    const without = await boot(t, { ...DEBIAN_13, buildx: null }, platform)
+    assert.ok((await takesCommandsOf(t, without.hint, platform)).includes('setup --json'))
+  })
+
+  test(`on ${platform} every hint of the doctor names only commands that work there`, async t => {
+    const old = await doctor(t, TOO_OLD, [], platform)
+    const without = await doctor(t, { compose: null, buildx: null }, [], platform)
+    const fixes = text => text.split('\n').filter(line => /^(fix|tip): /.test(line))
+    for (const hint of new Set([...fixes(old), ...fixes(without)]))
+      await takesCommandsOf(t, hint, platform)
+    assert.ok(
+      fixes(old).some(line => line.startsWith('fix: ') && says.test(line)),
+      old,
+    )
+    assert.match(without, /^fix: .*install.* buildx plugin/m)
+  })
+}
+
+test('a platform without its own sentence gets none of another', () => {
+  assert.throws(() => tools.updateDockerTool('buildx', 'freebsd'), /Unexpected platform: freebsd/)
 })
 
 test('the guide and the package page name the versions the CLI checks', () => {

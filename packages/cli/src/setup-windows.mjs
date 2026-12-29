@@ -10,6 +10,7 @@ import { onKovoVm } from './lab-vm.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
+import { machineFolders } from './runtime/index.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
@@ -214,8 +215,9 @@ export async function notifyStopped(ctx, deps, stop, home) {
 
 /**
  * Put the repo where the lab's engine reads it, and say where that is. On the kovo WSL distro the repo is copied into the
- * distro's own filesystem (reading C: through /mnt was 15-20x slower); the Linux Kovo VM shares no host files, so it is
- * mirrored at the same path in the guest; everywhere else the host path is used as is. Kovo's Emulate build context is
+ * distro's own filesystem (reading C: through /mnt was 15-20x slower); the Kovo VM on Linux and on a Mac shares no host files, so
+ * the repo is mirrored at the same path in the guest; everywhere else the host path is used as is, also in a Mac's VM that still
+ * shares the home folder (`sandbox-folders.mjs`): there a mirror would write into the user's own folder. Kovo's Emulate build context is
  * written into the host repo first (`prepareEmulateBuild`), so every copy carries the current one.
  *
  * A lab boot calls this once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other way to
@@ -229,16 +231,21 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
   const emulate = prepareEmulateBuild(repo)
   if (emulate.kind === 'failed')
     return { kind: 'blocked', reason: emulate.reason, remediation: [{ title: 'Retry the lab boot', command: 'kovo lab boot --json' }] }
-  if (onKovoVm(ctx)) {
+  const mirrored = async () => {
     onCopy('the Kovo VM', null)
-    const mirrored = await deps.mirrorLabRepo(ctx, repo)
-    return mirrored.kind === 'mirrored' ? { kind: 'vm', path: repo } : { kind: 'blocked', reason: mirrored.reason, remediation: [] }
+    const copy = await deps.mirrorLabRepo(ctx, repo)
+    return copy.kind === 'mirrored' ? { kind: 'vm', path: repo } : { kind: 'blocked', reason: copy.reason, remediation: [] }
   }
-  if (ctx.platform !== 'win32') return { kind: 'host', path: repo }
+  if (onKovoVm(ctx)) return mirrored()
+  if (ctx.platform !== 'win32' && ctx.platform !== 'darwin') return { kind: 'host', path: repo }
   const engine = await runtime.ensureRunning()
-  if (engine.kind !== 'ready') {
-    const reason = engine.reason ?? 'The Kovo sandbox is not running.'
-    return { kind: 'blocked', reason, remediation: [{ title: 'Finish preparing the sandbox', command: 'kovo setup --json' }] }
+  const finish = [{ title: 'Finish preparing the sandbox', command: 'kovo setup --json' }]
+  if (engine.kind !== 'ready') return { kind: 'blocked', reason: engine.reason ?? 'The Kovo sandbox is not running.', remediation: finish }
+  if (ctx.platform === 'darwin') {
+    const folders = await machineFolders(ctx, engine.engine)
+    if (folders.kind === 'none') return mirrored()
+    if (folders.kind !== 'unknown') return { kind: 'host', path: repo }
+    return { kind: 'blocked', reason: `Kovo could not tell which folders its VM shares: ${folders.reason}.`, remediation: finish }
   }
   if (engine.engine !== 'wsl-kovo') return { kind: 'host', path: repo }
   const copying = amount => onCopy('the Kovo sandbox', amount)

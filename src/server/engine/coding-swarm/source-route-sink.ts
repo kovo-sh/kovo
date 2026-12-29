@@ -285,8 +285,11 @@ export class SourceRouteSink {
       mkdirShared(plane.hostDir)
       appendLineShared(join(plane.hostDir, SOURCE_ROUTES_FILE), lines.join('\n'))
       const taken = routeLedger.declareSource([...fresh.values()])
-      for (const r of fresh.values())
-        if (taken.has(r) && fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
+      for (const r of fresh.values()) {
+        if (!taken.has(r)) continue
+        routeLedger.recordSourceHandler(r, r.at)
+        if (fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
+      }
       if (repoRoot !== null)
         for (const r of fresh.values())
           if (taken.has(r)) routeLedger.recordRouteFile(handlerFileOf(r), filesInDir(repoRoot))

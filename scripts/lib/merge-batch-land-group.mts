@@ -78,6 +78,8 @@ export function createLandGroup(
     readonly postGateChecks: GroupGates['postGateChecks']
     readonly regateOf: GroupGates['regateOf']
     readonly clearNote: (group: readonly Member[], baseSha: string) => void
+    /** A landing lane failed on `tip`: it will never land (the speculative train drops what is stacked on it). */
+    readonly tipRefused: (tip: string) => void
     readonly opusCleared: ReadonlyMap<string, string>
     readonly revParse: (repo: string, ref: string) => string
     /** merge-batch-landing.mts `fastForward`. */
@@ -104,6 +106,7 @@ export function createLandGroup(
     postGateChecks,
     regateOf,
     clearNote,
+    tipRefused,
     opusCleared,
     revParse,
     moveBase,
@@ -121,7 +124,9 @@ export function createLandGroup(
         external = true
       } // someone else pushed while we gated
     }
-    if (res.baseSha !== state.base) {
+    // A refused tip lands on no base: its failed check settles it below on the base it was built on, like a red gate's
+    // log. Another gate on the moved base would only run into the same check again.
+    if (res.baseSha !== state.base && !res.refused) {
       // base moved since this tip was built: re-merge + re-gate (never land an ungated tree)
       await res.checks?.stop()
       if (!external) return solve(res.group, externalRetries, regateOf(res, 'own_sibling')) // our own sibling landing
@@ -186,11 +191,14 @@ export function createLandGroup(
         assertNever(review)
     }
     // A landing fault takes the gate-failure path (MAIN_RED / transient classification), then splits down to solo
-    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks.
-    if (!lc.ok)
+    // runs; bisect (not the rolling fan-out, which re-groups passers) so every re-landing group strictly shrinks. Each
+    // half runs its own suites, so the split needs no more than the first failed one.
+    if (!lc.ok) {
+      if (lc.fault === 'lane') tipRefused(res.tip)
       return settleFail(
         {
           ...res,
+          refused: false,
           group: res.group.filter(b => !b.carry),
           logPath: lc.logPath,
           landingFault: lc.reason,
@@ -202,6 +210,18 @@ export function createLandGroup(
         externalRetries,
         bisect,
       )
+    }
+    // Only checks run again here could pass now; the gate that was ended for the failed ones proved nothing.
+    if (res.refused) {
+      const note = `landing tip ${short(res.tip)}: its gate was ended for a failed landing check that passed since`
+      fault(
+        res.group.filter(b => !b.carry),
+        'gate',
+        'no_verdict',
+        note,
+      )
+      return
+    }
     // Check for a new red lock. The flock'd fast-forward checks again before stamping the tip.
     if (!opts.dryRun && existsSync(lockFile) && !isWaivedRedLock(lockFile, waiverNow())) {
       blockRed(res.group, 'main became locked red while the gate ran')

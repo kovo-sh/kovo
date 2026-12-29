@@ -12,6 +12,7 @@ import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { TriagedFinding } from '../core/dedup/finding-codec.ts'
 import { isGate6AdvisoryEligible } from '../core/dedup/gate6-advisory-band.ts'
+import { runSpendMeter } from '../engine/llm-spend-ledger.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import {
   failGate6Setup,
@@ -247,11 +248,7 @@ async function runPatchWorkflowOnce(
         host.storage.project(run.projectId).labConfig?.allowPublicRegistryDeps === false
           ? 'offline_only'
           : 'allow_public',
-      onUsage: u =>
-        host.storage.recordLlmSpend(run.id, {
-          usd: u.costUsd,
-          tokens: u.inputTokens + u.outputTokens,
-        }),
+      spend: runSpendMeter(host.storage, run.id, { turnsPerCall: 0 }),
       onCounter: counter =>
         host.safeEvent(run.id, 'remediation.telemetry', `telemetry counter: ${counter}`, {
           counter,

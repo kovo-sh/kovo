@@ -6,7 +6,8 @@
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
  * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, and one whose landing
- * check is stopped ends on its node.
+ * check is stopped, or fails on another suite, ends on its node. So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
+ * over the real `remote-gate`), with its lease and without a strike against the node.
  *
  * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
  * keeps only its prunes, and a raised count or a new key is the batch's growth. A carried copy that is not JSON is a
@@ -200,7 +201,7 @@ function sandbox(t: TestContext, tipCount: number) {
     const ranOn = [...r.stderr.matchAll(/^POST_JOB_OFFLOAD host=(\S+) /gm)].map(m => m[1])
     return { status: r.status, stderr: r.stderr, ranOn }
   }
-  return { dir, run, suite, suiteRun, mainSha }
+  return { dir, run, suite, suiteRun, mainSha, local, git, env }
 }
 
 test('a stopped landing check ends its suite on the node, with the pool run that waits for it', async t => {
@@ -236,6 +237,94 @@ test('a stopped landing check ends its suite on the node, with the pool run that
   assert.equal(readFileSync(ended, 'utf8'), 'yes\n')
   assert.deepEqual(started.map(alive), [false, false])
   assert.ok(!lines.some(l => l.startsWith('merge-docker-suite: ')), lines.join('\n'))
+})
+
+test('a suite that fails stops the one still running on another node, and no suite is placed again', t => {
+  const { dir, local, git, suiteRun } = sandbox(t, 1)
+  const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
+  const base = git(local, 'rev-parse', 'HEAD')
+  mkdirSync(join(local, 'tests'))
+  const suites = ['tests/a-docker.test.ts', 'tests/b-docker.test.ts']
+  for (const suite of suites)
+    writeFileSync(join(local, suite), '/**\n * @landing-docker-images x\n */\n')
+  git(local, 'add', '-A')
+  git(local, 'commit', '-qm', 'two suites')
+  // Whichever starts first fails once the other runs, which never ends by itself.
+  const cmd = `if mkdir ${dir}/first; then while [ ! -s ${pids} ]; do sleep 0.05; done; exit 1; fi
+trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wait`
+  const { env } = suiteRun([NODE, OTHER_NODE], cmd)
+  const bin = join(dir, 'no-docker')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const script = `set -u
+ms='${join(ROOT, 'scripts/merge-stream.sh')}'; SCRIPT_DIR='${join(ROOT, 'scripts')}'
+eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
+rc=0; run_docker_fidelity '${local}' '${base}' "$(git -C '${local}' rev-parse HEAD)" || rc=$?
+echo "rc=$rc failed=\${DOCKER_FAILED_SUITES[*]}"`
+  const at = Date.now()
+  const r = spawnSync('bash', ['-c', script], {
+    env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+    encoding: 'utf8',
+  })
+  const failed = /^rc=1 failed=(\S+)$/m.exec(r.stdout)?.[1] ?? ''
+  assert.ok(suites.includes(failed), `${r.stdout}\n${r.stderr}`)
+  assert.ok(Date.now() - at < TRAIN_CHILD_KILL_AFTER_MS, 'ended by SIGTERM')
+  assert.equal(readFileSync(ended, 'utf8'), 'yes\n', 'the suite was told to end on its node')
+  const started = readFileSync(pids, 'utf8').trim().split(' ')
+  assert.deepEqual(
+    started.map(pid => existsSync(`/proc/${pid}`)),
+    [false, false],
+  )
+  assert.equal(r.stderr.match(/^POST_JOB_OFFLOAD host=kovo-test-/gm)?.length, 2, r.stderr)
+  assert.doesNotMatch(r.stderr, /once more on another node/)
+})
+
+test('a dropped merge gate ends on its node at once, its lease with it, and the node gets no strike', async t => {
+  const { dir, local, git, env, mainSha } = sandbox(t, 1)
+  const [pids, driver] = [join(dir, 'gate.pids'), join(dir, 'gate-driver.mts')]
+  mkdirSync(join(local, 'scripts'))
+  // The gate and a child in a session of its own, as a test runner's are.
+  const gate = `#!/usr/bin/env bash\nsetsid sleep 1000 & echo "$$ $!" >${pids}\nwait\n`
+  writeFileSync(join(local, 'scripts/worker-gate.sh'), gate)
+  git(local, 'add', '-A')
+  git(local, 'commit', '-qm', 'gate')
+  const at = { baseSha: mainSha, tipSha: git(local, 'rev-parse', 'HEAD'), label: 'merge-batch-1-x' }
+  const lane = { priorityLane: 'speculative', shardRequest: { kind: 'default' } }
+  const opts = { repo: local, base: 'main', remoteGate: 'force', stateDir: join(dir, 'state') }
+  writeFileSync(
+    driver,
+    `import { existsSync, readFileSync } from 'node:fs'
+const { makeDefaultGate } = await import(${JSON.stringify(lib('merge-batch-default-gate.mts'))})
+const ctl = new AbortController()
+const got = makeDefaultGate(${JSON.stringify(opts)})({ ...${JSON.stringify({ ...at, ...lane })}, dropped: ctl.signal })
+let ended = false
+void got.then(() => (ended = true))
+while (!ended && !(existsSync('${pids}') && readFileSync('${pids}', 'utf8').endsWith('\\n')))
+  await new Promise(r => setTimeout(r, 20))
+const from = Date.now()
+ctl.abort()
+const r = await got
+process.stdout.write(JSON.stringify({ ...r, ms: Date.now() - from }) + '\\n')
+`,
+  )
+  const run = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  const got = JSON.parse(run.stdout) as Record<string, unknown> & { logPath: string; ms: number }
+  const log = readFileSync(got.logPath, 'utf8')
+  assert.deepEqual([got.ok, got.unavailable, got.host], [false, true, 'dropped'], log)
+  assert.match(log, new RegExp(`^GATE_PLACEMENT node=${NODE}`, 'm'))
+  assert.match(log, /REMOTE_GATE_CEILING host=\S+ cancelled/)
+  const started = readFileSync(pids, 'utf8').trim().split(' ')
+  assert.deepEqual(
+    started.map(pid => existsSync(`/proc/${pid}`)),
+    [false, false],
+  )
+  assert.doesNotMatch(run.stderr, /retrying .* on sibling/)
+  const leases = JSON.parse(readFileSync(join(dir, 'leases.json'), 'utf8')) as { leases: unknown[] }
+  assert.deepEqual(leases.leases, [])
+  assert.ok(!existsSync(join(dir, 'state/gate-worker-health.jsonl')), 'no health row')
+  t.diagnostic(`dropped to settled: ${got.ms} ms`)
+  assert.ok(got.ms < TRAIN_CHILD_KILL_AFTER_MS, `${got.ms} ms`)
 })
 
 test('a Docker suite that timed out on its node runs once more on another; with no other node it is no verdict', t => {

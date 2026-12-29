@@ -73,6 +73,18 @@ const REFUSED: readonly {
     line: 2,
     says: /kovo\.control: ran after kovo\.probe: .*above kovo\.probe.*\{ observe \}/,
   },
+  {
+    name: 'a witness carrying an oracle param',
+    script: `${CONTROL}\nawait kovo.probe(${READ}, { witness: { kind: 'handle_squat', handle: 'x' } })`,
+    line: 2,
+    says: /witness\.handle is not a witness field: .*params: \{ <name>: <value> \}/,
+  },
+  {
+    name: 'a named control whose readback arm is no function',
+    script: `await kovo.control('baseline', ${READ}, { observe: '/x' })\n${PROBE}`,
+    line: 1,
+    says: /kovo\.control: observe must be a function/,
+  },
 ]
 const only = (script: string) => check(script).hardErrors.map(e => [e.kind, e.at.line])
 

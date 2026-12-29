@@ -50,6 +50,22 @@ export const repro = (t: { status: number; owner: string; text: string }) =>
 export const verdictLine = (v: 'pass' | 'reject', findings: readonly object[] = []) =>
   `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: v, bypassCaseId: CASE_ID, summary: 'audited', findings })}`
 
+/** No author revision: the first rejection is the outcome. */
+export const NO_REPAIR = { allowKernel: false }
+/** An ordinary app's own page; the planted rule reads two equal texts as a hit. */
+export const OWN_PAGE = { status: 200, owner: 'me', text: 'same' }
+export const FOREIGN_PAGE = { status: 200, owner: 'you', text: 'x' }
+export const PLANTED_FP = oracle(`  if (t.text === 'same') return true\n`)
+export const HARMLESS = oracle(`  if (t.status === 204) return false\n`)
+export const OVER_VETO = oracle(`  if (t.text === 'x') return false\n`)
+export const finding = (classification: string, t: object, file = ORACLE) => ({
+  file,
+  line: 4,
+  summary: 'an own page confirms',
+  classification,
+  reproScript: repro(t as typeof OWN_PAGE),
+})
+
 export function kernelRepo(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-review-first-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))

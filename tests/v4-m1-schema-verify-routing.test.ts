@@ -1,3 +1,4 @@
+import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -530,6 +531,7 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
 
   const hitCountBeforeCodeAudit = hitLog.length
   const sessionAnswer = await agentTurn({
+    spend: unlimitedSpend(),
     directory: dir,
     sessionId: 'route-reason-test',
     requestId: randomUUID(),
@@ -1108,6 +1110,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
       lastError: null,
     }
     await agentTurn({
+      spend: unlimitedSpend(),
       directory: dir,
       sessionId: `resp-effort-${role}`,
       requestId: randomUUID(),
@@ -1144,6 +1147,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
     lastError: null,
   }
   await agentTurn({
+    spend: unlimitedSpend(),
     directory: dir,
     sessionId: 'resp-effort-off',
     requestId: randomUUID(),
@@ -1208,6 +1212,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
 
   const beforeFallbackIdx = capturedBodies.length
   await agentTurn({
+    spend: unlimitedSpend(),
     directory: dir,
     sessionId: 'open-fallback-thinking',
     requestId: randomUUID(),

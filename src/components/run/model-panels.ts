@@ -348,7 +348,8 @@ export function deriveRunHero(input: {
     case 'paused': {
       if (input.status === 'budget_paused') {
         const reqHit = input.budgetRequests > 0 && input.spentRequests >= input.budgetRequests
-        const usdHit = input.budgetUsd > 0 && input.spentUsd >= input.budgetUsd
+        // A run also stops at its spend budget when the rest of it cannot pay for another model call.
+        const usdHit = input.budgetUsd > 0 && !reqHit
         const title = reqHit
           ? `Paused at request budget — ${grouped(input.spentRequests)} / ${grouped(input.budgetRequests)}`
           : usdHit

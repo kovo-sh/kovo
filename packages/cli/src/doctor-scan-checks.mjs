@@ -1,17 +1,20 @@
 // The rows of `kovo doctor` about scan workers: the container limits the engine reports, and one real worker started through
-// the server. Also what every doctor row is built from.
+// the server; and the one about what the sandbox sees of this computer. Also what every doctor row is built from.
 import * as fsp from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { cannotScan, limitNames } from './container-limits.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
+import { redactText } from './fix-prompt.mjs'
 import { resolveConnection } from './rpc.mjs'
-import { runtimeCommandContext } from './runtime/index.mjs'
+import { machineFolders, runtimeCommandContext } from './runtime/index.mjs'
 import { identity, runtimeDir } from './runtime/linux-host.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, engineLimits, NO_USER_BUS, USER_BUS_HINT, USER_BUS_PACKAGE,
 } from './runtime/linux-session.mjs'
+import { machineHere } from './runtime/own-machine.mjs'
 import { checkScanWorker } from './scan-worker.mjs'
-import { CliError } from './util.mjs'
+import { stackRuntime } from './stack-engine.mjs'
+import { assertNever, CliError } from './util.mjs'
 
 export const PASS = 'PASS'
 export const WARN = 'WARN'
@@ -112,5 +115,35 @@ export async function scanWorkerCheck(ctx, home, flags, pin, health) {
   } catch (error) {
     if (!isProbeFailure(error)) throw error
     return row(false, WARN, `could not check: ${error.message}`, error.hint)
+  }
+}
+
+/**
+ * What the sandbox sees of this computer; no row for an engine that this is not known of.
+ * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
+ */
+export async function foldersCheck(ctx, config) {
+  const row = (required, status, detail, hint) =>
+    [check('sandbox-folders', 'The sandbox shares no folders', required, status, detail, hint)]
+  let folders
+  try {
+    folders = await machineFolders(ctx, (await stackRuntime(ctx, config)).engine)
+  } catch (error) {
+    if (!isProbeFailure(error)) throw error
+    // An engine that does not run already fails the `docker` row.
+    return []
+  }
+  switch (folders.kind) {
+    case 'not_checked':
+      return []
+    case 'none':
+      return row(true, PASS, `${machineHere(ctx)} sees no folder of this computer`)
+    case 'shared':
+      return row(true, FAIL, `${machineHere(ctx)} sees folders of this computer: ${folders.folders.join(', ')}`,
+        'Run `kovo up` when no scan is running: it restarts the sandbox once without them and keeps all data.')
+    case 'unknown':
+      return row(false, WARN, `could not tell: ${redactText(folders.reason)}`, 'Run `kovo setup --json`, then re-run `kovo doctor`.')
+    default:
+      return assertNever(folders, 'shared folders')
   }
 }

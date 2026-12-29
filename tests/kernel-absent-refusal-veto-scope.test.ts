@@ -287,6 +287,38 @@ test('@kernel R3-05 TP: a query, a header and a path container that select no re
   assert.equal(veto({ record, body: () => plain, path, patch }), null)
 })
 
+/** The target id is sent raw, as a client may; the host percent-encodes both control ids. */
+const RESERVED = [':', '@', ',', '+'].map(c => {
+  const ids = [`note${c}a1`, `note${c}q7`, `note${c}z4`] as const
+  const spelled = (id: string): string => (id === ids[0] ? id : encodeURIComponent(id))
+  return { c, ids, spelled, record: { ...RECORD, id: ids[0] } }
+})
+
+test('@kernel recall-6bca3bfe60 TP: a raw reserved character in the target id still lifts the veto', () => {
+  const body = (id: string) => ({ ...plain, hint: `No access to ${id}` })
+  for (const { c, ids, spelled, record } of RESERVED)
+    for (const at of ['/api/items/', '/api/items?view=full&ref='])
+      assert.equal(veto({ ids, record, body, path: id => at + spelled(id) }), null, c + at)
+})
+
+test('@kernel recall-6bca3bfe60 FP: a raw target id gives a teaser or a leftover id no way past the veto', () => {
+  const teaser = (_: string, n: number) => ({ error: 'Please sign in', price: real(n) ? 2469 : 0 })
+  for (const { c, ids, spelled, record } of RESERVED) {
+    const path = (id: string) => `/api/items/${spelled(id)}`
+    assert.equal(veto({ ids, record, body: teaser, path }), DIFFERS, c)
+    // The real id left in another slot or a header of both controls, in either spelling.
+    for (const left of [ids[0], encodeURIComponent(ids[0])]) {
+      const query = (id: string) => `${path(id)}?ref=${left}`
+      assert.equal(veto({ ids, record, body: () => TEASER, path: query }), CUSTODY, left)
+      const patch = sends({ 'x-item-ref': left })
+      assert.equal(veto({ ids, record, body: () => TEASER, path, patch }), CUSTODY, left)
+    }
+    // One control raw and one encoded are not one request but for the id.
+    const mixed = (id: string) => `/api/items/${id === ids[1] ? id : spelled(id)}`
+    assert.equal(veto({ ids, record, body: () => plain, path: mixed }), CUSTODY, c)
+  }
+})
+
 test('FP: a genuine sighting outranks an undecided soft error', () => {
   const extra = [hop('pub', 9, '/api/items/item_a1', RECORD)]
   assert.equal(veto({ body: () => plain, pair: null }), MISSING)

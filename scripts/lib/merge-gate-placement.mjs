@@ -23,6 +23,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { CAPACITY_WAIT_REASONS } from './pool-headroom.mjs'
 import { renewPlacementLease } from './pool-leases.mjs'
@@ -110,14 +111,20 @@ export function formatPlacementWait(tag, d, elapsedSec, maxSec) {
  * Bounded placement wait. `pickOnce()` (sync or async) returns a parsePickDecision() decision; transient
  * waits re-poll every `pollSec` while `elapsed + pollSec <= maxSec`. Resolves the final decision: a
  * placement, or the wait the caller falls back from (`fallback: 'none'`: it has nothing to fall back to, so any wait
- * re-polls). `sleep(ms)` / `now()` are injectable for tests.
+ * re-polls). An aborted `dropped` signal ends the wait at once with the last decision. `sleep(ms)` / `now()` are
+ * injectable for tests.
  */
 export async function pickWithBoundedWait(pickOnce, opts = {}) {
   const t = placementTunables()
   const maxSec = opts.maxSec ?? t.maxSec
   const pollSec = opts.pollSec ?? t.pollSec
   const now = opts.now || Date.now
-  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)))
+  const { dropped } = opts
+  const wait = ms =>
+    delay(ms, undefined, { signal: dropped ?? undefined }).catch(err => {
+      if (!dropped?.aborted) throw err
+    })
+  const sleep = opts.sleep || wait
   const log = opts.log || (m => process.stderr.write(`${m}\n`))
   const tag = opts.tag || 'merge-gate'
   const canWait = opts.fallback === 'none' ? () => true : isTransientWait
@@ -131,6 +138,7 @@ export async function pickWithBoundedWait(pickOnce, opts = {}) {
     log(`${formatPlacementWait(tag, d, elapsed, maxSec)}; ${next}`)
     if (!retry) return d
     await sleep(pollSec * 1000)
+    if (dropped?.aborted) return d
   }
 }
 

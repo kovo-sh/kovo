@@ -112,6 +112,7 @@ export class RunsRepository extends RunsScopeRepository {
     return this.facadeHost ??= Object.freeze<RunsFacadeHost>({
       session: this.session, projects: this.projects, findings: this.findings,
       run: (...a) => this.run(...a), updateRun: (...a) => this.updateRun(...a), setStatus: (...a) => this.setStatus(...a),
+      budgetStillExceeded: (...a) => this.budgetStillExceeded(...a),
       scopePolicy: (...a) => this.scopePolicy(...a), approvedOriginsFor: (...a) => this.approvedOriginsFor(...a),
       workerList: (...a) => this.workerList(...a), updateWorker: (...a) => this.updateWorker(...a),
       makeWorker: (...a) => this.makeWorker(...a), recordInventory: (...a) => this.recordInventory(...a),
@@ -761,7 +762,7 @@ export class RunsRepository extends RunsScopeRepository {
           if (!canResumeRun(run)) {
             throw new Error(isTerminalRunStatus(run.status) ? 'Stopped or failed runs are terminal and cannot be resumed.' : 'This run is not paused.')
           }
-          if (run.status === 'budget_paused' && (run.spentUsd >= run.budgetUsd || (run.budgetRequests > 0 && run.spentRequests >= run.budgetRequests))) {
+          if (run.status === 'budget_paused' && this.budgetStillExceeded(run)) {
             throw new Error('Raise the run budget before resuming a budget-paused run.')
           }
           this.setStatus(run, ['consent', 'review'].includes(run.phase) ? 'waiting' : 'running')

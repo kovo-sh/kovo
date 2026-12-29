@@ -231,6 +231,8 @@ export interface Option7RunResult {
   } | null
   readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
   readonly turnsExecuted: number
+  /** The run stopped because its USD budget could not pay for another call. */
+  readonly usdBudgetReached: boolean
   readonly notes: readonly string[]
   readonly swarm: SwarmRunResult
 }

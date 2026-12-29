@@ -102,6 +102,29 @@ function setupHomeOf(home, url, stackUrl) {
   return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? home : null
 }
 
+/**
+ * The one answer of every command that needs the server while Kovo is off since `kovo down`: that it is, and what starts it. It
+ * starts nothing. Null when Kovo is not off, or `conn` is not the server of a Kovo on this computer.
+ * @param {object} ctx @param {{ setupHome?: string | null }} conn @returns {Promise<{ message: string, hint: string } | null>}
+ */
+export async function offAnswer(ctx, { setupHome = null }) {
+  if (setupHome === null) return null
+  // Loaded here only: both are built on this module.
+  const [{ offSinceDown }, { offText }] = await Promise.all([import('./runtime/index.mjs'), import('./sandbox-stop.mjs')])
+  if (!(await offSinceDown(ctx, setupHome))) return null
+  const hint = setupHome === resolveHome(ctx) ? STEP_COMMANDS.start : kovoCommand(['up', '--dir', setupHome], ctx)
+  return { message: offText(ctx), hint }
+}
+
+/** The error for a server that did not answer. @returns {Promise<RpcError>} */
+async function unreachableError(ctx, conn, error) {
+  const failure = { kind: /** @type {const} */ ('unreachable'), code: typeof error?.code === 'string' ? error.code : 'unknown' }
+  const off = await offAnswer(ctx, conn)
+  if (off !== null) return new RpcError(off.message, failure, off.hint)
+  const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
+  return new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, unreachableHint(ctx, conn))
+}
+
 /** What to do about an unreachable server. `kovo setup` has no `--dir`, so it is named only for the home it would use. */
 function unreachableHint(ctx, conn) {
   // A hint that is exactly a `kovo …` command becomes the envelope's `remediation[].command`.
@@ -326,9 +349,7 @@ export async function rpcCall(ctx, conn, name, data, { timeoutMs = 60_000 } = {}
       })
   } catch (error) {
     if (error instanceof CliError) throw error
-    const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
-    const failure = { kind: 'unreachable', code: typeof error?.code === 'string' ? error.code : 'unknown' }
-    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, unreachableHint(ctx, conn))
+    throw await unreachableError(ctx, conn, error)
   }
   if (res.status === 401 || res.status === 403 || res.status === 421) {
     const failure = { kind: 'gate', status: res.status }
@@ -391,6 +412,22 @@ export async function listWorkspace(ctx, conn) {
     projects: Array.isArray(ws?.projects) ? ws.projects : [],
     recentRuns: Array.isArray(ws?.recentRuns) ? ws.recentRuns : [],
     openRuns: Array.isArray(ws?.openRuns) ? ws.openRuns : null,
+  }
+}
+
+/**
+ * The server's plain title and steps for each finding of a run, or for the one named. `not_given`: an older server, or one that
+ * cannot read them now; the finding itself is still good, so a caller goes on without them and says why.
+ * @param {{ runId: string, findingId?: string }} which
+ * @returns {Promise<import('./report-steps.mjs').ReproductionsRead>}
+ */
+export async function findingReproductions(ctx, conn, which) {
+  try {
+    const found = await rpcCall(ctx, conn, 'findingReproductionsAction', which)
+    return Array.isArray(found) ? { kind: 'given', found } : { kind: 'not_given', reason: 'The server gave no list.' }
+  } catch (error) {
+    if (!(error instanceof CliError) || error instanceof RpcError) throw error
+    return { kind: 'not_given', reason: error.message }
   }
 }
 

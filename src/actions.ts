@@ -372,6 +372,10 @@ export const exportSarifAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id.optional() }))
   .handler(({ data }) => reportsRpc.exportSarif(actionContext(), data))
 
+export const findingReproductionsAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ runId: id, findingId: id.optional() }))
+  .handler(({ data }) => reportsRpc.findingReproductions(actionContext(), data))
+
 export const generatePatchAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,

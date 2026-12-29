@@ -9,13 +9,14 @@
 // `setup-job-report.mjs` says what a job reports.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
+import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, JOB_STARTING, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
 } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
+import { markCopyDue } from './lab-files.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
@@ -30,11 +31,12 @@ import { identityOf } from './process-identity.mjs'
 import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
+import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { labJobName } from './setup-job-poll.mjs'
-import { localConnection } from './setup-recovery.mjs'
+import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { labSource } from './setup-windows.mjs'
@@ -350,6 +352,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
       const read = []
+      let last = JOB_STARTING
+      const onStage = progress => onProgress((last = progress))
       const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
@@ -367,8 +371,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         engine: deps.labEngine(ctx, home),
         rpc: serverRpc(ctx, home, deps),
         home,
-        enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
-        onProgress,
+        enableLocalLab: () => {
+          onProgress({ label: 'restarting Kovo to switch on local labs', step: last.step, total: last.total })
+          return enableLocalLabAnswering(ctx, home, deps)
+        },
+        onProgress: onStage,
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
@@ -378,6 +385,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       return withShutdownWarning(ctx, home, task.repo, deps, booted)
     }
     case 'lab_restore': {
+      // A Mac's lab may have been booted while the sandbox still read the app folder itself.
+      if (ctx.platform === 'darwin') markCopyDue(home, labProjectName(task.repo))
       const restored = await deps.labRestore(ctx, {
         repo: task.repo,
         labSource: () => copyForEngine(ctx, deps, task.repo, onProgress),
@@ -416,6 +425,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      const closed = await closeSandboxFolders(local, resolveStackConfig(local, home, {}, { forUp: true }),
+        async () => (await deps.sandboxUse(local, home)).scans,
+        () => onProgress({ label: 'restarting the sandbox once, without shared folders', step: 1, total: 3 }))
+      if (closed.kind === 'failed') return { kind: 'error', reason: closed.reason, fixes: normalizeRemediation(closed.remediation) }
+      const closedNote = 'notice' in closed ? closed.notice : null
       // The engine runs; an unchanged stack whose server answers needs no image load or `docker compose up`.
       const fingerprint = stackFingerprint(local, home)
       const unchanged =
@@ -442,7 +456,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
       recordStartedStack(home, { fingerprint: stackFingerprint(local, home), engine: runtime.engine })
-      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), note]) ?? null }
+      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), closedNote, note]) ?? null }
     }
     default:
       return assertNever(task, 'job task')

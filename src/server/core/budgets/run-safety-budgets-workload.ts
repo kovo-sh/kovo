@@ -12,19 +12,20 @@ import { TARGET_LOAD_ENV_KEYS } from '../config/schema.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
 import type { KovoConcurrencyTopology } from '../ports/kovo-scan-runtime.ts'
 
-// ---- C2-B: Workload-scaled run wall-clock budget (replaces the unscaled 600s fallback) ----
+// ---- C2-B: Workload-scaled run wall-clock budget ----
 
 /**
- * Scaling coefficients for the run wall-clock budget. A 1-host / 0-repo / `$1` scan keeps the
- * historical 10-minute window; each extra approved host, mounted repo, and USD of run budget
- * adds bounded time so a 21-host / 15-repo / `$25` autonomous scan gets ~36 minutes instead of
- * being aborted at 10 minutes with most of its budget unspent.
+ * Scaling coefficients for the run wall-clock budget. One app with its source gets 25 minutes at any budget up to `$25`,
+ * the time the benchmark scans run with; each further dollar, approved host and mounted repo adds bounded time.
  */
 export const RUN_WALL_CLOCK_BUDGET_DEFAULTS = {
-  baseMs: 600_000,
+  baseMs: 1_500_000,
+  hostsInBase: 1,
+  reposInBase: 1,
+  usdInBase: 25,
   perExtraHostMs: 45_000,
-  perRepoMs: 30_000,
-  perUsdAboveOneMs: 10_000,
+  perExtraRepoMs: 30_000,
+  perExtraUsdMs: 10_000,
 } as const
 
 /** Hard finite ceiling that neither scaling nor env/caller overrides may exceed (4h). */
@@ -147,7 +148,7 @@ export interface RunWallClockBudgetInput {
    * Operator-requested run duration (e.g. CLI `--timeout-sec` for a deep single-origin audit). Acts as a floor over
    * the env/workload-scaled value — `max(computed, requested)` clamped to
    * `RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS.requestedMaxDurationMs` — so a 40-minute request is never collapsed to the
-   * ~11-minute scaled default. Ignored when `explicitMs` is set (an explicit host override stays authoritative).
+   * 25-minute scaled default. Ignored when `explicitMs` is set (an explicit host override stays authoritative).
    */
   requestedMaxDurationMs?: number
   /** Environment map to read `KOVO_MAX_DURATION_MS` from (defaults to `process.env`). */
@@ -180,9 +181,9 @@ export function resolveRunWallClockBudget(
   const usd = finiteNonNegative(input.budgetUsd)
   const scaledMs = Math.floor(
     d.baseMs +
-      Math.max(0, hosts - 1) * d.perExtraHostMs +
-      repos * d.perRepoMs +
-      Math.max(0, usd - 1) * d.perUsdAboveOneMs,
+      Math.max(0, hosts - d.hostsInBase) * d.perExtraHostMs +
+      Math.max(0, repos - d.reposInBase) * d.perExtraRepoMs +
+      Math.max(0, usd - d.usdInBase) * d.perExtraUsdMs,
   )
   const explicit =
     input.explicitMs !== undefined && Number.isFinite(input.explicitMs) && input.explicitMs > 0

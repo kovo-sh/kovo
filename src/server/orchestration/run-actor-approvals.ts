@@ -7,6 +7,7 @@ import type {
   Tier3ApprovalEvaluation,
   evaluateTier3Approval,
 } from '../boundary/transport/approval-judge.ts'
+import { runSpendMeter } from '../engine/llm-spend-ledger.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import type { Run } from '../store.ts'
 import type { buildWorkerApprovalRequestFacts } from './run-actor-helpers.ts'
@@ -30,24 +31,19 @@ export function tier3JudgeFactFields(facts: ReturnType<typeof buildWorkerApprova
 
 /**
  * Run-scoped Tier 3 judge bindings: environment, the durable-lease authorizer (never in `local-lab`),
- * the `fast` judge profile pool, and the run LLM-spend recorder.
+ * the `fast` judge profile pool, and the run's money meter.
  */
 export function tier3JudgeRunBindings(
   storage: Tier3ApprovalCoordinatorHost['storage'],
   run: Run,
   environment: Tier3JudgeInput['environment'],
-): Pick<Tier3JudgeInput, 'environment' | 'leaseAuthorizes' | 'profiles' | 'onUsage'> {
+): Pick<Tier3JudgeInput, 'environment' | 'leaseAuthorizes' | 'profiles' | 'spend'> {
   return {
     environment,
     leaseAuthorizes:
       environment === 'local-lab' ? undefined : storage.approvalLeaseAuthorizer(run.id),
     profiles: resolveProfilePoolForRole('fast', storage),
-    onUsage: usage => {
-      storage.recordLlmSpend(run.id, {
-        usd: usage.costUsd,
-        tokens: usage.inputTokens + usage.outputTokens,
-      })
-    },
+    spend: runSpendMeter(storage, run.id, { turnsPerCall: 0 }),
   }
 }
 

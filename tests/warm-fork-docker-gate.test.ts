@@ -6,6 +6,7 @@
  * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
  * when this host's worker image is missing or stale. A suite that hangs is ended on its node with every process it
  * started, before the wait for it is over; hung on two nodes, it fails the diff that changes it and no other.
+ * The first suite the tree fails settles them all: the ones beside it are stopped. One without a verdict stops nothing.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon). The cases run side by side: the shims and the
  * base commit are shared and only read; each case owns its repo, script dir, HOME and call log (`newCase`).
@@ -31,6 +32,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { RUN_SUITE, runSuiteOnTwoNodes } from '../scripts/lib/merge-docker-suite.mts'
 import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
   ROW_TOOL_DEADLINE_ENV,
@@ -139,7 +141,7 @@ const onPath = (tool: string): string => {
   assert.ok(found, `${tool} is on PATH`)
   return found
 }
-const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir']
+const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir', 'ps', 'sort']
 for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'timeout'])
   symlinkSync(onPath(tool), join(tools, tool))
 put(
@@ -153,6 +155,12 @@ if [[ -n "\${HANG:-}" ]]; then
   setsid sleep 1000 & echo $! >>"$HANG"
   echo $$ >>"$HANG"
   wait
+fi
+if [[ -n "\${STALLED:-}" && "$*" == *"${MYSQL_SUITE}" ]]; then
+  sleep "$STALL_SEC" & echo "$$ $!" >"$STALLED"
+  wait; echo 'the other suite ran to its end' >&2
+elif [[ -n "\${STALLED:-}" ]]; then
+  until [[ -s "$STALLED" ]]; do sleep 0.02; done
 fi
 [[ "$*" == *"${WARM_SUITE}" && -n "$WARM_OUT" ]] && printf '%s\\n' "$WARM_OUT"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
@@ -203,6 +211,8 @@ interface Host {
   mysqlRc: number
   poolRc: number
   fidelityRc: number
+  /** How long the MySQL suite runs; the other one ends once it started. Null: neither waits. */
+  stallSec: number | null
 }
 const HOST: Host = {
   docker: 'up',
@@ -214,6 +224,7 @@ const HOST: Host = {
   mysqlRc: 0,
   poolRc: 0,
   fidelityRc: 0,
+  stallSec: null,
 }
 
 /** One case's own repo (at the base commit), script dir, HOME and call log, and the runs over them. */
@@ -223,6 +234,7 @@ function newCase(t: TestContext) {
   const repo = join(home, 'repo')
   cpSync(baseRepo, repo, { recursive: true })
   const calls = join(home, 'calls.log')
+  const stalled = join(home, 'stalled')
   const scriptDir = join(home, 'scripts')
   const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
   put(join(scriptDir, 'lib/prefer-mise-node.sh'), 'prefer_mise_node() { :; }\n')
@@ -285,6 +297,7 @@ echo "rc=$rc"
       MYSQL_RC: String(h.mysqlRc),
       POOL_RC: String(h.poolRc),
       FIDELITY_RC: String(h.fidelityRc),
+      ...(h.stallSec === null ? {} : { STALLED: stalled, STALL_SEC: String(h.stallSec) }),
     })
     const log = readFileSync(calls, 'utf8').split('\n').filter(Boolean)
     return {
@@ -296,7 +309,7 @@ echo "rc=$rc"
     }
   }
 
-  return { home, repo, calls, runner, exec, git, gate }
+  return { home, repo, calls, stalled, runner, exec, git, gate }
 }
 
 describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
@@ -309,7 +322,13 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
         const fail = await gate([file], failing)
         assert.equal(fail.rc, 1, fail.err)
-        assert.deepEqual(fail.suites.toSorted(), WARM_RUNS)
+        // The other suite may be stopped before it starts.
+        const own = failing.warmRc ? WARM_RUN : MYSQL_RUN
+        assert.ok(fail.suites.includes(own), fail.err)
+        assert.ok(
+          fail.suites.every(run => WARM_RUNS.includes(run)),
+          fail.err,
+        )
       }
     })
   }
@@ -344,7 +363,9 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       for (const warmRc of [0, 1, 75]) {
         const got = await gate(WARM_FILES, { docker, warmRc })
         assert.equal(got.rc, warmRc, got.err)
-        handed(got.suites.slice(0, 2).toSorted(), resets)
+        // A failed suite may stop the other before it is handed over.
+        const all = warmRc !== 1 || got.suites.length === 2
+        handed(got.suites.slice(0, 2).toSorted(), all ? resets : resets.slice(1))
         handed(got.suites.slice(2), warmRc === 0 ? [boundary] : [])
         for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
       }
@@ -355,6 +376,49 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       }
     })
   }
+
+  for (const docker of ['up', 'down'] as const)
+    test(`the first suite that fails stops the one still running (docker ${docker})`, async t => {
+      const { stalled, gate } = newCase(t)
+      const edited = { [WARM_SUITE]: `${tagged(PG_IMAGES)}// edited\n` }
+      const processes = () => readFileSync(stalled, 'utf8').trim().split(' ')
+      // Its own exit 1, and on a pool node its own second timeout.
+      for (const warmRc of docker === 'up' ? [1] : [1, SUITE_TIMED_OUT_EXIT]) {
+        rmSync(stalled, { force: true })
+        const at = Date.now()
+        const got = await gate([], { docker, warmRc, stallSec: 1000 }, [], edited)
+        assert.deepEqual([got.rc, got.failed], [1, WARM_SUITE], got.err)
+        assert.ok(Date.now() - at < TRAIN_CHILD_KILL_AFTER_MS, 'ended by SIGTERM, not by SIGKILL')
+        assert.deepEqual(
+          processes().map(pid => existsSync(`/proc/${pid}`)),
+          [false, false],
+        )
+        assert.ok(got.err.includes(`${WARM_SUITE} failed; stopping ${MYSQL_SUITE}`), got.err)
+      }
+    })
+
+  test('a suite without a verdict stops nothing: the others run to their end', async t => {
+    const { gate } = newCase(t)
+    // A missing node or image, a lost transport; a suite killed on its host; a timeout the diff does not own.
+    for (const [warmRc, rc] of [
+      [INFRA_FAULT_EXIT, INFRA_FAULT_EXIT],
+      [137, 137],
+      [SUITE_TIMED_OUT_EXIT, INFRA_FAULT_EXIT],
+    ] as const) {
+      const got = await gate([WARM_FILES[0]!], { docker: 'down', warmRc, stallSec: 0.3 })
+      assert.equal(got.rc, rc, got.err)
+      assert.match(got.err, /the other suite ran to its end/)
+      assert.doesNotMatch(got.err, /; stopping /)
+    }
+    // Its failure still counts when it comes after one without a verdict.
+    const late = await gate([WARM_FILES[0]!], {
+      docker: 'down',
+      warmRc: 75,
+      mysqlRc: 1,
+      stallSec: 0.3,
+    })
+    assert.deepEqual([late.rc, late.failed], [1, MYSQL_SUITE], late.err)
+  })
 
   test('a suite that ran out of time on two nodes fails the diff that changes it, and is no verdict on another', async t => {
     const { gate } = newCase(t)
@@ -697,7 +761,12 @@ kill -s TERM "$run"; wait "$run"`
       )
       const args = `--root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
       assert.ok(handed?.endsWith(` ${runner} ${args}`), away.suites.join('\n'))
-      assert.deepEqual(others.toSorted(), WARM_RUNS, 'the other suites need no KVM')
+      assert.ok(
+        others.every(run => WARM_RUNS.includes(run)),
+        'the other suites need no KVM',
+      )
+      // A failed guest suite may stop one before it starts.
+      if (fidelityRc !== 1) assert.equal(others.length, WARM_RUNS.length)
     }
     rmSync(runner)
     const nowhere = await gate([WARM_FILES[0]!], { kvm: 'absent' }, [], added)
@@ -788,8 +857,12 @@ kill -s TERM "$run"; wait "$run"`
   test('a merged tree without the isolation suite fails closed', async t => {
     const { gate } = newCase(t)
     const got = await gate([WARM_FILES[0]!], {}, [WARM_SUITE])
-    assert.equal(got.rc, 1, got.err)
-    assert.deepEqual(got.suites, [MYSQL_RUN])
+    assert.deepEqual([got.rc, got.failed], [1, WARM_SUITE], got.err)
+    // The MySQL suite may be stopped before it starts.
+    assert.ok(
+      got.suites.every(run => run === MYSQL_RUN),
+      got.err,
+    )
     assert.match(got.err, /lab-fork-pg-isolation-docker\.test\.ts missing from the merged tree/)
   })
 
@@ -838,7 +911,9 @@ kill -s TERM "$run"; wait "$run"`
     assert.deepEqual(both.suites.slice(2), [FIDELITY_RUN])
     const warm = await gate([WARM_FILES[0]!], { image: 'fresh', warmRc: 1 })
     assert.equal(warm.rc, 1, warm.err)
-    assert.deepEqual(warm.suites.toSorted(), WARM_RUNS)
+    // The MySQL suite may be stopped before it starts; the boundary suite never does.
+    assert.ok(warm.suites.includes(WARM_RUN), warm.err)
+    assert.ok(!warm.suites.includes(FIDELITY_RUN), warm.err)
     const fidelity = await gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
     assert.deepEqual([fidelity.rc, fidelity.failed], [1, FIDELITY_SUITE], fidelity.err)
   })
