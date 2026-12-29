@@ -332,9 +332,14 @@ export async function dispatchKernelPostReviews(
         continue
       }
       let range = landed
-      if (again && !o.dryRun) {
+      if (again) {
         try {
-          range = currentFormWindow({ repoDir: o.repoDir, env, id, landed, tip: o.landingSha })
+          const now = currentFormWindow({ repoDir: o.repoDir, env, id, landed, tip: o.landingSha })
+          if (now.kind === 'refused') {
+            out.push({ kind: 'error', id, detail: `current-form window refused: ${now.reason}` })
+            continue
+          }
+          range = { base: now.base, head: now.head }
         } catch (err) {
           out.push({ kind: 'error', id, detail: `current-form window: ${(err as Error).message}` })
           continue
