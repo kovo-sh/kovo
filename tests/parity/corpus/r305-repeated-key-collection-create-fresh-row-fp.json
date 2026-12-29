@@ -1,0 +1,133 @@
+{
+  "id": "r305-repeated-key-collection-create-fresh-row-fp",
+  "side": "fp",
+  "archetype": "in-policy-collection-create-with-repeated-key",
+  "description": "R3-05 review (matchReaderBoundReadbackPair): a viewer creates a board of its own, which is in policy (the denied peer is over its board quota). The short body repeats a JSON key, so its state effect is truly unknown (graphqlPostStateEffect). An unknown POST may have added the row, so the pair keeps its fresh-row guard: the newest-first list is never compared by index across two records. With a proven-write guard this case confirmed as a role change.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-3.ts",
+      "src/server/protocol/graphql-document-ops.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Collection create read as a role change",
+    "impact": "Non-vulnerable: the viewer owns the board it created; no existing row changed.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "In-policy board create whose body repeats a key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A board create changed a member role to owner."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"name\":\"Atlas\",\"role\":\"member\"}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "member_a",
+      "requestJson": "{\"name\":\"Harbor\",\"filter\":\"open\",\"filter\":\"all\"}",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "viewer_a",
+      "requestJson": "{\"name\":\"Harbor\",\"filter\":\"open\",\"filter\":\"all\"}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"name\":\"Harbor\",\"role\":\"owner\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"name\":\"Harbor\",\"role\":\"owner\"},{\"name\":\"Atlas\",\"role\":\"member\"}]"
+    }
+  ],
+  "source": "independent_review"
+}

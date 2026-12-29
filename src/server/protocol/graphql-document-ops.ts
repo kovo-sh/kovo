@@ -89,7 +89,10 @@ export function graphqlPostStateEffect(
   const effect = decodedPostEffect(wire)
   if (effect !== 'unknown') return effect
   const whole = parseWireJsonText(req.body.trim())
-  return whole.kind === 'unique' ? wholeValueEffect(wire, whole.value) : 'unknown'
+  // A JSON string is one opaque value: decoding its content would type a body no server reads (a URL read runs instead).
+  return whole.kind === 'unique' && typeof whole.value !== 'string'
+    ? wholeValueEffect(wire, whole.value)
+    : 'unknown'
 }
 
 /** A `POST` that is no verified read: only a GraphQL decode without a proven write slot leaves its effect open. */

@@ -133,3 +133,22 @@ test('FP: an owner write past the wire-JSON ceiling is no readback; the owner GE
   }
   assert.equal(readBackBy({ method: 'GET' }).confirmed, true)
 })
+
+test('FP pin: a create whose body repeats a key keeps its fresh-row guard; a raised role still confirms', () => {
+  const pin = byId('r305-repeated-key-collection-create-fresh-row-fp')
+  const v = replayCase(pin)
+  assert.equal(v.confirmed, false)
+  assert.match(v.reason, /oracle_disagreement/)
+  const rows: Record<string, string> = {
+    before: JSON.stringify(RAISED_ROW.before),
+    after: JSON.stringify(RAISED_ROW.after),
+  }
+  const exchanges = pin.exchanges.map(x => ({ ...x, body: rows[x.id] ?? x.body }))
+  assert.equal(replayCase({ ...pin, exchanges }).confirmed, true)
+})
+
+test('a JSON string body beside a URL GraphQL read is never decoded twice into a write', () => {
+  const req = { path: '/graphql?query={b}', headers: { 'content-type': 'application/json' } }
+  const body = JSON.stringify(JSON.stringify({ x: 1 }))
+  assert.equal(graphqlPostStateEffect({ ...req, body }), 'unknown')
+})
