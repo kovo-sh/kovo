@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { getGateImage } from './lab-own-images.mjs'
 import { dockerFailure } from './stack.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
@@ -22,7 +23,8 @@ import { windowsExe } from './windows-exe.mjs'
  * @typedef {{ subnet: string, ipRange: string, gateway: string, gate: string }} LabNet one fixed lab /24: CIDR, the
  *   range Docker places containers in, the gateway, and the gate's address
  * @typedef {{ lab: Record<string, LabNet>, build: LabNet }} LabSubnets `lab`: per compose network key
- * @typedef {{ kind: 'planned', subnets: LabSubnets } | { kind: 'failed', reason: string }} SubnetPlan
+ * @typedef {{ kind: 'planned', subnets: LabSubnets }
+ *   | { kind: 'failed', fixBy: 'kovo' | 'network' | 'this_computer', reason: string }} SubnetPlan
  * @typedef {{ base: number, bits: number }} Cidr an IPv4 prefix as an unsigned 32-bit base and prefix length
  * @typedef {{ kind: 'read', routes: Cidr[] } | { kind: 'failed', reason: string }} HostRouteRead
  * @typedef {() => HostRouteRead} HostRoutes this machine's IPv4 routes (none where Kovo has no reader, e.g. macOS)
@@ -182,28 +184,46 @@ async function dockerSubnets(engine, project) {
 }
 
 /**
+ * `/proc/net/route` of the engine's host, from a container on its network. `docker run` never downloads the image itself: only when
+ * that is what is missing does Kovo get it, and ask again.
+ * @param {LabEngine} engine @param {import('./lab-own-images.mjs').OnDownload} onDownload
+ * @returns {Promise<{ kind: 'read', text: string } | Extract<SubnetPlan, { kind: 'failed' }>>}
+ */
+async function engineRoutes(engine, onDownload) {
+  const read = () => engine.docker([
+    'run', '--rm', '--pull', 'never', '--network', 'host', '--entrypoint', 'cat', GATE_IMAGE, '/proc/net/route',
+  ])
+  let routes = await read()
+  if (routes.code !== 0) {
+    const image = await getGateImage(engine, onDownload)
+    if (image.kind === 'failed') return image
+    if (image.kind === 'downloaded') routes = await read()
+  }
+  if (routes.code === 0) return { kind: 'read', text: routes.stdout }
+  return { kind: 'failed', fixBy: 'kovo', reason: `${dockerReason("Kovo could not read the engine host's routes", 'run', routes)} ${RETRY}` }
+}
+
+/**
  * Pick (or reuse) a fixed /24 for every lab network key and for the build network, none overlapping a Docker network
  * outside this lab, a route of the engine's host or this machine, or WSL's DNS-tunnel /24, and record the picks.
  * @param {LabEngine} engine
- * @param {{ home: string, project: string, networks: string[], hostRoutes: HostRoutes }} where `networks`: the
- *   lab's compose network keys
+ * @param {{ home: string, project: string, networks: string[], hostRoutes: HostRoutes,
+ *   onDownload: import('./lab-own-images.mjs').OnDownload }} where `networks`: the lab's compose network keys; `onDownload` hears of
+ *   the download of Kovo's helper image, when the engine does not have it
  * @returns {Promise<SubnetPlan>}
  */
-export async function planLabSubnets(engine, { home, project, networks, hostRoutes }) {
+export async function planLabSubnets(engine, { home, project, networks, hostRoutes, onDownload }) {
   const docker = await dockerSubnets(engine, project)
-  if (docker.kind === 'failed') return { kind: 'failed', reason: `${docker.reason} ${RETRY}` }
-  const routes = await engine.docker([
-    'run', '--rm', '--network', 'host', '--entrypoint', 'cat', GATE_IMAGE, '/proc/net/route',
-  ])
-  if (routes.code !== 0)
-    return { kind: 'failed', reason: `${dockerReason("Kovo could not read the engine host's routes", 'run', routes)} ${RETRY}` }
+  if (docker.kind === 'failed') return { kind: 'failed', fixBy: 'kovo', reason: `${docker.reason} ${RETRY}` }
+  const routes = await engineRoutes(engine, onDownload)
+  if (routes.kind === 'failed') return routes
   const host = hostRoutes()
-  if (host.kind === 'failed') return { kind: 'failed', reason: `${host.reason}. Then retry \`kovo lab boot --json\`.` }
+  if (host.kind === 'failed') return { kind: 'failed', fixBy: 'kovo', reason: `${host.reason}. Then retry \`kovo lab boot --json\`.` }
   const isOwn = r => docker.own.some(o => o.base === r.base && o.bits === r.bits)
   const taken = [
     WSL_DNS_TUNNEL,
     ...docker.others,
-    ...[...procRoutes(routes.stdout), ...host.routes].filter(r => !isOwn(r)),
+    ...[...procRoutes(routes.text), ...host.routes].filter(r => !isOwn(r)),
   ]
   const recorded = readRecord(home, project)
   /** @param {string} name @param {unknown} previous @returns {LabNet | null} */
@@ -224,11 +244,11 @@ export async function planLabSubnets(engine, { home, project, networks, hostRout
   const lab = {}
   for (const key of [...networks].sort()) {
     const net = pick(`lab:${key}`, recorded.lab[key])
-    if (net === null) return { kind: 'failed', reason: exhausted() }
+    if (net === null) return { kind: 'failed', fixBy: 'kovo', reason: exhausted() }
     lab[key] = net
   }
   const build = pick('build', recorded.build)
-  if (build === null) return { kind: 'failed', reason: exhausted() }
+  if (build === null) return { kind: 'failed', fixBy: 'kovo', reason: exhausted() }
   const record = { lab: Object.fromEntries(Object.entries(lab).map(([k, n]) => [k, n.subnet])), build: build.subnet }
   writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
   return { kind: 'planned', subnets: { lab, build } }

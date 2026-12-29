@@ -9,12 +9,13 @@ import { failed, ownBuildFailed } from './lab-boot-result.mjs'
 import { stageBuildFolders } from './lab-build-folder.mjs'
 import { buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
-import { buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { BUILDKIT_IMAGE, buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { diagnoseBuildBlocks } from './lab-egress.mjs'
 import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
 import { LAB_BOOT_WAIT_MS } from './lab-engine.mjs'
 import { labBuildOverride } from './lab-image-names.mjs'
 import { buildFailureLog, output } from './lab-network.mjs'
+import { getOwnImage } from './lab-own-images.mjs'
 import { toWslPath } from './runtime/windows-engine.mjs'
 
 /**
@@ -33,12 +34,13 @@ import { toWslPath } from './runtime/windows-engine.mjs'
  *   externalServices: import('./lab-boot-result.mjs').ExternalService[], faked: Set<string>,
  *   fakedHosts: Awaited<ReturnType<typeof import('./lab-vendors.mjs').fakedVendorHosts>>,
  *   net: Parameters<typeof startLabBuild>[2]['net'],
- *   stage: (label: string) => LabProgress,
+ *   stage: (label: string) => LabProgress, onDownload: import('./lab-own-images.mjs').OnDownload,
  *   outOfMemory: (what: string, texts: string[], boot: import('./lab-boot-diagnostics.mjs').BootStops | null) =>
  *     ReturnType<typeof import('./lab-boot-diagnostics.mjs').diagnoseOutOfMemory>,
  * }} LabBuildPlan what the boot settled before it builds: `builds` are the services to build, `sidecars` those that are
  *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network; `stage` publishes the
- *   next stage of the boot and `outOfMemory` says whether the sandbox ran out of memory
+ *   next stage of the boot, `onDownload` a download within the stage that runs, and `outOfMemory` says whether the
+ *   sandbox ran out of memory
  */
 
 /**
@@ -52,7 +54,7 @@ import { toWslPath } from './runtime/windows-engine.mjs'
 export async function buildLab(ctx, input, plan, secrets, egress) {
   const { engine } = input
   const { files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts, net } = plan
-  const { stage, outOfMemory } = plan
+  const { stage, onDownload, outOfMemory } = plan
   const { repoDir, shown, project, git, prepared } = files
   const labRoot = source.path
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
@@ -73,6 +75,14 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   if (folders.kind === 'failed') {
     rmSync(pulled.dir, { recursive: true, force: true })
     return failed('build', folders.fixBy, [], redactText(folders.reason))
+  }
+  if (builds.length > 0) {
+    // `docker buildx create` would download it itself, without a word.
+    const image = await getOwnImage(engine, BUILDKIT_IMAGE, "Kovo's image builder", onDownload)
+    if (image.kind === 'failed') {
+      rmSync(pulled.dir, { recursive: true, force: true })
+      return failed('build', image.fixBy, [], image.reason)
+    }
   }
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {

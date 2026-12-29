@@ -412,7 +412,7 @@ test(
 )
 
 test(
-  "loading Kovo's images has one amount over both archives, and none while Docker unpacks the last",
+  "loading Kovo's images has one amount over both archives, and none while Docker unpacks one",
   { skip: process.platform !== 'linux' },
   async t => {
     const homedir = tempDir(t)
@@ -459,7 +459,7 @@ esac\n`,
       [
         'loading Kovo image 1 of 2 (1 MB): unknown',
         'loading Kovo image 1 of 2 (1 MB): 25',
-        'unpacking Kovo image 1 of 2 (1 MB): 50',
+        'unpacking Kovo image 1 of 2 (1 MB): unknown',
         'loading Kovo image 2 of 2 (1 MB): unknown',
         'loading Kovo image 2 of 2 (1 MB): 75',
         'unpacking Kovo image 2 of 2 (1 MB): unknown',
@@ -485,7 +485,7 @@ test("a download by the engine counts the layers that are here, by the registry'
   assert.equal(percent(downloads, 0), 0)
   assert.equal(percent(downloads, 0, follow('a1b2c3d4e5f6: Already exists')), 15)
   assert.equal(percent(downloads, 0, follow('b1b2c3d4e5f6: Pulling fs layer')), 15)
-  assert.equal(percent(downloads, 0, follow('b1b2c3d4e5f6: Download complete')), 50)
+  assert.equal(percent(downloads, 0, follow('b1b2c3d4e5f6: Download complete')), null, 'unpacking')
   assert.equal(percent(downloads, 1), 50)
   assert.equal(percent(downloads, 1, pullFollower()('c1b2c3d4e5f6: Download complete')), null)
   assert.equal(percent([downloads[0], { ...downloads[1], mb: null }], 0), null, 'a size is missing')

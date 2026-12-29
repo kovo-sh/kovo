@@ -1,10 +1,11 @@
 // The images that services of a lab name themselves (`image: postgres:16`). `docker compose up` would download a missing one without
 // a word, within the time the lab has to start. So Kovo downloads it before that, and says how large it is and how much of it is here.
-import { downloadAmount, downloadLabel, imageDownloadSize, pullFollower } from './image-prefetch.mjs'
+import { imageDownloadSize } from './image-prefetch.mjs'
 import { engineImage, registryRef } from './lab-base-images.mjs'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { recordingPulls } from './lab-image-names.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
+import { pullImage } from './lab-own-images.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -50,17 +51,9 @@ export async function pullServiceImages(engine, images, { home, model, shown, fe
     return { image, mb: size?.mb ?? null, older: false, layers: size?.layers ?? [] }
   }))
   return recordingPulls(engine, home, model, async () => {
-    for (const [index, { image, platform, services }] of images.entries()) {
-      const follow = pullFollower()
-      let said = ''
-      const say = (/** @type {import('./image-prefetch.mjs').PulledParts | undefined} */ parts) => {
-        const label = downloadLabel('the images of the lab', downloads, index, parts)
-        if (label !== said) onDownload(label, downloadAmount(downloads, index, parts))
-        said = label
-      }
-      say(undefined)
-      const pulled = await engine.docker(['pull', ...(platform === null ? [] : ['--platform', platform]), image], {
-        onLine: line => say(follow(line)),
+    for (const [index, { platform, services }] of images.entries()) {
+      const pulled = await pullImage(engine, {
+        what: 'the images of the lab', downloads, index, platform, namedBy: 'lab_file', onDownload,
       })
       if (pulled.code === 0) continue
       const res = { ...pulled, stdout: '', stderr: told(pulled.stderr || pulled.stdout) }
