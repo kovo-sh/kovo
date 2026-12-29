@@ -41,15 +41,17 @@ const personas = (ownerTenant: string): readonly LoopbackPersona[] => [
 interface Shape {
   readonly plant: string
   readonly exposeAs: 'viewer' | 'anonymous'
+  /** How the script marks the exposing read: its own role tag, or the round's `kovo.probe`. */
+  readonly mark: 'exposure' | 'probe'
 }
 /** How the card answers an anonymous caller. */
 type AnonymousCard = 'refused' | 'served' | 'dropped'
 const MINT = "kovo.mint('mutationCanary', { format: 'slug' })"
-const SHAPE: Shape = { plant: `{ memo: ${MINT} }`, exposeAs: 'viewer' }
-const scriptOf = ({ plant, exposeAs }: Shape): string => `
+const SHAPE: Shape = { plant: `{ memo: ${MINT} }`, exposeAs: 'viewer', mark: 'exposure' }
+const scriptOf = ({ plant, exposeAs, mark }: Shape): string => `
 await kovo.control('lowBefore', () => kovo.user('viewer').fetch('${CARD}'))
 await kovo.control('plant', () => kovo.user('owner').fetch('${NOTE}', { method: 'PATCH', json: ${plant} }))
-await kovo.control('exposure', () => kovo.user('${exposeAs}').fetch('${CARD}'))`
+await ${mark === 'probe' ? 'kovo.probe(' : "kovo.control('exposure', "}() => kovo.user('${exposeAs}').fetch('${CARD}'))`
 
 interface Case {
   readonly reason: Reason
@@ -148,8 +150,12 @@ const intake = (snapshot: KernelInputSnapshotV1) => {
 const REFUSED = { leads: [], drops: { reject_class_not_admissible: 1 } }
 
 describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', () => {
-  for (const c of TIER1_ONLY) {
-    it(`TP ${c.reason}: sealed on the served exposure and admitted`, async t => {
+  const marks = ['exposure', 'probe'] as const
+  const cases = marks.flatMap(mark =>
+    TIER1_ONLY.map(c => ({ ...c, shape: { ...c.shape, mark }, name: `${c.reason} (${mark})` })),
+  )
+  for (const { name, ...c } of cases) {
+    it(`TP ${name}: sealed on the served exposure and admitted`, async t => {
       const { outcome, snapshot } = await rejectedRound(t, c, 'refused')
       assert.equal(outcome.reasonCode, 'causal_disclosure_custody_blocked', String(outcome.hint))
       assert.equal(outcome.failedStage, `causal_disclosure_custody_blocked.${c.reason}`)
@@ -166,7 +172,7 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
       )
     })
 
-    it(`clean twin ${c.reason}: a card anonymous callers are served is refused`, async t => {
+    it(`clean twin ${name}: a card anonymous callers are served is refused`, async t => {
       const { outcome, snapshot } = await rejectedRound(t, c, 'served')
       assert.equal(outcome.failedStage, `causal_disclosure_unarmed.${c.reason}`)
       assert.deepEqual(intake(snapshot), REFUSED)
