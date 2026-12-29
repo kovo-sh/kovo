@@ -14,9 +14,9 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   type SpanClaimFinding,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
@@ -244,9 +244,9 @@ describe('2. the real run close', () => {
 
 test('3. every text names the convicting bases of the one table', () => {
   const flat = (text: string): string => text.replace(/\s+/g, ' ')
-  const system = flat(defenseAttorneySystemPromptOf('access_control'))
+  const system = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
   const tool = submitVerdictTool(offerOf(LABELS)).description
-  const check = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
   for (const text of [system, tool])
     assert.ok(text.includes(`restrictionBasis other than ${CONVICTING_BASES_TEXT}, and`))
   for (const [basis, { convicts, means }] of Object.entries(

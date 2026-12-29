@@ -172,7 +172,7 @@ describe('which refusals an acquittal answers', () => {
       denial({ scope: 'owner_query', operation: 'GET /a' }),
       denial({ outcome: 'redirected', refused: side(302) } as Partial<CaseObservedDenial>),
     ]
-    const refs = conflictingDenialsOf('access_control', shown)
+    const refs = conflictingDenialsOf(shown)
     assert.deepEqual(
       refs.map(r => [r.ref, r.operation, r.status]),
       [
@@ -184,7 +184,6 @@ describe('which refusals an acquittal answers', () => {
     const text = observedDenialLines(shown).join('\n')
     for (const { ref, operation } of refs)
       assert.ok(text.includes(`operation: ${operation} denial=${ref}\n`), ref)
-    assert.deepEqual(conflictingDenialsOf('not_access_control', shown), [])
   })
 
   test('CLEAN: a peer, a 404, a parent object and an object-free request oblige nothing', () => {
@@ -194,7 +193,7 @@ describe('which refusals an acquittal answers', () => {
       denial({ scope: 'parent_object' }),
       denial({ scope: 'collection_or_role' }),
     ]
-    assert.deepEqual(conflictingDenialsOf('access_control', shown), [])
+    assert.deepEqual(conflictingDenialsOf(shown), [])
     assert.ok(!observedDenialLines(shown).join('\n').includes('denial=D'))
   })
 })

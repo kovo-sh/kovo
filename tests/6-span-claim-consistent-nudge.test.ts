@@ -17,7 +17,7 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
@@ -107,16 +107,14 @@ describe('what the model is told', () => {
     assert.deepEqual(Object.keys(carried.get('consistent')!.properties), ['verdict'])
     assert.deepEqual(carried.get('contradicted')!.required, ['verdict', 'contradictions'])
     for (const variant of carried.values()) assert.equal(variant.additionalProperties, false)
-    for (const scope of ['access_control', 'not_access_control'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-      assert.ok(prompt.includes('consistent carries nothing else'))
-      assert.ok(prompt.includes('never bytes that confirm it'))
-      assert.ok(prompt.includes('config_tenant'), scope)
-    }
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    assert.ok(prompt.includes('consistent carries nothing else'))
+    assert.ok(prompt.includes('never bytes that confirm it'))
+    assert.ok(prompt.includes('config_tenant'))
   })
 
   test('a harness tenant label is no application ID, and only the naming is excused', () => {
-    const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
     for (const rule of [
       'a harness label for the persona, not an ID the application emitted',
       'is not contradicted by the two being different names',

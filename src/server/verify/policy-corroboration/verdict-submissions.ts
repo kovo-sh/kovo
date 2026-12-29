@@ -190,8 +190,7 @@ export function createVerdictSubmissions(
     }
     // The decoder leaves a conviction citing nothing to the host gate (`no_citation`); while the model can still
     // answer, it is told which roles are missing, exactly like a conviction citing one side.
-    const uncited =
-      decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply, brief.scope) : null
+    const uncited = decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply) : null
     if (uncited !== null) {
       const { invocation } = checked
       lastRejected = invocation

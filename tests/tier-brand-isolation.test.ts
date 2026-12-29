@@ -431,7 +431,7 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       { platformGlobalAuthority: 'checked_and_held' },
       { executedBranchPolicy: 'authorized_by_role_or_scope' },
       { requirementBasis: 'non_executable_text_only' },
-      { restrictionBasis: 'not_applicable' },
+      { restrictionBasis: 'not_applicable' as never },
     ] as const)
       assert.equal(reason(replied(over)), 'fact_rejected', JSON.stringify(over))
     // A span resolved at any other commit than the review's pinned intake commit never verifies.

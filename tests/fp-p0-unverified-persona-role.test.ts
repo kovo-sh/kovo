@@ -26,14 +26,13 @@ import {
   type AttorneyBrief,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { buildReviewPrompt } from '../src/server/verify/policy-corroboration/review-prompt.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -267,7 +266,6 @@ test('TP twins: a restriction the wire itself establishes is still judged', asyn
 test('the reviewer reads one fail-closed rule for config roles', () => {
   const flat = (s: string): string => s.replace(/\s+/g, ' ')
   const guide = flat(WIRE_READING_GUIDE)
-  const basisGuide = buildReviewPrompt('sealed_wire', RESTRICTION_BASIS_GUIDE)
   for (const rule of [
     'No application role, rank or tier is stated for any persona',
     'never state one the wire does not show',
@@ -281,10 +279,12 @@ test('the reviewer reads one fail-closed rule for config roles', () => {
     "neither grants this actor access nor establishes a contradicting restriction on this actor's surface",
   ])
     assert.ok(guide.includes(rule), rule)
-  assert.ok(flat(basisGuide).includes("read only from that actor's own recorded exchanges"))
-  const prompt = defenseAttorneySystemPromptOf('access_control')
+  assert.ok(
+    flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
+  )
+  const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT
   assert.ok(prompt.includes(WIRE_READING_GUIDE))
-  assert.ok(prompt.includes(basisGuide))
+  assert.ok(prompt.includes(RESTRICTION_BASIS_GUIDE))
   const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'
   assert.ok(flat(prompt).includes(wireRule))
 })

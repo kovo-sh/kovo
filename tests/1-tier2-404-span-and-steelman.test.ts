@@ -18,14 +18,14 @@ import {
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   type SpanClaimProbe,
   type SpanClaimSpan,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -127,7 +127,6 @@ const check = async (
   const finding = await liveSpanClaimCheckOf(modelOf, judgedSpanClaimMessagesOf).verify(
     {
       review: { kind: 'sealed_effect', probe: probeOf(observed) },
-      scope: 'access_control',
       violationCase: 'The detail read ignores the office scope; a sibling answers this actor 404.',
       steelmanDefense: 'The detail read may be open to every office.',
       platformGlobalAuthority: 'none',
@@ -161,7 +160,7 @@ describe('1. a 404 note overturns only a conviction that rests on it alone', () 
   })
 
   test('the exception excuses the 404 note alone', () => {
-    const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
     for (const rule of [
       ...EXCEPTION,
       'That excuses the 404 note alone: every other rule here still applies, to the 403 and the span too.',
@@ -173,7 +172,7 @@ describe('1. a 404 note overturns only a conviction that rests on it alone', () 
 })
 
 describe('2. an unscoped read is not excused by a fallback or by another unscoped sibling', () => {
-  const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+  const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
   const has = (rules: readonly string[]) => {
     for (const rule of rules) assert.ok(prompt.includes(rule), rule)
   }
@@ -196,11 +195,5 @@ describe('2. an unscoped read is not excused by a fallback or by another unscope
       'a filter on an unrelated entity never proves inconsistency',
       'the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED, no per-record grant',
     ])
-  })
-
-  test('CLEAN: a defect review, which asks nothing about who may call, is told neither', () => {
-    assert.ok(
-      !/fallback|unscoped sibling/.test(defenseAttorneySystemPromptOf('not_access_control')),
-    )
   })
 })

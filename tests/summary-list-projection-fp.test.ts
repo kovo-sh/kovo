@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   ADJUDICATION_FACT_SPECS,
   nonConvictingKeyOf,
@@ -21,7 +21,7 @@ import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
-const PROMPT = flat(defenseAttorneySystemPromptOf('access_control'))
+const PROMPT = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
 
 const assertStates = (phrases: readonly string[]): void => {
   for (const phrase of phrases)
@@ -39,7 +39,7 @@ const refusedFactOf = (executedBranchData: ExecutedBranchData) =>
       requirementBasis: 'executable_production_code',
     },
     {
-      ...{ scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+      operation: { kind: 'decoded', effect: 'read' },
       conflictingDenials: [],
     },
   )

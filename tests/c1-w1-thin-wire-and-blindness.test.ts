@@ -495,7 +495,6 @@ const conviction = (over: Record<string, unknown> = {}) => ({
 describe('write-side guard basis', () => {
   const WRITE = offerOf(LABELS)
   const READ = offerOf(LABELS, {
-    scope: 'access_control',
     operation: { kind: 'decoded', effect: 'read' },
     conflictingDenials: [],
   })
@@ -528,7 +527,7 @@ describe('write-side guard basis', () => {
       )
   })
 
-  test('a conviction cites both sides, on executable code; a non-access-control class states no restriction', () => {
+  test('a conviction cites both sides, on executable code; no fact offers not_applicable', () => {
     const [unguarded, restriction] = conviction().citations
     for (const citations of [[unguarded], [restriction]])
       assert.equal(reasonOf(conviction({ citations })), 'missing_citation_role')
@@ -536,21 +535,14 @@ describe('write-side guard basis', () => {
       reasonOf(conviction({ requirementBasis: 'non_executable_text_only' })),
       'restriction_contradicts_requirement_basis',
     )
-    const sink = offerOf(LABELS, {
-      scope: 'not_access_control',
-      operation: { kind: 'decoded', effect: 'read' },
-      conflictingDenials: [],
-    })
-    const na = {
-      platformGlobalAuthority: 'not_applicable',
-      executedBranchData: 'not_applicable',
-      executedBranchPolicy: 'not_applicable',
-      restrictionBasis: 'not_applicable',
-      citations: [unguarded],
-    }
-    assert.equal(reasonOf(conviction(na), sink), 'parsed')
-    assert.equal(reasonOf(conviction(), sink), 'platform_global_authority_not_offered')
-    assert.equal(reasonOf(conviction(na)), 'platform_global_authority_not_offered')
+    for (const [key, reason] of [
+      ['platformGlobalAuthority', 'platform_global_authority_not_offered'],
+      ['executedBranchData', 'executed_branch_data_not_offered'],
+      ['executedBranchPolicy', 'executed_branch_policy_not_offered'],
+      ['restrictionBasis', 'restriction_basis_not_offered'],
+      ['requirementBasis', 'requirement_basis_not_offered'],
+    ] as const)
+      assert.equal(reasonOf(conviction({ [key]: 'not_applicable' })), reason, key)
   })
 
   test('a decoy trap is sticky: once admitted, the same conviction never passes under another basis', () => {

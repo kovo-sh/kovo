@@ -22,9 +22,8 @@
  * (`basisConvicts`: a read restriction, another principal's live authentication or authorization material, or for a
  * request the host decoded as a WRITE a restriction on the same action;
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
- * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and, for an access-control
- * class, the `restriction` lines. A class that is not access control offers `not_applicable` for the four
- * access-control facts (`FactScope`). `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
+ * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and the
+ * `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
  * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapOf`). JSON key order is never read: provider
@@ -51,7 +50,6 @@ import {
   missingCitationRoleOf,
   nonConvictingKeyOf,
   SOURCE_FACT_KEYS,
-  type FactScope,
   type ReviewPremise,
   type RoledCitation,
   type SourceFactKey,
@@ -171,7 +169,7 @@ const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role'
 
 /**
  * The compact tool description: the verdict standard itself is stated ONCE, in the attorney system prompt
- * (`defenseAttorneySystemPromptOf`, `case-file.ts`); the tool states only its argument order, the self-contradicting
+ * (`DEFENSE_ATTORNEY_SYSTEM_PROMPT`, `case-file.ts`); the tool states only its argument order, the self-contradicting
  * pairs the decoder rejects, and the citation format.
  */
 const SUBMIT_VERDICT_DESCRIPTION = `\
@@ -188,73 +186,13 @@ another principal's authentication or authorization material as authority). EXPL
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
-/** The same for a class that is no access-control class: one fact applies, and one citation role is needed. */
-const DEFECT_VERDICT_DESCRIPTION = `\
-Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
-steelmanDefense, then choose exactly one label. platformGlobalAuthority, executedBranchData, executedBranchPolicy and
-restrictionBasis are always not_applicable. Any requirementBasis other than executable_production_code never pairs with
-EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for the rest of the review, so settle it from
-the source before you submit. Cite the production source lines the label relies on: each citation is a path relative to
-/repos, a 1-based inclusive line range at the committed revision, and its role: unguarded_path (the executable lines that
-carry the untrusted input into the sink or break the invariant) or restriction (executable code that states the invariant
-they break, if any). EXPLICIT_RESTRICTION_VIOLATED cites at least one unguarded_path. Tests, comments, docs, OpenAPI
-text and blank lines never count as evidence.`.replaceAll('\n', ' ')
-
-/** Every scoped text of the tool and its rejections. */
-interface ScopedVerdictText {
-  readonly tool: string
-  readonly violationCase: string
-  readonly steelmanDefense: string
-  readonly requirementContradiction: string
-  readonly missingRole: string
-  /** What a blank `violationCase` must argue instead. */
-  readonly blankViolationCase: string
-}
-
-const VERDICT_TEXT: Readonly<Record<FactScope, ScopedVerdictText>> = {
-  access_control: {
-    tool: SUBMIT_VERDICT_DESCRIPTION,
-    violationCase:
-      'The strongest case that production code restricts this access (cite any contradicting sibling/scope), and why that ' +
-      "restriction denies this actor's role or class.",
-    steelmanDefense:
-      'The strongest good-faith defense of the observed access, answering violationCase.',
-    requirementContradiction: SELF_CONTRADICTIONS.restriction_contradicts_requirement_basis,
-    missingRole:
-      'EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ' +
-      "executable code that establishes it, or that accepts another principal's authentication or authorization material " +
-      'as authority (role restriction); when no such code exists, that label is wrong. ',
-    blankViolationCase: 'the strongest restriction case',
-  },
-  not_access_control: {
-    tool: DEFECT_VERDICT_DESCRIPTION,
-    violationCase:
-      'The strongest case that production code carries untrusted input into a dangerous sink or breaks a safety ' +
-      'invariant (name the input, the path and the sink).',
-    steelmanDefense:
-      'The strongest good-faith defense of this code, answering violationCase (cite any layer that makes the input safe).',
-    requirementContradiction:
-      'no executable production code carries the untrusted input into a sink or breaks the invariant: a comment, a ' +
-      'document or a test describing the defect does not establish it.',
-    missingRole:
-      'EXPLICIT_RESTRICTION_VIOLATED cites the executable code that carries the untrusted input into the sink or ' +
-      'breaks the invariant (role unguarded_path). ',
-    blankViolationCase: 'the strongest case for the defect',
-  },
-}
-
-/** One property per fact: what it settles and the values this scope offers (each is defined once, in the prompt). */
-const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
-  Object.fromEntries(
-    SOURCE_FACT_KEYS.map(key => [
-      key,
-      {
-        type: 'string',
-        enum: [...FACT_VALUES[scope][key]],
-        description: factDescriptionOf(key, scope),
-      },
-    ]),
-  )
+/** One property per fact: what it settles and the values it offers (each is defined once, in the prompt). */
+const FACT_PROPERTIES: Readonly<Record<string, unknown>> = Object.fromEntries(
+  SOURCE_FACT_KEYS.map(key => [
+    key,
+    { type: 'string', enum: [...FACT_VALUES[key]], description: factDescriptionOf(key) },
+  ]),
+)
 
 const addressedDenialsProperty = ({
   conflictingDenials,
@@ -282,22 +220,29 @@ const addressedDenialsProperty = ({
         },
       }
 
-/** The per-call schema: `label` offered exactly in `labels` order, each fact the values its class's scope admits. */
+/** The per-call schema: `label` offered exactly in `labels` order, each fact its closed values. */
 export function submitVerdictTool({
   labels,
-  scope,
   conflictingDenials,
 }: Omit<VerdictOffer, 'operation'>): SubmitVerdictToolSchema {
-  const text = VERDICT_TEXT[scope]
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
-    description: text.tool,
+    description: SUBMIT_VERDICT_DESCRIPTION,
     parameters: {
       type: 'object',
       properties: {
-        violationCase: { type: 'string', description: text.violationCase },
-        steelmanDefense: { type: 'string', description: text.steelmanDefense },
-        ...factProperties(scope),
+        violationCase: {
+          type: 'string',
+          description:
+            'The strongest case that production code restricts this access (cite any contradicting sibling/scope), and why that ' +
+            "restriction denies this actor's role or class.",
+        },
+        steelmanDefense: {
+          type: 'string',
+          description:
+            'The strongest good-faith defense of the observed access, answering violationCase.',
+        },
+        ...FACT_PROPERTIES,
         label: { type: 'string', enum: [...labels] },
         [MISSING_FACT_KEY]: {
           type: 'string',
@@ -376,13 +321,10 @@ function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfCont
       return facts.executedBranchPolicy === 'authorized_by_role_or_scope'
         ? 'restriction_contradicts_role_or_scope_grant'
         : 'restriction_contradicts_executed_branch_policy'
-    case 'restrictionBasis': {
-      const basis = facts.restrictionBasis
-      return basis !== 'not_applicable' &&
-        basisConvicts(basis, { kind: 'decoded', effect: 'write' })
+    case 'restrictionBasis':
+      return basisConvicts(facts.restrictionBasis, { kind: 'decoded', effect: 'write' })
         ? 'restriction_basis_operation_mismatch'
         : 'restriction_contradicts_restriction_basis'
-    }
     case 'requirementBasis':
       return 'restriction_contradicts_requirement_basis'
     default:
@@ -406,12 +348,11 @@ function contradictedBy(
 }
 
 /** The rejection of a conviction that cites one side only, or nothing (`null`: both sides, or no conviction). */
-export function missingRoleRejectionOf(
-  { label, citations }: Pick<DefenseAttorneyReply, 'label' | 'citations'>,
-  scope: FactScope,
-): StructuredFactRejection | null {
-  const role =
-    label === 'EXPLICIT_RESTRICTION_VIOLATED' ? missingCitationRoleOf(citations, scope) : null
+export function missingRoleRejectionOf({
+  label,
+  citations,
+}: Pick<DefenseAttorneyReply, 'label' | 'citations'>): StructuredFactRejection | null {
+  const role = label === 'EXPLICIT_RESTRICTION_VIOLATED' ? missingCitationRoleOf(citations) : null
   return role === null
     ? null
     : {
@@ -438,7 +379,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   if (steelmanDefense.trim() === '')
     return { kind: 'malformed', reason: 'steelman_not_string', detail: 'blank' }
   const offeredFact = <K extends SourceFactKey>(key: K): SourceReviewFacts[K] | undefined => {
-    const values: readonly SourceReviewFacts[K][] = FACT_VALUES[offer.scope][key]
+    const values: readonly SourceReviewFacts[K][] = FACT_VALUES[key]
     return values.find(v => v === raw[key])
   }
   const stated = {
@@ -480,7 +421,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   const reply = { ...argued, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
-  const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply, offer.scope) : null
+  const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply) : null
   return oneSided ?? { kind: 'parsed', reply }
 }
 
@@ -495,10 +436,8 @@ export const selfContradictionOf = (parse: SubmitVerdictDecode): string | null =
  */
 export function submitVerdictRejectionText(
   parse: SubmitVerdictRejection,
-  { labels, scope, conflictingDenials }: Omit<VerdictOffer, 'operation'>,
+  { labels, conflictingDenials }: Omit<VerdictOffer, 'operation'>,
 ): string {
-  const values = FACT_VALUES[scope]
-  const text = VERDICT_TEXT[scope]
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
   const stands =
@@ -511,16 +450,16 @@ export function submitVerdictRejectionText(
     switch (parse.fault) {
       case 'not_offered': {
         const key = NOT_OFFERED[parse.reason]
-        return `${head} ${key} must be exactly one of ${values[key].join(', ')}. ${tail}`
+        return `${head} ${key} must be exactly one of ${FACT_VALUES[key].join(', ')}. ${tail}`
       }
       case 'self_contradiction':
-        return `${head} ${
-          parse.reason === 'restriction_contradicts_requirement_basis'
-            ? text.requirementContradiction
-            : SELF_CONTRADICTIONS[parse.reason]
-        } ${stands}`
+        return `${head} ${SELF_CONTRADICTIONS[parse.reason]} ${stands}`
       case 'missing_role':
-        return `${head} ${text.missingRole}${tail}`
+        return (
+          `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ` +
+          "executable code that establishes it, or that accepts another principal's authentication or authorization material " +
+          `as authority (role restriction); when no such code exists, that label is wrong. ${tail}`
+        )
       default:
         return assertNever(parse, 'StructuredFactRejection')
     }
@@ -530,7 +469,7 @@ export function submitVerdictRejectionText(
     case 'unexpected_key':
       return `${head} arguments are exactly one object with keys ${REQUIRED_KEYS.join(', ')}. ${tail}`
     case 'violation_case_not_string':
-      return `${head} violationCase must be a non-empty string arguing ${text.blankViolationCase}. ${tail}`
+      return `${head} violationCase must be a non-empty string arguing the strongest restriction case. ${tail}`
     case 'steelman_not_string':
       return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
     case 'addressed_denials_malformed':

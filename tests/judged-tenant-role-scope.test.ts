@@ -26,7 +26,7 @@ import {
   type G4Attorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
@@ -41,9 +41,7 @@ const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
 
 test('the attorney system prompt (the one verdict standard) bound a tenant-scoped role to the actor own tenant', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const) {
+  for (const [name, text] of [['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)]] as const) {
     for (const phrase of [
       'a matched collaborator/ACL/role grant for this actor',
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",

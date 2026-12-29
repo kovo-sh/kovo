@@ -33,7 +33,7 @@ import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { scenario as templateDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-template-defaults.mts'
 import { scenario as tpDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-cross-tenant-editor-doc.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
   EXECUTED_BRANCH_DATA,
@@ -51,18 +51,13 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import {
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
   type SpanClaimCheck,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'
@@ -190,9 +185,7 @@ test('the system prompt states the executed-branch facts and that the open value
     .properties
   assert.deepEqual(props.executedBranchData!.enum, [...EXECUTED_BRANCH_DATA])
   assert.deepEqual(props.executedBranchPolicy!.enum, [...EXECUTED_BRANCH_POLICIES])
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const)
+  for (const [name, text] of [['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)]] as const)
     for (const phrase of [
       'executedBranchData',
       'public_lookup_or_form_defaults',

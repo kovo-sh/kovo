@@ -9,7 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
 import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
-import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT, projectDefenseCaseFile } from './case-file.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
@@ -83,8 +83,7 @@ export function briefOfCase(
   const offer: VerdictOffer = { labels: call.labels, ...premise }
   return {
     leadId: call.leadId,
-    // A sealed live effect is always an access-control one (`LiveEffectByScope`).
-    system: defenseAttorneySystemPromptOf('access_control'),
+    system: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
     caseFile: projectDefenseCaseFile(doc),
     priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),

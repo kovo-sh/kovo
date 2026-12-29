@@ -18,7 +18,7 @@ import ts from 'typescript-v6'
 import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
   PLATFORM_GLOBAL_AUTHORITIES,
@@ -200,9 +200,7 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
 
 test('the attorney system prompt states the symmetric pillar (b) standard once', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const) {
+  for (const [name, text] of [['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)]] as const) {
     for (const phrase of [
       'production',
       'never tests',
@@ -249,7 +247,7 @@ test('R4: neither verdict-standard text quotes an identifier or member expressio
   }
   assert.ok(fixtureCompound.size > 0 && fixtureMember.size > 0, 'fixture apps must be readable')
   for (const [name, text] of [
-    ['system prompt', defenseAttorneySystemPromptOf('access_control')],
+    ['system prompt', DEFENSE_ATTORNEY_SYSTEM_PROMPT],
     ['tool description', submitVerdictTool(offerOf(OFFERED)).description],
   ] as const) {
     const leakedCompound = [...text.matchAll(compound)]

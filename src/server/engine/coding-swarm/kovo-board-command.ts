@@ -11,10 +11,6 @@ import {
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import {
-  reviewTermsOf,
-  reviewedQuestionOf,
-} from '../../verify/policy-corroboration/verdict-facts-shared.ts'
-import {
   leadStateLabel,
   unroutedLeadHint,
   type AcquittalOffer,
@@ -174,27 +170,16 @@ function postBoardLead(
   if (packet !== null) sources.followLead(e.seq, packet)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
   const verified = packet === null ? '' : ` (${anchor} verified)`
-  const reviewed = `; reviewed_as=${reviewedAsOf(oracle)}`
   const next =
     route === null
       ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
       : registerLeadRoute(sources, workerId, route, packet)
   return kind === 'posted'
-    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${reviewed}${next}` }
+    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
     : {
         exitCode: 0,
         text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,
       }
-}
-
-/**
- * The scope a policy review reads the lead's oracle in, once a prove round seals its effect: a raw fact for the poster,
- * never a reason to refuse the lead.
- */
-const reviewedAsOf = (oracle: string | null): string => {
-  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
-  const read = scope.kind === 'known' ? scope.scope : 'access_control and not_access_control'
-  return `${read}${oracle === null ? ' (no --oracle)' : ''}`
 }
 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {

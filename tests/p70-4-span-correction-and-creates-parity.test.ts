@@ -14,14 +14,14 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
 import {
@@ -177,14 +177,14 @@ describe('3. a create is restricted only by a create rule', () => {
     'writes, or the operation is a create and no cited restriction is a create rule for that entity or container;'
 
   test('the reviewer and the access-control check are told', () => {
-    const reviewer = flat(defenseAttorneySystemPromptOf('access_control'))
+    const reviewer = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
     for (const rule of [
       'this operation returns, updates or deletes (existing records; a create requires ' +
         'same_entity_same_operation_restricted from a create rule)',
       'e.g. reading, updating or deciding existing records is guarded while creating is not',
     ])
       assert.ok(reviewer.includes(rule), rule)
-    const check = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control')
+    const check = SPAN_CLAIM_SYSTEM_PROMPT
     assert.ok(flat(check).includes(CHECK_RULE))
   })
 

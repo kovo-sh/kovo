@@ -217,7 +217,6 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     spanClaim: { kind: 'consistent' as const },
   }
   const premise = {
-    scope: 'access_control',
     operation: { kind: 'decoded', effect: 'read' },
     conflictingDenials: [],
   } as const

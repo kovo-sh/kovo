@@ -224,7 +224,6 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
   if (contradiction !== null)
     return gapOf('fact_rejected', `${contradiction} ${reply[contradiction]}`)
   if (
-    premise.scope === 'access_control' &&
     reply.citations.length > 0 &&
     !checks.some((c, i) => c.kind === 'verified' && reply.citations[i]?.role === 'restriction')
   )

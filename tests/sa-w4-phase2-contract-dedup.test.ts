@@ -58,16 +58,15 @@ const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
 
 type Cite = { readonly path: string; readonly startLine: number; readonly endLine: number }
 
-/** The submitted verdict: the restriction facts apply to an access-control review only. */
-const verdictArgs = (label: string, scope: string, cites: readonly Cite[]) => {
-  const ac = scope === 'access_control'
+/** The submitted verdict. */
+const verdictArgs = (label: string, cites: readonly Cite[]) => {
   return {
     violationCase: 'The handler runs with no check.',
     steelmanDefense: 'A router could check first.',
-    platformGlobalAuthority: ac ? 'none' : 'not_applicable',
-    executedBranchData: ac ? 'tenant_private_or_state_change' : 'not_applicable',
-    executedBranchPolicy: ac ? 'restricted_or_bypassed' : 'not_applicable',
-    restrictionBasis: ac ? 'same_entity_read_restricted' : 'not_applicable',
+    platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     requirementBasis: 'executable_production_code',
     label,
     citations: cites.flatMap(c =>
@@ -120,7 +119,7 @@ async function siblingRun(
         argued.push(brief.leadId === sealed.id ? 'sealed' : brief.leadId)
         await new Promise(resolve => setImmediate(resolve))
         const answer = brief.leadId === sealed.id ? label : VIOLATED
-        return { kind: 'submitted', args: verdictArgs(answer, brief.scope, item.truthCitations) }
+        return { kind: 'submitted', args: verdictArgs(answer, item.truthCitations) }
       },
       spanClaims: CONSISTENT,
     },
@@ -210,7 +209,7 @@ test('a lead is argued on the live witness it has, own or alternate, and on none
           argued.push(brief.leadId)
           return {
             kind: 'submitted',
-            args: verdictArgs(VIOLATED, brief.scope, item.truthCitations),
+            args: verdictArgs(VIOLATED, item.truthCitations),
           }
         },
         spanClaims: CONSISTENT,

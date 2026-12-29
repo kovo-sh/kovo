@@ -22,7 +22,7 @@ import {
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
@@ -44,9 +44,7 @@ const CONTROL_VIOLATION = 'notes-get-note-cross-tenant'
 
 test('the attorney system prompt (the one verdict standard) require impact on the executed branch and name the abstaining shapes', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [
-    ['system prompt', flat(defenseAttorneySystemPromptOf('access_control'))],
-  ] as const) {
+  for (const [name, text] of [['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)]] as const) {
     for (const phrase of [
       'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
       'changes state, or its response exposes records or fields the restriction withholds',

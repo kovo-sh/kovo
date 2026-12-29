@@ -14,12 +14,12 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { cite, CONVICTS, verdict } from './helpers/post-loop-close.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
 const has = (rules: readonly string[]): void => {
   for (const rule of rules) assert.ok(prompt.includes(rule), rule)
 }
@@ -52,8 +52,6 @@ test('2. schema tenancy or other omissions never answer a cited scope; grants an
     'when NO read/query of that entity restricts or filters out this actor',
     'a filter on an unrelated entity never proves inconsistency',
   ])
-  const defect = flat(defenseAttorneySystemPromptOf('not_access_control'))
-  for (const rule of [READ_THE_FILE, SCOPE_STANDS]) assert.ok(!defect.includes(rule), rule)
 })
 
 const UNASSIGNED =

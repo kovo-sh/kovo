@@ -6,7 +6,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
 import type { WithheldOutcome } from './denial-object-binding.ts'
 import type { DenialScope, RefusedParty } from './sibling-facts.ts'
-import type { ConflictingDenial, FactScope } from './verdict-facts-shared.ts'
+import type { ConflictingDenial } from './verdict-facts-shared.ts'
 
 /** One party of the claim: a neutral persona token, and the token of the tenant the harness configured for it. */
 export interface CaseParty {
@@ -69,22 +69,13 @@ const referencedDenialsOf = (
 ): ReadonlyMap<CaseObservedDenial, string> =>
   new Map(denials.filter(conflictsWithAcquittal).map((d, i) => [d, `D${i + 1}`]))
 
-/** The same refusals as the review premise carries them: none for a class no access restriction decides. */
+/** The same refusals as the review premise carries them. */
 export const conflictingDenialsOf = (
-  scope: FactScope,
   denials: readonly CaseObservedDenial[],
-): readonly ConflictingDenial[] => {
-  switch (scope) {
-    case 'access_control':
-      return [...referencedDenialsOf(denials)].map(([{ operation, refused }, ref]) => ({
-        ...{ ref, operation, status: refused.status },
-      }))
-    case 'not_access_control':
-      return []
-    default:
-      return assertNever(scope, 'FactScope')
-  }
-}
+): readonly ConflictingDenial[] =>
+  [...referencedDenialsOf(denials)].map(([{ operation, refused }, ref]) => ({
+    ...{ ref, operation, status: refused.status },
+  }))
 
 type DenialRefs = ReturnType<typeof referencedDenialsOf>
 

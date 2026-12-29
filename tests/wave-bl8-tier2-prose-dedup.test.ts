@@ -11,7 +11,7 @@ import { observedDenialIndexOf } from '../src/server/orchestration/judged-observ
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -35,7 +35,7 @@ const flat = (s: string): string => s.replace(/\s+/g, ' ')
 type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
 
 test('the submit_verdict description no longer restates the system-prompt essay', () => {
-  const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+  const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
   const tool = flat(submitVerdictTool(offerOf(OFFERED)).description)
   // Each standard clause lives in the prompt exactly once and never in the tool description.
   for (const clause of [

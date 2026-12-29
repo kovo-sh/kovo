@@ -12,7 +12,7 @@ import {
   reviewEndOf,
   type LeadJudgedOutcome,
 } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { reviewPlanOf } from '../src/server/verify/policy-corroboration/review-plan.ts'
@@ -80,11 +80,8 @@ const attempt = (extra: readonly KisFact[] = [], at: StateUniverse = LIVE) => {
 }
 
 describe('1. a data scope inside one schema is an authorization boundary', () => {
-  const flat = (scope: 'access_control' | 'not_access_control'): string =>
-    defenseAttorneySystemPromptOf(scope).replace(/\s+/g, ' ')
-
   test('the one access-control standard says so, beside the grants that still open an exchange', () => {
-    const prompt = flat('access_control')
+    const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT.replace(/\s+/g, ' ')
     for (const phrase of [
       "limits records to the actor's own organization, office, branch, department or team",
       'is an explicit authorization boundary, on equal footing with database-schema tenancy',
@@ -95,10 +92,6 @@ describe('1. a data scope inside one schema is an authorization boundary', () =>
       'A record-visibility / audience gate is an active runtime grant',
     ])
       assert.ok(prompt.includes(phrase), phrase)
-  })
-
-  test('CLEAN: a defect review, which asks nothing about who may call, is not told', () => {
-    assert.ok(!flat('not_access_control').includes('data-scope'))
   })
 })
 

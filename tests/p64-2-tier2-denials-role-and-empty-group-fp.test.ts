@@ -14,7 +14,7 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   shownDenialKeysOf,
@@ -160,7 +160,7 @@ describe('1. a lone refusal of the probe actor', () => {
 })
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+const prompt = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
 const has = (rules: readonly string[]): void => {
   for (const rule of rules) assert.ok(prompt.includes(rule), rule)
 }

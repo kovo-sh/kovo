@@ -38,7 +38,7 @@ import {
   type Tier2JudgedSummary,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  defenseAttorneySystemPromptOf,
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -265,7 +265,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
         )
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const text of [
-    flat(defenseAttorneySystemPromptOf('access_control')),
+    flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT),
     submitVerdictTool(offerOf(OFFERED)).description,
   ])
     for (const phrase of [
@@ -354,7 +354,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'requirementBasis',
     'restrictionBasis',
     'review',
-    'scope',
     'steelmanDefense',
     'violationCase',
   ])

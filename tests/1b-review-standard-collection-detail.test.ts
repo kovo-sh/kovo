@@ -6,10 +6,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const PROMPT = flat(defenseAttorneySystemPromptOf('access_control'))
+const PROMPT = flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)
 const NOT_GRANTS = PROMPT.slice(
   PROMPT.indexOf(' NOT GRANTS. '),
   PROMPT.indexOf(' UNASSIGNED RECORDS. '),
@@ -81,10 +81,4 @@ test('shared visibility: a route gate alone contradicts nothing, a higher-ranked
     ),
     'the sibling helpers are read before an INSUFFICIENT_EVIDENCE too',
   )
-})
-
-test('FactScope alone decides who reads the rule: a defect review does not', () => {
-  const defect = flat(defenseAttorneySystemPromptOf('not_access_control'))
-  for (const text of [COLLECTION_RULE, CONTRADICTION_RULE, 'NOT GRANTS.', 'empty-group'])
-    assert.ok(!defect.includes(text), text)
 })
