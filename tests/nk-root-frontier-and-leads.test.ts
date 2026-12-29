@@ -12,7 +12,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard, type LeadAnchor } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { operationKey } from './helpers/branded-seams.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const ANCHOR: LeadAnchor = {
@@ -31,7 +31,6 @@ function rootHarness() {
     stopWorker: () => 'not_running',
     activeChildren: () => running.size,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -42,7 +41,7 @@ function rootHarness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: () => {},

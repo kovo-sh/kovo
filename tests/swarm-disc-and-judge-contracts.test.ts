@@ -38,7 +38,7 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import { openJudgeBuffer } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
@@ -129,7 +129,6 @@ function rootHarness(maxChildren: number) {
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
     uncollectedReports: () => state.uncollected,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -140,7 +139,7 @@ function rootHarness(maxChildren: number) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: name => state.onCounter(name),

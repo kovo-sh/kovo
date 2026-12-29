@@ -15,7 +15,7 @@ import type { RootOrchestrationHost } from '../src/server/engine/coding-swarm/ro
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'p48-raw-'))
@@ -43,7 +43,6 @@ function harness(t: TestContext) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -54,7 +53,7 @@ function harness(t: TestContext) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     anchoredDirs: () => sink.anchoredDirs(),
     surfaceTally: () => adapter.tally(),
     routeCoverage: () => ({

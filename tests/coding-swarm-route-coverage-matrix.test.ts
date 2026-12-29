@@ -36,7 +36,7 @@ import {
 import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
 import {
   EMPTY_COVERAGE,
-  emptySurfaceHost,
+  idleSurfaceHost,
   EMPTY_TALLY,
   surfaceRow,
 } from './helpers/root-surface-host.ts'
@@ -169,7 +169,6 @@ function rootOf(routes: RouteCoverageFacts) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -180,7 +179,7 @@ function rootOf(routes: RouteCoverageFacts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     anchoredDirs: () => routes.anchoredDirs,
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/admin/']) }),
     surfaceTally: () => ({ ...EMPTY_TALLY, wireSent: 1, live: 1 }),
