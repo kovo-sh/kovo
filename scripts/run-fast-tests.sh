@@ -1627,6 +1627,7 @@ async function runWarmUnit(unit, slot) {
     const r = judgeWarm(file, v)
     if (warmPasses(r)) {
       r.mode = 'warm'
+      r.load1 = loadavg()[0]
       r.overlapped = slot.overlapped
       return { results: [r], requeue: [] }
     }
@@ -1999,7 +2000,12 @@ if (jsonOut) {
       testSlots: testSlots ? testSlots.stats() : null,
       affectedFirst: affectedFiles,
     },
-    files: results.map(r => ({ file: r.file, ms: r.ms, tests: r.tests, pass: r.pass, ok: r.ok, mode: r.mode || 'isolated' })),
+    // limitMs / loadPerCore: the wall cap this run enforced and the host load at the file's end (lib/pre-enqueue-slow-tests.mts).
+    files: results.map(r => ({
+      file: r.file, ms: r.ms, tests: r.tests, pass: r.pass, ok: r.ok, mode: r.mode || 'isolated',
+      limitMs: isUiTierFile(r.file) ? UI_FILE_TIMEOUT_MS : FILE_TIMEOUT_MS,
+      loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
+    })),
   }, null, 2))
 } else {
   console.log(`\n${toolchainMod.formatToolchainAttestation(toolchain)}`)

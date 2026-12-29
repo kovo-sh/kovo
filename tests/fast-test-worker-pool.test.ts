@@ -346,7 +346,13 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
     const p = JSON.parse(res.stdout) as {
       ok: boolean
-      files: Array<{ file: string; mode: string; ok: boolean }>
+      files: Array<{
+        file: string
+        mode: string
+        ok: boolean
+        limitMs: number
+        loadPerCore: number | null
+      }>
       scheduling: {
         plannedWarmFiles: number
         warmPool: Record<string, number>
@@ -355,6 +361,19 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       }
     }
     assert.equal(p.ok, true)
+    // Each file's report names the wall cap the runner enforces and the load it ended under, warm or isolated.
+    const runner = join(root, 'scripts/run-fast-tests.sh')
+    const printed = await spawnAsync(t, 'bash', [runner, '--print-timeouts'], {
+      cwd: root,
+      env: process.env,
+      signal: t.signal,
+    })
+    const budgets = printed.stdout.split('\n').find(l => l.includes('"fileTimeoutMs"'))
+    const { fileTimeoutMs } = JSON.parse(budgets ?? '{}') as { fileTimeoutMs: number }
+    for (const f of p.files) {
+      assert.equal(f.limitMs, fileTimeoutMs, f.file)
+      assert.ok(typeof f.loadPerCore === 'number' && f.loadPerCore >= 0, JSON.stringify(f))
+    }
     // Host test slots are claimed per lane (--jobs 2) and reused across every warm, isolated and re-queued file.
     assert.ok(
       p.scheduling.testSlots.acquisitions >= p.files.length,

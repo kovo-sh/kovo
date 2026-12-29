@@ -22,6 +22,7 @@ import {
   type NodeFailure,
 } from '../scripts/lib/dag-runner.mts'
 import type { GitRun } from '../scripts/lib/landed-on-main.mts'
+import { repairFailureFingerprint } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 
 /** The untyped dispatcher DAG module's auto-repair loop (typed dynamic import: no declaration file). */
 type RunAutoRepair = (row: object, deps: Record<string, unknown>) => Promise<Record<string, any>>
@@ -423,6 +424,7 @@ const classify = (merge: object, files: object = OWN) =>
 async function repairLoop(row: object) {
   const log: string[] = []
   const calls = { remerge: 0, redispatch: 0 }
+  const briefs: string[] = []
   const bounce = (row as { merge: object }).merge
   const out = await runAutoRepair(row, {
     attempts: 1,
@@ -432,8 +434,9 @@ async function repairLoop(row: object) {
       calls.remerge += 1
       return { exit: 1, detail: 'merge-failed', merge: bounce }
     },
-    redispatch: async () => {
+    redispatch: async (_r: unknown, brief: string) => {
       calls.redispatch += 1
+      briefs.push(brief)
       return { exit: 0, detail: null, merge: { exit: 0, status: 'MERGED', line: 'MERGED' } }
     },
     reformat: async () => null,
@@ -443,7 +446,7 @@ async function repairLoop(row: object) {
     lease: ['scripts/widget.mts'],
     say: (l: string) => log.push(l),
   })
-  return { log, calls, out }
+  return { log, calls, out, briefs }
 }
 
 describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => {
@@ -453,6 +456,20 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
     const { log, calls } = await repairLoop(row)
     assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
     assert.ok(!log.some(l => l.includes('AUTO_REPAIR_REMERGE_FLAKE')))
+  })
+
+  it('a slow test file of the branch reaches the repair brief as a warning, never as a failing test', async () => {
+    const slow = { file: 'tests/mine.test.ts', ms: 40_000, limitMs: 55_000, loadPerCore: null }
+    const pre = { ...preFail(timeoutTail()), slowTests: [slow] }
+    const row = { ...preRow(timeoutTail()), merge: results.preEnqueueMerge('s', pre) }
+    const { briefs } = await repairLoop(row)
+    const line =
+      'PRE_ENQUEUE_SLOW_TEST job=s file=tests/mine.test.ts took=40.0s limit=55s load_per_core=unknown '
+    assert.equal(briefs.length, 1)
+    assert.ok(briefs[0]!.includes(`\n${line}(warning only: `), briefs[0])
+    assert.ok(!repairFailureFingerprint(row).tests.includes(slow.file))
+    const plain = await repairLoop(preRow(timeoutTail()))
+    assert.doesNotMatch(plain.briefs[0]!, /[Ss]low test|SLOW_TEST/)
   })
 
   it('a GATE_FAILED bounce with GATE_FILE_VERDICT timeout + an all-timeout FAIL row re-merges unchanged', async () => {

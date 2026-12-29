@@ -49,6 +49,7 @@ import { assertNever, closeExit, inconclusive, type InfraVerdict } from './merge
 import { underTestRunner } from './pool-leases.mjs'
 import { sshConnectArgs } from './pool-remote-run.mts'
 import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
+import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
     files: readonly string[],
@@ -389,6 +390,7 @@ const SUITE_ARGS = [RUNNER, '--suites-only', '--quarantine', 'tests/QUARANTINE.j
 
 interface RunnerReport {
   ok: boolean
+  /** `ms` / `limitMs` / `loadPerCore`: read by pre-enqueue-slow-tests.mts only. */
   files: { file: string; ok: boolean }[]
   failedFiles: {
     file: string
@@ -438,7 +440,7 @@ export function runPreEnqueueSuites(
   base: string,
   run: Run,
   requireReceipt = true,
-): { status: number | null; output: string } {
+): { status: number | null; output: string; slowTests?: SlowTest[] } {
   const r = run('bash', suiteRunnerArgs(root, tests), { KOVO_AFFECTED_BASE: base })
   const report = runnerReport(r.stdout)
   const native = {
@@ -456,7 +458,7 @@ export function runPreEnqueueSuites(
       status: r.status || 1,
       output: `fast-test selection mismatch: ${JSON.stringify(cover)}\n${r.stderr}`,
     }
-  return judgeReport(report, native.status, r.stderr)
+  return { ...judgeReport(report, native.status, r.stderr), ...slowTestsField(report.files) }
 }
 
 /** The suite runner's argv (after `bash`) over `tests`, handed to it as a file. */
@@ -480,6 +482,7 @@ export type StreamedSuites =
       readonly ok: boolean
       readonly output: string
       readonly files: string[]
+      readonly slowTests?: SlowTest[]
     }
   | { readonly kind: 'refused'; readonly output: string }
   | { readonly kind: 'no-verdict'; readonly detail: string }
@@ -504,7 +507,9 @@ export function judgeStreamedSuites(
   }
   const files = report.files.map(f => f.file)
   const verdict = judgeReport(report, status, diagnostics)
-  if (verdict.status !== 0) return { kind: 'ran', ok: false, output: verdict.output, files }
+  const slow = slowTestsField(report.files)
+  if (verdict.status !== 0)
+    return { kind: 'ran', ok: false, output: verdict.output, files, ...slow }
   const handed = [
     ...new Set([
       ...head,
@@ -514,7 +519,7 @@ export function judgeStreamedSuites(
   ]
   const cover = verifyExactCover(handed, [files])
   return cover.ok
-    ? { kind: 'ran', ok: true, output: verdict.output, files }
+    ? { kind: 'ran', ok: true, output: verdict.output, files, ...slow }
     : { kind: 'no-verdict', detail: `fast-test selection mismatch: ${JSON.stringify(cover)}` }
 }
 

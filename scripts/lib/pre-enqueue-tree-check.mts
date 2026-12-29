@@ -240,8 +240,9 @@ function checkMergedTreeTimed(
   )
   testsDone()
   if (runnerFault) return runnerFault
-  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...done })
-  return conclusive(suitesFailure(t, done))
+  const ended = { ...done, ...(t.slowTests ? { slowTests: t.slowTests } : {}) }
+  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...ended })
+  return conclusive(suitesFailure(t, ended))
 }
 
 /** A red suite run's branch failure: an off-pin node is `node-runtime`, anything else the failing suites. */

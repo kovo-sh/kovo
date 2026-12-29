@@ -25,6 +25,7 @@ import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
+import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
 import { gateFailureShellArgs, parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
@@ -133,6 +134,13 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   let primaryPhases: PreEnqueuePhaseMs | null = null
   /** Every conclusive shard failure, in arrival order (`pre-enqueue-shard-failures.mts` merges them). */
   const failures: ShardFailure[] = []
+  /** The slow test files of every settled run, by file (a re-run replaces the run it repeats). */
+  const slow = new Map<string, SlowTest>()
+  const withSlow = (outcome: FanoutResult): FanoutResult => {
+    if (outcome.kind !== 'conclusive' || !outcome.value) return outcome
+    const { plan, result } = outcome.value
+    return conclusive({ plan, result: { ...result, ...slowTestsField([...slow.values()]) } })
+  }
   const cancel = () => {
     if (stopped.signal.aborted) return
     stopped.abort()
@@ -154,7 +162,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     const fanMs = Math.round(performance.now() - clock.fanStart)
     const phasesMs = fanoutPhases(primaryPhases, clock.planMs, fanMs)
     say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
-    return conclusive({ plan, result: { ...failure, sharded, phasesMs } })
+    return withSlow(conclusive({ plan, result: { ...failure, sharded, phasesMs } }))
   }
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
@@ -230,6 +238,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     if (stopped.signal.aborted) return cancelled()
     const output = readFileSync(log, 'utf8')
     const result = shardVerdict(status, output, node.node, files, testOnly)
+    if (result.kind === 'conclusive')
+      for (const s of result.value.slowTests ?? []) slow.set(s.file, s)
     if (!testOnly) {
       const passed = result.kind === 'conclusive' && result.value.ok ? result.value : null
       primaryTsc = passed ? passed.tsc : readChecksPassed(output)
@@ -423,7 +433,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       const fallback = await run(req.primary, remaining)
       if (fallback.kind === 'inconclusive') return fallback
       if (!fallback.value.ok)
-        return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
+        return withSlow(conclusive({ plan: selected, result: { ...fallback.value, sharded } }))
       attested.push(fallback.value.ran ?? [])
     }
     const checksResult = await checked1
@@ -445,20 +455,22 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         'no_verdict',
         `pre-enqueue fanout: selected files unaccounted ${JSON.stringify(cover)}`,
       )
-    return conclusive({
-      plan: selected,
-      result: {
-        ok: true,
-        tsc: primaryTsc,
-        ran: tests,
-        selected: tests.length,
-        deferredBuild: 0,
-        selection: 'sharded',
-        elapsedMs: 0,
-        sharded,
-        ...phases,
-      },
-    })
+    return withSlow(
+      conclusive({
+        plan: selected,
+        result: {
+          ok: true,
+          tsc: primaryTsc,
+          ran: tests,
+          selected: tests.length,
+          deferredBuild: 0,
+          selection: 'sharded',
+          elapsedMs: 0,
+          sharded,
+          ...phases,
+        },
+      }),
+    )
   } finally {
     line.leave()
     cancel()

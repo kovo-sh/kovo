@@ -98,10 +98,11 @@ export function thenDockerSuites(
   const ms = Math.round(performance.now() - started)
   if (suites.kind === 'conclusive' && suites.value === null)
     say(`PRE_ENQUEUE_DOCKER_SUITES ok=1 ms=${ms}`)
-  const { elapsedMs, selected, deferredBuild, selection, phasesMs } = checked
+  const { elapsedMs, selected, deferredBuild, selection, phasesMs, slowTests } = checked
   const stats = {
     ...{ elapsedMs: elapsedMs + ms, selected, deferredBuild, selection },
     ...(phasesMs ? { phasesMs: addPhaseMs(phasesMs, { tests: ms }) } : {}),
+    ...(slowTests ? { slowTests } : {}),
   }
   if (suites.kind === 'inconclusive')
     return deferredResult(suites.fault, suites.detail, stats.elapsedMs)
