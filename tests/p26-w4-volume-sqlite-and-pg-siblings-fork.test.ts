@@ -248,7 +248,7 @@ async function routerHarness(
     readonly mysql?: MysqlForkFlavor
     /** The running containers on no network of the run. */
     readonly others?: readonly PgForkEngineHost[]
-    /** `HostConfig.NetworkMode` by container id, for an inspect of that container alone. */
+    /** `HostConfig.NetworkMode`, and the network it names, by container id, for an inspect of that container alone. */
     readonly networkModes?: Readonly<Record<string, string>>
   },
 ) {
@@ -275,9 +275,10 @@ async function routerHarness(
     const alone = argv[0] === 'inspect' && argv[4] === '{{json .}}' && argv.length === 6
     const NetworkMode = alone ? opts.networkModes?.[argv[5] ?? ''] : undefined
     const answer = engine.answer(argv)
-    return NetworkMode === undefined || answer === undefined
-      ? answer
-      : JSON.stringify({ ...JSON.parse(answer), HostConfig: { NetworkMode } })
+    if (NetworkMode === undefined || answer === undefined) return answer
+    const Networks = NetworkMode.startsWith('container:') ? {} : { [NetworkMode]: {} }
+    const at = { HostConfig: { NetworkMode }, NetworkSettings: { Networks } }
+    return JSON.stringify({ ...JSON.parse(answer), ...at })
   }
   const engineCli: DockerRunner = async args => {
     calls.push(args)
@@ -504,10 +505,12 @@ test('bootedLabForks forks a server DB beside SQLite private to a sidecar, and r
     { ...APP, container: clone[clone.indexOf('--name') + 1] },
   ])
   await h.router.disposeRun('run-fork-a')
-  const joined = await forkBeside(`container:${PRIMARY.id}`)
-  assert.equal(joined.outcome.kind, 'unavailable')
-  assert.deepEqual(joined.h.engine.clones, [], 'nothing is cloned')
-  await joined.h.router.disposeRun('run-fork-a')
+  for (const mode of [`container:${PRIMARY.id}`, 'kovo-lab-runfork-0011aabb']) {
+    const reached = await forkBeside(mode)
+    assert.equal(reached.outcome.kind, 'unavailable', mode)
+    assert.deepEqual(reached.h.engine.clones, [], 'nothing is cloned')
+    await reached.h.router.disposeRun('run-fork-a')
+  }
 })
 
 test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {

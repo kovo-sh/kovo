@@ -22,7 +22,10 @@ import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floo
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { SyntheticWireTargetError } from '../src/server/protocol/wire-target.ts'
+import {
+  SyntheticWireTargetError,
+  translateSyntheticWireTarget,
+} from '../src/server/protocol/wire-target.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { resolveProveWire } from '../src/server/verify/coding-prove/prove-chain-ablation.ts'
 import { matchedFact } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
@@ -265,4 +268,99 @@ describe('a proof script', () => {
     const explicit = recordedOp(ACTION_A, { 'next-action': ACTION_B })
     assert.equal(explicit, `POST /settings#next-action:${ACTION_B}`)
   })
+})
+
+describe('the GraphQL document an operation-key POST must carry', () => {
+  const DOC = '{ viewer { id } }'
+  const PERSISTED = JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } })
+  const FORM = { 'Content-Type': 'application/x-www-form-urlencoded' }
+  const MULTIPART = { 'Content-Type': 'multipart/form-data; boundary=b1' }
+  const part = (name: string, value: string): string =>
+    `--b1\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n--b1--\r\n`
+  const q = encodeURIComponent
+  const translate = (query: string, headers: Record<string, string>, body: string | null) =>
+    translateSyntheticWireTarget({
+      method: 'POST',
+      path: `/graphql${query}#gql:query:viewer`,
+      headers,
+      body,
+      multipartParts: undefined,
+    })
+
+  for (const lane of ['explore', 'prove'] as const) {
+    it(`is read from unframed multipart parts and raw bytes on the ${lane} lane`, async () => {
+      const h = harness()
+      const base64 = (v: string | Buffer): string => Buffer.from(v).toString('base64')
+      const file = {
+        name: '0',
+        contentBase64: base64(Buffer.alloc(300_000, 0xff)),
+        filename: 'a.bin',
+        contentType: 'application/octet-stream',
+      }
+      const operations = JSON.stringify({ query: DOC })
+      const key = '/graphql#gql:query:viewer'
+      for (const extra of [
+        { multipartParts: [{ name: 'operations', value: operations }, file] },
+        {
+          multipartParts: [
+            {
+              name: 'operations',
+              contentBase64: base64(operations),
+              contentType: 'application/json',
+            },
+          ],
+        },
+        { bodyBase64: base64(operations), headers: JSON_TYPE },
+      ]) {
+        hits.splice(0)
+        await h.lanes[lane](key, extra)
+        assert.deepEqual(
+          hits.map(x => x.line),
+          ['POST /graphql'],
+        )
+      }
+      hits.splice(0)
+      await assert.rejects(
+        h.lanes[lane](key, { multipartParts: [{ name: 'note', value: DOC }, file] }),
+        (e: unknown) =>
+          e instanceof SyntheticWireTargetError && e.code === 'SYNTHETIC_OPKEY_NEEDS_GQL_BODY',
+      )
+      assert.deepEqual(hits, [])
+    })
+  }
+
+  for (const [name, query, headers, body] of [
+    ['url query', `?query=${q(DOC)}`, {}, null],
+    ['url persisted query', `?extensions=${q(PERSISTED)}`, {}, null],
+    ['url query beside a variables-only body', `?query=${q(DOC)}`, JSON_TYPE, '{"variables":{}}'],
+    ['form query', '', FORM, `query=${q(DOC)}`],
+    ['form persisted query', '', FORM, `extensions=${q(PERSISTED)}`],
+    ['multipart operations', '', MULTIPART, part('operations', JSON.stringify({ query: DOC }))],
+    ['multipart query', '', MULTIPART, part('query', DOC)],
+    ['json query', '', JSON_TYPE, JSON.stringify({ query: DOC })],
+    ['json query with a syntax error', '', JSON_TYPE, '{"query":"{ viewer {"}'],
+    ['json persisted query', '', JSON_TYPE, `{"extensions":${PERSISTED}}`],
+    ['raw document', '', { 'Content-Type': 'application/graphql' }, DOC],
+    ['raw document without a content type', '', {}, DOC],
+  ] as const) {
+    it(`is read from the ${name}`, () => {
+      const out = translate(query, headers, body)
+      assert.ok(out.ok, JSON.stringify(out))
+      assert.equal(out.path, `/graphql${query}`)
+    })
+  }
+
+  for (const [name, query, headers, body] of [
+    ['a url search term', '?query=red+shoes', {}, null],
+    ['url extensions without a persisted query', `?extensions=${q('{"a":1}')}`, {}, null],
+    ['a form with other fields', '', FORM, 'name=viewer'],
+    ['a multipart body with other parts', '', MULTIPART, part('file', 'x')],
+    ['a json body with variables only', '', JSON_TYPE, '{"variables":{}}'],
+  ] as const) {
+    it(`is missing from ${name}, so the request is refused`, () => {
+      const out = translate(query, headers, body)
+      assert.equal(out.ok, false)
+      assert.equal(!out.ok && out.errorCode, 'SYNTHETIC_OPKEY_NEEDS_GQL_BODY')
+    })
+  }
 })

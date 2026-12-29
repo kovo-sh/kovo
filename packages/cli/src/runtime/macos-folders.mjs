@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { asCommand } from './lab-wall.mjs'
 import { COLIMA_PROFILE, firstLine, kovoEnv, run } from './macos-host.mjs'
 import { restartVm } from './macos-vm.mjs'
+import { mountsIn } from './shared-folders.mjs'
 
 /**
  * @typedef {import('./macos-host.mjs').MacPaths} MacPaths
  * @typedef {import('./macos-host.mjs').RuntimeCtx} RuntimeCtx
- * @typedef {{ kind: 'none' } | { kind: 'shared', folders: string[] } | { kind: 'unknown', reason: string }} SharedFolders
- *   `folders`: where the VM sees them
+ * @typedef {import('./shared-folders.mjs').SharedFolders} SharedFolders
  */
 
 /** Flags of `colima start`. Colima writes them down for the profile, so every later start of it shares no folder either. */
@@ -25,16 +25,14 @@ const inVm = (ctx, paths, command) =>
   run(ctx, paths.colima, ['ssh', '--profile', COLIMA_PROFILE, '--', ...command], { env: kovoEnv(ctx, paths) })
 
 /**
- * The folders of the Mac that the running VM sees, by the list of its own Linux (proc_pid_mounts(5)).
+ * The folders of the Mac that the running VM sees, by the list of its own Linux.
  * @param {RuntimeCtx} ctx @param {MacPaths} paths @returns {Promise<SharedFolders>}
  */
 export async function foldersOfVm(ctx, paths) {
   const listed = await inVm(ctx, paths, ['cat', '/proc/mounts'])
   if (listed.code !== 0) return { kind: 'unknown', reason: firstLine(listed.stderr) || `exit ${listed.code}` }
-  const folders = listed.stdout.split('\n').map(line => line.split(' '))
-    .filter(([source, , type]) => SHARES.has(type) && source !== ROSETTA)
-    .map(([, target]) => target.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(Number.parseInt(octal, 8))))
-  return folders.length === 0 ? { kind: 'none' } : { kind: 'shared', folders }
+  const folders = mountsIn(listed.stdout).filter(({ source, type }) => SHARES.has(type) && source !== ROSETTA).map(({ target }) => target)
+  return folders.length === 0 ? { kind: 'none' } : { kind: 'shared', folders, programs: false }
 }
 
 /**

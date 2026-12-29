@@ -222,12 +222,21 @@ describe('a redirected write with no anonymous control', () => {
     assert.equal(select(round(LANDED, LIST)).leads.length, 1)
     // An anonymous bounce elsewhere changes nothing.
     assert.equal(select(round(LANDED, LIST, anonRedirected('/welcome'))).leads.length, 1)
+    // Nor does one to the same place: the readback already proves that the write landed.
+    assert.equal(select(round(LANDED, LIST, anonRedirected(LIST))).leads.length, 1)
   })
 
   for (const [name, snapshot] of [
     ['the readback did not change', round('draft', LIST)],
     ['a login redirect', round(LANDED, '/login')],
-    ['the anonymous caller is sent to the same place', round(LANDED, LIST, anonRedirected(LIST))],
+    [
+      'nothing landed and the anonymous caller is sent to the same place',
+      round('draft', LIST, anonRedirected(LIST)),
+    ],
+    [
+      'nothing landed and only the query of the two redirects differs',
+      round('draft', `${LIST}?saved=1`, anonRedirected(`${LIST}?denied=1`)),
+    ],
   ] as const)
     test(`CLEAN: ${name}`, () => {
       const { leads, drops } = select(snapshot)

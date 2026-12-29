@@ -21,6 +21,7 @@ import {
 } from './grammar-fields.ts'
 import { codeGraphFailureReason } from './failure-reason.ts'
 import type {
+  ArgumentFunctionRecord,
   CallRecord,
   DefRecord,
   ExtractedFile,
@@ -57,6 +58,11 @@ const memberOf = (n: SyntaxNode): SyntaxNode | null =>
   n.childForFieldName('name')
 const bodyOf = (n: SyntaxNode): SyntaxNode | null =>
   n.childForFieldName('body') ?? n.childForFieldName('block')
+
+/** A node with parameters and a body: a function, whatever the language calls it. */
+const isFunctionLiteral = (n: SyntaxNode): boolean =>
+  bodyOf(n) !== null &&
+  (n.childForFieldName('parameters') ?? n.childForFieldName('parameter')) !== null
 
 function defShape(node: SyntaxNode, src: string): DefShape | null {
   const nm = node.childForFieldName('name')
@@ -120,6 +126,7 @@ export function extractFile(
 ): ExtractedFile {
   const defs: DefRecord[] = []
   const calls: CallRecord[] = []
+  const argumentFunctions: ArgumentFunctionRecord[] = []
   const headerRefs: HeaderRefRecord[] = []
   const typedBindings: TypedBindingRecord[] = []
   const imports: ImportRecord[] = []
@@ -301,6 +308,8 @@ export function extractFile(
       const arg = argsNode.child(i)
       if (!arg?.isNamed) continue
       const inner = arg.type === 'argument' && arg.namedChildCount === 1 ? arg.namedChild(0)! : arg
+      if (isFunctionLiteral(inner))
+        argumentFunctions.push({ start: inner.startIndex, end: inner.endIndex })
       const line = inner.startPosition.row + 1
       if (isNameLeaf(inner, src)) {
         const callee = textOf(inner, src)
@@ -374,6 +383,7 @@ export function extractFile(
     parseErrors,
     defs,
     calls,
+    argumentFunctions,
     headerRefs,
     typedBindings,
     imports,

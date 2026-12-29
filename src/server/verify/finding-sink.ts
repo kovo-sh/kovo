@@ -240,19 +240,12 @@ function resolveFindingEndpoint(
   readonly endpointId: string
   readonly method: HttpMethod
   readonly pathTemplate: string
-  readonly codeLocation: CodeLocation | null
 } {
   const method = toHttpMethod(target.method)
   const path = requestPathOf(target.path)
   const origin = normalizeOrigin(target.origin)
   const shape = normalizeEndpointTemplate(path)
-  let shapeMatch:
-    | {
-        readonly id: string
-        readonly pathTemplate: string
-        readonly codeLocation: CodeLocation | null
-      }
-    | undefined
+  let shapeMatch: { readonly id: string; readonly pathTemplate: string } | undefined
   for (let offset = 0; ; offset += ENDPOINT_SCAN_PAGE) {
     const page = storage.listEndpoints(run.id, {
       method,
@@ -262,21 +255,14 @@ function resolveFindingEndpoint(
     for (const ep of page) {
       if (normalizeOrigin(ep.origin) !== origin) continue
       if (ep.pathTemplate === path) {
-        return {
-          endpointId: ep.id,
-          method,
-          pathTemplate: ep.pathTemplate,
-          codeLocation: ep.codeLocation ?? null,
-        }
+        return { endpointId: ep.id, method, pathTemplate: ep.pathTemplate }
       }
       if (!shapeMatch && normalizeEndpointTemplate(ep.pathTemplate) === shape) shapeMatch = ep
     }
     if (page.length < ENDPOINT_SCAN_PAGE) break
   }
-  if (shapeMatch) {
-    const { id, pathTemplate, codeLocation } = shapeMatch
-    return { endpointId: id, method, pathTemplate, codeLocation: codeLocation ?? null }
-  }
+  if (shapeMatch)
+    return { endpointId: shapeMatch.id, method, pathTemplate: shapeMatch.pathTemplate }
   const row = storage.upsertEndpoint({
     runId: run.id,
     scopeRevision: run.scopeRevision,
@@ -286,12 +272,7 @@ function resolveFindingEndpoint(
     source: 'surface_probe',
     testedClasses: [target.vulnClass],
   })
-  return {
-    endpointId: row.id,
-    method,
-    pathTemplate: row.pathTemplate,
-    codeLocation: row.codeLocation ?? null,
-  }
+  return { endpointId: row.id, method, pathTemplate: row.pathTemplate }
 }
 
 /** Canonical attribution fields persisted on the finding row JSON next to the `Finding` contract fields. */
@@ -304,8 +285,8 @@ interface FindingAttribution extends Pick<Finding, 'codeLocations'> {
 }
 
 /**
- * Canonical endpoint attribution: endpoint-inventory row, redacted template, clean code locations (producer-supplied
- * handler locations win over the inventory row's), and the `(origin, template, method, mutated input, cwe)` fingerprint
+ * Canonical endpoint attribution: endpoint-inventory row, redacted template, the producer's clean code locations (an
+ * inventory row's own is a line of a spec document, never a function), and the `(origin, template, method, mutated input, cwe)` fingerprint
  * shared with dedup + SARIF partial fingerprints.
  */
 function resolveFindingAttribution(
@@ -336,12 +317,9 @@ function resolveFindingAttribution(
     opId,
     mutation: outcome.mutation,
   })
-  const raw = outcome.finding.codeLocations?.length
-    ? outcome.finding.codeLocations
-    : resolved.codeLocation
-      ? [resolved.codeLocation]
-      : []
-  const codeLocations = raw.flatMap(loc => toRepoRelativeCodeLocation(loc) ?? [])
+  const codeLocations = (outcome.finding.codeLocations ?? []).flatMap(
+    loc => toRepoRelativeCodeLocation(loc) ?? [],
+  )
   const attribution: FindingAttribution = {
     endpointId: resolved.endpointId,
     endpoint,

@@ -132,7 +132,7 @@ export async function loadImages(local, home, tell) {
   /** @param {string} archive @param {(bytes: number) => void} onRead */
   const read = (archive, onRead) =>
     wsl
-      ? windows.feedFile(runtimeCommandContext(local), windows.toWslPath(archive), ['docker', 'load'], onRead)
+      ? windows.feedDistro(runtimeCommandContext(local), { kind: 'file', path: archive }, ['docker', 'load'], amountOf(onRead))
       : docker(['load', '-i', archive])
   return loadPrefetchedImages({
     home,
@@ -144,6 +144,12 @@ export async function loadImages(local, home, tell) {
     onProgress: ({ index, total, mb, unpacking, amount }) =>
       tell(`${unpacking ? 'unpacking' : 'loading'} Kovo image ${index} of ${total} (${mb} MB)`, amount),
   })
+}
+
+/** Adds up the pieces of an archive. @param {(bytes: number) => void} onRead @returns {(piece: Buffer) => void} */
+function amountOf(onRead) {
+  let bytes = 0
+  return piece => onRead((bytes += piece.length))
 }
 
 /** @typedef {import('./image-prefetch.mjs').ImageDownload} ImageDownload */

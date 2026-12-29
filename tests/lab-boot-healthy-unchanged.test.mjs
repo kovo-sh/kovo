@@ -316,6 +316,8 @@ for (const [what, make, change] of [
   test(`a change behind a link starts the lab again, once: ${what}`, async t => {
     const app = appLab(t)
     const { boot, write } = app
+    // The app is a folder of a repository that shares files with it.
+    mkdirSync(join(app.repo, '../.git'))
     write('../shared/app.env', 'GREETING=hi\n')
     make(app)
     await boot(...ENTRY)

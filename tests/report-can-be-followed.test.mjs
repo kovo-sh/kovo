@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
+import { formatFixPrompt } from '../packages/cli/src/fix-prompt.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { reportsRpc } from '../src/server/app/rpc/reports.ts'
@@ -85,12 +86,13 @@ async function scan(t) {
     })
     return id
   }
-  const confirm = (oracle, vulnClass, exchangeIds, { target, hypothesis, mode } = {}) => {
-    const ref = persist({
+  const confirm = (oracle, vulnClass, exchangeIds, { target, hypothesis, mode, placeOf } = {}) => {
+    const receipt = {
       ...{ oracle, vulnClass, exchangeIds, confirmed: true, reasonCode: 'kernel_confirmed' },
       ...{ oobEventIds: [], settlement: 'two_round', ...(hypothesis ? { hypothesis } : {}) },
       target: target ?? { kind: 'probe_exchange', exchangeId: exchangeIds.at(-1) },
-    })
+    }
+    const ref = persist(receipt, placeOf)
     assert.ok(ref, 'the finding is stored')
     const finding = store.queryFindings(run.id).at(-1)
     if (mode !== undefined)
@@ -147,7 +149,11 @@ async function exported(t, { run, context }) {
     assert.ok(!report.includes(secret), 'the report holds no session')
     assert.ok(!file('findings.json').includes(secret), 'the findings file holds no session')
   }
-  return { report, findings: JSON.parse(file('findings.json')).findings }
+  return {
+    report,
+    findings: JSON.parse(file('findings.json')).findings,
+    sarif: JSON.parse(file('findings.sarif')),
+  }
 }
 
 /** Every cURL command of the report, also two in one block. */
@@ -442,4 +448,46 @@ test('a request forged by another website: the reads before and after are not pr
   assert.match(report, /A page of another website did this from the browser of a signed-in user\./)
   assert.match(report, /but not that page\. See the run: http:\/\/127\.0\.0\.1:8000\/runs\//)
   assert.deepEqual([commandsOf(report), stepsOf(report)], [[], []])
+})
+
+test('the places in the source come first, each with what the function there does, and reach every file', async t => {
+  const s = await scan(t)
+  const stored = s.send('writer', 'POST /notes/add/', { form: { text: 'hello' } })
+  s.confirm('xss_stored', 'xss_stored', [stored], {
+    target: {
+      kind: 'executing_page',
+      page: { navigationId: 'r2:1:nav:1', origin: APP, path: '/notes/7/' },
+    },
+    placeOf: ({ method }) => ({
+      ...{ repo: 'acme/notes', file: 'notes/views.py' },
+      ...(method === 'GET' ? { startLine: 4, endLine: 6 } : { startLine: 8, endLine: 10 }),
+    }),
+  })
+  const { report, findings, sarif } = await exported(t, s)
+  const [, ...section] = report.slice(report.indexOf('## 1. ')).split('\n').filter(Boolean)
+  assert.deepEqual(section.slice(0, 2), [
+    '- **Source:** `notes/views.py:4` (the function that answers this page)',
+    '- **Source:** `notes/views.py:8` (the function that stores its content)',
+  ])
+  assert.doesNotMatch(report, /faulty line/)
+  assert.deepEqual(
+    findings[0].codeLocations.map(l => [l.file, l.startLine, l.label]),
+    [
+      ['notes/views.py', 4, 'the function that answers this page'],
+      ['notes/views.py', 8, 'the function that stores its content'],
+    ],
+  )
+  const places = sarif.runs[0].results[0].locations.map(l => l.physicalLocation)
+  assert.deepEqual(
+    places.map(p => [p.artifactLocation.uri, p.region.startLine]),
+    [
+      ['acme/notes/notes/views.py', 4],
+      ['acme/notes/notes/views.py', 8],
+    ],
+  )
+  const prompt = formatFixPrompt({ ...findings[0], observedFacts: [] })
+  assert.match(
+    prompt,
+    /`notes\/views\.py:4-6` \(acme\/notes\) — the function that answers this page/,
+  )
 })

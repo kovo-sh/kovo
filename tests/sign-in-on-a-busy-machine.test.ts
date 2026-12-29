@@ -14,7 +14,11 @@ import type {
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
 import { SIGN_IN_STEP_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
+import { launchDefaultChromium } from '../src/server/boundary/auth/persona-auth.ts'
+import type { PlaywrightCdpSession } from '../src/server/boundary/browser/launch.ts'
 import { FORM, LANDED, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { mailSignInApp } from './helpers/mail-sign-in-app.ts'
 import { outsideHost } from './helpers/outside-host.ts'
@@ -150,3 +154,54 @@ test('a wait for silence that nobody waits for any more does not end the next on
   await settling(quietSettleMs)
   await step
 })
+
+/** What never yields: the page itself, or only a frame of another site, which has a process of its own. */
+const NEVER_YIELDS = {
+  'a page whose setTimeout never fires': () => ({
+    body: `<script>window.setTimeout = () => 0; fetch('/ready')</script>`,
+  }),
+  'a frame of another site that computes without a pause': (frameOrigin: string) => ({
+    body: `<iframe src="${frameOrigin}/frame"></iframe>`,
+  }),
+}
+for (const [what, login] of Object.entries(NEVER_YIELDS))
+  test(`${what} does not keep back the refusal of a request nobody told of`, async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const ready = Promise.withResolvers<void>()
+    const routes = { 'GET /ready': () => (ready.resolve(), {}) }
+    const other = await signInFlowApp(t, {
+      ...routes,
+      // One task: once the app has been asked, the frame gives up its main thread no more.
+      'GET /frame': {
+        body: `<script>
+          const ask = new XMLHttpRequest()
+          ask.open('GET', '/ready', false)
+          ask.send()
+          for (;;);
+        </script>`,
+      },
+    })
+    // Another site than 127.0.0.1.
+    const page = login(other.origin.replace('127.0.0.1', 'localhost'))
+    const app = await signInFlowApp(t, { ...routes, 'GET /login': page })
+    const browser = await launchDefaultChromium(new Map([['localhost', ['127.0.0.1']]]))
+    t.after(() => browser.close())
+    const context = await browser.newContext({})
+    const tab = await context.newPage()
+    assert.ok(context.newCDPSession)
+    const session: Pick<PlaywrightCdpSession, 'send' | 'on'> = await context.newCDPSession(tab)
+    const limitMs = 1_000
+    const cdn = new URL('https://cdn.example.test/sdk.js')
+    const gate = new ListedHostGate(new Set([cdn.origin]), limitMs)
+    await gate.attachPage(session)
+    await session.send('Network.enable')
+    await tab.goto(`${app.origin}/login`, { waitUntil: 'domcontentloaded' })
+    await ready.promise
+    const refused = gate.refuses({
+      ...{ requestId: 'hop', networkId: 'of-a-popup', resourceType: 'Script', method: 'GET' },
+      ...{ url: cdn, headers: toLosslessHeaderList([]), hasBody: false },
+    })
+    // Set after the gate's own timer and longer, so that it never comes first.
+    const held = new Promise<string>(done => setTimeout(done, 3 * limitMs, 'still kept back'))
+    assert.match((await Promise.race([refused, held])) ?? 'let through', /nothing shows what/)
+  })

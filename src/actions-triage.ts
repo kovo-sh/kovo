@@ -47,6 +47,7 @@ export const listVerificationLeadsAction = createServerFn({ method: 'GET' })
     runId: id,
     includeInternal: z.boolean().optional(),
     includeSuperseded: z.boolean().optional(),
+    includeWriteUps: z.boolean().optional(),
   }))
   .handler(({ data }) => leadsRpc.listVerificationLeads(actionContext(), data))
 

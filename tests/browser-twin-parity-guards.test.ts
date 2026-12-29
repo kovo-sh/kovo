@@ -81,6 +81,7 @@ function factsOf(r: Render, atMs: number): ArmedVisitFacts {
   return {
     hydration: r.hydration ?? QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: fired,
+    renderedMarkupTruncated: false,
     callback: fired ? { frameOrigin: ORIGIN, attestedAtMs: atMs, frameUrl } : null,
     callbackCount: fired ? 1 : 0,
     callbacks: fired

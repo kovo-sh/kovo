@@ -3,8 +3,9 @@
  * origin, a prefixed path) still opens an advisory lead when the owner's sealed readback shows the value it wrote. Real
  * `CodingProveHost` + broker + kernel + live KIS taps, then the production selector and thin wire over the capsule.
  *   TP     the write landed: one lead, and the thin wire reads the same `state_delta`;
- *   CLEAN  the same redirect with nothing written, a login redirect, or an auth bounce shared with the anonymous
- *          caller admits no lead.
+ *          the anonymous caller being sent to the same place takes nothing from that proof;
+ *   CLEAN  the same redirect with nothing written, or a login redirect, admits no lead, shared with the anonymous
+ *          caller or not.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -113,10 +114,24 @@ describe('a redirected write is judged by its sealed readback', { concurrency: t
     })
   }
 
-  test('CLEAN: a login redirect, or the redirect an anonymous caller gets too, stays no live probe', async t => {
+  test('TP: the write landed, though the anonymous caller is redirected to the same place', async t => {
+    for (const location of [CROSS_ORIGIN, '/workspace']) {
+      const app = { location, anonLocation: location, commits: true }
+      const { selection } = await sealedRound(t, app)
+      assert.deepEqual(
+        selection.leads.map(l => l.operationKey),
+        [`PUT ${SETTINGS}`],
+        JSON.stringify([...selection.drops]),
+      )
+    }
+  })
+
+  test('CLEAN: a login redirect, or one the anonymous caller gets too with nothing written, is no live probe', async t => {
     for (const app of [
       { location: '/login', commits: true },
-      { location: CROSS_ORIGIN, anonLocation: CROSS_ORIGIN, commits: true },
+      { location: CROSS_ORIGIN, anonLocation: CROSS_ORIGIN, commits: false },
+      { location: '/workspace', anonLocation: '/workspace', commits: false },
+      { location: '/workspace?saved=1', anonLocation: '/workspace?denied=1', commits: false },
     ]) {
       const { selection } = await sealedRound(t, app)
       assert.deepEqual(selection.leads, [], app.location)

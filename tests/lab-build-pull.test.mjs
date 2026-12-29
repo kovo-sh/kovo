@@ -20,6 +20,7 @@ import {
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = file => import(pathToFileURL(join(CLI, 'src', file)).href)
+const { FILES_HERE } = await load('lab-client-files.mjs')
 const linux = await load('runtime/linux.mjs')
 const egress = await load('lab-egress.mjs')
 const lab = await load('lab-boot.mjs')
@@ -133,6 +134,7 @@ const startBuild = engine =>
     fakedHosts: [],
     net: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
     deadline: 0,
+    files: FILES_HERE,
   })
 
 test('lab build: a client without buildx is told so with the Docker lines that say it, never only "Run docker --help"', async () => {

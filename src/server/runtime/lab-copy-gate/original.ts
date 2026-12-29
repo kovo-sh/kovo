@@ -35,7 +35,7 @@ export interface Original {
   /** Every name the rest of the lab calls it by. */
   readonly aliases: readonly string[]
   readonly mounts: readonly OriginalMount[]
-  /** In-memory disks, by where they are mounted. */
+  /** In-memory disks, by where they are mounted. A copy gets each of them empty. */
   readonly inMemory: readonly string[]
 }
 
@@ -73,21 +73,22 @@ const HOST_KEPT = [
     'ReadonlyRootfs',
     'Init',
   ],
-  ...['CapDrop', 'GroupAdd', 'SecurityOpt', 'Sysctls', 'MaskedPaths', 'ReadonlyPaths', 'Runtime'],
+  ...[
+    'LogConfig',
+    'CapDrop',
+    'GroupAdd',
+    'SecurityOpt',
+    'Sysctls',
+    'MaskedPaths',
+    'ReadonlyPaths',
+    'Runtime',
+  ],
   ...['CgroupnsMode', 'IpcMode'],
 ]
 
 /** Settings the gate decides itself for a copy, or that only matter to who started the original. */
 const HOST_IGNORED = [
-  ...[
-    'Binds',
-    'Mounts',
-    'ContainerIDFile',
-    'LogConfig',
-    'NetworkMode',
-    'PortBindings',
-    'PublishAllPorts',
-  ],
+  ...['Binds', 'Mounts', 'ContainerIDFile', 'NetworkMode', 'PortBindings', 'PublishAllPorts'],
   ...[
     'RestartPolicy',
     'AutoRemove',
@@ -135,8 +136,22 @@ function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string,
   const dropped = asList(host.CapDrop).map(String)
   // Without raw frames an app cannot address the bridge itself, as in the lab (`closeToHost`, `lab-network.mjs`).
   const CapDrop = dropped.includes('ALL') ? dropped : [...dropped, 'NET_RAW']
-  return { ...pick(host, HOST_KEPT), CapDrop }
+  return { ...pick({ ...host, LogConfig: logConfigOf(host) }, HOST_KEPT), CapDrop }
 }
+
+/** The log drivers that keep a container's output with the engine, where it goes when the container is removed. */
+type LogThatStays = 'json-file' | 'local' | 'none'
+const LOGS_THAT_STAY: ReadonlySet<string> = new Set<LogThatStays>(['json-file', 'local', 'none'])
+
+/** The original's own log settings. One that sends its output elsewhere would be a way out for a copy: that one has no log. */
+function logConfigOf(host: Record<string, unknown>): Record<string, unknown> {
+  const config = asRecord(host.LogConfig)
+  const type = asText(config.Type)
+  return type === '' || LOGS_THAT_STAY.has(type) ? config : { Type: 'none' }
+}
+
+/** A path as the engine writes it in its list of mounts, however the lab file does. */
+const asMounted = (path: unknown): string => posix.resolve('/', asText(path))
 
 /** An absolute path that means what it says. */
 function cleanPath(path: string): string {
@@ -170,7 +185,9 @@ function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
     const target = cleanPath(asText(Destination))
     if (Type === 'tmpfs') return []
     if (Type === 'volume') {
-      const options = asRecord(asked.find(mount => mount.Target === target)?.VolumeOptions)
+      const options = asRecord(
+        asked.find(mount => asMounted(mount.Target) === target)?.VolumeOptions,
+      )
       const volume = { volume: asText(Name), subpath: asText(options.Subpath) }
       return [{ kind: 'volume', ...volume, target, readOnly: RW === false }]
     }
@@ -214,8 +231,8 @@ export function originalOf(raw: unknown, part: Part): Original {
     aliases: aliasesOf(asRecord(doc.NetworkSettings)),
     mounts: mountsOf(doc, part),
     inMemory: [
-      ...Object.keys(asRecord(host.Tmpfs)),
-      ...tmpfs.map(mount => asText(asRecord(mount).Target)),
+      ...Object.keys(asRecord(host.Tmpfs)).map(asMounted),
+      ...tmpfs.map(mount => asMounted(asRecord(mount).Target)),
       '/dev',
     ],
   }

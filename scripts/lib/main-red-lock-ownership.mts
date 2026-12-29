@@ -195,6 +195,21 @@ export function stampRedLock(
 }
 
 /**
+ * Rewrite exactly `lock` (inode + text, while `owns` still accepts it) with `body`, its id kept; false: another lock, or
+ * one without a stamped id (a new text would change its token), which stays as it is.
+ */
+export function rewriteRedLock(
+  lockFile: string,
+  lock: RedLock,
+  owns: (cur: RedLock) => boolean,
+  body: string,
+): boolean {
+  if (lock.identity.kind !== 'stamped') return false
+  const same = (cur: RedLock) => owns(cur) && cur.ino === lock.ino && cur.text === lock.text
+  return replaceLockIf(lockFile, judged(lockFile, same), `${body}lockId=${lock.identity.lockId}\n`)
+}
+
+/**
  * GitHub red never locks main: retire a legacy CI-sourced lock (`source=ci_check|ci_auto_heal`) still on disk. The
  * lock read here is re-checked unchanged (same token, still CI-sourced) inside the atomic take before removal; a
  * manual / operator / `merge_batch_main_red` lock, or one re-stamped meanwhile, stays (`dry`: report only). Returns

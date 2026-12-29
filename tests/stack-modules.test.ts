@@ -189,7 +189,10 @@ test('stack-engine: compose names the overlay files in order, once they exist', 
   files.writeAtomic(paths.pin, '')
   files.writeAtomic(paths.localLab, '')
   await engine.compose(ctx, config, ['ps'])
-  assert.deepEqual(calls[0]?.args, [
+  // First what compose reads goes to the distro it runs in.
+  const [gave, composed] = calls
+  assert.deepEqual(gave?.args.slice(0, 5), ['-d', 'kovo', '-u', 'root', '--exec'])
+  assert.deepEqual(composed?.args, [
     'compose',
     ...base,
     '-f',
@@ -198,8 +201,8 @@ test('stack-engine: compose names the overlay files in order, once they exist', 
     paths.localLab,
     'ps',
   ])
-  assert.equal(calls[0]?.options.cwd, home)
-  assert.match(calls[0]?.options.env.WSLENV ?? '', /KOVO_VERSION:KOVO_IMAGE/)
+  assert.equal(composed?.options.cwd, home)
+  assert.match(composed?.options.env.WSLENV ?? '', /KOVO_VERSION:KOVO_IMAGE/)
 })
 
 test('stack-engine: one published port and one socket per config, on the module and on stack.mjs', async t => {

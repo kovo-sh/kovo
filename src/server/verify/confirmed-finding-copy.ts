@@ -12,7 +12,7 @@
  * authenticated (cross-tenant) actor; a worker-asserted tenant never raises a score. A kernel-confirmed composite chain grades through the pure host `gradeComposite`
  * (`composite-grade.ts`).
  */
-import type { Finding, HttpMethod } from '../../domain.ts'
+import type { CodeLocation, Finding, HttpMethod } from '../../domain.ts'
 import type { RoleName } from '../kernel/ir/oracle-invariants-types.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
@@ -293,6 +293,30 @@ function custodyActorProvenance(
     default:
       return assertNever(actor, 'kernel custody actor')
   }
+}
+
+/**
+ * The places a finding names in the app's source, each labelled with what the function there does. Never "the faulty
+ * line": the host knows which function handled a request, not where its mistake is.
+ */
+export function findingPlacesOf(functions: {
+  /** The function that answered the request that shows the finding (`null`: not certain). */
+  readonly answering: CodeLocation | null
+  /** The function that answered the request that stored its content (`null`: nothing was stored, or not certain). */
+  readonly storing: CodeLocation | null
+}): CodeLocation[] {
+  const { answering, storing } = functions
+  const isSame =
+    answering !== null &&
+    storing !== null &&
+    [answering.repo, answering.file, answering.startLine].join(':') ===
+      [storing.repo, storing.file, storing.startLine].join(':')
+  if (isSame)
+    return [{ ...answering, label: 'the function that answers this page and stores its content' }]
+  return [
+    ...(answering ? [{ ...answering, label: 'the function that answers this page' }] : []),
+    ...(storing ? [{ ...storing, label: 'the function that stores its content' }] : []),
+  ]
 }
 
 /** Copy of a confirmed single-operation proof (the probe plus its same-request control replay step). */

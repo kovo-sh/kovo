@@ -79,6 +79,7 @@ function visit(
     navigatedUrls: [url],
     entry: 'visit',
     renderedMarkupCarriesNonce: attested,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: 'bob',
     roleTag,

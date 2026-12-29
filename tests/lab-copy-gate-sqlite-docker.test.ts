@@ -54,11 +54,12 @@ describe('the lab copy gate with SQLite, and what is cut off', { skip }, () => {
     writeFileSync(seed, 'from the repo')
     chmodSync(seed, 0o644)
     const volumes = ['--volume', `${rig.tag}-sqlite:/data`, '--volume', `${seed}:/etc/seed.txt:ro`]
+    volumes.push('--tmpfs', '/cache')
     const lab = await rig.startLab('sqlite', { db: null, app: [...volumes, ...SQLITE] })
-    const round = { lab, uid: 0, database: '/data/app.db', port: null }
+    const round = { lab, uid: 0, database: '/data/app.db', port: null, startsEmpty: ['/cache'] }
     await wholeRound(t, rig, {
       ...round,
-      also: async (copied, rows) => {
+      also: async (copied, rows, read) => {
         assert.deepEqual(rows.map(db => db.name).sort(), ['/data/app.db', '/root/own.db'])
         const notes = rows.find(db => db.name === '/root/own.db')?.tables[0]?.rows
         const both = [
@@ -68,6 +69,12 @@ describe('the lab copy gate with SQLite, and what is cut off', { skip }, () => {
         assert.deepEqual(notes, both, 'it started on the files the first start left')
         const seeded = await docker('exec', `${copied}-app`, 'cat', '/etc/seed.txt')
         assert.equal(seeded, 'from the repo')
+        // A copy goes its own way: one database comes, another goes.
+        const js = `new (require('node:sqlite').DatabaseSync)('/data/tenant-2.db').exec('CREATE TABLE t (a)')
+          for (const side of ['', '-wal', '-shm', '-journal']) require('node:fs').rmSync('/root/own.db' + side, { force: true })`
+        await docker('exec', `${copied}-app`, 'node', '-e', js)
+        const now = (await read()).map(db => db.name)
+        assert.deepEqual(now.sort(), ['/data/app.db', '/data/tenant-2.db'])
       },
     })
   })

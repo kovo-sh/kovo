@@ -3,8 +3,9 @@
 // Kovo only tests it. The server's own LabRunner stays refused behind docker-proxy; nothing here loosens that.
 //
 //   files     everything Kovo writes to `.kovo/` (`lab-files.mjs`), then the copy of the repo the engine reads, if it needs one
-//   validate  `docker compose config --format json` (no blank `KOVO_...` variable, `lab-model.mjs`), then the fail-closed
-//             policy (`lab-compose-policy.mjs`)
+//   validate  the files Compose reads itself (`lab-file-reads.mjs`), `docker compose config --format json` (no blank `KOVO_...`
+//             variable, `lab-model.mjs`), then the fail-closed policy (`lab-compose-policy.mjs`). From there on Compose gets the
+//             checked model and no longer the lab file, and Docker keeps each mount in the app's folder (`lab-app-mounts.mjs`)
 //   build     (`lab-boot-build.mjs`) the engine pulls the Dockerfiles' base images on its normal network
 //             (`lab-base-images.mjs`), then
 //             `docker compose build <service>` per built service (failures carry that service's build log), with
@@ -37,7 +38,7 @@ import {
   readFileSync,
   statSync,
 } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { addNamedAddresses } from './lab-address.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
@@ -63,6 +64,7 @@ import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
+import { dropLabModel, holdLabModel, mountAppPaths, refusedMount } from './lab-app-mounts.mjs'
 import { planLabBaseImages } from './lab-base-images.mjs'
 import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildLab } from './lab-boot-build.mjs'
@@ -75,9 +77,10 @@ import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { LAB_BOOT_WAIT_MS, labAlias } from './lab-engine.mjs'
+import { LAB_BOOT_WAIT_MS, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
+import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
@@ -179,6 +182,15 @@ export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
+  try {
+    return await bootAndReport(ctx, input)
+  } finally {
+    await dropLabModel(ctx, input.home, labProjectName(input.repo))
+  }
+}
+
+/** @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>} */
+async function bootAndReport(ctx, input) {
   /** @type {LabBootSecrets} */
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {BootSink} */
@@ -212,6 +224,11 @@ export async function labBoot(ctx, input) {
  */
 async function bootLab(ctx, input, secrets, egress) {
   const { engine } = input
+  /** Kovo refuses the lab for what it could see or do, so what an earlier start left running stops too. @param {LabBootFailure} result */
+  const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(engine, labProjectName(repo))) })
+  const repo = resolve(ctx.cwd, input.repo)
+  const outside = await labFilesOutside(repo, input.composeFile)
+  if (outside !== null) return refuse(failed('validate', 'compose_file', [], outside))
   const files = await writeLabFiles(ctx, input, secrets)
   if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
   if (files.kind !== 'written') return files
@@ -231,26 +248,31 @@ async function bootLab(ctx, input, secrets, egress) {
   const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
   const bound = { repo: repoDir, project, args: base, env: clerked.env }
-  const lab = labCompose(engine, bound)
   /** @param {import('./lab-boot-diagnostics.mjs').BootStops | null} boot null: no container of this boot exists yet */
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
-  const composeVersion = (await lab(['version', '--short'])).stdout
+  const composeVersion = (await labCompose(engine, bound)(['version', '--short'])).stdout
   const composeFit = checkCompose(composeVersion)
   if (composeFit.kind === 'too_old') {
     const hint = `${composeFit.reason} ${updateDockerTool('Compose', ctx.platform)} Then retry \`kovo lab boot --json\`.`
     return failed('validate', 'this_computer', [], hint)
   }
-  const normalized = await lab(['config', '--format', 'json'])
+  const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
+  const file = await readLabFile(engine, { bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
+  if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
+  if (file.kind === 'refused') return refuse(failed('validate', file.fixBy, file.services, file.hint))
   const text = readFileSync(composePath, 'utf8')
-  const read = readLabModel(normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
+  const read = readLabModel(file.normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
   if (read.kind === 'refused') return failed('validate', read.fixBy, read.services, read.hint)
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
-  if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
+  if (policy.kind === 'refused') return refuse(failed('validate', 'compose_file', policy.services, policy.hint))
+  const folder = engineJoin(labRoot, shown.split('/').slice(0, -1))
+  const held = holdLabModel(engine, input.home, bound, { folder, model, envTexts: file.envTexts })
+  const { lab } = held
   const keptVolumes = await judgeKeptVolumes(engine, { project, model, root: labRoot, hostRoot: repoDir })
-  if (keptVolumes.kind === 'refused') return failed('validate', 'kovo', [], keptVolumes.reason, keptVolumes.fixes)
+  if (keptVolumes.kind === 'refused') return refuse(failed('validate', 'kovo', [], keptVolumes.reason, keptVolumes.fixes))
   const seedProblem = onceSeedProblem(project, model, supabase)
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy
@@ -343,7 +365,14 @@ async function bootLab(ctx, input, secrets, egress) {
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
-  const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
+  const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
+  const place = { root: labRoot, hostRoot: repoDir, platform: process.platform }
+  const mounted = await mountAppPaths(engine, held, {
+    home: input.home, project, model, override: recorded, composeFile: shown, place, onDownload,
+  })
+  if (mounted.kind === 'not_ready') return failed('start', mounted.fixBy, [], mounted.reason)
+  if (mounted.kind === 'refused') return refuse(failed('start', 'kovo', [], mounted.reason))
+  const { override } = mounted
   const volumes = await existingLabVolumes(engine, project)
   const before = await containerStops(engine, project)
   let deadline = ctx.now() + LAB_BOOT_WAIT_MS
@@ -393,7 +422,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const why = await diagnoseFailedUp(ctx, engine, {
       attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, boot, secrets, signIn: signInFile, supabase,
     })
-    return failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
+    const result = failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
+    return refusedMount(up, mounted.services) ? refuse(result) : result
   }
 
   recordLabMounts(input.home, project, mounts)
@@ -539,7 +569,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
-  const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
+  const restore = { args: base, override: recorded, service, network: network.name, alias, root: labRoot, composeFile: shown }
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.

@@ -15,8 +15,6 @@ const [settingsFile = ''] = process.argv.slice(2)
 const { host, port, setup } = readSettings(settingsFile)
 const gate = new LabCopyGate(setup)
 
-const stopping = new AbortController()
-
 async function answered(request: IncomingMessage, gone: AbortSignal): Promise<LabCopyAnswer> {
   if (request.method !== 'POST' || request.url !== '/')
     return { kind: 'malformed_request', reason: 'Every request is a POST to /.' }
@@ -30,12 +28,11 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   response.on('close', () => {
     if (!response.writableFinished) gone.abort(new Error('the caller hung up'))
   })
-  const answer = await answered(request, AbortSignal.any([gone.signal, stopping.signal]))
+  const answer = await answered(request, gone.signal)
   response.setHeader('content-type', 'application/json')
   response.end(JSON.stringify(answer))
 }
 
-await gate.recover()
 const server = createServer((request, response) => {
   serve(request, response).catch((err: unknown) => {
     setup.log('request_lost', err)
@@ -44,13 +41,14 @@ const server = createServer((request, response) => {
 })
 for (const name of ['SIGTERM', 'SIGINT'] as const)
   process.once(name, () => {
-    stopping.abort(new Error('the gate is stopping'))
     server.close()
-    void gate.idle().then(() => {
+    void gate.stop().then(() => {
       server.closeAllConnections()
       process.exit(0)
     })
   })
+// What could not be removed is no reason to take no requests: the next start, or a `remove` of the lab, tries again.
+await gate.recover().catch((err: unknown) => setup.log('left_behind', err))
 server.listen(port, host, () => {
   process.stdout.write(`${JSON.stringify({ kovoCopyGate: 'listening' })}\n`)
 })

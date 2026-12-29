@@ -55,6 +55,16 @@ function labsIn(file: string): readonly RecordedLab[] | null {
   return labs.every(lab => lab !== null) ? labs : null
 }
 
+/** Every container of a recorded lab. */
+export const containersOf = ({ app, services, kovo }: RecordedLab): readonly string[] => [
+  app.container,
+  ...services,
+  ...kovo,
+]
+
+/** Every lab of the record, null when it cannot be read. */
+export const recordedLabs = (file: string): readonly RecordedLab[] | null => labsIn(file)
+
 /** The record of `name`; any other lab, or a file not wholly in its form, is refused. */
 export function recordedLab(file: string, name: LabName): RecordedLab {
   const labs = labsIn(file)

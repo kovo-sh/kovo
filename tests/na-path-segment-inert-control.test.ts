@@ -38,6 +38,7 @@ function attestationOf(finalUrl: string, callbackCount: number): SweptRender['at
   return {
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: callbackCount > 0,
+    renderedMarkupTruncated: false,
     callback:
       callbackCount > 0 ? { frameOrigin: ORIGIN, attestedAtMs: 2, frameUrl: finalUrl } : null,
     callbackCount,

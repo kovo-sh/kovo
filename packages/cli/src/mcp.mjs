@@ -4,6 +4,8 @@
 // messages ONLY; every diagnostic goes to stderr. Tools are thin wrappers over Kovo's real
 // production Web-RPC server functions (see rpc.mjs) and every tool result is secret-redacted.
 import { createInterface } from 'node:readline'
+import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
+import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified } from './live-verified.mjs'
 import { reproductionOf } from './report-steps.mjs'
 import { findingReproductions, getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
 import { readState } from './stack.mjs'
@@ -44,7 +46,9 @@ const findingIdProp = { type: 'string', description: 'Kovo finding id (from kovo
 export const TOOLS = Object.freeze([
   {
     name: 'kovo_list_findings',
-    description: 'List security findings Kovo verified against your app. Defaults to confirmed findings from the given run, the latest run of the given project, or the most recent run in the workspace.',
+    description: 'List security findings Kovo verified against your app, and apart from them '
+      + `those of ${LIVE_VERIFIED} (seen on the running app and judged, not proven). `
+      + 'Defaults to confirmed findings from the given run, the latest run of the given project, or the most recent run in the workspace.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -177,26 +181,47 @@ async function resolveRunId(ctx, conn, { runId, projectId }) {
   return latest
 }
 
-/** Load `{ runId, data, finding }`; without `runId`, search the most recent runs. */
-async function loadFinding(ctx, conn, findingId, runId) {
+/**
+ * The finding with this id in one run. @returns {Promise<{ kind: 'finding', runId: string, data: any, finding: any }
+ *   | { kind: 'live_verified', runId: string, detail: import('./live-verified.mjs').LiveVerifiedFinding } | null>}
+ */
+async function findingInRun(ctx, conn, findingId, runId) {
+  const data = await getRunData(ctx, conn, runId)
+  const finding = (data?.findings ?? []).find(f => f?.id === findingId)
+  if (finding) return { kind: 'finding', runId, data, finding }
+  // The run's own count spares the question where there is none.
+  if (data?.reviewedLeads?.judged === 0) return null
+  const live = await readLiveVerified(ctx, conn, runId, data)
+  const detail = live.kind === 'given' ? live.findings.find(f => f.id === findingId) : undefined
+  return detail ? { kind: 'live_verified', runId, detail } : null
+}
+
+/** A finding of either level; without `runId`, search the most recent runs. */
+async function loadAnyFinding(ctx, conn, findingId, runId) {
   if (runId) {
-    const data = await getRunData(ctx, conn, runId)
-    const finding = (data?.findings ?? []).find(f => f?.id === findingId)
-    if (!finding) throw new ToolError(`Finding ${findingId} was not found in run ${runId}.`)
-    return { runId, data, finding }
+    const found = await findingInRun(ctx, conn, findingId, runId)
+    if (!found) throw new ToolError(`Finding ${findingId} was not found in run ${runId}.`)
+    return found
   }
   const ws = await listWorkspace(ctx, conn)
   // Default run selection keys on `confirmedCount` (runs with confirmed findings first); `findings`
-  // also counts unverified leads, so it only orders the fallback pass and never implies confirmation.
+  // also counts unverified leads, so it only orders the next pass and never implies confirmation. A run with neither can
+  // still hold findings seen live and judged, which no count here tells.
   const recent = ws.recentRuns.slice(0, FIND_RUN_SEARCH_LIMIT).filter(run => run?.id)
-  const confirmedRuns = recent.filter(run => Number(run.confirmedCount ?? 0) > 0)
-  const leadRuns = recent.filter(run => !(Number(run.confirmedCount ?? 0) > 0) && Number(run.findings ?? 1) > 0)
-  for (const run of [...confirmedRuns, ...leadRuns]) {
-    const data = await getRunData(ctx, conn, run.id)
-    const finding = (data?.findings ?? []).find(f => f?.id === findingId)
-    if (finding) return { runId: run.id, data, finding }
+  const order = run => (Number(run.confirmedCount ?? 0) > 0 ? 0 : Number(run.findings ?? 1) > 0 ? 1 : 2)
+  for (const run of recent.toSorted((a, b) => order(a) - order(b))) {
+    const found = await findingInRun(ctx, conn, findingId, run.id)
+    if (found) return found
   }
   throw new ToolError(`Finding ${findingId} was not found in the ${FIND_RUN_SEARCH_LIMIT} most recent runs; pass runId.`)
+}
+
+/** Load `{ runId, data, finding }` for a tool that replays or triages: only a finding with a replay or a triage status. */
+async function loadFinding(ctx, conn, findingId, runId) {
+  const found = await loadAnyFinding(ctx, conn, findingId, runId)
+  if (found.kind === 'finding') return found
+  throw new ToolError(`Finding ${findingId} is of ${LIVE_VERIFIED}: Kovo has no replay of it and no triage status for it. `
+    + 'Repeat the steps kovo_get_finding gives, or scan the origin again after deploying the fix.')
 }
 
 // --- Tools ----------------------------------------------------------------------------------------
@@ -218,24 +243,37 @@ async function toolListFindings(ctx, conn, raw) {
     .sort((x, y) => rank(y) - rank(x))
   const findings = matching.slice(0, limit).map(f => summarizeFinding(f, data, runId))
   const run = data?.run ?? {}
+  const live = await readLiveVerified(ctx, conn, runId, data)
   const result = {
     run: { id: runId, project: data?.project?.name ?? null, status: run.status ?? null, phase: run.phase ?? null },
     filters: { status, severity: minSeverity ?? null, limit },
     total: matching.length,
     returned: findings.length,
     findings,
+    liveVerified: liveVerifiedSummary(live),
   }
   const header = `Run ${runId}${result.run.project ? ` (${redactText(result.run.project, { max: 120 })})` : ''} · ${run.status ?? 'unknown'}: ${matching.length} ${status === 'all' ? '' : 'confirmed '}finding(s)${minSeverity ? ` at ${minSeverity}+` : ''}${matching.length > findings.length ? `, showing ${findings.length}` : ''}.`
   const lines = findings.map(f => `- [${f.severity.toUpperCase()}] ${f.title} — ${f.endpoint ?? f.origin ?? ''} (id ${f.id}, triage ${f.triageStatus}${f.cwe ? `, ${f.cwe}` : ''})`)
-  const next = findings.length ? '\nUse kovo_get_finding with a finding id for proof, a redacted cURL repro, and a fix brief.' : ''
-  return textResult(`${header}\n${lines.join('\n')}${next}\n\n${jsonBlock(result)}`, result)
+  const seenLive = (live.kind === 'given' ? live.findings : [])
+    .map(f => `- [${LIVE_VERIFIED}, not proven] ${f.title} — ${f.endpoint} (id ${f.id})`)
+  const more = liveVerifiedCount(live) === 0 ? '' : `\n\n${liveVerifiedSentence(live, 'liveVerified.findings')}\n${seenLive.join('\n')}`
+  const next = findings.length + seenLive.length
+    ? '\nUse kovo_get_finding with a finding id for proof, a redacted cURL repro, and a fix brief.'
+    : ''
+  return textResult(`${header}\n${lines.join('\n')}${more}${next}\n\n${jsonBlock(result)}`, result)
+}
+
+async function provedDetail(ctx, conn, { runId, data, finding }) {
+  const steps = await findingReproductions(ctx, conn, { runId, findingId: finding.id })
+  return findingDetail(finding, data, runId, reproductionOf(steps, finding.id))
 }
 
 async function toolGetFinding(ctx, conn, raw) {
   const a = args(raw, ['findingId', 'runId'])
-  const { runId, data, finding } = await loadFinding(ctx, conn, reqFindingId(a.findingId), optUuid(a.runId, 'runId'))
-  const steps = await findingReproductions(ctx, conn, { runId, findingId: finding.id })
-  const detail = findingDetail(finding, data, runId, reproductionOf(steps, finding.id))
+  const found = await loadAnyFinding(ctx, conn, reqFindingId(a.findingId), optUuid(a.runId, 'runId'))
+  const detail = found.kind === 'live_verified'
+    ? { ...found.detail, meaning: LIVE_VERIFIED_MEANS }
+    : await provedDetail(ctx, conn, found)
   const fixPrompt = formatFixPrompt(detail)
   return {
     content: [
@@ -367,7 +405,8 @@ export function createMcpServer({ ctx, conn, log = () => {} }) {
             protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : DEFAULT_PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'kovo', version: CLI_VERSION },
-            instructions: 'Kovo security findings for your app: list verified findings, fetch a fix brief with a redacted reproduction, verify a fix by server-side replay, and update triage.',
+            instructions: 'Kovo security findings for your app: list verified findings and those seen live but not proven, '
+              + 'fetch a fix brief with a redacted reproduction, verify a fix by server-side replay, and update triage.',
           },
         }
       }

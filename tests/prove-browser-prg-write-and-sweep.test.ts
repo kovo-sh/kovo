@@ -35,6 +35,7 @@ const PRG_COUNTER = 'coding_prove.browser_exec.prg_planting_write_bound'
 const NOT_ATTESTED: ArmedVisitFacts = {
   hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
+  renderedMarkupTruncated: false,
   callback: null,
   callbackCount: 0,
   callbacks: [],

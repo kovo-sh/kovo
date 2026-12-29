@@ -132,7 +132,8 @@ function appLab(t, files, services) {
       cwd: repo,
       now: () => 0,
       sleep: async () => {},
-      runner: async () => assert.fail('a plain folder never runs git'),
+      // What the build reads goes to the distro; this one reads it here.
+      runner: async cmd => (cmd === 'wsl' ? ok() : assert.fail('a plain folder never runs git')),
     }
     const result = await labBoot(ctx, {
       ...{ repo, home, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },

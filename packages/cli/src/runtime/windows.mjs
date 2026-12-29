@@ -1,7 +1,8 @@
 // Windows sandbox runtime: reuse a working Docker Desktop, else a hidden Kovo-owned WSL2 distro `kovo`
 // (Alpine + Docker) whose engine never listens on TCP; compose runs INSIDE the distro via `wsl -d kovo --exec`.
 // This module detects, installs and removes it. Its parts: `windows-engine.mjs` (dockerd in the distro), `windows-distro.mjs`
-// (the distro's life), `windows-features.mjs` (Windows features, WSL and the admin step) and `windows-desktop.mjs`.
+// (the distro's life), `windows-folders.mjs` (it shares nothing with Windows), `windows-files.mjs` (how files get in),
+// `windows-features.mjs` (Windows features, WSL and the admin step) and `windows-desktop.mjs`.
 // Every process / network / file effect goes through the injected `ctx`, so tests drive it with fakes.
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
@@ -9,6 +10,7 @@ import { knownAmount } from '../terminal-progress.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
 import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
+import * as folders from './windows-folders.mjs'
 import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, wslRuntime } from './windows-engine.mjs'
 import {
   elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
@@ -21,7 +23,9 @@ export {
   APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
-export { distroStopped, feedFile, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { feedDistro } from './windows-files.mjs'
+export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
 export { DISTRO, RESUME_COMMAND, wslFailure } from './windows-host.mjs'
 
@@ -249,6 +253,9 @@ async function terminateDistro(ctx) {
   }
   return (await distroRuns(ctx)) ? 'it is still running.' : null
 }
+
+/** Start the distro of an older Kovo anew, without the drives of Windows. @param {RuntimeCtx} ctx */
+export const closeFolders = ctx => folders.closeFolders(ctx, terminateDistro)
 
 /**
  * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then {@link stop}.

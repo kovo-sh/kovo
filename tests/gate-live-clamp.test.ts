@@ -7,7 +7,8 @@
  *      `GATE_POOL_TIMING` field `merge-train-critpath.mts` parses stays;
  *   d. an auto-sized run's ceiling is core-based (`liveSlotCeiling`), so a load spike at start never limits it;
  *   e. GATE-SLOTS a: a landing gate is not clamped by the work it outranks, and shares the host slot pool with runners
- *      that see a smaller capacity without being held back by them; it queues like every other runner.
+ *      that see a smaller capacity without being held back by them; it queues like every other runner;
+ *   f. SECOND-GATE-SLOTS a: a speculative gate gets the same rule, and a landing gate beside it comes first.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
@@ -23,6 +24,7 @@ import {
   parseProcStatCpu,
   planDynamicTestSlots,
   readProcStatCpu,
+  speculativeSlotTicks,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import {
   openGateBatchSource,
@@ -361,9 +363,9 @@ const twoCapacities = (t: TestContext, dir: string, pid: number) => ({
 const many = (n: number, custody: TestSlotCustody) =>
   Promise.all(Array.from({ length: n }, () => custody.acquire(1)))
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
-/** Resolves once runner `pid` waits as the host-wide head. */
-async function headIs(t: TestContext, dir: string, pid: number) {
-  while (readPidLockHolder(join(dir, 'head')) !== pid) {
+/** Resolves once runner `pid` waits as the host-wide head (`head-landing`: as the waiting landing gate). */
+async function headIs(t: TestContext, dir: string, pid: number, head = 'head') {
+  while (readPidLockHolder(join(dir, head)) !== pid) {
     t.signal.throwIfAborted()
     await new Promise(res => setImmediate(res))
   }
@@ -424,3 +426,50 @@ test(
     ;(await waiting).release()
   },
 )
+
+test(
+  'f: every slot a speculative gate frees goes to a waiting landing gate, down to its reservation',
+  { timeout: 10_000 },
+  async t => {
+    const dir = join(tempDir(), 'test-slots')
+    const o = { dir, slots: 25, reservedSlots: 8, capacity: () => 21, sharedCapacity: () => 8 }
+    const spec = runner(t, { ...o, pid: 910_050, lane: 'speculative' })
+    const landing = runner(t, { ...o, pid: 910_051, lane: 'landing' })
+    const theirs = await many(21, spec)
+    let served = false
+    const extra = spec.acquire(1).then(l => ((served = true), l))
+    await headIs(t, dir, 910_050)
+    const reserved = many(8, landing)
+    await headIs(t, dir, 910_051, 'head-reserved') // the four slots above both capacities were free
+    for (const l of theirs.slice(0, 4)) l.release()
+    const mine = await reserved
+    const rest = many(9, landing)
+    await headIs(t, dir, 910_051, 'head-landing')
+    for (const l of theirs.slice(4, 13)) l.release()
+    mine.push(...(await rest))
+    assert.equal(served, false)
+    theirs[13].release()
+    const kept = await extra // below its reservation it claims like any gate
+    for (const l of [kept, ...theirs.slice(14), ...mine]) l.release()
+  },
+)
+
+test('f: the test children of a speculative gate do not clamp a landing gate', () => {
+  let trees = new Map([
+    [1, 100],
+    [2, 100],
+  ])
+  const ticks = speculativeSlotTicks({
+    holders: () => [1, 1, 2],
+    isSpeculativeGate: pid => pid === 2,
+    treeTicks: pids => new Map([...trees].filter(([pid]) => pids.has(pid))),
+  })
+  assert.equal(ticks(), 0, 'what it burnt before the run does not count')
+  trees = new Map([
+    [1, 900],
+    [2, 350],
+  ])
+  assert.equal(ticks(), 250, 'only the speculative gate')
+  trees = new Map()
+  assert.equal(ticks(), 250)
+})

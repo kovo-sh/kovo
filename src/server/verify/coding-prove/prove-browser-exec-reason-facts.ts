@@ -1,8 +1,11 @@
 /**
  * Raw host facts the `browser_exec` settlement words behind a kernel reason (`layer: verify`): the binding install, the
- * probe page's raw reflection and its passive subresources. Wording only: no verdict reads them.
+ * probe page's raw reflection and its passive subresources. No kernel verdict reads them; the reflection alone also
+ * decides whether an uninvoked binding may read as a safe target.
  */
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
+import { assertNever } from '../../run-status.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
 /**
@@ -39,6 +42,31 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
 }
 
 /**
+ * Whether the armed nonce reached the probe page's live markup. A nonce the host found is there even on a clipped page;
+ * one it did not find is `absent` only when it read the whole page.
+ */
+export function probeNonceReflectionOf(
+  probe: Pick<BrowserAttestationRecord, 'renderedMarkupCarriesNonce' | 'renderedMarkupTruncated'>,
+): NonceReflection {
+  if (probe.renderedMarkupCarriesNonce) return 'live_markup'
+  return probe.renderedMarkupTruncated ? 'unattested' : 'absent'
+}
+
+/** The reflection as the reject hint states it. */
+function rawReflectionFact(reflection: NonceReflection): string {
+  switch (reflection) {
+    case 'live_markup':
+      return 'rawReflection=true'
+    case 'absent':
+      return 'rawReflection=false'
+    case 'unattested':
+      return 'rawReflection=unknown (nonce not found, but the host did not read the whole page)'
+    default:
+      return assertNever(reflection, 'NonceReflection')
+  }
+}
+
+/**
  * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or a `binding_not_invoked`
  * page's raw reflection and subresource metrics.
  */
@@ -46,7 +74,7 @@ export function kernelReasonFacts(reason: string, probe: BrowserAttestationRecor
   if (probe.binding.kind === 'failed')
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
-  // Host-computed: whether the armed nonce reached the probe page's live markup (both answers are stated).
-  const reflection = probe.renderedMarkupCarriesNonce ? 'rawReflection=true' : 'rawReflection=false'
+  // Host-computed: whether the armed nonce reached the probe page's live markup (every answer is stated).
+  const reflection = rawReflectionFact(probeNonceReflectionOf(probe))
   return [reflection, subresourceFacts(probe)].filter(Boolean).join(' ')
 }
