@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { parseNetworkInspectContainers } from '../src/server/runtime/lab/lab-network-inspect.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
@@ -89,12 +90,18 @@ function inspectDoc(engine: Engine, h: Host): Record<string, unknown> {
   }
 }
 
+const FREEZABLE = {
+  ...{ name: SIBLING.name, containerId: SIBLING.id, service: null },
+  netnsOwner: { kind: 'own' },
+}
+
 /** Wire-boundary engine CLI (the `docker` / `podman` argv the host would exec). */
 function engineCli(engine: Engine, members: string) {
   return async (argv: readonly string[]): Promise<string> => {
     const target = argv.at(-1) ?? ''
     if (argv[0] === 'network' && argv[1] === 'inspect' && [NETWORK, NETWORK_ID].includes(target))
       return `${members}\n`
+    if (argv[0] === 'ps') return HOSTS.map(h => `${h.id}\n`).join('')
     const host = HOSTS.find(h => h.id === target)
     if (argv[0] === 'inspect' && host && argv[4] === '{{json .}}')
       return JSON.stringify(inspectDoc(engine, host))
@@ -163,11 +170,12 @@ describe('lab sensors over both engines', () => {
           servers: [],
           siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
+          mountCache: new LabForkMountCache(),
           signal: signal(),
         })
         assert.deepEqual(attested, {
           bridgeable: [RELAY_PEER],
-          freezable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+          freezable: [FREEZABLE],
           unreachable: [],
           unattested: [],
         })
@@ -185,12 +193,13 @@ describe('lab sensors over both engines', () => {
           servers: [],
           siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
+          mountCache: new LabForkMountCache(),
           signal: signal(),
         },
       )
       assert.deepEqual(attested, {
         bridgeable: [RELAY_PEER],
-        freezable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
+        freezable: [FREEZABLE],
         unreachable: [],
         unattested: [],
       })
@@ -227,6 +236,7 @@ describe('lab sensors over both engines', () => {
           servers: [],
           siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
+          mountCache: new LabForkMountCache(),
           signal: signal(),
         },
       ),

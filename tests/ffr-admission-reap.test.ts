@@ -184,6 +184,7 @@ test('a second admission lists afresh, inspects only new containers and re-reads
     name: worker.name,
     labels: docOf(worker).Config.Labels,
     rawMounts: docOf(worker).Mounts,
+    networkMode: undefined,
   })
 })
 

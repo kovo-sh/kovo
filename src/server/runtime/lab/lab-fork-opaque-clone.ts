@@ -1,9 +1,12 @@
 /**
  * One fork's own clones of the siblings frozen in its run's `S_0` (`layer: runtime`): what `lab-fork-opaque-sibling.ts`
- * froze, started on the fork's bridge, by a cold fork and by the pod a VM template is captured from alike.
+ * froze, started on the fork's bridge, by a cold fork and by the pod a VM template is captured from alike. The clone of a
+ * sibling that runs in another container's network namespace joins the clone of that container, once it runs: a
+ * sibling's as part of {@link startOpaqueSiblingClones}, the primary's when the fork's app does.
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { requireOpaqueReady } from './lab-fork-opaque-readiness.ts'
 import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
@@ -31,26 +34,83 @@ export interface OpaqueSiblingClone {
   readonly container: string
 }
 
-/** The hardened `docker run` argv of one clone, only on the fork's bridge, answering every live name. */
+/** The clones on the fork's bridge, and how those of the primary's network namespace start. */
+export interface StartedSiblingClones {
+  readonly clones: readonly OpaqueSiblingClone[]
+  /** Start every clone that joins the network namespace of the running fork app `container`, and wait until it serves. */
+  readonly joinPrimary: (container: string) => Promise<readonly OpaqueSiblingClone[]>
+}
+
+type OwnNetns = Extract<OpaqueSiblingS0['netnsOwner'], { readonly kind: 'own' }>
+
+/** The argv that puts a clone on `network` alone, answering every live name. */
+const bridgeArgs = (network: string, { aliases, hostIdentity }: OwnNetns): string[] => [
+  ...['--network', network, ...aliases.flatMap(alias => ['--network-alias', alias])],
+  ...['--hostname', hostIdentity.hostname],
+  ...(hostIdentity.domainname === '' ? [] : ['--domainname', hostIdentity.domainname]),
+]
+
+/** The argv that runs a clone in the namespace of `container`, whose names it shares: the engine refuses it any of its own. */
+const joinArgs = (container: string): string[] => ['--network', `container:${container}`]
+
+/** Siblings that run in one network namespace: the one it belongs to, and those that joined it. */
+interface NetnsGroup {
+  readonly owner: OpaqueSiblingS0
+  readonly own: OwnNetns
+  readonly joined: readonly OpaqueSiblingS0[]
+}
+
+/** The groups on the bridge, and the siblings in the primary's namespace; one whose owner is not frozen throws. */
+function byNetns(siblings: readonly OpaqueSiblingS0[]): {
+  readonly groups: readonly NetnsGroup[]
+  readonly ofPrimary: readonly OpaqueSiblingS0[]
+} {
+  const groups = new Map<string, NetnsGroup & { readonly joined: OpaqueSiblingS0[] }>()
+  for (const owner of siblings)
+    if (owner.netnsOwner.kind === 'own')
+      groups.set(owner.live.name, { owner, own: owner.netnsOwner, joined: [] })
+  const ofPrimary: OpaqueSiblingS0[] = []
+  for (const sibling of siblings) {
+    const { netnsOwner, live } = sibling
+    switch (netnsOwner.kind) {
+      case 'own':
+        break
+      case 'primary':
+        ofPrimary.push(sibling)
+        break
+      case 'sibling': {
+        const group = groups.get(netnsOwner.name)
+        if (group === undefined)
+          throw new Error(
+            `lab fork: ${live.name} runs in the network of ${netnsOwner.name}, which S_0 does not hold`,
+          )
+        group.joined.push(sibling)
+        break
+      }
+      default:
+        assertNever(netnsOwner)
+    }
+  }
+  return { groups: [...groups.values()], ofPrimary }
+}
+
+/** The hardened `docker run` argv of one clone in the network `netns` names. */
 function cloneRunArgs(input: {
   readonly name: string
-  readonly network: string
+  readonly netns: readonly string[]
   readonly sibling: OpaqueSiblingS0
   readonly volumeOf: (s0Volume: string) => string
   readonly labels: readonly string[]
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { sibling, volumeOf } = input
-  const { launch, user, image, hostIdentity } = sibling
-  const { hostname, domainname } = hostIdentity
+  const { launch, user, image } = sibling
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
   const { entrypoint } = launch
   const [head, args] =
     entrypoint.kind === 'argv' ? [entrypoint.head, entrypoint.args] : (['', []] as const)
   return [
-    ...['run', '--detach', '--pull=never', '--name', input.name, '--network', input.network],
-    ...sibling.aliases.flatMap(alias => ['--network-alias', alias]),
-    ...['--hostname', hostname, ...(domainname === '' ? [] : ['--domainname', domainname])],
+    ...['run', '--detach', '--pull=never', '--name', input.name, ...input.netns],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...LOGGED,
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
@@ -69,7 +129,9 @@ function cloneRunArgs(input: {
 /**
  * Start one fork's own clones of `siblings` on its bridge `network`: each `S_0` volume is copied once for this fork, so
  * clones that shared a live volume share its copy and no fork writes `S_0`. Those that serve a port or report their health
- * start first and are waited for; the rest (a worker, a consumer) only dial them, and start after. Every resource lands
+ * start first and are waited for; the rest (a worker, a consumer) only dial them, and start after. Clones that share a
+ * network namespace start with its owner, right after it runs and before anything waits for it: a port the owner
+ * declares may be served by one of them. Every resource lands
  * in `ledger`, claimed before it is made: the caller reaps it with `stopForkIsolation`, whatever fails.
  */
 export async function startOpaqueSiblingClones(
@@ -84,8 +146,9 @@ export async function startOpaqueSiblingClones(
     readonly signal: AbortSignal
   },
   ledger: ForkLedger,
-): Promise<OpaqueSiblingClone[]> {
+): Promise<StartedSiblingClones> {
   const { siblings, network, helperImage: imageName, env, signal } = input
+  const { groups, ofPrimary } = byNetns(siblings)
   const { docker } = io.pod
   const { runId } = ledger
   const labels = labVolumeCloneLabels(runId, {
@@ -110,14 +173,30 @@ export async function startOpaqueSiblingClones(
     if (volume === undefined) throw new Error(`lab fork: S_0 volume ${s0Volume} was never cloned`)
     return volume
   }
-  const start = async (sibling: OpaqueSiblingS0): Promise<OpaqueSiblingClone> => {
+  /** Run one clone; it may not serve yet. */
+  const launch = async (sibling: OpaqueSiblingS0, netns: readonly string[]): Promise<string> => {
     const name = `kovo-lab-opaque-${randomBytes(6).toString('hex')}`
-    const argv = cloneRunArgs({ name, network, sibling, volumeOf, labels, env })
+    const argv = cloneRunArgs({ name, netns, sibling, volumeOf, labels, env })
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
     assertSandboxRuleArgv(argv, 'lab')
     await docker(argv, signal)
-    const wait = { containerName: name, network, probeImage: imageName, labels, signal }
+    return name
+  }
+  /** Wait until the clone `name` serves at the address of `netnsContainer`. */
+  const served = async (
+    sibling: OpaqueSiblingS0,
+    name: string,
+    netnsContainer: string,
+  ): Promise<OpaqueSiblingClone> => {
+    const wait = {
+      containerName: name,
+      netnsContainer,
+      network,
+      probeImage: imageName,
+      labels,
+      signal,
+    }
     await requireOpaqueReady(io.pod, sibling.readiness, {
       ...wait,
       timeoutMs: input.readyTimeoutMs,
@@ -130,9 +209,29 @@ export async function startOpaqueSiblingClones(
     })
     return { live: sibling.live, container: name }
   }
+  const join = async (sibling: OpaqueSiblingS0, owner: string): Promise<OpaqueSiblingClone> =>
+    served(sibling, await launch(sibling, joinArgs(owner)), owner)
+  const startGroup = async ({ owner, own, joined }: NetnsGroup): Promise<OpaqueSiblingClone[]> => {
+    const name = await launch(owner, bridgeArgs(network, own))
+    const all = [served(owner, name, name), ...joined.map(sibling => join(sibling, name))]
+    return settleForkSteps(all, context, signal)
+  }
   const onlyDials = ({ readiness }: OpaqueSiblingS0): boolean => readiness.kind === 'process_up'
-  const clones: OpaqueSiblingClone[] = []
-  for (const wave of [siblings.filter(s => !onlyDials(s)), siblings.filter(onlyDials)])
-    clones.push(...(await settleForkSteps(wave.map(start), context, signal)))
-  return clones
+  /** Start those that serve something, then the rest. */
+  const inWaves = async <T>(
+    all: readonly T[],
+    dials: (one: T) => boolean,
+    start: (one: T) => Promise<readonly OpaqueSiblingClone[]>,
+  ): Promise<readonly OpaqueSiblingClone[]> => {
+    const clones: OpaqueSiblingClone[] = []
+    for (const wave of [all.filter(one => !dials(one)), all.filter(dials)])
+      clones.push(...(await settleForkSteps(wave.map(start), context, signal)).flat())
+    return clones
+  }
+  const groupDials = ({ owner, joined }: NetnsGroup) => [owner, ...joined].every(onlyDials)
+  return {
+    clones: await inWaves(groups, groupDials, startGroup),
+    joinPrimary: container =>
+      inWaves(ofPrimary, onlyDials, async sibling => [await join(sibling, container)]),
+  }
 }

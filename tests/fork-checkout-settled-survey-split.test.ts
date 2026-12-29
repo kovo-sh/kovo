@@ -46,7 +46,7 @@ const NETWORK = 'app-a_default'
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
 const HOLD_MS = 30
 
-/** The engine CLI the real admission asks; every survey's `ps` waits for `hold`. */
+/** The engine CLI the real admission asks; every survey's `ps --all` waits for `hold`. */
 function engineOf(t: TestContext) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kfss-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
@@ -57,6 +57,8 @@ function engineOf(t: TestContext) {
     NetworkSettings: { Networks: { [NETWORK]: { Aliases: ['web'], DNSNames: [] } } },
   }
   const docker: DockerRunner = async argv => {
+    // The listing of running containers a survey also asks for is no start of one.
+    if (argv[0] === 'ps' && !argv.includes('--all')) return PRIMARY.id
     if (argv[0] === 'ps') {
       state.started += 1
       await state.hold()

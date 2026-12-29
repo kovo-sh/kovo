@@ -26,6 +26,7 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -114,6 +115,7 @@ async function stack(t: TestContext) {
       servers: [s0],
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set(),
+      mountCache: new LabForkMountCache(),
       signal: signal(),
     })
   }

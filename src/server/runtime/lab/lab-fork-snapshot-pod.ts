@@ -359,6 +359,8 @@ async function startPod(
   const argv = runOnGuestImage(launch, target.image, images)
   assertSandboxRuleArgv(argv, 'lab')
   await engine.docker(argv, signal)
+  // The app may need a sibling of its own network namespace before it answers.
+  const whole = await isolation.joinPrimary(containerName)
   const app = await endpointOf(engine, containerName, signal)
   // Dialed inside the app's own network namespace.
   await engine.routeApp({ ...app, port: target.internalPort }, signal)
@@ -369,7 +371,7 @@ async function startPod(
     { origin, healthPath, timeoutMs, containerName },
     signal,
   )
-  const beside = [...clonesIn(isolation), ...peers.map(({ name }) => name)]
+  const beside = [...clonesIn(whole), ...peers.map(({ name }) => name)]
   return {
     containers: [containerName, ...beside],
     sql: guestSqlOf(sql, images),
