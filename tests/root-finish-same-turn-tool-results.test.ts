@@ -50,7 +50,6 @@ function harness(spendUsd = 0.1) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 1, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -102,23 +101,10 @@ describe('finish_scan paired with unread same-turn tool results', () => {
     )
     assert.equal(root.disposition, null)
     assert.ok(counters.includes('root.finish.held_same_turn_tool_results'))
-    assert.ok(!counters.includes('root.finish.held_same_turn_delivery'), 'no wait delivery')
 
     root.acknowledgeDeliveries()
     assert.equal((await dispatch('finish_scan', FINISH)).kind, 'finished')
     assert.equal(root.disposition, 'inconclusive')
-  })
-
-  it('names both causes when a wait delivery is unread too', async () => {
-    const { dispatch, note } = harness()
-    note(2)
-    await dispatch('wait_for_workers', {})
-    const held = await dispatch('finish_scan', FINISH)
-    assert.ok(held.kind === 'output')
-    assert.match(
-      held.text,
-      /delivered reports=1 open_leads=0 and tool calls returned tool_results=2 /,
-    )
   })
 
   it('a spent budget accepts at once with 5 unread results (never a hard gate)', async () => {

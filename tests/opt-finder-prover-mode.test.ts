@@ -170,12 +170,8 @@ describe('area workers through the real engine', () => {
           return reply('', [['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }]])
         case 2:
           await bothOpen.opened
-          return reply('narrating only')
-        case 3:
-          return reply('', [['wait_for_workers', { waitSec: 0.01 }]])
-        case 4:
           finish.open()
-          return reply('', [['wait_for_workers', {}]])
+          return reply('Waiting for both.')
         default:
           return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       }
@@ -205,7 +201,7 @@ describe('area workers through the real engine', () => {
     assert.equal(counters.get('coding_swarm.root.spawn.lead_followup'), 1)
     assert.match(rootText, /spawned w1 area='src\/api'; active_children=1 /)
     assert.match(rootText, /\[host progress\][^\n]* active_children=1 /)
-    assert.match(rootText, /active_workers=2 idle_slots=1 /)
+    assert.match(rootText, /\[host progress\][^\n]* active_children=2 [^\n]*idle_worker_slots=1 /)
     assert.doesNotMatch(rootText, /finder|prover|"mode"/)
   })
 })

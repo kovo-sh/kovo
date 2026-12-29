@@ -1,7 +1,7 @@
 /**
  * P44 S1 (Rung 1, hermetic, `$0`, < 5s): the Root's `[host progress]` line counts unassigned leads and live routes
  * whatever tool the turn called.
- *   (a) one real engine run whose Root never calls `wait_for_workers` and whose only worker slot is busy;
+ *   (a) one real engine run whose Root never waits and whose only worker slot is busy;
  *   (b) a spawn on a lead takes it out of `open_leads` while its worker runs;
  *   (c) the Root prompt carries one dispatch sentence beside the untouched scoring objective.
  */
@@ -27,7 +27,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
@@ -174,7 +174,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: name => void counters.push(name),

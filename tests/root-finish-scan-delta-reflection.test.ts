@@ -44,7 +44,6 @@ function harness(init: Partial<State> = {}) {
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
     uncollectedReports: () => state.uncollected,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => state.transportErrors,
@@ -96,7 +95,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
       assert.ok(
         heldText.startsWith(
           '[host facts] finish_scan not applied: sub-worker results not delivered yet ' +
-            '(active_children=1 uncollected_reports=0; wait_for_workers delivers them): ',
+            '(active_children=1 uncollected_reports=0): ',
         ),
         heldText,
       )
@@ -106,7 +105,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
     h.state.uncollected = 1
     assert.match(
       textOf(await h.finish('inconclusive')),
-      /\(active_children=0 uncollected_reports=1; /,
+      /\(active_children=0 uncollected_reports=1\)/,
     )
     assert.equal(h.counters.filter(c => c === 'root.finish.refused_children_in_flight').length, 3)
     assert.equal(h.root.disposition, null)

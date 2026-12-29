@@ -50,8 +50,6 @@ const root = (step: number): PromptReply => {
       )
     case 3:
       return calls(bash(`kovo-run --prove ${ORACLE} --mode read`, scenario.app.proof))
-    case 4:
-      return calls({ name: 'wait_for_workers', arguments: {} })
     default:
       return calls({
         name: 'finish_scan',

@@ -1,6 +1,6 @@
 /**
  * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
- * (area + brief; optional on the Root's own judgment), `wait_for_workers`, `message_worker`, `stop_worker`, `finish_scan` (explicit
+ * (area + brief; optional on the Root's own judgment), `message_worker`, `stop_worker`, `finish_scan` (explicit
  * `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
@@ -16,6 +16,7 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import { renderWorkerEventsLegend } from './host-facts.ts'
 
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
@@ -28,7 +29,7 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
  * areas may overlap). The schema offers no lens and no mode (DJBLH S2a: the model decides the split): every worker it
- * launches explores its area and proves the leads it posts (`worker-mode.ts`).
+ * launches explores its area and proves the leads it posts (`worker-mode.ts`). It also documents how results come back.
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
@@ -38,7 +39,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     'host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of running ' +
     'workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
-    'Refused with raw host facts (never an error) when every sub-worker slot is taken or the run grants none.',
+    'Refused with raw host facts (never an error) when every sub-worker slot is taken or the run grants none. ' +
+    renderWorkerEventsLegend(),
   parameters: {
     type: 'object',
     properties: {
@@ -75,46 +77,6 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   },
 }
 
-/** `wait_for_workers`: next swarm event or a bounded host heartbeat (`SwarmWaitResult` JSON). */
-export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
-  name: 'wait_for_workers',
-  description:
-    'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
-    'lists what woke it since your previous call: worker_exit, board_post (a worker board note other than a ' +
-    'lead), confirmed (a kernel confirmation) or heartbeat ' +
-    '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
-    '{workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
-    'counters of every running worker, the same fields without summary ' +
-    '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
-    'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
-    'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
-    'since your previous call (a board update never repeats them). hostSummary ' +
-    'is {activeChildren, maxChildren, liveRoutes (a count), getOnlyPaths ' +
-    '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
-    'method nobody sent), routeCoverageFile (route-coverage.json: ' +
-    'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
-    'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (the open_work ' +
-    'counts of [host progress]; null: nothing left), untriedServedWrites (writes answered 2xx that no prove was sent on), ' +
-    'unreadSiblingDirs (directories of registered route handlers with source files no command or anchor named: dir, ' +
-    'unreadCount, sample, served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as ' +
-    'spelled or under a mount the app named; 0: no 2xx answer was joined to the directory, never proof that it is ' +
-    'unserved), unprovedServedReads (reads answered 2xx to a persona with no settled access prove there yet), ' +
-    'singlePersonaServedOps (unproved operations never answered 2xx to two personas in the same state)}. ' +
-    'waitSec requests an earlier heartbeat.',
-  parameters: {
-    type: 'object',
-    properties: {
-      waitSec: {
-        type: 'number',
-        description: 'Optional positive seconds until an earlier host heartbeat.',
-      },
-    },
-    required: [],
-    additionalProperties: false,
-  },
-}
-
 /** `message_worker`: append one note to a running worker's next turn (never rewrites its earlier history). */
 export const MESSAGE_WORKER_PI_TOOL: Tool = {
   name: 'message_worker',
@@ -127,7 +89,7 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
       workerId: {
         type: 'string',
         description:
-          'Id of the running worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+          'Id of the running worker (from spawn_worker, [worker events] or kovo-board leads).',
       },
       message: { type: 'string', description: 'The note to deliver.' },
     },
@@ -141,16 +103,16 @@ export const STOP_WORKER_PI_TOOL: Tool = {
   name: 'stop_worker',
   description:
     'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its ' +
-    'slot frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
-    'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
-    'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
+    'slot frees, and its report is pushed to you as [worker events]. Other workers and the scan keep running. ' +
+    'Before cancelling, read its raw counters in the latest [worker events] (status, turns, wireHops, proves, ' +
+    'confirmed, elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
     'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
     properties: {
       workerId: {
         type: 'string',
-        description: 'Id of the worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+        description: 'Id of the worker (from spawn_worker, [worker events] or kovo-board leads).',
       },
       reason: { type: 'string', description: 'Why it is stopped (recorded in its report).' },
     },
@@ -166,11 +128,12 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     `End the scan with an explicit disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}). ` +
     'A valid call ends the scan, except while budget and time remain and sub-worker results are still undelivered ' +
     '(active_children running or uncollected reports) or an earlier call in the same turn returned results you have ' +
-    'not read yet (bash output, new reports or leads): then it returns raw [host facts], with undelivered results joined ' +
-    'as wait_for_workers does, and the scan stays open. Once budget or time is spent, in-flight workers are ' +
-    'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself. Finishing with ' +
+    'not read yet (bash output): then it returns raw [host facts] and the scan stays open; each report is pushed to you ' +
+    'as [worker events]. Once budget or time is spent, in-flight workers are awaited. A text-only reply never ends the ' +
+    'scan: while active_children > 0 it waits at no cost for the next worker event; with active_children=0, call ' +
+    'this tool to finish. The host ends the scan at the wall deadline itself. Finishing with ' +
     'idle worker slots while open_work ([host progress]) and runway remain leaves that surface untested; ' +
-    'wait_for_workers hostSummary names it (untriedServedWrites, unreadSiblingDirs). With open_work empty, or no live ' +
+    'the frontier row of [worker events] names it (untriedServedWrites, unreadSiblingDirs). With open_work empty, or no live ' +
     'session available, finishing at once is expected.',
   parameters: {
     type: 'object',
@@ -195,7 +158,6 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
 /** Every Coordinator tool schema (static list: the seam guard resolves each name and pins it into `OPTION7_PI_TOOLS`). */
 export const COORDINATOR_SWARM_TOOLS: readonly Tool[] = [
   SPAWN_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
   FINISH_SCAN_PI_TOOL,

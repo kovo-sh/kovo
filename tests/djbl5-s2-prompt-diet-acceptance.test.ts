@@ -1,13 +1,13 @@
 /**
  * DJ-BL5 S2 acceptance (Rung 1, hermetic, `$0`): the engine prompt diet, the KV-shared static head, the typed Root
- * footer legend + delta footer, the `wait_for_workers` schema and the session prompt token pins.
+ * footer legend + delta footer, the worker-events legend and the session prompt token pins.
  *
  *   1. every reusable doctrine line rides the run-invariant static head (system prompt, before the per-worker
  *      `Your area` / `Worker id`); the opening tail is a one-line kicker; the deleted hunting hints are gone;
  *   2. `renderRootProgressLegend()` documents every `RootFooterKey` the footer renders (1:1, compile-time exhaustive);
  *   3. the Root footer delta: a session's first footer carries every segment (minus the duplicate `left` runway),
  *      later ones only changed segments, a dropped segment reads `<key>=none`;
- *   4. the `wait_for_workers` schema documents every `SwarmWaitResult` field;
+ *   4. the `spawn_worker` schema documents every row and field of a `[worker events]` push;
  *   5. the token pins hold, through the real script process;
  *   6. the live Flash eval (`scripts/flash-dx-evals/decision-points.mts`) asks its Root decisions under exactly the
  *      dieted prompt: live static head, one-line tail, no deleted hint.
@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootProgressLegend,
   ROOT_FOOTER_KEYS,
@@ -28,7 +28,8 @@ import {
   rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import type { SwarmWaitResult } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import type { RootEventPush } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { renderWorkerEvents } from '../src/server/engine/coding-swarm/root-session.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
@@ -314,17 +315,37 @@ describe('typed Root footer legend + delta footer', () => {
   })
 })
 
-test('wait_for_workers documents every SwarmWaitResult field', () => {
-  const fields: Record<keyof SwarmWaitResult, true> = {
-    wokeOn: true,
-    reports: true,
-    workers: true,
-    openLeadCount: true,
-    openLeads: true,
-    hostSummary: true,
+test('spawn_worker documents every row and field of a [worker events] push', () => {
+  const counts = { turns: 1, wireHops: 2, proves: 0, confirmed: 0, elapsedSec: 3 }
+  const live = { workerId: 'w2', area: 'src/b', status: 'running', ...counts } as const
+  const push: RootEventPush = {
+    batchId: 'e1',
+    reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],
+    workers: [live],
+    quietWorkers: [{ workerId: 'w2', silentSec: 300 }],
+    openLeads: [
+      {
+        ...{ seq: 1, workerId: 'w1', targetArea: 'src/a', text: 'no owner check' },
+        ...{ origin: null, route: null, oracle: null },
+      },
+    ],
+    frontier: {
+      untriedServedWrites: ['POST /a'],
+      unreadSiblingDirs: [
+        { dir: 'src/a/', unreadCount: 1, sample: 'src/a/b.ts', served2xxRoutes: 0 },
+      ],
+      unprovedServedReads: [],
+      singlePersonaServedOps: [],
+    },
   }
-  for (const field of Object.keys(fields))
-    assert.ok(WAIT_FOR_WORKERS_PI_TOOL.description.includes(field), field)
+  const [head, ...rows] = renderWorkerEvents(push).split('\n')
+  assert.equal(head, '[worker events e1] reports=1 running=1')
+  const names = rows.map(row => /^\w+/.exec(row)![0])
+  assert.deepEqual(names, ['report', 'quiet_worker', 'running', 'open_lead', 'frontier'])
+  const { description } = SPAWN_WORKER_PI_TOOL
+  const fields = [push.reports[0]!, push.frontier, push.frontier.unreadSiblingDirs[0]!]
+  for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])
+    assert.ok(description.includes(word), word)
 })
 
 test('the live Flash eval asks its Root decisions under the dieted prompt', () => {

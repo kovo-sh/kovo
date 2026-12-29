@@ -25,10 +25,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  SwarmWorkerPool,
-  type SwarmWorkerReport,
-} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -49,7 +46,8 @@ import {
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
+import type { SettledWorkerReport } from '../src/server/engine/coding-swarm/root-worker-events.ts'
+import { nextReports } from './helpers/worker-events.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
@@ -335,14 +333,12 @@ function settlementPool(deadlineMs: () => number | null) {
     settledWithAbortedCaller: () => settledWithAbortedCaller,
     rejectedOnAbort: () => rejectedOnAbort,
   }
-  const report = async (): Promise<SwarmWorkerReport> => {
+  const report = async (): Promise<SettledWorkerReport> => {
     await pool.drain()
-    const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-      reports: SwarmWorkerReport[]
-    }
+    const [settled] = await nextReports(pool, run.signal)
     pool.dispose()
     board.dispose()
-    return raw.reports[0]!
+    return settled!
   }
   return {
     pool,

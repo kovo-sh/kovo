@@ -22,7 +22,7 @@ import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-s
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -79,7 +79,7 @@ function rootOver(dirs: readonly string[]) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 4,

@@ -1,7 +1,7 @@
 /**
- * `wait_for_workers` open leads are delta-only (`<5s`, `$0`): each wake reports the `kovo-board lead` notes posted
- * since the previous wake, plus the live `openLeadCount`, so worker spawns / stops never re-emit an unclaimed lead and a
- * steady-state wake carries zero lead rows; a lead whose claim was given back is listed again. No count cap: every new
+ * The Root's open leads are delta-only (`<5s`, `$0`): each push reports the `kovo-board lead` notes posted
+ * since the previous one, plus the live `openLeadCount`, so worker spawns / stops never re-emit an unclaimed lead and a
+ * steady-state push carries zero lead rows; a lead whose claim was given back is listed again. No count cap: every new
  * lead is reported once.
  */
 import assert from 'node:assert/strict'
@@ -20,7 +20,7 @@ import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
-/** An idle pool (no running child: every `wait()` returns at once) over a fresh board. */
+/** An idle pool (no running child) over a fresh board. */
 function idlePool() {
   const controller = new AbortController()
   const board = new SwarmBoard(() => {})
@@ -62,34 +62,34 @@ function idlePool() {
     pool.dispose()
     board.dispose()
   }
-  return { pool, board, signal: controller.signal, counters, close }
+  return { pool, board, counters, close }
 }
 
-describe('wait_for_workers: delta-only open leads', () => {
-  it('reports each newly posted lead once, with the running total', { timeout: 2000 }, async () => {
-    const { pool, board, signal, counters, close } = idlePool()
+describe('delta-only open leads', () => {
+  it('reports each newly posted lead once, with the running total', () => {
+    const { pool, board, counters, close } = idlePool()
     try {
       board.postLead('w9', 'billing', 'billing lead', { kind: 'model_authored' })
       board.postLead('w9', 'web', 'web lead', { kind: 'model_authored' })
-      const wake1 = await pool.wait(signal)
-      assert.equal(wake1.openLeadCount, 2)
+      const push1 = pool.events.openLeadsDelta()
+      assert.equal(push1.openLeadCount, 2)
       assert.deepEqual(
-        wake1.openLeads.map(l => l.text),
+        push1.openLeads.map(l => l.text),
         ['billing lead', 'web lead'],
       )
 
-      const wake2 = await pool.wait(signal)
-      assert.equal(wake2.openLeadCount, 2, 'the Root always knows how many leads are open')
-      assert.deepEqual(wake2.openLeads, [], 'an unchanged lead is never re-emitted')
+      const push2 = pool.events.openLeadsDelta()
+      assert.equal(push2.openLeadCount, 2, 'the Root always knows how many leads are open')
+      assert.deepEqual(push2.openLeads, [], 'an unchanged lead is never re-emitted')
 
       // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
       board.recordWorkerLifecycle('w5', { phase: 'spawned', area: 'billing' })
       board.recordWorkerLifecycle('w5', { phase: 'stopped', cause: FINISHED })
       board.postLead('w9', 'docs', 'docs lead', { kind: 'model_authored' })
-      const wake3 = await pool.wait(signal)
-      assert.equal(wake3.openLeadCount, 3)
+      const push3 = pool.events.openLeadsDelta()
+      assert.equal(push3.openLeadCount, 3)
       assert.deepEqual(
-        wake3.openLeads.map(l => l.text),
+        push3.openLeads.map(l => l.text),
         ['docs lead'],
         'only the new lead; worker lifecycle never re-emits an earlier one',
       )
@@ -97,10 +97,10 @@ describe('wait_for_workers: delta-only open leads', () => {
 
       // Claimed: not open. Its holder stops without settling it: open again, so listed again.
       board.leads.claim(1, 'w6', { readWire: cursor => ({ rows: [], cursor }) })
-      const held = await pool.wait(signal)
+      const held = pool.events.openLeadsDelta()
       assert.deepEqual([held.openLeadCount, held.openLeads.length], [2, 0])
       board.recordWorkerLifecycle('w6', { phase: 'stopped', cause: FINISHED })
-      const givenBack = await pool.wait(signal)
+      const givenBack = pool.events.openLeadsDelta()
       assert.equal(givenBack.openLeadCount, 3)
       assert.deepEqual(
         givenBack.openLeads.map(l => l.text),
@@ -111,17 +111,17 @@ describe('wait_for_workers: delta-only open leads', () => {
     }
   })
 
-  it('has no count cap: every newly opened lead is reported once', { timeout: 2000 }, async () => {
-    const { pool, board, signal, close } = idlePool()
+  it('has no count cap: every newly opened lead is reported once', () => {
+    const { pool, board, close } = idlePool()
     try {
       for (let i = 0; i < 15; i++)
         board.postLead('w9', `area${i}`, `lead ${i}`, { kind: 'model_authored' })
-      const wake1 = await pool.wait(signal)
-      assert.equal(wake1.openLeads.length, 15)
-      assert.equal(wake1.openLeadCount, 15)
-      const wake2 = await pool.wait(signal)
-      assert.equal(wake2.openLeads.length, 0)
-      assert.equal(wake2.openLeadCount, 15)
+      const push1 = pool.events.openLeadsDelta()
+      assert.equal(push1.openLeads.length, 15)
+      assert.equal(push1.openLeadCount, 15)
+      const push2 = pool.events.openLeadsDelta()
+      assert.equal(push2.openLeads.length, 0)
+      assert.equal(push2.openLeadCount, 15)
     } finally {
       close()
     }

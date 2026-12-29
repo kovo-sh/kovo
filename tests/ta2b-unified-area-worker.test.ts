@@ -31,7 +31,6 @@ function rootHarness(agents = 4) {
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -68,12 +67,11 @@ function rootHarness(agents = 4) {
 }
 
 describe('no auto-prover queue', () => {
-  it('board leads launch nothing across footers, waits and a finish, and take no slot', async () => {
+  it('board leads launch nothing across footers and a finish, and take no slot', async () => {
     const h = rootHarness()
     for (let i = 0; i < 25; i++) h.post(`flaw ${i}`)
     assert.match(h.root.hostFacts(), / active_children=0 open_leads=25 .* idle_worker_slots=3 /)
     assert.doesNotMatch(h.root.hostFacts(), /prover|finder|queued/)
-    await h.call('wait_for_workers', {})
     assert.deepEqual(h.launched, [])
     assert.equal(await h.call('finish_scan', { disposition: 'verified', summary: 'x' }), 'finished')
     assert.deepEqual(h.launched, [])

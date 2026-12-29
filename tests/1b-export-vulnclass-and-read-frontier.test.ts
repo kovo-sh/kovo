@@ -2,7 +2,7 @@
  * Two stored / witnessed facts that reach their reader whole (< 5s, `$0`), over the real `Store`, surface ledger, adapter
  * and Root orchestrator:
  *   - a judged lead export (`leads.json` and the RPC) carries its backing lead's stored `vulnClass`;
- *   - every `wait_for_workers` result names the unproved served reads and the single-persona-only served operations beside
+ *   - every `[worker events]` push names the unproved served reads and the single-persona-only served operations beside
  *     the unproved served writes, and none of them holds a `finish_scan`.
  */
 import assert from 'node:assert/strict'
@@ -18,18 +18,17 @@ import {
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { renderWorkerEventsLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { JudgedAssessmentRecord } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
 import { Store } from '../src/server/store.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { pushedFrontier } from './helpers/worker-events.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const A = 'http://app-a.test'
@@ -114,11 +113,6 @@ function rootOver() {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, hostSummary) => ({
-      text: JSON.stringify({ hostSummary: hostSummary() }),
-      reports: 0,
-      openLeads: 0,
-    }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -150,37 +144,35 @@ function rootOver() {
       type: 'function',
       function: { name, arguments: JSON.stringify(args) },
     })
-  const frontier = async () => {
-    const out = await call('wait_for_workers', {})
-    assert.ok(out.kind === 'output')
-    const s = JSON.parse(out.text).hostSummary as RootHostSummary
+  const frontier = () => {
+    const s = pushedFrontier(root)
     return {
       writes: s.untriedServedWrites,
       reads: s.unprovedServedReads,
       single: s.singlePersonaServedOps,
     }
   }
-  return { answer, judge, call, frontier }
+  return { answer, judge, call, frontier, root }
 }
 
-describe('the wait_for_workers read frontier', () => {
+describe('the pushed read frontier', () => {
   it('names unproved served reads and single-persona-only operations until judged, and holds nothing', async () => {
     const { answer, judge, call, frontier } = rootOver()
-    assert.deepEqual(await frontier(), { writes: [], reads: [], single: [] })
+    assert.deepEqual(frontier(), { writes: [], reads: [], single: [] })
     answer('GET /orders/7', 'mia', 200)
     answer('GET /orders/7', 'max', 403)
     for (const persona of ['mia', 'max']) answer('GET /reports', persona, 200)
     answer('PATCH /orders/7', 'mia', 200)
     answer('GET /refused', 'mia', 403)
     answer('GET /missing', 'mia', 404)
-    assert.deepEqual(await frontier(), {
+    assert.deepEqual(frontier(), {
       writes: ['PATCH /orders/:id'],
       reads: ['GET /reports', 'GET /orders/:id'],
       single: ['GET /orders/:id', 'PATCH /orders/:id'],
     })
     judge('GET /orders/7', 'mia')
     judge('GET /reports', 'mia')
-    assert.deepEqual(await frontier(), {
+    assert.deepEqual(frontier(), {
       writes: ['PATCH /orders/:id'],
       reads: ['GET /reports'],
       single: ['PATCH /orders/:id'],
@@ -189,17 +181,16 @@ describe('the wait_for_workers read frontier', () => {
     assert.deepEqual(await call('finish_scan', done), { kind: 'finished', ...done })
   })
 
-  it('never pairs a fork answer with a live one', async () => {
+  it('never pairs a fork answer with a live one', () => {
     const { answer, frontier } = rootOver()
     answer('GET /orders/7', 'mia', 200)
     answer('GET /orders/7', 'max', 200, { kind: 'fork', forkId: 'f1' })
-    assert.deepEqual((await frontier()).single, ['GET /orders/:id'])
+    assert.deepEqual(frontier().single, ['GET /orders/:id'])
   })
 
-  it('is documented: the tool description names every RootHostSummary field', () => {
-    const { description } = WAIT_FOR_WORKERS_PI_TOOL
-    const [, documented = ''] = /hostSummary is \{([^}]*)\}/.exec(description) ?? []
-    for (const field of Object.keys(noHostSummary()))
-      assert.match(documented, new RegExp(`\\b${field}\\b`))
+  it('is documented: the legend names every frontier list', () => {
+    const legend = renderWorkerEventsLegend()
+    for (const list of Object.keys(pushedFrontier(rootOver().root)))
+      assert.ok(legend.includes(`${list} (`), list)
   })
 })

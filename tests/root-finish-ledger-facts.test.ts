@@ -36,7 +36,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLE = 'cross_tenant_read'
@@ -126,7 +126,7 @@ function harness(
     forbiddenShare: () => share,
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     refusedWrites: () =>
       Array.from({ length: refused }, (_, i) => ({ method: 'POST', pathTemplate: `/api/o${i}` })),
     spendUsd: () => 4,

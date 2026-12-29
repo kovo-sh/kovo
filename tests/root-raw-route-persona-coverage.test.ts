@@ -2,7 +2,7 @@
  * Raw route coverage for the Root (Rung 1, hermetic, `$0`, < 5s):
  *
  *   - `RunSurfaceAdapter.coverage()` lists every named and sent operation once, with its raw answers; a prove retires none;
- *   - the footer and every `wait_for_workers` result carry the live route count and the `route-coverage.json` path;
+ *   - the footer carries the live route count and the `route-coverage.json` path;
  *   - `finish_scan` is accepted on the first call with every list open (zero forced continue, zero turn/phase gate).
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -19,7 +19,6 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   RunSurfaceAdapter,
@@ -135,17 +134,12 @@ describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
 
 function rootOf(routes: RouteCoverageFacts) {
   const counters: string[] = []
-  const summaries: RootHostSummary[] = []
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, hostSummary) => {
-      summaries.push(hostSummary())
-      return { text: '{}', reports: 0, openLeads: 0 }
-    },
     provesRun: () => ({ authz: 5, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -178,7 +172,7 @@ function rootOf(routes: RouteCoverageFacts) {
       type: 'function',
       function: { name, arguments: JSON.stringify(args) },
     })
-  return { root, counters, summaries, call }
+  return { root, counters, call }
 }
 
 const OPEN: RouteCoverageFacts = {
@@ -193,7 +187,7 @@ const OPEN: RouteCoverageFacts = {
 
 describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {
   it('carries the live route count, the file path and the open work, never a route no one was served', async () => {
-    const { root, summaries, call } = rootOf(OPEN)
+    const { root } = rootOf(OPEN)
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
     await root.flushRouteCoverage()
@@ -205,26 +199,6 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 
-    await call('wait_for_workers', { waitSec: 1 })
-    assert.deepEqual(summaries, [
-      {
-        activeChildren: 0,
-        maxChildren: 2,
-        liveRoutes: 1,
-        getOnlyPaths: 0,
-        unsentAllowedPaths: 0,
-        routeCoverageFile: '/kovo-shared/route-coverage.json',
-        verbsSent: {},
-        spendUsd: 0.5,
-        budgetUsd: 2,
-        secondsLeft: 480,
-        openWork: null,
-        untriedServedWrites: [],
-        unreadSiblingDirs: [],
-        unprovedServedReads: [],
-        singlePersonaServedOps: [],
-      },
-    ])
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')), OPEN)
   })
 

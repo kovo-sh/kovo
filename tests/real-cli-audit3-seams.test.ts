@@ -202,9 +202,9 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
   it('a worker that dies unconfirmed gives its lead back, and the Root settles it', async t => {
     const { vulnerable, clean } = await scanTwins(t, CRASHED_WORKER, 1)
     for (const s of [vulnerable, clean]) {
-      const root = s.outputs.root.join('\n')
-      assert.match(root, /"workerId": "w1"[^}]*"status": "empty_response"[^}]*"confirmed": 0/)
-      assert.doesNotMatch(root, /"workerId": "w2"/, 'the host starts nobody on it')
+      const pushed = s.outputs.events.join('\n')
+      assert.match(pushed, /"workerId":"w1"[^}]*"status":"empty_response"[^}]*"confirmed":0/)
+      assert.doesNotMatch(pushed, /"workerId":"w2"/, 'the host starts nobody on it')
       // The post and w1's claim wake nobody: the Root first reads the lead w1 gave back, then holds it to the end.
       const states = openLeadsOf(s.outputs.progress)
       const changes = states.filter((n, i) => n !== states[i - 1])

@@ -99,7 +99,6 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     stopWorker: () => 'not_running',
     activeChildren: () => 1,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -314,7 +313,7 @@ describe('RunStopGate deadline timer + bounded SwarmWorkerPool.drain()', () => {
       }
       if (turn === 0)
         return reply('fan out', [['spawn_worker', { area: 'src/api', brief: 'probe' }]])
-      return reply('wait', [['wait_for_workers', {}]])
+      return reply('Waiting for the worker.')
     })
     const { rt, counters } = runtime(llm)
     const startedAt = Date.now()

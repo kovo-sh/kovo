@@ -11,13 +11,14 @@
  *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-area lifecycle), counted as
  *     `coding_swarm.board.scoped_delivery`;
  *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker` /
- *     `stop_worker` are concurrent (several spawns in one turn fan out together), `wait_for_workers` / `finish_scan`
- *     stay ordered barriers; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
+ *     `stop_worker` are concurrent (several spawns in one turn fan out together), `finish_scan`
+ *     stays an ordered barrier; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
  *   - read boundary: `acknowledgeRoleDeliveries` tells the Root's orchestrator a turn was served with every earlier
- *     tool result in context (`noteRoleToolResult` / `wait_for_workers` deliveries: an unread one holds `finish_scan`);
+ *     tool result in context (`noteRoleToolResult`: an unread one holds `finish_scan`);
  *   - `kovo-run`: every session runs the full Script API; the Root's own rounds count
  *     `coding_swarm.root.direct_kovo_run`;
- *   - worker events: settled reports and silent workers are pushed as one `user` message (`renderWorkerEvents`);
+ *   - worker events: settled reports and silent workers are pushed as one `user` message with the run's frontier
+ *     lists (`renderWorkerEvents`);
  *   - narration: a tool-less Root reply is NEVER terminal (`afterReply`): it yields to running workers (the session parks
  *     until one has something for it), else one `[host notice]` fact line is appended; a child's first prose-only reply
  *     is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
@@ -31,15 +32,18 @@ import {
   MESSAGE_WORKER_PI_TOOL,
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
 } from './coordinator-tool-surface.ts'
-import type { RootDecisionSink, RootOrchestrator } from './root-orchestration.ts'
+import type {
+  RootDecisionSink,
+  RootEventPush,
+  RootEventsPort,
+  RootOrchestrator,
+} from './root-orchestration.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
   type RootFooterDeltaState,
 } from './root-finish-telemetry.ts'
-import type { PendingWorkerEventBatch, RootWorkerEventsPort } from './root-worker-events.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   ROOT_ONLY_LEAD_AREA,
@@ -189,7 +193,7 @@ export function unseenBoardEvents(
  * Root control scheduling: `spawn_worker` / `message_worker` / `stop_worker` settle synchronously inside the
  * orchestrator (slot check, attempt-slot claim and launch / board post / child abort run without an await,
  * ids assigned in call-index order), so a turn's spawns fan
- * out together; `wait_for_workers` and `finish_scan` are ordered barriers (one at its index). An unknown name settles
+ * out together; `finish_scan` is an ordered barrier (at its index). An unknown name settles
  * as the orchestrator's usage error (ordered). Every non-control call keeps the bash scheduling.
  */
 function rootControlScheduling(name: string): ToolCallScheduling {
@@ -198,7 +202,6 @@ function rootControlScheduling(name: string): ToolCallScheduling {
     case MESSAGE_WORKER_PI_TOOL.name:
     case STOP_WORKER_PI_TOOL.name:
       return 'concurrent'
-    case WAIT_FOR_WORKERS_PI_TOOL.name:
     case FINISH_SCAN_PI_TOOL.name:
     default:
       return 'ordered'
@@ -309,7 +312,7 @@ export function narrationNotice(role: SwarmSessionRole): string | null {
 }
 
 /** The Root's worker events; `null` for a sub-worker, which has no workers. */
-export function workerEventsOf(role: SwarmSessionRole): RootWorkerEventsPort | null {
+export function workerEventsOf(role: SwarmSessionRole): RootEventsPort | null {
   switch (role.kind) {
     case 'root':
       return role.orchestrator.workerEvents
@@ -348,13 +351,14 @@ export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal)
     await role.orchestrator.workerEvents.parkUntilEvent(signal)
 }
 
-/** One batch as the Root reads it: a count line, then one fact per line (reports whole, never cut). */
-export function renderWorkerEvents(b: PendingWorkerEventBatch): string {
+/** One push as the Root reads it: a count line, then one fact per line (reports and lists whole, never cut). */
+export function renderWorkerEvents(b: RootEventPush): string {
   return [
     `[worker events ${b.batchId}] reports=${b.reports.length} running=${b.workers.length}`,
     ...b.reports.map(r => `report ${JSON.stringify(r)}`),
     ...b.quietWorkers.map(q => `quiet_worker=${q.workerId} silent_sec=${q.silentSec}`),
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
+    `frontier ${JSON.stringify(b.frontier)}`,
   ].join('\n')
 }

@@ -5,7 +5,8 @@
  *   - a settled worker's report is pushed exactly once per conversation, survives both checkpoint kinds and an
  *     empty-response reset until a turn acted on it, and holds `finish_scan` until then;
  *   - a confirmation, a board note and a 300 s silence wake a parked Root; a fact and a lead do not;
- *   - an abort and a spent budget release the park; a Root without workers never parks.
+ *   - an abort and a spent budget release the park; a Root without workers never parks;
+ *   - there is no wait tool: spawn, sleep, push with the frontier lists, second wave, finish; older records still parse.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -25,6 +26,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { callResultSchema } from '../src/server/observability/loop-call-facts.ts'
 import { UNRECORDED_AGENT } from '../src/server/observability/loop-timeline.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
@@ -79,6 +81,7 @@ async function until(what: string, done: () => boolean): Promise<void> {
 
 interface Served {
   readonly id: string
+  readonly tools: readonly string[]
   readonly messages: readonly string[]
 }
 /** Answers the `n`-th (0-based) request of one agent, across its checkpoint resets. */
@@ -109,7 +112,11 @@ function start(w: World) {
     async complete(req) {
       const { id } = req.conversation!
       const n = served.filter(s => agentOf(s.id) === agentOf(id)).length
-      served.push({ id, messages: req.messages.map(m => JSON.stringify(m)) })
+      served.push({
+        id,
+        messages: req.messages.map(m => JSON.stringify(m)),
+        tools: (req.tools ?? []).map(t => t.function.name),
+      })
       const script = agentOf(id) === ROOT ? w.root : w.workers?.[id]
       assert.ok(script, `no script for ${id}`)
       const stopped = new Promise<never>((_, reject) => {
@@ -255,7 +262,7 @@ describe('event-driven Root', () => {
     })
     await run.result
     assert.equal(run.roots().length, 3)
-    assert.match(run.added(2), /not delivered yet \(active_children=0 uncollected_reports=1;/)
+    assert.match(run.added(2), /not delivered yet \(active_children=0 uncollected_reports=1\)/)
     assert.match(run.added(2), /REPORT w1/)
     assert.equal(run.c('root.parked'), 0, 'an uncollected report never parks')
     assert.equal(run.c('root.finish.inconclusive'), 1)
@@ -507,6 +514,54 @@ describe('event-driven Root', () => {
       'the worker exits on its refused turn; the Root stops too',
     )
     assert.equal(broke.c('stop_gate.usd_budget'), 1)
+  })
+
+  it('(9) a wave, a $0 sleep, a push with the frontier, a second wave and a finish, with no wait tool', async () => {
+    const exits = [gate(), gate()]
+    const run = start({
+      root: n => {
+        if (n === 0) return reply('', [spawn('src/a')])
+        if (n === 2) return reply('', [spawn('src/b')])
+        return n < 4 ? reply('Waiting.') : reply('', [FINISH])
+      },
+      workers: {
+        w1: reportsAfter(exits[0]!.opened, 'REPORT w1'),
+        w2: reportsAfter(exits[1]!.opened, 'REPORT w2'),
+      },
+    })
+    for (const [i, exit] of exits.entries()) {
+      await until(`park ${i + 1}`, () => run.c('root.parked') === i + 1)
+      exit.open()
+    }
+    await run.result
+    assert.equal(run.roots().length, 5)
+    for (const { tools } of run.roots())
+      assert.deepEqual(tools, [
+        ...['bash', 'spawn_worker', 'message_worker', 'stop_worker', 'finish_scan'],
+      ])
+    for (const [turn, id] of [
+      [2, 'w1'],
+      [4, 'w2'],
+    ] as const) {
+      const push = pushesIn(run.roots()[turn]!).at(-1)!
+      const { content } = JSON.parse(push) as { content: string }
+      const rows = content.split('\n')
+      assert.ok(rows[1]!.startsWith(`report {"workerId":"${id}"`), content)
+      assert.deepEqual(JSON.parse(rows.at(-1)!.replace(/^frontier /, '')), {
+        untriedServedWrites: [],
+        unreadSiblingDirs: [],
+        unprovedServedReads: [],
+        singlePersonaServedOps: [],
+      })
+    }
+    assert.equal(run.c('root.finish.inconclusive'), 1)
+    assert.equal(run.c('root.finish.refused_children_in_flight'), 0)
+    assertKvPrefix(run.roots())
+  })
+
+  it('a recorded wait_for_workers result of an older run still parses', () => {
+    const row = { kind: 'delivered', reports: 1, openLeads: 2 }
+    assert.deepEqual(callResultSchema.parse(row), row)
   })
 
   it('a Root without workers never parks: its reply is answered at once and the scan stays open', async () => {

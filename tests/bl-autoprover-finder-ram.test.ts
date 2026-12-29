@@ -29,7 +29,7 @@ import {
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
 const NOW = 1_000_000
@@ -81,7 +81,7 @@ function providerOver(t: TestContext, repo: boolean) {
 function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
   const running: RootWorkerSpec[] = []
   const host: RootOrchestrationHost = {
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     launch: spec => void running.push(spec),
     isRunning: id => running.some(s => s.workerId === id),
     stopWorker: () => 'not_running',

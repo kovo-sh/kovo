@@ -48,7 +48,7 @@ function assertScan(s: Scan, tiers: Tiers): void {
   assert.equal(s.exitCode, tiers.tier1 > 0 ? 2 : 0, s.report)
 
   assert.match(s.outputs.explored.join('\n'), /posted lead #\d+ for area server\.js/, s.report)
-  assert.match(s.outputs.root.join('\n'), /"workerId": "w1",\s*"area": "server\.js"/)
+  assert.match(s.outputs.events.join('\n'), /^report \{"workerId":"w1","area":"server\.js"/m)
   assert.equal(s.counter('coding_swarm.root.spawn'), 1, 'the worker that posted the lead proved it')
   assert.equal(s.counter('coding_swarm.board.lead_claimed'), 1, s.report)
   assert.equal(s.outputs.proved.length, 1, s.report)

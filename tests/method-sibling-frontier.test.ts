@@ -252,7 +252,6 @@ describe('through the real engine and wire', () => {
     ].join('\n')
     const calls: readonly (readonly [string, object])[] = [
       ['bash', { command: 'kovo-run', stdin }],
-      ['wait_for_workers', { waitSec: 1 }],
       ['bash', { command: 'cat /kovo-shared/route-coverage.json' }],
       ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
     ]
@@ -286,8 +285,10 @@ describe('through the real engine and wire', () => {
       signal: undefined,
     })
     assert.ok(
-      texts.some(c => /"getOnlyPaths": [1-9]\d*,\s*"unsentAllowedPaths": 1,/.test(c)),
-      'the wait summary carries both counts',
+      texts.some(c =>
+        /^\[host progress\].* get_only_paths=[1-9]\d* unsent_allowed_methods=1 /.test(c),
+      ),
+      'the footer carries both counts',
     )
     const spill = texts.find(c => c.includes('"unsent_allowed_methods": ['))
     assert.ok(spill, 'route-coverage.json reads back')

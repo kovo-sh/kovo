@@ -190,7 +190,6 @@ describe('the production Root', () => {
         bash('kovo-board open'),
         bash(`kovo-board claim 'GET /${word(1)}'`),
         bash('kovo-board open'),
-        ['wait_for_workers', {}],
         ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
       ],
       undefined,
@@ -212,8 +211,7 @@ describe('the production Root', () => {
     assert.match(results[1] ?? '', /claimed GET \/\S+ @\S+ observed_wire=/)
     assert.equal(stateOf(results[2], names[1]!), 'held_by_you')
     assert.equal(stateOf(results[2], names[2]!), 'open')
-    assert.doesNotMatch(results[3] ?? '', /unownedOperations/)
-    assert.equal(seen.length, 5, 'finish_scan is accepted on its first call')
+    assert.equal(seen.length, 4, 'finish_scan is accepted on its first call')
   })
 })
 

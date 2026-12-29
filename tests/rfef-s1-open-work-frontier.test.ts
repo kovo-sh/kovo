@@ -1,8 +1,8 @@
 /**
  * Open work the Root can finish (Rung 1, `$0`, < 5s, no LLM): `open_work` counts only what an action retires, over the
- * real surface ledger, Tree-sitter code graph, source-route sink, footer delta, `wait_for_workers` summary and
+ * real surface ledger, Tree-sitter code graph, source-route sink, footer delta, worker-events push and
  * `finish_scan` dispatch.
- *   - it repeats every turn as counts alone while anything is left, and the wait summary names the rows once;
+ *   - it repeats every turn as counts alone while anything is left, and each worker-events push names the rows;
  *   - one prove attempt retires a write, reading a file retires it, and served reads never hold it open;
  *   - nothing here gates: `finish_scan` is accepted on its first call either way.
  */
@@ -17,10 +17,8 @@ import {
   readCodeGraphIndex,
   stageCodeGraph,
 } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
-import {
-  FINISH_SCAN_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
-} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { FINISH_SCAN_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { renderWorkerEventsLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -29,7 +27,6 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
@@ -37,6 +34,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { ROOT_RUNWAY_FRAMING } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { pushedFrontier } from './helpers/worker-events.ts'
 
 const A = 'http://app-a.test'
 const CLASS = (name: string) => `<?php\nclass ${name} {\n  function run() { return 1; }\n}\n`
@@ -109,11 +107,6 @@ async function rootOver(t: TestContext, files = FILES) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, hostSummary) => ({
-      text: JSON.stringify({ hostSummary: hostSummary() }),
-      reports: 0,
-      openLeads: 0,
-    }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -160,11 +153,7 @@ async function rootOver(t: TestContext, files = FILES) {
       footer = next.state
       return next.text
     },
-    summary: async (): Promise<RootHostSummary> => {
-      const out = await call('wait_for_workers', {})
-      assert.ok(out.kind === 'output')
-      return JSON.parse(out.text).hostSummary
-    },
+    frontier: () => pushedFrontier(root),
   }
 }
 
@@ -183,8 +172,8 @@ async function appA(t: TestContext) {
 }
 
 describe('open_work', () => {
-  it('repeats its counts every turn while work is left, and the wait summary names the rows', async t => {
-    const { adapter, progress, summary, finish } = await appA(t)
+  it('repeats its counts every turn while work is left, and the pushed frontier names the rows', async t => {
+    const { adapter, progress, frontier, finish } = await appA(t)
     const counts = 'untried_2xx_writes=1 unread_siblings=3 in 2 dirs'
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), counts)
     for (let turn = 0; turn < 3; turn += 1) {
@@ -192,8 +181,7 @@ describe('open_work', () => {
       assert.ok(line.includes(` open_work(${counts})`), line)
       assert.ok(!/modules|\.php|\/invoices|\/accounts/.test(line), line)
     }
-    const s = await summary()
-    assert.equal(s.openWork, counts)
+    const s = frontier()
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
     assert.deepEqual(s.unreadSiblingDirs, [
       { dir: 'modules/Accounts/', unreadCount: 1, sample: UNREAD[0], served2xxRoutes: 1 },
@@ -203,7 +191,7 @@ describe('open_work', () => {
   })
 
   it('is gone after one prove attempt and the three reads, with served reads still unproved', async t => {
-    const { adapter, prove, read, progress, summary, finish } = await appA(t)
+    const { adapter, prove, read, progress, frontier, finish } = await appA(t)
     assert.match(progress(), / open_work\(/)
     prove('POST /invoices', 'mia', UNARMED, 'missing_host_victim_canary')
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), 'unread_siblings=3 in 2 dirs')
@@ -211,10 +199,10 @@ describe('open_work', () => {
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), null)
     assert.match(progress(), / open_work=none$/, 'the drop is stated once')
     assert.doesNotMatch(progress(), /open_work/)
-    const s = await summary()
+    const s = frontier()
     assert.deepEqual(
-      [s.openWork, s.untriedServedWrites, s.unreadSiblingDirs, s.unprovedServedReads],
-      [null, [], [], ['GET /invoices']],
+      [s.untriedServedWrites, s.unreadSiblingDirs, s.unprovedServedReads],
+      [[], [], ['GET /invoices']],
     )
     const { unproved_single_persona_2xx: open } = adapter.coverage()
     assert.deepEqual(
@@ -238,8 +226,8 @@ describe('open_work', () => {
 
 describe('served2xxRoutes', () => {
   const [ACCOUNTS, BILLING] = ['modules/Accounts/', 'modules/Billing/']
-  const servedOf = async (s: Awaited<ReturnType<typeof rootOver>>) =>
-    (await s.summary()).unreadSiblingDirs.map(d => [d.dir, d.served2xxRoutes])
+  const servedOf = (s: Awaited<ReturnType<typeof rootOver>>) =>
+    s.frontier().unreadSiblingDirs.map(d => [d.dir, d.served2xxRoutes])
   const register = (s: Awaited<ReturnType<typeof rootOver>>) =>
     s.register([
       'GET /accounts modules/Accounts/AccountController.php:3',
@@ -253,7 +241,7 @@ describe('served2xxRoutes', () => {
     s.answer('GET /accounts', 'mia', 404)
     s.answer('GET /users', 'mia', 404)
     const before = s.progress()
-    assert.deepEqual(await servedOf(s), [
+    assert.deepEqual(servedOf(s), [
       [ACCOUNTS, 0],
       [BILLING, 0],
     ])
@@ -262,11 +250,11 @@ describe('served2xxRoutes', () => {
       [ACCOUNTS, 0],
       [BILLING, 1],
     ]
-    assert.deepEqual(await servedOf(s), joined, 'path order, the unserved directory first')
+    assert.deepEqual(servedOf(s), joined, 'path order, the unserved directory first')
     s.answer('GET /api/users', 'max', 200)
-    assert.deepEqual(await servedOf(s), joined)
+    assert.deepEqual(servedOf(s), joined)
     s.register(['GET /api/users modules/Billing/InvoiceController.php:3'])
-    assert.deepEqual(await servedOf(s), joined, 'both spellings of one route are one operation')
+    assert.deepEqual(servedOf(s), joined, 'both spellings of one route are one operation')
     for (const line of [before, s.progress()]) {
       assert.ok(line.includes(' open_work(unread_siblings=3 in 2 dirs)'), line)
       assert.doesNotMatch(line, /served2xx|modules/)
@@ -280,16 +268,16 @@ describe('served2xxRoutes', () => {
       [ACCOUNTS, 0],
       [BILLING, 0],
     ]
-    assert.deepEqual(await servedOf(s), none, 'nothing sent')
+    assert.deepEqual(servedOf(s), none, 'nothing sent')
     s.answer('GET /accounts', 'mia', 404)
     s.answer('GET /users', 'mia', 404)
     s.answer('GET /api/users', 'mia', 200)
-    assert.deepEqual(await servedOf(s), none, 'the app named no mount')
+    assert.deepEqual(servedOf(s), none, 'the app named no mount')
   })
 
-  it('is defined in the wait_for_workers description, with what 0 means', () => {
+  it('is defined in the worker-events legend, with what 0 means', () => {
     assert.match(
-      WAIT_FOR_WORKERS_PI_TOOL.description,
+      renderWorkerEventsLegend(),
       /served2xxRoutes: .*; 0: no 2xx answer was joined to the directory, never proof that it is unserved\)/,
     )
   })
@@ -303,6 +291,6 @@ describe('finish wording', () => {
       assert.match(text, /finishing at once is expected/)
       assert.doesNotMatch(text, /never call it early|end the scan early/)
     }
-    assert.match(WAIT_FOR_WORKERS_PI_TOOL.description, /unreadSiblingDirs \(/)
+    assert.match(renderWorkerEventsLegend(), /unreadSiblingDirs \(/)
   })
 })

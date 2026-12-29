@@ -8,18 +8,13 @@ import { test } from 'node:test'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  inertScanRuntimePorts,
-  HOST_ONLY_TEST_WORKSPACES,
-  UNRECORDED_LOOP,
-} from './helpers/inert-scan-runtime-ports.ts'
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import {
   noForkBoot,
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -37,7 +32,7 @@ import type {
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
+import { nextReports } from './helpers/worker-events.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
@@ -89,117 +84,7 @@ test('regex-free board renders a lead without parsing it and refuses use after d
 })
 
 test(
-  'wait_for_workers wakes on the physical heartbeat with live facts',
-  { timeout: 2000 },
-  async () => {
-    const properties = (
-      WAIT_FOR_WORKERS_PI_TOOL.parameters as { properties: Record<string, unknown> }
-    ).properties
-    assert.deepEqual(Object.keys(properties), ['waitSec'])
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-c44-heartbeat-'))
-    const controller = new AbortController()
-    let release!: (value: SwarmLlmResponse) => void
-    const pending = new Promise<SwarmLlmResponse>(resolve => {
-      release = resolve
-    })
-    const llm: SwarmLlmPort = {
-      model: 'fixture',
-      calls: () => 0,
-      spendUsd: () => 0,
-      complete: () => pending,
-    }
-    const rt = {
-      hostRuntime: liveHostRuntime,
-      allowedOrigins: ['http://127.0.0.1:9'],
-      personas: [],
-      repo: null,
-      kernel: {
-        postSourceLead: () => {}, // no durable run board in this harness
-        listOracles: () => [],
-        runProofScript: async () => ({ confirmed: false }),
-      },
-      broker: {
-        send: async () => ({ status: 200, headers: {}, body: '{}' }),
-        factLogCount: () => 0,
-      },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      surface: { read: () => null },
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      loopTimeline: UNRECORDED_LOOP,
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-      workspaces: HOST_ONLY_TEST_WORKSPACES,
-    } as unknown as MinimalSwarmRuntime
-    const board = new SwarmBoard(() => {})
-    const deadline = Date.now() + 180
-    const counters = new Map<string, number>()
-    const pool = new SwarmWorkerPool({
-      rt,
-      llm,
-      board,
-      refusedWrites: new RefusedWriteFrontier(),
-      ledger: createSwarmRunLedger(),
-      target: 'http://127.0.0.1:9/',
-      sessionPrefix: 'c44-test',
-      signal: controller.signal,
-      admitTurn: () => !controller.signal.aborted,
-      budgetUsd: 1,
-      deadlineMs: () => deadline,
-      outage: UNMETERED_OUTAGE,
-      contextWindow: 200_000,
-      toolOutputMaxBytes: 64_000,
-      scratchRoot: dir,
-      counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-      failRun: err => {
-        throw err
-      },
-    })
-    try {
-      // The Root's orchestrator admits a launch: `spawned` recorded before the pool starts it.
-      board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'area' })
-      pool.launch({
-        workerId: 'w1',
-        area: 'area',
-        brief: 'verify',
-        lead: UNANCHORED_LEAD,
-        start: { toolCallId: 'call_1', lead: null },
-      })
-      const result = await pool.wait(controller.signal)
-      assert.deepEqual(result.wokeOn, ['heartbeat'])
-      assert.equal(result.workers[0]?.status, 'running')
-      assert.equal(result.workers[0]?.turns, 0)
-      assert.equal(counters.get('worker.started'), 1)
-      assert.equal(counters.get('worker.settled'), undefined)
-      const early = await pool.wait(controller.signal, 0.01)
-      assert.deepEqual(early.wokeOn, ['heartbeat'])
-      const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-        wokeOn: string[]
-      }
-      assert.deepEqual(raw.wokeOn, ['heartbeat'])
-      await assert.rejects(pool.wait(controller.signal, 0), /positive finite/)
-      assert.match(
-        (await pool.waitForWorkers(-1, noHostSummary)).text,
-        /waitSec must be a positive finite number/,
-      )
-    } finally {
-      controller.abort()
-      release({
-        text: 'done',
-        toolCalls: [],
-        finishReason: 'stop',
-        model: 'fixture',
-        usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
-      })
-      await pool.drain()
-      assert.equal(counters.get('worker.settled'), 1)
-      pool.dispose()
-      board.dispose()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  },
-)
-
-test(
-  'wait_for_workers carries live host-counted wireHops / proves / confirmed on running and settled workers',
+  'the Root is given live host-counted wireHops / proves / confirmed on running and settled workers',
   { timeout: 5000 },
   async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-p27-counters-'))
@@ -326,7 +211,6 @@ test(
       counter: () => {},
       failRun: err => assert.fail(String(err)),
     })
-    type Facts = { workerId: string; wireHops: number; proves: number; confirmed: number }
     try {
       board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
       pool.launch({
@@ -360,12 +244,9 @@ test(
         operationKey: 'GET /y',
         origin: null,
       })
-      const live = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-        workers: Facts[]
-      }
       // explore: 2 exchanges + 3 browser exchanges; one real prove: 3 timeline hops; the dry run counts nothing.
       assert.deepEqual(
-        live.workers.map(({ workerId, wireHops, proves, confirmed }) => ({
+        pool.activeFacts().map(({ workerId, wireHops, proves, confirmed }) => ({
           workerId,
           wireHops,
           proves,
@@ -375,12 +256,8 @@ test(
       )
       release()
       await pool.drain()
-      const settled = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-        reports: (Facts & { status: string })[]
-        workers: Facts[]
-      }
-      assert.deepEqual(settled.workers, [])
-      const [report] = settled.reports
+      assert.deepEqual(pool.activeFacts(), [])
+      const [report] = await nextReports(pool, controller.signal)
       assert.ok(report)
       // Settling never re-adds the worker's own confirmation tally on top of the live board count.
       assert.deepEqual(
