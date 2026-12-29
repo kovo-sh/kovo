@@ -8,7 +8,8 @@
  *
  *   - the decoded protocol operation (`transport` + `opId` from the shared `decodeProtocolRequest` codecs, so an
  *     operation selected by a header such as `Next-Action` is bound, not just the query / body shape);
- *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
+ *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved; a malformed
+ *     percent escape fails closed);
  *   - the request media type (parameters dropped);
  *   - the host-recorded request body, decoded once off the wire text: lossless JSON (spelled leaves; a repeated key
  *     fails closed), else a url-encoded form, else the raw text (a malformed form included; tagged, so no encoding
@@ -22,11 +23,13 @@
  * distinct. Header values and raw text bodies are never rewritten.
  *
  * Fail closed: a missing record, a stored request body whose digest differs from the recorded `bodySha256`
- * (unreadable / truncated), or a JSON body that repeats a key (two readings), yields `null`, and the adapter then forwards no valid arm.
+ * (unreadable / truncated), a JSON body that repeats a key (two readings), or a query with a malformed percent escape
+ * (a lenient decode folds `%E0` and `%E1` to one U+FFFD) yields `null`, and the adapter then forwards no valid arm.
  *
  * Conserved-state readbacks use the same identity plus origin, method and path (a path segment equal to the twin's
  * own token is abstracted too), so every bracketing readback of both twins must name one resource: the twin's own
- * fresh object, or one shared resource that carries no twin token.
+ * fresh object, or one shared resource that carries no twin token. A readback whose query has a malformed escape is named
+ * by that query's verbatim text, so it only ever matches the same bytes.
  */
 import { createHash } from 'node:crypto'
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
@@ -91,6 +94,16 @@ export interface RaceArmRequestIdentity {
   readonly body: RaceArmBody
 }
 
+/** A decoded query, or its verbatim text when a percent escape is malformed or not UTF-8. */
+type RaceQueryReading =
+  | { readonly kind: 'decoded'; readonly pairs: RaceArmRequestIdentity['query'] }
+  | { readonly kind: 'malformed'; readonly rawQuery: string }
+
+/** One recorded request before its query is required to decode. */
+interface RaceRequestReading extends Omit<RaceArmRequestIdentity, 'query'> {
+  readonly query: RaceQueryReading
+}
+
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
 /** A spelled wire-JSON leaf (`readSpelledLeaf`) with the fresh-state token abstracted in string leaves only. */
@@ -133,39 +146,63 @@ function decodeBody(
   return { form }
 }
 
-/**
- * Request identity of one host-recorded race arm, or `null` when its request custody is incomplete. `freshToken` is
- * the twin's own host-attested fresh-state token (`null` when the twins share one state).
- */
-export function raceArmRequestIdentity(
+/** The query decoded as its form body is, with the token abstracted in values only. */
+function readQuery(rawQuery: string, abstract: (v: string) => string): RaceQueryReading {
+  const plane = parseDecodedFormUrlEncodedPlane(rawQuery)
+  if (plane.kind === 'malformed_percent_encoding') return { kind: 'malformed', rawQuery }
+  return { kind: 'decoded', pairs: plane.entries.map(([k, v]) => [k, abstract(v)] as const) }
+}
+
+/** The query with its pairs stably sorted by key (a malformed query keeps its verbatim text). */
+function canonicalQuery(query: RaceQueryReading): RaceQueryReading {
+  if (query.kind === 'malformed') return query
+  return { ...query, pairs: query.pairs.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) }
+}
+
+/** The recorded request read off host custody, or `null` when that custody is incomplete. */
+function readRaceRequest(
   transcript: RaceTranscript,
   exchangeId: string,
   freshToken: string | null,
-): RaceArmRequestIdentity | null {
+): RaceRequestReading | null {
   const req = transcript.get(exchangeId)?.request
   if (!req) return null
   const raw = transcript.requestBody(exchangeId) ?? ''
   if (sha256(raw) !== req.bodySha256) return null
   const abstract = freshTokenAbstraction(freshToken)
   const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
-  const pairs = [...new URLSearchParams(rawQuery)].map(([k, v]) => [k, abstract(v)] as const)
+  const query = readQuery(rawQuery, abstract)
   const mediaType = requestMediaTypeOf(req.headers)
   const body = decodeBody(raw, mediaType, abstract)
   if (body === null) return null
   // The operation decodes from the token-abstracted target, so a twin's own token never splits its opId.
+  const search =
+    query.kind === 'decoded'
+      ? new URLSearchParams(query.pairs.map(([k, v]) => [k, v])).toString()
+      : query.rawQuery
   const { transport, opId } = decodeProtocolRequest({
     origin: req.origin,
     method: req.method,
-    path: `${path.join('/') || '/'}?${new URLSearchParams(pairs.map(([k, v]) => [k, v]))}`,
+    path: `${path.join('/') || '/'}?${search}`,
     headers: req.headers,
     body: raw,
   })
-  return {
-    operation: { transport, opId },
-    query: pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    mediaType,
-    body,
-  }
+  return { operation: { transport, opId }, query: canonicalQuery(query), mediaType, body }
+}
+
+/**
+ * Request identity of one host-recorded race arm, or `null` when its request custody is incomplete or its query does
+ * not decode. `freshToken` is the twin's own host-attested fresh-state token (`null` when the twins share one state).
+ */
+export function raceArmRequestIdentity(
+  transcript: RaceTranscript,
+  exchangeId: string,
+  freshToken: string | null,
+): RaceArmRequestIdentity | null {
+  const reading = readRaceRequest(transcript, exchangeId, freshToken)
+  if (reading === null || reading.query.kind === 'malformed') return null
+  const { operation, query, mediaType, body } = reading
+  return { operation, query: query.pairs, mediaType, body }
 }
 
 /**
@@ -225,8 +262,8 @@ export function raceReadbackTargetIdentity(
   freshToken: string | null,
 ): string | null {
   const req = transcript.get(exchangeId)?.request
-  const identity = raceArmRequestIdentity(transcript, exchangeId, freshToken)
-  if (!req || !identity) return null
+  const reading = readRaceRequest(transcript, exchangeId, freshToken)
+  if (!req || !reading) return null
   const { path } = splitPathAndQuery(req.pathAndQuery, freshToken)
-  return JSON.stringify({ origin: req.origin, method: req.method.toUpperCase(), path, ...identity })
+  return JSON.stringify({ origin: req.origin, method: req.method.toUpperCase(), path, ...reading })
 }
