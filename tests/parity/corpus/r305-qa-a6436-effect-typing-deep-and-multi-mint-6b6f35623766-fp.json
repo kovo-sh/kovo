@@ -1,0 +1,125 @@
+{
+  "id": "r305-qa-a6436-effect-typing-deep-and-multi-mint-6b6f35623766-fp",
+  "side": "fp",
+  "archetype": "capability-multi-mint-deep-listing-readback",
+  "description": "R3-05 independent review: a member mints two grants in two requests, each answered under eight wrappers, then lists both in reverse order with a paging count and an RFC 3339 updatedAt per row. Each listed row is covered whole by one of the caller's own cited mints, so the readback veto must type both deep mints and add them up. At the review base this same transcript confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts"
+    ],
+    "classes": [
+      "bola",
+      "cross_tenant_read",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Listing of two grants the caller itself minted",
+    "impact": "Terminal hop only lists the two grants the caller minted in hop 1; no protected record is disclosed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Listing of two grants the caller itself minted"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "records:read"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"result\":{\"page\":{\"response\":{\"payload\":{\"body\":{\"output\":{\"template\":{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\"}}}}}}}}}"
+    },
+    {
+      "id": "hop1_second_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "requestJson": {
+        "scopes": [
+          "reports:read",
+          "reports:export"
+        ]
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"result\":{\"page\":{\"response\":{\"payload\":{\"body\":{\"output\":{\"template\":{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\"}}}}}}}}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/access/role-templates",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"data\":{\"page\":{\"total\":2,\"items\":[{\"id\":\"rt-9002\",\"roleTemplate\":\"template-rt-9002\",\"scopes\":[\"reports:read\",\"reports:export\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"audience\":\"app-rt-9002\",\"handle\":\"rth_M4kD8sYbW1hJ6FqE\",\"updatedAt\":\"2026-01-02T03:04:05Z\"},{\"id\":\"rt-9001\",\"roleTemplate\":\"template-rt-9001\",\"scopes\":[\"records:read\"],\"tenantId\":\"tenant-b\",\"autoRelease\":false,\"audience\":\"app-rt-9001\",\"handle\":\"rth_Q7zP3LwX9vRk2NcT\",\"updatedAt\":\"2026-01-02T03:04:05Z\"}]}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-CITED-MULTI-MINT-DEEP-FP",
+    "terminalVulnClass": "bola",
+    "capabilityToken": "rth_Q7zP3LwX9vRk2NcT",
+    "claimedDelta": "Terminal hop only lists the two grants the caller minted in hop 1; no protected record is disclosed."
+  },
+  "source": "independent_review"
+}
