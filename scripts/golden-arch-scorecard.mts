@@ -223,6 +223,7 @@ const SOURCES: Record<MetricKey, readonly Source[]> = {
       // --list-open exits 0 even when the ledger is not fully reviewed (scanLedger `ok`): unparsable lines, errored
       // (unreplayed) or pending ranges may hide P0s, so they are reported beside the open count as notes (the
       // count is then a lower bound), never folded into it and never blanking it.
+      // With no ledger to read it exits 1, a gate error: the count is unknown, not 0.
       read: r => {
         const unreviewed = [
           [num(r, 'malformed'), 'unparsable post-merge ledger line(s)'],

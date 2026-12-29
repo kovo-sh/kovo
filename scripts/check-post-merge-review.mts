@@ -10,6 +10,8 @@
  *                                                                       latest outcome is review_error, any review is
  *                                                                       still pending, or the ledger has an unparsable
  *                                                                       line (a blind review never passes: fail closed)
+ *   Both exit 1 and name the path when the ledger is missing or unreadable: a mistyped --ledger / --state-dir, or a
+ *   host without the merge train's state, has reviewed nothing.
  *   ... --fail-on-open --snapshot-pending-wait [--json]                 snapshot the pending review ids at start and
  *                                                                       wait (ledger poll) only for THOSE to resolve;
  *                                                                       reviews started later are ignored (reported as
@@ -61,7 +63,7 @@
  * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
  * A release cut runs `--fail-on-open`, so it fails closed until every post-merge P0 is closed.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
- * P0 left unowned / replay left errors, 2 usage error.
+ * P0 left unowned / replay left errors / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawn } from 'node:child_process'
@@ -75,6 +77,7 @@ import {
   type FoldedReview,
   type LedgerRecord,
   type ReviewStartedRecord,
+  UnreadableLedgerError,
   appendLedger,
   closeFinding,
   findOrphanedReviews,
@@ -82,6 +85,7 @@ import {
   isOpenP0,
   ledgerPath,
   readLedger,
+  readRequiredLedger,
   resolveStateDir,
   reviewBlindness,
   reviewLogPath,
@@ -194,7 +198,7 @@ const brief = (f: FoldedFinding, deferral: FoldedDeferral | null) => ({
  * Scan the ledger: open findings (P0 first), review errors, still-pending reviews. `ok` requires all of them empty:
  * an errored (unreplayed) or pending range was never fully reviewed, so its P0s are unknown, not absent.
  */
-export function scanLedger(file: string, read = readLedger(file)) {
+export function scanLedger(file: string, read = readRequiredLedger(file)) {
   const { records, malformed } = read
   const { findings, reviews, deferrals } = foldLedger(records)
   const withDeferral = (f: FoldedFinding) => brief(f, deferrals.get(f.id) ?? null)
@@ -238,7 +242,7 @@ interface GateScan extends LedgerScan {
  * The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold, plus
  * the closed P0s whose code it may hold without their fix.
  */
-function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
+function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read)
   if (!o.commit) return scan
   const { findings } = foldLedger(read.records)
@@ -292,7 +296,7 @@ async function snapshotPendingScan(o: Opts) {
     statSync(reviewLogPath(o.stateDir, id), { throwIfNoEntry: false })?.mtimeMs ?? null
   let initialPendingIds: string[] | null = null
   for (;;) {
-    const read = readLedger(o.ledger)
+    const read = readRequiredLedger(o.ledger)
     const scan = gateScan(o, read)
     if (!initialPendingIds) {
       initialPendingIds = scan.pending.map(r => r.reviewId)
@@ -629,8 +633,18 @@ export async function main(
     }
     o.commit = release
   }
-  const snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
-  const scan: GateScan = snap ?? gateScan(o)
+  let snap: Awaited<ReturnType<typeof snapshotPendingScan>> | null
+  let scan: GateScan
+  try {
+    snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
+    scan = snap ?? gateScan(o)
+  } catch (e) {
+    if (!(e instanceof UnreadableLedgerError)) throw e
+    const error = e.message
+    if (o.json) out(JSON.stringify({ ok: false, error }))
+    err(`${error} (fails closed)`)
+    return 1
+  }
   if (o.json) out(JSON.stringify(scan))
   else {
     for (const f of scan.open)
