@@ -39,6 +39,7 @@ import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { recordFactResponseBinary } from '../fact-response-custody.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
@@ -179,6 +180,7 @@ export async function sendRecordedWsConversation(
     }
     const res = await send({ ...wire, onQuiesceAdmitted: dispatch.admitted, onRawWs })
     const fact = factLog.recordExchange(wsFactInput(custody, res, plane1, sentAtMs))
+    if (receivedBinary(res, plane1)) recordFactResponseBinary(fact)
     if (dispatch.recorded(fact) === 'recorded_unadmitted') custody.onRecordedUnadmitted(fact)
     return res
   } finally {
@@ -285,6 +287,10 @@ function recordedWsPlanes(res: BrokerWebsocketResult, plane1: BrokerWsRawCapture
     setCookieClipped: folded.clippedNames.has('set-cookie'),
   }
 }
+
+/** Whether the target sent a binary frame: its recorded text is the frame's base64, never the value it held. */
+const receivedBinary = (res: BrokerWebsocketResult, plane1: BrokerWsRawCapture | null): boolean =>
+  (plane1 ?? res).frames.some(f => f.direction === 'received' && f.opcode === 'binary')
 
 function wsFactInput(
   c: WsConversationCustody,

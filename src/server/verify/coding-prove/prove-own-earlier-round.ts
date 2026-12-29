@@ -9,6 +9,8 @@
  *    was written on, a value travels, whole or composed into a longer one. A request the host cannot read (a credential
  *    the script set itself, a lossy body) may carry any, so a round that sent one sets nothing aside. A whole body of no
  *    modeled envelope (a file upload) is read as text: each word of it counts as a value.
+ *  - a hop whose answer the host could not read whole ({@link losesValue}): what it hides may be what travelled. A cookie
+ *    it set is no such value: the re-run set its own, and a round whose script pasted one is unreadable already.
  * A multipart boundary is framing, drawn per send, so two bodies are compared part by part.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -24,6 +26,7 @@ import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import {
   answered,
   composedAround,
+  losesValue,
   newTokens,
   sentBy,
   type Fact,
@@ -237,7 +240,7 @@ function rerunHops(
     used.add(again.fact)
     learn(was, again.fact, first, latest)
     const [sent, resent] = [roundSentBy(was), roundSentBy(again.fact)]
-    if (sent === null || resent === null) return []
+    if (sent === null || resent === null || losesValue(was)) return []
     const text = `${sent.text}\n${answered(was)}`
     const retold = `${resent.text}\n${answered(again.fact)}`
     const travelled = [...values].some(

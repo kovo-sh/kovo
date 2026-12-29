@@ -44,6 +44,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
+import { recordFactResponseBinary } from '../verify/fact-response-custody.ts'
 import { createAttestedBrowserLedgerFeed } from './live-role-denial-alive.ts'
 
 export interface BrowserVisitRecorderDeps {
@@ -129,6 +130,7 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
       const dispatchedAfter = fact && outcome === 'recorded' ? ledger.dispatchedAfterSeq(fact) : 0
       const custody = credentialCustodySnapshotOf(x)
       if (fact) recordFactCredentialCustody(fact, custody) // EP-PROBE-ISO P0-2: the hop's immutable identity
+      if (fact && x.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(fact)
       if (universe?.kind === 'fork') deps.count('rbac.live_denial_ledger.fork_excluded')
       const denials = roleDenialLedgerOf(deps.liveRoleDenial, universe ?? { kind: 'canonical' })
       if (denials === null) return exchangeId

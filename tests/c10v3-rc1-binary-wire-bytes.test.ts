@@ -15,6 +15,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
+import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
 import { octetFaithfulResponseBody } from '../src/server/boundary/transport/broker-response-custody.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -165,6 +166,7 @@ test('a complete 5,120-octet non-UTF-8 download records exactly its declared oct
   assert.ok(fact?.rawResponseBody, 'the egress recorded the response body into the run fact log')
   assert.equal(Buffer.byteLength(fact.rawResponseBody, 'utf8'), DECLARED)
   assert.ok(fact.rawResponseBody.startsWith('Sheet1 ledger-row '), 'text runs stay verbatim')
+  assert.equal(isFactResponseBinary(fact), true, 'the live egress stamps binary custody')
 
   const text = kernelResponseTexts(log).get('bx-1')
   assert.equal(

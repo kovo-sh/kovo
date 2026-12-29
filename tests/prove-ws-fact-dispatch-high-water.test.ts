@@ -19,6 +19,7 @@ import {
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
@@ -52,7 +53,14 @@ function wsExchange(id: string, frames: string): RecordedProveExchange {
 }
 
 /** One settled `kovo.ws` conversation recorded through the shared primitive (the barrier admits it). */
-async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange): Promise<void> {
+async function recordWsConversation(
+  log: HostFactLog,
+  ex: RecordedProveExchange,
+  opcodes: Readonly<Record<'sent' | 'received', 'text' | 'binary'>> = {
+    sent: 'text',
+    received: 'text',
+  },
+): Promise<void> {
   const custody = {
     factLog: log,
     exchangeId: ex.exchangeId,
@@ -70,7 +78,7 @@ async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange)
     sent.onQuiesceAdmitted?.()
     const frame = (direction: 'sent' | 'received', data: string) => ({
       direction,
-      opcode: 'text' as const,
+      opcode: opcodes[direction],
       data,
       bytes: data.length,
       timestamp: 0,
@@ -167,4 +175,18 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     assert.equal(proof?.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 0)
     assert.equal(originQuiesceReject(proof!, 'write'), null)
   })
+})
+
+it('a conversation is binary custody only when the target sent a binary frame', async () => {
+  const log = new HostFactLog()
+  for (const [id, sent, received] of [
+    ['ws-text', 'text', 'text'],
+    ['ws-up', 'binary', 'text'],
+    ['ws-down', 'text', 'binary'],
+  ] as const)
+    await recordWsConversation(log, wsExchange(id, 'AAEC'), { sent, received })
+  const stamped = ['ws-text', 'ws-up', 'ws-down'].filter(id =>
+    isFactResponseBinary(log.getExchange(id)!),
+  )
+  assert.deepEqual(stamped, ['ws-down'])
 })
