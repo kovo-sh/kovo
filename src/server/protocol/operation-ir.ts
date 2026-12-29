@@ -40,7 +40,7 @@ import {
   decodeRestResponse,
   isSubstantive,
   parseMultipartFields,
-  restEnvelopeServesRecord,
+  restDataBesideFailure,
 } from './codecs/rest.ts'
 import {
   decodeTrpcRequest,
@@ -394,13 +394,14 @@ function decodeReading(
     ? decodeTrpcResponse(view, Array.isArray(view.json))
     : guardBatchArity(decoded, view.json, decodeByTransport(decoded, view, rawHeaders))
   const dataState: EnvelopeDataState =
-    decoded.transport === 'rest' && isOk && restEnvelopeServesRecord(view.json)
-      ? 'served_beside_refusal'
-      : multiplexedEnvelopeHasPartialData(transport, view.json)
-        ? 'partial_beside_error'
-        : body.hasSubstantiveData
-          ? 'clean'
-          : 'none'
+    (decoded.transport === 'rest' && isOk
+      ? restDataBesideFailure(view.json, body.outcome)
+      : null) ??
+    (multiplexedEnvelopeHasPartialData(transport, view.json)
+      ? 'partial_beside_error'
+      : body.hasSubstantiveData
+        ? 'clean'
+        : 'none')
   if (body.outcome !== 'denied') return { ...body, transport, dataState }
   const cleanTypedEnvelope =
     isEnvelopedDenialStatus(transport, view.status) &&
@@ -522,6 +523,25 @@ export function isSemanticDenial(decoded: Pick<DecodedResponse, 'outcome'>): boo
 }
 export function isSemanticSuccess(decoded: Pick<DecodedResponse, 'outcome'>): boolean {
   return decoded.outcome === 'ok'
+}
+/**
+ * A 2xx REST reply served something: it is no denial, and a body the codec reads as any other failure counts only for the
+ * data beside that failure (`{ error: '..' }` alone served nothing). A reply past the host's own ceiling may have.
+ */
+export function isRestReplyServed(
+  decoded: Pick<DecodedResponse, 'outcome' | 'dataState'>,
+): boolean {
+  switch (decoded.outcome) {
+    case 'ok':
+    case 'host_ceiling':
+      return true
+    case 'denied':
+      return false
+    case 'not_found':
+    case 'invalid':
+    case 'error':
+      return decoded.dataState !== 'none'
+  }
 }
 export function isProtocolReadOperation(decoded: Pick<DecodedRequest, 'isReadOperation'>): boolean {
   return decoded.isReadOperation
