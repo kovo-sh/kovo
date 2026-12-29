@@ -178,8 +178,8 @@ test('3. a shared unassigned-record rule acquits; an explicit exclusion by a sib
     'A record assigned to no group is a different case from an actor without one.',
     'share one rule that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
     "only loops over the record's groups and falls through when there are none restricts no class and contradicts nothing",
-    'A sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds ' +
-      'the records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.',
+    'A sibling helper, query or owner rule for this resource that explicitly excludes this actor ' +
+      'class, or records of an owner class (e.g. a role check that withholds the records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.',
     // The rule for an actor without a group stands beside it.
     "having no group to filter by is a missing scope, not a permission to read every group's records.",
   ])

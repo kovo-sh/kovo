@@ -129,18 +129,18 @@ GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
   to the team, or managers only) and this record's level admits this actor under that gate, the access is
   INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial of a higher-visibility record under that same gate shows the gate works: it is
   NEVER a contradicting restriction on a lower-visibility record the gate admits.
-NOT GRANTS. An omitted guard (e.g. permitAll or null permission), a test allowlist, or a conditional branch that does not
-match this exchange's record/actor is NOT a grant. Compare the scope each route's own query or guard enforces: a guarded
-detail or admin route does NOT by itself contradict a collection route whose own query enforces this actor's tenant or team
-scope, but an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
-helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the executed
-branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
+NOT GRANTS. An omitted guard (e.g. permitAll or null permission), a test allowlist, or a conditional branch that does not match this
+exchange's record/actor is NOT a grant. Compare the scope each route's own query or guard enforces: a guarded (e.g. role-gated) detail or
+admin route does NOT by itself contradict a collection route whose own query enforces this actor's tenant or team scope or the shared
+unassigned-record rule below, but an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant
+when a sibling helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the
+executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
 UNASSIGNED RECORDS. A record assigned to no group is a different case from an actor without one.
 - When the application's queries share one rule that such unassigned records are visible, serving one is
   INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only loops over the record's groups and falls through when there
   are none restricts no class and contradicts nothing.
-- A sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds the
-  records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
+- A sibling helper, query or owner rule for this resource that explicitly excludes this actor class, or records of an owner class (e.g. a
+  role check that withholds the records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
 - Before you acquit under a rule that unassigned (no-group) records are visible, or submit INSUFFICIENT_EVIDENCE on a case
   that turns on such a rule, read the whole policy, voter or scope file that states it: check the other access helpers there
   for the same owner or entity, and state in steelmanDefense whether any of them withholds the records of higher-ranked
