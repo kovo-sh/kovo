@@ -153,6 +153,10 @@ export function isStepReadOp(step: ImpactStep, dReq?: DecodedOperation): boolean
   return bodyLost(step) || isProtocolReadOperation(dReq ?? decodeStepRequest(step))
 }
 
+/**
+ * VETO polarity: the publicness gates read the probe and its witnesses through this, so a REST answer counts unless it is a
+ * denial. A failure body that shows no record still counts: skipping it would skip the anonymous-witness check.
+ */
 export function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
   const req = dReq ?? decodeStepRequest(step)
