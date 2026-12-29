@@ -55,6 +55,7 @@ function surface(files: readonly string[] = []) {
         status,
         locationTemplate: null,
         wireObservedServedIdParams: [],
+        attestedOwners: [],
         universe,
       }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }

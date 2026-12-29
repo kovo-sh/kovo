@@ -32,7 +32,7 @@ import {
 } from './method-sibling-frontier.ts'
 import { isSameParams, spelledServedIdParamsOf, withServedIdParams } from './served-id-params.ts'
 import { canonicalLeaseArea, operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
-import { is2xx, type OpenOperationRow } from './unproved-operations.ts'
+import { is2xx, type OpenOperationRow, type ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exact operation on the origin that serves it. */
 export interface FrontierOperation {
@@ -74,6 +74,8 @@ export type FrontierItem =
       readonly untestedPersonas: readonly string[]
       /** The `GET` of an object path (a parameter in it) no state-changing method was sent to. */
       readonly isGetOnlyObject: boolean
+      /** The served owners there whose declared rank is above the persona's that was served (`rankOf`). */
+      readonly crossRankServed: readonly ProberOwnerPair[]
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
@@ -98,10 +100,13 @@ export type FrontierClaim =
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 
 /**
- * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served or redirected there, whether
- * no request reached it or every answer was a refusal (one persona's refusal says nothing about the others).
+ * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no authenticated persona
+ * redirected there, whether no request reached it or every answer was a refusal or a signed-out redirect (one persona's
+ * refusal says nothing about the others).
  */
 type WireState =
+  /** A persona was served an object the host attests a higher-ranked one's, and no round as it settled that. */
+  | 'cross_rank_owner_unproved'
   | 'cross_persona_unproved'
   /** Several personas were served, no two in one state universe: worth one replay in one state, and no evidence yet. */
   | 'cross_universe_2xx_unproved'
@@ -121,7 +126,12 @@ const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =
       .map(([persona]) => canonicalPersonaId(persona)),
   ).size
 
-export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
+export function wireStateOf({
+  row,
+  sibling2xxPersonas,
+  crossRankServed,
+}: OperationItem): WireState {
+  if (crossRankServed.length > 0) return 'cross_rank_owner_unproved'
   const isWrite = isStateChangingMethod(row.method)
   switch (row.personaCoverage) {
     case 'cross_persona_2xx':
@@ -148,7 +158,7 @@ const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(it
  * of, and the object paths only `GET` was sent to while no row names a write there. Directories some file of which was
  * read follow.
  *
- * Operations go by wire state: served `2xx` across personas, those of one state universe first; writes that served nobody on a path another operation served; writes
+ * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas, those of one state universe first; writes that served nobody on a path another operation served; writes
  * served to a single persona, then ones answered only by a redirect, then reads served to a single persona; every other
  * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
  * redirect. Neither a refusal nor a prove attempt that left a family open moves a row down. Unsent writes
@@ -164,7 +174,13 @@ export function frontierItemsOf(f: {
   readonly sibling2xxOf: Sibling2xxReader
   /** Every persona id of the run. */
   readonly personas: readonly string[]
+  /** A persona's host-declared rank; `null` (none declared) orders no pair. */
+  readonly rankOf: (persona: string) => number | null
 }): FrontierItem[] {
+  const isOutranked = ({ prober, attestedOwner }: ProberOwnerPair): boolean => {
+    const [low, high] = [f.rankOf(prober), f.rankOf(attestedOwner)]
+    return low !== null && high !== null && low < high
+  }
   const unsentTurns = new Map(f.unsentMutating.map((w, turn) => [`${w.op} @${w.origin}`, turn]))
   const turnOf = ({ op }: OperationItem): number => unsentTurns.get(nameOf(op)) ?? 0
   const getOnlyObjects = f.getOnlyPaths.filter(({ path }) => path.split('/').includes(':id'))
@@ -178,7 +194,12 @@ export function frontierItemsOf(f: {
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnlyObject = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
-    const facts = { sibling2xxPersonas, untestedPersonas, isGetOnlyObject }
+    const crossRankServed = row.servedOwners
+      .flatMap(({ prober, owner }) =>
+        owner.kind === 'attested' ? [{ prober, attestedOwner: owner.persona }] : [],
+      )
+      .filter(isOutranked)
+    const facts = { sibling2xxPersonas, untestedPersonas, isGetOnlyObject, crossRankServed }
     return [{ kind: 'operation', op, row, ...facts }]
   })
   // An `Allow` header declares a method on the bare path, which an open variant of that path already names.
@@ -217,7 +238,10 @@ export function frontierItemsOf(f: {
     ),
   )
   const isUnwritten = (item: OperationItem): boolean =>
-    item.isGetOnlyObject && !writePlaces.has(placeOf(item.op)) && !isServedAcross(item)
+    item.isGetOnlyObject &&
+    !writePlaces.has(placeOf(item.op)) &&
+    !isServedAcross(item) &&
+    item.crossRankServed.length === 0
   const byState = Map.groupBy(
     operations.filter(o => !isUnwritten(o)),
     wireStateOf,
@@ -225,6 +249,7 @@ export function frontierItemsOf(f: {
   const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
     states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
   const operationLane: FrontierItem[] = [
+    ...operationsIn('cross_rank_owner_unproved'),
     ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
     ...operationsIn('unsent_write_beside_2xx'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
@@ -332,6 +357,12 @@ const refusalsOf = (
 const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
   pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
 
+/** `(bob,ada),(cy,?)`: `?` is an owner the host does not attest. */
+const servedOwnersText = (served: OpenOperationRow['servedOwners']): string =>
+  served
+    .map(({ prober, owner }) => `(${prober},${owner.kind === 'attested' ? owner.persona : '?'})`)
+    .join(',')
+
 function declarerOf(basis: SiblingBasis): string {
   switch (basis.kind) {
     case 'allow_header':
@@ -352,7 +383,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
   switch (item.kind) {
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
-      const { proveAttempts, proberOwnerPairs, outstandingProofFamilies } = item.row
+      const { proveAttempts, proberOwnerPairs, servedOwners, outstandingProofFamilies } = item.row
       const refusals = refusalsOf(answeringPersonas)
       const facts = [
         `answered=${answeredOf(answeringPersonas)}`,
@@ -365,8 +396,15 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
           : []),
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
-        // Whose object the host recorded in each prober's rounds; it does not say the probe reached that object.
+        // Whose object the host recorded in each prober's rounds and answers; a round's does not say the probe reached it.
         ...(proberOwnerPairs.length > 0 ? [`proberOwnerPairs=${pairsOf(proberOwnerPairs)}`] : []),
+        // Whose object each unjudged persona was served, once the host attests any owner there.
+        ...(servedOwners.some(s => s.owner.kind === 'attested')
+          ? [`servedOwners=${servedOwnersText(servedOwners)}`]
+          : []),
+        ...(item.crossRankServed.length > 0
+          ? [`crossRankServed=${pairsOf(item.crossRankServed)}`]
+          : []),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send this operation as.

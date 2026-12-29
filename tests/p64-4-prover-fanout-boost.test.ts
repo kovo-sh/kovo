@@ -181,12 +181,13 @@ describe('Root prove fan-out onto unproved served routes', () => {
       redirectLocations: ['/sign-in'],
       proveAttempts: 2,
       proberOwnerPairs: [],
+      servedOwners: [{ prober: 'ada', owner: { kind: 'unattested' } }],
       outstandingProofFamilies: ['authz'],
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [] },
       ...{ getOnlyPaths: [], dirs: null },
-      ...{ sibling2xxOf: () => [], personas: ['ada'] },
+      ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
     })
     assert.equal(
       renderFrontierItem(item!, 'open'),

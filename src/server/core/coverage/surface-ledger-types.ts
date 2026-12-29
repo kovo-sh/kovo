@@ -41,6 +41,11 @@ export interface SurfaceSighting {
    * only; `[]`: none, or no tapped hop shows the query).
    */
   readonly wireObservedServedIdParams: readonly string[]
+  /**
+   * The roster personas whose host canary the answer's full body showed the sender (`[]`: the host attests no owner of what
+   * was served, which never means the sender owns it).
+   */
+  readonly attestedOwners: readonly string[]
   readonly workerId: string
   readonly roundId: string
 }
@@ -114,7 +119,10 @@ export interface ObservedMountFact {
   readonly path: string
 }
 
-/** One distinct `(universe, persona, status, redirect target, served-id parameters)` answer and the first exchange that showed it. */
+/**
+ * One distinct `(universe, persona, status, redirect target, served-id parameters, attested owners)` answer and the first
+ * exchange that showed it.
+ */
 export interface SurfaceAnswer extends SurfaceSighting {
   readonly phase: SurfacePhase
 }

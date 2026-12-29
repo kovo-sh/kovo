@@ -4,6 +4,8 @@
  * to the modules behind it that hold code (`scripts/mutate-fp-guards.mts`); `tsc` covers the type-only ones.
  */
 export type {
+  CanaryEchoFacts,
+  CitedExchange,
   FieldScopeClaimGapFacts,
   GrantWindowIntruderFacts,
   RolePremiseGapFacts,

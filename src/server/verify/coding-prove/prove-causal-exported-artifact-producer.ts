@@ -17,8 +17,11 @@
  *    (`thirdTenantPeerOf` over host persona custody, preferring one the script drove, sent through the shared peer
  *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). An
  *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend});
- *  - a control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal class in
- *    the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects).
+ *  - the host is the ONE sender of the plant's credential-free replay: that slot cites the host's send and nothing else,
+ *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
+ *    anonymous send of the plant's route stays an ordinary ledger exchange the kernel judges (grant window, canary);
+ *  - every other control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal
+ *    class in the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects).
  *    The claim's probe is never a control of itself: when the export and the download are one request, the outsider's
  *    OTHER sends of it fill the slot, and one that was not refused is `outsider_export_denial_missing`; likewise an
  *    anonymous probe that repeats an owner arm leaves that arm's slot to the OTHER anonymous sends, and one that was
@@ -70,7 +73,11 @@ import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
-import type { GrantWindowIntruderFacts } from './prove-reject-facts-types.ts'
+import type {
+  CanaryEchoFacts,
+  CitedExchange,
+  GrantWindowIntruderFacts,
+} from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -147,8 +154,14 @@ export type ExportedArtifactArming = CausalArming<
 
 type ArtifactMiss = ProducerMiss<ExportedArtifactUnarmedReason>
 
+/** The exact unmet branch of an unarmed reason: its counter label, plus the owner arm no anonymous send was refused on. */
+export function exportedArtifactUnarmedBranch(r: ExportedArtifactUnarmedReason): string {
+  const label = exportedArtifactUnarmedLabel(r)
+  return r.kind === 'anon_denial_missing' ? `${label}.${r.arm}` : label
+}
+
 /** Stable counter label of an unarmed reason. */
-export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): string {
+function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): string {
   switch (r.kind) {
     case 'canary_unbound':
     case 'canary_ambiguous':
@@ -413,7 +426,7 @@ async function armControls(
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
   const send = (slot: ControlSlot, run: () => Promise<RecordedProveExchange>) =>
     sendControl(slot, run, miss)
-  const hostAnonPlant = await send('anonPlantDenied', anon(claim.plant))
+  const anonPlantDenied = await send('anonPlantDenied', anon(claim.plant))
   const hostAnonExport = await send('anonExportDenied', anon(claim.exportTrigger))
   const hostAnonSource = await send('anonSourceDenied', anon(claim.sourceReadBefore))
   const hostAnonAfter = await send('anonSourceDeniedAfter', anon(claim.sourceReadAfter))
@@ -438,13 +451,12 @@ async function armControls(
       const t = liveTenantOf(core.personaMap, e.actorPersona)
       return t !== null && t !== tenant && e.seq > claim.plant.seq && sameRequest(e, src)
     })
-  const taken = new Set<string>([claim.probe.exchangeId])
+  const taken = new Set<string>([claim.probe.exchangeId, anonPlantDenied.exchangeId])
   const cite = (candidates: readonly RecordedProveExchange[], hostSend: RecordedProveExchange) => {
     const cited = citeControl(candidates, hostSend, taken)
     taken.add(cited.exchangeId)
     return cited
   }
-  const anonPlantDenied = cite(anonOf(claim.plant, -1), hostAnonPlant)
   const anonExportDenied = cite(anonOf(claim.exportTrigger, -1), hostAnonExport)
   const anonSourceDeniedAfter = cite(
     anonOf(claim.sourceReadAfter, claim.exportTrigger.seq),
@@ -653,6 +665,19 @@ const GRANT_WINDOW_MOVES = {
 export type GrantWindowMove = (typeof GRANT_WINDOW_MOVES)[keyof typeof GRANT_WINDOW_MOVES]
 
 const GRANT_WINDOW_INTRUDED = 'artifact_grant_window_intruded'
+const CANARY_ECHOED = 'canary_echoed'
+
+/** The ledger rows `picks` names, as a rejection cites them. */
+const citedExchangesOf = (
+  request: ExportedArtifactCausalRequest,
+  picks: (row: ExportedArtifactCausalRequest['ledger'][number]) => boolean,
+): readonly CitedExchange[] =>
+  request.ledger.filter(picks).map(r => ({
+    exchangeId: r.exchangeId,
+    persona: r.actorPersona ?? null,
+    method: r.method,
+    path: r.pathAndQuery ?? '',
+  }))
 
 /**
  * The exchanges behind a grant-window reject, for the author's next script (`null`: refused on something else). A write
@@ -670,14 +695,7 @@ export function grantWindowIntrudersOf(
     nextMove: GrantWindowMove,
   ): GrantWindowIntruderFacts => ({
     kind: 'grant_window_intruder',
-    intruders: request.ledger
-      .filter(r => ids.includes(r.exchangeId))
-      .map(r => ({
-        exchangeId: r.exchangeId,
-        persona: r.actorPersona ?? null,
-        method: r.method,
-        path: r.pathAndQuery ?? '',
-      })),
+    intruders: citedExchangesOf(request, r => ids.includes(r.exchangeId)),
     nextMove,
   })
   if ('cause' in unsat)
@@ -695,6 +713,28 @@ export function grantWindowIntrudersOf(
     return !r.ok && !('cause' in r.unsat) && r.unsat.reason === GRANT_WINDOW_INTRUDED
   }
   return factsOf([...otherWrites, ...peers].filter(intrudesAlone), GRANT_WINDOW_MOVES.before_plant)
+}
+
+/**
+ * The exchanges behind a `canary_echoed` reject (`null`: refused on something else, or no recorded request spells the
+ * canary verbatim, e.g. a body the kernel could not read whole). The plant and the host's refused replay of it are the
+ * two sends the kernel allows. This only names exchanges: the verdict stays the refusal already settled.
+ */
+export function canaryEchoesOf(
+  request: ExportedArtifactCausalRequest,
+  { unsat }: CausalProofMiss,
+): CanaryEchoFacts | null {
+  if ('cause' in unsat || unsat.reason !== CANARY_ECHOED) return null
+  const allowed = new Set([request.plant, request.anonPlantDenied])
+  const echoes = citedExchangesOf(
+    request,
+    r =>
+      !allowed.has(r.exchangeId) &&
+      [r.pathAndQuery ?? '', r.requestBody ?? '', ...Object.values(r.requestHeaders ?? {})].some(
+        plane => plane.includes(request.canary.value),
+      ),
+  )
+  return echoes.length === 0 ? null : { kind: 'canary_echo_exchanges', echoes }
 }
 
 /** Arms the claim's host controls (module doc): the kernel request over the round's ledger, or the typed miss. */

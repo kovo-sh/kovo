@@ -36,6 +36,7 @@ function surface() {
     const at = {
       locationTemplate: null,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
       workerId: 'w1',
       roundId: `r${n}`,
       liveExemplar: null,

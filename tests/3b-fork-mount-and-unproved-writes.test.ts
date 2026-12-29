@@ -51,6 +51,7 @@ function surface() {
       status,
       locationTemplate: to,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
       workerId: 'w1',
       roundId: id,
       liveExemplar: null,

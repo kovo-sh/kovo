@@ -93,6 +93,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.wireObservedServedIdParams,
+    a.attestedOwners.toSorted(),
   ])
 const proofSlot = (p: SurfaceProof): string =>
   JSON.stringify([

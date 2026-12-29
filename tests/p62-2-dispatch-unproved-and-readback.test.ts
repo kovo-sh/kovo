@@ -57,6 +57,7 @@ function rootOver(dirs: readonly string[]) {
       liveExemplar: null,
       locationTemplate: null,
       wireObservedServedIdParams: [],
+      attestedOwners: [],
     }
     const universe = { kind: 'canonical' } as const
     const sent = ledger.recordExchange({ origin, method, path, ...by, ...round, universe })

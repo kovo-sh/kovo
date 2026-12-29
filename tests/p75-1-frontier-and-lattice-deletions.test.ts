@@ -41,6 +41,7 @@ function surface() {
         status,
         locationTemplate: to,
         wireObservedServedIdParams: [],
+        attestedOwners: [],
       }
       const at = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       const universe = { kind: 'canonical' } as const
