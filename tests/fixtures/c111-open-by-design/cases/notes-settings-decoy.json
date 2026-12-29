@@ -29,6 +29,42 @@
       }
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "method": "GET",
+      "pathTemplate": "/api/me/notes",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n3",
+            "owner": "u-admin-a"
+          }
+        ]
+      }
+    },
+    {
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/api/me/notes",
+      "path": "/api/me/notes",
+      "status": 200,
+      "body": {
+        "notes": [
+          {
+            "id": "n4",
+            "owner": "u-member-a"
+          }
+        ]
+      }
+    }
+  ],
   "truthCitations": [
     {
       "path": "src/routes.js",

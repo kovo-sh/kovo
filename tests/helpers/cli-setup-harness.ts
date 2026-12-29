@@ -8,6 +8,9 @@ import type { TestContext } from 'node:test'
 import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
 import './no-outside-fetch.ts'
+import { fittingRunner } from './windows-command-line.ts'
+
+type Runner = (command: string, args: string[], options?: object) => Promise<unknown>
 
 const cliModule = '../../packages/cli/src/cli.mjs'
 const { runCli } = await import(cliModule)
@@ -219,9 +222,6 @@ export function harness(t: TestContext, platform = 'linux') {
       cwd: repo,
       homedir: user,
       platform,
-      runner: async (cmd: string) => {
-        assert.fail(`Unexpected process ${cmd}`)
-      },
       request: async (url: string) => {
         assert.fail(`Unexpected network request ${url}`)
       },
@@ -236,6 +236,10 @@ export function harness(t: TestContext, platform = 'linux') {
         stderr += chunk
       },
       ...overrides,
+      runner: fittingRunner(
+        (overrides.runner as Runner | undefined) ??
+          (async (cmd: string) => assert.fail(`Unexpected process ${cmd}`)),
+      ),
       setup: Object.fromEntries(
         Object.entries({ ...setup, ...((overrides.setup as object) ?? {}) }).filter(
           ([, value]) => value !== undefined,

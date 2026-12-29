@@ -25,6 +25,7 @@ import type { FindingStatus } from '../../../domain.ts'
 import type { ExportedTierCounts, InternalLeadCustody } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
+import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Store } from '../../store.ts'
@@ -147,9 +148,7 @@ export function countReviewedLeads(
   runId: string,
 ): { judged: number; sourceEvidenced: number } {
   return {
-    judged: db
-      .listPolicyCorroboratedAssessmentsForRun(runId)
-      .filter(a => a.standing.kind === 'standing').length,
+    judged: db.listPolicyCorroboratedAssessmentsForRun(runId).filter(isStandingAssessment).length,
     sourceEvidenced: db
       .listSourceEvidencedFindingsForRun(runId)
       .filter(f => isStandingSourceEvidence(f) && f.operatorDisposition === 'open').length,
@@ -165,7 +164,7 @@ function listVerificationLeads(
   const includeSuperseded = data.includeSuperseded === true
   const judgedAssessments = db
     .listPolicyCorroboratedAssessmentsForRun(data.runId)
-    .filter(a => a.standing.kind === 'standing')
+    .filter(isStandingAssessment)
     .map(buildJudgedLeadExportRecord)
   const sourceEvidenced = db
     .listSourceEvidencedFindingsForRun(data.runId)

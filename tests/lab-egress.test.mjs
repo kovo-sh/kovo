@@ -15,7 +15,13 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
-import { noProjects, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import {
+  blockedLine,
+  buildGateConfig,
+  noProjects,
+  startsBuildGate,
+  withEgressFakes,
+} from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -274,8 +280,6 @@ const parseOverride = text =>
   JSON.parse(
     text.replaceAll('!reset []', '"RESET"').replace(/!override (\[[^\]]*\])/g, '{"override":$1}'),
   )
-/** The gate config inside a `docker run` (build) or the compose override (runtime). */
-const runConfig = args => JSON.parse(args[args.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
 
 test('boot: internal lab networks on fixed subnets, the gate as name server and no proxy on every app service, and a runtime gate allowing lab names, Kovo fakes and listed hosts only', async t => {
   const f = fixture(t)
@@ -356,8 +360,10 @@ test('boot: builds go through the sealed build network and its gate (registries 
   const f = fixture(t)
   const { engine, calls } = baseEngine(f)
   const gateCalls = []
+  const buildGates = []
   const wrapped = withEgressFakes(engine, {
     calls: gateCalls,
+    buildGates,
     buildLog:
       blockedLine('build', 'cdn.tracker.example') + blockedLine('build', 'cdn.tracker.example'),
     runtimeLog:
@@ -375,16 +381,13 @@ test('boot: builds go through the sealed build network and its gate (registries 
     { host: 'cdn.tracker.example', count: 2, phases: ['build'], via: ['proxy'] },
   ])
 
-  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
-  assert.ok(run, 'the build gate ran')
+  assert.equal(buildGates.length, 1, 'the build gate ran')
+  const [gate] = buildGates
   const buildNet = `${f.project}_kovo-build`
-  assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), [
-    '--network',
-    buildNet,
-  ])
-  const gateIp = run[run.indexOf('--ip') + 1]
+  assert.deepEqual(Object.keys(gate.networks), [buildNet])
+  const gateIp = gate.networks[buildNet].ipv4_address
   assert.match(gateIp, /^10\.\d+\.\d+\.254$/)
-  const config = runConfig(run)
+  const config = buildGateConfig(gate)
   assert.equal(config.phase, 'build')
   for (const allowed of [
     'registry.npmjs.org',
@@ -412,8 +415,8 @@ test('boot: builds go through the sealed build network and its gate (registries 
   assert.ok(build.includes('NODE_USE_ENV_PROXY=1'), 'Node build steps honour the proxy build args')
   assert.equal(build.at(-1), 'web')
   assert.ok(
-    gateCalls.findIndex(c => c.join(' ') === 'rm -f egressbuild0001') >
-      gateCalls.findIndex(c => c[0] === 'run'),
+    gateCalls.findLastIndex(c => c.join(' ') === `rm -f ${f.project}-kovo-egress-build`) >
+      gateCalls.findIndex(c => c[0] === 'buildx' && c[1] === 'create'),
     'the build gate is removed after the builds',
   )
 
@@ -591,8 +594,8 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
 
 test('startBuildGate: a faked vendor host is never allowed out during the build, even when externalServices lists it', async t => {
   const f = fixture(t)
-  const gateCalls = []
-  const engine = withEgressFakes(baseEngine(f).engine, { calls: gateCalls })
+  const buildGates = []
+  const engine = withEgressFakes(baseEngine(f).engine, { buildGates })
   const stripe = { name: 'Stripe', host: 'api.stripe.com', mode: 'test' }
   const started = await egress.startBuildGate({ now: () => 0, sleep: async () => {} }, engine, {
     project: f.project,
@@ -604,7 +607,7 @@ test('startBuildGate: a faked vendor host is never allowed out during the build,
     deadline: 0,
   })
   assert.equal(started.kind, 'started')
-  const config = runConfig(gateCalls.find(c => c[0] === 'run' && c.includes('-d')))
+  const config = buildGateConfig(buildGates[0])
   assert.ok(config.allow.includes('maps.example.com'))
   assert.ok(
     !config.allow.includes('api.stripe.com'),
@@ -738,7 +741,9 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
   const { engine, calls, overrides } = baseEngine(f)
   const gateCalls = []
   const buildkitdConfigs = []
-  const result = await boot(f, withEgressFakes(engine, { calls: gateCalls, buildkitdConfigs }))
+  const buildGates = []
+  const fakes = { calls: gateCalls, buildkitdConfigs, buildGates }
+  const result = await boot(f, withEgressFakes(engine, fakes))
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   const buildNet = `${f.project}_kovo-build`
   const builder = `${f.project}-build`
@@ -756,10 +761,22 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
     'kovo lab down removes it with the lab',
   )
 
-  const run = gateCalls[at(c => c[0] === 'run' && c.includes('-d'))]
-  assert.equal(flag(run, '--ip'), `${prefix}.254`)
-  assert.ok(run.includes('net.ipv4.ip_unprivileged_port_start=0'))
-  const config = runConfig(run)
+  const [{ entrypoint, environment, image, ...limits }] = buildGates
+  assert.match(image, /^node:22-bookworm-slim@sha256:[0-9a-f]{64}$/)
+  // Everything that holds this container: it is the only one of the build with a way out.
+  const gateName = `${f.project}-kovo-egress-build`
+  assert.deepEqual(limits, {
+    container_name: gateName,
+    labels: { 'sh.kovo.lab-build': f.project },
+    networks: { [buildNet]: { ipv4_address: `${prefix}.254` } },
+    init: true,
+    user: 'node',
+    read_only: true,
+    cap_drop: ['ALL'],
+    security_opt: ['no-new-privileges:true'],
+    sysctls: { 'net.ipv4.ip_unprivileged_port_start': '0' },
+  })
+  const config = buildGateConfig(buildGates[0])
   assert.deepEqual(config.dns, [{ address: `${prefix}.254`, port: 53 }])
   assert.ok(
     config.resolve.includes('registry.npmjs.org') && config.resolve.includes('maps.example.com'),
@@ -793,14 +810,9 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
   assert.equal(existsSync(dirname(configPath)), false)
 
   // Order: network, gate, builder, builds, then the builder (cache kept), the gate and the network go.
-  const gateConnect = at(c => c.join(' ') === 'network connect bridge egressbuild0001')
-  assert.ok(
-    at(c => c[1] === 'create' && c[0] === 'network') < at(c => c[0] === 'run' && c.includes('-d')),
-  )
-  assert.ok(
-    gateConnect > at(c => c[0] === 'run' && c.includes('-d')),
-    'the gate gets its route out',
-  )
+  const gateConnect = at(c => c.join(' ') === `network connect bridge ${gateName}`)
+  assert.ok(at(c => c[1] === 'create' && c[0] === 'network') < at(startsBuildGate))
+  assert.ok(gateConnect > at(startsBuildGate), 'the gate gets its route out')
   assert.ok(gateConnect < at(c => c[0] === 'buildx' && c[1] === 'create'))
   const removedBuilder = gateCalls.findLastIndex(
     c => c.join(' ') === `buildx rm --keep-state ${builder}`,
@@ -860,7 +872,7 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('up')), 'nothing was started')
   const tail = gateCalls.map(c => c.join(' ')).slice(-3)
   assert.equal(tail.at(-1), `network rm ${f.project}_kovo-build`, 'the build network is removed')
-  assert.ok(tail.includes('rm -f egressbuild0001'), 'the build gate is removed')
+  assert.ok(tail.includes(`rm -f ${f.project}-kovo-egress-build`), 'the build gate is removed')
 })
 
 test("lab down removes the volume a recreated database container mounts, the lab's labelled volumes and its CA, nothing else", async t => {

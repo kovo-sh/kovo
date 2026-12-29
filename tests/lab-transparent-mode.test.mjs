@@ -29,7 +29,7 @@ import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
-import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, buildGateConfig, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -674,14 +674,14 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
 
 test('boot: the build gate blocks the faked vendor host, and a build failing only on it points to the guide on build-time vendor calls', async t => {
   const f = bootFixture(t)
-  const calls = []
+  const buildGates = []
   const { engine } = bootEngine(f, {
     build: {
       code: 1,
       stdout: '',
       stderr: 'Error: fetch failed (getaddrinfo ENOTFOUND api.stripe.com)\n',
     },
-    egress: { calls, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
+    egress: { buildGates, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
   })
   const result = await boot(f, engine)
   assert.equal(result.kind, 'failed', JSON.stringify(result))
@@ -693,8 +693,7 @@ test('boot: the build gate blocks the faked vendor host, and a build failing onl
   assert.deepEqual(result.blockedHosts, [
     { host: 'api.stripe.com', count: 1, phases: ['build'], via: ['dns'] },
   ])
-  const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
-  const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const config = buildGateConfig(buildGates[0])
   assert.ok(!config.allow.includes('api.stripe.com'), 'the build never forwards the faked host')
   assert.ok(config.allow.includes('api.github.com'), 'a test-mode host is allowed while building')
 })
