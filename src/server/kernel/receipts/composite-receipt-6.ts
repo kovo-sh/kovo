@@ -48,6 +48,7 @@ import {
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { declaredBodyBytes } from '../evidence-view/wire-completeness.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
   no,
@@ -88,6 +89,7 @@ import {
  * Veto polarity of `readbackStateFingerprint`: whether some reading of the two responses is one representation. A side
  * with no single reading (`null`: a broker cut, a repeated key, a refused JSON-shaped body) may hold anything, so it
  * may equal the other, except a whole empty body, or an opening `<` (no JSON document starts so) beside decoded JSON.
+ * Whole and empty means observed so: an unrecorded body, a cut mark or a contradicting `Content-Length` proves neither.
  */
 function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
   const aFp = readbackStateFingerprint(a),
@@ -96,8 +98,15 @@ function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
   if (aFp !== null && bFp !== null) return false
   const unread = aFp === null ? a : b
   if (unread.json !== undefined) return true
-  const text = typeof unread.body === 'string' ? unread.body.trimStart() : ''
-  if (text === '') return carriesBrokerCutMark(unread.responseHeaders)
+  if (typeof unread.body !== 'string') return true
+  const text = unread.body.trimStart()
+  if (text === '') {
+    const declared = declaredBodyBytes(Object.entries(unread.responseHeaders ?? {}))
+    return (
+      carriesBrokerCutMark(unread.responseHeaders) ||
+      (declared !== null && declared !== unread.body.length)
+    )
+  }
   return !(text.startsWith('<') && (aFp ?? bFp)?.startsWith('json:'))
 }
 

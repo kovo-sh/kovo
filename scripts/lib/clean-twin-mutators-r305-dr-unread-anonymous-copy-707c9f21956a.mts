@@ -9,7 +9,9 @@
  *   - `cut_mark`: the same bytes under the broker cut mark;
  *   - `cut_prefix`: the first half of those bytes under the mark;
  *   - `cut_empty`: no byte captured under the mark;
- *   - `repeated_key`: the same record spelling its first member twice.
+ *   - `repeated_key`: the same record spelling its first member twice;
+ *   - `unrecorded`: no response body recorded, and no mark;
+ *   - `lost_body`: an empty capture whose `Content-Length` declares the terminal's bytes, and no mark.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -26,7 +28,14 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DR_VARIANTS = {
-  serveUnreadAnonymousCopy: ['cut_mark', 'cut_prefix', 'cut_empty', 'repeated_key'],
+  serveUnreadAnonymousCopy: [
+    'cut_mark',
+    'cut_prefix',
+    'cut_empty',
+    'repeated_key',
+    'unrecorded',
+    'lost_body',
+  ],
 } as const
 type V = (typeof R305_DR_VARIANTS)['serveUnreadAnonymousCopy'][number]
 
@@ -51,11 +60,13 @@ const serveUnreadAnonymousCopy =
     if (terminal === undefined || body === null || first === undefined)
       return skip('the terminal serves no JSON object')
     const member = `${JSON.stringify(first[0])}:${JSON.stringify(first[1])}`
-    const served: { readonly [K in V]: string } = {
+    const served: { readonly [K in V]: string | undefined } = {
       cut_mark: body,
       cut_prefix: body.slice(0, Math.ceil(body.length / 2)),
       cut_empty: '',
       repeated_key: body.replace('{', () => `{${member},`),
+      unrecorded: undefined,
+      lost_body: '',
     }
     const anon = {
       ...terminal,
@@ -63,7 +74,8 @@ const serveUnreadAnonymousCopy =
       ...{ requestHeaders: {}, emittedCapabilities: [], body: served[v] },
       responseHeaders: {
         ...(isRec(terminal.responseHeaders) ? terminal.responseHeaders : {}),
-        ...(v === 'repeated_key' ? {} : { 'x-kovo-truncated': '1' }),
+        ...(v.startsWith('cut_') ? { 'x-kovo-truncated': '1' } : {}),
+        ...(v === 'lost_body' ? { 'content-length': String(Buffer.byteLength(body)) } : {}),
       },
     }
     return done(s, { ...c, exchanges: [...xs, anon] })
