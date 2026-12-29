@@ -160,7 +160,8 @@ jobs:
     # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
     # kernel-dependency closure); this job is the safety net behind it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Stops a hang only. Healthy shards take 10-15 min on these runners (2026-12-29), so 15 cancelled passing ones.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
