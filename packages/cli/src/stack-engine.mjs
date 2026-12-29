@@ -7,7 +7,8 @@ import { userInfo } from 'node:os'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { clearCopies, forgetGate, settleCopies } from './lab-copy-gate.mjs'
+import { clearCopies, findLostGate, forgetGate, settleCopies } from './lab-copy-gate.mjs'
+import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
@@ -276,30 +277,43 @@ export async function compose(ctx, config, args, options = {}) {
   if (!['up', 'stop', 'down'].includes(args[0])) return run()
   const names = { home: await engineHome(ctx, config), project: config.project }
   const port = { names, docker: command => runStackDocker(ctx, config, command), compose: command => onFiles(command, {}) }
-  const copies = { home, project, image: config.kovoImage, say: ctx.err, onStack: port.compose,
+  const copies = { home, project, names, say: ctx.err, onStack: port.compose,
+    // The image that started the gate: a later command may not have the setting that named it.
+    image: args[0] === 'up' ? config.kovoImage : (readState(home).kovoImage ?? config.kovoImage),
     docker: (command, more) => runStackDocker(ctx, config, command, more) }
+  await findLostGate(copies)
   if (args[0] !== 'up') {
     const cleared = await clearCopies(copies)
+    // Before the networks go: a piece of a copy would hold one.
+    const allGone = cleared === 'cleared' && (await clearLeftovers(copies))
     // Only the gate's journal, on a volume, knows the copies that are left: without it nothing could ever remove them.
     const keepVolumes = cleared === 'left' && args.includes('--volumes')
     const words = keepVolumes ? args.filter(word => word !== '--volumes') : args
-    const ended = await stopOrDown(port, words, () => onFiles(words, options))
+    const ended = await stopOrDown(port, words, () => onFiles(words, options)).finally(async () => {
+      // A gate that would not stop by itself is gone only now.
+      if (cleared === 'left' || cleared === 'not_ours') await clearLeftovers(copies)
+    })
     if (keepVolumes && ended.code === 0) {
       throw new CliError('The stack was stopped, but Kovo deleted no volumes: they hold the list of the private copies it could not remove.', {
         hint: 'Fix what stopped the removal, then run `kovo down --volumes` again.',
       })
     }
-    if (args[0] === 'down' && cleared === 'cleared' && ended.code === 0) await forgetGate(copies)
+    if (args[0] === 'down' && allGone && ended.code === 0) await forgetGate(copies)
     return ended
   }
   const turnOff = async () => {
     const down = await compose(ctx, config, ['down'])
     if (down.code !== 0) throw dockerFailure('`docker compose down`', down)
   }
-  await settleCopies(copies, { wanted: ctx.env.KOVO_LAB_COPIES === '1', ownMachine: OWN_MACHINES.has(runtime.engine), turnOff })
+  // First what is the user's or another Kovo's: the gate's settings lie on a volume with the stack's name.
   const leftAlone = await prepareUp(port)
+  const wanted = ctx.env.KOVO_LAB_COPIES === '1'
+  const on = await settleCopies(copies, { wanted, ownMachine: OWN_MACHINES.has(runtime.engine), turnOff })
   if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
-  return { ...(await run()), leftAlone }
+  const up = await run()
+  // The old gate has stopped, and no new one may have started.
+  if (on && up.code !== 0) await clearLeftovers(copies)
+  return { ...up, leftAlone }
 }
 
 /**

@@ -29,6 +29,7 @@ import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
 import { countReviewedLeads } from './leads.ts'
+import { runLabCopies } from './run-lab-copies.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 import type { ScopeRankingDeps } from './scope-ranking.ts'
 
@@ -365,6 +366,7 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     ...projected,
     labTarget: serializeLabTarget(execution().labRunner.getTarget(data.runId)),
     localLabEnvEnabled: isLocalLabEnvEnabled(),
+    labCopies: runLabCopies(db, projected.run),
     hasModel: modelReady(db),
   }
 }
