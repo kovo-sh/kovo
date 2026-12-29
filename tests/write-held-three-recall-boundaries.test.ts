@@ -70,6 +70,27 @@ describe('a form that restores the text of a server-rendered page', () => {
     assert.equal(restores('<ul><li>old</li></ul>', `<ul><li>${CANARY}</li></ul>`, old), false)
     assert.equal(restores(record(CANARY), record(CANARY), old), false, 'nothing was replaced')
   })
+  test('REJECT: a page that still shows the restored text may hold it in another slot', () => {
+    const old = { note: 'old' }
+    const slots = (a: string, b: string) => `<main><p>1. ${a}</p><p>2. ${b}</p></main>`
+    assert.equal(restores(slots('old', 'old'), slots('old', CANARY), old), false)
+    assert.equal(restores(slots('OLD', 'old'), slots('OLD', CANARY), old), false)
+    const joined = (text: string) => `<main><p>old, ${text}</p></main>`
+    assert.equal(restores(joined('old'), joined(CANARY), old), false)
+    assert.equal(restores(slots('new', 'old'), slots('new', CANARY), old), true, 'TP: shown once')
+  })
+  test('TP: a fresh form token that both requests send is no restored text', () => {
+    const [first, fresh] = ['tok-Qm7Zx', 'tok-Wp4Ry']
+    const probe = { note: CANARY, csrf: first }
+    const w = send('POST', `${PAGE}/edit`, { note: 'old', csrf: fresh })
+    const [before, readback] = [record('old', first), record(CANARY, fresh)].map(b => html(PAGE, b))
+    const round = { before: before!, readback: readback! }
+    const cited = { ...round, targetId: null, leakedRowId: null }
+    assert.equal(
+      writesCreditedTarget(w, { ...cited, probe: send('POST', `${PAGE}/edit`, probe) }),
+      true,
+    )
+  })
 })
 
 describe('an action beside a grant whose request states no amount', () => {
@@ -97,6 +118,28 @@ describe('an action beside a grant whose request states no amount', () => {
   })
   test('REJECT: a loss of just the second grant is what the app reversing it looks like', () => {
     assert.equal(explains(-50, act('settings', { dailyLimit: 50 })), false)
+  })
+  test('REJECT: a loss of both grants, or of more than one, is what the app voiding them looks like', () => {
+    assert.equal(explains(-100, act('settings', { dailyLimit: 100 })), false)
+    assert.equal(explains(-80, act('settings', { dailyLimit: 80 })), false)
+  })
+  test('REJECT: a voided total beside a balance the wire pads, or a credited row that moved in its listing', () => {
+    const setting = send('POST', '/wallets/settings', { dailyLimit: 100 })
+    const round = (before: FactExchange, readback: FactExchange) => ({
+      ...{ probe: send('PATCH', '/wallets/w-a', { code: 'WELCOME' }), before, readback },
+      ...{ targetId: 'w-a', leakedRowId: null },
+    })
+    const [a, b] = [(balance: number) => ({ id: 'w-a', balance }), { id: 'w-b', balance: 1000 }]
+    const moved = round(json('/wallets', [b, a(50)]), json('/wallets', [a(100), b]))
+    assert.equal(statesMove(setting, [setting], moved, -100), false)
+    assert.equal(statesMove(setting, [setting], moved, -50), false)
+    const debit = send('POST', '/wallets/debit', { amount: 30 })
+    assert.equal(statesMove(debit, [debit], moved, -30), true, 'TP: less than one grant')
+    const padded = (balance: string) => json(WALLET, { id: '7', balance })
+    const cited = { ...moved, probe: act('redeem', { code: 'WELCOME' }), targetId: '7' }
+    const own = act('settings', { dailyLimit: 100 })
+    const wire = { ...cited, before: padded('  50'), readback: padded(' 100') }
+    assert.equal(statesMove(own, [own], wire, -100), false)
   })
   test('REJECT: several numbers leave open which one is the amount', () => {
     assert.equal(explains(-30, act('debit', { amount: 30, limit: 7 })), false)

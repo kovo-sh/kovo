@@ -12,7 +12,7 @@ import {
 } from './live-target.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
-import { exportRunToRepo } from './run-export.mjs'
+import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
@@ -635,12 +635,14 @@ async function scan(ctx, flags, emit) {
   const summary = summarizeRun(data, reportable)
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
+  const routes = routeSentence(routeSurface(data))
   if (emit) {
     const url = `${conn.origin}/runs/${runId}`
     const data = { ...summary, runId, budget, target: targetSummary, personas, failOn, url, reports: written, export: exported }
-    return emit(SCAN_STATUS[exitCode], `${scanResultMessage(summary, exitCode, failOn, exported)}${personaHint(personas)}`, data)
+    return emit(SCAN_STATUS[exitCode], `${scanResultMessage(summary, exitCode, failOn, routes, exported)}${personaHint(personas)}`, data)
   } else {
     printSummary(ctx, summary)
+    if (routes) ctx.out(`Routes    : ${routes}`)
     ctx.out(`Budget    : ${budgetLabel(budget)}`)
     ctx.out('')
     for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
@@ -687,12 +689,24 @@ function runHeld(ctx, emit, runId, data, hold, extra) {
   return AGENT_EXIT_CODES.needs_human
 }
 
-/** One line for the agent: the gate result and where the readable report is. */
-function scanResultMessage(summary, exitCode, failOn, exported) {
+/**
+ * What the scan reached, for the agent to tell the user (`''`: the report does not record it).
+ * @param {import('./run-export.mjs').RouteSurface} surface
+ */
+function routeSentence(surface) {
+  if (surface.kind === 'not_recorded') return ''
+  const { found, requested, proved, notRequested } = surface
+  return `Kovo found ${found} route(s) (not a count of every route in the app), sent requests to ${requested}, `
+    + `ran a proof on ${proved}, and never requested ${notRequested.length}.`
+}
+
+/** One line for the agent: the gate result, what the scan reached and where the readable report is. */
+function scanResultMessage(summary, exitCode, failOn, routes, exported) {
   const result = exitCode === 0
     ? `Run ${summary.id} passed: no verified findings at or above ${failOn}.`
     : exitCode === 2
       ? `Run ${summary.id} found ${summary.findings.verified} verified finding(s); at least one is at or above ${failOn}.`
       : `Run ${summary.id} did not complete (status ${summary.status}).`
-  return exported.kind === 'written' ? `${result} Give the user the report path: ${exported.report}` : result
+  const reached = routes ? `${result} ${routes}` : result
+  return exported.kind === 'written' ? `${reached} Give the user the report path: ${exported.report}` : reached
 }

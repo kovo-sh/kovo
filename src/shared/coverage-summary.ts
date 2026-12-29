@@ -8,7 +8,7 @@
  * the one reader of persisted bodies and refuses a summary that breaks an integrity invariant:
  *   1. every count is a safe integer;          2. no count is negative;
  *   3. observed <= known in every stratum;     4. the stored completeness flag equals the one its counts derive;
- *   5. stratum labels are distinct.
+ *   5. stratum labels are distinct;               6. proved <= requested <= found, and the surface lists each route left.
  */
 
 import { assertNever } from './run-status.ts'
@@ -45,6 +45,23 @@ export interface RunCoverageOpenObligation {
   readonly attempts: number
 }
 
+/**
+ * The routes the run found, and what it did with them. `found`: a spec, the source or the browser named the route, so this
+ * is no count of every route in the app. `requested`: this run itself sent a request there. `proved`: a proof of this run
+ * came to a judgment there, whatever it was. `not_recorded`: the run saved no route list, or its report predates this
+ * field; never the same as zero.
+ */
+export type RunCoverageSurface =
+  | { readonly kind: 'not_recorded' }
+  | {
+      readonly kind: 'recorded'
+      readonly found: number
+      readonly requested: number
+      readonly proved: number
+      /** Every found route no request was sent to, secrets removed (`GET /billing/export`): all `found - requested`. */
+      readonly notRequested: readonly string[]
+    }
+
 /** What both versions record about the run's obligations and its stop. */
 interface RunCoverageSettlement {
   /** Settled frontier obligations per attested tier; settled rows without an attested tier stay `unattributed`. */
@@ -60,6 +77,8 @@ interface RunCoverageSettlement {
   readonly gtC: number | null
   /** Open obligations at close, for `--resume-run` hydration (never in a `PortableCoverageSummary`). */
   readonly openFrontierSnapshot?: readonly RunCoverageOpenObligation[]
+  /** Route names of the app, so never in a `PortableCoverageSummary` either. */
+  readonly surface: RunCoverageSurface
 }
 
 export interface RunCoverageSummaryV1 extends RunCoverageSettlement {
@@ -194,6 +213,22 @@ function readGtC(v: unknown): number | null {
   return typeof v === 'number' && v >= 0 && v <= 1 ? v : refuse('malformed')
 }
 
+/** A report saved before the field existed has none: its routes are not recorded, never zero. */
+function readSurface(v: unknown): RunCoverageSurface {
+  if (v === undefined) return { kind: 'not_recorded' }
+  const row = recordOf(v)
+  if (row.kind === 'not_recorded') return { kind: 'not_recorded' }
+  if (row.kind !== 'recorded' || !Array.isArray(row.notRequested)) return refuse('malformed')
+  const found = countOf(row.found)
+  const requested = countOf(row.requested)
+  const proved = countOf(row.proved)
+  observedWithin(found, requested)
+  observedWithin(requested, proved)
+  const notRequested = row.notRequested.map(textOf)
+  if (notRequested.length !== found - requested) return refuse('completeness_mismatch')
+  return { kind: 'recorded', found, requested, proved, notRequested }
+}
+
 function readSettlement(s: Record<string, unknown>): RunCoverageSettlement {
   const tiers = recordOf(s.settledByTier)
   const counts = recordOf(s.outcomes)
@@ -212,6 +247,7 @@ function readSettlement(s: Record<string, unknown>): RunCoverageSettlement {
     stopReason: textOf(s.stopReason),
     gtC: readGtC(s.gtC),
     ...(snapshot !== undefined ? { openFrontierSnapshot: snapshot.map(readOpenObligation) } : {}),
+    surface: readSurface(s.surface),
   }
 }
 
@@ -262,7 +298,7 @@ export type PortableCoverageSummary =
       PortableSettlement)
   | (Pick<RunCoverageSummaryV2, 'schemaVersion' | 'strata' | 'complete'> & PortableSettlement)
 
-/** Project a summary onto its portable field list (counts only; no open obligation, payload or item key). */
+/** Project a summary onto its portable field list (counts only; no open obligation, payload, item key or route name). */
 export function portableCoverageSummary(s: RunCoverageSummary): PortableCoverageSummary {
   const settlement: PortableSettlement = {
     settledByTier: {

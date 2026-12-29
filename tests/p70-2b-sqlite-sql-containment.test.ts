@@ -245,6 +245,7 @@ function elf(
 describe('SQLite prepare entry: ELF symbol resolution', () => {
   const V2 = { name: 'sqlite3_prepare_v2', value: 0x400280, defined: true }
   const V3 = { name: 'sqlite3_prepare_v3', value: 0x4002c0, defined: true }
+  const mappedFile = (hostPath: string) => ({ id: hostPath, hostPaths: [hostPath] })
   const scratch = (t: TestContext): string => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-p702b-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -259,7 +260,7 @@ describe('SQLite prepare entry: ELF symbol resolution', () => {
     ] as const) {
       const hostPath = join(dir, file)
       writeFileSync(hostPath, elf([V2, V3], table))
-      assert.deepEqual(await sqliteUprobeTargetsIn([hostPath]), {
+      assert.deepEqual(await sqliteUprobeTargetsIn([mappedFile(hostPath)], new Set()), {
         kind: 'resolved',
         targets: [
           { hostPath, symbol: V2.name, fileOffset: 0x280n },
@@ -282,7 +283,11 @@ describe('SQLite prepare entry: ELF symbol resolution', () => {
       join(dir, 'missing'),
     ]
     for (const hostPaths of [[], ...paths.map(p => [p])])
-      assert.equal((await sqliteUprobeTargetsIn(hostPaths)).kind, 'absent', hostPaths.join())
+      assert.equal(
+        (await sqliteUprobeTargetsIn(hostPaths.map(mappedFile), new Set())).kind,
+        'absent',
+        hostPaths.join(),
+      )
     assert.equal((await resolveSqliteUprobeTargets('/kovo-no-cgroup', new Set())).kind, 'absent')
   })
 })

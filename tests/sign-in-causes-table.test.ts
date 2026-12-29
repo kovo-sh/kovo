@@ -249,6 +249,19 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /^It stopped/,
     advice: [/^See what the app mailed\./, 'kovo lab mail --json'],
   },
+  mail_not_requested: {
+    seen: {
+      ...{
+        step: 'mail',
+        stop: { kind: 'mail_not_requested', message: 'Nobody asked for a mail.' },
+      },
+      // The app's word on a form without its password is no refusal of the account.
+      errorResponses: [refusal()],
+    },
+    code: 'AUTH_FAILED',
+    message: /^Nobody asked for a mail\.$/,
+    advice: [/^Kovo sent no form that asks for a mail, .*--login-url/, REMOVE],
+  },
   unexplained: {
     seen: { step: 'password', stop: { kind: 'browser_error', message: 'Timeout' } },
     code: 'AUTH_FAILED',

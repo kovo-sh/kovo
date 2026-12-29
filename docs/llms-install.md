@@ -80,6 +80,13 @@ The installer may take an older commit while the newest one's server images are 
 `kovo setup --json` then has an `install_behind` warning. It is not an error: mention it to the user once and carry on with
 setup. To update later, run `data.install.updateCommand` in a shell.
 
+**Then go on in the guide of the installed version.** This page on `main` can describe a newer Kovo than the one you just installed.
+The installer names the address of the right guide in its last lines, and `data.guide` in every `kovo setup --json` and
+`kovo status --json` answer is the same address. Open it now and go on there with the rest of step 1. The links in that guide and in its
+reference pages still say `main`: before you open one, put the version from `data.guide` (a commit, or a release tag such as `v1.2.3`) in
+the place of `main`. Only the installer commands above keep `main`. If Kovo names no address, or the address does not open, stay on
+this page.
+
 The PATH change only applies to new shells. On macOS and Linux the installer adds `export PATH="$HOME/.kovo/bin:$PATH"`
 to `~/.profile` and, where used, `~/.bashrc`, `~/.bash_profile`, `~/.zprofile` and `~/.zshrc` (fish:
 `~/.config/fish/conf.d/kovo.fish`, its own line); to undo it, delete the block from `# >>> kovo >>>` to `# <<< kovo <<<`.
@@ -172,12 +179,12 @@ click, and maybe a restart prompt. On other Linux computers without KVM access, 
 
 ## Step 3: after a restart, or in a new session
 
-Always check progress first with `kovo status --json`, then run its `next.command` (usually `kovo setup --json`; if
-`next.kind` is `running`, wait a few seconds and check again). When `data.live.kind` is `down` or `lab_down`, that one
-setup call restarts Kovo and then the lab, in the background when it takes longer than the call: check
-`kovo status --json` until `next.kind` is no longer `running`. If something could not be restored, status names a
-`next.command` again: run it, and it says why and what to do. Never start over, and never re-run the installer just to
-resume.
+Always check progress first with `kovo status --json`. Its `data.guide` is the guide to go on with (step 1). Then run
+its `next.command` (usually `kovo setup --json`; if `next.kind` is `running`, wait a few seconds and check again).
+When `data.live.kind` is `down` or `lab_down`, that one setup call restarts Kovo and then the lab, in the background
+when it takes longer than the call: check `kovo status --json` until `next.kind` is no longer `running`. If something
+could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,
+and never re-run the installer just to resume.
 
 ## Step 4: choose the app and boot the lab
 
@@ -203,6 +210,8 @@ dependencies. Secrets go only in `.kovo/.env`.
 - **Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md
 - Before pointing the app at any third-party service (sign-in, email, payments, other vendor APIs), read
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md
+- For a service that Kovo has nothing for, a small server of your own can answer in the lab:
+  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/own-stand-ins.md
 - When the app uses Supabase, also read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md
 - When the app has sign-in, also read the test-accounts page (step 5) first, so the lab seed creates the test
   accounts.

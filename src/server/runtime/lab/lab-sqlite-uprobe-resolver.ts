@@ -50,9 +50,19 @@ const ELF64_SHDR_BYTES = 64
 const ELF64_PHDR_BYTES = 56
 const ELF64_SYM_BYTES = 24
 
+/** `skip` judges the file's bytes; `unread` judges nothing (its process may have exited), so a later scan must retry. */
 type ElfRead =
   | { readonly kind: 'ok'; readonly targets: SqliteUprobeTarget[] }
   | { readonly kind: 'skip'; readonly why: string }
+  | { readonly kind: 'unread'; readonly why: string }
+
+/** One mapped file: its `dev:inode` and its host-visible path through each process that maps it. */
+interface MappedFile {
+  readonly id: string
+  readonly hostPaths: readonly string[]
+}
+
+const errCode = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? String(err)
 
 async function readAt(
   fh: FileHandle,
@@ -95,7 +105,7 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
   try {
     fh = await open(hostPath, 'r')
   } catch (err) {
-    return { kind: 'skip', why: (err as NodeJS.ErrnoException).code ?? String(err) }
+    return { kind: 'unread', why: errCode(err) }
   }
   try {
     const size = (await fh.stat()).size
@@ -148,28 +158,39 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
       kind: 'ok',
       targets: [...found].map(([fileOffset, symbol]) => ({ hostPath, symbol, fileOffset })),
     }
+  } catch (err) {
+    return { kind: 'unread', why: errCode(err) }
   } finally {
     await fh.close()
   }
 }
 
-/** Targets defined in any of `hostPaths` (each a readable ELF64-LE file), else `sqlite_uprobe_symbol_absent`. */
+/**
+ * Targets defined in any of `files`, else `sqlite_uprobe_symbol_absent`. A file is read through the first of its paths
+ * that still opens, and joins `seen` only once its bytes were judged.
+ */
 export async function sqliteUprobeTargetsIn(
-  hostPaths: readonly string[],
+  files: readonly MappedFile[],
+  seen: Set<string>,
 ): Promise<SqliteUprobeResolution> {
   const targets: SqliteUprobeTarget[] = []
   const skipped: string[] = []
-  for (const hostPath of hostPaths) {
-    const read = await elfTargets(hostPath)
-    if (read.kind === 'ok') targets.push(...read.targets)
-    else skipped.push(`${hostPath}: ${read.why}`)
+  for (const { id, hostPaths } of files) {
+    for (const hostPath of hostPaths) {
+      const read = await elfTargets(hostPath)
+      if (read.kind === 'ok') targets.push(...read.targets)
+      else skipped.push(`${hostPath}: ${read.why}`)
+      if (read.kind === 'unread') continue
+      seen.add(id)
+      break
+    }
   }
   if (targets.length > 0) return { kind: 'resolved', targets }
   return {
     kind: 'absent',
     reason: 'sqlite_uprobe_symbol_absent',
     detail:
-      `none of ${hostPaths.length} mapped executable file(s) defines ${SQLITE_PREPARE_SYMBOLS.join(' / ')}` +
+      `none of ${files.length} mapped executable file(s) defines ${SQLITE_PREPARE_SYMBOLS.join(' / ')}` +
       (skipped.length > 0 ? `; unreadable or not ELF64-LE: ${skipped.join(', ')}` : ''),
   }
 }
@@ -201,30 +222,31 @@ async function readOrNull(path: string): Promise<string | null> {
   }
 }
 
-/** Host-visible paths of every executable file mapping of the processes in cgroup-v2 `cgroupPath` not `seen` yet. */
+/** Every file the processes in cgroup-v2 `cgroupPath` map executable and that is not `seen` yet. */
 async function mappedExecutables(
   cgroupPath: string,
-  seen: Set<string>,
-): Promise<string[] | { readonly unreadable: string }> {
+  seen: ReadonlySet<string>,
+): Promise<MappedFile[] | { readonly unreadable: string }> {
   const procs = await readOrNull(posix.join(CGROUP2_ROOT, cgroupPath, 'cgroup.procs'))
   if (procs === null) return { unreadable: `${cgroupPath}/cgroup.procs is unreadable` }
-  const paths: string[] = []
+  const files = new Map<string, Set<string>>()
   for (const pid of procs.split('\n').filter(p => p.length > 0)) {
     const maps = await readOrNull(posix.join(PROC_ROOT, pid, 'maps'))
     for (const line of maps?.split('\n') ?? []) {
       const f = mapsFields(line)
       if (f === null || f.perms[2] !== 'x' || f.inode === '0' || !f.path.startsWith('/')) continue
-      if (f.path.endsWith(DELETED_SUFFIX) || seen.has(`${f.dev}:${f.inode}`)) continue
-      seen.add(`${f.dev}:${f.inode}`)
-      paths.push(posix.join(PROC_ROOT, pid, 'root', f.path))
+      const id = `${f.dev}:${f.inode}`
+      if (f.path.endsWith(DELETED_SUFFIX) || seen.has(id)) continue
+      const hostPaths = files.get(id) ?? new Set<string>()
+      files.set(id, hostPaths.add(posix.join(PROC_ROOT, pid, 'root', f.path)))
     }
   }
-  return paths
+  return [...files].map(([id, hostPaths]) => ({ id, hostPaths: [...hostPaths] }))
 }
 
 /**
  * Resolve uprobe targets for the processes of one lab container's cgroup-v2 path (`lab-cgroup-resolver.ts`). `seen` holds
- * the `dev:inode` of every file already judged, so a later rescan reads only what was mapped since.
+ * the `dev:inode` of every file already judged, so a later rescan reads only what was mapped since or could not be read.
  */
 export async function resolveSqliteUprobeTargets(
   cgroupPath: string,
@@ -233,5 +255,5 @@ export async function resolveSqliteUprobeTargets(
   const mapped = await mappedExecutables(cgroupPath, seen)
   if (!Array.isArray(mapped))
     return { kind: 'absent', reason: 'sqlite_uprobe_symbol_absent', detail: mapped.unreadable }
-  return sqliteUprobeTargetsIn(mapped)
+  return sqliteUprobeTargetsIn(mapped, seen)
 }

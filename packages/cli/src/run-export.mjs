@@ -2,6 +2,7 @@
 // through `.kovo/.gitignore`) with
 //
 //   report.md       summary + one section per reportable finding (title, severity, route, proof, how to reproduce)
+//                   + the routes Kovo found and never sent a request to
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
 //   run.json        id, app, start/end, budget, spend, status, and what of the app the lab leaves out (`notCovered`)
@@ -17,6 +18,26 @@ import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSen
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
+
+/**
+ * @typedef {{ kind: 'recorded', found: number, requested: number, proved: number, notRequested: string[] }
+ *   | { kind: 'not_recorded' }} RouteSurface `not_recorded`: an older server or report, never the same as zero routes
+ */
+
+/**
+ * The routes the run's latest report says Kovo found (`coverageSummary.surface`, `src/shared/coverage-summary.ts`).
+ * Counts that do not add up are not repeated to the user. @param {any} runData @returns {RouteSurface}
+ */
+export function routeSurface(runData) {
+  const s = runData?.reports?.[0]?.body?.coverageSummary?.surface
+  const isCount = n => Number.isSafeInteger(n) && n >= 0
+  const addsUp = s?.kind === 'recorded' && [s.found, s.requested, s.proved].every(isCount) && s.proved <= s.requested
+    && Array.isArray(s.notRequested) && s.notRequested.length === s.found - s.requested
+  if (!addsUp) return { kind: 'not_recorded' }
+  // One list item per route: a name never opens a line of its own.
+  const notRequested = s.notRequested.map(name => String(name).replace(/\s+/g, ' '))
+  return { kind: 'recorded', found: s.found, requested: s.requested, proved: s.proved, notRequested }
+}
 
 /** Repo-relative directory holding one subdirectory per exported run. */
 const RUNS_DIR = ['.kovo', 'runs']
@@ -124,7 +145,7 @@ function buildFiles(input, repo) {
   })
   const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
   return {
-    'report.md': redactText(reportMarkdown(runInfo, findings, gaps), { max: Number.POSITIVE_INFINITY }),
+    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data), gaps), { max: Number.POSITIVE_INFINITY }),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
     'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
@@ -167,8 +188,17 @@ function gapLines(gaps) {
   ]
 }
 
-/** @param {any} runInfo @param {any[]} findings @param {ReturnType<typeof leftOut>} gaps */
-function reportMarkdown(runInfo, findings, gaps) {
+/** @param {RouteSurface} surface */
+function routeLines(surface) {
+  if (surface.kind === 'not_recorded') return ['Routes: this report does not record which routes Kovo found.']
+  return [
+    `Routes: Kovo found ${surface.found}, sent requests to ${surface.requested}, and ran a proof on ${surface.proved}.`,
+    'This is what Kovo found, not a count of every route in the app.',
+  ]
+}
+
+/** @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps */
+function reportMarkdown(runInfo, findings, surface, gaps) {
   const reportable = findings.filter(f => f.reportable)
   const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -181,6 +211,8 @@ function reportMarkdown(runInfo, findings, gaps) {
     `- **Verified findings:** ${reportable.length} (${counts.join(', ')})`,
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
+    ...routeLines(surface),
+    '',
     'Full evidence (raw requests, responses and agent transcripts) stays in the Kovo server; open the dashboard link.',
   ]
   const leads = findings.length - reportable.length
@@ -188,6 +220,9 @@ function reportMarkdown(runInfo, findings, gaps) {
   if (reportable.length === 0) lines.push('', 'Kovo verified no findings in this run.')
   lines.push(...gapLines(gaps))
   reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1)))
+  if (surface.kind === 'recorded' && surface.notRequested.length > 0) {
+    lines.push('', `## Found but not requested (${surface.notRequested.length})`, '', ...surface.notRequested.map(name => `- ${name}`))
+  }
   return `${lines.join('\n')}\n`
 }
 

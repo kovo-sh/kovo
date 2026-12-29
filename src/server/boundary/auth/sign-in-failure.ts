@@ -23,6 +23,7 @@ import {
   type FailedWindow,
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
+import { MailNotRequestedError } from './sign-in-mail-form.ts'
 import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
@@ -130,6 +131,8 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
   if (error instanceof UnprovenSessionHeadersError)
     return { kind: 'headers_unproven', message: error.message }
+  if (error instanceof MailNotRequestedError)
+    return { kind: 'mail_not_requested', message: error.message }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', code: error.code, message: error.message }
   // The browser's own error may quote the page.
@@ -254,6 +257,7 @@ export function describeCause(
     case 'no_provider_control':
     case 'no_secret_step':
     case 'mail_not_used':
+    case 'mail_not_requested':
     case 'unexplained':
       return { code, message: inFull(own) }
     default:
