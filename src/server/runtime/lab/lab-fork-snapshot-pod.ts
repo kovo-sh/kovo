@@ -11,6 +11,7 @@
  *     user it is written as owns that root. An image without the directory, or with one root owns, seeds a root of
  *     another uid: the copy is then laid out as an app mount's, in a directory the unprivileged writer makes itself
  *     ({@link importDatabases}).
+ *   - A SQLite file of a sibling is in that sibling's volumes, and reaches the guest with them.
  *   - App mounts and the siblings' volumes come from their `S_0` copies, under the user each one was copied for.
  *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
  *     sentinel binds never enter the guest: neither its launch argv nor any copy holds one.
@@ -47,6 +48,7 @@ import {
 import type { BoundForkDb, ForkDb } from './lab-fork-launch-pipeline.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import { backendOf, serversOf } from './lab-fork-run-s0.ts'
+import { launchedForkSql } from './lab-fork-sibling-sqlite.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 import { admissionMounts } from './lab-fork-shared-mounts.ts'
 import type { RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
@@ -374,7 +376,7 @@ async function startPod(
   const beside = [...clonesIn(whole), ...peers.map(({ name }) => name)]
   return {
     containers: [containerName, ...beside],
-    sql: guestSqlOf(sql, images),
+    sql: guestSqlOf(launchedForkSql(sql, whole), images),
   }
 }
 
@@ -450,7 +452,7 @@ async function importAppMounts(
 
 /** The databases {@link importDatabases} put in a guest. */
 export interface ImportedDatabases {
-  /** The app's binding to its SQLite volume; `null`: bound later (a host-staged file, a cloned server) or no database. */
+  /** The app's binding to its SQLite volume; `null`: bound later (a staged or sibling's file, a cloned server) or no database. */
   readonly bound: BoundForkDb | null
   /** Every frozen server, its `layout` the one its volume has in the guest. */
   readonly servers: readonly ClonedServerS0[]
@@ -522,7 +524,7 @@ async function stageInGuest(
     case 'none':
       return staged
     case 'dir': {
-      const conn = sql.kind === 'none' ? undefined : sql.connections[0]
+      const conn = sql.kind === 'sql' ? sql.connections[0] : undefined
       if (conn?.engine !== 'sqlite') throw new Error('only a SQLite file is ever staged')
       await transfer.file(join(staged.hostDir, posix.basename(conn.file)), user)
       return { kind: 'dir', hostDir: VM_GUEST_STAGE_DIR }

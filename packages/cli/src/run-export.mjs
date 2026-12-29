@@ -2,7 +2,7 @@
 // through `.kovo/.gitignore`) with
 //
 //   report.md       summary + one section per reportable finding (title, severity, route, proof, how to reproduce)
-//                   + the routes Kovo found and never sent a request to
+//                   + the routes Kovo found and never sent a request to, and whether the scan had private copies of the lab
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
 //   run.json        id, app, start/end, budget, spend, status, and what of the app the lab leaves out (`notCovered`)
@@ -38,6 +38,49 @@ export function routeSurface(runData) {
   // One list item per route: a name never opens a line of its own.
   const notRequested = s.notRequested.map(name => String(name).replace(/\s+/g, ' '))
   return { kind: 'recorded', found: s.found, requested: s.requested, proved: s.proved, notRequested }
+}
+
+/**
+ * @typedef {{ kind: 'used', copies: number, refusals: string[] } | { kind: 'refused', refusals: string[] } | { kind: 'not_asked' }
+ *   | { kind: 'not_offered' } | { kind: 'not_recorded' }} LabCopies what the run got of private copies of its lab
+ *   (`src/server/app/rpc/run-lab-copies.ts`). `not_recorded`: an older server, which does not say
+ */
+
+/** @param {any} runData @returns {LabCopies} */
+function labCopiesOf(runData) {
+  const { kind, copies, refusals } = runData?.labCopies ?? {}
+  // One line in the report: a reason never opens a line of its own.
+  const reasons = Array.isArray(refusals) ? refusals.map(reason => String(reason).replace(/\s+/g, ' ')) : []
+  if (kind === 'used' && Number.isSafeInteger(copies) && copies > 0) return { kind, copies, refusals: reasons }
+  if (kind === 'refused' && reasons.length > 0) return { kind, refusals: reasons }
+  return kind === 'not_asked' || kind === 'not_offered' ? { kind } : { kind: 'not_recorded' }
+}
+
+/** What working on the lab itself means for a scan. */
+const ON_THE_LAB = 'The scan worked on the lab itself, and proved a change to its data only when the app showed that change in its answers.'
+
+/**
+ * Whether the scan had private copies of the lab, and when not, why. @param {LabCopies} copies
+ * @param {ReturnType<typeof leftOut>} gaps @returns {string[]} no line when there is nothing to say, or "Not tested" says it
+ */
+function copyLines(copies, gaps) {
+  const because = refusals => refusals.map(reason => ` ${reason}.`).join('')
+  switch (copies.kind) {
+    case 'used': {
+      const some = copies.refusals.length === 0 ? '' : ` More could not be had at times.${because(copies.refusals)}`
+      return [`Private copies: this scan used ${copies.copies} of the lab, so what it did there did not touch the lab itself.${some}`]
+    }
+    case 'refused':
+      return [`Private copies: this scan had none of the lab.${because(copies.refusals)} ${ON_THE_LAB}`]
+    case 'not_asked':
+      return ['Private copies: this scan used none of the lab, because no proof needed one.']
+    case 'not_offered':
+      return gaps.isLab && gaps.database === null ? [`Private copies: none, because this Kovo makes none of this lab. ${ON_THE_LAB}`] : []
+    case 'not_recorded':
+      return []
+    default:
+      throw new Error(`Unexpected lab copies: ${JSON.stringify(copies)}`)
+  }
 }
 
 /** Repo-relative directory holding one subdirectory per exported run. */
@@ -103,18 +146,23 @@ const isLabOf = ({ home, nowMs }, repo, projectId) =>
 
 /**
  * What of the app the lab leaves out, as `.kovo/lab.json` lists it, and what the last boot said of its data (`database`, null:
- * nothing to say). @param {RunExportInput} input @param {string} repo @param {string} projectId
+ * nothing to say). What the run itself says of private copies counts before that: copies may have been turned on or off since.
+ * @param {RunExportInput} input @param {string} repo @param {string} projectId @param {LabCopies} copies
  * @returns {({ kind: 'listed', services: import('./lab-repo-config.mjs').NotCovered[] } | { kind: 'unread', reason: string })
- *   & { database: string | null }}
+ *   & { database: string | null, isLab: boolean }} `isLab`: Kovo booted the app that was tested from this folder
  */
-function leftOut(input, repo, projectId) {
+function leftOut(input, repo, projectId, copies) {
   // `--repo` can name the folder of an app that was tested somewhere else.
-  if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [], database: null }
-  const database = databaseGap(readLabRecord(input.home, labProjectName(repo))?.database)
+  if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [], database: null, isLab: false }
+  const saysItself = ['used', 'refused', 'not_asked'].includes(copies.kind)
+  const more = {
+    database: saysItself ? null : databaseGap(readLabRecord(input.home, labProjectName(repo))?.database),
+    isLab: true,
+  }
   const manifest = readLabManifest(repo)
   return manifest.kind === 'invalid'
-    ? { kind: 'unread', reason: manifest.reason, database }
-    : { kind: 'listed', services: manifest.notCovered, database }
+    ? { kind: 'unread', reason: manifest.reason, ...more }
+    : { kind: 'listed', services: manifest.notCovered, ...more }
 }
 
 function isDir(path) {
@@ -133,7 +181,8 @@ function buildFiles(input, repo) {
     .filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
     .map(f => ({ ...findingDetail(f, data, run.id), reportable: reportableIds.has(f.id) }))
     .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
-  const gaps = leftOut(input, repo, String(run.projectId ?? ''))
+  const copies = labCopiesOf(data)
+  const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
   const runInfo = redactDeep({
     schema: EXPORT_SCHEMA,
     id: run.id,
@@ -151,7 +200,7 @@ function buildFiles(input, repo) {
   })
   const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
   return {
-    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data), gaps), { max: Number.POSITIVE_INFINITY }),
+    'report.md': redactText(reportMarkdown(runInfo, findings, routeSurface(data), gaps, copyLines(copies, gaps)), { max: Number.POSITIVE_INFINITY }),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
     'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
@@ -205,8 +254,9 @@ function routeLines(surface) {
   ]
 }
 
-/** @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps */
-function reportMarkdown(runInfo, findings, surface, gaps) {
+/** @param {any} runInfo @param {any[]} findings @param {RouteSurface} surface @param {ReturnType<typeof leftOut>} gaps
+ * @param {string[]} copies */
+function reportMarkdown(runInfo, findings, surface, gaps, copies) {
   const reportable = findings.filter(f => f.reportable)
   const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
@@ -220,6 +270,7 @@ function reportMarkdown(runInfo, findings, surface, gaps) {
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
     ...routeLines(surface),
+    ...copies.flatMap(line => ['', line]),
     '',
     'Full evidence (raw requests, responses and agent transcripts) stays in the Kovo server; open the dashboard link.',
   ]

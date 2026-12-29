@@ -334,7 +334,7 @@ async function copyGateChecks(home, config, probes) {
       return row(false, PASS, 'the lab copy gate runs, closed off from everything but the Kovo server')
     case 'not_running':
       return row(false, WARN, `the lab copy gate does not run: ${gate.why}. Scans run without copies`,
-        'Look for `lab-copy-gate` in `kovo logs`, then run `kovo up`.')
+        'See `kovo logs --service lab-copy-gate`, then run `kovo up`.')
     case 'open':
       return row(true, FAIL, `the lab copy gate is not closed off: ${gate.problems.join('; ')}`,
         'Remove what changes it from compose.override.yml, then run `kovo up`.')

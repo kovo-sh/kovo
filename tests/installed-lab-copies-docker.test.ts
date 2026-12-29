@@ -12,11 +12,11 @@
 import assert from 'node:assert/strict'
 import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { LAB_COPY_GATE_ENV } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { startDriver } from './helpers/installed-lab-client.ts'
+import type { Server } from './helpers/installed-lab-client.ts'
 import { NODE, Rig, docker, inspect, named, skip } from './helpers/lab-copy-gate-rig.ts'
 import type { Lab, LabShape } from './helpers/lab-copy-gate-rig.ts'
 
@@ -39,32 +39,6 @@ const DATABASES: Readonly<Record<'postgres' | 'mysql', LabShape['db'] & {}>> = {
       ...['--env', 'MYSQL_USER=app', '--env', 'MYSQL_PASSWORD=lab', '--env', 'MYSQL_ROOT_HOST=%'],
     ],
   },
-}
-
-interface Proved {
-  readonly confirmed: boolean
-  readonly reason: string | null
-  readonly detail: string
-  readonly copies: readonly string[]
-  readonly refusals: readonly string[]
-}
-interface Ready {
-  readonly scope: string
-  readonly kind: string
-  readonly refusals: readonly string[]
-  readonly standingReason?: string
-  readonly s0Epoch?: string
-}
-
-interface Server {
-  ready(): Promise<Ready>
-  prove(): Promise<Proved>
-  /** Spends ten in a copy through a page's proxy: what the page shows, and the lab itself. */
-  page(): Promise<{ readonly page: string; readonly lab: string }>
-  /** Settles with the next copy the run gets. */
-  nextCopy(): Promise<string>
-  /** The run ends; answers what the server asked of an engine. */
-  end(): Promise<readonly string[]>
 }
 
 describe('an installed lab with its gate and the server', { skip }, () => {
@@ -95,58 +69,16 @@ describe('an installed lab with its gate and the server', { skip }, () => {
     const { uid, gid } = statSync(REPO)
     const modules = realpathSync(join(REPO, 'node_modules'))
     const name = `${rig.tag}-kovo-${origin.length}-${Math.random().toString(16).slice(2, 10)}`
-    const { child } = spawnDisposable(
-      t,
-      'docker',
-      [
-        ...['run', '--rm', '--interactive', '--name', name, '--pull=never', '--init'],
-        ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-        ...['--user', `${uid}:${gid}`, '--read-only', '--tmpfs', '/tmp:mode=1777,exec'],
-        ...[lab.network, rig.gate, rig.reachNetwork].flatMap(net => ['--network', net]),
-        ...['--volume', `${REPO}:/kovo:ro`, '--volume', `${modules}:${modules}:ro`],
-        ...['--env', 'HOME=/tmp', '--env', 'KOVO_ALLOW_LOCAL_LAB=1'],
-        ...['--env', `${LAB_COPY_GATE_ENV}=${gate}`, '--workdir', '/kovo', NODE],
-        ...['node', '/kovo/tests/helpers/installed-lab-driver.ts', origin],
-      ],
-      { stdio: ['pipe', 'pipe', 'inherit'] },
-    )
-    const { stdin, stdout } = child
-    assert.ok(stdin !== null && stdout !== null)
-    type Line = { readonly answer?: unknown; readonly forked?: string }
-    const waiting = new Set<(line: Line | null) => boolean>()
-    const hear = (line: Line | null): void => {
-      for (const wants of waiting) if (wants(line)) waiting.delete(wants)
-    }
-    createInterface({ input: stdout })
-      .on('line', line => {
-        if (line.startsWith('{"answer"') || line.startsWith('{"forked"')) hear(JSON.parse(line))
-        else t.diagnostic(line)
-      })
-      .on('close', () => hear(null))
-    const next = <T>(of: (line: Line) => T | undefined): Promise<T> =>
-      new Promise((resolve, reject) => {
-        waiting.add(line => {
-          if (line === null) {
-            reject(new Error('the server ended by itself'))
-            return true
-          }
-          const found = of(line)
-          if (found !== undefined) resolve(found)
-          return found !== undefined
-        })
-      })
-    const ask = async <T>(word: string): Promise<T> => {
-      const answer = next(line => ('answer' in line ? (line.answer as T) : undefined))
-      stdin.write(`${word}\n`)
-      return answer
-    }
-    return {
-      ready: () => ask('ready'),
-      prove: () => ask('prove'),
-      page: () => ask('page'),
-      nextCopy: () => next(line => line.forked),
-      end: async () => (await ask<{ engine: readonly string[] }>('end')).engine,
-    }
+    return startDriver(t, [
+      ...['run', '--rm', '--interactive', '--name', name, '--pull=never', '--init'],
+      ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
+      ...['--user', `${uid}:${gid}`, '--read-only', '--tmpfs', '/tmp:mode=1777,exec'],
+      ...[lab.network, rig.gate, rig.reachNetwork].flatMap(net => ['--network', net]),
+      ...['--volume', `${REPO}:/kovo:ro`, '--volume', `${modules}:${modules}:ro`],
+      ...['--env', 'HOME=/tmp', '--env', 'KOVO_ALLOW_LOCAL_LAB=1'],
+      ...['--env', `${LAB_COPY_GATE_ENV}=${gate}`, '--workdir', '/kovo', NODE],
+      ...['node', '/kovo/tests/helpers/installed-lab-driver.ts', origin],
+    ])
   }
 
   const wallets = async (lab: Lab, db: keyof typeof DATABASES): Promise<string> => {

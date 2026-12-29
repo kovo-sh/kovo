@@ -6,7 +6,8 @@
 //            image and keeps a volume (`db (postgres:16)`), or a SQLite file in any other service, found by its file header
 //   stores   what a restart empties, or may (`forgetfulStores`): a store with no volume, which the lab's seed fills or which keeps its
 //            data folder in memory
-//   copies   the server's answer: it asks the function that decides where a scan's proofs run (`neverForkedOrigins`)
+//   copies   the server's answer: it asks the function that decides where a scan's proofs run (`neverForkedOrigins`). It is
+//            `scan_decides` for a lab once the server has a lab copy gate (`lab-copy-gate.mjs`)
 //
 // It only informs: whatever the engine or the server does not say leaves the sentence out, and a boot never fails here.
 import { redactText } from './fix-prompt.mjs'
