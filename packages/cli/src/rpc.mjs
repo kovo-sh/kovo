@@ -286,13 +286,15 @@ export class RpcError extends CliError {
 
 /**
  * The server function ran and threw (never a transport or gate failure): the message is the server's sanitized
- * words alone, so a command that owns the user-facing verdict (e.g. `persona test`) can report it as its result.
+ * words alone, so a command that owns the user-facing verdict (e.g. `persona test`) can report it as its result. `code`:
+ * the server's error code, null when it named none.
  */
 export class RpcServerError extends CliError {
-  /** @param {string} message @param {string | undefined} hint */
-  constructor(message, hint) {
+  /** @param {string} message @param {string | undefined} hint @param {string | null} code */
+  constructor(message, hint, code) {
     super(message, { hint })
     this.name = 'RpcServerError'
+    this.code = code
   }
 }
 
@@ -373,7 +375,7 @@ function serverError(raw) {
   const text = String(raw ?? '')
   const code = SERVER_CODE_PREFIX.exec(text)?.[0].slice(0, -2) ?? null
   const message = sanitizeMessage(code === null ? text : text.slice(code.length + 2)) || sanitizeMessage(text)
-  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : LAST_COMMAND.exec(text)?.[1])
+  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : LAST_COMMAND.exec(text)?.[1], code)
 }
 
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------

@@ -4,6 +4,7 @@
  * answers is checked to the end. The first request without an answer in time ends the check, which then names that request.
  * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
  */
+import { randomUUID } from 'node:crypto'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -15,6 +16,8 @@ import { personaSecrets, type resolveRunPersonas, type ResolvedPersona } from '.
 import type { RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
+import { roundJarSessionHandle } from './broker-session-keys.ts'
 import { madeUpAccountOf } from './made-up-account.ts'
 import { checkWire, resolveSameOriginRedirectPath } from './persona-check-request.ts'
 import { checkAnswer, MOST_ANSWERS, type CheckAnswer } from './signed-out-differential.ts'
@@ -49,6 +52,8 @@ export interface CheckScope {
   readonly checkPage: 'named' | 'default'
   readonly signal: AbortSignal
   readonly check: PendingCheck
+  /** The name this check runs under (`withCheckSessions`). */
+  readonly name: string
 }
 
 /** How far the check of a persona is. `answers`: those of the app on the page it asks for now, of at most `most`. */
@@ -127,6 +132,26 @@ const CHECK_REQUEST = {
   timeoutMs: ANSWER_TIMEOUT_MS,
 } as const
 
+/**
+ * Run one check under a name of its own, and give back every session it held when it ends, however it ends. Two checks at
+ * once, also of the same account, never share one.
+ */
+export async function withCheckSessions<T>(
+  broker: RequestBroker,
+  check: (name: string) => Promise<T>,
+): Promise<T> {
+  const name = roundJarSessionHandle(`account-check:${randomUUID()}`)
+  try {
+    return await check(name)
+  } finally {
+    broker.releaseRoundSessionJar(normalizeRunKey(), name)
+  }
+}
+
+/** The jar a request rides: the check's own for an account, none for a signed-out request, which carries no cookie. */
+const jarOf = (name: string, persona: string | undefined) =>
+  persona === undefined ? {} : ({ session: name, jarIsolation: 'isolated' } as const)
+
 /** The limit of {@link CHECK_REQUEST} passed: the broker's clock is the only one that ends a request with this error. */
 const ranOutOfTime = (err: unknown): boolean =>
   err instanceof DOMException && err.name === 'TimeoutError'
@@ -178,7 +203,8 @@ export async function sendCheck(
   const asked = redact(`${request.method} ${origin}${pathname} ${who}`, grant.secrets)
   checksUnderWay.asks(persona.id, asked)
   try {
-    const wire = { origin, ...checkWireOf(scope, request), ...as, ...CHECK_REQUEST }
+    const own = { assignmentId: scope.name, ...jarOf(scope.name, as.persona) }
+    const wire = { origin, ...checkWireOf(scope, request), ...as, ...own, ...CHECK_REQUEST }
     return await broker.executeHttp(wire, grant, signal)
   } catch (err) {
     if (signal.aborted || !ranOutOfTime(err)) throw err
