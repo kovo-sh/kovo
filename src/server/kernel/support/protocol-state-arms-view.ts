@@ -200,7 +200,7 @@ export type EnvelopeReading = 'clean' | 'whole_failure' | 'partial_data' | 'ambi
  * request (a write, a batch, any arm not proven a single read), so one failure slot is a failed item. `single_read`: the
  * arm is one observed non-batch read, so a slot is a row of the resource it read and an `error` / `success: false` beside
  * the row's own members is that row's data. A slot that is nothing but its failure, slots that all fail, and a failure slot
- * lacking a healthy row's member still speak for the read.
+ * lacking a healthy row's member or holding one without data still speak for the read.
  */
 export type EnvelopeScope = 'operation' | 'single_read'
 /** A slot holding failure-grammar members only: no row of a collection, so it is the read's own failure. */
@@ -211,6 +211,8 @@ const isBareFailureSlot = (it: unknown): boolean =>
 /**
  * A failure slot lacking a data member some healthy slot holds (`[{id, result}, {id, error}]`), or beside a non-record
  * slot: the slots are alternative outcomes of a batch, never rows of one collection (c60-ebbb1d7765 mixed batch).
+ * A failure slot spelling such a member as no data ({@link holdsLeaf}: `[{id, data: {..}, error: null},
+ * {id, data: null, error}]`) is the same failed part (R3-05 P0 a093585f8570); a row that failed keeps its own data.
  */
 function failureSlotIsNoRow(slots: readonly unknown[]): boolean {
   const healthy = slots.filter(it => !slotSignalsFailure(it))
@@ -218,7 +220,14 @@ function failureSlotIsNoRow(slots: readonly unknown[]): boolean {
   if (failed.length > 0 && !healthy.every(isRecord)) return true
   const members = new Set(healthy.filter(isRecord).flatMap(it => Object.keys(it)))
   const data = [...members].filter(k => !readsFailureMember(k.toLowerCase()))
-  return failed.some(it => !isRecord(it) || data.some(k => !Object.hasOwn(it, k)))
+  const servesNothing = ([k, v]: readonly [string, unknown]): boolean =>
+    !readsFailureMember(k.toLowerCase()) && !holdsLeaf(v)
+  return failed.some(
+    it =>
+      !isRecord(it) ||
+      data.some(k => !Object.hasOwn(it, k)) ||
+      Object.entries(it).some(servesNothing),
+  )
 }
 /** One array of a single read: `clean` = every slot is a row; the one slot reading, top-level and object-wrapped alike. */
 function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
