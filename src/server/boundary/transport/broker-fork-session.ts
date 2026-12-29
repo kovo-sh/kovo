@@ -39,6 +39,7 @@ import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { callerCarrierRejected, vaultCarried } from './persona-caller-carrier.ts'
 import { exchangeSessionEnd, sessionExpiryTrigger } from './persona-custody-host.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   ForkHopSession,
   ForkSessionGap,
@@ -102,7 +103,10 @@ export interface ForkPageReads {
 }
 
 /** The page a sign-in of `persona` is verified on, when `origin` serves it. */
-export function signedInPageOf(persona: ResolvedPersona | undefined, origin: string): string | null {
+export function signedInPageOf(
+  persona: ResolvedPersona | undefined,
+  origin: CanonicalOrigin,
+): string | null {
   const { verifyPath, verifyOrigin } = persona?.loginConfig ?? {}
   const page = verifyPath
     ? URL.parse(verifyPath, verifyOrigin ?? origin)
@@ -118,7 +122,11 @@ export const forkPageAnswer = (
 ): ForkPageAnswer => ({
   answer: {
     ...{ status: res.status, redirectPath: redirect, body: readCompleteBrokerBody(res) },
-    throttled: rateLimitAnswer(res.status, Object.entries(normalizeHeaders(res.headers)), Date.now()),
+    throttled: rateLimitAnswer(
+      res.status,
+      Object.entries(normalizeHeaders(res.headers)),
+      Date.now(),
+    ),
   },
   expired,
 })
@@ -261,7 +269,8 @@ async function ensureForkSession(
     const own: ForkPage = { kind: 'visited', template, pathAndQuery, answer: reads.own }
     await comparePage(x, carry, own, held.reason)
   }
-  if (method === 'GET' && exchange.status < 300) latches.noteVisited(key, { template, pathAndQuery })
+  if (method === 'GET' && exchange.status < 300)
+    latches.noteVisited(key, { template, pathAndQuery })
   if (x.autoReauth) reportCarry(x, carry, latches.settleCarry(key, UNDECIDED))
   return latches.carryOf(key)
 }
@@ -393,7 +402,11 @@ function noteBounceOutcome(
   latchForkLogin(x, latches, { runId: exchange.runKey, s0Epoch, personaHandle: exchange.handle })
 }
 
-function latchForkLogin(x: PersonaSessionSentinel, latches: ForkLoginLatches, key: ForkLoginKey): void {
+function latchForkLogin(
+  x: PersonaSessionSentinel,
+  latches: ForkLoginLatches,
+  key: ForkLoginKey,
+): void {
   const { exchange, signal } = x
   if (latches.latch(key))
     x.host.event(

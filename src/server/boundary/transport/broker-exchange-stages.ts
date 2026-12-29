@@ -32,7 +32,10 @@ import { vaultCarried } from './persona-caller-carrier.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
-import { type PersonaSessionSentinel, runPersonaSessionSentinel } from './persona-session-sentinel.ts'
+import {
+  type PersonaSessionSentinel,
+  runPersonaSessionSentinel,
+} from './persona-session-sentinel.ts'
 import {
   forkPageAnswer,
   type ForkPageAnswer,
@@ -549,7 +552,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       const io = { personaHandle, persona, request: req, send }
       const hop = await readFirstHop(io, { origin, pathAndQuery, template: pathAndQuery }, as)
       if (got.answer === null) throw new Error('the read captured no answer')
-      return forkPageAnswer({ ...got.answer, status: hop.status }, hop.redirect, hop.expiry !== null)
+      return forkPageAnswer(
+        { ...got.answer, status: hop.status },
+        hop.redirect,
+        hop.expiry !== null,
+      )
     }
     const own: ForkPageAnswer = forkPageAnswer(s.response, redirect, expired)
     return { forkId: forkDial.forkId, signedInPage: signedInPageOf(persona, origin), own, read }

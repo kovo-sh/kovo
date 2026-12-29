@@ -7,7 +7,10 @@ import {
   personaAuthHealthFeed,
   type PersonaAuthHealthEvent,
 } from '../../boundary/transport/persona-auth-custody.ts'
-import { forkSessionFeed, type ForkSessionNote } from '../../boundary/transport/persona-auth-health.ts'
+import {
+  forkSessionFeed,
+  type ForkSessionNote,
+} from '../../boundary/transport/persona-auth-health.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
