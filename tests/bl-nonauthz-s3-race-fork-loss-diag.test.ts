@@ -20,10 +20,10 @@ import {
   testForkSql,
 } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
+import { loopTurnGap } from './helpers/loop-turn-gap.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Wallet = 'lost_update' | 'atomic'
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 /** One wallet app instance: `lost_update` reads the balance, awaits, then writes it back; `atomic` debits at once. */
 function listenWallet(t: TestContext, kind: Wallet, hops: string[] = []) {
@@ -47,7 +47,7 @@ function listenWallet(t: TestContext, kind: Wallet, hops: string[] = []) {
       if (seen === undefined) return send(404, { error: 'nf' })
       if (action !== 'spend') return send(200, { id, balance: seen })
       if (kind === 'atomic') wallets.set(id, seen - 10)
-      await sleep(20)
+      await loopTurnGap(20)
       if (kind === 'lost_update') wallets.set(id, seen - 10)
       return send(200, { ok: true })
     })
@@ -143,83 +143,102 @@ async function prove(
 const ZERO_REQUESTS = /zero HTTP requests/
 const spends = (f: ForkLog): number => f.hops.filter(h => h.endsWith('/spend')).length
 
-describe('a race met mid-round replays the whole round on two fresh forks', () => {
-  for (const [label, script] of [
-    ['an earlier request', MID_ROUND],
-    ['a race on earlier state', PRIOR_WALLET],
-    ['no earlier request', race()],
-    ['inside kovo.fork', `await kovo.fork(async () => {${MID_ROUND}\n})`],
-  ] as const) {
-    it(`the lossy wallet confirms (${label})`, async t => {
-      const { out, dump, forks, liveWrites, count } = await prove(t, 'lost_update', 'forks', script)
-      assert.equal(out.confirmed, true, dump)
+// Every case owns its loopback apps, store, broker and runtime, so the cases of a suite run side by side: most of a
+// proof's wall time is spent waiting for its run's snapshot thread, which loads its modules anew for each run.
+describe(
+  'a race met mid-round replays the whole round on two fresh forks',
+  { concurrency: true },
+  () => {
+    for (const [label, script] of [
+      ['an earlier request', MID_ROUND],
+      ['a race on earlier state', PRIOR_WALLET],
+      ['no earlier request', race()],
+      ['inside kovo.fork', `await kovo.fork(async () => {${MID_ROUND}\n})`],
+    ] as const) {
+      it(`the lossy wallet confirms (${label})`, async t => {
+        const { out, dump, forks, liveWrites, count } = await prove(
+          t,
+          'lost_update',
+          'forks',
+          script,
+        )
+        assert.equal(out.confirmed, true, dump)
+        assert.deepEqual(liveWrites, [])
+        // Per round: the fork the race was met on (no arm sent), then the burst twin's and the serial twin's own.
+        assert.equal(count('fork.race_twin_replay'), 2)
+        assert.deepEqual(forks.map(spends), [0, 3, 3, 0, 3, 3])
+        assert.ok(forks.every(f => f.disposed))
+      })
+
+      it(`the atomic clean twin keeps the kernel reject (${label})`, async t => {
+        const { out, hint, dump, forks, liveWrites, count } = await prove(
+          t,
+          'atomic',
+          'forks',
+          script,
+        )
+        assert.equal(out.confirmed, false, dump)
+        assert.equal(out.reasonCode, 'burst_conserved', dump)
+        assert.doesNotMatch(hint, /own forks|live target/, dump)
+        assert.deepEqual(liveWrites, [])
+        assert.equal(count('fork.race_twin_replay'), 1)
+        assert.deepEqual(forks.map(spends), [0, 3, 3])
+      })
+    }
+
+    it('a script racing twice fails closed', async t => {
+      const twice = `${MID_ROUND}\n await kovo.probe(w => kovo.sync([spend(w), spend(w)]))`
+      const { out, hint, dump, liveWrites } = await prove(t, 'lost_update', 'forks', twice)
+      assert.equal(out.confirmed, false, dump)
+      assert.match(hint, /a script proves one probe: call kovo\.probe once/, dump)
       assert.deepEqual(liveWrites, [])
-      // Per round: the fork the race was met on (no arm sent), then the burst twin's and the serial twin's own.
-      assert.equal(count('fork.race_twin_replay'), 2)
-      assert.deepEqual(forks.map(spends), [0, 3, 3, 0, 3, 3])
-      assert.ok(forks.every(f => f.disposed))
     })
 
-    it(`the atomic clean twin keeps the kernel reject (${label})`, async t => {
-      const { out, hint, dump, forks, liveWrites, count } = await prove(
-        t,
-        'atomic',
-        'forks',
-        script,
-      )
+    it('a replay that never reaches its race fails closed', async t => {
+      const once = `globalThis.n = (globalThis.n ?? 0) + 1\n if (globalThis.n === 2) return\n${MID_ROUND}`
+      const { out, hint, dump, count } = await prove(t, 'lost_update', 'forks', once)
+      assert.equal(count('fork.race_twin_replay'), 1, dump)
+      assert.equal(out.confirmed, false, dump)
+      assert.match(hint, /never reached its kovo.sync race/, dump)
+    })
+  },
+)
+
+describe(
+  'economic_conservation race twins of a never-forkable target stay unisolated',
+  { concurrency: true },
+  () => {
+    for (const [label, script] of [
+      ['explicit twins', EXPLICIT],
+      ['a mid-round race', MID_ROUND],
+    ] as const)
+      for (const kind of ['lost_update', 'atomic'] as const)
+        it(`${label} names the standing reason and promises no script fix (${kind})`, async t => {
+          const { out, hint, dump, count } = await prove(t, kind, 'none', script)
+          assert.equal(out.confirmed, false, dump)
+          assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
+          assert.match(hint, /the host could not exclude intervening mutations/, dump)
+          assert.match(hint, /\(run_has_no_lab\); this target cannot be forked/, dump)
+          assert.doesNotMatch(hint, ZERO_REQUESTS, dump)
+          assert.equal(count('fork.race_twin_replay'), 0)
+        })
+  },
+)
+
+describe(
+  'economic_conservation race twins on their own forks are unaffected',
+  { concurrency: true },
+  () => {
+    it('the lossy wallet confirms', async t => {
+      const { out, dump } = await prove(t, 'lost_update', 'forks', EXPLICIT)
+      assert.equal(out.confirmed, true, dump)
+    })
+
+    it('the atomic clean twin keeps the kernel reject with no fork-loss text', async t => {
+      const { out, hint, dump } = await prove(t, 'atomic', 'forks', EXPLICIT)
       assert.equal(out.confirmed, false, dump)
       assert.equal(out.reasonCode, 'burst_conserved', dump)
       assert.doesNotMatch(hint, /own forks|live target/, dump)
-      assert.deepEqual(liveWrites, [])
-      assert.equal(count('fork.race_twin_replay'), 1)
-      assert.deepEqual(forks.map(spends), [0, 3, 3])
     })
-  }
-
-  it('a script racing twice fails closed', async t => {
-    const twice = `${MID_ROUND}\n await kovo.probe(w => kovo.sync([spend(w), spend(w)]))`
-    const { out, hint, dump, liveWrites } = await prove(t, 'lost_update', 'forks', twice)
-    assert.equal(out.confirmed, false, dump)
-    assert.match(hint, /a script proves one probe: call kovo\.probe once/, dump)
-    assert.deepEqual(liveWrites, [])
-  })
-
-  it('a replay that never reaches its race fails closed', async t => {
-    const once = `globalThis.n = (globalThis.n ?? 0) + 1\n if (globalThis.n === 2) return\n${MID_ROUND}`
-    const { out, hint, dump, count } = await prove(t, 'lost_update', 'forks', once)
-    assert.equal(count('fork.race_twin_replay'), 1, dump)
-    assert.equal(out.confirmed, false, dump)
-    assert.match(hint, /never reached its kovo.sync race/, dump)
-  })
-})
-
-describe('economic_conservation race twins of a never-forkable target stay unisolated', () => {
-  for (const [label, script] of [
-    ['explicit twins', EXPLICIT],
-    ['a mid-round race', MID_ROUND],
-  ] as const)
-    for (const kind of ['lost_update', 'atomic'] as const)
-      it(`${label} names the standing reason and promises no script fix (${kind})`, async t => {
-        const { out, hint, dump, count } = await prove(t, kind, 'none', script)
-        assert.equal(out.confirmed, false, dump)
-        assert.equal(out.reasonCode, 'intervening_mutations_not_excluded', dump)
-        assert.match(hint, /the host could not exclude intervening mutations/, dump)
-        assert.match(hint, /\(run_has_no_lab\); this target cannot be forked/, dump)
-        assert.doesNotMatch(hint, ZERO_REQUESTS, dump)
-        assert.equal(count('fork.race_twin_replay'), 0)
-      })
-})
-
-describe('economic_conservation race twins on their own forks are unaffected', () => {
-  it('the lossy wallet confirms', async t => {
-    const { out, dump } = await prove(t, 'lost_update', 'forks', EXPLICIT)
-    assert.equal(out.confirmed, true, dump)
-  })
-
-  it('the atomic clean twin keeps the kernel reject with no fork-loss text', async t => {
-    const { out, hint, dump } = await prove(t, 'atomic', 'forks', EXPLICIT)
-    assert.equal(out.confirmed, false, dump)
-    assert.equal(out.reasonCode, 'burst_conserved', dump)
-    assert.doesNotMatch(hint, /own forks|live target/, dump)
-  })
-})
+  },
+)
