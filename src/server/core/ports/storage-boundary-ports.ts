@@ -129,6 +129,10 @@ export interface BoundaryRowsPort {
   /** The outside hosts the project's lab file lists, as its last `kovo lab boot` registered them. */
   projectLabListedHosts(projectId: string): string[]
   setProjectLabListedHosts(projectId: string, hosts: readonly string[]): void
+  /** Where the project's lab keeps its data (`db (postgres:16)`), as its last `kovo lab boot` registered it. */
+  projectLabDataStores(projectId: string): string[]
+  /** Replace the project's data stores (the caller admitted every entry: they end up in a prompt). */
+  setProjectLabDataStores(projectId: string, places: readonly string[]): void
   /** The API gateway `kovo lab boot` registered for the project (`domain/lab-gateway.ts`). */
   projectLabGateway(projectId: string): LabGateway
   /** Replace the project's API gateway (the caller admitted it). */

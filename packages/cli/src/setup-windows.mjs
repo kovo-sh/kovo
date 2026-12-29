@@ -13,6 +13,7 @@ import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
+import { wrapWords } from './terminal-progress.mjs'
 import { CliError } from './util.mjs'
 
 const SAVE_WORK = 'Save your work in other apps first'
@@ -39,10 +40,11 @@ export function setupSurface(ctx, flags, tty) {
   return tty ? { kind: 'terminal' } : { kind: 'agent' }
 }
 
-/** Step machine progress line for the resume window: `[3/7] Starting Kovo ...`. */
-export function windowProgressLine(steps, step, text) {
-  return `  [${steps.indexOf(step) + 1}/${steps.length}] ${text}`
-}
+/** Which step of setup this is: `[3/7]`. */
+export const stepNumber = (steps, step) => `[${steps.indexOf(step) + 1}/${steps.length}]`
+
+/** The margin of the resume window's banner. */
+export const WINDOW_MARGIN = '  '
 
 /**
  * The resume window prints every line under its "  Kovo setup" banner with the same 2-space margin, so setup's final
@@ -60,29 +62,9 @@ export function windowOutput(ctx, columns) {
 function marginLines(part, columns) {
   if (!part) return [part]
   const lead = /^ */.exec(part)[0]
-  const margin = `  ${lead}`
+  const margin = `${WINDOW_MARGIN}${lead}`
   const width = columns === null ? Infinity : Math.max(20, columns - 1 - margin.length)
-  const lines = []
-  let line = ''
-  for (const word of part.slice(lead.length).split(' ')) {
-    for (let rest = word; ; ) {
-      const joined = line ? `${line} ${rest}` : rest
-      if (joined.length <= width) {
-        line = joined
-        break
-      }
-      if (line) {
-        lines.push(line)
-        line = ''
-        continue
-      }
-      lines.push(rest.slice(0, width))
-      rest = rest.slice(width)
-      if (!rest) break
-    }
-  }
-  if (line) lines.push(line)
-  return lines.map(l => `${margin}${l}`)
+  return wrapWords(part.slice(lead.length), width).map(l => `${margin}${l}`)
 }
 
 /** Longest toast body; a longer stop message (e.g. one carrying an engine log) is cut to its first sentence. */
@@ -146,7 +128,8 @@ export async function notifyStopped(ctx, deps, stop, home) {
  * A lab boot calls this once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other way to
  * a path for the engine, so no boot builds from a copy older than those writes. A restore calls it only when the copy is
  * older than a write (`lab-files.mjs` `trackLabWrites`). A running lab bind-mounts the copy, so a poll never calls it.
- * @param {(where: string) => void} onCopy called when a copy starts
+ * @param {(where: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onCopy called when a copy starts, and
+ *   as it goes on where the amount is known
  * @returns {Promise<LabSource>}
  */
 export async function labSource(ctx, deps, runtime, repo, onCopy) {
@@ -154,7 +137,7 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
   if (emulate.kind === 'failed')
     return { kind: 'blocked', reason: emulate.reason, remediation: [{ title: 'Retry the lab boot', command: 'kovo lab boot --json' }] }
   if (onKovoVm(ctx)) {
-    onCopy('the Kovo VM')
+    onCopy('the Kovo VM', null)
     const mirrored = await deps.mirrorLabRepo(ctx, repo)
     return mirrored.kind === 'mirrored' ? { kind: 'vm', path: repo } : { kind: 'blocked', reason: mirrored.reason, remediation: [] }
   }
@@ -165,8 +148,9 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
     return { kind: 'blocked', reason, remediation: [{ title: 'Finish preparing the sandbox', command: 'kovo setup --json' }] }
   }
   if (engine.engine !== 'wsl-kovo') return { kind: 'host', path: repo }
-  onCopy('the Kovo sandbox')
-  const imported = await deps.importRepo(ctx, repo)
+  const copying = amount => onCopy('the Kovo sandbox', amount)
+  copying(null)
+  const imported = await deps.importRepo(ctx, repo, copying)
   return imported.kind === 'imported' ? { kind: 'distro', path: imported.distroPath } : imported
 }
 

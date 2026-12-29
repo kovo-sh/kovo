@@ -121,6 +121,7 @@ import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
+import { withAmount } from './terminal-progress.mjs'
 
 export {
   boundedLogTail,
@@ -301,13 +302,13 @@ async function bootLab(ctx, input, secrets, egress) {
 
   if (supabase.kind === 'on') {
     const pulling = stage('checking the Supabase images')
-    const ready = await pullSupabaseImages(engine, supabase, label => input.onProgress({ ...pulling, label }))
+    const ready = await pullSupabaseImages(engine, supabase, (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount)))
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
   if (toDownload.length > 0) {
     const pulling = stage('downloading the images of the lab')
-    const onDownload = label => input.onProgress({ ...pulling, label })
+    const onDownload = (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount))
     const how = { home: input.home, model, shown, fetch: input.fetch, told: labPullText(bound), onDownload }
     const ready = await pullServiceImages(engine, toDownload, how)
     if (ready.kind === 'failed')
@@ -492,21 +493,23 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
+  const database = await labDatabase(engine, input.rpc, {
+    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
+    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
+  })
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
   const visited = {
     ...vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile)),
     // The sign-in browser loads scripts, styles and fonts from the outside hosts the lab lists.
     listedHosts: externalServices.map(s => s.host),
+    // A scan tells its agent; a server that does not know the field ignores it.
+    dataStores: database.kind === 'found' ? database.places : [],
   }
   const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
-  const database = await labDatabase(engine, input.rpc, {
-    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
-    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
-  })
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.

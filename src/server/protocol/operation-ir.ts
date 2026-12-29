@@ -57,6 +57,7 @@ import {
   errorSignals,
   isWebSocketRequest,
 } from './codecs/ws.ts'
+import { hasMediaType } from '../core/http/header-read.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
 import {
   classifyErrorObject,
@@ -595,8 +596,9 @@ function rpcServedOperations(
  * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each, even when the caller
  * also parsed one fold of its text. WCC-03: an anonymous event stream with no trusted reply (cut, trailing fragment,
  * repeated key, foreign id) that may have served data overlaps on the same endpoint; data beside a trusted reply counts
- * as served by the calls it answers. Two transports on one path always overlap: the probe picks its own framing, so a
- * member only it declares (`jsonrpc`, `query`) never drops an anonymous sighting.
+ * as served by the calls it answers. Two transports on one path overlap: the probe picks its own framing, so a member
+ * only it declares (`jsonrpc`, `query`) never drops an anonymous sighting. Only the server's own replies tell them
+ * apart ({@link plainGetServesNoneOf}).
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -607,7 +609,14 @@ export function protocolOperationsOverlapForPublicVeto(
   const anon = decodeProtocolRequest(anonReqInput),
     probe = decodeProtocolRequest(probeReqInput)
   const samePath = anon.key.pathTemplate === probe.key.pathTemplate
-  if (anon.transport !== probe.transport) return samePath
+  if (anon.transport !== probe.transport)
+    return (
+      samePath &&
+      !plainGetServesNoneOf(
+        { op: anon, req: anonReqInput, res: anonResInput },
+        { op: probe, req: probeReqInput, res: probeResInput },
+      )
+    )
   if (probe.transport === 'rest') return true
   const opaque = opaqueReasonOf(anon) !== null || opaqueReasonOf(probe) !== null
   if (probe.transport === 'next-action') return anon.operationKey === probe.operationKey
@@ -644,6 +653,54 @@ export function protocolOperationsOverlapForPublicVeto(
     }),
   )
 }
+
+interface DecodedExchange {
+  readonly op: DecodedRequest
+  readonly req: ProtocolRequestInput
+  readonly res: ProtocolResponseInput
+}
+
+/**
+ * An anonymous plain `GET` names no operation, and its whole 2xx served none of the GraphQL read the probe ran at
+ * another method of the path. Both halves rest on replies, never on the probe's framing: the server ran the probe's document (every
+ * `data` member of every reading is a root field it selects, one with a value), and the anonymous reply is an HTML
+ * document or JSON that holds none of those fields. Any other reply, or an operation known only in part, overlaps.
+ */
+function plainGetServesNoneOf(anon: DecodedExchange, probe: DecodedExchange): boolean {
+  if (anon.op.transport !== 'rest' || probe.op.transport !== 'graphql') return false
+  const [anonMethod, probeMethod] = [anon, probe].map(x => toRequestView(x.req).method)
+  if (anonMethod !== 'GET' || probeMethod === 'GET') return false
+  if (!isAny2xx(anon.res.status) || HTTP_MULTI_STATUS.has(anon.res.status)) return false
+  if (!probe.op.isReadOperation) return false
+  if (opaqueReasonOf(anon.op) !== null || opaqueReasonOf(probe.op) !== null) return false
+  const slots = inspectGraphqlRequestSlots(probe.req) ?? []
+  const selected = slots.map(slot => new Set(slot.rootSelections.map(sel => sel.responseKey)))
+  const ran = replyReadings(probe.res).map(reply => {
+    const results = Array.isArray(reply) ? reply : [reply]
+    return (
+      results.length === selected.length &&
+      selected.every((keys, i) => {
+        const data: unknown = isRecord(results[i]) ? results[i].data : undefined
+        if (!isRecord(data)) return false
+        const members = Object.keys(data).filter(k => k !== '__typename')
+        return members.every(k => keys.has(k)) && members.some(k => isSubstantive(data[k]))
+      })
+    )
+  })
+  if (ran.length === 0 || ran.includes(false)) return false
+  const fields = slots.flatMap(slot => slot.rootSelections.flatMap(s => [s.field, s.responseKey]))
+  const holdsField = (v: unknown): boolean =>
+    isRecord(v) && fields.some(f => Object.hasOwn(v, f) && isSubstantive(v[f]))
+  const served = replyReadings(anon.res)
+  if (served.length === 0) return hasMediaType(lowerHeaders(anon.res.headers), 'text/html')
+  return served.every(v => isRecord(v) && !holdsField(v) && !holdsField(v.data))
+}
+
+/** Every JSON reading of a reply, a caller's pre-parsed fold beside both readings of a text that repeats a key. */
+const replyReadings = (res: ProtocolResponseInput): readonly unknown[] => [
+  ...jsonReadingsOf(toResponseEnvelope(res).body),
+  ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
+]
 
 /** Both JSON readings of a recorded text that repeats a key; none for any other body. */
 function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unknown[] {

@@ -55,6 +55,7 @@ import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
+import { withAmount } from './terminal-progress.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -297,7 +298,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
   const pulled = await pullServiceImages(engine, toDownload, {
     home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
-    onDownload: label => input.onProgress({ ...starting, label }),
+    onDownload: (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount)),
   })
   if (pulled.kind === 'failed')
     return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)

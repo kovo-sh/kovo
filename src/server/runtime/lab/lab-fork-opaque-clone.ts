@@ -40,7 +40,8 @@ function cloneRunArgs(input: {
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { sibling, volumeOf } = input
-  const { launch, user, image } = sibling
+  const { launch, user, image, hostIdentity } = sibling
+  const { hostname, domainname } = hostIdentity
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
   const { entrypoint } = launch
   const [head, args] =
@@ -48,6 +49,7 @@ function cloneRunArgs(input: {
   return [
     ...['run', '--detach', '--pull=never', '--name', input.name, '--network', input.network],
     ...sibling.aliases.flatMap(alias => ['--network-alias', alias]),
+    ...['--hostname', hostname, ...(domainname === '' ? [] : ['--domainname', domainname])],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
     ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],

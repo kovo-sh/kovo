@@ -253,3 +253,46 @@ test('TP twin: a later refusal that does not contradict the unlock is confirmed'
   assert.equal(then({ ...lostAgain, who: null }), 'confirmed', 'an anonymous refusal')
   assert.equal(then({ ...lostAgain, target: '/api/orgs/org-b/audit-logs' }), 'confirmed')
 })
+
+const MEMBER_PATH = hop('assigned').target
+const ROLE_PATH = `${MEMBER_PATH}/role`
+/** The recorded round with the role written at its own path below the member, then `write` and the later refusal. */
+const refusedAfter = (write: Partial<Hop>): string => {
+  const round = ROUND.map(h => (h.target === MEMBER_PATH ? { ...h, target: ROLE_PATH } : h))
+  assert.equal(judge(round), 'confirmed')
+  return judge([...round, { ...removal, ...write }, lostAgain])
+}
+const removal: Hop = {
+  ...{ ...hop('assigned'), id: 'removal', method: 'DELETE', target: MEMBER_PATH, body: null },
+}
+
+test('TP twin: the superior ends the role by another request before the later refusal', () => {
+  const ends: Readonly<Record<string, Partial<Hop>>> = {
+    'the member is removed': {},
+    'the role is deleted': { target: ROLE_PATH },
+    'the member record is written with the assigned role': {
+      ...{ method: 'PUT', body: hop('assigned').body },
+    },
+  }
+  for (const [why, over] of Object.entries(ends)) assert.equal(refusedAfter(over), 'confirmed', why)
+})
+
+test('FP: a later write that leaves the role in place does not explain the refusal', () => {
+  const leaves: Readonly<Record<string, Partial<Hop>>> = {
+    'another member is removed': { target: `${MEMBER_PATH}0` },
+    'a resource beside the role is deleted': { target: `${MEMBER_PATH}/avatar` },
+    'a resource below the role is deleted': { target: `${ROLE_PATH}/note` },
+    'a query scopes the removal': { target: `${MEMBER_PATH}?dry_run=1` },
+    'a body scopes the removal': { body: '{"fields":["avatar"]}' },
+    'the member record is written without its role': { method: 'PATCH', body: '{"title":"QA"}' },
+    'the role is granted again': { method: 'PUT', body: hop('probe').body },
+    'the record is only read': { method: 'GET' },
+    'the member sent it': { who: 'member' },
+    'an anonymous caller sent it': { who: null },
+    'it failed': { status: 500 },
+  }
+  for (const [why, over] of Object.entries(leaves)) {
+    const outcome = refusedAfter(over)
+    assert.equal(outcome, 'wire_rbac_capability_unlock_unproven', why)
+  }
+})

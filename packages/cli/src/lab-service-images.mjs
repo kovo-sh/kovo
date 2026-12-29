@@ -1,6 +1,6 @@
 // The images that services of a lab name themselves (`image: postgres:16`). `docker compose up` would download a missing one without
 // a word, within the time the lab has to start. So Kovo downloads it before that, and says how large it is and how much of it is here.
-import { downloadLabel, imageDownloadMb, pullFollower } from './image-prefetch.mjs'
+import { downloadAmount, downloadLabel, imageDownloadSize, pullFollower } from './image-prefetch.mjs'
 import { engineImage, registryRef } from './lab-base-images.mjs'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { recordingPulls } from './lab-image-names.mjs'
@@ -37,7 +37,8 @@ export async function missingServiceImages(engine, model, names) {
 /**
  * @param {LabEngine} engine @param {ServiceImage[]} images
  * @param {{ home: string, model: { services: Record<string, any> }, shown: string, fetch: typeof fetch, told: (text: string) => string,
- *   onDownload: (label: string) => void }} how `shown`: the lab file as the user knows it; `told`: Docker's words without a part of a
+ *   onDownload: (label: string, amount: import('./terminal-progress.mjs').Amount | null) => void }} how
+ *   `shown`: the lab file as the user knows it; `told`: Docker's words without a part of a
  *   secret, as an image can be named in `.kovo/.env`
  * @returns {Promise<ServicePull>}
  */
@@ -45,7 +46,8 @@ export async function pullServiceImages(engine, images, { home, model, shown, fe
   if (images.length === 0) return { kind: 'pulled' }
   const downloads = await Promise.all(images.map(async ({ image }) => {
     const ref = registryRef(image)
-    return { image, mb: ref === null ? null : await imageDownloadMb(fetch, ref), older: false }
+    const size = ref === null ? null : await imageDownloadSize(fetch, ref)
+    return { image, mb: size?.mb ?? null, older: false, layers: size?.layers ?? [] }
   }))
   return recordingPulls(engine, home, model, async () => {
     for (const [index, { image, platform, services }] of images.entries()) {
@@ -53,7 +55,7 @@ export async function pullServiceImages(engine, images, { home, model, shown, fe
       let said = ''
       const say = (/** @type {import('./image-prefetch.mjs').PulledParts | undefined} */ parts) => {
         const label = downloadLabel('the images of the lab', downloads, index, parts)
-        if (label !== said) onDownload(label)
+        if (label !== said) onDownload(label, downloadAmount(downloads, index, parts))
         said = label
       }
       say(undefined)

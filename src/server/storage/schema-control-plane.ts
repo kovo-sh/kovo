@@ -166,6 +166,11 @@ export const projects = sqliteTable(
       .$type<string[]>()
       .default([])
       .notNull(),
+    /** Where the lab keeps its data (`isLabDataStore`), as the last `kovo lab boot` registered it. */
+    labDataStores: text('lab_data_stores', { mode: 'json' })
+      .$type<string[]>()
+      .default([])
+      .notNull(),
     /** The lab's API gateway `kovo lab boot` registered (`domain/lab-gateway.ts`); `{kind:'none'}` until then. */
     labGateway: text('lab_gateway', { mode: 'json' })
       .$type<LabGateway>()

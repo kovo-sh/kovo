@@ -4,7 +4,7 @@
  * `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
- * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
+ * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-tool-surface.ts`), so a Root session served
  * through the seam LLM port sees its own tools instead of having them silently filtered out of the provider turn.
  *
  * Worker sessions request only `bash` and still receive exactly `[bash]` (byte-identical tool list, KV prefix
