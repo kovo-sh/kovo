@@ -475,7 +475,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const refused = { sent: sent.place, status: isRead ? s.response.status : null }
     const learned = await this.credentialPlaces.learn(
       { runKey: this.resolveScopeRunKey(req, grant), persona, url },
-      credentialDigest(personaHeaders),
+      { credential: credentialDigest(personaHeaders), hold: req.leaseToken ?? null },
       s.deadline,
       () => learnPlace(refused, read).catch(goneOr),
     )
