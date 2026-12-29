@@ -460,8 +460,9 @@ describe('a kvm_snapshot host', () => {
   it('a cold boot in place of a failed clone is stock for the round that wanted the clone', async t => {
     const kvm = kvmHost(t, 'restore')
     const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
-    assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
     for (const need of [FRESH_STATE, FRESH_STATE] as const) {
+      // Stock is booted before each checkout: one still booting may be overtaken by the checkout's own boot.
+      assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
       const out = await lab.port.fork(signal(), need)
       const fork = out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
       assert.equal(fork.entropy.kind, 'independent_boot')
