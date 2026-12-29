@@ -16,8 +16,12 @@
  *
  * Stale R3-05 reviews ride along (`staleKernelReviews`, never changing the stall verdict or exit): `staleKernelReviews`
  * (pure) lists every async kernel post-merge review of the post-merge review ledger (post-merge-review-state.mts fold,
- * `kernel-<id>` review ids) still unreviewed (`started`, `errored`, `orphaned`) whose first start is at least
- * `KERNEL_REVIEW_SLA_MIN` old; an unreadable start time is reported stale (`ageMin: null`, fail closed). Malformed
+ * `kernel-<id>` review ids) still unreviewed (`started`, `errored`, `orphaned`), plus every id the backlog scan still
+ * reports open whatever its last verdict was: a rejected or advisory review that nothing closed blocks a release just the
+ * same (22 of them went unseen until 2026-12-29). The open ids come from the train's last release-readiness record
+ * (release-readiness.mts), so this stays git-free; without a record a settled review is not listed and
+ * `RELEASE_READINESS_MISSING` says so on stderr. Listed once at least `KERNEL_REVIEW_SLA_MIN` old, counted from the first
+ * start (its landing), else from the pending commit; an unreadable time is stale (`ageMin: null`, fail closed). Malformed
  * ledger lines are skipped and counted (`LEDGER_BAD_LINES n=…` on stderr, `ledgerBadLines` in --json): a stall still
  * exits 1; exit 2 only when the ledger has lines and none could be read (`watchdogExitCode`). A read fault on the
  * consumer record or the ledger (EACCES, EISDIR) prints `MERGE_TRAIN_WATCHDOG_READ_FAULT` and exits 3 (no verdict).
@@ -37,6 +41,11 @@ import { NO_LANDING_THRESHOLD_MS } from './merge-train-stall.mts'
 import { kernelPostReviewId } from './kernel-post-merge-review-child-argv.mts'
 import { ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
 import { type ReviewState, foldReviewStates } from './post-merge-review-state.mts'
+import {
+  RELEASE_READINESS_FILE,
+  type ReleaseBlocker,
+  readReleaseReadiness,
+} from './release-readiness.mts'
 
 export const CONSUMER_STALLED = 'MERGE_TRAIN_CONSUMER_STALLED'
 
@@ -135,7 +144,7 @@ export function consumerStallLine(v: ConsumerStallVerdict): string {
     : `MERGE_TRAIN_CONSUMER_HEALTHY reason=${v.reason} ${facts}`
 }
 
-/** R3-05 post-merge review SLA: an async kernel review unreviewed this long after its landing is stale. */
+/** R3-05 post-merge review SLA: an async kernel review still unreviewed or open this long after its landing is stale. */
 export const KERNEL_REVIEW_SLA_MIN = 120
 export const KERNEL_REVIEW_STALE = 'R305_REVIEW_STALE'
 
@@ -144,28 +153,38 @@ export interface StaleKernelReview {
   readonly id: string
   /** Whole minutes since the review's first start (its landing); null when that time is unreadable. */
   readonly ageMin: number | null
-  /** Tip sha of the range the review covers. */
+  /** Tip sha of the range the review covers (its pending commit when no review ever started). */
   readonly targetSha: string
 }
 
-/** Unreviewed async kernel reviews at least `slaMin` old, oldest first (unreadable ages lead). Pure. */
+type OpenKernelReview = Extract<ReleaseBlocker, { readonly kind: 'kernel_review' }>
+
+/** Kernel reviews unreviewed, or open in the backlog scan (`open`), at least `slaMin` old; oldest first. Pure. */
 export function staleKernelReviews(
   states: Iterable<ReviewState>,
+  open: readonly OpenKernelReview[],
   nowMs: number,
   slaMin: number = KERNEL_REVIEW_SLA_MIN,
 ): readonly StaleKernelReview[] {
-  const out: StaleKernelReview[] = []
+  const unclosed = new Map(open.map(b => [b.id, b]))
+  const found = new Map<string, { readonly since: string; readonly targetSha: string }>()
   for (const s of states) {
     const id = kernelPostReviewId(s.reviewId)
-    const kind = s.attempt.kind
-    if (id === null || kind === 'settled' || kind === 'skipped') continue
-    const startMs = Date.parse(s.firstStartedAt ?? s.attempt.startedAt ?? '')
+    if (id === null) continue
+    const reviewed = s.attempt.kind === 'settled' || s.attempt.kind === 'skipped'
+    if (reviewed && !unclosed.has(id)) continue
+    const since = s.firstStartedAt ?? s.attempt.startedAt ?? ''
+    found.set(id, { since, targetSha: s.attempt.range.head })
+  }
+  for (const b of unclosed.values())
+    if (!found.has(b.id)) found.set(b.id, { since: b.since, targetSha: b.commit })
+  const out = [...found].flatMap(([id, { since, targetSha }]): StaleKernelReview[] => {
+    const startMs = Date.parse(since)
     const ageMin = Number.isFinite(startMs)
       ? Math.floor(Math.max(0, nowMs - startMs) / 60_000)
       : null
-    if (ageMin === null || ageMin >= slaMin)
-      out.push({ id, ageMin, targetSha: s.attempt.range.head })
-  }
+    return ageMin === null || ageMin >= slaMin ? [{ id, ageMin, targetSha }] : []
+  })
   const rank = (r: StaleKernelReview): number => r.ageMin ?? Number.POSITIVE_INFINITY
   return out.sort((a, b) => rank(b) - rank(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
@@ -194,9 +213,11 @@ function main(argv: readonly string[]): number {
   }
   let consumer: ReturnType<typeof liveStandingConsumer>
   let ledger: ReturnType<typeof readLedger>
+  let readiness: ReturnType<typeof readReleaseReadiness>
   try {
     consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
     ledger = readLedger(ledgerPath(resolveStateDir()))
+    readiness = readReleaseReadiness(resolveStateDir())
   } catch (err) {
     // EACCES / EISDIR on the consumer record or review ledger: no verdict, never a fake stall (exit 1)
     const e = err as NodeJS.ErrnoException
@@ -205,13 +226,18 @@ function main(argv: readonly string[]): number {
   }
   const nowMs = Date.now()
   const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, nowMs, claimerAlive))
-  const stale = staleKernelReviews(foldReviewStates(ledger.records).values(), nowMs)
+  const open = (readiness?.blockers ?? []).filter(b => b.kind === 'kernel_review')
+  const stale = staleKernelReviews(foldReviewStates(ledger.records).values(), open, nowMs)
   const badLines = ledger.malformed
   process.stdout.write(
     json
       ? `${JSON.stringify({ ...v, staleKernelReviews: stale, ledgerBadLines: badLines })}\n`
       : [consumerStallLine(v), ...stale.map(staleKernelReviewLine)].map(l => `${l}\n`).join(''),
   )
+  if (readiness === null)
+    process.stderr.write(
+      `RELEASE_READINESS_MISSING ${RELEASE_READINESS_FILE}: settled reviews that are still open cannot be listed\n`,
+    )
   if (badLines > 0)
     process.stderr.write(
       `${LEDGER_BAD_LINES} n=${badLines}: post-merge review ledger has ${badLines} malformed line(s) skipped; ` +

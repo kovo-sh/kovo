@@ -1,16 +1,31 @@
 /**
  * Fail-closed `Supersedes-post-review: <old-id>` (kernel-post-review-supersession.mts, applied by the
  * `check-kernel-review.ts --list-pending` backlog scan and the async dispatcher) and the formatting-only P0 churn guard
- * (kernel-post-review-cosmetic-findings.mts). Real git repos, the real CLI process; no network, no reviewer.
+ * (kernel-post-review-cosmetic-findings.mts), and the newest releasable commit read off that same scan
+ * (release-readiness.mts). Real git repos, the real CLI process; no network, no reviewer.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { type spawn, spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { dispatchKernelPostReviews } from '../scripts/lib/kernel-post-merge-review.mts'
+import {
+  evaluateReleaseReadiness,
+  releaseReadinessLine,
+  startReleaseReadinessWatch,
+} from '../scripts/lib/release-readiness.mts'
 import { currentFormWindow } from '../scripts/lib/kernel-post-review-current-form.mts'
 import {
   type LedgerRecord,
@@ -455,6 +470,91 @@ test('pmr-b4855ff7caf7: the current-form window follows moved kernel code, or re
   reverted.land({ [KC]: logic('kept') })
   const empty = reverted.window()
   assert.ok(empty.kind === 'refused' && /empty diff/.test(empty.reason), JSON.stringify(empty))
+})
+
+const READINESS = join(ROOT, 'scripts/lib/release-readiness.mts')
+
+test('release readiness: the newest commit both release checks pass, kept while a later tip is blocked', t => {
+  const r = makeRepo(t)
+  const stateDir = resolveStateDir(r.env)
+  const git = (...a: string[]) =>
+    spawnSync('git', a, { cwd: r.repo, encoding: 'utf8', env: r.env }).stdout.trim()
+  const tip = () => git('rev-parse', 'HEAD')
+  const ledger = ledgerPath(stateDir)
+  mkdirSync(stateDir, { recursive: true })
+  const kinds = () => evaluateReleaseReadiness(r.repo, stateDir).blockers.map(b => b.kind)
+  /** The landing's range review row, as the train ledgers one for every tip. */
+  const reviewed = () =>
+    appendLedger(ledger, [
+      {
+        ...{
+          kind: 'review_skipped',
+          reviewId: `rv-${tip().slice(0, 10)}`,
+          base: tip(),
+          head: tip(),
+        },
+        ...{ landed: ['agents/x'], reason: 'no_prod_files', ts: new Date().toISOString() },
+      },
+    ])
+  const record = (...flags: string[]) => {
+    const args = [READINESS, '--json', ...flags, '--root', r.repo, '--state-dir', stateDir]
+    const p = spawnSync(process.execPath, args, { encoding: 'utf8', env: r.env })
+    assert.equal(p.status, 0, p.stderr)
+    return JSON.parse(p.stdout)
+  }
+  r.land([KA], OLD)
+  assert.deepEqual(kinds(), ['kernel_review', 'unreviewed_head'])
+  reviewed()
+  assert.deepEqual(kinds(), ['kernel_review'])
+  const clean = r.close('old-rev')
+  reviewed()
+  assert.deepEqual([record('--record').releasable, record().newest.sha], [true, clean])
+
+  r.land([KB], 'feat(kernel): next\n\nPost-review: pending next-rev')
+  reviewed()
+  const now = record('--record')
+  assert.deepEqual([now.releasable, now.newest.sha, now.behind], [false, clean, 1])
+  const day = 24 * 60 * 60_000
+  const line = (ms: number) => releaseReadinessLine(now, r.repo, Date.parse(now.checkedAt) + ms)
+  assert.match(
+    line(0),
+    / newest=\w{10} seen=0m_ago behind=1 now=blocked kernel_review=1\(oldest=\S+ next-rev\) /,
+  )
+  assert.ok(!line(day / 2).includes('STALE') && line(day).includes('release_ready:       STALE '))
+  assert.match(releaseReadinessLine(null, r.repo, 0), /never evaluated/)
+})
+
+test('release readiness watch: one child at a time, and a ledger write during a run starts one more', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-readiness-watch-'))
+  const children: EventEmitter[] = []
+  const spawnChild = (() => {
+    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+    children.push(child)
+    return child
+  }) as unknown as typeof spawn
+  const log: string[] = []
+  const w = startReleaseReadinessWatch({
+    ...{ repo: dir, stateDir: dir, log: l => void log.push(l), spawnChild },
+  })
+  t.after(() => {
+    w.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(children.length, 1, 'evaluated at start')
+  const seen = new Promise<void>(done => watch(dir, () => done()).unref())
+  writeFileSync(ledgerPath(dir), '{}\n')
+  writeFileSync(join(dir, 'other.json'), '')
+  await seen
+  await new Promise(done => setImmediate(done))
+  assert.equal(children.length, 1, 'never two at once')
+  children[0]!.emit('close', 1)
+  assert.equal(children.length, 2, 'the write during the run is evaluated after it')
+  children[1]!.emit('close', 0)
+  assert.equal(children.length, 2)
+  assert.deepEqual(
+    log.map(l => l.split(':')[0]),
+    ['RELEASE_READINESS_FAULT child exit=1'],
+  )
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({
