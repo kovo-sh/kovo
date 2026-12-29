@@ -1,7 +1,7 @@
 /**
  * What a foreign fork's answer may have handed the round, read by its grammar (`<5s`, `$0`). Two proofs run on lab forks
  * of real SQLite copies behind real 127.0.0.1 apps, through the real broker, prove host and kernel:
- *   - TP twin: both hops spell `published: true`; the flag's name and its literal hand nothing over;
+ *   - TP twin: the foreign answer names the flag the write sets; the flag's name and its literal hand nothing over;
  *   - clean twins: the owner check holds, and a share code minted on the first fork explains the write on the second: a
  *     letters-only code sent as `{"<code>":true}`, or a link the host could not read out of a gzip download.
  * Below them, each way a recorded answer loses a value, and the own-earlier-round filter that shares the reading.
@@ -100,7 +100,7 @@ function serve(
   if (leaf === 'export') return gzipSync(`link=${linkOf(id, String(json.with))}`)
   if (method === 'GET') return [200, { id, title: row.title }]
   db.prepare('UPDATE records SET published = ? WHERE id = ?').run(json.published ? 1 : 0, id)
-  return [200, { id, published: json.published === true }]
+  return [200, { id, active: true, published: json.published === true }]
 }
 
 let universes = 0
@@ -185,9 +185,9 @@ const probe = (json: unknown, query = '') => `
     kovo.user('alice').fetch('${RECORD}${query}', { method: 'PATCH', json: ${JSON.stringify(json)} }));`
 
 describe('a foreign answer hands over its values, not its JSON grammar', () => {
-  const publish = asOwner('PATCH', RECORD, { published: true })
+  const publish = asOwner('PATCH', RECORD, { note: 'draft' })
 
-  test('TP twin: a boolean field both hops name leaves the bracket its own fork', async t => {
+  test('TP twin: a boolean field the foreign answer names leaves the bracket its own fork', async t => {
     const r = await proveTwice(t, 'legacy_skip', publish, probe({ published: true }))
     assert.equal(r.confirmed, true, r.dump)
     assert.ok(r.setAside > 0, r.dump)
@@ -265,9 +265,20 @@ describe('the tokens of one answer', () => {
 
   test('a word used as a key hands nothing over; an id used as one, or any value, does', () => {
     const code = '8c41f7d2a96b3e05'
-    assert.equal(composedAround(sent({ published: true }), newTokens('{"published":true}', '')), false)
-    assert.equal(composedAround(sent({}, `?share=v1.${code}`), newTokens(`{"${code}":1}`, '')), true)
-    assert.equal(composedAround(sent({ id: '9007199254740993' }), newTokens('[9007199254740993]', '')), true)
+    assert.equal(
+      composedAround(sent({ published: true }), newTokens('{"published":true}', '')),
+      false,
+    )
+    assert.equal(
+      composedAround(sent({}, `?share=v1.${code}`), newTokens(`{"${code}":1}`, '')),
+      true,
+    )
+    for (const id of ['9007199254740993', '1500.50', '1500.5'])
+      assert.equal(
+        composedAround(sent({ id }), newTokens('[9007199254740993,1500.50]', '')),
+        true,
+        id,
+      )
   })
 
   test('a value behind a backslash is read whole', () => {
@@ -298,7 +309,10 @@ describe("an earlier round's own hop is set aside only when its answer was read 
         const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
         const roleTag = name === 'probe' ? name : undefined
         const row = withHostHop({ exchangeId: `r${r}-${name}`, roleTag }, hop)
-        stampScriptCall(row as RecordedProveExchange, captureScriptCall(left, 'proof.js', 'kovo.http'))
+        stampScriptCall(
+          row as RecordedProveExchange,
+          captureScriptCall(left, 'proof.js', 'kovo.http'),
+        )
         return row as RecordedProveExchange
       })
     })

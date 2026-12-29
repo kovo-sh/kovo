@@ -56,7 +56,10 @@ function wsExchange(id: string, frames: string): RecordedProveExchange {
 async function recordWsConversation(
   log: HostFactLog,
   ex: RecordedProveExchange,
-  opcodes: Readonly<Record<'sent' | 'received', 'text' | 'binary'>> = { sent: 'text', received: 'text' },
+  opcodes: Readonly<Record<'sent' | 'received', 'text' | 'binary'>> = {
+    sent: 'text',
+    received: 'text',
+  },
 ): Promise<void> {
   const custody = {
     factLog: log,

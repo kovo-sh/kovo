@@ -144,7 +144,10 @@ test('a binary visit is stamped as binary custody; a text one is not', () => {
     liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })
   const bytes = Buffer.from([0x1f, 0x8b, 0x08, 0xff]).toString('base64')
-  const binary = recorder.record(tapped(visit('owner', 200, { rawResponseBodyBase64: bytes })), null)
+  const binary = recorder.record(
+    tapped(visit('owner', 200, { rawResponseBodyBase64: bytes })),
+    null,
+  )
   const text = recorder.record(tapped(visit('owner', 200)), null)
   const stamped = [binary, text].map(id => isFactResponseBinary(factLog.getExchange(id)!))
   assert.deepEqual(stamped, [true, false])

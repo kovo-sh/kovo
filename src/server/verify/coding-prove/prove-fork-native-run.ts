@@ -21,9 +21,9 @@ import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
-  orderedJsonReading,
   parseWireJsonText,
-  type WireJsonNode,
+  readSpelledLeaf,
+  spelledJsonReading,
 } from '../../core/json/wire-json.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -145,9 +145,10 @@ function framedAsCut(f: Fact, status: number): boolean {
 
 /** `f`'s recorded answer may miss a value the target sent: masked, cut, binary, lossy or ambiguous. */
 export function losesValue(f: Fact): boolean {
+  // No recorded status: the host cannot tell what its answer was.
+  if (f.status === null) return true
   const body = f.rawResponseBody ?? ''
   return (
-    f.status === null ||
     hidesValue(answered(f)) ||
     carriesBrokerCutMark(f.responseHeaders) ||
     framedAsCut(f, f.status) ||
@@ -197,19 +198,22 @@ const isOpaqueToken = (t: string): boolean =>
 function surfaceOf(text: string): AnswerSurface {
   const wire = parseWireJsonText(text)
   if (wire.kind !== 'unique') return { valueText: text, opaqueKeys: [] }
-  // A numeral a double loses counts as its wire text and as the double a client reads it as.
-  const values: string[] = [...wire.exactNumerals.values()]
+  const values: string[] = []
   const opaqueKeys: string[] = []
-  const open: WireJsonNode[] = [orderedJsonReading(wire)]
+  const open: unknown[] = [spelledJsonReading(wire)]
   for (const node of open) {
-    if (typeof node === 'string' || typeof node === 'number') values.push(String(node))
-    else if (node === null || typeof node === 'boolean') continue
-    else if ('members' in node)
-      for (const [key, value] of node.members) {
+    if (typeof node === 'string') {
+      const leaf = readSpelledLeaf(node)
+      if (leaf === null) continue
+      values.push(leaf.spelling)
+      // A client may send a number back as the double it read (`1e3` as `1000`), so it counts in both spellings.
+      if (leaf.valueType === 'json_number') values.push(JSON.stringify(Number(leaf.spelling)))
+    } else if (Array.isArray(node)) for (const item of node) open.push(item)
+    else if (typeof node === 'object' && node !== null)
+      for (const [key, value] of Object.entries(node)) {
         if (isOpaqueToken(key)) opaqueKeys.push(key)
         open.push(value)
       }
-    else for (const item of node) open.push(item)
   }
   return { valueText: values.join('\n'), opaqueKeys }
 }
