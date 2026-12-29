@@ -120,3 +120,17 @@ test('@kernel clean twin Family DP: every other source applies to the POST-body 
     assert.deepEqual(replayCase(r.mutated.input as CorpusCase), REJECTED, p.variant)
   }
 })
+
+test('@kernel FP pin: an IPv4 header that no refused request lacks may select the object, so it stays bound', () => {
+  assert.deepEqual(
+    replayCase(byId('r305-review-committed-500-ipv4-host-selector-own-object-fp')),
+    REJECTED,
+  )
+})
+
+test('@kernel FP pin: a callback-wrapped document that changed only its request id proves zero delta', () => {
+  const pin = byId('r305-review-callback-wrapped-fresh-request-id-zero-delta-fp')
+  assert.deepEqual(replayCase(pin), REJECTED)
+  const rb = pin.exchanges.find(e => e.id === 'rb')!
+  confirms(edit(pin, { rb: { body: rb.body!.replace('private', 'public') } }))
+})

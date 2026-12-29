@@ -719,7 +719,8 @@ export function isZeroDeltaPostMutationReadback(
  * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
  * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
  * fingerprint instead, beside the exact text of any unread body captured whole (a callback-wrapped document): two
- * byte-identical answers serve one state, whatever it says. Any other body is its one `readbackStateFingerprint`.
+ * byte-identical answers serve one state, whatever it says. The document such a callback is called with fingerprints as
+ * the bare one would, so a fresh request id inside it is no change. Any other body is its one `readbackStateFingerprint`.
  */
 function readingStateFps(e: HydratableEntry): string[] {
   const { json, body } = e.step
@@ -727,12 +728,14 @@ function readingStateFps(e: HydratableEntry): string[] {
   if (fp !== null) return [fp]
   if (typeof body !== 'string' || readBodyJson(e.step).kind !== 'unread') return []
   const wj = parseWireJsonText(body.trim())
+  const arg = parseWireJsonText(body.slice(body.indexOf('(') + 1, body.lastIndexOf(')')).trim())
   const whole = !carriesBrokerCutMark(e.step.responseHeaders) && responseDigestText(e) !== null
   return [
     ...(whole ? [`raw:${body}`] : []),
     ...[
       ...(json !== undefined ? [json] : []),
       ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+      ...(whole && arg.kind === 'unique' ? [arg.value] : []),
     ].flatMap(v => readbackStateFingerprint({ json: v }) ?? []),
   ]
 }
@@ -1535,16 +1538,38 @@ const isIpv4 = (text: string): boolean => {
 }
 /**
  * The committed write as its object binding reads it: a request header the readback does not send and whose every listed
- * value is an IPv4 literal (`x-forwarded-for: 127.0.0.1`) names the client, never the object. Any other header stays.
+ * value is an IPv4 literal (`x-forwarded-for: 127.0.0.1`) names the client, never the object. A tenant host or a device
+ * may be an IPv4 literal too, so the header leaves only when the wire shows it lifted a refusal: the same actor's same
+ * request without it was denied (401 / 403) before the write. Any other header stays.
  */
-function withoutClientAddress<T extends HydratableEntry>(termEx: T, rb: HydratableEntry): T {
-  const { requestHeaders } = termEx.step
-  if (!requestHeaders) return termEx
-  const sent = new Set(Object.keys(rb.step.requestHeaders ?? {}).map(k => k.trim().toLowerCase()))
-  const kept = Object.entries(requestHeaders).filter(
-    ([k, v]) => sent.has(k.trim().toLowerCase()) || !v.split(',').every(a => isIpv4(a.trim())),
+function withoutClientAddress<T extends HydratableEntry>(
+  termEx: T,
+  rb: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): T {
+  const namesOf = (e: HydratableEntry): Set<string> =>
+    new Set(Object.keys(e.step.requestHeaders ?? {}).map(k => k.trim().toLowerCase()))
+  const who = (e: HydratableEntry) => e.actorPersona ?? e.step.actor.handle ?? null
+  const sent = namesOf(rb),
+    all = Object.entries(termEx.step.requestHeaders ?? {}),
+    kept = all.filter(
+      ([k, v]) => sent.has(k.trim().toLowerCase()) || !v.split(',').every(a => isIpv4(a.trim())),
+    )
+  if (kept.length === all.length) return termEx
+  const write = { ...termEx, step: { ...termEx.step, requestHeaders: Object.fromEntries(kept) } }
+  const dropped = [...namesOf(termEx)].filter(k => !namesOf(write).has(k))
+  const lifted = [...entriesById.values()].some(
+    d =>
+      (foldStatus(d.step.status).kind === 'unauthenticated' || isForbidden(d.step.status)) &&
+      who(d) === who(termEx) &&
+      before(d, termEx) &&
+      originsAgree(d, termEx) &&
+      dropped.every(k => !namesOf(d).has(k)) &&
+      sameImpactTarget(bindingStep(d), bindingStep(write)) &&
+      readbackPlanesBind(d, write, 'same'),
   )
-  return { ...termEx, step: { ...termEx.step, requestHeaders: Object.fromEntries(kept) } }
+  return lifted ? write : termEx
 }
 /**
  * S1-RK1 pre-baseline absence, beside the object binding (`isReadbackBoundToTerminal`): the scalar `[key, value]` pairs
@@ -1739,7 +1764,7 @@ function selectReadback<T extends HydratableEntry>(
     if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
     // A pair the write sent names no object: an app that ignores the foreign selector stores it on the caller's own.
     if (pre !== null && writtenFirstSeen(e, termEx, pre.baselines).length === 0) continue
-    const write = pre === null ? termEx : withoutClientAddress(termEx, e)
+    const write = pre === null ? termEx : withoutClientAddress(termEx, e, entriesById, before)
     if (!isReadbackBoundToTerminal(e, write, entriesById, isCrossTenantCls, before)) continue
     if (isRefusedMutationReadbackUnattributed(e, termEx, entriesById)) continue
     if (!isStubEntry(e)) return { postMutRb: e, rejectedZeroDelta: false }
