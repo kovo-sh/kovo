@@ -1,9 +1,8 @@
 # An app that uses Supabase (Kovo install guide reference)
 
 Read this before you write the lab file when the app uses Supabase (`@supabase/supabase-js`, `@supabase/ssr`, a
-`supabase/` folder, or `SUPABASE_URL`-like variables). The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4); the lab file rules are in
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md.
+`supabase/` folder, or `SUPABASE_URL`-like variables). It belongs to step 4 of
+`kovo guide`; the lab file rules are in `kovo guide lab-file`.
 
 Kovo runs Supabase's own Postgres, Auth, Storage and PostgREST in the lab, behind one gateway, with secrets this lab alone has. You
 only turn it on: never write Supabase services in the lab file, never run `supabase start` for it, and never point the lab
@@ -189,12 +188,12 @@ Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`.
 For GitHub sign-in through Supabase, set `"external": ["github"]` and use Kovo's GitHub fake, not `signIn`: add
 `"vendors": { "github": { "uses": ["oauth", "users"] } }`, the `emulate` service, and in `.kovo/emulate.config.json` one
 `github.oauth_apps` entry whose `redirect_uris` has `<data.supabase.url>/auth/v1/callback`
-(https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md has the layout). Kovo gives that entry's
+(`kovo guide external-services` has the layout). Kovo gives that entry's
 made-up client id and secret to Supabase Auth. The fake's sign-in page has one button per user in `github.users`, and no
 password.
 
-Add the test accounts to Kovo (one command: `kovo persona add --all-lab-accounts`) as the
-test-accounts page says: https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
+Add the test accounts to Kovo (one command: `kovo persona add --all-lab-accounts`) as
+`kovo guide test-accounts` says.
 
 ## What Kovo checks at every boot
 

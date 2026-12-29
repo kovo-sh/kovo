@@ -8,14 +8,11 @@ import { readFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join, resolve } from 'node:path'
 import {
-  boundedLogTail,
   containerNetworks,
   diagnoseReach,
   joinNetwork,
   kovoContainer,
   lastLine,
-  LAB_BOOT_LOG_TAIL_LINES,
-  output,
   probeOrigin,
 } from './lab-network.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -30,6 +27,7 @@ import {
 } from './lab-boot.mjs'
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
@@ -37,6 +35,7 @@ import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
+import { getGateImage } from './lab-own-images.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
   labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
@@ -49,12 +48,14 @@ import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
+import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
+import { withAmount } from './terminal-progress.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -76,7 +77,7 @@ import { normalizeRemediation } from './setup-recovery.mjs'
 const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
-/** @typedef {{ code: 'lab_data_refilled', message: string }} RefillWarning */
+/** @typedef {{ code: 'lab_data_refilled' | 'lab_data_not_refilled', message: string }} RefillWarning */
 /** @type {Readonly<RefillWarning>} */
 const REFILLED = Object.freeze({
   code: 'lab_data_refilled',
@@ -88,6 +89,20 @@ const REFILLED_BY_MOVE = Object.freeze({
   message:
     'Kovo gave the lab new networks that cannot reach this computer, so its containers were made anew and its seed ran again.',
 })
+
+/**
+ * Why a store that was started since the seed ended was not filled again, and what fills it.
+ * @param {import('./lab-oneshot.mjs').RefillDoubt} doubt @returns {RefillWarning}
+ */
+function notRefilled(doubt) {
+  const { service } = doubt
+  const why = doubt.kind === 'cannot_tell'
+    ? `${service} was started again since the lab's seed filled it, and it has no volume. Kovo cannot tell whether its data is still ` +
+      'there, so it did not run the seed again. If test accounts or data are missing'
+    : `${service} keeps its data nowhere on disk, so the restart emptied it. Its seed also fills ` +
+      `${doubt.left.join(' and ')}, where data is left, so Kovo did not run it again. To fill the lab again`
+  return { code: 'lab_data_not_refilled', message: `${why}, run \`${SEED_AGAIN}\`: it runs every seed of the lab again.` }
+}
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
@@ -279,7 +294,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
-  const boot = { project, before: await containerStops(engine, project) }
+  const boot = { project, before: await containerStops(engine, project), since: await engineTime(engine) }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
   /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
@@ -295,17 +310,21 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return fail('start', seeded.fixBy, [], seeded.reason)
   const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
+  const onDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
   const pulled = await pullServiceImages(engine, toDownload, {
     home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
-    onDownload: label => input.onProgress({ ...starting, label }),
+    onDownload,
   })
   if (pulled.kind === 'failed')
     return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)
+  // `compose up` would download the gate's image itself, without a word.
+  const gate = await getGateImage(engine, onDownload)
+  if (gate.kind === 'failed') return fail('start', gate.fixBy, [], gate.reason)
   // The time the lab has to start, as in a boot: a long download uses up none of it.
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
-  if (toDownload.length > 0) input.onProgress(starting)
+  if (toDownload.length > 0 || gate.kind === 'downloaded') input.onProgress(starting)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
@@ -349,6 +368,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (kept.kind === 'refused') return { ...fail('start', 'kovo', [], kept.reason), fixes: kept.fixes }
   const stoppedFake = () =>
     diagnoseStoppedFake(ctx, engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
+  const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
   const watch = { kind: 'service', project, service: spec.service }
   const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)
@@ -357,7 +377,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint)
     const where = { kovoId: kovo.id, project, service: spec.service, network: spec.network, alias: spec.alias }
     const reach = await diagnoseReach(engine, where)
-    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', spec.service])
     const { fixBy, hint } = unreachableHint(reach, {
       origin: record.origin,
       service: spec.service,
@@ -365,8 +384,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       reason: probe.reason,
       retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
     })
-    const logTail = boundedLogTail(output(logs))
-    return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
+    return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail: await logTail(spec.service) }], hint)
   }
   // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
   const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
@@ -378,8 +396,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint + (await stop()))
   if (seeds.kind === 'cannot_tell') return fail('start', 'kovo', [], seeds.reason)
   if (seeds.kind === 'failed') {
-    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', seeds.service])
-    return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)
+    return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }], seeds.hint)
   }
   /** @type {import('./lab-emulate.mjs').CredentialCheck[]} */
   const credentialChecks = []
@@ -390,8 +407,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     credentialChecks.push(...proof.checks)
     if (proof.kind !== 'refuses_bogus') {
       const name = proof.composeService
-      const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
-      const rows = [{ name, healthy: false, logTail: boundedLogTail(output(logs)) }]
+      const rows = [{ name, healthy: false, logTail: await logTail(name) }]
       return { ...fail('health', proof.fixBy, rows, `${proof.hint} ${REBOOT}.${await stop()}`), credentialChecks }
     }
   }
@@ -410,7 +426,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
   const refilled = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE] : []
-  const told = [...refilled, ...lost, ...warnings]
+  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings]
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,

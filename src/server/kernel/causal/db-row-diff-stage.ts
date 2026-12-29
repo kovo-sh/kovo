@@ -60,6 +60,7 @@ import { foldStatus, type CustodyArm } from '../support/typed-outcome.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { candidateDischarges, isServed, type DischargeCandidate } from './db-row-diff-controls.ts'
 import {
+  carriesToken,
   contentLeaves,
   foldedId,
   holds,
@@ -80,7 +81,6 @@ import {
   textOf,
   verifyDbRowWindow,
   victimOwner,
-  type DbRowOwnershipInput,
   type IndexedRow,
   type IndexedSnapshot,
 } from './db-row-ownership.ts'
@@ -151,6 +151,12 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
 
 // ---- wire custody ----
 
+const isLetter = (ch: string | undefined): boolean =>
+  ch !== undefined && ch.toLowerCase() !== ch.toUpperCase()
+/** Two words stand side by side in `v`: a code, a number, or a delimited or JSON list never reads so (fail closed). */
+const readsAsProse = (v: string): boolean =>
+  [...v].some((ch, i, all) => ch === ' ' && isLetter(all[i - 1]) && isLetter(all[i + 1]))
+
 /**
  * G4: the probe's address names the judged row alone. Another table's host-custodied row sharing the target's key (an
  * actor's 1:1 row keyed by the same id), or the probe's request target also addressing a row the owner does not hold (the
@@ -158,8 +164,12 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
  * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
- * the target's key is a second object too (`frontierRowSharesKey`: never a party's identity row, `users` 4 beside
- * `records` 4).
+ * the target's key is a second object too (`frontierRowSharesKey`), but for its declared 1:1 child (`extendsTarget`)
+ * that describes it: prose, beside nothing but its key, instants and unset cells (NULL, or a text column's empty default,
+ * which spells no value unless the column is a declared foreign key; blanks alone describe nothing). Any other cell may
+ * state or name a policy
+ * an attribute of the actor meets, which no link shows (a flag, a level, the code `partners`, a reference to a policy row),
+ * as may a text sharing a value with a row the actor holds, or a bare child by standing there at all (a share marker).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
@@ -167,9 +177,42 @@ function targetAmbiguous(
   r0: IndexedRow,
   values: ProbeRequestValues,
   slot: WriteAddressSlot,
-  owner: Owner,
+  { owner, actor }: { readonly owner: Owner; readonly actor: Owner },
 ): boolean {
-  if ([...s0.links.values()].some(link => frontierRowSharesKey(s0, link, r0))) return true
+  const actorValues = [...s0.rows.values(), ...s0.links.values()]
+    .filter(r => holds(r.row, actor))
+    .flatMap(r =>
+      r.row.cells.filter(c => c.valueClass !== 'boolean' && c.valueClass !== 'temporal'),
+    )
+    .flatMap(c => spellingOf(c) ?? [])
+  const describes = (c: DbCellObservation): boolean => {
+    const v = c.valueClass === 'text' ? spellingOf(c) : null
+    if (v === null || !readsAsProse(v)) return false
+    return !actorValues.some(a => carriesToken(v, a) || carriesToken(a, v))
+  }
+  const catalog = s0.fact.linkCatalog
+  const sound = catalog?.sqliteFkCheckPassed !== false && isValidBaselineObjectId(b.targetPk) // small keys stay ambiguous
+  const extendsTarget = ({ row: { table, owner: o, cells } }: IndexedRow): boolean => {
+    if (!sound || (o.kind === 'owned' && norm(o.principal) !== owner.principal)) return false
+    const [key, ref] = [table, b.targetTable].map(n => catalog?.tables.find(t => t.table === n))
+    if (key?.primaryKey.length !== 1 || ref?.primaryKey.length !== 1) return false
+    const fks = key.foreignKeys.filter(fk => fk.columns.includes(key.primaryKey[0]!))
+    const own = JSON.stringify([key.primaryKey, ref.table, ref.primaryKey])
+    const spelled = fks.map(fk => JSON.stringify([fk.columns, fk.refTable, fk.refColumns]))
+    if (spelled.length === 0 || !spelled.every(fk => fk === own)) return false
+    // A blank in a declared foreign key is a reference (the engine enforces it, unlike NULL): it names the row keyed ''.
+    const unset = (c: DbCellObservation): boolean =>
+      c.value.kind === 'null' ||
+      (c.valueClass === 'text' &&
+        spellingOf(c) === '' &&
+        !key.foreignKeys.some(fk => fk.columns.includes(c.column)))
+    const stated = cells.filter(
+      c => c.column !== key.primaryKey[0] && c.valueClass !== 'temporal' && !unset(c),
+    )
+    return stated.length > 0 && stated.every(describes)
+  }
+  if ([...s0.links.values()].some(l => frontierRowSharesKey(s0, l, r0) && !extendsTarget(l)))
+    return true
   const target = foldedId(b.targetPk)
   const named = slot.kind !== 'target' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))
@@ -435,7 +478,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
       reasonCode: 'db_row_diff_actor_linked',
       actorLink: link.witness,
     })
-  if (targetAmbiguous(br.s0, b, r0, values, slot, owner))
+  if (targetAmbiguous(br.s0, b, r0, values, slot, { owner, actor }))
     return reject('db_row_diff_target_ambiguous')
   // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first). KU-1: a
   // windowed bracket's actor-naming changed cell is left to its peer transition's caller-stamp judge alone.

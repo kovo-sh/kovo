@@ -283,7 +283,7 @@ export function collectStatus(opts) {
   }
 }
 
-function printStatus(s, repo) {
+function printStatus(s, repo, stdout) {
   const lines = [
     `merge-queue status (base=${s.base}${s.redLock ? ', MAIN RED LOCK PRESENT' : ''}${s.queueLockHeld ? `, pass running: ${s.queueLockOwner}` : ''})`,
     `  standing_consumer:   ${s.standingConsumer ? `pid=${s.standingConsumer.pid} since ${s.standingConsumer.at}` : '-'}`,
@@ -313,7 +313,7 @@ function printStatus(s, repo) {
   const docsLane = docsLaneStatusLine(s.docsLane)
   if (docsLane) lines.push(docsLane)
   lines.push(...s.staleHolds.map((l) => `  ${l}`))
-  process.stdout.write(`${lines.join('\n')}\n`)
+  stdout(`${lines.join('\n')}\n`)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -322,7 +322,7 @@ function printStatus(s, repo) {
 // main
 // --------------------------------------------------------------------------------------------
 
-export async function main(argv) {
+export async function main(argv, stdout = (text) => process.stdout.write(text)) {
   let opts
   try {
     opts = parseArgs(argv)
@@ -334,7 +334,7 @@ export async function main(argv) {
     throw err
   }
   if (opts.help) {
-    process.stdout.write(`${USAGE}\n`)
+    stdout(`${USAGE}\n`)
     return 0
   }
   opts.repo = git(opts.repo, ['rev-parse', '--show-toplevel'])
@@ -346,8 +346,8 @@ export async function main(argv) {
     const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep no GitHub Verify run covered
     sweep.syncConsultLatch(fullSweep, process.env, (l) => process.stderr.write(`${l}\n`)) // latch follows sweep state
     const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
-    if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
-    else printStatus(s, opts.repo)
+    if (opts.json) stdout(`${JSON.stringify(s)}\n`)
+    else printStatus(s, opts.repo, stdout)
     return 0
   }
   const p = paths()

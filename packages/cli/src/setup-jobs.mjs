@@ -11,11 +11,14 @@ import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages, pullFollower } from './image-prefetch.mjs'
+import {
+  downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
+} from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
+import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
@@ -23,7 +26,7 @@ import { removeOlderImages } from './older-images.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
-import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
+import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
@@ -42,6 +45,7 @@ import {
   startStack,
   stoppedDistroError,
 } from './stack.mjs'
+import { percentOf, withAmount } from './terminal-progress.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
 import { assertNever, createContext } from './util.mjs'
@@ -61,9 +65,12 @@ export {
 
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
- *   onJobRestarted?: (sentence: string) => void }} JobCtx `onJobRestarted`: this command starts a killed job again by itself, and
+ *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress }} JobCtx
+ *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
+ * @typedef {import('./terminal-progress.mjs').Amount} Amount
+ * @typedef {(label: string, amount: Amount | null) => void} Tell
  * @typedef {import('./background-job.mjs').SpawnJob} SpawnJob
  * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
  * @typedef {(ctx: JobCtx, engine: import('./lab-network.mjs').LabEngine, home: string, repo: string, deadline: number)
@@ -100,7 +107,7 @@ export {
  *   removeOlderImages: typeof removeOlderImages,
  *   labLive: LabLive, liveProof: typeof liveProof, checkHealth: typeof checkHealth,
  *   sandboxUse: typeof sandboxUse, engineLimits: typeof engineLimits,
- *   importRepo: (ctx: JobCtx, repo: string) => ReturnType<typeof windows.importRepo>,
+ *   importRepo: (ctx: JobCtx, repo: string, onAmount: (amount: Amount | null) => void) => ReturnType<typeof windows.importRepo>,
  *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
  *   spawnJob: (ctx: JobCtx, deps: JobDeps) => SpawnJob }} JobDeps
  */
@@ -113,24 +120,26 @@ export {
 
 /**
  * After a restart, `docker load` the images the background prefetch archived (no-op when none were).
- * @param {JobCtx} local @param {string} home @param {(label: string) => void} onLabel progress label per image
+ * @param {JobCtx} local @param {string} home @param {Tell} tell progress label per image
  */
-export async function loadImages(local, home, onLabel) {
+export async function loadImages(local, home, tell) {
   const config = resolveStackConfig(local, home, {}, { forUp: true })
   const wsl = local.stackRuntime?.engine === 'wsl-kovo'
   const docker = args => runStackDocker(local, config, args)
-  let loading = ''
+  /** @param {string} archive @param {(bytes: number) => void} onRead */
+  const read = (archive, onRead) =>
+    wsl
+      ? windows.feedFile(runtimeCommandContext(local), windows.toWslPath(archive), ['docker', 'load'], onRead)
+      : docker(['load', '-i', archive])
   return loadPrefetchedImages({
     home,
     images: [config.kovoImage, config.workerImage],
+    docker,
     // Kovo downloaded the archive, so what it brings is pulled by Kovo too.
-    docker: args => (args[0] === 'load' ? recordingPull(docker, home, loading, () => docker(args)) : docker(args)),
-    hostPath: path => (wsl ? windows.toWslPath(path) : path),
+    load: (archive, image, onRead) => recordingPull(docker, home, image, () => read(archive, onRead)),
     now: local.now,
-    onProgress: ({ image, index, total, mb }) => {
-      loading = image
-      onLabel(`loading Kovo image ${index} of ${total} (${mb} MB)`)
-    },
+    onProgress: ({ index, total, mb, unpacking, amount }) =>
+      tell(`${unpacking ? 'unpacking' : 'loading'} Kovo image ${index} of ${total} (${mb} MB)`, amount),
   })
 }
 
@@ -143,18 +152,27 @@ export async function loadImages(local, home, onLabel) {
 export async function imageDownloads(local, home) {
   const config = resolveStackConfig(local, home, {}, { forUp: true })
   const docker = args => runStackDocker(local, config, args)
-  return missingImages(docker, [config.kovoImage, config.workerImage], image => imageDownloadMb(fetch, image))
+  /** @type {Map<string, import('./image-prefetch.mjs').ImageLayer[]>} */
+  const layers = new Map()
+  const missing = await missingImages(docker, [config.kovoImage, config.workerImage], async image => {
+    const size = await imageDownloadSize(fetch, image)
+    if (size !== null) layers.set(image, size.layers)
+    return size === null ? null : size.mb
+  })
+  return missing.map(download => ({ ...download, layers: layers.get(download.image) ?? [] }))
 }
 
 /**
  * `ctx` that says when a command it runs downloads one of `downloads`, how many of its parts are here, and when the last of them is there. The pull stays
  * where it is, after the checks of `startStack` that can refuse this Docker.
- * @param {JobCtx} ctx @param {ImageDownload[]} downloads @param {(label: string) => void} onDownload
+ * @param {JobCtx} ctx @param {ImageDownload[]} downloads @param {Tell} onDownload
  * @param {() => void} onDone @returns {JobCtx} `ctx` itself when there is nothing to download
  */
 function tellDownloads(ctx, downloads, onDownload, onDone) {
   if (downloads.length === 0) return ctx
-  const tell = index => onDownload(downloadLabel("Kovo's images", downloads, index))
+  /** @param {number} index @param {import('./image-prefetch.mjs').PulledParts} [parts] */
+  const tell = (index, parts) =>
+    onDownload(downloadLabel("Kovo's images", downloads, index, parts), downloadAmount(downloads, index, parts))
   tell(0)
   /** @type {JobCtx['runner']} */
   const runner = async (command, args, options) => {
@@ -164,12 +182,14 @@ function tellDownloads(ctx, downloads, onDownload, onDone) {
     const follow = pullFollower()
     let told = ''
     const onLine = line => {
-      const label = downloadLabel("Kovo's images", downloads, index, follow(line))
-      if (label !== told) onDownload(label)
-      told = label
+      const parts = follow(line)
+      const news = `${parts.here.size} of ${parts.total}`
+      if (news !== told) tell(index, parts)
+      told = news
     }
     const result = await ctx.runner(command, args, { ...options, onLine })
-    if (index === downloads.length - 1) onDone()
+    // One that failed may be tried again.
+    if (result.code === 0 && index === downloads.length - 1) onDone()
     return result
   }
   return { ...ctx, runner }
@@ -186,8 +206,17 @@ const RUNTIME_STEPS = 2
 export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   /** @type {import('./background-job.mjs').JobOwner} */
   let record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
-  /** @param {JobProgress} progress */
-  const onProgress = progress => publishJob(home, name, { ...record, kind: 'running', progress })
+  let shown = ''
+  /**
+   * An amount grows with every piece of a file: the record is written once per whole percent.
+   * @param {JobProgress} progress
+   */
+  const onProgress = progress => {
+    const now = 'amount' in progress ? `${progress.label} ${progress.step} ${percentOf(progress.amount)}` : ''
+    if (now !== '' && now === shown) return
+    shown = now
+    publishJob(home, name, { ...record, kind: 'running', progress })
+  }
   /** The record names the copy from the next progress on. @param {BootSource} source */
   const onSource = source => {
     if (task.kind === 'lab_boot') record = { ...record, task: { ...task, source } }
@@ -291,7 +320,8 @@ export async function startStoppedLabs(ctx, home, deps, skip) {
 
 /** `labSource` for a lab job, with the copy as its progress. */
 function copyForEngine(ctx, deps, repo, onProgress) {
-  const onCopy = where => onProgress({ label: `copying the app into ${where}`, step: 0, total: null })
+  const onCopy = (where, amount) =>
+    onProgress(withAmount({ label: `copying the app into ${where}`, step: 0, total: null }, amount))
   return labSource(ctx, deps, deps.runtime(ctx, false), repo, onCopy)
 }
 
@@ -306,9 +336,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   switch (task.kind) {
     case 'lab_boot': {
       forgetStanding(home, task.repo)
-      if (serverOutdated(ctx, home)) {
-        const say = label => onProgress({ label, step: 0, total: null })
-        const moving = () => say('moving Kovo to the server image this CLI pins')
+      // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
+      const off = await offSinceDown(ctx, home)
+      if (off || serverOutdated(ctx, home)) {
+        /** @type {Tell} */
+        const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))
+        const moving = () => say(off ? 'starting Kovo again, which `kovo down` stopped' : 'moving Kovo to the server image this CLI pins', null)
         moving()
         const local = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
         const moved = await enableLocalLabAnswering(local, home, deps)
@@ -341,7 +374,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         fetch: (url, init) => fetch(url, init),
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
-      return booted
+      return withShutdownWarning(ctx, home, task.repo, deps, booted)
     }
     case 'lab_restore': {
       const restored = await deps.labRestore(ctx, {
@@ -353,7 +386,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         onProgress,
         fetch: (url, init) => fetch(url, init),
       })
-      return withHostPorts(ctx, home, task.repo, deps, restored)
+      return withShutdownWarning(ctx, home, task.repo, deps, await withHostPorts(ctx, home, task.repo, deps, restored))
     }
     case 'runtime': {
       onProgress({ label: 'preparing the sandbox', step: 1, total: RUNTIME_STEPS })
@@ -392,11 +425,13 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       if (!unchanged) {
         recordStartedStack(home, null)
         onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
-        await deps.loadImages(local, home, label => onProgress({ label, step: 2, total: 3 }))
+        /** @type {Tell} */
+        const bringing = (label, amount) => onProgress(withAmount({ label, step: 2, total: 3 }, amount))
+        await deps.loadImages(local, home, bringing)
         const downloads = await deps.imageDownloads(local, home)
         const onServer = () => onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
         if (downloads.length === 0) onServer()
-        starting = tellDownloads(local, downloads, label => onProgress({ label, step: 2, total: 3 }), onServer)
+        starting = tellDownloads(local, downloads, bringing, onServer)
       }
       const { config, note } = unchanged
         ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null }
@@ -422,7 +457,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
 function runtimeProgress(event) {
   switch (event.kind) {
     case 'progress':
-      return { label: event.label, step: event.step, total: event.total }
+      return withAmount({ label: event.label, step: event.step, total: event.total }, 'amount' in event ? event.amount : null)
     case 'uac_waiting':
       return { label: event.message, step: 1, total: RUNTIME_STEPS }
     case 'uac_settled':
@@ -483,6 +518,25 @@ async function withHostPorts(ctx, home, repo, deps, result) {
   return { ...result, hostPorts }
 }
 
+/**
+ * A lab that runs, with what the user has to know about a shutdown of this computer. Not a part of how the lab stands
+ * (`recordStanding`): it is said once.
+ * @template {{ kind: string }} R @param {JobCtx} ctx @param {string} home @param {string} repo @param {JobDeps} deps @param {R} result
+ * @returns {Promise<R>}
+ */
+async function withShutdownWarning(ctx, home, repo, deps, result) {
+  if (result.kind !== 'ready' || !('warnings' in result)) return result
+  try {
+    const more = await shutdownWarning(ctx, deps.labEngine(ctx, home), home, labProjectName(repo))
+    return more.length === 0 ? result : { ...result, warnings: [.../** @type {object[]} */ (result.warnings), ...more] }
+  } catch (error) {
+    // The lab runs, whatever this computer says about its shutdown.
+    const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
+    appendSetupLog(home, `short_shutdown=error reason=${JSON.stringify(reason)}`)
+    return result
+  }
+}
+
 /** Production job spawner: this module as a detached process with the caller's environment. */
 const spawnDetachedJob = ctx => detachedSpawner(fileURLToPath(import.meta.url), ctx.env)
 
@@ -505,11 +559,11 @@ export const jobDeps = {
   checkHealth,
   sandboxUse,
   engineLimits,
-  importRepo: (ctx, repo) => {
+  importRepo: (ctx, repo, onAmount) => {
     const home = resolveHome(ctx)
     const distro = /** @type {any} */ ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
     const { kovoImage: image } = resolveStackConfig(ctx, home)
-    return refreshLabCopy(home, labProjectName(repo), mode => windows.importRepo(distro, repo, { image, mode }))
+    return refreshLabCopy(home, labProjectName(repo), mode => windows.importRepo(distro, repo, { image, mode, onAmount }))
   },
   ...labVmDeps,
   spawnJob: spawnDetachedJob,

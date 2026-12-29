@@ -26,6 +26,8 @@ export const PLACEHOLDER_MODEL_IDS: ReadonlySet<string> = new Set([
 
 const GIT_TRAILER_LINE_RE = /^[A-Za-z0-9][A-Za-z0-9-]*:(?:[ \t]|$)/
 const GIT_TRAILER_CONTINUATION_RE = /^[ \t]+\S/
+/** `git cherry-pick -x` appends this line to the trailer paragraph; git still reads that paragraph as trailers. */
+const PICKED_FROM_LINE_RE = /^\(cherry picked from commit [0-9a-f]{40,64}\)$/
 
 /**
  * Trailer lines of every git trailer paragraph in `commitMessages` (one message, or a range-wide `git log --format=%B`
@@ -37,7 +39,9 @@ const GIT_TRAILER_CONTINUATION_RE = /^[ \t]+\S/
 export function gitTrailerLines(commitMessages: string): string[] {
   const out: string[] = []
   for (const para of commitMessages.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)) {
-    const lines = para.split('\n').filter(l => l.trim() !== '')
+    const lines = para
+      .split('\n')
+      .filter(l => l.trim() !== '' && !PICKED_FROM_LINE_RE.test(l.trimEnd()))
     if (lines.length === 0 || !GIT_TRAILER_LINE_RE.test(lines[0]!)) continue
     if (!lines.every(l => GIT_TRAILER_LINE_RE.test(l) || GIT_TRAILER_CONTINUATION_RE.test(l)))
       continue

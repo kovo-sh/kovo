@@ -1,0 +1,85 @@
+/**
+ * Takes away what one run of the lab copy gate's Docker tests started, also when the run is killed: a container that waits
+ * for its input to end. The engine ends it when the test process is gone, however it went. A run that ends in order says
+ * so first.
+ *
+ *   node lab-copy-gate-reaper.ts <tag of the run> <folder of the run>
+ *
+ * It removes what carries the run's tag, and what the gates of the run made: by the ids in their journals, since many runs
+ * and a real gate may share one engine. A container goes even when it is paused.
+ */
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
+
+const [tag = '', folder = ''] = process.argv.slice(2)
+if (tag === '' || folder === '') throw new Error('the reaper needs the tag and the folder of a run')
+const engine = new Engine('/engine.sock')
+await engine.get(['version'])
+process.stdout.write('ready\n')
+
+let said = ''
+for await (const chunk of process.stdin) said += String(chunk)
+const inOrder = said.includes('done')
+
+/** The gate goes first, or it would go on making things. */
+await engine.remove(['containers', `${tag}-gate`], { force: '1', v: '1' })
+
+const starts = [`${tag}-`]
+for (const state of readdirSync(folder)) {
+  const file = join(folder, state, 'journal.json')
+  if (!existsSync(file)) continue
+  for (const { owner } of asList(asRecord(JSON.parse(readFileSync(file, 'utf8'))).made).map(
+    asRecord,
+  ))
+    starts.push(`kovo-copy-${String(owner)}-`)
+}
+const isOurs = (name: string): boolean =>
+  name !== `${tag}-reaper` && starts.some(start => name.startsWith(start))
+
+type Thing = readonly ['containers' | 'networks' | 'volumes' | 'images', string]
+/** Containers first: they hold the rest. */
+async function things(): Promise<Thing[]> {
+  const namesIn = async (path: readonly string[], query?: Readonly<Record<string, string>>) =>
+    asList(await engine.get(path, query)).map(asRecord)
+  const containers = await namesIn(['containers', 'json'], { all: '1' })
+  const volumes = asList(asRecord(await engine.get(['volumes'])).Volumes).map(asRecord)
+  const all: Thing[] = [
+    ...containers.flatMap(one =>
+      asList(one.Names).map((name): Thing => ['containers', String(name).slice(1)]),
+    ),
+    ...(await namesIn(['networks'])).map((one): Thing => ['networks', String(one.Name)]),
+    ...volumes.map((one): Thing => ['volumes', String(one.Name)]),
+    ...(await namesIn(['images', 'json'])).flatMap(one =>
+      asList(one.RepoTags).map((name): Thing => ['images', String(name)]),
+    ),
+  ]
+  return all.filter(([, name]) => isOurs(name))
+}
+
+const queries = { containers: { force: '1', v: '1' }, images: { force: '1', noprune: '1' } }
+/** Removes until nothing is left. A round that got nothing away ends it: the next one would not either. */
+async function removeAll(): Promise<void> {
+  for (let left = await things(); left.length > 0; left = await things()) {
+    let gone = 0
+    for (const [kind, name] of left)
+      try {
+        const query = kind === 'containers' || kind === 'images' ? queries[kind] : {}
+        await engine.remove([kind, name], query)
+        gone += 1
+      } catch (err) {
+        process.stderr.write(`${String(err)}\n`)
+      }
+    if (gone === 0) throw new Error(`left behind: ${left.map(String).join(' ')}`)
+  }
+}
+
+await removeAll()
+if (!inOrder) {
+  // A command the killed run had just given may still take effect.
+  await delay(2000)
+  await removeAll()
+}
+for (const name of readdirSync(folder)) rmSync(join(folder, name), { recursive: true })

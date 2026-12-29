@@ -88,7 +88,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {
-      ...{ scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+      operation: { kind: 'decoded', effect: 'read' },
       conflictingDenials: [],
     },
     intakeCommitSha: 'c'.repeat(40),

@@ -54,7 +54,8 @@ function forkOutcome(
   if (selected.kind === 'unavailable') return selected
   const forkOf = (live: DbConnection, at: number): DbConnection =>
     live.engine === 'sqlite' ? live : { ...live, database: `kovo_fork_${at}` }
-  const [head, ...rest] = selected.live
+  if (selected.sql.kind === 'none') return selected
+  const [head, ...rest] = selected.sql.connections
   return rewriteForkDbEnv({
     env,
     extraEnv,
@@ -75,6 +76,7 @@ const ISOLATION = {
     { live: { ...LIVE, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000001' },
     { live: { ...CANONICAL, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000002' },
   ],
+  siblings: [],
   resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
 } as const
 
@@ -98,10 +100,13 @@ test('a second DB reached through the libpq user-named default is forked onto it
 test('every discovered server DB is selected, whatever the env names; a lone DB is itself', () => {
   assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE]), {
     kind: 'selected',
-    live: [CANONICAL, LIVE],
+    sql: { kind: 'sql', connections: [CANONICAL, LIVE] },
   })
-  assert.deepEqual(selectForkDbConnections([LIVE]), { kind: 'selected', live: [LIVE] })
-  assert.deepEqual(selectForkDbConnections([]), { kind: 'unavailable', reason: 'no_lab_db' })
+  assert.deepEqual(selectForkDbConnections([LIVE]), {
+    kind: 'selected',
+    sql: { kind: 'sql', connections: [LIVE] },
+  })
+  assert.deepEqual(selectForkDbConnections([]), { kind: 'selected', sql: { kind: 'none' } })
   const sqlite: DbConnection = { engine: 'sqlite', container: 'a'.repeat(64), file: '/data/app.db' }
   assert.deepEqual(selectForkDbConnections([LIVE, sqlite]), {
     kind: 'unavailable',
@@ -119,7 +124,10 @@ test('every discovered server DB is selected, whatever the env names; a lone DB 
     [mysql, mysqlSibling],
     [LIVE, mysql, mariadb],
   ])
-    assert.deepEqual(selectForkDbConnections(conns), { kind: 'selected', live: conns })
+    assert.deepEqual(selectForkDbConnections(conns), {
+      kind: 'selected',
+      sql: { kind: 'sql', connections: conns },
+    })
   assert.deepEqual(selectForkDbConnections([mysql, sqlite]), {
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
@@ -287,7 +295,7 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
     gaps: [`db_unreachable: inspect@${'d'.repeat(12)}: no container document`],
   })
 
-  // Zero gaps and zero DBs: discovery completes (the router then refuses `no_lab_db`, never a fork on a guess).
+  // Zero gaps and zero DBs: discovery completes (the router then refuses `engine_unforkable`, never a fork on a guess).
   const clean = bootedLab({ [app]: ['/kovo-lab-app-1', ['NODE_ENV=production'], '/', [], {}] })
   assert.deepEqual(
     await discoverLabForkLiveDbs(

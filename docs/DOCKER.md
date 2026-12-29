@@ -144,8 +144,10 @@ Versioned releases are triggered via [`.github/workflows/release.yml`](../.githu
    gh workflow run release.yml -f version=v0.8.0-rc.1 -f ref=main -f publish_latest=false
    ```
 
-2. The **`prepare`** job validates the semver string, confirms the commit is on `main`, checks that `Verify Kovo` passed on that exact SHA, ensures the tag does not already exist, and posts a release preview in the workflow summary.
+2. The **`prepare`** job validates the semver string, confirms the commit is on `main` or on a `release/v*` branch, checks that `Verify Kovo` passed on that exact SHA, ensures the tag does not already exist, and posts a release preview in the workflow summary.
 3. The **`approve-and-tag`** job pauses on the `release` environment until a required reviewer clicks **Review deployments → Approve and deploy**, then mints a short-lived `contents: write` token from the release GitHub App and pushes the annotated `vX.Y.Z` tag.
 4. Once tagged, **`publish-containers`** builds and publishes multi-arch `kovo` and `kovo-worker` images with SBOMs and provenance attestations, and **`publish-release`** creates the GitHub Release with the published manifest digests.
+
+To ship fixes without everything else on `main`, push a `release/v*` branch (for example `release/v0.8`), wait for `Verify Kovo` to pass on its tip, and run the same workflow from `main` with `-f ref=release/v0.8`. Add `-f publish_latest=false` when a newer version is already out, so `:latest` does not move back. Before asking for approval, check the open review findings that affect that commit: `node scripts/check-post-merge-review.mts --fail-on-open --commit <sha>`.
 
 [`.github/workflows/release-rehearsal.yml`](../.github/workflows/release-rehearsal.yml) runs the same checks every day on the newest `main` commit that is green on `Verify Kovo` and `Candidate Container Smoke`, on amd64 and arm64, and publishes nothing. To rehearse a specific commit: `gh workflow run release-rehearsal.yml -f ref=<sha>`. It cannot tell whether npm accepts the publish, because npm ties that trust to `release.yml`.

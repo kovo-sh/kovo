@@ -309,10 +309,13 @@ function useEnv(t: TestContext, env: Readonly<Record<string, string>>): void {
 /** The snapshot port of a fork whose databases run on the engine `PATH` and the env name. */
 const forkDbSnapshots = (connections: LabUniverseMembers, lifetime: ForkLifetimeScope) =>
   labForkDbSnapshots({
-    ...{ connections, lifetime },
-    dbExecutor: {
-      ...createLabDbExecutor(process.env, lifetime.signal),
-      endpoint: { kind: 'host' },
+    lifetime,
+    sql: {
+      ...{ kind: 'bound', connections },
+      dbExecutor: {
+        ...createLabDbExecutor(process.env, lifetime.signal),
+        endpoint: { kind: 'host' },
+      },
     },
   })
 

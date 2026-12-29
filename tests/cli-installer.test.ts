@@ -30,7 +30,9 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 
+import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -42,7 +44,9 @@ const WALK_MAX = Number(
   /^IMAGE_WALK_MAX_COMMITS='(\d+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1],
 )
 const LATEST = '0.0.7'
-const VERSIONS = ['0.0.6', LATEST, '0.0.8-rc.1']
+/** Stands for a release, and a commit, from before `kovo guide`: it has no guide to ship. */
+const OLDER = '0.0.6'
+const VERSIONS = [OLDER, LATEST, '0.0.8-rc.1']
 
 const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -78,6 +82,7 @@ type Fixture = {
   runtime: { name: string; bytes: Buffer; sha256: string }
   packs: Map<string, Pack>
   sourceTarball: Buffer
+  olderSource: Buffer
   oldNodeDir: string
 }
 
@@ -130,6 +135,7 @@ function buildFixtures(dir: string): Omit<Fixture, 'server' | 'base' | 'requests
   for (const version of VERSIONS) {
     const root = join(dir, `pack-${version}`)
     cpSync(CLI_PKG, join(root, 'package'), { recursive: true })
+    if (version !== OLDER) addGuide(join(root, 'package'))
     const pkgPath = join(root, 'package', 'package.json')
     writeFileSync(
       pkgPath,
@@ -146,19 +152,23 @@ function buildFixtures(dir: string): Omit<Fixture, 'server' | 'base' | 'requests
   // GitHub codeload-style source tarball for the KOVO_INSTALL_REF path.
   const srcRoot = join(dir, 'source-src')
   cpSync(CLI_PKG, join(srcRoot, 'kovo-test-branch', 'packages', 'cli'), { recursive: true })
+  const olderSource = tarGz(srcRoot, 'kovo-test-branch', join(dir, 'older-source.tar.gz'))
+  const docs = join(srcRoot, 'kovo-test-branch', 'docs')
+  cpSync(GUIDE_SOURCE, join(docs, 'llms-install'), { recursive: true })
+  cpSync(`${GUIDE_SOURCE}.md`, join(docs, 'llms-install.md'))
   const sourceTarball = tarGz(srcRoot, 'kovo-test-branch', join(dir, 'source.tar.gz'))
 
   // A `node` on PATH that is too old, so the installer takes the pinned-runtime path.
   const oldNodeDir = join(dir, 'old-node')
   writeExec(join(oldNodeDir, 'node'), '#!/bin/sh\necho 18.0.0\n')
-  return { dir, runtime, packs, sourceTarball, oldNodeDir }
+  return { dir, runtime, packs, sourceTarball, olderSource, oldNodeDir }
 }
 
 /** One commit of the fake repo; `images` lists the ghcr.io images published as `sha-<commit>` for it. */
 type FakeCommit = { sha: string; parents: string[]; images: string[] }
 /** `log` is `git log <ref>` order (newest first, side-branch commits interleaved), as GitHub's commits API lists it. */
 type FakeGit = { ref: string; tag: boolean; log: FakeCommit[] }
-type Mode = { tamperTarball?: boolean; latest?: string; git?: FakeGit }
+type Mode = { tamperTarball?: boolean; latest?: string; git?: FakeGit; olderSource?: boolean }
 const modes = new Map<string, Mode>()
 const BOTH = ['kovo', 'kovo-worker']
 /** Smaller than the installer's first per_page=10, so a walk past the first page must ask GitHub again. */
@@ -274,7 +284,9 @@ function serve(
   const tarball = /^\/registry\/tarballs\/cli-(.+)\.tgz$/.exec(path)
   if (tarball && fx.packs.has(tarball[1])) {
     const bytes = Buffer.from(fx.packs.get(tarball[1])!.bytes)
-    if (mode.tamperTarball) bytes[bytes.length - 1] ^= 0xff
+    // The time in the gzip header: no reader checks it, so the archive unpacks as before and only its checksum is wrong. npm
+    // unpacks while it still computes the checksum, and an archive that does not unpack can fail on that first.
+    if (mode.tamperTarball) bytes[4] ^= 0xff
     res.writeHead(200, { 'content-type': 'application/octet-stream' })
     return res.end(bytes)
   }
@@ -282,7 +294,8 @@ function serve(
   if (path === `/node/v${NODE_VERSION}/SHASUMS256.txt`)
     return res.end(`${fx.runtime.sha256}  ${fx.runtime.name}\n`)
   const source = /^\/codeload\/kovo-sh\/kovo\/tar\.gz\/([0-9a-f]{40})$/.exec(path)
-  if (source && mode.git?.log.some(c => c.sha === source[1])) return res.end(fx.sourceTarball)
+  if (source && mode.git?.log.some(c => c.sha === source[1]))
+    return res.end(mode.olderSource ? fx.olderSource : fx.sourceTarball)
   res.writeHead(404, { 'content-type': 'application/json' })
   res.end('{"error":"not found"}')
 }
@@ -517,32 +530,55 @@ describe('install.sh', { skip, concurrency: true }, () => {
     )
   })
 
-  test('the installer and the installed Kovo name the guide of the installed version, never the one on main', async t => {
+  test('the installer ends with the command that prints the guide it installed, and an older Kovo gets the address of its own', async t => {
     const log = linear('guide', [[], ['kovo'], BOTH])
     const cases: { ref: string | null; tag: boolean; version: string }[] = [
       { ref: 'main', tag: false, version: log[2].sha },
       { ref: 'v9.9.9', tag: true, version: log[2].sha },
       { ref: 'test-branch', tag: false, version: log[0].sha },
-      { ref: null, tag: false, version: `v${LATEST}` },
+      { ref: null, tag: false, version: `v${OLDER}` },
     ]
+    const pages = readdirSync(GUIDE_SOURCE).filter(name => name !== 'INVENTORY.md')
+    const install = async (ref: string | null, tag: boolean, older: boolean) => {
+      const git = ref === null ? {} : { git: { ref, tag, log } }
+      const c = newCase({ ...git, ...(older ? { olderSource: true, latest: OLDER } : {}) })
+      const res = await runInstaller(t, c, ref === null ? {} : { KOVO_INSTALL_REF: ref })
+      assert.equal(res.status, 0, res.stderr)
+      return { home: c.home, said: res.stderr }
+    }
     await Promise.all(
-      cases.map(async ({ ref, tag, version }) => {
-        const c = newCase(ref === null ? {} : { git: { ref, tag, log } })
-        const res = await runInstaller(t, c, ref === null ? {} : { KOVO_INSTALL_REF: ref })
-        assert.equal(res.status, 0, res.stderr)
-        const guide = `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/llms-install.md`
-        assert.ok(
-          res.stderr.includes(`guide for this version:\nkovo-install:     ${guide}\n`),
-          res.stderr,
-        )
-        const status = await spawnAsync(
-          t,
-          join(c.home, '.kovo', 'bin', 'kovo'),
-          ['status', '--json'],
-          { cwd: c.home, env: { ...cleanEnv(), HOME: c.home }, signal: t.signal },
-        )
-        assert.equal(JSON.parse(status.stdout).data.guide, guide, status.stderr)
-      }),
+      cases.flatMap(({ ref, tag, version }) => [
+        install(ref, tag, false).then(async ({ home, said }) => {
+          assert.match(
+            said,
+            /go on with the guide of this Kovo, unless you have read it already \(then do not open it again\):\nkovo-install: {5}~\/\.kovo\/bin\/kovo guide\n/,
+          )
+          assert.doesNotMatch(said, /docs\/llms-install/)
+          const guide = join(home, '.kovo', 'cli', 'guide')
+          assert.deepEqual(readdirSync(guide).toSorted(), pages.toSorted())
+          for (const page of pages)
+            assert.ok(
+              readFileSync(join(guide, page)).equals(readFileSync(join(GUIDE_SOURCE, page))),
+            )
+          const kovo = (...args: string[]) =>
+            spawnAsync(t, join(home, '.kovo', 'bin', 'kovo'), args, {
+              cwd: home,
+              env: { ...cleanEnv(), HOME: home },
+              signal: t.signal,
+            })
+          const printed = await kovo('guide')
+          assert.ok(printed.stdout.endsWith(readFileSync(join(guide, 'guide.md'), 'utf8')))
+          assert.ok(printed.stdout.split('\n')[0].includes(join(guide, 'guide.md')))
+          const status = JSON.parse((await kovo('status', '--json')).stdout)
+          assert.equal(status.data.guide.command, '~/.kovo/bin/kovo guide')
+        }),
+        install(ref, tag, true).then(({ home, said }) => {
+          const guide = `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/llms-install.md`
+          assert.ok(said.includes(`guide for this version:\nkovo-install:     ${guide}\n`), said)
+          assert.doesNotMatch(said, /kovo guide/)
+          assert.ok(!existsSync(join(home, '.kovo', 'cli', 'guide')))
+        }),
+      ]),
     )
   })
 
@@ -598,6 +634,12 @@ describe('install.sh', { skip, concurrency: true }, () => {
 
   test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async t => {
     const c = newCase({ tamperTarball: true })
+    const served = await fetch(
+      `${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}/tarballs/cli-${LATEST}.tgz`,
+    )
+    const [damaged, whole] = [Buffer.from(await served.arrayBuffer()), fx.packs.get(LATEST)!.bytes]
+    assert.ok(!damaged.equals(whole))
+    assert.deepEqual(gunzipSync(damaged), gunzipSync(whole), 'only the checksum tells')
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
     writeFileSync(marker, 'keep')

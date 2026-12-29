@@ -36,6 +36,8 @@ export async function attachedSqliteLab(
   runId: string,
   app: RequestListener = (_req, res) => void res.end('ok'),
   snapshots: ForkSnapshots = COLD_DOCKER_ONLY,
+  /** `database_free`: discovery finds no database and the app names none. */
+  stack: 'sqlite' | 'database_free' = 'sqlite',
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kffr-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -87,7 +89,10 @@ export async function attachedSqliteLab(
       return JSON.stringify({
         ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Image: `sha256:${'c'.repeat(64)}` },
         Config: {
-          ...{ Env: [`DATABASE_URL=file:${file}`], Cmd: ['node', 'server.js'] },
+          ...{
+            Env: stack === 'sqlite' ? [`DATABASE_URL=file:${file}`] : [],
+            Cmd: ['node', 'server.js'],
+          },
           User: '1000:1000',
         },
         Mounts: [],
@@ -106,7 +111,7 @@ export async function attachedSqliteLab(
     exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({
       kind: 'discovered',
-      conns: [{ engine: 'sqlite', container: PRIMARY.id, file }],
+      conns: stack === 'sqlite' ? [{ engine: 'sqlite', container: PRIMARY.id, file }] : [],
     }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     healthTimeoutMs: 3_000,

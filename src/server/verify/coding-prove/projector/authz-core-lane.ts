@@ -31,10 +31,9 @@ import {
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
-import { resolvedOpIdOf } from '../../replay/live-kis-sink.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
-import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
+import { capsuleCustodyOf } from '../prove-prior-run-custody.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
@@ -83,7 +82,8 @@ function readingOf(
   priorRun: PriorRunReader,
 ): AuthzCoreBuild<CoreJudge> {
   const { actorPersona } = round.probe.ex
-  const identity = proberIdentityAttestationOf(evidenceFactLog(core.evidence), actorPersona)
+  const custody = capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona, core.onCounter)
+  const { identity } = custody.runGrantCustody
   const judged = <I extends { readonly claim: { readonly kind: CoreJudge['claimKind'] } }>(
     build: AuthzCoreBuild<I>,
     judge: (kernel: BoundKernel, input: I) => WitnessedAuthzOutcome,
@@ -98,11 +98,12 @@ function readingOf(
         evaluate: k => judge(k, input),
         capture: outcome => {
           const meta: KisAuthzCaptureMeta = {
+            ...custody,
             exchanges: round.rawExchanges,
             priorRunGrants: priorRun().map(kisFactOf),
           }
-          const opId = resolvedOpIdOf(() => snapshot(input, outcome, meta))
-          return snapshot(input, outcome, { ...meta, opId })
+          // The snapshot port names the operation (`resolvedOpIdOf`), over the run's shared redaction work.
+          return snapshot(input, outcome, meta)
         },
       },
     }

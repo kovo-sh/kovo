@@ -1,15 +1,17 @@
 /**
  * `SimRuntime`: the production `HostRuntime` port on S1's virtual timer heap (`stateful-sim.ts`).
  *
- *   - Virtual time moves only when the process is quiescent: no runnable continuation, no in-flight real I/O (SQLite,
- *     `fs`), judged against the resources that were already active when the scan started ({@link resourcesBeyond}). So a
+ *   - Virtual time moves only when the process is quiescent: no runnable continuation, no in-flight real I/O (a worker
+ *     thread, a socket), judged against the resources that were already active when the scan started ({@link resourcesBeyond}). So a
  *     proof deadline never fires because the host was busy, and a loaded machine sees the same schedule.
+ *   - `node:fs/promises` completes synchronously ({@link installSyncFsPromises}): the thread pool never orders a schedule.
  *   - The order of timers that share a deadline is a seeded pick; `trace()` is what two runs of one seed must agree on.
  *   - `sim:foreign_async`: a real timer still armed at a quiescent point is wall-clock work the seed does not control.
  *   - `inv:no_leak`: a virtual timer or `deadline()` handle still armed once the scan settled was never disposed.
  *
  * Never `async_hooks`: the prove host refuses every round while promise hooks are active.
  */
+import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { type HostRuntime, hostRuntimeOver } from '../../src/server/core/fx/host-runtime.ts'
@@ -65,6 +67,13 @@ export interface SimRuntime extends HostRuntime {
 
 const eventLoopTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
+/**
+ * A turn that blocks in the loop's poll phase, where real I/O is still served as it lands, for at most the 1 ms a timer
+ * can wait. An immediate never lets the loop block: a settle spinning on them takes a whole core from the very worker
+ * thread it waits for, which on a loaded host multiplies the wait.
+ */
+const blockingTurn = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 1))
+
 const isTimer = (resource: string): boolean => resource === 'Timeout'
 
 /**
@@ -104,48 +113,41 @@ const openProcessStreams = (): void => {
   void process.stderr
 }
 
-interface FsCalls {
-  inFlight: number
-}
+/** Scans running now; with none, the installed `node:fs/promises` wrappers only pass calls through. */
+let openScans = 0
+let fsPromisesInstalled = false
 
-/** The scans counting `node:fs/promises` calls now; with none, the installed wrappers only pass calls through. */
-const fsCounters = new Set<FsCalls>()
-let fsPromisesTracked = false
+/** Handle- and iterator-returning calls: their `*Sync` twins return something else, or do not exist. */
+const NO_SYNC_TWIN: ReadonlySet<string> = new Set(['open', 'opendir', 'glob', 'watch', 'lchmod'])
 
 /**
- * Wrap `node:fs/promises` once per process: re-exporting the builtin's ESM bindings on every scan is not free. Each call
- * is counted on the counters open when it started, so one that outlives an aborted scan never reaches a later scan's.
+ * During a scan every `node:fs/promises` call does its work synchronously and settles as a microtask. On the thread pool
+ * its completion would take a host-dependent number of event-loop turns, so two workers awake at one virtual instant
+ * would run in the order the host's disk answered, not the seed's. A call that cannot is refused.
+ *
+ * Installed once per process: re-exporting the builtin's ESM bindings on every scan is not free.
  */
-function installFsTracking(): void {
-  if (fsPromisesTracked) return
-  fsPromisesTracked = true
+function installSyncFsPromises(): void {
+  if (fsPromisesInstalled) return
+  fsPromisesInstalled = true
   const calls = fsPromises as unknown as Record<string, unknown>
+  const twins = fs as unknown as Record<string, unknown>
   for (const [name, call] of Object.entries(calls)) {
     if (typeof call !== 'function') continue
+    const twin = NO_SYNC_TWIN.has(name) ? undefined : twins[`${name}Sync`]
+    const settled = async (args: unknown[]): Promise<unknown> => {
+      if (typeof twin !== 'function')
+        throw new InvariantFailure(
+          'sim:foreign_async',
+          `fs/promises.${name} has no synchronous twin`,
+        )
+      return Reflect.apply(twin, fs, args)
+    }
     calls[name] = function (this: unknown, ...args: unknown[]): unknown {
-      const result: unknown = Reflect.apply(call, this, args)
-      if (fsCounters.size === 0 || !(result instanceof Promise)) return result
-      const counted = [...fsCounters]
-      for (const counter of counted) counter.inFlight += 1
-      const settled = (): void => {
-        for (const counter of counted) counter.inFlight -= 1
-      }
-      result.then(settled, settled)
-      return result
+      return openScans > 0 ? settled(args) : Reflect.apply(call, this, args)
     }
   }
   syncBuiltinESMExports()
-}
-
-/**
- * Count in-flight `node:fs/promises` calls until `release()`: Node does not list a `FileHandle` being opened among its
- * active resources, so a scratch write would otherwise look like quiescence while the thread pool still holds it.
- */
-function trackFsPromises(): { readonly inFlight: () => number; release(): void } {
-  installFsTracking()
-  const counter: FsCalls = { inFlight: 0 }
-  fsCounters.add(counter)
-  return { inFlight: () => counter.inFlight, release: () => void fsCounters.delete(counter) }
 }
 
 export function createSimRuntime(seed: number): SimRuntime {
@@ -156,18 +158,18 @@ export function createSimRuntime(seed: number): SimRuntime {
   const attributed = new Set<symbol>()
   let wallOffsetMs = SIM_EPOCH_MS
   let baseline: ReadonlyMap<string, number> | null = null
-  let fsWork = (): number => 0
   const stats = { settles: 0, turns: 0, busyTurns: 0, idleTailTurns: 0, settleRealMs: 0 }
 
   const settle = async (): Promise<void> => {
     if (baseline === null) throw new Error('SimRuntime: settled before run()')
     const startedMs = performance.now()
     let idleTurns = 0
+    let busy = false
     while (idleTurns < QUIESCENT_TURNS) {
-      await eventLoopTurn()
+      await (busy ? blockingTurn() : eventLoopTurn())
       stats.turns += 1
       const { timers, others } = resourcesBeyond(baseline)
-      const busy = fsWork() > 0 || others > 0
+      busy = others > 0
       if (busy) stats.busyTurns += 1
       idleTurns = busy ? 0 : idleTurns + 1
       if (idleTurns === QUIESCENT_TURNS && timers !== attributed.size)
@@ -217,16 +219,14 @@ export function createSimRuntime(seed: number): SimRuntime {
       if (baseline !== null) throw new Error('SimRuntime: one scan per runtime')
       openProcessStreams()
       baseline = countByName(process.getActiveResourcesInfo())
-      const fs = trackFsPromises()
-      fsWork = fs.inFlight
+      installSyncFsPromises()
+      openScans += 1
       let result: { readonly value: T } | null = null
       try {
         await scheduler.run([async () => void (result = { value: await scan() })])
       } finally {
-        fs.release()
+        openScans -= 1
       }
-      if (fs.inFlight() !== 0)
-        throw new InvariantFailure('sim:foreign_async', `fs calls in flight: ${fs.inFlight()}`)
       return result!.value
     },
     jumpWall: ms => void (wallOffsetMs += ms),

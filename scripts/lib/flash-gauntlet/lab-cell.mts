@@ -39,6 +39,7 @@ import {
   mintLabFsSentinel,
   removeLabFsSentinel,
 } from '../../../src/server/runtime/lab/oss-onboarder.ts'
+import { LOGGED } from '../../../src/server/runtime/lab/sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from '../../../src/server/runtime/lab/sandbox-rule.ts'
 import { toMountArg } from '../../../src/server/runtime/sandbox/mount-manifest.ts'
 import {
@@ -102,7 +103,7 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
     ...['--label', 'dev.kovo.gauntlet=1', '--label', `com.docker.compose.project=${spec.name}`],
     ...['--label', 'com.docker.compose.service=app', '--label', 'com.docker.compose.oneoff=False'],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-    ...['--network', spec.name, PUBLISH, '--read-only'],
+    ...['--network', spec.name, PUBLISH, '--read-only', ...LOGGED],
     ...['--memory', DEFAULT_LAB_MEMORY_LIMIT, '--cpus', DEFAULT_LAB_CPUS],
     ...['--pids-limit', String(DEFAULT_LAB_PIDS_LIMIT)],
     ...['--tmpfs', `${VOLUME_TARGET}:mode=1777,nosuid,nodev`],

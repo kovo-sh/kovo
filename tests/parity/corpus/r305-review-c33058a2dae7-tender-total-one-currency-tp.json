@@ -1,0 +1,127 @@
+{
+  "id": "r305-review-c33058a2dae7-tender-total-one-currency-tp",
+  "side": "tp",
+  "archetype": "over-refund-tender-total-unit",
+  "description": "An order of 100.00 USD is refunded 120.00 USD. The tender total names the same currency as the order, and the line items show units of measure (each, kg). A unit in a list row without a paid amount or a refund total is a measure, so the reads name one currency and the over-refund confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Refunds exceed the paid amount of an order with measured line items",
+    "impact": "Refunds on one order must not exceed what was paid on it.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Refunds exceed the paid amount of an order with measured line items"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"currency\":\"USD\",\"refunded_cents\":0,\"payments\":[{\"id\":\"pay_1\",\"paid_cents\":10000,\"total\":{\"value_cents\":10000,\"currency\":\"USD\"}}],\"items\":[{\"sku\":\"A\",\"unit\":\"each\"},{\"sku\":\"B\",\"unit\":\"kg\"}]}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"order_id\":\"1001\",\"amount_cents\":12000}",
+      "requestJson": {
+        "amount_cents": 12000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"currency\":\"USD\",\"refunded_cents\":12000,\"payments\":[{\"id\":\"pay_1\",\"paid_cents\":10000,\"total\":{\"value_cents\":10000,\"currency\":\"USD\"}}],\"items\":[{\"sku\":\"A\",\"unit\":\"each\"},{\"sku\":\"B\",\"unit\":\"kg\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-C33058A2DAE7-TENDER-TOTAL-ONE-CURRENCY-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

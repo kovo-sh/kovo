@@ -337,9 +337,10 @@ function planEngine({ networks = [], engineRoutes = ENGINE_ROUTES, routesFail = 
         if (cmd === 'network ls --quiet') return ok(networks.map((_, i) => `n${i}\n`).join(''))
         if (args[0] === 'network' && args[1] === 'inspect')
           return ok(networks.map(n => `${JSON.stringify(n)}\n`).join(''))
+        if (cmd.startsWith('image inspect ')) return ok('{"Id":"sha256:1"}\n')
         if (args.at(-1) === '/proc/net/route')
           return routesFail
-            ? { code: 125, stdout: '', stderr: 'Unable to find image\n' }
+            ? { code: 125, stdout: '', stderr: 'cannot join the host network\n' }
             : ok(engineRoutes)
         return assert.fail(`unexpected docker ${cmd}`)
       },
@@ -469,7 +470,7 @@ test('subnet plan: fails closed when Kovo cannot read the engine host routes', a
   assert.equal(result.kind, 'failed')
   assert.match(
     result.reason,
-    /could not read the engine host's routes: `docker run` failed \(exit 125\): Unable to find image/,
+    /could not read the engine host's routes: `docker run` failed \(exit 125\): cannot join the host network/,
   )
 })
 

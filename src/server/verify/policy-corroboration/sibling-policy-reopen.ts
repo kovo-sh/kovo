@@ -12,6 +12,7 @@
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
+ *     One that convicts again with an unreadable span-claim check likewise leaves a checked first conviction standing.
  *
  * Only a `SettledTier2Outcome` can be recorded or sealed (`acquittal-cache.ts`, `attorney-runner.ts`); a
  * `WaveOneReviewOutcome` is another type, so doing either too early does not compile. Pure: no I/O, clock or draw.
@@ -118,12 +119,23 @@ export function settleWaveOne(
     : { kind: 'settled', review, siblingSpans: 'covered' }
 }
 
+/**
+ * Whether a second review settles nothing about a first one: its reviewer gave no usable answer, or it convicted again and
+ * no report of its span-claim check could be read. The last leaves a conviction whose own check read consistent as it was;
+ * a first acquittal it disputes is not kept.
+ */
+const answeredNothing = (first: AssessedReview, second: AssessedReview): boolean =>
+  second.reply === null ||
+  (first.verdict.tier === 'judged' &&
+    second.verdict.tier === 'abstain' &&
+    second.verdict.reason === 'span_claim_decode_failed')
+
 /** Settle a reopened case: its second review, unless that one answered nothing (`null`: the host could not finish it). */
 export const settleWaveTwo = (
   { review: first }: WaveOneReviewOutcome,
   second: AssessedReview | null,
 ): SettledTier2Outcome =>
-  second === null || second.reply === null
+  second === null || answeredNothing(first, second)
     ? { kind: 'settled', review: first, siblingSpans: 'unanswered' }
     : { kind: 'settled', review: second, siblingSpans: 'covered' }
 

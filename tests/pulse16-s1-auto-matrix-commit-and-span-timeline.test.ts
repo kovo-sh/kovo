@@ -12,15 +12,10 @@ import type {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import {
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimProbeOf,
   spanClaimUserMessageOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
 
 const party = (persona: string, tenant: string): CaseParty => ({
   persona,
@@ -37,6 +32,7 @@ const leadDoc: DefenseCaseDoc = {
   counterparty: P2,
   preWriteOwner: 'none',
   actorOrder: { above: [], below: [] },
+  suspectedGrants: [],
   siblingSpans: NO_SIBLING_SPANS,
   timeline: [
     {
@@ -159,7 +155,6 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
     // The check's one user message carries those exact recorded facts.
     const message = spanClaimUserMessageOf({
       review: { kind: 'sealed_effect', probe },
-      scope: 'access_control',
       violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
       steelmanDefense: '',
       platformGlobalAuthority: 'none' as const,

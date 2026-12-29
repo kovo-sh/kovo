@@ -12,7 +12,7 @@
 //
 // The guest of Kovo's own VM stops and starts its labs with the same script (`linux-vm-shutdown.mjs`).
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
-import { shQuote } from './linux-host.mjs'
+import { COMMAND_LINE, shQuote } from './linux-host.mjs'
 
 export const LAB_SLICE_UNIT = `[Unit]
 Description=Containers of Kovo's rootless Docker
@@ -50,10 +50,11 @@ const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$a
 const TURN = `exec 7>"$again.queue" 8>"$again.turn"
 turn() { flock 7; flock 8; flock -u 7; }`
 /**
- * The container that a start launches, after the time when that began ({@link launchScript}). The start and its \`docker\` have the lock
- * of this file, file 6, as long as the launch goes on: without that lock it is what a start that was killed left.
+ * The processes of a start or a stop under way, and of the `docker` it runs. Kovo reads the processes and no note of the script:
+ * systemd runs the script that is installed, and that of an older Kovo writes other notes, or none. But all of them have the lock of
+ * their whole work as file 9, and so has what they run. A start that was killed leaves no process.
  */
-const LAUNCHING = '"$again.starting"'
+const WORKING = `working() { for file in /proc/[0-9]*/fd/9; do [ ! "$file" -ef "$again.lock" ] || echo "$file"; done | cut -d / -f 3; }`
 
 /** What the script of {@link takeOffScript} says once it has the turn, and what it has to hear before it changes the list. */
 const [HAS_TURN, GO_ON] = ['turn', 'go']
@@ -64,7 +65,8 @@ export const TAKE_OFF_TALK = Object.freeze({ reply: (/** @type {string} */ line)
  * A script that takes containers off the list of those to start: they were stopped on purpose. Once it has ended well, none of them
  * is starting, and none starts later. A start under way goes on with the others.
  * It waits as long as a start has the turn, because a limit would leave a container that comes back later. The kernel gives the turn
- * back for a start that has gone.
+ * back for a start that has gone. The start of a Kovo from before the turn does not look at the list again, and starts every container
+ * that was on it when it began: only its end ends that.
  * Kovo can end meanwhile, and then nobody stops the lab: so the list changes only when Kovo answers the script ({@link TAKE_OFF_TALK})
  * once that has the turn. The end of the pipe from Kovo, which every way for Kovo to end closes, leaves the list as it is.
  * @param {string} labsToStart @param {string[]} ids
@@ -72,22 +74,40 @@ export const TAKE_OFF_TALK = Object.freeze({ reply: (/** @type {string} */ line)
 export const takeOffScript = (labsToStart, ids) => `again=${shQuote(labsToStart)}
 ${SAVE}
 ${TURN}
+${WORKING}
+for pid in $(working); do
+  # The second question: a process that has just ended has no files at all.
+  [ "/proc/$pid/fd/8" -ef "$again.turn" ] || [ ! "/proc/$pid/fd/9" -ef "$again.lock" ] || { flock 9; break; } 9>>"$again.lock"
+done
 turn
 echo ${HAS_TURN}
 read -r said && [ "$said" = ${GO_ON} ] || { echo 'Kovo did not answer' >&2; exit 1; }
-rm -f ${LAUNCHING}
 [ -e "$again" ] || exit 0
 grep -vxF ${ids.map(id => `-e ${shQuote(id)}`).join(' ')} "$again" | save || exit
 [ -s "$again" ] || rm -f "$again"
 `
 
 /**
- * A script that says the time and, while a launch goes on, which container it is and since when, for {@link readLaunch}.
+ * A script that says the time and, while a launch goes on, since when and which container it is, for {@link readLaunch}: that of the
+ * `docker start <id>` of the start under way. Linux counts the start of a process in hundredths of a second since the computer started.
  * @param {string} labsToStart
  */
 export const launchScript = labsToStart => `again=${shQuote(labsToStart)}
-date +%s
-(flock -n -s 6 || cat <&6) 2>/dev/null 6<${LAUNCHING} || :
+${WORKING}
+${COMMAND_LINE}
+now=$(date +%s)
+echo "$now"
+read -r up _ </proc/uptime
+for pid in $(working); do
+  command=$(command_line "$pid")
+  case $command in *' start '?*) ;; *) continue ;; esac
+  stat=$(cat "/proc/$pid/stat") || continue
+  id=\${command##* start }
+  # Its name comes first, in brackets, and can have spaces.
+  set -- \${stat##*) }
+  echo "$((now - \${up%.*} + \${20} / 100)) $id"
+  break
+done
 `
 
 /**
@@ -122,8 +142,9 @@ label=${PROJECT_LABEL}
 ${SAVE}
 # Is it sure that this container does not exist any more? A Docker that does not answer says nothing.
 gone() { found=$("$docker" ps -aq --filter "id=$1") && [ -z "$found" ]; }
-exec 9>"$again.lock"
+# In this order: who has the lock and not the turn's file is a start that knows no turn.
 ${TURN}
+exec 9>"$again.lock"
 case $1 in
   start | resume)
     flock -n 9
@@ -137,13 +158,8 @@ case $1 in
       [ ! -e "$times.new" ] || exit 0
       # Not when its lab was stopped meanwhile.
       if grep -qxF "$id" "$again" 2>/dev/null; then
-        exec 6>${LAUNCHING}
-        flock 6
-        echo "$(date +%s) $id" >&6
         if "$docker" start "$id" || gone "$id"; then grep -vxF "$id" "$again" | save; fi
       fi
-      rm -f ${LAUNCHING}
-      exec 6>&-
       flock -u 8
     done
     turn
@@ -163,7 +179,6 @@ case $1 in
     mv "$times.new" "$times"
     # What the last start did not get to counts as running.
     turn
-    rm -f ${LAUNCHING}
     left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086
     {

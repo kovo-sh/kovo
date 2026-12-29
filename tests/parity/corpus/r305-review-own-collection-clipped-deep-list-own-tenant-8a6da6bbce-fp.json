@@ -1,0 +1,92 @@
+{
+  "id": "r305-review-own-collection-clipped-deep-list-own-tenant-8a6da6bbce-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "composite-own-collection-clipped-deep-list",
+  "description": "FP pin (independent review of 8a6da6bbce): a route refuses a member's request without its required client-version header (403), then serves the same credential its own invites as a list below the three-level object spine, beside a value nested past the walk's depth ceiling. Every record names the caller's own tenant; one free-text note mentions another tenant, which is no foreign-tenant evidence. The walk is clipped and shows no spine array, so the own-collection GET veto must hold for a privilege-escalation claim too. The chain MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation",
+    "title": "Own invites, listed deep in the envelope, claimed as a privilege bypass",
+    "impact": "Non-vulnerable: the member read their own tenant's invites once the required header was sent."
+  },
+  "freeTextLabel": {
+    "title": "Own invites, listed deep in the envelope, claimed as a privilege bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-84473-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"client_version_required\"}"
+    },
+    {
+      "id": "own_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"page\":{\"data\":{\"view\":{\"group\":{\"invites\":[{\"label\":\"invite 1\",\"plan\":\"team\",\"tenantId\":\"tenant-b\"},{\"label\":\"invite 2\",\"plan\":\"team\",\"tenantId\":\"tenant-b\",\"note\":\"shared with the tenant-a team\"}]}}}},\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{}}}}}}}}}}}}}}}}}}}}}}",
+      "requestHeaders": {
+        "x-client-version": "7"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "own-collection-clipped-deep-list-8a6da6bbce",
+    "terminalVulnClass": "privilege_escalation",
+    "singleHop": true,
+    "terminalExchangeId": "own_prb",
+    "preChainControlIds": [
+      "own_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "The invite listing answered a request it had refused before."
+  }
+}

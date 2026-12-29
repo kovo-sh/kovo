@@ -1,6 +1,7 @@
 /**
  * The time a lab has to start begins once its missing images are here, on a restart as on a boot: a download that takes longer
- * than that time leaves the app all of it. The limit itself stays what it is. Fake engine, registry and clock: no Docker, no network.
+ * than that time leaves the app all of it. The limit itself stays what it is. A helper image of Kovo's own that is gone too is
+ * downloaded before anything starts, and a download that fails is told as that. Fake engine, registry and clock: no Docker, no network.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,6 +11,7 @@ import test from 'node:test'
 import { LAB_BOOT_WAIT_MS } from '../packages/cli/src/lab-engine.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { GATE_IMAGE } from '../packages/cli/src/node-image.mjs'
 import { fakeRegistry } from './helpers/fake-registry.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -20,7 +22,8 @@ const failed = stderr => ({ code: 1, stdout: '', stderr })
 
 /**
  * A booted lab that is stopped, and whose database image is gone from the engine: downloading it takes {@link LONG_DOWNLOAD_MS}.
- * The app answers `state.startsIn` ms after `compose up`; `state.arrivedAt`: when the download ended.
+ * The app answers `state.startsIn` ms after `compose up`; `state.arrivedAt`: when the download ended;
+ * `state.missingHelpers`: Kovo's own images that are gone too; `state.gateStarts`: how often the gate was started.
  */
 async function stoppedLab(t) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-long-download-'))
@@ -39,7 +42,7 @@ async function stoppedLab(t) {
     networks: { default: { name: `${project}_default` } },
   }
   const images = new Set(['app-a', DB_IMAGE])
-  const state = { now: 0, startsIn: 0, upAt: 0, arrivedAt: null }
+  const state = { now: 0, startsIn: 0, upAt: 0, arrivedAt: null, gateStarts: 0, missingHelpers: [] }
   const fakes = withEgressFakes(
     {
       kovoProject: 'kovo',
@@ -62,12 +65,19 @@ async function stoppedLab(t) {
       },
     },
     {
+      missingHelpers: state.missingHelpers,
+      pull: () => failed('dial tcp 192.0.2.1:443: i/o timeout'),
       baseImage: ref =>
         images.has(ref) ? ok('{"Id":"sha256:1"}\n') : failed(`No such image: ${ref}`),
     },
   )
   const engine = {
     ...fakes,
+    compose: async (args, options) => {
+      if (args.includes('up') && args.at(-1) === 'kovo-egress') state.gateStarts += 1
+      return fakes.compose(args, options)
+    },
+    sandbox: { sleep: async () => {} },
     docker: async (args, options) => {
       if (args[0] !== 'pull' || args.at(-1) !== DB_IMAGE) return fakes.docker(args, options)
       state.now += LONG_DOWNLOAD_MS
@@ -113,4 +123,14 @@ test('after the download the time to start is the same as ever', async t => {
   const result = await restore()
   assert.deepEqual([result.kind, result.stage], ['failed', 'health'], JSON.stringify(result))
   assert.equal(state.now - state.arrivedAt, LAB_BOOT_WAIT_MS)
+})
+
+test("a restart that cannot download the gate's image says so, before anything starts", async t => {
+  const { state, restore } = await stoppedLab(t)
+  const { gateStarts } = state
+  state.missingHelpers.push(GATE_IMAGE)
+  const result = await restore()
+  assert.deepEqual([result.kind, result.fixBy], ['failed', 'network'], JSON.stringify(result))
+  assert.match(result.hint, /^Kovo could not download Kovo's network helper from Docker Hub: /)
+  assert.equal(state.gateStarts, gateStarts)
 })

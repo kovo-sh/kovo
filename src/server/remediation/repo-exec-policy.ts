@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isSecretWorkspacePath } from '../core/fs/secret-workspace-path.ts'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
 import { resolveDoodMountArg } from '../runtime/sandbox/worker-backend.ts'
 import { readRegularFileNoFollow } from './patch-workflow-git.ts'
@@ -148,7 +148,7 @@ export function stageLockfilesOnly(
 ): StagedLockfile[] {
   const staged: StagedLockfile[] = []
   for (const rel of toolchain.stageFiles) {
-    if (rel.includes('/') || isSensitiveRepoRelativePath(rel)) {
+    if (rel.includes('/') || isSecretWorkspacePath(rel)) {
       throw new Error(`repoExec Phase 1 refused to stage non-root or sensitive path "${rel}".`)
     }
     const full = join(repoDir, rel)

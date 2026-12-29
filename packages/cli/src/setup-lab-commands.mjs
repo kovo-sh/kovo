@@ -12,6 +12,7 @@ import { saveLabEntry } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
+import { offSinceDown } from './runtime/index.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -99,7 +100,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       force: flags.force ?? false,
     })
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
-    const anew = flags.force || task.learnBuildHosts
+    const anew = flags.force || task.learnBuildHosts || (await offSinceDown(ctx, home))
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null

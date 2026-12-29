@@ -187,6 +187,20 @@ export async function commandLine(ctx, pid) {
 /** {@link commandLine}; null when the process is gone or closed to this user. @param {Pick<RuntimeCtx, 'fs'>} ctx @param {string} pid */
 export const commandLineOrNull = (ctx, pid) => orNull(() => commandLine(ctx, pid))
 
+/**
+ * {@link commandLine} for a shell script, also one in the guest of Kovo's VM: `command_line <pid>` says it with a space between two
+ * arguments, and nothing for a process that is gone.
+ */
+export const COMMAND_LINE = `command_line() {
+  before=0
+  while line=$(tr '\\0' ' ' <"/proc/$1/cmdline") && [ -z "$line" ] && readlink "/proc/$1/exe" >/dev/null; do
+    now=$(sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 49)
+    [ "$now" = 0 ] || [ "$now" != "$before" ] || break
+    before=$now
+  done
+  echo "\${line% }"
+}`
+
 /** The names in directory `path`; none when it is missing or unreadable. @param {RuntimeCtx} ctx @param {string} path */
 export async function listDir(ctx, path) {
   try {

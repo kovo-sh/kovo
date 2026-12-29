@@ -1,9 +1,10 @@
 /**
  * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
  * never sealed as a `custody: 'host_gap'` capsule.
- *   - clean twins of `protocol_state`, `field_scope_rls`, `file_boundary` and `auth_state_machine` reject with the
- *     kernel's own code and are sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
- *   - the vulnerable twins of the first three still confirm;
+ *   - clean twins of `protocol_state`, `file_boundary` and `auth_state_machine` reject with the kernel's own code and are
+ *     sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
+ *   - a clean `field_scope_rls` twin rejects the same way and links the replayable capsule of its own codec;
+ *   - the vulnerable twins of the first two and of `field_scope_rls` still confirm;
  *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
  *   - a round the host rejected before any kernel ran is still sealed once.
  */
@@ -182,22 +183,6 @@ const CASES: readonly CleanClaim[] = [
     params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
-    oracle: 'field_scope_rls',
-    mode: 'membership',
-    cleanReason: 'membership_reflection_only',
-    script: `
-      const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
-      const ids = []
-      for (const notes of c)
-        ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
-      for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
-      const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
-      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
-      for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
-      await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
-  },
-  {
     oracle: 'file_boundary',
     mode: 'out_of_root_read',
     cleanReason: 'variant_not_2xx',
@@ -209,6 +194,24 @@ const CASES: readonly CleanClaim[] = [
       await kovo.control('variant', () => read(kovo.args.up + s.path))`,
   },
 ]
+
+/** Judged through its own KIS codec: its round leaves a replayable capsule, never a `kernel_direct` row. */
+const FIELD_SCOPE: CleanClaim = {
+  oracle: 'field_scope_rls',
+  mode: 'membership',
+  cleanReason: 'membership_reflection_only',
+  script: `
+    const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
+    const ids = []
+    for (const notes of c)
+      ids.push(String((await (await kovo.user('alice').fetch(at('/docs'), { method: 'POST', json: { notes } })).json()).id))
+    for (const u of ['alice', 'bob']) await kovo.user(u).fetch(at('/docs'))
+    const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
+    const list = notes => kovo.user('bob').fetch(at('/docs?notes=' + encodeURIComponent(notes)))
+    const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+    for (const [slot, notes] of Object.entries(arms)) await kovo.control(slot, () => list(notes))
+    await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
+}
 
 /**
  * Clean twin only: the kernel refuses a vault-attached persona header as `credential_weak`, so the vulnerable twin is
@@ -263,7 +266,21 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
     })
 
-  for (const c of CASES)
+  it('field_scope_rls: the clean twin is a replayable capsule, never a codec-less row or a host gap', async () => {
+    const clean = await prove('clean', FIELD_SCOPE)
+    assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
+    assert.equal(clean.out.receiptId, undefined)
+    assert.equal(clean.out.reasonCode, FIELD_SCOPE.cleanReason, JSON.stringify(clean.out))
+    assert.ok((clean.counters['kis.projector.field_scope_rls_captured'] ?? 0) > 0)
+    assert.equal(clean.counters['kis.direct.field_scope_rls_evaluated'] ?? 0, 0)
+    assert.equal(clean.counters['kis.kernel_direct.captured'] ?? 0, 0)
+    assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
+    assert.equal(clean.directs.length, 0)
+    assert.equal(clean.gaps.length, 0)
+    assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
+  })
+
+  for (const c of [...CASES, FIELD_SCOPE])
     it(`${c.oracle}: the vulnerable twin still confirms`, async () => {
       const vuln = await prove('vuln', c)
       assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))

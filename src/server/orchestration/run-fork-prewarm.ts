@@ -38,7 +38,7 @@ type RunForkUniverse =
 
 /** Binds the snapshot port over one fork's own databases, for as long as the fork lives. */
 export type ForkDbSnapshotBinder = (
-  fork: Pick<LabForkUniverse, 'connections' | 'lifetime' | 'dbExecutor'>,
+  fork: Pick<LabForkUniverse, 'sql' | 'lifetime'>,
 ) => ProveDbSnapshotPort
 
 /** One message per DB client started on a guest VM's engine: `{ by, cloneId, client }`. */
@@ -79,11 +79,14 @@ function guestQueriesReported(exec: ForkDbExecutor): DbPlantExecutor {
 /**
  * CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
  * redirect) on the engine that runs them, never the live lab's; its read sessions and one-shot calls end with the fork, whose removal waits for them
- * (whoever ends it: the drain is a teardown hook of the fork's own lifetime).
+ * (whoever ends it: the drain is a teardown hook of the fork's own lifetime). A fork without a database has nothing to
+ * bracket, and says so without a read.
  */
 export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
-  const { connections: conns, lifetime } = fork
-  const exec = forkBoundExecutor(guestQueriesReported(fork.dbExecutor), lifetime)
+  const { sql, lifetime } = fork
+  if (sql.kind === 'none') return { kind: 'unavailable', reason: 'fork_without_database' }
+  const { connections: conns, dbExecutor } = sql
+  const exec = forkBoundExecutor(guestQueriesReported(dbExecutor), lifetime)
   const port = bindForkDbSnapshotPort({ exec, conns })
   if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
   return port

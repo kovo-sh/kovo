@@ -4,7 +4,8 @@
  * `no-new-privileges`, `--read-only`) under a fresh name with no live service alias, on its own bridge.
  *
  *   - Databases: the run's own lab databases (`kovo_lab` scope, `dev.kovo.run` label), behind the run's `kovo-db-tap`
- *     fronts. A run whose template is away (startup, a patch swap) lists no container.
+ *     fronts; a lab without one forks its app, its mounts and its other services alone. A run whose template is away
+ *     (startup, a patch swap) lists no container.
  *   - Data: a SQLite file on the primary's data volume forks into a clone of that volume; any other SQLite placement is
  *     `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
  *   - Resolver: the fork bridge gets its own `kovo-net-sinkhole` when the live launch names the run's.
@@ -29,12 +30,11 @@ import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import type { LabServiceLaunch } from './lab-launch-profile.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
-import { ambiguousDbFinding, noLabDbFinding, unsettled } from './lab-s0-forkability.ts'
+import { ambiguousDbFinding, unsettled } from './lab-s0-forkability.ts'
 import type { RefusedFinding, UnsettledFinding } from './lab-s0-forkability.ts'
 
 /** The live primary's verbatim launch: the fork re-runs it (rewritten DB env, fresh name, no live alias). */
@@ -51,8 +51,6 @@ export interface LabForkTemplate {
   readonly runArgs: LabContainerRunArgsInput
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly primaryData: LabPrimaryData
-  /** What every service container the run launched can keep. */
-  readonly services: readonly LabServiceLaunch[]
   /** The run's proxy: its container, and the host dir of its sockets and target files. */
   readonly proxyContainer: string
   readonly proxyDir: string
@@ -123,7 +121,6 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
     mode: 'booted',
     attest: (runId, signal) => attestBootedLab(deps, runId, signal),
     originOf: runId => deps.templateFor(runId)?.liveOrigin,
-    primaryIdOf: runId => deps.templateFor(runId)?.primaryContainer.id,
     keyOf: runId => {
       const template = deps.templateFor(runId)
       if (template === undefined) return undefined
@@ -152,19 +149,15 @@ async function attestBootedLab(
   if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
   const template = templateFor(runId)
   if (template === undefined) return retargeting(runId)
-  const { primaryContainer: primary, services, runArgs } = template
+  const { primaryContainer: primary, runArgs } = template
   const selected = selectForkDbConnections(discovery.conns)
   if (selected.kind === 'unavailable') {
-    if (selected.reason === 'no_lab_db') {
-      const rediscover = () => discover(runId, signal)
-      return noLabDbFinding(exec, { runId, primary, services, signal, rediscover })
-    }
     const holders = discovery.conns.map(conn => conn.container)
     return ambiguousDbFinding(exec, { runId, primary, holders, signal })
   }
-  const { live } = selected
+  const { sql } = selected
   const { networkName } = runArgs
-  return { kind: 'attested', live, networkName, primary, fronts: dbFronts(runId), facts: null }
+  return { kind: 'attested', sql, networkName, primary, fronts: dbFronts(runId), facts: null }
 }
 
 function bootedTarget(

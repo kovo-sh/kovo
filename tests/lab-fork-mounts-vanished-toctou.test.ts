@@ -16,6 +16,7 @@ import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cach
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import type { ClonedServerS0 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
@@ -274,6 +275,7 @@ const NO_VOLUME = (name: string): string =>
 /** A frozen live server (`LIVE_DB`) with no mounts of its own spec: the engine's `inspect` still answers its volume. */
 const LIVE_SERVER: ClonedServerS0 = {
   volume: 'kovo-lab-pgs0-1',
+  digest: sha256OfParts(['kovo-lab-pgs0-1']),
   adapter: PG_ADAPTER,
   spec: {
     live: {
@@ -347,6 +349,7 @@ async function admit(input: {
       primaryMounts: [UPLOADS],
       replacedMounts: [],
       servers: input.servers ?? [],
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
       mountCache: new LabForkMountCache(),
       signal: AbortSignal.timeout(5_000),

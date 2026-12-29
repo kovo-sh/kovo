@@ -76,6 +76,10 @@ function computer(t, { labMs = 0, restMs = 0, endMs = 0, answersMs = Infinity } 
       access: async path => void (await read(path)),
       readdir: async path => (path === '/proc' ? ['1', '50', '60', '77'] : []),
       writeFile: async (path, text) => void files.set(path, text),
+      rename: async (from, to) => {
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
       rmdir: async () => {},
       rm: async path => void files.delete(path),
     },

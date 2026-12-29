@@ -1,7 +1,9 @@
 // Bringing a lab's containers up and deciding whether that worked, for a first boot (`lab-boot.mjs`) and a restart
 // (`lab-restore.mjs`) alike (`bringLabUp`), and why it failed (`diagnoseFailedUp`): an engine that cannot apply the CPU limits
-// the lab file asks for, the container Docker refused, Kovo's own services, memory, the lab's Supabase, the network, else the lab file. The whole output goes to Kovo's log without the
-// lab's secrets; the result carries only its tail. A fake-vendor container can also stop after `up` was content with it:
+// the lab file asks for, the container Docker refused, Kovo's own services, memory, the lab's Supabase, a database called ready too
+// early, the network, else the lab file. The whole output goes to Kovo's log without the lab's secrets; the result carries only the
+// tail of what each service logged since this start (`lab-start-logs.mjs`).
+// A fake-vendor container can also stop after `up` was content with it:
 // `diagnoseStoppedFake` blames it by the same rule.
 import { askEngineLimits, limitNames } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -16,12 +18,13 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { boundedLogTail, lastLine, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
+import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
   completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill, statesOfStart, withHandedOnWaits,
 } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { calledReadyTooEarly, logsOfStart } from './lab-start-logs.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { migrationFacts } from './lab-supabase-migrations.mjs'
 import { appendSetupLog } from './setup-log.mjs'
@@ -56,8 +59,9 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
  *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
  *   seeds not to run again (`settleOnceSeeds`)
- * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
- *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
+ * @returns {Promise<{ kind: 'up', refilled: boolean, doubts: import('./lab-oneshot.mjs').RefillDoubt[] }
+ *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
+ *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied; `doubts`: stores they did not fill again
  */
 export async function bringLabUp(ctx, start) {
   const { attempt, engine, boot, lab, override, deadline, model, recreate, seeded } = start
@@ -77,6 +81,8 @@ export async function bringLabUp(ctx, start) {
   }
   let first = () => upWithout(all)
   let refilled = false
+  /** @type {import('./lab-oneshot.mjs').RefillDoubt[]} */
+  let doubts = []
   let finished = new Set(seeded)
   if (recreate) {
     first = () => upWithout([...all, '--force-recreate'])
@@ -91,6 +97,7 @@ export async function bringLabUp(ctx, start) {
     const refill = await oneShotsToRefill(engine, boot.project, model)
     if (refill.kind === 'unknown') return { kind: 'failed', up: { ...refill.said, refused: { kind: 'none', port: null } } }
     refilled = refill.services.length > 0
+    doubts = refill.doubts
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
     for (const name of refill.services) unfinished.add(name)
     finished = new Set([...seeded, ...before.map(s => s.service).filter(name => !unfinished.has(name))])
@@ -112,7 +119,7 @@ export async function bringLabUp(ctx, start) {
     const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
     up = await upOnly(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds], waitFor)
   }
-  return { kind: 'up', refilled }
+  return { kind: 'up', refilled, doubts }
 }
 
 /** @type {Record<UpAttempt, { again: string, retry: string }>} */
@@ -161,12 +168,10 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     return known('start', 'kovo', down, own)
   }
   const states = await serviceStates(lab)
-  const services = await failedServices(lab, model, states, up)
+  const logTailOf = await logsOfStart(engine, boot, lab)
+  const services = await failedServices(logTailOf, model, states, up)
   /** The log of a service only Kovo's override defines. */
-  const ownLogTail = async name => {
-    const logs = ['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name]
-    return boundedLogTail(output(await lab(logs, { input: Buffer.from(override) })))
-  }
+  const ownLogTail = name => logTailOf(name, Buffer.from(override))
   const ext = states.find(s => s.service === LAB_EXT_SERVICE)
   const extStopped = ext !== undefined && ext.state !== 'running' && ext.state !== 'created'
   if (ext?.health === 'unhealthy' || (extStopped && !(await stoppedBeforeBoot(engine, boot, LAB_EXT_SERVICE)))) {
@@ -199,6 +204,8 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   const stack = await diagnoseSupabaseStart(ctx, states, ownLogTail, () => migrationFacts(repo, supabase))
   if (stack.kind === 'failed')
     return known('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
+  const early = await calledReadyTooEarly(engine, { model, shown, retry, states, services })
+  if (early.kind === 'refused') return known(stage, 'compose_file', services, early.hint)
   // Images without a `build:` are pulled by `compose up` itself.
   const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
   if (fault?.kind === 'network') return known('start', 'network', services, fault.hint)
@@ -263,7 +270,7 @@ export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, m
   const state = states.find(s => STOPPED.has(s.state) && runsKovoEmulate(model.services[s.service]))
   if (state === undefined) return { kind: 'none' }
   const name = state.service
-  const logTail = boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])))
+  const logTail = await (await logsOfStart(engine, boot, lab))(name)
   const services = [{ name, healthy: false, logTail }]
   const what = `Kovo's fake vendor container (${name})`
   const oom = await diagnoseOutOfMemory(engine, { what, texts: [logTail.join('\n')], boot, host: sandboxHost(home) })
@@ -323,7 +330,7 @@ export async function serviceStates(lab) {
 
 /** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output
  * when no container exists. */
-async function failedServices(lab, model, states, up) {
+async function failedServices(logTailOf, model, states, up) {
   const oneShots = oneShotServices(model)
   const services = []
   for (const name of Object.keys(model.services).sort()) {
@@ -331,8 +338,7 @@ async function failedServices(lab, model, states, up) {
     const healthy =
       state !== undefined &&
       ((state.state === 'running' && (state.health === '' || state.health === 'healthy')) || completedOneShot(state, oneShots))
-    const logs = state === undefined ? null : await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
-    services.push({ name, healthy, logTail: boundedLogTail(logs === null ? up.stderr : output(logs)) })
+    services.push({ name, healthy, logTail: state === undefined ? boundedLogTail(up.stderr) : await logTailOf(name) })
   }
   return services
 }

@@ -58,13 +58,13 @@ const literalReader = (needed: string, seen: { user: string; probe: SpanClaimPro
       assert.ok(response.kind === 'full' || response.kind === 'cut')
       if (response.text.includes(needed)) return { kind: 'consistent' }
       if (response.kind === 'full') return { kind: 'contradicted', detail: 'the body differs' }
-      // A cut body is unknown, never a contradiction, unless the message says the host left recorded text out.
+      // What a cut body leaves out is unknown. The reader leaves the claim open only if the message says the host cut it.
       const isTold =
         (response.hostOmittedCharacters ?? 0) > 0 &&
-        /report contradicted when a claim states [^.]* only the omitted characters could confirm/.test(
-          user,
+        /states as fact what only they could show is one the evidence neither shows nor refutes \(not_established\)/.test(
+          user.replace(/\s+/g, ' '),
         )
-      return isTold ? { kind: 'contradicted', detail: 'not shown' } : { kind: 'consistent' }
+      return isTold ? { kind: 'not_established', detail: 'not shown' } : { kind: 'consistent' }
     },
   }) satisfies SpanClaimCheck
 

@@ -100,7 +100,7 @@ test('a lab file nobody wrote yet gives lab_file_needed from setup and lab boot,
     command: 'kovo lab boot --json',
   })
   const [fix] = first.envelope.remediation
-  assert.match(fix.message, /docs\/llms-install\/lab-file\.md/)
+  assert.match(fix.message, /`(?:\S*\/)?kovo guide lab-file`/)
   assert.equal(fix.command, 'kovo lab boot --json')
 
   const boot = await h.cli(['lab', 'boot', '--json'], { setup })

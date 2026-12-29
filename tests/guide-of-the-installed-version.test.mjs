@@ -1,7 +1,8 @@
 /**
- * The guide an agent reads belongs to the Kovo that is installed: `kovo setup --json`, `kovo status --json` and every message
- * that links a guide page name the installed commit, or the tag of a release, never `main`, whose pages can be newer.
- * (`cli-installer.test.ts` runs the real installer and compares the address it prints with these.)
+ * The guide an agent reads belongs to the Kovo that is installed: `kovo status --json` and every message that names a guide page
+ * name its command. Where there is no `kovo guide` (the user's WSL system, an install without its guide) it is an address: of
+ * the installed commit, or the tag of a release, never `main`, whose pages can be newer.
+ * (`cli-installer.test.ts` runs the real installer and compares what it prints with these.)
  * Also runs the example server of the page on writing a stand-in. Hermetic: temp copies of the CLI, 127.0.0.1 only.
  */
 import assert from 'node:assert/strict'
@@ -20,6 +21,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { addGuide } from './helpers/cli-guide.ts'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -92,47 +94,57 @@ function installed(t, record) {
 }
 
 for (const [name, { record, version }] of Object.entries(INSTALLS)) {
-  test(`${name}: setup, status and every message link the guide at ${version.slice(0, 12)}`, async t => {
+  test(`${name}: an address is one of ${version.slice(0, 12)}, every other message names the command`, async t => {
     const kovo = installed(t, record)
-    const start = `${RAW}/${version}/docs/llms-install.md`
-    assert.equal((await kovo.run('status', '--json')).data.guide, start)
-    // A refused option stops setup before any step touches this computer.
-    const refused = await kovo.run('setup', '--restart-now', '--restart-later', '--json')
-    assert.equal(refused.status, 'usage')
-    assert.equal(refused.data.guide, start)
-
     const { labBootFixes } = await kovo.load('setup-job-report.mjs')
     const [labFile] = labBootFixes({ kind: 'lab_file_missing', path: '.kovo/lab.compose.yml' })
-    assert.ok(
-      labFile.text.includes(` ${RAW}/${version}/docs/llms-install/lab-file.md,`),
-      labFile.text,
-    )
+    assert.match(labFile.text, /`kovo guide lab-file`/)
 
+    // Kovo is not in that system yet, so the agent starts there from the page on the web.
     const { placeRefusal } = await kovo.load('folder-place.mjs')
     const { hint } = placeRefusal({ kind: 'wsl', distro: 'Ubuntu', path: '/home/x' })
-    assert.ok(hint.includes(` ${start} `), hint)
+    assert.ok(hint.includes(` ${RAW}/${version}/docs/llms-install.md `), hint)
 
-    const { guideAddress } = await kovo.load('version.mjs')
-    assert.equal(
-      guideAddress('test-accounts'),
-      `${RAW}/${version}/docs/llms-install/test-accounts.md`,
+    // This copy of the CLI was made without the guide.
+    const lost = await kovo.run('guide', '--json')
+    assert.equal(lost.status, 'error')
+    assert.ok(
+      lost.remediation[0].message.includes(` ${RAW}/${version}/docs/llms-install/guide.md;`),
+      lost.remediation[0].message,
     )
   })
 }
 
-test('the warning about skipped commits sends the agent to the guide of the installed version', async t => {
+test('only the answer an agent in a new session starts from names the guide, and says who reads it', async t => {
   const kovo = installed(t, INSTALLS['an install that skipped newer commits'].record)
-  const { warnings } = await kovo.run('status', '--json')
-  assert.match(warnings.find(w => w.code === 'install_behind').message, /data\.guide/)
+  const { data, warnings } = await kovo.run('status', '--json')
+  assert.match(data.guide.command, /kovo guide$/)
+  assert.match(data.guide.when, /If you have, go on without opening it again\./)
+  assert.doesNotMatch(warnings.find(w => w.code === 'install_behind').message, /guide/)
+  // A refused option stops setup before any step touches this computer.
+  const refused = await kovo.run('setup', '--restart-now', '--restart-later', '--json')
+  assert.equal(refused.status, 'usage')
+  assert.equal(refused.data.guide, undefined)
+
+  // An agent that waits for work in progress asks status again and again.
+  const { withGuide } = await kovo.load('guide.mjs')
+  const said = withGuide((_status, _message, answer) => answer)
+  assert.equal(said('ok', 'Working.', { next: { kind: 'running' } }).guide, undefined)
+  assert.deepEqual(said('ok', 'Next.', { next: { kind: 'run' } }).guide, {
+    ...data.guide,
+    command: 'kovo guide',
+  })
 })
 
-test('a damaged install record is one plain error, without a guessed guide address', async t => {
+test('a damaged install record is one plain error, and the guide still opens', async t => {
   const kovo = installed(t, null)
+  addGuide(kovo.cli)
   writeFileSync(join(kovo.cli, 'install.json'), '{')
   const envelope = await kovo.run('status', '--json')
   assert.equal(envelope.status, 'error')
   assert.match(envelope.data.message, /install record .* is malformed/)
   assert.equal(envelope.data.guide, undefined)
+  assert.equal((await kovo.run('guide', '--json')).status, 'ok')
 })
 
 test('no message of the CLI links to the guide on main', () => {
@@ -153,7 +165,7 @@ test('no message of the CLI links to the guide on main', () => {
   }
 })
 
-test('both installers print the address for the commit they installed, or the tag of the release', () => {
+test('both installers print the command, and for an older Kovo the address of its commit or release', () => {
   const posix = readFileSync(join(ROOT, 'install', 'install.sh'), 'utf8')
   const win = readFileSync(join(ROOT, 'install', 'install.ps1'), 'utf8')
   assert.ok(
@@ -172,8 +184,21 @@ test('both installers print the address for the commit they installed, or the ta
       'Say "    https://raw.githubusercontent.com/$GithubRepo/$guideRef/docs/llms-install.md"',
     ),
   )
-  for (const text of [posix, win])
+  // No PowerShell runs here: install.sh is run for real in cli-installer.test.ts, and install.ps1 has to take the same pages.
+  assert.ok(
+    win.includes(
+      `if ($rest -match '^docs/llms-install/([^/]+\\.md)$' -and $Matches[1] -ne 'INVENTORY.md') { $rel = "guide/$($Matches[1])" }`,
+    ),
+  )
+  for (const text of [posix, win]) {
     assert.match(text, /say 'coding agents: go on with the guide for this version:'/i)
+    assert.match(
+      text,
+      /say 'coding agents: go on with the guide of this Kovo, unless you have read it already \(then do not open it again\):'/i,
+    )
+  }
+  assert.ok(posix.includes("say '    ~/.kovo/bin/kovo guide'"))
+  assert.ok(win.includes(`Say '    & "$HOME\\.kovo\\bin\\kovo.cmd" guide'`))
 })
 
 // ---- The page on writing a stand-in ----

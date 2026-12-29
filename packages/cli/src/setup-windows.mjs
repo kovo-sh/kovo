@@ -1,19 +1,23 @@
 // Windows-only parts of `kovo setup`: the restart hand-off (key + app front-loaded without blocking, images prefetched
 // in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface
 // (its toasts), and copying the lab repo to where the sandbox reads it.
-import { existsSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { chatOf, wayBack } from './agent-chat.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
-import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { keyReceived } from './model-key-state.mjs'
+import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
-import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
+import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
+import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
-import { recordSignInFailure } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
+import { wrapWords } from './terminal-progress.mjs'
 import { CliError } from './util.mjs'
 
 const SAVE_WORK = 'Save your work in other apps first'
@@ -40,10 +44,11 @@ export function setupSurface(ctx, flags, tty) {
   return tty ? { kind: 'terminal' } : { kind: 'agent' }
 }
 
-/** Step machine progress line for the resume window: `[3/7] Starting Kovo ...`. */
-export function windowProgressLine(steps, step, text) {
-  return `  [${steps.indexOf(step) + 1}/${steps.length}] ${text}`
-}
+/** Which step of setup this is: `[3/7]`. */
+export const stepNumber = (steps, step) => `[${steps.indexOf(step) + 1}/${steps.length}]`
+
+/** The margin of the resume window's banner. */
+export const WINDOW_MARGIN = '  '
 
 /**
  * The resume window prints every line under its "  Kovo setup" banner with the same 2-space margin, so setup's final
@@ -61,29 +66,9 @@ export function windowOutput(ctx, columns) {
 function marginLines(part, columns) {
   if (!part) return [part]
   const lead = /^ */.exec(part)[0]
-  const margin = `  ${lead}`
+  const margin = `${WINDOW_MARGIN}${lead}`
   const width = columns === null ? Infinity : Math.max(20, columns - 1 - margin.length)
-  const lines = []
-  let line = ''
-  for (const word of part.slice(lead.length).split(' ')) {
-    for (let rest = word; ; ) {
-      const joined = line ? `${line} ${rest}` : rest
-      if (joined.length <= width) {
-        line = joined
-        break
-      }
-      if (line) {
-        lines.push(line)
-        line = ''
-        continue
-      }
-      lines.push(rest.slice(0, width))
-      rest = rest.slice(width)
-      if (!rest) break
-    }
-  }
-  if (line) lines.push(line)
-  return lines.map(l => `${margin}${l}`)
+  return wrapWords(part.slice(lead.length), width).map(l => `${margin}${l}`)
 }
 
 /** Longest toast body; a longer stop message (e.g. one carrying an engine log) is cut to its first sentence. */
@@ -107,27 +92,116 @@ export function toastText(message) {
  */
 const BACK_TO_AGENT = 'Go back to your coding agent to continue.'
 const READY_TITLE = 'Kovo is ready'
-const READY_BODY = Object.freeze({
-  person_with_agent: BACK_TO_AGENT,
-  person: PERSON_NEXT,
-})
+
+/** Where the window (`resume.ps1`) reads the way back to the chat, and where it moves that once it has opened the chat. */
+const wayBackFile = home => join(home, 'run', 'back-to-chat.json')
+const openedFile = home => join(home, 'run', 'back-to-chat-opened.json')
+
+/** Where `path` really leads, or null when nothing (that this user can read) is there. */
+export function realPath(path) {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
 
 /**
- * The resume window's final word: once setup is complete, a toast with the next step (back to the coding agent when
- * one drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a lab file to write), a toast that
- * sends the user there, like the window's own last line (`resume.ps1`); on any other stop (needs_human, error, env_missing,
- * lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No toast opens a sign-in page:
- * the click would come before the explanation.
+ * The record of a restart that Windows still has to do, with the chat whose agent runs this call: the window offers the way back
+ * to it afterwards. A call without an agent keeps the chat of the one before.
+ * @param {SetupSurface['kind']} surface @param {import('./setup-state.mjs').SetupRestart} restart
+ * @returns {import('./setup-state.mjs').SetupRestart}
+ */
+export const withChat = (ctx, surface, restart) =>
+  surface === 'agent' ? { ...restart, chat: chatOf(ctx.env, ctx.cwd, ctx.now()) } : restart
+
+/**
+ * An agent calls after the restart: the user is back in a chat, so none is left to offer.
+ * @param {string} home @param {SetupSurface['kind']} surface @param {import('./setup-state.mjs').SetupState} state
+ * @returns {import('./setup-state.mjs').SetupState} `state` itself when nothing changes
+ */
+export function chatIsBack(home, surface, state) {
+  if (surface !== 'agent' || state.restart?.chat === undefined) return state
+  const { chat: _, ...restart } = state.restart
+  const next = { ...state, restart }
+  saveSetupState(home, next)
+  // The window may be reading one of them.
+  for (const file of [wayBackFile(home), openedFile(home)]) retryWhileOpen(() => rmSync(file, { force: true }))
+  return next
+}
+
+/** Whether the window has opened the chat of `since` before. */
+function wasOpened(home, since) {
+  try {
+    return JSON.parse(readPrivateFile(openedFile(home))).since === since
+  } catch (error) {
+    if (error.code === 'ENOENT') return false
+    // Unreadable: opening the chat a second time would be worse than not offering it.
+    return true
+  }
+}
+
+/** The setup state for the window's last words, which must not hide why setup stopped when the file is damaged. */
+function stateForWindow(home, nowMs) {
+  try {
+    return loadSetupState(home, nowMs)
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
+ * Leave the way back to the chat for the window, which offers it once this command ends.
+ * @param {string} home @param {boolean} running whether Kovo runs
+ * @returns {import('./agent-chat.mjs').WayBack | null} null: no agent asked for the restart, or Windows has not restarted yet, so
+ *   the chat can still be open
+ */
+function leaveWayBack(ctx, deps, home, running) {
+  const state = stateForWindow(home, ctx.now())
+  const chat = state?.restart?.chat
+  if (chat === undefined || state.restartPending) return null
+  const path = Object.keys(ctx.env).find(name => name.toUpperCase() === 'PATH')
+  const way = wayBack(chat, {
+    appFolder: state.app === null || state.app.kind === 'url' ? null : state.app.path,
+    profile: ctx.homedir,
+    path: path === undefined ? '' : ctx.env[path],
+    running,
+    realPath: deps.realPath,
+  })
+  const left = wasOpened(home, chat.since) ? { ...way, steps: [] } : way
+  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
+  writePrivateFile(wayBackFile(home), `${JSON.stringify(left)}\n`)
+  return left
+}
+
+/** What the notification says of the way back, with the link a click on it opens when the chat needs just that. */
+function backToast(way) {
+  // Where Kovo cannot open the chat, the window has the program, the folder and the words to write.
+  if (way === null || way.steps.length === 0) return { body: BACK_TO_AGENT, link: undefined }
+  const [{ start }] = way.steps
+  return way.steps.length === 1 && start.kind === 'link'
+    ? { body: 'Click here, or press Enter in the Kovo setup window, to go back to your chat.', link: start.link }
+    : { body: 'Press Enter in the Kovo setup window to go back to your chat.', link: undefined }
+}
+
+/**
+ * The resume window's final word, and the way back to the chat ({@link leaveWayBack}): once setup is complete, a toast with the
+ * next step (back to the chat when an agent drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a
+ * lab file to write), a toast that sends the user there, like the window's own last line (`resume.ps1`); on any other stop
+ * (needs_human, error, env_missing, lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No
+ * toast opens a sign-in page: the click would come before the explanation.
  * @param {{ status: string, message: string, data: Record<string, any> }} stop
  * @param {string} home the Kovo home (its setup state says who drives setup)
  */
 export async function notifyStopped(ctx, deps, stop, home) {
-  if (stop.status === 'lab_file_needed' || (stop.status === 'ok' && stop.data?.complete !== true))
-    return deps.notify(ctx, 'Kovo is running', BACK_TO_AGENT)
+  const running = stop.status === 'lab_file_needed' || stop.status === 'ok'
+  const { body, link } = backToast(leaveWayBack(ctx, deps, home, running))
+  if (running && stop.data?.complete !== true) return deps.notify(ctx, 'Kovo is running', body, link)
   if (stop.status === 'ok') {
     const reader = readyReader('resume_window', loadSetupState(home, ctx.now()))
     if (reader === 'agent') throw new CliError('The resume window is never read by an agent.')
-    return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
+    return reader === 'person' ? deps.notify(ctx, READY_TITLE, PERSON_NEXT) : deps.notify(ctx, READY_TITLE, body, link)
   }
   const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
   return deps.notify(ctx, title, toastText(stop.message))
@@ -147,7 +221,8 @@ export async function notifyStopped(ctx, deps, stop, home) {
  * A lab boot calls this once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other way to
  * a path for the engine, so no boot builds from a copy older than those writes. A restore calls it only when the copy is
  * older than a write (`lab-files.mjs` `trackLabWrites`). A running lab bind-mounts the copy, so a poll never calls it.
- * @param {(where: string) => void} onCopy called when a copy starts
+ * @param {(where: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onCopy called when a copy starts, and
+ *   as it goes on where the amount is known
  * @returns {Promise<LabSource>}
  */
 export async function labSource(ctx, deps, runtime, repo, onCopy) {
@@ -155,7 +230,7 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
   if (emulate.kind === 'failed')
     return { kind: 'blocked', reason: emulate.reason, remediation: [{ title: 'Retry the lab boot', command: 'kovo lab boot --json' }] }
   if (onKovoVm(ctx)) {
-    onCopy('the Kovo VM')
+    onCopy('the Kovo VM', null)
     const mirrored = await deps.mirrorLabRepo(ctx, repo)
     return mirrored.kind === 'mirrored' ? { kind: 'vm', path: repo } : { kind: 'blocked', reason: mirrored.reason, remediation: [] }
   }
@@ -166,22 +241,21 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
     return { kind: 'blocked', reason, remediation: [{ title: 'Finish preparing the sandbox', command: 'kovo setup --json' }] }
   }
   if (engine.engine !== 'wsl-kovo') return { kind: 'host', path: repo }
-  onCopy('the Kovo sandbox')
-  const imported = await deps.importRepo(ctx, repo)
+  const copying = amount => onCopy('the Kovo sandbox', amount)
+  copying(null)
+  const imported = await deps.importRepo(ctx, repo, copying)
   return imported.kind === 'imported' ? { kind: 'distro', path: imported.distroPath } : imported
 }
 
 /**
- * Model key without blocking the restart prompt: a staged key, a piped (or typed) key, or a background browser
- * sign-in that stages the DPAPI key itself. Anything unfinished is `pending` with its model_key outcome; the model_key
- * step settles it after restart. A key OpenRouter refused carries the sign-in failure (`failure`) to record.
- * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome>,
- *   failure: { stage: string, reason: string } | null }>}
+ * Model key without blocking the restart prompt: the environment's key, or a background browser sign-in that keeps the key
+ * itself (a typed or piped key is kept before this). Anything unfinished is `pending` with its model_key outcome; the
+ * model_key step settles it after restart.
+ * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome> }>}
  */
 async function frontLoadModelKey(ctx, flags, deps, home) {
-  const direct = flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
-  const prepared = direct
-    ? await deps.prepareOpenRouter(ctx, { keyStdin: flags['key-stdin'] })
+  const prepared = String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
+    ? await deps.prepareOpenRouter(ctx, { keyStdin: false })
     : await deps.browserSignIn(ctx, home, {
         sink: 'stage', conn: null, forceBrowser: Boolean(flags['browser-signin']), inChat: false,
       })
@@ -190,10 +264,7 @@ async function frontLoadModelKey(ctx, flags, deps, home) {
     return { kind: 'staged' }
   }
   if (prepared.kind === 'staged') return { kind: 'staged' }
-  const failure = prepared.kind === 'needs_human' || prepared.kind === 'blocked'
-    ? { stage: prepared.stage, reason: prepared.reason }
-    : null
-  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)), failure }
+  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)) }
 }
 
 /** Pull (engine already usable, e.g. Docker Desktop) or prefetch in the background (engine arrives after restart). */
@@ -210,8 +281,8 @@ async function prepareImages(ctx, deps, runtime, home) {
 /**
  * The runtime returned restart_required. Front-load the model key and the app pick (both non-blocking), start the
  * image download, then always reach "Restart now / Later". The normal step order resumes after the restart.
- * A key typed at `--key-prompt` is settled first: a refused key is recorded and stops here, and with an agent driving
- * setup a kept key stops here too (the agent asks the app and restart questions); with no agent, setup goes on.
+ * A key typed at `--key-prompt` is kept by now. With an agent driving setup it stops here (the agent asks the app and
+ * restart questions); with no agent, setup goes on.
  * @param {import('./setup-key-prompt.mjs').KeyPromptMode} keyPrompt
  */
 export async function handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt) {
@@ -220,22 +291,17 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
   const asks = []
   // A key that an earlier install saved is looked for once Kovo runs.
-  if (!existsSync(pendingKeyFile(home)) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
+  if (!keyReceived(home) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
     show('model_key', true)
     const key = await frontLoadModelKey(ctx, flags, deps, home)
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
     state = loadSetupState(home, ctx.now())
-    if (key.kind === 'pending' && keyPrompt.kind !== 'none') {
-      // `kovo status --json` reports the refused typed key (data.signInFailure, the model_key step) until it is fixed.
-      if (key.failure) state = recordSignInFailure(home, { ...key.failure, at: new Date(ctx.now()).toISOString() }, ctx.now())
-      return emitTypedKeyIssue(ctx, emit, flags, state, key.outcome)
-    }
     if (key.kind === 'pending') {
       asks.push(redactText(key.outcome.reason))
       data.signInUrl = key.outcome.data?.signInUrl ?? null
     }
   }
-  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state, statusData(state, 'boot'))
+  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, home, state, statusData(state, 'boot'))
   if (!state.app) {
     show('app', true)
     const pick = await pickNamedApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, state, flags, deps, interactive)
@@ -285,7 +351,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
  * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
  */
 export function waitingRestartSignIn(home, state, nowMs) {
-  if (isPassed(state.steps.model_key)) return { kind: 'none' }
+  if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
   const listener = readSignInState(home)
   if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || nowMs >= listener.expiresAt)
     return { kind: 'none' }

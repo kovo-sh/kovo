@@ -21,7 +21,10 @@ import {
   flakyStream,
   recordFlakyFixLandings,
 } from './flaky-test-ledger.mts'
+import type { FlakeCause } from './flake-ledger-sink.mts'
 import { sweepFlakeRecurrence } from './flaky-flake-recurrence.mts'
+import { readGateFileManifest } from './gate-file-manifest.mts'
+import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { readFileSync } from 'node:fs'
 import {
   attributeGateFailure,
@@ -41,6 +44,19 @@ interface Tracked {
   readonly id: string
   /** The ledger row's quarantine outcome: always a skip (quarantine is capped at zero cases). */
   readonly quarantine: string
+  /** Why its failing runs failed (the ledger row's `cause`). */
+  readonly cause: FlakeCause
+}
+
+/**
+ * The failed gate's timed-out files: the runner settled the file `timeout` (`GATE_FILE_VERDICT`, its wall-cap kill) and
+ * the shared all-timeout classifier found no other failure of it (nor any corrupt manifest). Pure.
+ */
+function timedOutInGate(log: string): ReadonlySet<string> {
+  const timeouts = gateTimeoutFiles(log)
+  return timeouts.size
+    ? new Set(readGateFileManifest(log).timeout.filter(f => timeouts.has(f)))
+    : timeouts
 }
 
 export function createFlakyTracker(opts: {
@@ -66,6 +82,9 @@ export function createFlakyTracker(opts: {
         hit,
         id,
         quarantine: opts.dryRun ? 'skipped:dry-run' : 'skipped:cap_zero',
+        // Base reproduced it as `TEST_FAIL`, a file that ended by itself (a wall-cap kill there is no verdict at all);
+        // that line names the failed cases, not whether one of them hit its own time limit.
+        cause: 'unknown',
       })
       opts.say(
         `FLAKY test=${hit.test} base=${hit.baseSha.slice(0, 8)} fails=${hit.fails}/${hit.runs} id=${id}`,
@@ -96,6 +115,7 @@ export function createFlakyTracker(opts: {
     const v = attributeGateFailure(log, res.group, io)
     if (v.kind === 'keep') return null
     const batch = res.group.map(b => b.name)
+    const timedOut = timedOutInGate(log)
     for (const { test, cases } of v.tests) {
       opts.say(formatFlakyUnreachableLine(test, batch))
       const key = `${test}\0${res.baseSha}`
@@ -103,7 +123,8 @@ export function createFlakyTracker(opts: {
       const id = `flaky-${slug(test)}-${res.baseSha.slice(0, 8)}-${opts.now()}`
       // fails/runs 1/1: the gate's own failing run (base never reproduced it).
       const hit = { test, cases, baseSha: res.baseSha, fails: 1, runs: 1, logPath: res.logPath }
-      tracked.set(key, { hit, id, quarantine: FLAKY_UNREACHABLE_QUARANTINE })
+      const cause = timedOut.has(test) ? 'timeout' : 'unknown'
+      tracked.set(key, { hit, id, quarantine: FLAKY_UNREACHABLE_QUARANTINE, cause })
     }
     return `${v.tests.length} failing test(s) attributed away: FLAKY_UNREACHABLE ${v.tests.map(t => t.test).join(',')}`
   }
@@ -132,6 +153,7 @@ export function createFlakyTracker(opts: {
       baseSha: t.hit.baseSha,
       fails: t.hit.fails,
       runs: t.hit.runs,
+      cause: t.cause,
       log: t.hit.logPath,
       quarantine: t.quarantine,
       ts,

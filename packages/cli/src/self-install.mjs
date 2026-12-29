@@ -11,6 +11,7 @@ import { constants } from 'node:os'
 import { delimiter, dirname, join, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { emitAgentEnvelope } from './agent-envelope.mjs'
+import { guideFor, hasGuide } from './guide.mjs'
 import { reinstallCommand } from './install-behind.mjs'
 import { addToPath, launcherFile, writeLauncher } from './install-layout.mjs'
 import { MUST_LAND_MS, retryWhileOpen } from './private-file.mjs'
@@ -335,15 +336,21 @@ function runSetupOf(ctx, node, cliDir, argv, json) {
 
 /**
  * The answer of the installed Kovo, with what this call did, and with commands that run in this terminal.
- * @param {any} envelope @param {{ cli: object, note: string | null, call: string }} added `call`: how to call `kovo` here
+ * @param {any} envelope @param {{ cli: object, note: string | null, call: string, guide: boolean }} added `call`: how to call
+ *   `kovo` here; `guide`: the installed Kovo has a `kovo guide` (an older one that was kept names an address itself)
  */
-function withInstall(envelope, { cli, note, call }) {
+function withInstall(envelope, { cli, note, call, guide }) {
   const runnable = (/** @type {unknown} */ command) =>
     typeof command === 'string' && command.startsWith('kovo ') ? `${call}${command.slice('kovo'.length)}` : command
   const { next } = envelope.data
   return {
     ...envelope,
-    data: { ...envelope.data, ...(next?.command === undefined ? {} : { next: { ...next, command: runnable(next.command) } }), cli },
+    data: {
+      ...envelope.data,
+      ...(next?.command === undefined ? {} : { next: { ...next, command: runnable(next.command) } }),
+      ...(guide ? { guide: guideFor(call) } : {}),
+      cli,
+    },
     warnings: [...(note === null ? [] : [{ code: 'npx_setup', message: note }]), ...envelope.warnings],
     remediation: envelope.remediation.map((/** @type {any} */ fix) => ({ ...fix, command: runnable(fix.command) })),
   }
@@ -402,7 +409,7 @@ export function installThenSetup(ctx, flags, argv) {
     }
     const note = [did, how].filter(text => text !== null).join(' ') || null
     const call = how === null ? 'kovo' : fullPathKovo(ctx)
-    emitAgentEnvelope(withInstall(envelope, { cli: { ...done, command: call }, note, call }), { write: ctx.write })
+    emitAgentEnvelope(withInstall(envelope, { cli: { ...done, command: call }, note, call, guide: hasGuide(cliDir) }), { write: ctx.write })
     return code
   })
 }

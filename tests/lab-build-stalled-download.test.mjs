@@ -103,7 +103,7 @@ async function build(t, lookup = async () => '127.0.0.1') {
         mask: line => line.replaceAll('hidden.example', '[hidden value]'),
       },
       subject: { image: 'app-a', dockerfile: 'Dockerfile', services: ['web'] },
-      readDownloads: labBuild.buildDownloads(engine, { gate: { id: 'gate1' } }),
+      readDownloads: labBuild.buildDownloads(engine, { gate: { name: 'gate1' } }),
       every: (_ms, tick) => {
         beat = tick
         return () => {}
@@ -319,7 +319,7 @@ test('a gate that cannot be read, or that reports no more, keeps the text of tod
     }),
   ]
   for (const docker of unreadable)
-    assert.deepEqual(await labBuild.buildDownloads({ docker }, { gate: { id: 'gate1' } })(), {
+    assert.deepEqual(await labBuild.buildDownloads({ docker }, { gate: { name: 'gate1' } })(), {
       kind: 'unread',
     })
 })

@@ -1,7 +1,6 @@
 # Troubleshooting and details (Kovo install guide reference)
 
-Read the section you need when the core guide sends you here, or when an envelope surprises you. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md.
+Read only the section you need, when a step of `kovo guide` names it or when an envelope surprises you.
 
 ## The installer
 
@@ -13,18 +12,7 @@ CLI into `~/.kovo/cli` and a `kovo` command on PATH:
   the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
 - With `KOVO_INSTALL_REF` set, it downloads that git ref's source from GitHub instead.
 
-If the installer says "This computer cannot run the Node.js that Kovo downloads", the lines above it are the system's
-own error. Ask the user to install Node.js 20.11.0 or newer and npm with the system's package manager, then run the
-installer again: it uses them. If a system update later removes that Node.js, `kovo` uses the `node` on PATH.
-
-If "curl: not found" is all the first command prints, nothing was installed, even though it ends with exit code 0. Use
-`wget -qO-` in place of `curl -fsSL`.
-
-If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
-If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
-config hides a release this new, and Kovo does not override it.
-
-**What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
+If a system update later removes the Node.js that Kovo found, `kovo` uses the `node` on PATH.
 
 ## Which server image runs
 
@@ -39,9 +27,11 @@ the install is already the newest commit of its ref (`ok`). Otherwise nothing ha
 `data.complete` `false`, and `remediation[].command` is the installer line for that same ref. Run it, then `kovo setup --json`.
 
 To update a Kovo the installer put in place, run the same installer line again, then `kovo setup --json`: `kovo upgrade`
-alone only moves the server to the release of the CLI that is already there. An install made with `KOVO_INSTALL_REF` set to
-one commit has no update; install a branch or the newest release instead. When Kovo itself says to update, it prints
-the exact command for this install.
+alone only moves the server to the release of the CLI that is already there. When the server has that version already, its
+`data.kind` is `unchanged`, and `remediation[].command` is the line that gets a newer Kovo, if there is one: the installer
+line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its `message` says what finishes the move.
+An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
+When Kovo itself says to update, it prints the exact command for this install.
 
 ## Setting up on a remote machine (SSH)
 
@@ -278,6 +268,14 @@ instead. A host that stays blocked even then has a private address, or is a vend
   and the `url` that fixes it. Tell the user the warning text. The next `kovo setup --json`, `kovo status --json` or
   `kovo scan` checks again and clears the warning once the key can pay; `kovo scan` stops with the same message until
   then.
+- `data.modelKey.kind` in every answer of `kovo setup --json` and `kovo status --json` says where the key stands:
+  `missing`; `waiting` (a sign-in link is open); `received` (OpenRouter accepted it, and Kovo saves it as soon as it
+  runs); `saved`; `skipped` (the user adds it later); `earlier_install` (the kept data of an earlier install has one,
+  which setup looks for once Kovo runs); `refused` (the last key did not get into Kovo: `data.message` says why, and
+  `data.modelKey.stage` where); `unknown` (setup's own state cannot be read).
+- A key can come at any time, also before Kovo runs, around a Windows restart, or while another setup is at work. Until
+  Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
+  is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.
 - A user who already has a key can pipe it in themselves: `kovo setup --json --key-stdin` reads it from stdin (never
   put it on argv or in the chat).
 - The user wants to add the key later: run `kovo setup --json --skip-model-key`. `kovo status --json` then shows
@@ -312,10 +310,8 @@ repo.
 
 ## Uninstall details
 
-`kovo uninstall --json` removes the `kovo` command; it stops the labs, and keeps them, their data and Kovo's data.
-`kovo uninstall --purge --json` also removes the labs, all that data and Kovo's managed sandbox (on Linux, the Kovo VM
-and its disk; on macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
-`--purge`, the next install reuses the old sandbox and its data.
+On Linux, the managed sandbox that `kovo uninstall --purge --json` removes is the Kovo VM and its disk. An existing Docker
+installation is kept. Without `--purge`, the next install reuses the old sandbox and its data.
 
 When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,
 and then checks that Docker lists none of them any more. If something is left, or Docker does not answer, the answer is an

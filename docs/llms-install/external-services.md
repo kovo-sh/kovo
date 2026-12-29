@@ -1,8 +1,8 @@
 # External services and vendors (Kovo install guide reference)
 
 Read this before the lab file points the app at any third-party service: sign-in, email, payments, source hosting,
-chat or any other vendor API. The core guide is https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md
-(step 4); the lab file rules are in https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md.
+chat or any other vendor API. It belongs to step 4 of `kovo guide`; the lab
+file rules are in `kovo guide lab-file`.
 
 ## The ladder: a fake first
 
@@ -26,11 +26,11 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md.
+   `kovo guide supabase`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
-   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/own-stand-ins.md says when that is worth it and what it must do.
+   `kovo guide own-stand-ins` says when that is worth it and what it must do.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 5. **None of these fits: leave the service out and name it** under `notCovered` in `.kovo/lab.json` ("Name what the lab does not
@@ -89,7 +89,7 @@ carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served i
 paths answer 404). The boot fails if the fake accepts a forged token, code or client. If a sign-in comes back to the
 app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
+`kovo guide test-accounts`.
 
 ## Emulate
 
@@ -557,7 +557,7 @@ verifies them, give only the `url`: Kovo signs with a secret it makes up.
 
 To test paid features, seed the app's plan as a price with `"recurring": { "interval": "month" }` and the price id the app
 uses, then give one test account the plan with `kovo persona subscribe` (see "Give one account a paid plan" in
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md). It works only with Kovo's fake:
+`kovo guide test-accounts`). It works only with Kovo's fake:
 in a lab on the user's own Stripe test account Kovo refuses, because it would create customers and subscriptions there
 and Stripe cannot send webhooks into the lab.
 
@@ -695,7 +695,8 @@ publishes are served by `kovo-egress`.
 `data.blockedHosts` (`[{ "host", "count", "phases": ["build" | "runtime"], "via" }]`, one entry per host, `via`
 listing how it was refused: `proxy` (a proxy request), `dns` (a name lookup), `tls` or `http` (a direct connection))
 without failing the boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop
-it; after a failed one, that one may be why, with the hosts ordered by their latest attempt first.
+it; after a failed one, which of them may be why: those that the failed build or a failed container asked for (`by` names the
+services that asked while the lab ran), latest attempt first.
 `data.credentialChecks` lists each made-up credential Kovo sent the fakes (`service`, `tried`, `result`). Point the app at a
 fake, or list the host in `.kovo/lab.json` if the app really needs it.
 

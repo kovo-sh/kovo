@@ -6,9 +6,9 @@ import { blockedHostsSummary } from './lab-egress.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, waitsOnHuman } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
-import { guideAddress } from './version.mjs'
 
 /**
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
@@ -163,10 +163,14 @@ export function setupRunStatus(home, state, step, now) {
   return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
 }
 
+/** An amount as an agent reads it, with the percentage. @param {JobProgress} progress */
+const reportedProgress = progress =>
+  'amount' in progress ? { ...progress, amount: { ...progress.amount, percent: percentOf(progress.amount) } } : progress
+
 /** The `job` envelope data of a job still running. @param {Extract<JobPoll, { kind: 'running' }>} poll */
 export const runningJobData = poll => ({
   kind: 'running',
-  progress: poll.progress,
+  progress: reportedProgress(poll.progress),
   startedAt: new Date(poll.startedAt).toISOString(),
 })
 
@@ -194,7 +198,7 @@ export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'lab_file_missing'
-        ? [remediation(`Read ${guideAddress('lab-file')}, write the lab file, then boot the lab`, LAB_BOOT)]
+        ? [remediation('Write the lab file as `kovo guide lab-file` says (read that page once), then boot the lab', LAB_BOOT)]
         : result.kind === 'cancelled'
           ? [remediation('Boot the lab again', LAB_BOOT)]
         : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
@@ -277,7 +281,9 @@ export function labData(result) {
         stage: result.stage,
         fixBy: result.fixBy,
         blockedHosts: result.blockedHosts,
-        blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
+        blockedSummary: blockedHostsSummary(result.blockedHosts, {
+          kind: 'failed', stage: result.stage, down: result.services.filter(s => !s.healthy).map(s => s.name),
+        }),
         baseImageRegistries: result.baseImageRegistries,
         credentialChecks: result.credentialChecks,
         buildHosts: result.buildHosts,

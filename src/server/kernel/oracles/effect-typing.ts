@@ -308,13 +308,16 @@ const minterOf = (m: MintRecordLike): string => {
 /**
  * 2xx read whose every non-volatile, non-wrapper leaf re-exposes DIFFERENT cited capability/grant mints' own records
  * (readback or listing of the minted handles themselves — no new data). Each listed item, read together with the
- * envelope around it, must be covered by ONE mint, so leaves of two mints never vouch for a mixed record; the items of
- * one listing may come from several mints of the same principal (c60-7c0bdc919f). A listing of more than 64 rows is a
- * readback only of mints that carried as many rows.
+ * envelope around it, must be covered by ONE mint, so leaves of two mints never vouch for a mixed record. One mint that
+ * covers the whole read vetoes whoever sent it; several add up when one principal sent them (c60-7c0bdc919f): grants a
+ * colleague addressed to the reader are the reader's to list. Only `refusedSinceEveryWrite` (the host saw the reader
+ * refused this same request after every write that may have landed) limits that to the reader's own mints
+ * (recall-5e09fa9366). More than 64 rows are a readback only of mints that carried as many rows.
  */
 export function isCapabilityMintReadback(
   rb: MintRecordLike,
   mints: Iterable<MintRecordLike | undefined>,
+  refusedSinceEveryWrite = false,
 ): boolean {
   if (!isOk(rb.status) || !isReplaySafeReadMethod(rb.method)) return false
   const read = mintLeafPairs(rb)
@@ -337,16 +340,18 @@ export function isCapabilityMintReadback(
     if (covers.size > 0 && isCitedMint(m))
       own.push({ by: minterOf(m), rows: Math.max(1, minted.rows), covers })
   }
-  return [...new Set(own.map(m => m.by))].some(by => {
-    const pool = own.filter(m => m.by === by || m.by === '')
-    return (
-      read.rows <=
-        Math.max(
-          MAX_ARRAY_ITEMS,
-          pool.reduce((sum, m) => sum + m.rows, 0),
-        ) && groups.every((_, i) => pool.some(m => m.covers.has(i)))
-    )
-  })
+  const vouch = (pool: typeof own): boolean =>
+    read.rows <=
+      Math.max(
+        MAX_ARRAY_ITEMS,
+        pool.reduce((sum, m) => sum + m.rows, 0),
+      ) && groups.every((_, i) => pool.some(m => m.covers.has(i)))
+  const reader = minterOf(rb),
+    minters = reader && refusedSinceEveryWrite ? [reader] : [...new Set(own.map(m => m.by))]
+  return (
+    own.some(m => vouch([m])) ||
+    minters.some(by => vouch(own.filter(m => m.by === by || m.by === '')))
+  )
 }
 
 /* --- Structural terminal-effect classifier (Primitive 1) --- */

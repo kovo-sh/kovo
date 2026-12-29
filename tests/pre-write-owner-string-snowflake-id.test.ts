@@ -80,6 +80,7 @@ function shownOf(round: readonly Hit[], hits: readonly Hit[], custody: Custody) 
     ...{ origin: ORIGIN, method: 'GET', pathTemplate },
   }))
   const observedDenials = siblingFactIndexOf({
+    identities: new Map(),
     ...{ rows, routes, personas: TENANTS, flips: authorityFlipReader(rows) },
     readExchange: id => facts.get(id) ?? null,
   })(lead)

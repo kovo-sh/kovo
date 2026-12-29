@@ -6,8 +6,8 @@
  * mints `judged` iff ALL of:
  *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`): the convicting label
  *     and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
- *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span for an
- *     access-control class, and a `consistent` span-claim check;
+ *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span,
+ *     and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded;
  *   - the written record was not the actor's own where the stated basis spares its owner (`actorOwnsRestrictedRecord`).
@@ -89,7 +89,7 @@ export interface SettleInput {
   readonly operation: string
   readonly packetSha256: string
   readonly outcome: AdjudicatedOutcome
-  /** What the host fixed about the review: the class's fact scope and the decoded request. */
+  /** What the host fixed about the review: the decoded request and the refusals an acquittal answers. */
   readonly premise: ReviewPremise
   /** The pinned intake commit every cited span must have been read at. */
   readonly intakeCommitSha: string
@@ -142,7 +142,6 @@ function actorOwnsRestrictedRecord(
     case 'other_operation_kind_only':
     case 'different_entity_only':
     case 'none':
-    case 'not_applicable':
       return false
     default:
       return assertNever(restrictionBasis, 'RestrictionBasis')

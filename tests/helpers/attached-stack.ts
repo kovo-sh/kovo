@@ -11,11 +11,12 @@ import type { TestContext } from 'node:test'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './sealed-egress-lab.ts'
-import { hostAttachForks } from './fork-db-ports.ts'
+import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
 
 export const RUN = 'run-no-db'
 export const ORIGIN = 'http://127.0.0.1:3000'
@@ -37,6 +38,7 @@ export function attached(
   t: Pick<TestContext, 'after' | 'signal'>,
   topology: ShimTopology,
   listing: 'empty' | 'fails' = 'empty',
+  snapshots: ForkSnapshots = COLD_DOCKER_ONLY,
 ) {
   const shim = dockerShim(t, topology)
   const state = { listing, discoveries: 0 }
@@ -63,6 +65,7 @@ export function attached(
     relayImage: { kind: 'lab_proxy_default' },
     fsSentinelFor: () => undefined,
     env: {},
+    snapshots,
   })
   t.after(() => router.disposeAll())
   return { shim, state, router, port: router.portFor(RUN, ORIGIN) }

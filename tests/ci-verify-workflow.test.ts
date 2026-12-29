@@ -168,6 +168,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
     assert.ok(save, `${name} must save the Node compile cache`)
     assert.equal(save.with?.key, `\${{ steps.${restore.id}.outputs.cache-primary-key }}`)
     assert.match(String(save.if), /github\.event_name == 'push'/, `${name} must only save caches from main pushes`)
+    assert.match(String(save.if), /github\.ref == 'refs\/heads\/main'/, `${name} must not save caches from release/v* pushes`)
   }
   for (const name of ['fast-tests', 'e2e-ui']) {
     assert.equal(jobs[name]?.env?.KOVO_FAST_TEST_COMPILE_CACHE, '/tmp/node-compile-cache', `${name} must hand the cache to run-fast-tests.sh`)
@@ -183,6 +184,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
   assert.equal(tsc.env?.NODE_OPTIONS, '--max-old-space-size=6144')
   const tsSave = st.find(s => s.uses?.startsWith('actions/cache/save@v4') && s.with?.path === '.kovo/tsc.tsbuildinfo')
   assert.match(String(tsSave?.if), /github\.event_name == 'push'/)
+  assert.match(String(tsSave?.if), /github\.ref == 'refs\/heads\/main'/)
   assert.doesNotMatch(String(tsSave?.if), /always\(\)|failure\(\)|!cancelled\(\)/, 'buildinfo is saved only after a clean typecheck')
   // The budget is enforced unconditionally on the same diagnostics, but only AFTER the buildinfo save: a budget
   // failure that also skipped the save latched main red (every later push re-checked from one stale cache).
@@ -273,4 +275,27 @@ test('a re-run of either main workflow queues under its own sha, so a later push
     const group = /^concurrency:\n {2}group: (.+)$/m.exec(text)?.[1] ?? ''
     assert.match(group, /\(github\.run_attempt > 1 && github\.sha\) \|\| github\.ref \}\}$/, file)
   }
+})
+
+test('every full-history job creates a local main on release/v* pushes, right after checkout', () => {
+  const { jobs } = loadWorkflow()
+  const fullHistory = Object.entries(jobs).filter(([, job]) =>
+    steps(job).some(s => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0),
+  )
+  assert.deepEqual(fullHistory.map(([name]) => name).sort(), ['e2e-ui', 'fast-tests', 'static-and-typecheck'])
+  const scripts = new Set<string>()
+  for (const [name, job] of fullHistory) {
+    const all = steps(job)
+    const checkout = all.findIndex(s => s.uses?.startsWith('actions/checkout@'))
+    const local = all.filter(s => s.name === 'Create local main for release-branch checks')
+    assert.equal(local.length, 1, `${name} must create a local main exactly once`)
+    // Next to checkout, so it precedes setup-node, the static-check base and every check or suite.
+    assert.equal(all.indexOf(local[0]!), checkout + 1, `${name} must create it right after checkout`)
+    assert.equal(local[0]!.if, "startsWith(github.ref, 'refs/heads/release/v')", name)
+    scripts.add(local[0]!.run!)
+  }
+  assert.equal(scripts.size, 1, 'the jobs must run the same script')
+  const st = steps(jobs['static-and-typecheck'])
+  const base = st.findIndex(s => s.run?.includes('--resolve-ci-base'))
+  assert.ok(base > st.findIndex(s => s.run === [...scripts][0]), 'the static-check base stays a separate, later step')
 })

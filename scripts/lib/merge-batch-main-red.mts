@@ -3,7 +3,8 @@
  * the batch base SHA (main without the batch) is main-wide red, not the branches' fault.
  *
  *   - failingTestFilesFromGateLog(): failing test files named by the gate log (run-fast-tests `FAIL tests/...`,
- *     `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`).
+ *     `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`), minus the
+ *     timeouts a sharded gate cleared on another node (`HOST_TIMEOUT_CLEARED`, merge-batch-gate-log-lines.mts).
  *   - rerunTestsOnBase(): re-runs exactly those files present on the base SHA (`git cat-file -e`; none present =
  *     conclusive clean, nothing run) through the base's own scoped runner (`bash scripts/run-fast-tests.sh --files
  *     a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC): in a detached worktree here, or, when the pool registry
@@ -36,6 +37,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { readGateLog } from './merge-batch-gate-log.mts'
+import { hostTimeoutClearedFiles } from './merge-batch-gate-log-lines.mts'
 import {
   type GitRun,
   probeBaseFiles,
@@ -84,10 +86,12 @@ const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 
 /** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
 export function failingTestFilesFromGateLog(text: string): string[] {
+  const log = String(text || '')
+  const cleared = hostTimeoutClearedFiles(log)
   const files = new Set<string>()
-  for (const raw of String(text || '').split('\n')) {
+  for (const raw of log.split('\n')) {
     const file = gateFailFile(raw)
-    if (file) files.add(file)
+    if (file && !cleared.has(file)) files.add(file)
   }
   return [...files].sort()
 }

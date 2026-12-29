@@ -27,6 +27,7 @@ import {
 import { type MintFreeWriteMissFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from '../../prove-custody-gap-facts.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
+import { sealedPersonaIdentitiesOf } from '../../prove-prior-run-custody.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
@@ -71,6 +72,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { effectiveRoundSignal } from '../../prove-round-lifecycle.ts'
 import { completeTenancyCausalArms } from '../refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-read-bracket.ts'
 import {
@@ -80,6 +82,7 @@ import {
   type CanarylessWriteSettlement,
 } from '../../prove-canaryless-write-settlement.ts'
 import { probeMovedCreditableCell } from '../../prove-db-peer-deferral.ts'
+import { captureRoundDbSnapshot } from '../../prove-db-row-bracket.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from '../../prove-auto-infer.ts'
@@ -367,14 +370,16 @@ async function settleBoundTenancy(
   // own-row run (`db_row_diff_window_intruded`). So is a canary write whose bracket shows it moved a cell the DB row diff
   // may credit. A miss or no bracket leaves the standing, except on a `required` replay: it exists for this verdict alone,
   // and its owner readback would land behind the peer's own-row run.
-  const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
+  // A page probe's `s2PostProbe` is read here, not on arrival: before that decision and any host send below (a no-op when
+  // the probe's landing already read it, or no bracket is open).
+  const isMutation = mode === 'write' || mode === 'delete'
+  if (isMutation)
+    await captureRoundDbSnapshot(core, state, 's2PostProbe', effectiveRoundSignal(state.signal))
+  const canarylessWrite = !mutationMint && isMutation
   let db: CanarylessWriteSettlement | null | undefined
   // Why the mint-free lane that judged a canary-less probe missed it: it words the standing below, never decides it.
   let mintFreeMiss: MintFreeWriteMissFacts | null = null
-  if (
-    canarylessWrite ||
-    ((mode === 'write' || mode === 'delete') && probeMovedCreditableCell(state))
-  ) {
+  if (canarylessWrite || (isMutation && probeMovedCreditableCell(state))) {
     db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && (db.result.confirmed || state.bracketPeer === 'required'))
       return db.result
@@ -523,13 +528,15 @@ function settleAnonymousRead(
   const { probe, victimSetup, victimTenant, victimCanary } = facts
   const input = sealAnonymousRead(core, tenancyKernelInputOf(core, state, facts))
   const judgedOver = [...state.exchanges]
-  const held = buffer.hold(port =>
-    judgeAnonymousPrivateRead(port, input, confirmed => {
+  const identities = sealedPersonaIdentitiesOf(evidenceFactLog(core.evidence), core.onCounter)
+  const held = buffer.hold(port => {
+    const veto = (confirmed: Parameters<typeof tenancySettledResult>[0]) => {
       const result = tenancySettledResult(confirmed, probe, judgedOver)
       const claim = { result, probe, noMintBaseline: owner.noMintBaseline }
       return vetoConfirmedTenancy(port, state, claim, owner.pathTemplate)
-    }),
-  )
+    }
+    return judgeAnonymousPrivateRead(port, input, veto, identities)
+  })
   if (held.value.kind === 'vetoed') return buffer.adopt(held, held.value.veto)
   const { verdict } = held.value
   const result = buffer.adopt(held, tenancySettledResult(verdict, probe, judgedOver))

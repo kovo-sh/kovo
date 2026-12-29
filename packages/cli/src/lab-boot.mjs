@@ -57,18 +57,19 @@ import {
   groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
+  withAskers,
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
-import { planBaseImages } from './lab-base-images.mjs'
+import { planLabBaseImages } from './lab-base-images.mjs'
 import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildLab } from './lab-boot-build.mjs'
 import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
-import { labDatabase } from './lab-database.mjs'
+import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
@@ -79,14 +80,11 @@ import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
-  boundedLogTail,
   consentedKovoContainer,
   diagnoseReach,
   joinNetwork,
   lastLine,
-  LAB_BOOT_LOG_TAIL_LINES,
   LAB_PROBE_ATTEMPT_TIMEOUT_MS,
-  output,
   probeOrigin,
 } from './lab-network.mjs'
 import { readLabRecord, writeLabRecord } from './lab-record.mjs'
@@ -107,6 +105,7 @@ import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
+import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -121,6 +120,7 @@ import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
+import { withAmount } from './terminal-progress.mjs'
 
 export {
   boundedLogTail,
@@ -186,9 +186,12 @@ export async function labBoot(ctx, input) {
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
-  const { attempts, warnings } = mergeEgressReports(egress.reports)
+  const { attempts, askers, warnings } = mergeEgressReports(egress.reports)
   const { registries, credentialChecks } = egress
-  const blockedHosts = groupBlockedHosts(attempts, result.kind)
+  const grouped = groupBlockedHosts(attempts, result.kind)
+  const blockedHosts = result.kind === 'failed' && askers.length > 0 && egress.runtime !== null
+    ? withAskers(grouped, askers, await serviceStates(egress.runtime.lab))
+    : grouped
   const egressed = { blockedHosts, baseImageRegistries: registries, credentialChecks, buildHosts }
   const reported =
     result.kind === 'ready'
@@ -266,7 +269,8 @@ async function bootLab(ctx, input, secrets, egress) {
     return { kind: 'needs_human', reason, candidates, buildHosts: { kind: 'not_built' } }
   }
   if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
-  const baseImages = planBaseImages(model, { root: labRoot, hostRoot: repoDir, secrets: [...prepared.secrets, ...secrets.clerk] })
+  const notShown = [...prepared.secrets, ...secrets.clerk]
+  const baseImages = await planLabBaseImages(engine, model, { root: labRoot, hostRoot: repoDir, secrets: notShown })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)
@@ -290,24 +294,27 @@ async function bootLab(ctx, input, secrets, egress) {
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
-  const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
-  if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
+  /** @type {import('./lab-own-images.mjs').OnDownload} */
+  const onDownload = (label, amount) => input.onProgress(withAmount({ label, step, total }, amount))
+  const plan = await planLabSubnets(engine, {
+    home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes, onDownload,
+  })
+  if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', plan.fixBy, [], plan.reason)
   const toBuild = {
     files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts,
-    net: plan.subnets.build, stage, outOfMemory,
+    net: plan.subnets.build, stage, onDownload, outOfMemory,
   }
   const built = await buildLab(ctx, input, toBuild, secrets, egress)
   if (built.kind === 'failed') return built
 
   if (supabase.kind === 'on') {
-    const pulling = stage('checking the Supabase images')
-    const ready = await pullSupabaseImages(engine, supabase, label => input.onProgress({ ...pulling, label }))
+    stage('checking the Supabase images')
+    const ready = await pullSupabaseImages(engine, supabase, onDownload)
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
   if (toDownload.length > 0) {
-    const pulling = stage('downloading the images of the lab')
-    const onDownload = label => input.onProgress({ ...pulling, label })
+    stage('downloading the images of the lab')
     const how = { home: input.home, model, shown, fetch: input.fetch, told: labPullText(bound), onDownload }
     const ready = await pullServiceImages(engine, toDownload, how)
     if (ready.kind === 'failed')
@@ -327,7 +334,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
-  const boot = { project, before: await containerStops(engine, project) }
+  const before = await containerStops(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
@@ -350,8 +357,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
-  const stopped = await stopForNewStart(lab, override, again, boot.before, sayWaiting)
+  const stopped = await stopForNewStart(lab, override, again, before, sayWaiting)
   if (stopped.kind === 'failed') return failed('start', 'kovo', [], stopped.reason)
+  // After that stop: what the old containers said last is not of this start.
+  const boot = { project, before, since: await engineTime(engine) }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
@@ -400,8 +409,11 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('waiting for the app to answer')
-  const logTail = async service =>
-    boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', service])))
+  const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
+  /** An app that `up` was content with can end just after, refused by a database that is not there yet. */
+  const readyTooEarly = async services => calledReadyTooEarly(engine, {
+    model: full.model, shown, retry: 'then retry', states: await serviceStates(lab), services,
+  })
   const settled = targets.length === 1 ? null : await settleEntry(ctx, engine, kovo.id, project, targets, deadline)
   if (settled?.kind === 'ambiguous')
     return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates, buildHosts: { kind: 'not_built' } }
@@ -415,7 +427,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const failedList = services.map(name => ({ name, healthy: false, logTail: tails.get(name) }))
     const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, failedList, oom.hint)
-    return failed('health', 'compose_file', failedList, hint)
+    const early = await readyTooEarly(failedList)
+    return failed('health', 'compose_file', failedList, early.kind === 'refused' ? early.hint : hint)
   }
   const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
   if (chosen && settled !== null) saveLabEntry(input.home, project, { service, port })
@@ -439,6 +452,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
     const oom = await outOfMemory(service, [tail.join('\n')], boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
+    const early = await readyTooEarly([{ name: service, logTail: tail }])
+    if (early.kind === 'refused') return failed('health', 'compose_file', [{ name: service, healthy: false, logTail: tail }], early.hint)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
 
@@ -492,21 +507,23 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
+  const database = await labDatabase(engine, input.rpc, {
+    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
+    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
+  })
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
   const visited = {
     ...vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile)),
     // The sign-in browser loads scripts, styles and fonts from the outside hosts the lab lists.
     listedHosts: externalServices.map(s => s.host),
+    // A scan tells its agent; a server that does not know the field ignores it.
+    dataStores: labDataPlaces(database),
   }
   const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
-  const database = await labDatabase(engine, input.rpc, {
-    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
-    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
-  })
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.

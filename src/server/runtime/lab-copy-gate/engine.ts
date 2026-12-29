@@ -1,0 +1,213 @@
+/**
+ * The container engine's HTTP API over its socket (`layer: runtime`). The gate runs no `docker` program and no shell, so
+ * nothing it was told can become part of a command line: every value travels as JSON or as one escaped path segment.
+ *
+ * Calls that make, pause or remove something take no signal. The engine finishes such a call whether or not anyone still
+ * listens, so giving up on it would leave something behind that nobody removes; callers look at their signal in between.
+ */
+import { createHash } from 'node:crypto'
+import http from 'node:http'
+import type { IncomingMessage } from 'node:http'
+import { PassThrough, Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+/** Docker Engine 26, the oldest one Kovo accepts: the first that mounts a folder of a volume. */
+const API = '/v1.45'
+
+/** The engine said no. `message` may hold text of the lab: for the gate's own log only. */
+export class EngineError extends Error {
+  readonly status: number
+
+  constructor(status: number, call: string, detail: string) {
+    super(`${call}: ${status} ${detail}`)
+    this.name = 'EngineError'
+    this.status = status
+  }
+}
+
+export const isMissing = (err: unknown): boolean => err instanceof EngineError && err.status === 404
+
+type Query = Readonly<Record<string, string>>
+interface Call {
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  readonly path: readonly string[]
+  readonly query?: Query
+  readonly json?: unknown
+  readonly tar?: Readable
+  readonly signal?: AbortSignal
+}
+
+export interface ExecResult {
+  readonly exitCode: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+export interface TreeCopy {
+  /** Of the whole archive: names, owners, modes, times, links and contents. */
+  readonly sha256: string
+  readonly bytes: number
+}
+
+async function bodyOf(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks)
+}
+
+/** Splits an exec's one stream into its output and its errors: 8-byte frame headers (stream, 3 zero bytes, length). */
+function demultiplexed(raw: Buffer): { readonly stdout: Buffer; readonly stderr: Buffer } {
+  const out: Buffer[] = []
+  const err: Buffer[] = []
+  let at = 0
+  while (at < raw.length) {
+    const end = at + 8 <= raw.length ? at + 8 + raw.readUInt32BE(at + 4) : Infinity
+    if (end > raw.length) throw new Error('the engine cut the output of a command')
+    ;(raw[at] === 2 ? err : out).push(raw.subarray(at + 8, end))
+    at = end
+  }
+  return { stdout: Buffer.concat(out), stderr: Buffer.concat(err) }
+}
+
+export class Engine {
+  readonly #socketPath: string
+
+  constructor(socketPath: string) {
+    this.#socketPath = socketPath
+  }
+
+  async #open(call: Call): Promise<IncomingMessage> {
+    const { method, query, json, tar, signal } = call
+    const path = `${API}/${call.path.map(encodeURIComponent).join('/')}`
+    const search = query === undefined ? '' : `?${new URLSearchParams(query)}`
+    const payload = json === undefined ? null : Buffer.from(JSON.stringify(json))
+    const headers: http.OutgoingHttpHeaders = {}
+    if (payload !== null) {
+      headers['content-type'] = 'application/json'
+      headers['content-length'] = payload.length
+    } else if (tar !== undefined) headers['content-type'] = 'application/x-tar'
+    const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>()
+    const request = http.request(
+      { socketPath: this.#socketPath, method, path: path + search, headers, signal, agent: false },
+      resolve,
+    )
+    request.on('error', reject)
+    if (tar === undefined) request.end(payload ?? undefined)
+    else pipeline(tar, request).catch(reject)
+    const response = await promise
+    const status = response.statusCode ?? 0
+    if (status >= 200 && status < 400) return response
+    const detail = (await bodyOf(response)).toString('utf8').trim()
+    throw new EngineError(status, `${method} ${path}`, detail)
+  }
+
+  async #call(call: Call): Promise<unknown> {
+    const text = (await bodyOf(await this.#open(call))).toString('utf8')
+    return text.trim() === '' ? null : (JSON.parse(text) as unknown)
+  }
+
+  get(path: readonly string[], query?: Query): Promise<unknown> {
+    return this.#call({ method: 'GET', path, query })
+  }
+
+  post(path: readonly string[], json?: unknown, query?: Query): Promise<unknown> {
+    return this.#call({ method: 'POST', path, query, json })
+  }
+
+  /** Settles once a container does not run, however long that takes. */
+  async stopped(container: string, signal: AbortSignal): Promise<void> {
+    const query = { condition: 'not-running' }
+    await this.#call({ method: 'POST', path: ['containers', container, 'wait'], query, signal })
+  }
+
+  /** Removes one thing; one that is not there is removed already. */
+  async remove(path: readonly string[], query?: Query): Promise<void> {
+    try {
+      await this.#call({ method: 'DELETE', path, query })
+    } catch (err) {
+      if (!isMissing(err)) throw err
+    }
+  }
+
+  /** The tar of `path` in a container, running, paused or never started. Its first entry is named after `path`'s end. */
+  archive(container: string, path: string, signal: AbortSignal): Promise<Readable> {
+    const at = ['containers', container, 'archive']
+    return this.#open({ method: 'GET', path: at, query: { path }, signal })
+  }
+
+  /** A container's own files, without its mounts. */
+  rootfs(container: string, signal: AbortSignal): Promise<Readable> {
+    return this.#open({ method: 'GET', path: ['containers', container, 'export'], signal })
+  }
+
+  /** Unpacks `tar` into `dir`; `owner` decides who owns what it holds. */
+  async unpack(
+    container: string,
+    dir: string,
+    tar: Readable,
+    owner: 'as_packed' | 'container_user',
+    signal: AbortSignal,
+  ): Promise<void> {
+    const query = { path: dir, ...(owner === 'container_user' ? { copyUIDGID: '1' } : {}) }
+    const path = ['containers', container, 'archive']
+    await this.#call({ method: 'PUT', path, query, tar, signal })
+  }
+
+  /** Copies the file or folder `from.path` into the folder `into.dir`, and says exactly what it read. */
+  async copyTree(
+    from: { readonly container: string; readonly path: string },
+    into: { readonly container: string; readonly dir: string },
+    signal: AbortSignal,
+  ): Promise<TreeCopy> {
+    const measured = measuring(await this.archive(from.container, from.path, signal))
+    await this.unpack(into.container, into.dir, measured.stream, 'as_packed', signal)
+    return measured.result()
+  }
+
+  /** Runs `cmd` in a running container and waits for its end. */
+  async exec(
+    container: string,
+    command: { readonly cmd: readonly string[]; readonly env: readonly string[] },
+    signal: AbortSignal,
+  ): Promise<ExecResult> {
+    const { Id } = (await this.post(['containers', container, 'exec'], {
+      ...{ AttachStdout: true, AttachStderr: true, Cmd: command.cmd, Env: command.env },
+    })) as { readonly Id: string }
+    const start = { Detach: false, Tty: false }
+    const path = ['exec', Id, 'start']
+    const raw = await bodyOf(await this.#open({ method: 'POST', path, json: start, signal }))
+    const { stdout, stderr } = demultiplexed(raw)
+    const { ExitCode } = (await this.get(['exec', Id, 'json'])) as { readonly ExitCode: unknown }
+    if (typeof ExitCode !== 'number') throw new Error('the engine names no exit code of a command')
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    return { exitCode: ExitCode, stdout: text.decode(stdout), stderr: stderr.toString('utf8') }
+  }
+}
+
+/** `source` passed on unchanged, with the hash and size of all of it once it was read to its end. */
+export function measuring(source: Readable): {
+  readonly stream: Readable
+  readonly result: () => TreeCopy
+} {
+  const hash = createHash('sha256')
+  let bytes = 0
+  const stream = new PassThrough()
+  let whole = false
+  pipeline(
+    source,
+    async function* (chunks: AsyncIterable<Buffer>) {
+      for await (const chunk of chunks) {
+        hash.update(chunk)
+        bytes += chunk.length
+        yield chunk
+      }
+      whole = true
+    },
+    stream,
+  ).catch((err: unknown) => stream.destroy(err as Error))
+  const result = (): TreeCopy => {
+    if (!whole) throw new Error('an archive was not read to its end')
+    return { sha256: hash.digest('hex'), bytes }
+  }
+  return { stream, result }
+}

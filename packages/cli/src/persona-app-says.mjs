@@ -46,9 +46,13 @@ function valuesByName(facts) {
   return new Map([...values].map(([name, all]) => [name, JSON.stringify(all.sort())]))
 }
 
+/** The record a field of a JSON answer stands in: `users.roles` of `users.roles.name`. @param {string} name */
+const recordOf = name => name.slice(0, Math.max(0, name.lastIndexOf('.')))
+
 /**
  * The fact names that tell persons apart, not roles or tenants, such as a display name: every account has another value, also two
- * that were added with the same privilege, and two with the same tenant.
+ * that were added with the same privilege, and two with the same tenant. Such a field stands in the record that names the account:
+ * one in a record inside it (`users.roles.name`) tells of something else. So does one that has a label of an account as its value.
  * @param {Answer[]} answers @returns {Set<string>}
  */
 function personalNames(answers) {
@@ -57,27 +61,37 @@ function personalNames(answers) {
   if (!alike('tenantRef') || !alike('privilege')) return new Set()
   const all = answers.map(({ facts }) => valuesByName(facts))
   const names = new Set(all.flatMap(values => [...values.keys()]))
+  const facts = answers.flatMap(answer => answer.facts)
+  const records = new Set(facts.flatMap(({ own, name }) => (own && name !== null ? [recordOf(name)] : [])))
+  const labels = new Set(answers.flatMap(({ persona }) => [persona.tenantRef, persona.privilege]).map(label => label?.toLowerCase()))
+  const labelled = new Set(facts.filter(({ own, text }) => !own && text !== null && labels.has(text.toLowerCase())).map(({ name }) => name))
   return new Set([...names].filter(name => {
+    if (labelled.has(name) || (records.size > 0 && !records.has(recordOf(name)))) return false
     const values = all.map(of => of.get(name))
     return !values.includes(undefined) && new Set(values).size === values.length
   }))
 }
 
 /**
- * The facts of an account a reader wants first, as one line: what other accounts have another value for, then what stands next
- * to its own name on the page. @param {Answer} answer @param {Set<string>} telling the names whose values differ
+ * The facts of an account a reader wants, as one line: first what other accounts have another value for, beside their names, then
+ * what stands next to its own name on the page. @param {Answer} answer @param {Set<string>} telling the names whose values differ
  */
 function lineOf({ facts }, telling) {
   const own = facts.flatMap((fact, at) => (fact.own ? [at] : []))
   const ranked = facts
     .map((fact, at) => ({
-      fact, at, first: fact.name !== null && telling.has(fact.name) ? 0 : 1, away: Math.min(...own.map(o => Math.abs(o - at))),
+      fact, at, first: !fact.own && fact.name !== null && telling.has(fact.name) ? 0 : 1, away: Math.min(...own.map(o => Math.abs(o - at))),
     }))
     .filter(({ fact }) => fact.text !== null && fact.text.length <= TEXT_LENGTH)
     .sort((a, b) => a.first - b.first || (a.away === b.away ? 0 : a.away - b.away) || a.at - b.at)
   let length = 0
-  const shown = ranked.filter(({ fact }) => (length += said(fact).length + 2) <= LINE_LENGTH)
-  const words = shown.sort((a, b) => a.at - b.at).map(({ fact }) => said(fact)).join(', ')
+  const shown = ranked.filter(({ fact }) => {
+    const longer = length + said(fact).length + 2
+    if (longer > LINE_LENGTH) return false
+    length = longer
+    return true
+  })
+  const words = shown.sort((a, b) => a.first - b.first || a.at - b.at).map(({ fact }) => said(fact)).join(', ')
   return shown.length === facts.length ? words : `${words}, …`
 }
 
@@ -96,9 +110,61 @@ function ownNamesShared(answers) {
 /** @param {string[]} items */
 const and = items => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
+/** The words of a text: runs of letters and digits, in lower case. @param {string} text */
+const wordsOf = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** `words` without each place where all of `part` stands. @param {string[]} words @param {string[]} part @returns {string[]} */
+function without(words, part) {
+  const rest = [...words]
+  for (let at = 0; part.length > 0 && at + part.length <= rest.length;) {
+    if (part.every((word, i) => rest[at + i] === word)) rest.splice(at, part.length)
+    else at++
+  }
+  return rest
+}
+
+/**
+ * Does the page show `account` with its own `label`, and not with the `other` account's? Only a text that names the account counts,
+ * such as "ada (admin, Acme)": what stands beside its name there. A text that is the other label and nothing else says the opposite.
+ * @param {Answer} account @param {string} label @param {string} other
+ */
+function showsLabel({ persona, facts }, label, other) {
+  const [own, others] = [wordsOf(label), wordsOf(other)]
+  const texts = facts.flatMap(({ name, text, own: names }) => (name === null && text !== null ? [{ text, names }] : []))
+  if (texts.some(({ text }) => wordsOf(text).length > 0 && without(wordsOf(text), others).length === 0)) return false
+  const handle = persona.handle.toLowerCase()
+  /** As it is written: in "admin-acme (admin, Acme)" the same words stand twice, and only the first two are the name. */
+  const beside = (/** @type {string} */ text) => {
+    const [before, ...after] = text.toLowerCase().split(handle)
+    // Of an account called `admin`, only the first `admin` is taken for its name.
+    return `${before} ${after.join(handle === label.toLowerCase() ? handle : ' ')}`
+  }
+  return texts.some(({ text, names }) => {
+    if (!names) return false
+    const said = wordsOf(beside(text))
+    const rest = without(said, own)
+    return rest.length < said.length && without(rest, others).length === rest.length
+  })
+}
+
+/**
+ * Does the page tell two accounts apart by a label they were added with? A first page often has the name, the role and the company in
+ * one text, which counts as the account's name. @param {Answer} a @param {Answer} b
+ */
+const toldApart = (a, b) =>
+  /** @type {const} */ (['tenantRef', 'privilege']).some(kind => {
+    const [ofA, ofB] = [a.persona[kind], b.persona[kind]]
+    return ofA !== null && ofB !== null && ofA !== ofB && showsLabel(a, ofA, ofB) && showsLabel(b, ofB, ofA)
+  })
+
+/** @param {Added} persona */
+const labelsOf = ({ tenantRef, privilege }) => JSON.stringify([tenantRef, privilege])
+
 /**
  * Accounts that were added with different labels and get one answer, apart from what names each of them.
- * @param {Answer[]} answers of one page @param {Set<string>} personal @returns {string[]}
+ * @param {Answer[]} answers of one page @param {Set<string>} personal
+ * @returns {{ note: string, isFault: boolean }[]} `isFault`: false when only their tenants differ, which an app without tenants
+ *   has nothing to say of
  */
 function sameAnswerNotes(answers, personal) {
   const isOwn = (/** @type {AppFact} */ fact) => fact.own || (fact.name !== null && personal.has(fact.name))
@@ -110,17 +176,25 @@ function sameAnswerNotes(answers, personal) {
   }
   return [...groups.values()].flatMap(group => {
     // Accounts already told to be one user need no second reason.
-    const users = group.filter(({ persona, duplicateOf }, i) =>
+    const single = group.filter(({ persona, duplicateOf }, i) =>
       !group.slice(0, i).some(before => duplicateOf.includes(before.persona.handle) || before.duplicateOf.includes(persona.handle)))
-    const labels = new Set(users.map(({ persona }) => JSON.stringify([persona.tenantRef, persona.privilege])))
-    if (labels.size < 2) return []
+    const users = single.filter(a => single.some(b => labelsOf(a.persona) !== labelsOf(b.persona) && !toldApart(a, b)))
+    if (users.length === 0) return []
     const [first, ...others] = users.map(({ facts }) => new Set(facts.map(keyOf)))
     const differs = (/** @type {AppFact} */ fact) => others.some(keys => !keys.has(keyOf(fact))) || !first.has(keyOf(fact))
     const names = [...new Set(users.flatMap(({ facts }) => facts.filter(differs).map(({ name }) => name ?? 'name')))]
     const apart = names.length === 0 ? '' : `, apart from what names each of them (${names.join(', ')})`
-    return [`${and(users.map(({ persona }) => asAdded(persona)))} get the same answer about themselves from ${users[0].page}${apart}. `
-      + 'Either the test data does not give them the role and tenant you added them with, or this page does not show those: check '
-      + 'the seed before you scan.']
+    const same = `${and(users.map(({ persona }) => asAdded(persona)))} get the same answer about themselves from ${users[0].page}${apart}. `
+    // Not one word apart: they may be one user, whatever their labels.
+    const isFault = names.length === 0 || new Set(users.map(({ persona }) => persona.privilege)).size > 1
+    return [{
+      isFault,
+      note: same + (isFault
+        ? 'Either the test data does not give them the role and tenant you added them with, or this page does not show those: check '
+          + 'the seed before you scan.'
+        : 'You gave them no different roles, and in an app without tenants that is how two ordinary users look: then nothing is wrong. '
+          + 'If the app has tenants, either the test data puts them in one or this page does not show it: check the seed before you scan.'),
+    }]
   })
 }
 
@@ -146,8 +220,8 @@ export function appSaysReport(answers, projectId, ctx) {
     const speaks = here.filter(({ facts }) => facts.some(({ own, name }) => own || (name !== null && telling.has(name))))
     for (const answer of speaks) lines.set(answer.persona.handle, `${asAdded(answer.persona)}: ${lineOf(answer, telling)}`)
     const same = sameAnswerNotes(speaks, personal)
-    notes.push(...same)
-    if (same.length > 0) again.push(...speaks.map(({ persona }) => persona.handle))
+    notes.push(...same.map(({ note }) => note))
+    if (same.some(({ isFault }) => isFault)) again.push(...speaks.map(({ persona }) => persona.handle))
     const silent = here.filter(answer => !speaks.includes(answer)).map(({ persona }) => persona.handle)
     if (silent.length === 0) continue
     notes.push(`${page} does not show who is signed in, so check yourself that ${and(silent)} ${silent.length > 1 ? 'have' : 'has'} the role `

@@ -165,6 +165,26 @@ test('a display name that is nothing like the handle is no difference once three
   assert.match(message, /ada \(.*\) and bob \([^)]*\) get the same answer/)
 })
 
+test('a first page with name, role and company in one text tells two accounts apart', async t => {
+  const as = (privilege: 'admin' | 'member', name: string, role: string) => ({
+    ...{ tenant: 'acme', privilege },
+    answer: `<title>App A</title><header>${name}@app-a.test (${role}, Acme)</header><main>Orders</main>`,
+  })
+  const { lines, message, fixes } = await personaTest(t, {
+    ada: as('admin', 'ada', 'Admin'),
+    bob: as('member', 'bob', 'Member'),
+  })
+  assert.match(lines[0]!, /^ada .*\(Admin, Acme\)/)
+  assert.match(lines[1]!, /^bob .*\(Member, Acme\)/)
+  assert.doesNotMatch(message, SAME)
+  assert.deepEqual(fixes, [])
+  const wrong = await personaTest(t, {
+    ada: as('admin', 'ada', 'Member'),
+    bob: as('member', 'bob', 'Member'),
+  })
+  assert.match(wrong.message, SAME)
+})
+
 test('two accounts that are the same user are told so', async t => {
   const answer = { email: 'root@app-a.test', user: { login: 'root' }, role: 'admin' }
   // Without an id the page cannot be compared by it: only the whole answer tells.
@@ -189,6 +209,33 @@ test('an account named like its role is not taken for its own name', async t => 
   const { message } = await personaTest(t, {
     admin: { tenant: 'org-a', privilege: 'admin', answer: user(1, 'admin', 'admin') },
     member: { tenant: 'org-a', privilege: 'member', answer: user(2, 'member', 'member') },
+  })
+  assert.doesNotMatch(message, SAME)
+})
+
+test('a page that greets the account names it, although its tenant has the same name in it', async t => {
+  const page = (name: string) => `<h1>App A</h1><p>Signed in as ${name}</p>`
+  const { lines, message } = await personaTest(t, {
+    ada: { tenant: 'user-ada', privilege: 'member', answer: page('ada') },
+    bob: { tenant: 'user-bob', privilege: 'member', answer: page('bob') },
+  })
+  assert.match(lines[0]!, /^ada \(added as user-ada, member\): .*"Signed in as ada"/)
+  assert.match(lines[1]!, /^bob \(added as user-bob, member\): .*"Signed in as bob"/)
+  assert.doesNotMatch(message, /does not show who is signed in/)
+})
+
+test('a tenant that has the name of the account in it still tells two accounts apart', async t => {
+  const { message } = await personaTest(t, {
+    ada: {
+      tenant: 'user-ada',
+      privilege: 'member',
+      answer: { ...user(1, 'ada', 'member'), org: 'user-ada' },
+    },
+    bob: {
+      tenant: 'user-bob',
+      privilege: 'member',
+      answer: { ...user(2, 'bob', 'member'), org: 'user-bob' },
+    },
   })
   assert.doesNotMatch(message, SAME)
 })

@@ -21,12 +21,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE, readOverride } from './lab-egress.mjs'
-import { downloadLabel, missingImages, ociArch } from './image-prefetch.mjs'
+import { missingImages, ociArch } from './image-prefetch.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
+import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { OWN_ACCOUNT, OWN_ACCOUNT_EMAIL } from './lab-supabase-check-account.mjs'
 import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
@@ -222,7 +222,8 @@ export function withSupabaseCallback(signIn, supabase) {
 
 /**
  * Pull the images the engine lacks before `compose up`, so a first download never eats the boot's wait for health.
- * @param {LabEngine} engine @param {SupabaseOn} supabase @param {(label: string) => void} onDownload hears of each download as it
+ * @param {LabEngine} engine @param {SupabaseOn} supabase
+ * @param {(label: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onDownload hears of each download as it
  *   starts @returns {Promise<SupabasePull>}
  */
 export async function pullSupabaseImages(engine, supabase, onDownload) {
@@ -230,12 +231,12 @@ export async function pullSupabaseImages(engine, supabase, onDownload) {
   const images = [dbImage(supabase), auth, storage, rest, kong]
   const downloads = await missingImages(args => engine.docker(args), images, supabaseDownloadMb)
   for (const [index, { image }] of downloads.entries()) {
-    onDownload(downloadLabel('the Supabase images', downloads, index))
-    const pulled = await engine.docker(['pull', image])
+    const what = 'the Supabase images'
+    const pulled = await pullImage(engine, { what, downloads, index, platform: null, namedBy: 'kovo', onDownload })
     if (pulled.code === 0) continue
     const logTail = boundedLogTail(output(pulled))
-    const fault = diagnoseRegistryFault('Pulling the Supabase images', logTail.join('\n'))
-    if (fault.kind === 'network') return { kind: 'failed', fixBy: 'network', logTail, hint: fault.hint }
+    const failure = ownDownloadFailure(what, image, pulled)
+    if (failure.fixBy === 'network') return { kind: 'failed', fixBy: 'network', logTail, hint: failure.reason }
     return { kind: 'failed', fixBy: 'kovo', logTail, hint: `Kovo could not pull the Supabase image ${image}: ${lastLine(pulled)}` }
   }
   return { kind: 'pulled' }

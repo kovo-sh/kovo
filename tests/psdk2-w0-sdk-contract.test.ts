@@ -32,7 +32,12 @@ import * as requestTopics from '../src/server/verify/coding-prove/sdk-docs-reque
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  independentForks,
+  pooledFork,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -187,7 +192,7 @@ function forksOf(t: TestContext, clean: boolean): LabForkPort {
       const fork = pooledFork(
         {
           ...{ forkId, backend: 'sqlite_s0', origin, containerName },
-          ...{ fsSentinel: { kind: 'not_armed' }, connections: [db] },
+          ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},
       )

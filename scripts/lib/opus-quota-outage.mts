@@ -1,7 +1,6 @@
 /**
  * The typed Opus quota outage of a reviewer session (dependency-free leaf: the trusted reviewer scripts import it
- * without the kernel review route's registry graph), plus the operator's Opus-outage probe cadence. Re-exported by
- * kernel-review-route.mts (`DECISION: R305-GEMINI-SPILLOVER`).
+ * without a registry graph), plus the operator's Opus-outage probe cadence (`DECISION: R305-GEMINI-SPILLOVER`).
  */
 
 /** R305-GEMINI-SPILLOVER retry cadence (not a cap): how long an Opus outage holds before the next Opus probe. */

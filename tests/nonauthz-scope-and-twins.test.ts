@@ -9,16 +9,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { spanClaimSystemPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  submitVerdictRejectionText,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { SPAN_CLAIM_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  factScopeOf,
-  type FactScope,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   NON_AUTHZ_LABELS,
@@ -155,35 +149,14 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 })
 
-/** Every text a reviewer or its checker reads in one scope. */
-const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
-  const rejected = { labels: LABELS, scope, conflictingDenials: [] }
-  return {
-    system: defenseAttorneySystemPromptOf(scope),
-    tool: JSON.stringify(submitVerdictTool(rejected)),
-    span: spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope),
-    requirement: submitVerdictRejectionText(
-      {
-        kind: 'fact_rejected',
-        fault: 'self_contradiction',
-        reason: 'restriction_contradicts_requirement_basis',
-        detail: 'd',
-      },
-      rejected,
-    ),
-    missingRole: submitVerdictRejectionText(
-      {
-        kind: 'fact_rejected',
-        fault: 'missing_role',
-        reason: 'missing_citation_role',
-        detail: 'd',
-      },
-      rejected,
-    ),
-  }
-}
+/** Every pinned text a reviewer or its checker reads. */
+const TEXTS = [
+  defenseAttorneySystemPromptOf(),
+  JSON.stringify(submitVerdictTool({ labels: LABELS, conflictingDenials: [] })),
+  SPAN_CLAIM_SYSTEM_PROMPT,
+]
 
-describe('scope-native reviewer contract', () => {
+describe('reviewer contract', () => {
   // None of these is still the text 0% FP was measured on: `system`, `tool` and the claim check changed since (the
   // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids, the surplus 404
   // note, the no-group fallback, the second unscoped sibling, the identity-read role, the unassigned record, the filled
@@ -197,43 +170,17 @@ describe('scope-native reviewer contract', () => {
   // order of the actor, why a restriction denies this actor, the isolated forks and the tagged report, the owner refused its own read, and, in `system`
   // alone, the scoped collection that a guarded detail or admin route does not by itself contradict, and the sibling
   // access helpers read before an INSUFFICIENT_EVIDENCE too, and the shared unassigned-record scope that such a route
-  // does not contradict either, and the live authentication material of another principal, which needs no guarded sibling), not
+  // does not contradict either, and the live authentication material of another principal, which needs no guarded sibling, and, in
+  // the claim check alone, that an identity or setup read never exposes that material by itself, and own-account reads, and,
+  // in `system` alone, the explicitly open branch that impact, data scope and open reads honor), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
-    const { system, tool, span } = textsOf('access_control')
-    const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
-    assert.deepEqual([system, tool, span].map(sha), [
-      '6f098b2afc80360c76fd0298cf34a630042ec3f48c2b20d119e652bf99473bc0',
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+    assert.deepEqual(TEXTS.map(sha), [
+      '1718392f27500fb94b51f5f957336eac5f0b261e85b6eaea70a02ea1bea93675',
       '16088a9b6e850c7f8743300e89d4d873c314c93decd0536c42f3cad18d1fcef3',
-      '41dc81a45d7c24e4481c5b583510b5931f4d63ace9a74618e14700ddba671f2b',
+      'a413baec459437cbcf57da50046e888ea9478df93a5113296c094d611d7461e9',
     ])
-  })
-
-  test('no not_access_control text asks for a caller check or acquits an open route', () => {
-    for (const [name, text] of Object.entries(textsOf('not_access_control')))
-      for (const authz of [
-        'enforces the check',
-        'establishes the check',
-        'without the check',
-        'the check is needed',
-        'authorized_by_role_or_scope',
-        'restricted_or_bypassed',
-        'unrestricted',
-        'restricts this access',
-        'both roles',
-      ])
-        assert.ok(!text.replace(/\s+/g, ' ').includes(authz), `${name}: ${authz}`)
-  })
-
-  test('not_access_control defines the defect, its basis and what an open route means', () => {
-    const texts = textsOf('not_access_control')
-    const flat = (name: string) => texts[name]!.replace(/\s+/g, ' ')
-    assert.match(
-      flat('system'),
-      /carry untrusted input into the dangerous sink, or break the safety/,
-    )
-    assert.match(flat('tool'), /cites at least one unguarded_path/)
-    assert.match(flat('span'), /a cited line sanitizes, validates or parameterizes that input/)
   })
 })

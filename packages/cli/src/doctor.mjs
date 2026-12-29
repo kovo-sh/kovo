@@ -8,13 +8,16 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import {
-  check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, PASS, scanWorkerCheck, WARN,
+  check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE,
+  scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
+import { offSinceDown } from './runtime/index.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keeperState, keepWslUp } from './runtime/wsl-guest.mjs'
+import { offText } from './sandbox-stop.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import {
@@ -31,6 +34,22 @@ const ENGINE_PROFILE_TIMEOUT_MS = 3_000
 const PROXY_SOCK_TARGET = '/var/run/docker.sock'
 /** `stackDockerSocket` source for the engine inside the kovo WSL distro (its socket is not reachable from Windows). */
 const WSL_SOCKET_SOURCE = 'kovo WSL distro'
+/** The checks that ask Docker or the Kovo server. */
+const TITLES = Object.freeze({
+  docker: 'Docker CLI & daemon',
+  'docker-api': `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`,
+  'apparmor-userns': 'Chromium sandbox (user namespaces)',
+  compose: 'docker compose v2',
+  buildx: 'docker buildx (lab image builds)',
+  health: 'Kovo /health',
+  isolation: 'Docker isolation (docker-proxy EXEC=0, no docker.sock in kovo)',
+  'worker-image': 'kovo-worker image',
+  'server-image': 'Kovo server image matches this CLI',
+  'scan-worker': SCAN_WORKER_TITLE,
+  'container-limits': LIMITS_TITLE,
+})
+/** Those of them that Kovo needs whether or not its server runs. */
+const ALWAYS_REQUIRED = new Set(['docker', 'docker-api', 'compose', 'buildx', 'container-limits'])
 
 const isDockerSock = path => /(^|\/)docker\.sock$/.test(String(path ?? ''))
 
@@ -380,7 +399,7 @@ async function reusedNote(ctx, home, inUse, probes) {
  * WARN. `pinned` / `running` carry the pair for `--json`.
  */
 function serverImageCheck(config, { kovoId }, kovoInspected, dir) {
-  const title = 'Kovo server image matches this CLI'
+  const title = TITLES['server-image']
   const pinned = describePin(config.pin)
   if (!kovoId) {
     const row = check('server-image', title, false, WARN, `pins ${pinned}; server not running`, 'Start it with `kovo up`.')
@@ -474,7 +493,7 @@ function buildxCheck(res, platform) {
   const detail = ok
     ? firstLine(res.stdout)
     : firstError || firstLine(res.stdout) || `docker buildx version exited ${res.code}`
-  return check('buildx', 'docker buildx (lab image builds)', true, ok ? PASS : FAIL, detail, buildxHint(platform))
+  return check('buildx', TITLES.buildx, true, ok ? PASS : FAIL, detail, buildxHint(platform))
 }
 
 /** @param {string} platform */
@@ -491,12 +510,13 @@ function buildxHint(platform) {
  * hint a remediation (with its exact command when the check has one).
  * @param {{ now: () => number }} ctx @param {number} started
  * @param {{ ok: boolean, dir: string, checks: any[], runtimeProfile: unknown }} report
+ * @param {string} allPassed what it says when no required check failed
  */
-function doctorEnvelope(ctx, started, report) {
+function doctorEnvelope(ctx, started, report, allPassed) {
   const failed = report.checks.filter(c => c.required && c.status === FAIL)
   const status = report.ok ? 'ok' : 'error'
   const message = report.ok
-    ? 'kovo doctor: all required checks passed.'
+    ? allPassed
     : `kovo doctor: required checks failed: ${failed.map(c => c.id).join(', ')}.`
   return {
     schemaVersion: AGENT_SCHEMA_VERSION,
@@ -537,9 +557,44 @@ function runtimeProbes(ctx, config) {
   }
 }
 
-export async function runDoctor(ctx, flags) {
+const ALL_PASSED = 'kovo doctor: all required checks passed.'
+
+/** @param {object} ctx */
+function nodeCheck(ctx) {
+  const nodeOk = compareVersions(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
+  return check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL,
+    `v${ctx.nodeVersion} ${nodeRuntimeLabel(ctx)}, need >= ${MIN_NODE_VERSION}`,
+    `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`)
+}
+
+/**
+ * The report while Kovo's machine is off since `kovo down`: only what can be checked without starting it, which would take the
+ * memory again that the user wanted back. Every other check is a WARN that says so, never a PASS.
+ * @param {object} ctx @param {{ json?: boolean, dir?: string }} flags
+ */
+async function doctorWhileOff(ctx, flags) {
   const started = ctx.now()
   const home = resolveHome(ctx, flags.dir)
+  const config = resolveStackConfig(ctx, home, flags)
+  const on = 'The next `kovo setup` or `kovo up` starts both.'
+  const rows = await Promise.all([
+    timed(ctx, async () => nodeCheck(ctx)),
+    timed(ctx, async () => stackFilesCheck(home, stackPaths(home))),
+    timed(ctx, async () => localLabCheck(home)),
+  ])
+  const unchecked = Object.entries(TITLES).map(([id, title]) =>
+    ({ ...check(id, title, ALWAYS_REQUIRED.has(id), WARN, 'not checked: Kovo is off'), durationMs: 0 }))
+  const checks = [...rows, ...unchecked, ...keptDataChecks(await keptData(ctx)).map(row => ({ ...row, durationMs: 0 }))]
+  const allPassed = `kovo doctor: ${offText(ctx)} That is no fault. ${on} What needs Kovo on was not checked.`
+  const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(home).kind === 'enabled'
+  const runtimeProfile = { status: 'unavailable', allowLocalLab, detail: offText(ctx), hint: on }
+  return reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag: config.tag, allPassed })
+}
+
+export async function runDoctor(ctx, flags) {
+  const home = resolveHome(ctx, flags.dir)
+  if (!flags.url && (await offSinceDown(ctx, home))) return doctorWhileOff(ctx, flags)
+  const started = ctx.now()
   const config = resolveStackConfig(ctx, home, flags)
   const paths = stackPaths(home)
   const haveCompose = existsSync(paths.compose)
@@ -570,27 +625,22 @@ export async function runDoctor(ctx, flags) {
   const runtimeProfileP = timed(ctx, () => doctorRuntimeProfile(ctx, config, probes))
   const checks = await Promise.all([
     // 1. Node.js runtime
-    timed(ctx, async () => {
-      const nodeOk = compareVersions(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
-      return check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL,
-        `v${ctx.nodeVersion} ${nodeRuntimeLabel(ctx)}, need >= ${MIN_NODE_VERSION}`,
-        `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`)
-    }),
+    timed(ctx, async () => nodeCheck(ctx)),
 
     // 2. Docker CLI + daemon
     timed(ctx, async () => {
       const info = await dockerInfo
       if (info.code !== 0) return dockerDownCheck(info, await hostNeedsP)
       const note = await reusedNote(ctx, home, inUse, probes)
-      return check('docker', 'Docker CLI & daemon', true, PASS, `server ${firstLine(info.stdout)}${note}`)
+      return check('docker', TITLES.docker, true, PASS, `server ${firstLine(info.stdout)}${note}`)
     }),
 
     // 2b. Docker Engine 26+ (API >= 1.45) for worker volume-subpath scratch mounts
     timed(ctx, async () => {
       const api = (await dockerOkP) ? await checkDockerApiVersion(ctx, config) : null
       return api
-        ? check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, true, api.ok ? PASS : FAIL, api.detail, api.hint)
-        : check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, false, WARN, 'skipped (Docker daemon unavailable)',
+        ? check('docker-api', TITLES['docker-api'], true, api.ok ? PASS : FAIL, api.detail, api.hint)
+        : check('docker-api', TITLES['docker-api'], false, WARN, 'skipped (Docker daemon unavailable)',
           dockerApiHint(await hostNeedsP))
     }),
 
@@ -598,7 +648,7 @@ export async function runDoctor(ctx, flags) {
     // that cannot run is a WARN, never a PASS. On native Linux the host AppArmor userns sysctl explains (and fails) it.
     // A probe that throws (CliError, spawn failure) is one required FAIL row; the other checks still report.
     timed(ctx, async () => {
-      const title = 'Chromium sandbox (user namespaces)'
+      const title = TITLES['apparmor-userns']
       let sandbox
       try {
         sandbox = await checkChromiumSandbox(ctx, config)
@@ -615,7 +665,7 @@ export async function runDoctor(ctx, flags) {
     timed(ctx, async () => {
       const cv = await composeVersion
       const version = firstLine(cv.stdout).replace(/^v/, '')
-      const row = check('compose', 'docker compose v2', true, (await composeOkP) ? PASS : FAIL,
+      const row = check('compose', TITLES.compose, true, (await composeOkP) ? PASS : FAIL,
         cv.code === 0 ? `v${version}` : firstLine(cv.stderr) || 'docker compose unavailable',
         'Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/).')
       return behindDocker(row, await hostNeedsP)
@@ -635,18 +685,18 @@ export async function runDoctor(ctx, flags) {
       const required = running || Boolean(flags.url) || health.degraded
       let hint = running ? 'Check `kovo logs --service kovo`; the server may still be starting.' : 'Start the stack with `kovo up`.'
       if (!health.degraded) {
-        return check('health', 'Kovo /health', required, health.ok ? PASS : required ? FAIL : WARN,
+        return check('health', TITLES.health, required, health.ok ? PASS : required ? FAIL : WARN,
           `${conn.origin}/health -> ${describeHealth(health)}`, hint)
       }
       const remediation = degradedDockerRemediation(flags.dir)
       hint = `${DEGRADED_DOCKER_HINT} ${await describeStackSocket(ctx, config, await proxyInspectedP)} Then run: ${remediation.command}`
-      const row = check('health', 'Kovo /health', true, FAIL, `${conn.origin}/health -> ${describeHealth(health)}`, hint)
+      const row = check('health', TITLES.health, true, FAIL, `${conn.origin}/health -> ${describeHealth(health)}`, hint)
       return { ...row, remediation: [remediation] }
     }),
 
     // 6. Isolation: compose model + running containers
     timed(ctx, async () => {
-      const title = 'Docker isolation (docker-proxy EXEC=0, no docker.sock in kovo)'
+      const title = TITLES.isolation
       if (!(await canComposeP)) {
         return check('isolation', title, false, WARN, 'skipped (no stack or Docker unavailable)',
           'Run `kovo up`, then re-run `kovo doctor`.')
@@ -676,7 +726,7 @@ export async function runDoctor(ctx, flags) {
       const worker = (await dockerOkP)
         ? await probes.docker(['image', 'inspect', '--format', '{{.Id}}', config.workerImage])
         : { code: 1 }
-      return check('worker-image', 'kovo-worker image', false, worker.code === 0 ? PASS : WARN,
+      return check('worker-image', TITLES['worker-image'], false, worker.code === 0 ? PASS : WARN,
         `${config.workerImage}${worker.code === 0 ? ' present' : ' not pulled yet'}`,
         `Run \`kovo up --pull\` (or \`${printedCommand('docker', ['pull', config.workerImage])}\`).`)
     }),
@@ -698,9 +748,17 @@ export async function runDoctor(ctx, flags) {
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)
+  return reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag: config.tag, allPassed: ALL_PASSED })
+}
+
+/**
+ * @param {object} ctx @param {{ json?: boolean }} flags
+ * @param {{ started: number, home: string, checks: any[], runtimeProfile: any, tag: string, allPassed: string }} report
+ */
+async function reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag, allPassed }) {
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
-    emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }), { write: ctx.write })
+    emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }, allPassed), { write: ctx.write })
   } else {
     ctx.out(table(checks.map(c => [c.status, c.title, c.detail]), ['STATUS', 'CHECK', 'DETAIL']))
     if (runtimeProfile.status === 'profiled') {
@@ -719,9 +777,9 @@ export async function runDoctor(ctx, flags) {
       }
     }
     ctx.out('')
-    ctx.out(ok ? 'kovo doctor: all required checks passed.' : 'kovo doctor: required checks failed.')
+    ctx.out(ok ? allPassed : 'kovo doctor: required checks failed.')
     // Informational only: never changes the exit code and stays silent when offline.
-    await maybePrintUpdateHint(ctx, flags, config.tag)
+    await maybePrintUpdateHint(ctx, flags, tag)
   }
   return ok ? 0 : 1
 }

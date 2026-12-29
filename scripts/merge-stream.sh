@@ -1304,6 +1304,8 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
 # image, KVM or Podman (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
 # suite.
+# A suite that ran out of its own time on two pool nodes fails the diff that adds or changes it, and is no verdict (75) on
+# any other diff.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran).
@@ -1381,7 +1383,7 @@ run_docker_fidelity() {
       echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    local rev gap tag_re needs kvm podman hit_rc
+    local rev gap tag_re needs kvm podman hit_rc suite_rc=0
     # The base's tag too: a diff that untags a suite still answers for its guests.
     needs=""
     for tag_re in "$WARM_FORK_KVM_TAG_RE" "$WARM_FORK_PODMAN_TAG_RE"; do
@@ -1409,7 +1411,15 @@ run_docker_fidelity() {
       local need=()
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
-      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" ${need[@]+"${need[@]}"} --test "$1" >&2
+      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" ${need[@]+"${need[@]}"} --test "$1" >&2 ||
+        suite_rc=$?
+      (( suite_rc == 79 )) || return "$suite_rc" # 79: SUITE_TIMED_OUT_EXIT (lib/merge-infra-verdict.mts)
+      if grep -qxF -e "$1" <<<"$files"; then
+        echo "merge-stream: $1 ran out of time on two nodes and this diff changes it; failing closed" >&2
+        return 1
+      fi
+      echo "merge-stream: $1 ran out of time on two nodes and this diff does not change it; no verdict" >&2
+      return 75
     else
       echo "merge-stream: ${gap//$'\n'/, } for $1 here and no merge-docker-suite.mts beside this script;" \
         "no verdict (infra fault)" >&2

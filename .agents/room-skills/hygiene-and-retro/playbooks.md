@@ -127,7 +127,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
    - `workers/stragglers`: `{branch, durMin, cause class, fix lease}`
    - `merge/flakes`: `{test file, failure class, root-cause file:line, proposed deterministic fix}`
    - `coord`: `{waste class, minutes lost, rule or skill edit to propose}`
-2. **Auto-fix concrete gate flakes.** The host already dispatches one `fix-flaky-<slug>` worker per recurring flake (`scripts/lib/flaky-test-dispatch.mts`, ledger `~/.config/kovo/flaky-tests.jsonl`), so skip any file with a live owner there. Each remaining `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; never quarantine (`tests/QUARANTINE.json` is capped at 0 cases). Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
+2. **Auto-fix concrete gate flakes.** The host already dispatches one `fix-flaky-<slug>` worker per recurring flake (`scripts/lib/flaky-test-dispatch.mts`, ledger `~/.config/kovo/flaky-tests.jsonl`), so skip any file with a live owner there, or marked `load_only` in `merge-queue-daemon.mjs --status` (timeouts only; `@perf-velocity-ops` shortens those). Each remaining `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; never quarantine (`tests/QUARANTINE.json` is capped at 0 cases). Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
@@ -205,7 +205,7 @@ Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to f
 
 Run **one read-only Opus lens per surface below** (split large surfaces; [`audit-fanout.md`](../room-manager/rules/audit-fanout.md)):
 
-- `tool-schemas`: `src/server/engine/live-turn-driver.ts` and `src/server/engine/coding-swarm/{tool-surface,coordinator-tool-surface}.ts` (names, params, caps, handlers) vs `src/server/engine/coding-swarm/{coordinator-prompts,swarm-prompt-doctrine}.ts` and `src/server/runtime/agent/agent-prompts.ts`.
+- `tool-schemas`: `src/server/engine/live-turn-tool-surface.ts` and `src/server/engine/coding-swarm/{tool-surface,coordinator-tool-surface}.ts` (names, params, caps, handlers) vs `src/server/engine/coding-swarm/{coordinator-prompts,swarm-prompt-doctrine}.ts` and `src/server/runtime/agent/agent-prompts.ts`.
 - `prompts`: `src/server/run-safety-budgets.ts`, receipt stages, RPC selectors vs quoted numeric caps, stage names, and selectors in prompt text.
 - `skills`: same runtime surfaces vs `.agents/{skills,room-skills}/**/*.md` (cited script paths/flags are owned by [`agent-docs-daily-audit.md`](../room-manager/rules/agent-docs-daily-audit.md)).
 - `foundry` (optional): `~/foundry/scripts/*.sh` usage blocks vs flags cited in guardian skills and `AGENTS.md`.

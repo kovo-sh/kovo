@@ -446,7 +446,6 @@ const TOPOLOGIES: {
 } = {
   run_has_no_lab: { no_lab_bound: true },
   engine_unforkable: { primary: true, primary_with_peers: true },
-  no_lab_db: { primary: true },
   db_connections_ambiguous: { primary: true },
   db_env_unrewritable: { primary: true },
   live_mount_shared: { primary: true, primary_with_peers: true },

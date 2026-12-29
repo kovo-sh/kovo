@@ -39,6 +39,8 @@ import {
 } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { capsuleCustodyOf } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -213,6 +215,7 @@ function hostGapOf(
   const open = openCandidateOf(called, result)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
+  const { actorPersona } = wire.facts.find(f => f.exchangeId === probe) ?? {}
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
@@ -235,6 +238,7 @@ function hostGapOf(
       priorRunGrants: wire.priorRunGrants,
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
+    custody: capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona ?? '', core.onCounter),
   }
 }
 
@@ -302,7 +306,7 @@ function withReviewStanding(
     createdProbedObject(state, gap.claims.probe)
   if (gap.openClaim === null && !isOwnCreate) return settled
   const claim = { ...gap, oracle: gap.openClaim ?? gap.oracle }
-  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim), core.runId)
+  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim, gap.custody), core.runId)
   const result = withNextMove(settled, intake, isOwnCreate)
   if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result

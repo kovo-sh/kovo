@@ -1,9 +1,11 @@
 // `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan.
 import { chosenAppEmit } from './chosen-app-emit.mjs'
+import { withGuide } from './guide.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
+import { keyReceived, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -15,6 +17,8 @@ import {
 } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { offSinceDown } from './runtime/index.mjs'
+import { offText } from './sandbox-stop.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
@@ -26,12 +30,15 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
     const said = withKeptData(plainEmit, await keptData(ctx))
-    const emit = withCreditWarning(chosenAppEmit(withInstallBehind(said, ctx), ctx, deps, home), home, () => ctx.now())
+    const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
     const run = activeSetupRun(home)
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
     const onDisk = loadSetupState(home, ctx.now())
     const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
-    const state = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
+    const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
+    // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
+    const received = keyReceived(home)
+    const state = received ? withReceivedKey(recorded) : recorded
     // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
     const lab = labReturn(home, state, ctx.now())
     const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
@@ -98,12 +105,16 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (!health.ok) {
         const command = STEP_COMMAND_RESUME
         const vm = await deps.vmState(ctx, home)
+        const off = await offSinceDown(ctx, home)
         const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
         const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
-        const why = downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
+        // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
+        const why = off
+          ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
+          : downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
         return emit(
           'ok',
-          `${why.message}${where}`,
+          `${why.message}${off ? '' : where}`,
           {
             ...data,
             ...why.job,
@@ -115,6 +126,12 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         )
       }
       labSays = unreadRestoreWarnings(home, state) ?? []
+    }
+    if (data.complete && received) {
+      const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
+      return emit('ok', 'Run setup to save the new key.', { ...data, complete: false, next }, [
+        remediation('Save the new OpenRouter key', STEP_COMMAND_RESUME),
+      ])
     }
     // Setup's last check, as setup remembers it: only setup starts a scan worker.
     const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null

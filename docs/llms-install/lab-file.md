@@ -1,9 +1,8 @@
 # Writing the lab file (Kovo install guide reference)
 
-Read this before you write `<repo>/.kovo/lab.compose.yml`. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4). For third-party services the app
-calls (sign-in, email, payment and other vendor APIs), also read
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md.
+Read this before you write `<repo>/.kovo/lab.compose.yml`. It belongs to step 4 of
+`kovo guide`. For third-party services the app calls (sign-in, email, payment and other vendor APIs), also read
+`kovo guide external-services`.
 
 ## The lab file
 
@@ -125,45 +124,7 @@ another when the app's answers show it. It cannot prove a change that only the d
 database for another to get more out of a scan. The ready message names where the lab's data is (`data.database`), and the scan's
 `report.md` repeats what that means under "Not tested".
 
-The health check must pass only once the database takes connections from other containers. Several images first start a server
-for their own setup that only the container itself reaches, so ask over the network address, as here. MySQL:
-
-```yaml
-services:
-  db:
-    image: mysql:8.4
-    environment:
-      { MYSQL_ROOT_PASSWORD: lab, MYSQL_DATABASE: app, MYSQL_USER: app, MYSQL_PASSWORD: lab }
-    healthcheck:
-      test: ['CMD-SHELL', 'mysql -h 127.0.0.1 -u app -plab -e "SELECT 1" app']
-      interval: 2s
-      retries: 60
-    volumes: ['db-data:/var/lib/mysql']
-volumes:
-  db-data:
-```
-
-For MariaDB, use `image: mariadb:11.4`, the same variables, and `mariadb` instead of `mysql` in the health check. MongoDB:
-
-```yaml
-services:
-  db:
-    image: mongo:7
-    healthcheck:
-      test:
-        [
-          'CMD-SHELL',
-          'mongosh "mongodb://$$HOSTNAME:27017" --quiet --eval "db.runCommand({ ping: 1 })"',
-        ]
-      interval: 2s
-      retries: 60
-    volumes: ['db-data:/data/db']
-volumes:
-  db-data:
-```
-
-The app then connects to `mysql://app:lab@db:3306/app` or `mongodb://db:27017/app`, and waits with
-`depends_on: { db: { condition: service_healthy } }`. The example for Postgres is in the next section.
+The next section starts Postgres. For any other database that runs in a container, read `kovo guide databases`.
 
 ## Seed test data with a one-shot service
 
@@ -175,7 +136,7 @@ services:
   db:
     image: postgres:16
     environment: { POSTGRES_PASSWORD: lab }
-    healthcheck:
+    healthcheck: # -h: over the network, because the socket answers too early
       { test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres'], interval: 2s, retries: 30 }
   seed:
     build: ..
@@ -217,7 +178,7 @@ the app answers: exiting 0 means done, and any other exit fails the boot with it
 of `'true'`, it runs once per lab data, as above.
 
 The app holds only the data your lab file seeds, so seed the test data and test accounts there (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md).
+`kovo guide test-accounts`).
 
 `kovo lab down` deletes all lab data, and the next boot starts from the seed. Create every membership and role a test
 account relies on in the lab's seed or migrations, never by hand in the app (such as by accepting an invite): one made in
@@ -273,7 +234,7 @@ Kovo checks the file before it starts anything, and refuses:
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
   `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
 - a service, alias or volume named `supabase` or `supabase-…`: Kovo runs Supabase itself (see
-  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md);
+  `kovo guide supabase`);
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;
@@ -318,7 +279,8 @@ when that repo is not the setup app, so run it as given.
 
 ## When the boot fails
 
-Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and `data.logs`.
+Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and `data.logs` (what each
+service logged since this start, without lines of earlier ones).
 On `validate`, `message` names the line of the lab file to change.
 
 - `data.fixBy` `compose_file`: fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing service,

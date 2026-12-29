@@ -69,7 +69,7 @@ function persistLive(input: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = judgeRecordedTenancy(input)
-  taps.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
+  taps.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

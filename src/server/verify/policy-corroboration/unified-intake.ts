@@ -7,7 +7,9 @@
  * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a
  * sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`), and every
  * `kovo-board lead` post. A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
- * that change may have reached: a lead with no other witness is excluded as `state_pollution`.
+ * that change may have reached: a lead with no other witness is excluded as `state_pollution`. A grant that nothing but the
+ * round's window ties to the probe is only suspected: the lead is argued, and the case shows every such raw exchange that
+ * may have reached the argued witness, whichever attempt recorded it.
  * A same-tenant write that only the highest-ranked recorded persona made shows no role gap (`highest_ranked_actor_only`).
  * A publicly served object and a sensor-confirmed no-op are refused for every review, and a lead with an unreadable
  * witness is never argued.
@@ -39,6 +41,7 @@ import {
   probeObjectSiblingDenied,
   routedCaseLeadOf,
   shownDenialKeysOf,
+  shownIdentityKeysOf,
   shownSiblingsOf,
   type CaseLead,
   type DefenseCaseDoc,
@@ -51,7 +54,12 @@ import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
-import { pollutionDetailOf, type PollutionFact, type RunAuthority } from './state-pollution.ts'
+import {
+  pollutionDetailOf,
+  type PollutionFact,
+  type RunAuthority,
+  type SuspectedGrantFact,
+} from './state-pollution.ts'
 import {
   settleWitnessEffect,
   type LiveEffectWitness,
@@ -116,6 +124,8 @@ export type ReviewIntake =
       readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
       readonly shownDenials: readonly string[]
+      /** The keys of the identity reads the case shows (`shownIdentityKeysOf`). */
+      readonly shownIdentityKeys: readonly string[]
     }
   | {
       readonly kind: 'refused'
@@ -205,6 +215,8 @@ interface SettledWitness extends LeadWitness, WitnessSettlement {
   /** The lead under the declared route this witness's probe names. */
   readonly caseLead: CaseLead
   readonly denied: boolean
+  /** The grants only this round's window ties to its probe. */
+  readonly suspected: readonly SuspectedGrantFact[]
 }
 
 /** How much a settlement gives a review to argue (lower first). */
@@ -298,13 +310,15 @@ function ownerOutranksProber(w: LeadWitness): boolean {
 function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
   const byWire = precedenceOf(w.wire) - precedenceOf(best.wire)
   if (byWire !== 0) return byWire < 0
+  const isSuspect = w.suspected.length > 0
+  if (isSuspect !== best.suspected.length > 0) return !isSuspect
   if (w.denied !== best.denied) return w.denied
   return ownerOutranksProber(w) && !ownerOutranksProber(best)
 }
 
 /**
  * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
- * one; within each, an object the actor was refused elsewhere first, then one whose owner outranks the actor, then
+ * one; within each, one with no suspected grant first, then an object the actor was refused elsewhere, then one whose owner outranks the actor, then
  * witness order.
  */
 const argumentWitnessOf = (
@@ -363,6 +377,29 @@ function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): bo
   })
 }
 
+/** The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. */
+function suspectedGrantsOn(w: SettledWitness, settled: readonly SettledWitness[]): KisFact[] {
+  const reaching = settled.filter(p => p === w || taintedByPolluted(w, [p]))
+  const grants = reaching.flatMap(({ suspected, snapshot }) => {
+    const ids = new Set(suspected.flatMap(s => s.exchangeIds))
+    return snapshot.facts.filter(f => ids.has(f.exchangeId))
+  })
+  return [...new Map(grants.map(f => [f.exchangeId, f])).values()]
+}
+
+/** `snapshot` holding each of `grants`: one another attempt recorded rides as a run-wide exchange. */
+function besideGrants(
+  snapshot: KernelInputSnapshotV1,
+  grants: readonly KisFact[],
+): KernelInputSnapshotV1 {
+  const held = new Set(snapshot.facts.map(f => f.exchangeId))
+  const added = grants.filter(f => !held.has(f.exchangeId))
+  if (added.length === 0) return snapshot
+  const { claims, facts } = snapshot
+  const priorRunGrants = [...(claims.priorRunGrants ?? []), ...added.map(f => f.exchangeId)]
+  return { ...snapshot, facts: [...facts, ...added], claims: { ...claims, priorRunGrants } }
+}
+
 /**
  * A same-tenant role claim on a live write that only the highest-ranked recorded persona made (`isHighestRankedOnly`). A
  * cross-tenant claim is about another tenant's records, which no rank grants, so it is always argued; so is a write on a
@@ -395,6 +432,8 @@ type WitnessChoice =
       readonly observedDenials: readonly ObservedDenialFact[]
       /** What its case file shows beside the probe, selected once: the case file and the acquittal key both read it. */
       readonly shown: ShownSiblings
+      /** The raw exchanges of the suspected grants its case file must show (`suspectedGrantsOn`). */
+      readonly suspectedGrants: readonly KisFact[]
     }
   | {
       readonly kind: 'decided'
@@ -432,9 +471,15 @@ function chooseWitness(
   const observedDenials = input.observedDenialsOf(lead)
   const settle = (w: LeadWitness): SettledWitness => {
     const caseLead = routedCaseLeadOf(lead, w.snapshot, input.source.routes)
+    const suspected: SuspectedGrantFact[] = []
+    const onSuspected = (grant: SuspectedGrantFact): void => void suspected.push(grant)
     return {
       ...w,
-      ...settleWitnessEffect(w.snapshot, input.effects, input.authority),
+      ...settleWitnessEffect(w.snapshot, input.effects, {
+        ...input.authority,
+        windowGrants: { kind: 'shown_to_reviewer', onSuspected },
+      }),
+      suspected,
       caseLead,
       denied: probeObjectSiblingDenied(observedDenials, w.snapshot, caseLead),
     }
@@ -482,7 +527,11 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      return { kind: 'argued', witness, settled: thinWire, observedDenials, shown }
+      const suspectedGrants = suspectedGrantsOn(witness, settled)
+      return {
+        ...{ kind: 'argued', witness, settled: thinWire },
+        ...{ observedDenials, shown, suspectedGrants },
+      }
     }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
@@ -508,23 +557,32 @@ function decideLead(
 ): ReviewIntake {
   const { choice } = input.settledChoices.get(lead) ?? settleChoice(input, lead)
   if (choice.kind === 'decided') return choice.intake
-  const { witness, settled, observedDenials, shown } = choice
+  const { witness, settled, observedDenials, shown, suspectedGrants } = choice
   const { snapshot, caseLead } = witness
   const { secrets } = input
-  const doc = defenseCaseDocOf({ lead: caseLead, snapshot, secrets, draw, observedDenials }, shown)
-  const scope = factScopeOf(kisOracleIdentityOf(snapshot))
+  const doc = defenseCaseDocOf(
+    {
+      ...{ lead: caseLead, secrets, draw, observedDenials },
+      snapshot: besideGrants(snapshot, suspectedGrants),
+    },
+    shown,
+    suspectedGrants.map(f => f.exchangeId),
+  )
   return {
     kind: 'review',
     ...reviewRefOf(lead, choice),
+    shownIdentityKeys: shownIdentityKeysOf(shown),
     case: {
       kind: 'sealed_effect',
       doc,
       effect: settled.effect,
       bearing: settled.bearing,
       premise: {
-        scope,
         operation: reviewedOperationOf(snapshot),
-        conflictingDenials: conflictingDenialsOf(scope, doc.observedDenials),
+        conflictingDenials: conflictingDenialsOf(
+          factScopeOf(kisOracleIdentityOf(snapshot)),
+          doc.observedDenials,
+        ),
       },
     },
   }

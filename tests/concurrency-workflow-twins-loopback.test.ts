@@ -25,7 +25,12 @@ import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 
 type Handler = (
   req: IncomingMessage,
@@ -88,7 +93,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
             origin: server.origin,
             containerName: connection.container,
             fsSentinel: { kind: 'not_armed' },
-            connections: [connection],
+            sql: testForkSql(connection),
           },
           dispose,
         ),

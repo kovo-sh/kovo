@@ -125,6 +125,10 @@ function computer(t, { labsMs, running }) {
       mkdir: async () => {},
       chmod: async () => {},
       writeFile: async (path, text) => void files.set(path, text),
+      rename: async (from, to) => {
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
       rm: async path => void files.delete(path),
     },
     exec: async (cmd, args, options) => {

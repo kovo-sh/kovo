@@ -12,10 +12,10 @@ import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { existingLabVolumes } from './lab-boot-diagnostics.mjs'
-import { labDnsNames } from './lab-compose-policy.mjs'
 import { runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { lastLine } from './lab-network.mjs'
-import { COMPLETED, completedOneShot, keepsDataInMemory, ONE_SHOT_LABEL, onceSeeds, oneShotServices } from './lab-oneshot.mjs'
+import { completedOneShot, keepsDataInMemory, ONE_SHOT_LABEL, onceSeeds, oneShotServices } from './lab-oneshot.mjs'
+import { hostsIn, serviceLinks, writtenBy } from './lab-seed-reach.mjs'
 import { DB_VOLUME, STORAGE_VOLUME } from './lab-supabase.mjs'
 import { SERVICES as SUPABASE_SERVICES } from './lab-supabase-names.mjs'
 
@@ -37,33 +37,8 @@ const SEED_DATA_LABEL = 'sh.kovo.one-shot-data'
 
 const recordFile = (/** @type {string} */ home, /** @type {string} */ project) => join(home, 'labs', `${project}.seeded`)
 
-/** Every name `next` leads to from `from`, without it. @param {string} from @param {(name: string) => string[]} next */
-function reached(from, next) {
-  const seen = new Set(next(from))
-  // A set visits what is added to it meanwhile.
-  for (const name of seen) for (const other of next(name)) seen.add(other)
-  seen.delete(from)
-  return seen
-}
-
-/** What a service is told in its settings, lower case. @param {any} service @returns {string[]} */
-const settings = service =>
-  [Object.values(service.environment ?? {}), service.command ?? [], service.entrypoint ?? []].flat()
-    .map(value => String(value ?? '').toLowerCase())
-
-/** The hosts in the addresses (`<scheme>://<host>`, `<host>:<port>`) among `texts`. @param {string[]} texts */
-const hostsIn = texts =>
-  new Set(texts.flatMap(text => text.split(/[\s,]+/)).flatMap(word => {
-    const port = /^([a-z0-9._-]+):\d+$/.exec(word)
-    return port !== null ? [port[1]] : URL.canParse(word) ? [new URL(word).hostname] : []
-  }))
-
-/** Everything in `texts` that could be a host. @param {string[]} texts */
-const wordsIn = texts => new Set(texts.flatMap(text => text.split(/[^a-z0-9._-]+/)))
-
 /**
- * The volumes a seed fills: those of every service it can write to. That is each one it waits for or names in its settings, theirs
- * in turn, and one that nothing in the lab file connects to anything. A service that starts after the seed ended is none. One without a
+ * The volumes a seed fills: those of every service it can write to ({@link writtenBy}). One without a
  * named volume is only in between when it leads to one with a volume; else it may hold the data itself, and a start can lose that.
  * To be in between takes a `depends_on` or an address: a mere word (`POSTGRES_USER: web`) may be a service's name by chance.
  * @param {string} project @param {SeedModel} model @param {string} seed @param {Supabase} supabase @returns {SeedData}
@@ -77,18 +52,7 @@ function seedData(project, model, seed, supabase) {
   const mounts = name => (services[name].volumes ?? []).filter(mount => mount.type === 'volume' && mount.read_only !== true)
   const kept = name => mounts(name).flatMap(mount => (mount.source && !inMemory(mount.source) ? [mount.source] : []))
 
-  const dns = new Map(names.map(name => [name, labDnsNames(name, services[name]).map(known => known.dns.toLowerCase())]))
-  const waitsFor = name => Object.keys(services[name].depends_on ?? {}).filter(other => names.includes(other))
-  const named = (/** @type {Set<string>} */ hosts) => names.filter(name => dns.get(name)?.some(known => hosts.has(known)))
-  /** @type {Map<string, string[]>} */
-  const surely = new Map(names.map(name => [name, [...waitsFor(name), ...named(hostsIn(settings(services[name])))]]))
-  /** @type {Map<string, string[]>} */
-  const maybe = new Map(names.map(name => [name, [...waitsFor(name), ...named(wordsIn(settings(services[name])))]]))
-  const waiting = name => names.filter(other => waitsFor(other).includes(name))
-  const afterSeed = waiting(seed).filter(name => services[name].depends_on[seed].condition === COMPLETED)
-  const late = new Set(afterSeed.flatMap(name => [name, ...reached(name, waiting)]))
-  const edges = (/** @type {Map<string, string[]>} */ of) => name => (of.get(name) ?? []).filter(other => !late.has(other))
-
+  const { written, further } = writtenBy(services, serviceLinks(services), oneShots, seed)
   const keepers = names.filter(name => !oneShots.has(name))
   const volumes = [...new Set(keepers.flatMap(kept)), ...(supabase.kind === 'on' ? [DB_VOLUME, STORAGE_VOLUME] : [])].sort()
   const known = (/** @type {string[]} */ sources) => ({
@@ -106,15 +70,10 @@ function seedData(project, model, seed, supabase) {
     return { kind: 'undecided', reason }
   }
 
-  const reach = reached(seed, edges(maybe))
-  const alone = name => maybe.get(name)?.length === 0 && !names.some(other => other !== name && maybe.get(other)?.includes(name))
-  const written = keepers.filter(name => !late.has(name) && (reach.has(name) || alone(name)))
   const supabaseHosts = supabase.kind === 'on' ? [supabase.alias.toLowerCase(), ...SUPABASE_SERVICES.map(service => service.name)] : []
-  const toSupabase = name => [...hostsIn(settings(services[name]))].some(host => supabaseHosts.includes(host))
-  const between = name => {
-    const further = [...reached(name, edges(surely))]
-    return [name, ...further].some(toSupabase) || further.some(other => keepers.includes(other) && kept(other).length > 0)
-  }
+  const toSupabase = name => [...hostsIn(services[name])].some(host => supabaseHosts.includes(host))
+  const between = name =>
+    [name, ...further(name)].some(toSupabase) || further(name).some(other => keepers.includes(other) && kept(other).length > 0)
   /** Why a start can lose what this service holds, or null. @param {string} name @returns {string | null} */
   const doubt = name => {
     if (keepsDataInMemory(services[name]) || mounts(name).some(mount => mount.source && inMemory(mount.source)))

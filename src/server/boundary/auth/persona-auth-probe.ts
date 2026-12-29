@@ -33,8 +33,11 @@ import {
   checkGrant,
   checksUnderWay,
   checkWireOf,
+  describeTried,
   noAnswerInTime,
   sendCheck,
+  triedCredentials,
+  withCheckSessions,
 } from './persona-check-ask.ts'
 import type { CheckScope, PendingCheck } from './persona-check-ask.ts'
 import {
@@ -43,6 +46,7 @@ import {
   resolveSameOriginRedirectPath,
 } from './persona-check-request.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { isJarBudgetExhausted } from '../transport/broker-jar-policy.ts'
 import {
   describeHeldSession,
   describeLoginAdapter,
@@ -180,7 +184,9 @@ export async function testPersonaAuth(
     })
   try {
     const result = await checksUnderWay.track(input.personaId, () =>
-      probePersonaAuth(storage, broker, input, named, check, personaAuth),
+      withCheckSessions(broker, name =>
+        probePersonaAuth(storage, broker, input, named, check, personaAuth, name),
+      ),
     )
     if (result.stillGoodAt === null)
       record(result.outcome, result.path, result.status, stillUndecided(result, check))
@@ -194,11 +200,17 @@ export async function testPersonaAuth(
       )
     return result
   } catch (err) {
-    // A tripped kill switch says nothing about the account; any other error is a sign-in that did not work.
-    if (!(err instanceof KillSwitchTrippedError)) record('failed', check.request.path, null, null)
+    // Kovo stopping itself says nothing about the account; any other error is a sign-in that did not work.
+    if (!stoppedByKovo(err)) record('failed', check.request.path, null, null)
+    // The code tells the CLI that the account's sign-in address and password are not in question.
+    if (isJarBudgetExhausted(err)) throw new Error(`SESSION_LIMIT: ${err.message}`, { cause: err })
     throw err
   }
 }
+
+/** A tripped kill switch, or Kovo's own limit on sessions: the check ends there, with no verdict. */
+const stoppedByKovo = (err: unknown): boolean =>
+  err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
 
 /**
  * The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. A check that an
@@ -222,6 +234,7 @@ async function probePersonaAuth(
   named: PersonaCheckRequest | undefined,
   check: PendingCheck,
   personaAuth: PersonaAuthManager | undefined,
+  name: string,
 ): Promise<PersonaAuthTestResult> {
   const project = storage.project(input.projectId)
   const tenantId = project.tenantId ?? null
@@ -259,7 +272,7 @@ async function probePersonaAuth(
   const ksBound = ks.bindSignal(new AbortController().signal, tenantId)
   const scope: CheckScope = {
     ...{ storage, broker, project, resolved, persona, origin, request, check },
-    checkPage,
+    ...{ checkPage, name },
     signal: ksBound.signal,
   }
   try {
@@ -313,7 +326,7 @@ async function checkHeldSession(scope: CheckScope): Promise<PersonaAuthTestResul
     return result.outcome === 'ok' || result.outcome === 'rate_limited' ? result : null
   } catch (err) {
     broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
-    if (err instanceof KillSwitchTrippedError || signal.aborted) throw err
+    if (stoppedByKovo(err) || signal.aborted) throw err
     if (scope.check.unanswered !== null) throw err
     // The held session could not even be sent (for example an unresolved header capture): a fresh one repairs it.
     const reason = err instanceof Error ? err.message : String(err)
@@ -435,7 +448,7 @@ async function checkOnPageGet(
       return { ...result, authHint: `${why} · ${result.authHint}` }
     } catch (err) {
       broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
-      if (err instanceof KillSwitchTrippedError) throw err
+      if (stoppedByKovo(err)) throw err
       const reason = err instanceof Error ? err.message : String(err)
       console.info(
         JSON.stringify({
@@ -617,7 +630,7 @@ async function checkSession(
         hints.push(...[describeMadeUp(nobody, method, page)].filter(hint => hint !== null))
       }
     } catch (err) {
-      if (err instanceof KillSwitchTrippedError || ks.isActive(tenantId)) {
+      if (stoppedByKovo(err) || ks.isActive(tenantId)) {
         ks.assertAllowed(tenantId)
         throw err
       }
@@ -637,6 +650,10 @@ async function checkSession(
           ? 'signed-in'
           : `Authenticated ${method} accepted (${res.mediaType || 'ok'})`,
       )
+    } else if (res.status === 401 && session.kind !== 'stored') {
+      // What was sent and what came back; a cause is not to be had from a refusal.
+      const tried = describeTried(triedCredentials(scope, effectivePath, res))
+      hints.push(tried ?? 'The app answered HTTP 401')
     } else if (res.status === 401 || res.status === 403) {
       hints.push('Rejected with auth error — verify credentials or session freshness')
     } else {

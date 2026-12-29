@@ -32,7 +32,6 @@
       "spawns",
       "slow"
     ],
-    "tests/flake-rows-host-load.test.ts": [],
     "tests/gate-build-reuse.test.ts": [
       "spawns"
     ],
@@ -51,9 +50,6 @@
       "slow"
     ],
     "tests/kernel-evidence-firewall-ts7-parity.test.ts": [
-      "spawns"
-    ],
-    "tests/kernel-post-review-closure-diff-scope.test.ts": [
       "spawns"
     ],
     "tests/kovo-dispatch-worker-exec-inbox.test.ts": [

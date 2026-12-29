@@ -156,7 +156,7 @@ describe('field-allowlist and request-token twins under a reviewer that always c
       })
 })
 
-test('kovo-board lead echoes the resolved scope and refuses no oracle', () => {
+test('kovo-board lead refuses no oracle and claims no review scope for it', () => {
   const { board } = factBoundBoard()
   const host: BoardLeadHost = {
     repoRoot: () => null,
@@ -167,11 +167,9 @@ test('kovo-board lead echoes the resolved scope and refuses no oracle', () => {
     const argv = ['lead', 'src', '--route', 'PATCH /items/:id', ...oracle, `claim ${oracle[1]}`]
     const out = runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
     assert.equal(out.exitCode, 0, out.text)
-    return /; reviewed_as=(.*)$/.exec(out.text)?.[1]
+    return out.text
   }
-  assert.equal(lead(), 'access_control and not_access_control (no --oracle)')
-  assert.equal(lead('--oracle', 'nonsense'), 'access_control and not_access_control')
-  assert.equal(lead('--oracle', 'bola'), 'access_control')
-  assert.equal(lead('--oracle', 'mass_assignment'), 'not_access_control')
-  assert.equal(lead('--oracle', 'deserialization'), 'not_access_control')
+  const posted = [[], ...['nonsense', 'bola', 'mass_assignment'].map(id => ['--oracle', id])]
+  for (const [i, oracle] of posted.entries())
+    assert.equal(lead(...oracle), `posted lead #${i + 1} for area src`)
 })

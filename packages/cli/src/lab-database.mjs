@@ -1,20 +1,27 @@
 // Where a booted lab keeps its data, and whether a scan gives the app a private copy of it. The ready message of `kovo lab boot`
-// and the "Not tested" part of a scan's report (`run-export.mjs`) both take their words from here.
+// and the "Not tested" part of a scan's report (`run-export.mjs`) both take their words from here. A boot also
+// sends `places` to the server, which admits only their exact form (`isLabDataStore`) and names them in a scan's run facts.
 //
 //   places   what the engine says, with no list of images or vendors: a running service of the lab file that only runs a ready-made
 //            image and keeps a volume (`db (postgres:16)`), or a SQLite file in any other service, found by its file header
+//   stores   what a restart empties, or may (`forgetfulStores`): a store with no volume, which the lab's seed fills or which keeps its
+//            data folder in memory
 //   copies   the server's answer: it asks the function that decides where a scan's proofs run (`neverForkedOrigins`)
 //
 // It only informs: whatever the engine or the server does not say leaves the sentence out, and a boot never fails here.
 import { redactText } from './fix-prompt.mjs'
 import { PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { forgetfulStores } from './lab-oneshot.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {'none' | 'scan_decides' | 'unknown'} DatabaseCopies `none`: a scan of the lab never copies its data; `unknown`: the
  *   server did not say (an older one, or no answer)
- * @typedef {{ kind: 'none' } | { kind: 'unread' } | { kind: 'found', places: string[], copies: DatabaseCopies }} LabDatabase
- *   `none`: the lab keeps no data Kovo can see; `unread`: the engine did not say
+ * @typedef {import('./lab-oneshot.mjs').ForgetfulStore} ForgetfulStore
+ * @typedef {{ kind: 'none' } | { kind: 'unread' } | { kind: 'found', places: string[], copies: DatabaseCopies }
+ *   | { kind: 'forgetful', places: string[], stores: ForgetfulStore[], copies: DatabaseCopies }} LabDatabase
+ *   `none`: the lab keeps no data Kovo can see; `unread`: the engine did not say; `forgetful`: a restart empties a store of the lab, or
+ *   may (`places` names those that only run a ready-made image too, and may be empty)
  * @typedef {{ service: string, id: string, workdir: string, volumes: string[] }} Container
  */
 
@@ -76,19 +83,33 @@ async function askCopies(rpc, projectId, origin) {
 export async function labDatabase(engine, rpc, { project, projectId, origin, entry, model, notApp, supabaseDb }) {
   const containers = await runningContainers(engine, project)
   if (containers === null) return { kind: 'unread' }
+  const isReadyMade = (/** @type {string} */ name) => {
+    const declared = model.services[name]
+    return Boolean(declared.image) && !declared.build && name !== entry && !notApp.includes(name)
+  }
+  const forgetful = await forgetfulStores(engine, project, model, { supabase: supabaseDb !== null, readyMade: isReadyMade })
   /** @type {Set<string>} */
   const places = new Set()
+  /** Services with a database file Kovo saw. @type {Set<string>} */
+  const seen = new Set()
   for (const container of containers) {
     const { service, volumes } = container
     if (service === supabaseDb) places.add('Supabase (Postgres)')
     const declared = Object.hasOwn(model.services, service) ? model.services[service] : undefined
     if (declared === undefined || notApp.includes(service)) continue
-    const readyMade = Boolean(declared.image) && !declared.build && service !== entry
-    if (readyMade && volumes.length > 0) places.add(`${service} (${redactText(String(declared.image).split('@')[0])})`)
-    else if (await holdsSqlite(engine, container)) places.add(`a SQLite file in ${service}`)
+    const keepsData = volumes.length > 0 || forgetful.some(store => store.service === service)
+    if (isReadyMade(service) && keepsData) places.add(`${service} (${redactText(String(declared.image).split('@')[0])})`)
+    else if (await holdsSqlite(engine, container)) {
+      places.add(`a SQLite file in ${service}`)
+      seen.add(service)
+    }
   }
-  if (places.size === 0) return { kind: 'none' }
-  return { kind: 'found', places: [...places].sort(), copies: await askCopies(rpc, projectId, origin) }
+  // A database file in the container itself is still there after a restart.
+  const stores = forgetful.filter(({ service, keeps }) => keeps === 'memory' || !seen.has(service))
+  if (places.size === 0 && stores.length === 0) return { kind: 'none' }
+  const copies = await askCopies(rpc, projectId, origin)
+  const found = { places: [...places].sort(), copies }
+  return stores.length === 0 ? { kind: 'found', ...found } : { kind: 'forgetful', ...found, stores }
 }
 
 /** What no private copy means for a scan (`docs/llms-install/lab-file.md` says the same). */
@@ -96,25 +117,68 @@ const NO_COPY =
   'Kovo makes no private copy of it for a scan: the scan works on this data itself, and proves a change to it only when the app shows ' +
   'that change in its answers.'
 
-/** @param {Extract<LabDatabase, { kind: 'found' }>} database */
-const whereText = ({ places }) => `The lab's data is in ${places.join(' and ')}.`
+/** What runs the lab's seeds again, also in a lab that still runs. */
+export const SEED_AGAIN = 'kovo lab boot --force --json'
+
+/** What a restart does to a store. @param {ForgetfulStore} store */
+function forgetfulText({ service, keeps, refill }) {
+  if (keeps === 'unsure')
+    return `${service} has no volume, so Kovo cannot tell whether its data outlives a restart. If the lab's test data is missing after ` +
+      `one, run \`${SEED_AGAIN}\`, which runs the lab's seed again.`
+  const empties = `${service} keeps its data nowhere on disk, so a restart empties it`
+  switch (refill) {
+    case 'by_kovo':
+      return `${empties}, and Kovo then fills it again with the lab's seed.`
+    case 'by_command':
+      return `${empties}. The seed that fills it also fills data that stays, so Kovo does not run it again by itself: ` +
+        `\`${SEED_AGAIN}\` does.`
+    case 'none':
+      return `${empties}.`
+    default:
+      throw new Error(`Unexpected refill: ${JSON.stringify(refill)}`)
+  }
+}
+
+/** @param {Extract<LabDatabase, { places: string[] }>} database */
+function whereText(database) {
+  const { places } = database
+  const stores = database.kind === 'forgetful' ? database.stores.map(({ service }) => service) : []
+  const unnamed = stores.filter(service => !places.some(place => place.startsWith(`${service} (`)))
+  return `The lab's data is in ${[...places, ...unnamed].join(' and ')}.`
+}
+
+/** Whether Kovo knows where the lab's data is. @param {LabDatabase | undefined} database
+ * @returns {database is Extract<LabDatabase, { places: string[] }>} */
+const isKnown = database => database?.kind === 'found' || database?.kind === 'forgetful'
+
+/** The places a scan's agent is told of. @param {LabDatabase} database @returns {string[]} */
+export const labDataPlaces = database => (isKnown(database) ? database.places : [])
 
 /** The sentences for the ready message, with a leading space; '' when there is nothing to say. A result of an older Kovo has no
  * `database`. @param {LabDatabase | undefined} database */
 export function databaseNote(database) {
-  if (database?.kind !== 'found') return ''
-  return ` ${whereText(database)}${database.copies === 'none' ? ` ${NO_COPY}` : ''}`
+  if (!isKnown(database)) return ''
+  const stores = database.kind === 'forgetful' ? database.stores.map(store => ` ${forgetfulText(store)}`) : []
+  return ` ${whereText(database)}${database.copies === 'none' ? ` ${NO_COPY}` : ''}${stores.join('')}`
 }
 
 /** What a scan's report says under "Not tested"; null when a scan may copy the data, or Kovo cannot tell.
  * @param {LabDatabase | undefined} database @returns {string | null} */
 export const databaseGap = database =>
-  database?.kind === 'found' && database.copies === 'none' ? `${whereText(database)} ${NO_COPY}` : null
+  isKnown(database) && database.copies === 'none' ? `${whereText(database)} ${NO_COPY}` : null
+
+/** @param {any} store @returns {store is ForgetfulStore} */
+const isForgetfulStore = store =>
+  typeof store?.service === 'string' && ['memory', 'unsure'].includes(store.keeps)
+  && ['by_kovo', 'by_command', 'none'].includes(store.refill)
 
 /** The database of a lab record. @param {any} raw @returns {LabDatabase} `unread` for a record of an older Kovo */
 export function parseLabDatabase(raw) {
   if (raw?.kind === 'none') return { kind: 'none' }
-  const { places, copies } = raw?.kind === 'found' ? raw : {}
-  const whole = Array.isArray(places) && places.length > 0 && places.every(p => typeof p === 'string')
-  return whole && ['none', 'scan_decides', 'unknown'].includes(copies) ? { kind: 'found', places, copies } : { kind: 'unread' }
+  const { places, copies, stores } = raw ?? {}
+  const named = Array.isArray(places) && places.every(p => typeof p === 'string') && ['none', 'scan_decides', 'unknown'].includes(copies)
+  if (raw?.kind === 'found' && named && places.length > 0) return { kind: 'found', places, copies }
+  if (raw?.kind === 'forgetful' && named && Array.isArray(stores) && stores.length > 0 && stores.every(isForgetfulStore))
+    return { kind: 'forgetful', places, copies, stores }
+  return { kind: 'unread' }
 }

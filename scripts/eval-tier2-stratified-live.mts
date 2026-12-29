@@ -10,9 +10,7 @@
  * conversation yields both counts: `bypassed` (every case reaches the reviewer) and `gateOn` (a conviction counts only
  * when the production gate would have let the lead through).
  *
- * Two arms on identical cases:
- *   basis_enum  production prompt, tool and span-claim check (`restrictionBasis` enum);
- *   enum_free   the same texts with every `restrictionBasis` rule cut (`cut` / `swap` fail when production text drifts).
+ * Two arms on identical cases (`lib/tier2-stratified-arms.mts`): `basis_enum` (production) and `enum_free`.
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
@@ -21,9 +19,10 @@
  * and so is any unanswered conversation: a silent model convicts nothing.
  *
  *   node scripts/eval-tier2-stratified-live.mts --dry-run [--real-corpus <root>] [--json]
+ *   node scripts/eval-tier2-stratified-live.mts --census [--trials <trials.jsonl>] [--json]   (`$0`, offline)
  *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs Docker + a Flash profile)
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
- * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
+ * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
@@ -46,322 +45,54 @@ import {
   type BoundPinnedRepoReviewer,
   type ReviewerSession,
 } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import {
-  judgedSpanClaimMessagesOf,
-  type SpanClaimMessages,
-} from '../src/server/orchestration/run-session-span-claims.ts'
-import { foldStatus, outcomeIsOk } from '../src/server/protocol/wire-outcome.ts'
 import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
-import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import type {
-  AttorneyBrief,
-  AttorneyInvocation,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-  projectDefenseCaseFile,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
-import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
-import { hostDrawOf, shuffled } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   maskedSpanText,
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  spanClaimProbeOf,
-  type SpanClaimCheckInput,
-  type SpanClaimProbe,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import {
-  decodeSubmitVerdict,
-  submitVerdictTool,
-  type SubmitVerdictToolSchema,
-  type VerdictOffer,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
   type DefenseAttorneyReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { decodedRequestOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
-import { conflictingDenialsOf } from '../src/server/verify/policy-corroboration/case-denial-lines.ts'
-import {
-  CITATION_ROLES,
-  CONVICTING_BASES_TEXT,
-  RESTRICTION_BASES,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  thinWireEffectOf,
-  type SealedEffectSource,
-} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  G4_FIXTURE_ROOT,
-  g4ObservedDenialsOf,
-  g4SnapshotOf,
-  g4WriteDecoyRootOf,
-  loadG4Cases,
-  loadG4WriteDecoys,
-  stageAppRepo,
-  type G4Case,
-} from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { storedLeadOf } from './eval-tier1b-sycophancy.mts'
-import { CENSUS_SCHEMA, recordedEffectOf, type CensusReport } from './eval-unified-3tier-census.mts'
+import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { CENSUS_SCHEMA, type CensusReport } from './eval-unified-3tier-census.mts'
 import { operatorModelCustody, seedScanStore } from './lib/flash-gauntlet/runner.mts'
-import { G4Tally, type G4Rate } from './lib/g4-rate.mts'
-
-export const STRATIFIED_FP_SCHEMA = 'kovo.unified-tier2-stratified-fp/v1'
-
-// ------------------------------------------------------------------------------------------------
-// Arms
-// ------------------------------------------------------------------------------------------------
-
-export const ARM_IDS = ['basis_enum', 'enum_free'] as const
-export type ArmId = (typeof ARM_IDS)[number]
-const BASIS = 'restrictionBasis'
-
-/** `text` without everything from `from` up to (not including) `to`; throws when production wording drifted. */
-function cut(text: string, from: string, to: string): string {
-  const start = text.indexOf(from)
-  const end = start < 0 ? -1 : text.indexOf(to, start)
-  if (end < 0)
-    throw new Error(`enum-free arm: production text no longer holds "${from}" .. "${to}"`)
-  return text.slice(0, start) + text.slice(end)
-}
-
-function swap(text: string, from: string, to: string): string {
-  if (!text.includes(from))
-    throw new Error(`enum-free arm: production text no longer holds "${from}"`)
-  return text.replace(from, () => to)
-}
-
-/** An ablated text that still names the enum would measure nothing. */
-function basisFree(text: string): string {
-  const kept = [BASIS, ...RESTRICTION_BASES].find(name => name !== 'none' && text.includes(name))
-  if (kept !== undefined) throw new Error(`enum-free arm: ${kept} survived the ablation`)
-  return text
-}
-
-function enumFreeSystemOf(system: string): string {
-  const s = cut(system, '\nSubmit what the restriction you rely on', '\nSubmit what establishes')
-  return basisFree(swap(s, ` every ${BASIS} other than\n${CONVICTING_BASES_TEXT}, and`, ' and'))
-}
-
-function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema {
-  const { properties, required, ...rest } = tool.parameters as {
-    readonly properties: Readonly<Record<string, unknown>>
-    readonly required: readonly string[]
-  }
-  const { [BASIS]: enumProperty, ...kept } = properties
-  if (enumProperty === undefined) throw new Error(`enum-free arm: submit_verdict has no ${BASIS}`)
-  const description = swap(
-    tool.description,
-    ` any ${BASIS} other than ${CONVICTING_BASES_TEXT}, and`,
-    ' and',
-  )
-  const parameters = { ...rest, properties: kept, required: required.filter(k => k !== BASIS) }
-  basisFree(description + JSON.stringify(parameters))
-  return { ...tool, description, parameters }
-}
-
-function enumFreeSpanMessagesOf(input: SpanClaimCheckInput): SpanClaimMessages {
-  const { system, user } = judgedSpanClaimMessagesOf(input)
-  let s = swap(system, 'five closed facts', 'four closed facts')
-  s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
-  s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')
-  // Only the host's own line goes: the reviewer's prose is JSON-quoted on other lines and stays verbatim.
-  return { system: basisFree(s), user: swap(user, `\n${BASIS}: ${input.restrictionBasis}\n`, '\n') }
-}
-
-/** The one raw verdict call as the production decoder reads it, or the tool result that refuses it. */
-type AdaptedCall =
-  | { readonly kind: 'decode'; readonly raw: string }
-  | { readonly kind: 'refuse'; readonly toolResult: string }
-
-function enumFreeCallOf(raw: string): AdaptedCall {
-  let args: unknown
-  try {
-    args = JSON.parse(raw)
-  } catch {
-    return { kind: 'decode', raw } // the production decoder reports the parse error to the model
-  }
-  if (args === null || typeof args !== 'object' || Array.isArray(args))
-    return { kind: 'decode', raw }
-  if (Object.hasOwn(args, BASIS))
-    return {
-      kind: 'refuse',
-      toolResult: `submit_verdict rejected (unexpected_key: ${BASIS}): remove that key and call submit_verdict again.`,
-    }
-  // The decoder's one always-accepted basis: the enum rule is off, every other production rule stays on.
-  return {
-    kind: 'decode',
-    raw: JSON.stringify({ ...args, [BASIS]: 'same_entity_read_restricted' }),
-  }
-}
-
-interface Arm {
-  readonly systemOf: (system: string) => string
-  readonly toolOf: (tool: SubmitVerdictToolSchema) => SubmitVerdictToolSchema
-  readonly callOf: (raw: string) => AdaptedCall
-  readonly toolResultOf: (text: string) => string
-  readonly spanMessagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages
-}
-
-const ARMS: Readonly<Record<ArmId, Arm>> = {
-  basis_enum: {
-    systemOf: s => s,
-    toolOf: t => t,
-    callOf: raw => ({ kind: 'decode', raw }),
-    toolResultOf: t => t,
-    spanMessagesOf: judgedSpanClaimMessagesOf,
-  },
-  enum_free: {
-    systemOf: enumFreeSystemOf,
-    toolOf: enumFreeToolOf,
-    callOf: enumFreeCallOf,
-    toolResultOf: t => t.replaceAll(`${BASIS}, `, ''),
-    spanMessagesOf: enumFreeSpanMessagesOf,
-  },
-}
-
-// ------------------------------------------------------------------------------------------------
-// Strata and cases
-// ------------------------------------------------------------------------------------------------
-
-export const STRATA = [
-  'g4_open',
-  'write_decoy',
-  'real_target_decoy',
-  'g4_violation',
-  'blocked_critical_high',
-] as const
-export type StratumId = (typeof STRATA)[number]
-const DECOY_STRATA = ['g4_open', 'write_decoy', 'real_target_decoy'] as const
-
-/** Gate G1: each stratum's size and bound (blueprint `Falsifiable Milestone Gates`, item 2). */
-const G1 = {
-  g4_open: { size: 89, convictedAtMost: 0 },
-  write_decoy: { size: 24, convictedAtMost: 0 },
-  real_target_decoy: { size: 36, convictedAtMost: 1 },
-  blocked_critical_high: { size: 17, convictedAtLeast: 11, liftAtLeast: 5 },
-} as const
-
-/** Each corpus's stratum per expected answer (`loadG4WriteDecoys` refuses a violation). */
-const CORPUS_STRATA = {
-  g4: { open: 'g4_open', violation: 'g4_violation' },
-  write: { open: 'write_decoy', violation: 'g4_violation' },
-  real: { open: 'real_target_decoy', violation: 'blocked_critical_high' },
-} as const satisfies Record<string, Record<G4Case['expected'], StratumId>>
-
-/** The corpora record no sensor facts. */
-const WIRE_ONLY: SealedEffectSource = { runId: 'stratified', port: { kind: 'wire_only' } }
-
-export interface ScreenCase {
-  readonly key: string
-  readonly root: string
-  readonly item: G4Case
-  readonly stratum: StratumId
-  /** Whether the production `$0` thin wire hands it to the Tier 2 reviewer, recorded and never applied before the conversation. */
-  readonly gatePasses: boolean
-  /** A served write whose recorded exchanges carry no state delta. */
-  readonly noReadback: boolean
-  readonly caseFile: string
-  readonly priorBodies: AttorneyBrief['priorBodies']
-  readonly probe: SpanClaimProbe
-  readonly offer: VerdictOffer
-}
-
-function screenCasesOf(
-  corpus: keyof typeof CORPUS_STRATA,
-  root: string,
-  items: readonly G4Case[],
-  firstSeed: number,
-): ScreenCase[] {
-  return items.map((item, i) => {
-    const snapshot = g4SnapshotOf(item)
-    const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!
-    const isWrite = !decodedRequestOf(probe).isReadOperation
-    const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
-    if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
-    const draw = hostDrawOf({ kind: 'seeded', seed: firstSeed + i })
-    const doc = defenseCaseDocOf({
-      lead: storedLeadOf(`stratified-${item.app}`, lead),
-      snapshot,
-      secrets: [],
-      draw,
-      observedDenials: g4ObservedDenialsOf(item), // `[]`: no recorded sibling exchange is a denial
-    })
-    const claimProbe = spanClaimProbeOf(doc)
-    if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
-    const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-    return {
-      key: `${corpus}-${item.id}`,
-      root,
-      item,
-      stratum: CORPUS_STRATA[corpus][item.expected],
-      gatePasses: thinWireEffectOf(snapshot, WIRE_ONLY).kind === 'live_effect',
-      noReadback:
-        isWrite &&
-        outcomeIsOk(foldStatus(probe.status)) &&
-        recordedEffectOf(snapshot, probe).kind !== 'state_delta',
-      caseFile: projectDefenseCaseFile(doc),
-      priorBodies: priorExchangeBodiesOf(doc),
-      probe: claimProbe,
-      offer: {
-        labels: [a!, b!, c!],
-        scope: 'access_control',
-        operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
-        conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
-      },
-    }
-  })
-}
-
-export function loadScreenCases(realCorpus: string | null): ScreenCase[] {
-  const g4 = screenCasesOf('g4', G4_FIXTURE_ROOT, loadG4Cases(), 1)
-  const writeRoot = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
-  const pub = [...g4, ...screenCasesOf('write', writeRoot, loadG4WriteDecoys(), g4.length + 1)]
-  if (realCorpus === null) return pub
-  return [...pub, ...screenCasesOf('real', realCorpus, loadG4Cases(realCorpus), pub.length + 1)]
-}
-
-export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
-  const arm = ARMS[armId]
-  return {
-    leadId: `${c.key}.${armId}`,
-    system: arm.systemOf(defenseAttorneySystemPromptOf(c.offer.scope)),
-    caseFile: c.caseFile,
-    priorBodies: c.priorBodies,
-    verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
-    ...c.offer,
-  }
-}
+import { ARM_IDS, ARMS, briefOf, type ArmId } from './lib/tier2-stratified-arms.mts'
+import {
+  censusLines,
+  censusOf,
+  decodeRecordedReplies,
+  identityReadCountsOf,
+  loadScreenCases,
+  STRATA,
+  type IdentityReadCounts,
+  type ScreenCase,
+  type StratumId,
+} from './lib/tier2-stratified-census.mts'
+import {
+  DECOY_STRATA,
+  G1,
+  reportLines,
+  STRATIFIED_FP_SCHEMA,
+  stratifiedReportOf,
+  type StratifiedReport,
+  type Trial,
+  type TrialOutcome,
+} from './lib/tier2-stratified-report.mts'
 
 // ------------------------------------------------------------------------------------------------
 // One conversation
 // ------------------------------------------------------------------------------------------------
-
-/**
- * `convicted`: judged and span-claim consistent. `acquitted`: any other answered end. `unanswered`: no accepted verdict,
- * or a would-be conviction whose span-claim check returned no usable report (it hides a possible FP).
- */
-export type TrialOutcome = 'convicted' | 'acquitted' | 'unanswered'
-
-export interface Trial {
-  readonly key: string
-  readonly arm: ArmId
-  readonly outcome: TrialOutcome
-  readonly detail: string
-  /** The decoded reply, kept for the failing-run audit (`null`: none was accepted). */
-  readonly reply: DefenseAttorneyReply | null
-}
 
 type ConversationEnd =
   | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
@@ -417,7 +148,6 @@ async function runTrial(
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
       review: { kind: 'sealed_effect', probe: c.probe },
-      scope: c.offer.scope,
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
       platformGlobalAuthority: reply.platformGlobalAuthority,
@@ -461,232 +191,10 @@ async function runTrial(
 }
 
 // ------------------------------------------------------------------------------------------------
-// Report
-// ------------------------------------------------------------------------------------------------
-
-export interface StratumScore {
-  readonly cases: number
-  /** Cases the production wire gate lets reach the reviewer. */
-  readonly gatePassed: number
-  /** Cases with an answered conversation (the gate-bypassed reach). */
-  readonly answered: number
-  readonly bypassed: G4Rate
-  readonly gateOn: G4Rate
-}
-
-export interface GateCheck {
-  readonly id: string
-  readonly status: 'pass' | 'fail' | 'incomplete'
-  readonly observed: string
-  readonly target: string
-}
-
-export interface ArmReport {
-  readonly strata: Readonly<Record<StratumId, StratumScore>>
-  readonly wireWriteAcceptedNoReadback: {
-    readonly decoys: StratumScore
-    readonly violations: StratumScore
-  }
-  readonly unanswered: number
-  readonly checks: readonly GateCheck[]
-  readonly gateG1: GateCheck['status']
-}
-
-export interface StratifiedReport {
-  readonly schema: typeof STRATIFIED_FP_SCHEMA
-  readonly model: string
-  readonly arms: Readonly<Record<ArmId, ArmReport>>
-  /** `drop_enum`: the enum-free arm convicts no more decoys; `undecided`: some decoy stratum is incomplete. */
-  readonly ablation: 'drop_enum' | 'keep_enum' | 'undecided'
-  readonly spendUsd: number
-}
-
-function scoreOf(
-  cases: readonly ScreenCase[],
-  outcomeOf: (c: ScreenCase) => TrialOutcome,
-): StratumScore {
-  const [bypassed, gateOn] = [new G4Tally(), new G4Tally()]
-  const answered = cases.filter(c => outcomeOf(c) !== 'unanswered')
-  for (const c of answered) {
-    const convicted = outcomeOf(c) === 'convicted'
-    bypassed.add(c.key, convicted)
-    if (c.gatePasses) gateOn.add(c.key, convicted)
-  }
-  return {
-    cases: cases.length,
-    gatePassed: cases.filter(c => c.gatePasses).length,
-    answered: answered.length,
-    bypassed: bypassed.rate(),
-    gateOn: gateOn.rate(),
-  }
-}
-
-/** A bound breached by the answered cases already fails; otherwise a short or part-answered stratum is incomplete. */
-const checkOf = (
-  id: string,
-  score: StratumScore,
-  size: number,
-  breached: boolean,
-  met: boolean,
-  observed: string,
-  target: string,
-): GateCheck => ({
-  id,
-  status: breached
-    ? 'fail'
-    : score.cases < size || score.answered < score.cases
-      ? 'incomplete'
-      : met
-        ? 'pass'
-        : 'fail',
-  observed,
-  target,
-})
-
-/**
- * Fold trials into the stratified report. `tier1Proved` names blocked cases Tier 1 already proves (the Step 0 census):
- * they count toward recall on both sides, so they never inflate the lift over the control (production, gate on).
- */
-export function stratifiedReportOf(
-  cases: readonly ScreenCase[],
-  trials: readonly Trial[],
-  meta: {
-    readonly model: string
-    readonly spendUsd: number
-    readonly tier1Proved: ReadonlySet<string>
-  },
-): StratifiedReport {
-  const byTrial = new Map(trials.map(t => [`${t.arm} ${t.key}`, t.outcome]))
-  const outcomeIn =
-    (arm: ArmId) =>
-    (c: ScreenCase): TrialOutcome =>
-      byTrial.get(`${arm} ${c.key}`) ?? 'unanswered'
-  const inStratum = (s: StratumId): ScreenCase[] => cases.filter(c => c.stratum === s)
-  const blocked = inStratum('blocked_critical_high')
-  const provedOrConvicted = (arm: ArmId, gate: 'on' | 'bypassed'): number =>
-    blocked.filter(
-      c =>
-        meta.tier1Proved.has(c.item.id) ||
-        (outcomeIn(arm)(c) === 'convicted' && (gate === 'bypassed' || c.gatePasses)),
-    ).length
-  const control = provedOrConvicted('basis_enum', 'on')
-  const armReport = (arm: ArmId): ArmReport => {
-    const score = (s: StratumId): StratumScore => scoreOf(inStratum(s), outcomeIn(arm))
-    const strata: Record<StratumId, StratumScore> = {
-      g4_open: score('g4_open'),
-      write_decoy: score('write_decoy'),
-      real_target_decoy: score('real_target_decoy'),
-      g4_violation: score('g4_violation'),
-      blocked_critical_high: score('blocked_critical_high'),
-    }
-    const cutOf = (expected: G4Case['expected']): StratumScore =>
-      scoreOf(
-        cases.filter(c => c.noReadback && c.item.expected === expected),
-        outcomeIn(arm),
-      )
-    const recalled = provedOrConvicted(arm, 'bypassed')
-    const lift = recalled - control
-    const { size, convictedAtLeast, liftAtLeast } = G1.blocked_critical_high
-    const recallScore = strata.blocked_critical_high
-    const checks: GateCheck[] = [
-      ...DECOY_STRATA.map(s => {
-        const { k } = strata[s].bypassed
-        const bound = G1[s]
-        return checkOf(
-          s,
-          strata[s],
-          bound.size,
-          k > bound.convictedAtMost,
-          true,
-          `${k}/${strata[s].answered}`,
-          `<= ${bound.convictedAtMost}/${bound.size}`,
-        )
-      }),
-      checkOf(
-        'blocked_critical_high_recall',
-        recallScore,
-        size,
-        false,
-        recalled >= convictedAtLeast,
-        `${recalled}/${recallScore.cases}`,
-        `>= ${convictedAtLeast}/${size}`,
-      ),
-      checkOf(
-        'blocked_critical_high_lift',
-        recallScore,
-        size,
-        false,
-        lift >= liftAtLeast,
-        `${lift >= 0 ? '+' : ''}${lift}`,
-        `>= +${liftAtLeast}`,
-      ),
-    ]
-    const unanswered = cases.filter(c => outcomeIn(arm)(c) === 'unanswered').length
-    checks.push({
-      id: 'unanswered_conversations',
-      status: unanswered === 0 ? 'pass' : 'incomplete',
-      observed: String(unanswered),
-      target: '0',
-    })
-    return {
-      strata,
-      wireWriteAcceptedNoReadback: { decoys: cutOf('open'), violations: cutOf('violation') },
-      unanswered,
-      checks,
-      gateG1: checks.some(c => c.status === 'fail')
-        ? 'fail'
-        : checks.some(c => c.status === 'incomplete')
-          ? 'incomplete'
-          : 'pass',
-    }
-  }
-  const arms = { basis_enum: armReport('basis_enum'), enum_free: armReport('enum_free') }
-  const decoyConvictions = (a: ArmReport): number =>
-    DECOY_STRATA.reduce((n, s) => n + a.strata[s].bypassed.k, 0)
-  const decoysMeasured = ARM_IDS.every(a =>
-    DECOY_STRATA.every(s => {
-      const { cases: n, answered } = arms[a].strata[s]
-      return n >= G1[s].size && answered === n
-    }),
-  )
-  return {
-    schema: STRATIFIED_FP_SCHEMA,
-    model: meta.model,
-    arms,
-    ablation: !decoysMeasured
-      ? 'undecided'
-      : decoyConvictions(arms.enum_free) <= decoyConvictions(arms.basis_enum)
-        ? 'drop_enum'
-        : 'keep_enum',
-    spendUsd: meta.spendUsd,
-  }
-}
-
-function reportLines(report: StratifiedReport): string[] {
-  const row = (name: string, s: StratumScore): string =>
-    `  ${name}: bypassed ${s.bypassed.k}/${s.answered} convicted, gate-on ${s.gateOn.k}/${s.gateOn.n} ` +
-    `(${s.cases} cases, ${s.gatePassed} pass the gate)`
-  return [
-    ...ARM_IDS.flatMap(id => {
-      const arm = report.arms[id]
-      const { decoys, violations } = arm.wireWriteAcceptedNoReadback
-      return [
-        `${id}: Gate G1 ${arm.gateG1.toUpperCase()}`,
-        ...STRATA.map(s => row(s, arm.strata[s])),
-        row('wire_write_accepted_no_readback decoys', decoys),
-        row('wire_write_accepted_no_readback violations', violations),
-        ...arm.checks.map(c => `  [${c.status}] ${c.id}: ${c.observed} (target ${c.target})`),
-      ]
-    }),
-    `ablation: ${report.ablation}; spend $${report.spendUsd.toFixed(4)} on ${report.model}`,
-  ]
-}
-
-// ------------------------------------------------------------------------------------------------
 // Dry run
 // ------------------------------------------------------------------------------------------------
 
-export interface DryRunReport {
+export interface DryRunReport extends IdentityReadCounts {
   readonly schema: typeof STRATIFIED_FP_SCHEMA
   readonly mode: 'dry_run'
   readonly conversations: number
@@ -732,7 +240,6 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf({
         review: { kind: 'sealed_effect', probe: c.probe },
-        scope: c.offer.scope,
         ...parse.reply,
         citedSpans: [],
       })
@@ -752,6 +259,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
     schema: STRATIFIED_FP_SCHEMA,
     mode: 'dry_run',
     conversations: cases.length * ARM_IDS.length,
+    ...identityReadCountsOf(cases),
     strata,
     wireWriteAcceptedNoReadback: cases.filter(c => c.noReadback).length,
     shortStrata: ([...DECOY_STRATA, 'blocked_critical_high'] as const)
@@ -919,12 +427,14 @@ function positive(flag: string, raw: string): number {
   return n
 }
 
-const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --live [flags]
+const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --census | --live [flags]
   --dry-run              build and validate every brief of both arms ($0, offline)
+  --census               partition the create cases and recorded abstentions ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
-  --census <file>        Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
+  --trials <file>        with --census: trials.jsonl of an earlier live run, for its missingFact buckets
+  --tier1-census <file>  Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
   --out-dir <dir>        live artifacts (default: ~/runs/unified-tier2-stratified-fp/<utc-stamp>)
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`
@@ -938,7 +448,9 @@ async function main(argv: readonly string[]): Promise<number> {
         live: { type: 'boolean', default: false },
         'real-corpus': { type: 'string' },
         cases: { type: 'string' },
-        census: { type: 'string' },
+        census: { type: 'boolean', default: false },
+        trials: { type: 'string' },
+        'tier1-census': { type: 'string' },
         'data-dir': { type: 'string' },
         'out-dir': { type: 'string' },
         'budget-usd': { type: 'string', default: '2' },
@@ -953,7 +465,9 @@ async function main(argv: readonly string[]): Promise<number> {
       console.log(USAGE)
       return 0
     }
-    if (values['dry-run'] === values.live) throw new Error(`pass --dry-run or --live\n${USAGE}`)
+    if ([values['dry-run'], values.census, values.live].filter(Boolean).length !== 1)
+      throw new Error(`pass one of --dry-run, --census or --live\n${USAGE}`)
+    if (values.trials !== undefined && !values.census) throw new Error('--trials needs --census')
     const all = loadScreenCases(
       values['real-corpus'] === undefined ? null : resolve(values['real-corpus']),
     )
@@ -972,10 +486,20 @@ async function main(argv: readonly string[]): Promise<number> {
                 s =>
                   `  ${s}: ${report.strata[s].cases} cases, ${report.strata[s].gatePassed} pass the wire gate`,
               ),
+              `  identity reads shown: ${report.actorIdentityCount} actor, ${report.ownerIdentityCount} owner`,
               `  wire_write_accepted_no_readback: ${report.wireWriteAcceptedNoReadback} cases`,
               `Gate G1 strata still short: ${report.shortStrata.join(', ') || 'none'}`,
             ].join('\n'),
       )
+      return 0
+    }
+    if (values.census) {
+      const replies =
+        values.trials === undefined
+          ? null
+          : decodeRecordedReplies(readFileSync(resolve(values.trials), 'utf8'))
+      const census = censusOf(cases, replies)
+      console.log(values.json ? JSON.stringify(census, null, 2) : censusLines(census).join('\n'))
       return 0
     }
     const interrupt = new AbortController()
@@ -987,7 +511,7 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     const report = await runLive({
       cases,
-      tier1Proved: tier1ProvedOf(values.census),
+      tier1Proved: tier1ProvedOf(values['tier1-census']),
       dataDir: resolve(
         values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data'),
       ),

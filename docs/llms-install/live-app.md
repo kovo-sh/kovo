@@ -1,7 +1,7 @@
 # Testing a live app, last resort (Kovo install guide reference)
 
-Read this only when a lab cannot run the app. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4).
+Read this only when a lab cannot run the app. It belongs to step 4 of
+`kovo guide`.
 
 Kovo tests apps in this order. Move down only when the step above failed:
 
@@ -42,7 +42,7 @@ Production scans run read-only and refuse `--tier 3`; on staging Kovo may create
 with test accounts made for the test, never the user's own real account.
 
 On a live app only, a scan can stop with `data.hold.kind` `awaiting_approval`: Kovo wants to send a risky request to
-the app, and each step is in `data.pendingApprovals`. Handle it like any scan stop (core guide, step 5): relay
+the app, and each step is in `data.pendingApprovals`. Handle it like any scan stop (step 5): relay
 `message` word for word, wait for the user's own answer, never approve a step or raise a budget on your own, then run
 the matching command: `kovo runs approve <run-id> <approval-id> --json` (that one request, once),
 `kovo runs approve <run-id> <approval-id> --scope route --json` (only when the user also allows similar requests to

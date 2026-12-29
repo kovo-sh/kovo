@@ -1,6 +1,6 @@
 /**
- * Close the `r305-pm-*` coord-backlog rows whose post-merge P0s have all settled. post-merge-review-kernel-settle.mts
- * files one such row per rejected kernel review; its findings then close in the post-merge review ledger (landed
+ * Close the `r305-pm-*` coord-backlog rows whose post-merge P0s have all settled. The after-landing kernel
+ * review filed one such row per rejected review before kernel changes were reviewed first; its findings close in the post-merge review ledger (landed
  * fix-forward, `check-post-merge-review.mts --close`), which is the only source of truth for this reconcile.
  *
  * A row's findings are the union of the ids its summary names, every finding of the review its `ref` names, and every

@@ -38,5 +38,16 @@ export const CUSTODY_MANIFEST = z.strictObject({
   // Manifests persisted before session-lifecycle capture recorded none: an absent list is an empty observation.
   loginEntryRoutes: z.array(CUSTODY_TUPLE).default([]),
   sessionEndRoutes: z.array(CUSTODY_TUPLE).default([]),
+  credentialUses: z
+    .array(
+      CUSTODY_TUPLE.partial({ method: true }).extend({
+        place: z.enum(['cookie', 'token', 'both']),
+      }),
+    )
+    // An entry persisted before uses named their method cannot say which requests it is about: it is no observation.
+    .transform(uses =>
+      uses.flatMap(({ method, ...use }) => (method === undefined ? [] : [{ ...use, method }])),
+    )
+    .optional(),
   truncated: z.boolean(),
 })

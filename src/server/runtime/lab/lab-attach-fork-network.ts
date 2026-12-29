@@ -1,7 +1,7 @@
 /**
  * The ONE live network an attach fork joins (`layer: runtime`), read from engine facts alone: the primary's sole
- * network; else, when the primary hosts every live DB itself (a single-container stack), its sole network left after
- * dropping each host-attested sidecar network; else the ONE network every live DB container shares with the primary.
+ * network; else, when the primary hosts every live DB itself (a single-container stack) or the stack has none, its sole
+ * network left after dropping each host-attested sidecar network; else the ONE network every live DB container shares with the primary.
  *
  * A sidecar network is one with at least one non-primary member where EVERY non-primary member is a container the
  * operator's sensors descriptor attests in `bridgePeers` (full engine id). An unattested member, or a member-less
@@ -16,15 +16,15 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { attestStandingPeers, unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
+import type { ForkSqlState } from './lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export interface AttachForkNetworkInput {
   readonly runId: string
   readonly template: AttachForkTemplate
-  readonly live: LabUniverseMembers
+  readonly sql: ForkSqlState
   /** The run's host-attested external bridge sidecar ids (empty when unattested). */
   readonly bridgePeerIds: ReadonlySet<string>
   readonly signal: AbortSignal
@@ -104,34 +104,44 @@ async function standingAmbiguity(
   return AMBIGUOUS
 }
 
+/**
+ * The one network that is no sidecar's, for a primary that dials no database container. Without a database at all, the
+ * networks it shares with a container of the stack come first: an empty one has no name a fork could miss.
+ */
+async function soleAppNetwork(
+  exec: DbPlantExecutor,
+  input: AttachForkNetworkInput,
+): Promise<AttachForkNetwork> {
+  const { template, sql, bridgePeerIds } = input
+  const app: { readonly name: string; readonly peers: number; readonly ids: readonly string[] }[] =
+    []
+  for (const name of template.networks) {
+    const others = await otherMembers(exec, name, input)
+    const ids = others.filter(id => !bridgePeerIds.has(id))
+    if (others.length === 0 || ids.length > 0) app.push({ name, peers: others.length, ids })
+  }
+  const shared = app.filter(({ peers }) => peers > 0)
+  const candidates = sql.kind === 'none' && shared.length > 0 ? shared : app
+  const [candidate, ...rest] = candidates
+  if (candidate !== undefined && rest.length === 0) return { kind: 'network', name: candidate.name }
+  const groups = candidates.map(({ name, ids }) => ({ what: `network ${name}`, ids }))
+  return standingAmbiguity(exec, input, groups)
+}
+
 /** The fork's live network, or why it has not exactly one. */
 export async function resolveAttachForkNetwork(
   exec: DbPlantExecutor,
   input: AttachForkNetworkInput,
 ): Promise<AttachForkNetwork> {
-  const { template: t, live, bridgePeerIds, signal } = input
+  const { template: t, sql, signal } = input
   const [only, ...more] = t.networks
   if (only === undefined) return moving('the primary is on no network now')
   if (more.length === 0) return { kind: 'network', name: only }
   const isPrimary = (c: string): boolean =>
     c === t.primaryContainer.id || c === t.primaryContainer.name
-  const containers = new Set(live.map(conn => conn.container))
-  if ([...containers].every(isPrimary)) {
-    const candidates: { readonly name: string; readonly others: readonly string[] }[] = []
-    for (const name of t.networks) {
-      const others = await otherMembers(exec, name, input)
-      if (others.length === 0 || !others.every(id => bridgePeerIds.has(id)))
-        candidates.push({ name, others })
-    }
-    const [candidate, ...rest] = candidates
-    if (candidate !== undefined && rest.length === 0)
-      return { kind: 'network', name: candidate.name }
-    const groups = candidates.map(({ name, others }) => ({
-      what: `network ${name}`,
-      ids: others.filter(id => !bridgePeerIds.has(id)),
-    }))
-    return standingAmbiguity(exec, input, groups)
-  }
+  if (sql.kind === 'none') return soleAppNetwork(exec, input)
+  const containers = new Set(sql.connections.map(conn => conn.container))
+  if ([...containers].every(isPrimary)) return soleAppNetwork(exec, input)
   const others = [...containers].filter(c => !isPrimary(c))
   const ambiguous = (): Promise<AttachForkNetwork> =>
     standingAmbiguity(

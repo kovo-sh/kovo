@@ -20,6 +20,7 @@ import {
 import { kisArmsOf } from './kis-capsule-arms.ts'
 import { evaluateSnapshot } from './kis-evaluate-snapshot.ts'
 import type { NonCodecCustody } from './kis-host-gap-capsule.ts'
+import type { KisTextWork } from './kis-text-work.ts'
 
 /** A run store whose persisted capsules can be read back (`Store`). */
 export interface KisReadBackStore extends KisStoreLike {
@@ -108,14 +109,18 @@ export function kisParityOf(live: KernelInputSnapshotV1, read: KisReadResult): K
     : { kind: 'not_comparable', why }
 }
 
-/** Read the row just persisted for `live` back out of `store` and compare the two. */
+/**
+ * Read the row just persisted for `live` back out of `store` and compare the two. A body the run already read back and
+ * digest-verified is reused from `texts` (`KisTextWork.storedBody`); every other one, so every new row, is read now.
+ */
 export function readBackPersistedKis(
   store: KisReadBackStore,
   row: { readonly runId: string; readonly snapshotJson: string },
   live: KernelInputSnapshotV1,
+  texts: KisTextWork,
 ): KisReadBack {
   const read = readKernelInputSnapshot(row.snapshotJson, sha256 =>
-    store.readKisExchange(row.runId, sha256),
+    texts.storedBody(row.runId, sha256, () => store.readKisExchange(row.runId, sha256)),
   )
   const probe = read.ok && read.snapshot.claims.probe ? read.snapshot.claims.probe : null
   return { probe, parity: kisParityOf(live, read) }

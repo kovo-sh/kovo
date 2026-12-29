@@ -12,6 +12,11 @@ import {
   buildLabContainerRunArgs,
   buildLabNetworkCreateArgs,
 } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import { sqliteClientArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
+import {
+  seededRootProbeArgv,
+  volumeReaderArgv,
+} from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
 import {
   assertSandboxRuleArgv,
   type SandboxRuleRole,
@@ -64,6 +69,9 @@ function withoutFlag(base: readonly string[], flag: string): string[] {
   return [...base.slice(0, at), ...base.slice(at + 2)]
 }
 
+/** {@link labRunArgs} naming no log driver. */
+const undrivenRunArgs = (): string[] => withoutFlag(labRunArgs(), '--log-driver')
+
 function rejects(
   verb: SandboxRuleVerb,
   argv: readonly string[],
@@ -113,10 +121,10 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
   })
 
   test('relay role passes only with --log-driver none (space or = spelling)', () => {
-    admits('run', withFlags(labRunArgs(), ['--log-driver', 'none']), 'relay')
+    admits('run', withFlags(undrivenRunArgs(), ['--log-driver', 'none']), 'relay')
     admits(
       'create',
-      withFlags(['create', ...labRunArgs().slice(2)], ['--log-driver=none']),
+      withFlags(['create', ...undrivenRunArgs().slice(2)], ['--log-driver=none']),
       'relay',
     )
   })
@@ -130,6 +138,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
       '--cap-drop=all',
       '--security-opt=no-new-privileges:true',
       '--read-only',
+      '--log-driver=none',
       '-di',
       '-e',
       'A=1',
@@ -155,6 +164,8 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
       '--security-opt',
       'no-new-privileges',
       '--read-only',
+      '--log-driver',
+      'none',
       '--label',
       'dev.kovo.lab=1',
       '--entrypoint',
@@ -220,7 +231,7 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
 describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
   test('admits only loopback pins, for every role', () => {
     for (const role of ['lab', 'worker', 'relay'] as const) {
-      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      const base = withFlags(undrivenRunArgs(), ['--log-driver', 'none'])
       for (const entry of ['svc.internal:127.0.0.1', 'app_db_1:127.0.0.1']) {
         admits('run', withFlags(base, ['--add-host', entry]), role)
         admits('run', withFlags(base, [`--add-host=${entry}`]), role)
@@ -230,7 +241,7 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
 
   test('refuses every RFC 1918 container-bridge pin, lab forks included (forks are isolated by network)', () => {
     for (const role of ['lab', 'worker', 'relay'] as const) {
-      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      const base = withFlags(undrivenRunArgs(), ['--log-driver', 'none'])
       for (const entry of [
         'postgres:172.18.0.9',
         'db:10.88.0.5',
@@ -238,6 +249,17 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
         'app_db_1:172.31.255.254',
       ])
         rejects('run', withFlags(base, ['--add-host', entry]), role, /forbidden_value/)
+    }
+  })
+})
+
+describe('SANDBOX-RULE argv monitor: --hostname and --domainname', () => {
+  test('admits a plain host name, never one that could write its own /etc/hosts entry', () => {
+    for (const flag of ['--hostname', '--domainname']) {
+      for (const name of ['broker-1', '0a1b2c3d4e5f', 'app_a.example.test'])
+        admits('run', withFlags(labRunArgs(), [flag, name]))
+      for (const name of ['', '-x', 'a b', 'a\n10.0.0.1 db', 'a\tdb', 'a:b'])
+        rejects('run', withFlags(labRunArgs(), [flag, name]), 'lab', /forbidden_value/)
     }
   })
 })
@@ -464,8 +486,9 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
     )
     rejects('run', withoutFlag(base, '--user'), 'lab', /missing_required.*--user/)
     rejects('run', withoutFlag(base, '--network'), 'lab', /missing_required.*--network/)
-    rejects('run', base, 'relay', /missing_required.*log-driver none/)
-    rejects('run', withFlags(base, ['--log-driver', 'json-file']), 'relay', /forbidden_value/)
+    const undriven = undrivenRunArgs()
+    rejects('run', undriven, 'relay', /missing_required.*log-driver none/)
+    rejects('run', withFlags(undriven, ['--log-driver', 'json-file']), 'relay', /forbidden_value/)
     rejects('run', [
       'run',
       '--network',
@@ -477,6 +500,39 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
       '--security-opt',
       'no-new-privileges',
     ])
+  })
+
+  test('every run names its log driver, in each role and spelling of the verb', () => {
+    const undriven = undrivenRunArgs()
+    const missing = /missing_required.*explicit --log-driver/
+    for (const role of ['lab', 'worker'] as const) {
+      rejects('run', undriven, role, missing)
+      rejects('container', ['container', ...undriven], role, missing)
+      for (const driver of ['none', 'json-file'])
+        admits('run', withFlags(undriven, ['--log-driver', driver]), role)
+    }
+    // Naming it for the container's own command names none for the engine.
+    rejects('run', [...undriven, '--log-driver', 'none'], 'lab', missing)
+  })
+
+  test('every helper that prints what it reads is unlogged; the volume reader admits nothing else', () => {
+    const reader = volumeReaderArgv(
+      { volume: 'app-1_data', mountedAt: '/kovo-from', entry: '.' },
+      { image: IMAGE, name: 'kovo-lab-volread-1', labels: [] },
+    )
+    const probe = seededRootProbeArgv({ user: '1000:1000', seed: { image: IMAGE, dir: '/data' } })
+    const sqlite = sqliteClientArgv(
+      { engine: 'sqlite', container: 'app-a', file: '/data/app.db' },
+      { kind: 'helper_container', user: '1000:1000' },
+      'select 1',
+      'read',
+    )
+    for (const argv of [reader, probe, sqlite]) {
+      admits('run', argv)
+      assert.equal(argv[argv.indexOf('--log-driver') + 1], 'none')
+      rejects('run', withoutFlag(argv, '--log-driver'))
+    }
+    rejects('run', reader.with(reader.indexOf('--log-driver') + 1, 'json-file'))
   })
 
   test('flags after the image are the container command, not engine flags', () => {
@@ -706,7 +762,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
       /SANDBOX-RULE violation \[flag_not_allowlisted\] run: --privileged/,
     )
     await assert.rejects(
-      runDocker(labRunArgs(), undefined, 'relay'),
+      runDocker(undrivenRunArgs(), undefined, 'relay'),
       /missing_required.*log-driver none/,
     )
     assert.equal(counts.length, 0)

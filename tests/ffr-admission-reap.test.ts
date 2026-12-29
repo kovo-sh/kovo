@@ -129,6 +129,7 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
     admitIsolatedFork(hostForkIo({ docker, exec, supervisor }), {
       ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
       ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
     })
   /** The argvs since the last drain. */

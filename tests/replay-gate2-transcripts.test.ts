@@ -225,7 +225,7 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
     const input = anonymousItemRead(probe, confirmed)
     const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
+    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -396,12 +396,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     {
       using writer = new DatabaseSync(path)
       writer.exec('BEGIN EXCLUSIVE')
-      // Extend SQLite's wait in this child so it is still inside the actual read when SIGTERM arrives.
+      // The child waits on the lock for as long as the writer holds it (SQLite's INT_MAX ms), so SIGTERM always lands
+      // inside the read however late a loaded host delivers it. If this process dies, its lock goes too and the child exits.
       const preload = String.raw`import { DatabaseSync } from 'node:sqlite';
       import { writeSync } from 'node:fs';
       const prepare = DatabaseSync.prototype.prepare;
       DatabaseSync.prototype.prepare = function (sql) {
-        this.exec('PRAGMA busy_timeout = 5000');
+        this.exec('PRAGMA busy_timeout = 2147483647');
         writeSync(2, 'SQLite read started\n');
         return prepare.call(this, sql);
       };`
@@ -448,7 +449,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(`probe-${i}`, confirmed)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
+      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
         judgeRecordedTenancy(input),
@@ -480,7 +481,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (sizing.port.kind !== 'bound') return
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY)
+    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY, new Map())
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
@@ -492,7 +493,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(probe, false)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
+      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
       assert.deepEqual(verdict, before)
     }
     assert.equal(clippedRun.rows().length, 1)

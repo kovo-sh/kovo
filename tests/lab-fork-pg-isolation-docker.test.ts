@@ -57,6 +57,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -139,6 +140,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
       servers: [s0],
       peers: [],
       resolver: ENGINE,
+      ...NO_SIBLINGS,
       readyTimeoutMs: 1_000,
       signal,
     },
@@ -152,6 +154,8 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     'ALL',
     '--security-opt',
     'no-new-privileges',
+    '--log-driver',
+    'none',
   ]
   await docker(
     ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
@@ -250,7 +254,10 @@ test(
       if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
     })
     const signal = AbortSignal.timeout(170_000)
-    const hardened = ['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
+    const hardened = [
+      ...['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--log-driver', 'json-file'],
+    ]
     const labels = labRunLabels(runId)
     const liveNet = `kovo-lab-livenet-${runId}`
     await docker(
@@ -348,6 +355,7 @@ test(
       networkName: liveNet,
       primary,
       servers: [s0],
+      siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
       signal,
     })
@@ -364,6 +372,7 @@ test(
         servers: [s0],
         peers: attested.bridgeable,
         resolver: ENGINE,
+        ...NO_SIBLINGS,
         readyTimeoutMs: 60_000,
         signal,
       },
@@ -583,7 +592,15 @@ test(
     const rwLedger: ForkLedger = { runId, created: [] }
     const rwIso = await startForkIsolation(
       io,
-      { runId, servers: [rwS0], peers: [], resolver: ENGINE, readyTimeoutMs: 60_000, signal },
+      {
+        runId,
+        servers: [rwS0],
+        peers: [],
+        resolver: ENGINE,
+        ...NO_SIBLINGS,
+        readyTimeoutMs: 60_000,
+        signal,
+      },
       rwLedger,
     )
     assert.equal(

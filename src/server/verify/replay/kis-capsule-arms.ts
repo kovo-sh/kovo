@@ -115,6 +115,10 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
         m.queryDiff(e, recordedSenderOf(c.senders, e.exchangeId)),
       ),
     }
+  if (c.family === 'field_scope_rls') {
+    const exchanges = c.input.exchanges.map(e => m.raw(e, 'round'))
+    return { ...c, input: { ...c.input, exchanges } }
+  }
   if (c.family !== 'economic_conservation') return assertNever(c, 'KisScenarioCapsule')
   const twin = <T extends KisConservationTwin>(t: T): T => ({
     ...t,

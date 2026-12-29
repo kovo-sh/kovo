@@ -39,6 +39,7 @@ import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts
 import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
+import { kvmGuestShape } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import { captureTemplate } from '../src/server/runtime/lab/vm/vm-template-builder.ts'
 import {
   VM_RAM_STAGE,
@@ -49,7 +50,8 @@ import {
   ContainerSupervisor,
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
+import { hashFrozenStateDigest } from '../src/server/runtime/lab/lab-s0-universe.ts'
+import { FRESH_STATE, hostAttachForks, testS0State } from './helpers/fork-db-ports.ts'
 import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
@@ -150,7 +152,7 @@ async function dbDigest(engine: VmGuestEngine, signal: AbortSignal): Promise<str
   return createHash('sha256').update(lines.join('\n')).digest('hex')
 }
 
-async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal) {
+async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal): Promise<void> {
   const env = ['--env', 'POSTGRES_HOST_AUTH_METHOD=trust']
   await docker(['run', '--detach', '--network=none', `--name=${DB}`, ...env, DB_IMAGE], engine.env)
   const db = createGuestDbExecutor(engine)
@@ -172,7 +174,6 @@ async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal) {
   await engine.routeApp({ pid, ip: '127.0.0.1', port: APP_PORT }, signal)
   const rows = "INSERT INTO notes SELECT i, 'note ' || i FROM generate_series(1, 5000) i"
   await db.run(psql(`CREATE TABLE notes (id int PRIMARY KEY, body text); ${rows}`), signal)
-  return { frozenDbDigest: await dbDigest(engine, signal) }
 }
 
 test(
@@ -191,11 +192,17 @@ test(
     }
     const target = { healthTimeoutMs: 180_000 }
     const captureStartedAt = performance.now()
+    const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1') }
+    let frozen = ''
     const captured = await captureTemplate({
-      ...{ ports, s0Epoch: 'epoch-1', images: [DB_IMAGE], cachedImages: [], bringUpS0, signal },
+      ...{ ports, binding, images: [DB_IMAGE], cachedImages: [], signal },
+      bringUpS0: async (engine, signal) => {
+        await bringUpS0(engine, signal)
+        frozen = await dbDigest(engine, signal)
+      },
       guest: {
-        ...{ shape: { cpus: 2, memoryMiB: 1536 }, ...VM_GUEST_PORTS },
-        agentKey,
+        shape: kvmGuestShape(ports.host.arch, { cpus: 2, memoryMiB: 1536 }),
+        ...{ ...VM_GUEST_PORTS, agentKey },
       },
       target,
     })
@@ -210,7 +217,7 @@ test(
 
     const ledger = new LabForkRssLedger(() => {})
     ledger.chargeTemplateRam(RUN_ID, identity.templateId, template.ramBytes)
-    const binding = { s0Epoch: 'epoch-1', frozenDbDigest: identity.frozenDbDigest }
+    assert.equal(identity.s0StateDigest, hashFrozenStateDigest(binding.s0State))
     const wake = async (forkId: string) => {
       const startedAt = performance.now()
       const restored = await restoreClone({ ports, template, binding, forkId, target, signal })
@@ -231,15 +238,15 @@ test(
     for (const clone of [a, b]) {
       const { hostBeforeRealtimeNs, guestRealtimeNs, hostAfterRealtimeNs } = clone.gates.clock
       assert.ok(hostBeforeRealtimeNs <= guestRealtimeNs && guestRealtimeNs <= hostAfterRealtimeNs)
-      assert.equal(await dbDigest(clone.engine, signal), identity.frozenDbDigest)
+      assert.equal(await dbDigest(clone.engine, signal), frozen)
       assert.equal(await (await fetch(clone.appOrigin)).text(), 'app')
     }
 
     // A write in one clone is seen by neither its sibling nor the template.
     const db = createGuestDbExecutor(a.engine)
     await db.run(psql("UPDATE notes SET body = 'changed in f1'"), signal)
-    assert.notEqual(await dbDigest(a.engine, signal), identity.frozenDbDigest)
-    assert.equal(await dbDigest(b.engine, signal), identity.frozenDbDigest)
+    assert.notEqual(await dbDigest(a.engine, signal), frozen)
+    assert.equal(await dbDigest(b.engine, signal), frozen)
 
     for (const clone of [a, b]) {
       await ledger.sample(RUN_ID, 'template_clone', () =>
@@ -252,7 +259,7 @@ test(
     }
     assert.equal(seen.measured.length, 2)
 
-    const stale = { s0Epoch: 'epoch-2', frozenDbDigest: identity.frozenDbDigest }
+    const stale = { ...binding, s0Epoch: 'epoch-2' }
     const refused = await restoreClone({
       ...{ ports, template, target, signal, binding: stale, forkId: 'f3' },
     })
@@ -264,7 +271,7 @@ test(
     assert.equal(await sha256OfFile(files.ram, signal), identity.templateRamSha256)
     assert.equal(await sha256OfFile(files.disk, signal), identity.templateDiskSha256)
     const again = await wake('f4')
-    assert.equal(await dbDigest(again.engine, signal), identity.frozenDbDigest)
+    assert.equal(await dbDigest(again.engine, signal), frozen)
     await again.dispose()
     await captured.dispose()
     assert.deepEqual(left(), [])
@@ -282,10 +289,12 @@ test(
     t.after(() => scope.dispose())
     const { ports, agentKey, left, record } = await hostPorts(scope)
     const guest = {
-      ...{ shape: { cpus: 1, memoryMiB: 512 }, ...VM_GUEST_PORTS },
+      shape: kvmGuestShape(ports.host.arch, { cpus: 1, memoryMiB: 512 }),
+      ...VM_GUEST_PORTS,
       agentKey: randomBytes(32), // not the guest's: its replies never verify
     }
-    const input = { ports, guest, s0Epoch: 'epoch-1', images: [], cachedImages: [], bringUpS0 }
+    const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1') }
+    const input = { ports, guest, binding, images: [], cachedImages: [], bringUpS0 }
     const target = { healthTimeoutMs: 3_000 }
     const failed = await captureTemplate({ ...input, target, signal: scope.signal })
     assert.ok(failed.kind === 'cold_docker_only')

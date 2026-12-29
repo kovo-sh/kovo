@@ -143,9 +143,8 @@ export function resumeFirstReview(
   const seen = new Set(sealed.shownDenials)
   const factsAdded = c.shownDenials.some(key => !seen.has(key))
   if (isAcquittal({ kind: 'wave_one', review })) return { kind: 'stands', review, factsAdded }
-  const identityAdded =
-    c.shown.identityReads > sealed.shown.identityReads ||
-    c.shown.ownerReads > sealed.shown.ownerReads
+  const seenIdentity = new Set(sealed.shownIdentityKeys)
+  const identityAdded = c.shownIdentityKeys.some(key => !seenIdentity.has(key))
   if (review.verdict.tier === 'judged' ? identityAdded : factsAdded) return { kind: 'argue_again' }
   // The packet its reviewer read, under the effect and premise the final evidence settles.
   const settled = assessedReviewOf(

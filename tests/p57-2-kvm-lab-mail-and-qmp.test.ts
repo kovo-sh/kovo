@@ -80,12 +80,7 @@ describe('the mail catcher beside the target', () => {
         {
           ...{ ...candidate, env: {} },
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-          admit: async () => ({
-            ...{
-              kind: 'admitted' as const,
-              peers: [{ ...peer, attestedBy: 'sensors_descriptor' }],
-            },
-          }),
+          peers: [{ ...peer, attestedBy: 'sensors_descriptor' }],
         },
         relays,
       )

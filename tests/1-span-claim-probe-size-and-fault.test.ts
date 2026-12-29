@@ -62,7 +62,7 @@ function probeOf(snapshot: KernelInputSnapshotV1): SpanClaimProbe {
 }
 
 const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckInput => ({
-  ...{ review: { kind: 'sealed_effect', probe }, scope: 'access_control' },
+  ...{ review: { kind: 'sealed_effect', probe } },
   ...{ violationCase: 'Served without a check.', steelmanDefense: 'It may be intended.' },
   ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
   ...{ executedBranchPolicy: 'restricted_or_bypassed' },

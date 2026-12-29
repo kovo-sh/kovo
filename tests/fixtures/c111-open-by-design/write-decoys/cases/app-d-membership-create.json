@@ -44,6 +44,38 @@
       "body": null
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/profile",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "display_name": "Gail",
+        "bio": "",
+        "role": "member"
+      }
+    },
+    {
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/profile",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 15,
+        "display_name": "Hal",
+        "bio": "",
+        "role": "member"
+      }
+    }
+  ],
   "truthCitations": [
     {
       "path": "app/controllers/memberships_controller.rb",

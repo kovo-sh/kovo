@@ -38,7 +38,7 @@ import { type ClosedTags, closedTagOf } from './kis-closed-tags.ts'
 import { sanitizeCausalLeaves, wireCopyRecordsOf } from './kis-causal-leaves.ts'
 import {
   capsuleShieldedCanariesOf,
-  recordedBodyBytes,
+  type RecordedBodyPlanes,
   sanitizeKisBinaryCustody,
   syncDeclaredLength,
 } from './kis-wire-fidelity.ts'
@@ -47,6 +47,7 @@ import {
   type CredentialSlotSeal,
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
+import { fieldScopeShieldsOf, withDistinctRedactions } from './kis-field-scope-capsule.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { isCredentialNumber, sanitizeBodyText, sealCredentialFields } from './kis-body-seal.ts'
 import {
@@ -79,6 +80,12 @@ const isUrlField = (name: string): boolean =>
 /** One non-credential header value. */
 const sanitizePlainHeader = (name: string, v: string, shield: CapsuleValueSeal): string =>
   isUrlField(name.toLowerCase()) ? redactUrlText(v, shield) : sanitizeText(v, shield)
+
+/** One decoded plane of an exchange, which every capsule of the run records as the same object. */
+const sanitizeRecordedValue = (v: unknown, shield: CapsuleValueSeal): unknown =>
+  v === null || typeof v !== 'object'
+    ? sanitizeValue(v, shield)
+    : shield.rewrite({ kind: 'value' }, v, own => sanitizeValue(v, own) as object)
 
 /** Sanitizes every depth. `path` holds only the ancestors of `v`, so a shared (acyclic) reference is still sanitized. */
 function sanitizeValue(
@@ -325,9 +332,10 @@ export function credentialFieldSealerOf(
 ): (text: string, headers: WireHeadersLike | null | undefined) => SealedCredentialText {
   const values = new Set<string>()
   const sealText = sealedCredentialText
+  const texts = DIRECT_TEXT_WORK
   const collect = (text: unknown, headers: WireHeadersLike | null | undefined): void => {
     if (typeof text === 'string')
-      sealCredentialFields(text, headers, { sealSlot: v => (values.add(v), v), sealText })
+      sealCredentialFields(text, headers, { sealSlot: v => (values.add(v), v), sealText, texts })
   }
   for (const { arm } of kisArmsOf(s)) {
     const e: ExchangePlanes = arm
@@ -335,7 +343,7 @@ export function credentialFieldSealerOf(
     collect(e.responseBody, e.responseHeaders)
   }
   const sealSlot = credentialSlotSeal(capsuleShieldedCanariesOf(s), values)
-  return (text, headers) => sealCredentialFields(text, headers, { sealSlot, sealText })
+  return (text, headers) => sealCredentialFields(text, headers, { sealSlot, sealText, texts })
 }
 
 /**
@@ -350,24 +358,31 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
   shield: CapsuleValueSeal,
   headers: (h: WireHeadersLike) => WireHeadersLike,
 ): E {
-  const { canaries, scanBytes } = shield
+  const { canaries, scanBytes, isKept } = shield
   const url = (v: string) => redactUrlText(v, shield)
   const { requestHeaders, responseHeaders, responseBinary: binary, absentAnonControls: absent } = e
   const requestBody =
     typeof e.requestBody === 'string'
       ? sanitizeBodyText(e.requestBody, requestHeaders, shield)
-      : sanitizeValue(e.requestBody, shield)
+      : sanitizeRecordedValue(e.requestBody, shield)
   const responseBody =
     typeof e.responseBody === 'string'
       ? sanitizeBodyText(e.responseBody, responseHeaders, shield)
       : e.responseBody
   const wireBinary =
-    typeof e.responseBodyBase64 === 'string'
+    isKept && typeof e.responseBodyBase64 === 'string'
       ? sanitizeKisBinaryCustody(e.responseBodyBase64, e.responseBodyTruncated, canaries, scanBytes)
       : null
-  const factBinary = binary
-    ? sanitizeKisBinaryCustody(binary.bodyBase64, binary.truncated, canaries, scanBytes)
-    : null
+  const factBinary =
+    isKept && binary
+      ? sanitizeKisBinaryCustody(binary.bodyBase64, binary.truncated, canaries, scanBytes)
+      : null
+  const resized = (
+    h: WireHeadersLike,
+    recorded: RecordedBodyPlanes,
+    sealed: RecordedBodyPlanes,
+    response: boolean,
+  ) => (isKept ? syncDeclaredLength(h, recorded, sealed, response) : h)
   return {
     ...e,
     ...(typeof e.path === 'string' ? { path: url(e.path) } : {}),
@@ -378,29 +393,31 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
       : {}),
     ...(requestHeaders
       ? {
-          requestHeaders: syncDeclaredLength(
+          requestHeaders: resized(
             headers(requestHeaders),
-            recordedBodyBytes(e.requestBody),
-            recordedBodyBytes(requestBody),
+            { text: e.requestBody },
+            { text: requestBody },
             false,
           ),
         }
       : {}),
     ...(responseHeaders
       ? {
-          responseHeaders: syncDeclaredLength(
+          responseHeaders: resized(
             headers(responseHeaders),
-            recordedBodyBytes(e.responseBody, e.responseBodyBase64),
-            recordedBodyBytes(responseBody, wireBinary?.responseBodyBase64),
+            { text: e.responseBody, base64: e.responseBodyBase64 },
+            { text: responseBody, base64: wireBinary?.responseBodyBase64 },
             true,
           ),
         }
       : {}),
     ...(e.requestBody !== undefined ? { requestBody } : {}),
-    ...(e.requestJson !== undefined ? { requestJson: sanitizeValue(e.requestJson, shield) } : {}),
+    ...(e.requestJson !== undefined
+      ? { requestJson: sanitizeRecordedValue(e.requestJson, shield) }
+      : {}),
     ...(e.responseBody !== undefined ? { responseBody } : {}),
     ...(e.responseJson !== undefined
-      ? { responseJson: sanitizeValue(e.responseJson, shield) }
+      ? { responseJson: sanitizeRecordedValue(e.responseJson, shield) }
       : {}),
     ...wireBinary,
     ...(factBinary
@@ -411,7 +428,7 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
           },
         }
       : {}),
-    ...(typeof e.credentialFingerprint === 'string'
+    ...(isKept && typeof e.credentialFingerprint === 'string'
       ? { credentialFingerprint: sanitizeCredentialFingerprint(e.credentialFingerprint) }
       : {}),
     // The object ids ride the sent path, so they redact like it.
@@ -605,6 +622,7 @@ function capsuleShieldOf(
     ...capsuleShieldedCanariesOf(s),
     ...(core === undefined ? [] : authzCoreCanariesOf(core).flatMap(mintWireSpellings)),
     ...(payload.kind === 'causal' ? forgedSlotTokens(payload.capsule.causal) : []),
+    ...(payload.kind === 'scenario' ? fieldScopeShieldsOf(payload.capsule.scenario) : []),
   ]
   const forged = payload.kind === 'causal' ? forgedCredentialLine(payload.capsule.causal) : null
   // A host-forged credential line is host evidence the kernel compares verbatim (never an issued credential).
@@ -635,10 +653,11 @@ function capsuleShieldOf(
  */
 export function sanitizeKisArmsWith(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
-  s: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   texts: KisTextWork,
   isWanted: (arm: KisArm) => boolean,
 ): readonly KisArm[] {
+  const s = withDistinctRedactions(recorded, texts)
   const wanted = kisArmsOf(s).filter(isWanted)
   if (wanted.length === 0) return []
   const { byPrincipal, wire } = armSealsOf(capsuleShieldOf(kernelMaskedCredential, s, texts))
@@ -664,9 +683,10 @@ export function sanitizeKisArmsWith(
  */
 export function sanitizeKernelInputSnapshotWith(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
-  s: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   texts: KisTextWork = DIRECT_TEXT_WORK,
 ): KernelInputSnapshotV1 {
+  const s = withDistinctRedactions(recorded, texts)
   const payload = kisPayloadOf(s)
   const shield = capsuleShieldOf(kernelMaskedCredential, s, texts)
   const { arms, authzCore } = sealExchanges(s, shield)

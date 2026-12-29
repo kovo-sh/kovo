@@ -66,8 +66,8 @@ describe('1. standby depth of a heavy fork set', () => {
     const seen = sizings(t)
     const ledger = await heavy()
     const load = { ...busy, hostAvailableBytes: 48 * GIB }
-    assert.equal(ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, load).depth, 3)
-    assert.equal(ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, load).depth, 3)
+    assert.equal(ledger.sizing('run-a', 'independent_boot', 8 * GIB, load).depth, 3)
+    assert.equal(ledger.sizing('run-a', 'independent_boot', 8 * GIB, load).depth, 3)
     assert.equal(seen.length, 1, 'an unchanged sizing is reported once')
     const { runId, forkMemory, forkMemoryBytes, depth, wanted, poolBytes } = seen[0]!
     assert.deepEqual(
@@ -84,7 +84,7 @@ describe('1. standby depth of a heavy fork set', () => {
     t.mock.method(console, 'warn', (line: string) => void warned.push(line))
     const ledger = await heavy()
     const depthAt = (hostGib: number, stocked = 0): number =>
-      ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, {
+      ledger.sizing('run-a', 'independent_boot', 8 * GIB, {
         ...{ ...busy, stocked },
         hostAvailableBytes: hostGib * GIB,
       }).depth

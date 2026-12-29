@@ -358,6 +358,8 @@ interface FakeContainer {
   readonly env: readonly string[]
   /** In-container files `cat` can read (secret mounts). */
   readonly files: Readonly<Record<string, string>>
+  /** Directories that exist in the container (`test` sees them as non-regular). */
+  readonly dirs?: readonly string[]
   /** `inspect .Mounts` (a `_FILE` secret is read only under a read-only `/run/*` mount). */
   readonly mounts?: readonly { readonly Destination: string; readonly RW: boolean }[]
   /** The in-container SQLite file and the host temp file standing in for it. */
@@ -402,6 +404,11 @@ function containerEngine(
       const c = containers[argv[i]!]!
       const [cmd, ...rest] = argv.slice(i + 1)
       if (cmd === 'find') return ''
+      if (cmd === 'test') {
+        // Every other path is a regular file (`! -f` fails) or absent (`-e` fails).
+        if (c.dirs?.includes(rest.at(-1)!)) return ''
+        throw new Error('Docker command failed (exec): exit 1')
+      }
       if (cmd === 'cat') {
         assert.equal(rest[0], '--')
         const body = c.files[rest[1]!]
@@ -599,6 +606,7 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
         'ctr-app': {
           env: ['DB_CONNECTION=sqlite', `DB_DATABASE=${dbPath}`, 'PHP_INI_DIR=/usr/local/etc/php'],
           files: {},
+          dirs: ['/usr/local/etc/php'],
           sqlite: { path: dbPath, dbFile },
           server: null,
         },
@@ -623,11 +631,7 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
     })
     const opens = execsOf(argvLog, 'sqlite3').filter(a => a.at(-1) !== '-version')
     const probed = [...new Set(opens.map(a => `${a[1]}:${a.at(-2)}`))].sort()
-    assert.deepEqual(probed, [
-      'ctr-app:/usr/local/etc/php',
-      `ctr-app:${dbPath}`,
-      'ctr-worker:/data/app.db',
-    ])
+    assert.deepEqual(probed, [`ctr-app:${dbPath}`, 'ctr-worker:/data/app.db'])
     const db = new DatabaseSync(dbFile)
     const bodies = db
       .prepare('SELECT body FROM notes ORDER BY id')

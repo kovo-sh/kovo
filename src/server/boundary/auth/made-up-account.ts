@@ -8,6 +8,8 @@ import type { NamedSecret } from '../../redact.ts'
 import { buildPersonaHeader, buildPersonaSecretNeedles } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { custodyHeaderMap } from '../custody/vault-bundle.ts'
+import type { CredentialPlace } from '../custody/vault-types.ts'
+import { ridesAt } from './credential-place.ts'
 import { hasDigit, madeUpHeaderLike, madeUpAccountValue } from './made-up-credential.ts'
 import { bearerCredentialShape } from './persona-token-discovery.ts'
 
@@ -37,15 +39,19 @@ function madeUpCookies(header: string): string {
 }
 
 /**
- * The made-up twin of `persona` on `origin`; null when no credential of it is sent there. A header beside the credential
+ * The made-up twin of `persona` on `origin`, with the credentials the real one sends to the same page (`place`) and no other;
+ * null when no credential of it is sent there. A header beside the credential
  * (a tenant, a version) is made up only when it looks like one itself: a changed tenant may be refused for being unknown,
  * which would say nothing about the token.
  */
 export function madeUpAccountOf(
   persona: ResolvedPersona,
   origin: CanonicalOrigin,
+  place: CredentialPlace,
 ): MadeUpAccount | null {
-  const sent = Object.entries(buildPersonaHeader(persona, origin) ?? {})
+  const sent = Object.entries(buildPersonaHeader(persona, origin) ?? {}).filter(([name]) =>
+    ridesAt(place, name),
+  )
   const routing = new Set(Object.keys(persona.routingHeaders ?? {}).map(n => n.toLowerCase()))
   const own = [persona.headerName, persona.session?.headerName].map(n => n?.toLowerCase())
   const candidates = sent.filter(([name]) => !routing.has(name.toLowerCase()))

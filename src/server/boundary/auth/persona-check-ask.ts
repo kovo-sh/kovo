@@ -4,7 +4,9 @@
  * answers is checked to the end. The first request without an answer in time ends the check, which then names that request.
  * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
  */
+import { randomUUID } from 'node:crypto'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -12,9 +14,12 @@ import { redact } from '../../redact.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, type resolveRunPersonas, type ResolvedPersona } from '../custody/vault.ts'
-import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
+import type { CredentialAnswer } from './credential-place.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
+import { roundJarSessionHandle } from './broker-session-keys.ts'
 import { madeUpAccountOf } from './made-up-account.ts'
 import { checkWire, resolveSameOriginRedirectPath } from './persona-check-request.ts'
 import { checkAnswer, MOST_ANSWERS, type CheckAnswer } from './signed-out-differential.ts'
@@ -49,6 +54,8 @@ export interface CheckScope {
   readonly checkPage: 'named' | 'default'
   readonly signal: AbortSignal
   readonly check: PendingCheck
+  /** The name this check runs under (`withCheckSessions`). */
+  readonly name: string
 }
 
 /** How far the check of a persona is. `answers`: those of the app on the page it asks for now, of at most `most`. */
@@ -127,6 +134,26 @@ const CHECK_REQUEST = {
   timeoutMs: ANSWER_TIMEOUT_MS,
 } as const
 
+/**
+ * Run one check under a name of its own, and give back every session it held when it ends, however it ends. Two checks at
+ * once, also of the same account, never share one.
+ */
+export async function withCheckSessions<T>(
+  broker: RequestBroker,
+  check: (name: string) => Promise<T>,
+): Promise<T> {
+  const name = roundJarSessionHandle(`account-check:${randomUUID()}`)
+  try {
+    return await check(name)
+  } finally {
+    broker.releaseRoundSessionJar(normalizeRunKey(), name)
+  }
+}
+
+/** The jar a request rides: the check's own for an account, none for a signed-out request, which carries no cookie. */
+const jarOf = (name: string, persona: string | undefined) =>
+  persona === undefined ? {} : ({ session: name, jarIsolation: 'isolated' } as const)
+
 /** The limit of {@link CHECK_REQUEST} passed: the broker's clock is the only one that ends a request with this error. */
 const ranOutOfTime = (err: unknown): boolean =>
   err instanceof DOMException && err.name === 'TimeoutError'
@@ -178,7 +205,8 @@ export async function sendCheck(
   const asked = redact(`${request.method} ${origin}${pathname} ${who}`, grant.secrets)
   checksUnderWay.asks(persona.id, asked)
   try {
-    const wire = { origin, ...checkWireOf(scope, request), ...as, ...CHECK_REQUEST }
+    const own = { assignmentId: scope.name, ...jarOf(scope.name, as.persona) }
+    const wire = { origin, ...checkWireOf(scope, request), ...as, ...own, ...CHECK_REQUEST }
     return await broker.executeHttp(wire, grant, signal)
   } catch (err) {
     if (signal.aborted || !ranOutOfTime(err)) throw err
@@ -187,38 +215,114 @@ export async function sendCheck(
   }
 }
 
+/** Who a request of the check goes out as, and the grant that holds the credentials for it. */
+interface Asker {
+  readonly as: { readonly persona?: string }
+  readonly grant: ReturnType<typeof checkGrant>
+}
+
 /**
- * Ask for the check page once more, as an account of `grant` (`persona`) or signed out, following a redirect only where the first
- * answer's led (`followed`).
+ * Ask for the check page once more, as whoever `askerAt` names for the request, following a redirect only where the first answer's
+ * led (`followed`).
  */
-export async function askAgain(
+async function askAs(
   scope: CheckScope,
   who: CheckAsker,
-  as: { readonly persona?: string },
   followed: string | null,
-  grant: ReturnType<typeof checkGrant> = checkGrant(scope),
+  askerAt: (page: PersonaCheckRequest) => Asker,
 ): Promise<CheckAnswer> {
   const { origin, request } = scope
-  let res = await sendCheck(scope, request, who, as, grant)
+  const send = (page: PersonaCheckRequest) => {
+    const { as, grant } = askerAt(page)
+    return sendCheck(scope, page, who, as, grant)
+  }
+  let res = await send(request)
   const location = headerCI(res.respHeaders, 'location')
   const redirectPath =
     request.method === 'GET' && res.status >= 300 && res.status < 400 && location
       ? resolveSameOriginRedirectPath(origin, location)
       : null
   if (redirectPath !== null && redirectPath === followed)
-    res = await sendCheck(scope, { method: 'GET', path: redirectPath }, who, as, grant)
+    res = await send({ method: 'GET', path: redirectPath })
   checksUnderWay.answered(scope.persona.id)
   return checkAnswer(res, redirectPath)
 }
 
-/** Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin. */
+/** {@link askAs} as the account (`persona`) or signed out. */
+export function askAgain(
+  scope: CheckScope,
+  who: CheckAsker,
+  as: { readonly persona?: string },
+  followed: string | null,
+): Promise<CheckAnswer> {
+  const asker: Asker = { as, grant: checkGrant(scope) }
+  return askAs(scope, who, followed, () => asker)
+}
+
+/**
+ * Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin: made-up cookies, a
+ * made-up token or both, exactly as the account's own request carries them.
+ */
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
-  const made = madeUpAccountOf(scope.persona, scope.origin)
-  if (made === null) throw new Error('the account sends no credential Kovo could make up')
-  const { persona, secrets } = made
-  const grant = checkGrant(scope)
-  return askAgain(scope, 'with a made-up credential', { persona: persona.handle }, followed, {
-    ...grant,
-    ...{ personas: new Map([[persona.handle, persona]]), secrets: [...grant.secrets, ...secrets] },
+  const { persona: real, origin, broker } = scope
+  return askAs(scope, 'with a made-up credential', followed, ({ method, path }) => {
+    const made = madeUpAccountOf(
+      real,
+      origin,
+      broker.credentialPlaceAt(real, method, new URL(path, origin)),
+    )
+    if (made === null) throw new Error('the account sends no credential Kovo could make up')
+    const { persona, secrets } = made
+    const grant = checkGrant(scope)
+    return {
+      as: { persona: persona.handle },
+      grant: {
+        ...grant,
+        personas: new Map([[persona.handle, persona]]),
+        secrets: [...grant.secrets, ...secrets],
+      },
+    }
   })
+}
+
+/** What each request to a refused page was sent with and its status: the check's own, then every one Kovo tried after it. */
+export function triedCredentials(
+  { broker, persona, origin }: CheckScope,
+  path: string,
+  { status, wireCredentialProvenance: wire }: BrokerExchangeResult,
+): readonly CredentialAnswer[] {
+  const asked = broker.credentialAnswersAt(persona, new URL(path, origin))
+  if (asked.length > 0) return asked
+  const cookie = (wire?.cookieNames.length ?? 0) > 0
+  const token = wire?.vaultHeaderNames.includes('authorization') === true
+  if (!cookie && !token) return []
+  return [{ sent: cookie && token ? 'both' : cookie ? 'cookie' : 'token', status }]
+}
+
+function sentWords(sent: CredentialAnswer['sent']): string {
+  switch (sent) {
+    case 'both':
+      return 'the session cookies and the token together'
+    case 'cookie':
+      return 'the session cookies alone'
+    case 'token':
+      return 'the token alone'
+    case 'nothing':
+      return 'neither (signed out)'
+    default:
+      return assertNever(sent)
+  }
+}
+
+/** `answers` in words, with the cause only where they show one; null when there are none. */
+export function describeTried(answers: readonly CredentialAnswer[]): string | null {
+  if (answers.length === 0) return null
+  const said = answers.map(({ sent, status }) => `HTTP ${status} to ${sentWords(sent)}`).join(', ')
+  const open = answers.some(
+    ({ sent, status }) => sent === 'nothing' && status >= 200 && status < 300,
+  )
+  const why = open
+    ? 'the page is open to everyone who sends no token, so it tells nothing of the account'
+    : 'the answers do not say why'
+  return `The app answered ${said}: ${why}`
 }

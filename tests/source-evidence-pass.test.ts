@@ -85,7 +85,6 @@ import {
   factScopeOf,
   REQUIREMENT_BASES,
   SOURCE_FACT_KEYS,
-  type FactScope,
   type ReviewedOperation,
   type SourceFactKey,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
@@ -938,18 +937,16 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
   const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
   const decode = (
     patch: object,
-    scope: FactScope,
     operation: ReviewedOperation = { kind: 'decoded', effect: 'write' },
   ) =>
     decodeSubmitVerdict(
       { ...DEFECT_ARGS, ...patch },
-      { labels: LABELS, scope, operation, conflictingDenials: [] },
+      { labels: LABELS, operation, conflictingDenials: [] },
     )
 
   test('the schema offers the shared enum values, before the label', () => {
     const { properties, required } = submitVerdictTool({
       labels: LABELS,
-      scope: 'access_control',
       conflictingDenials: [],
     }).parameters as {
       properties: Record<string, { enum?: unknown }>
@@ -980,33 +977,30 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       requirementBasis: ['executable_production_code'],
     }
     for (const key of SOURCE_FACT_KEYS) {
-      for (const value of FACT_VALUES.access_control[key]) {
-        const decoded = decode({ [key]: value }, 'access_control')
+      for (const value of FACT_VALUES[key]) {
+        const decoded = decode({ [key]: value })
         const convicts = convicting[key].includes(value)
         assert.equal(decoded.kind === 'parsed', convicts, `${key} ${value}`)
         assert.equal(selfContradictionOf(decoded) === null, convicts, `${key} ${value}`)
-        const acquitted = decode({ [key]: value, label: OPEN }, 'access_control')
+        const acquitted = decode({ [key]: value, label: OPEN })
         assert.equal(acquitted.kind, 'parsed', `${key} ${value}`)
       }
       for (const unknown of ['not_applicable', 'constructor', undefined])
-        assert.notEqual(decode({ [key]: unknown }, 'access_control').kind, 'parsed', key)
+        assert.notEqual(decode({ [key]: unknown }).kind, 'parsed', key)
     }
     // A write restriction says nothing about a request the host decoded as a read.
     const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
-    assert.equal(decode(writeBasis, 'access_control', { kind: 'unstated' }).kind, 'parsed')
-    assert.equal(
-      decode(writeBasis, 'access_control', { kind: 'decoded', effect: 'read' }).kind,
-      'fact_rejected',
-    )
+    assert.equal(decode(writeBasis, { kind: 'unstated' }).kind, 'parsed')
+    assert.equal(decode(writeBasis, { kind: 'decoded', effect: 'read' }).kind, 'fact_rejected')
     // A missing role can still be completed: it is rejected, but admits nothing.
     for (const c of DEFECT_ARGS.citations) {
-      const decoded = decode({ citations: [c] }, 'access_control')
+      const decoded = decode({ citations: [c] })
       assert.equal(decoded.kind, 'fact_rejected', c.role)
       assert.equal(selfContradictionOf(decoded), null)
     }
   })
 
-  test('only a host-registered non-access-control class drops the restriction facts', () => {
+  test('only a host-registered class is no access-control question', () => {
     for (const c of [
       'authz',
       'unspecified',
@@ -1024,23 +1018,6 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       ...['deserialization', 'prototype_pollution', 'mass_assignment', 'csrf'],
     ])
       assert.equal(factScopeOf(c), 'not_access_control', c)
-    const na = Object.fromEntries(
-      SOURCE_FACT_KEYS.filter(k => k !== 'requirementBasis').map(k => [k, 'not_applicable']),
-    )
-    const [unguarded, restriction] = DEFECT_ARGS.citations
-    const sink = { ...na, citations: [unguarded] }
-    assert.equal(decode(sink, 'not_access_control').kind, 'parsed')
-    assert.equal(decode(na, 'not_access_control').kind, 'parsed')
-    assert.equal(
-      decode({ ...na, citations: [restriction] }, 'not_access_control').kind,
-      'fact_rejected',
-    )
-    for (const requirementBasis of ['non_executable_text_only', 'none_found'])
-      assert.equal(
-        decode({ ...sink, requirementBasis }, 'not_access_control').kind,
-        'fact_rejected',
-      )
-    assert.notEqual(decode({}, 'not_access_control').kind, 'parsed')
   })
 
   test('an admitted fact is locked for the conversation, whichever turn admitted it', async t => {
@@ -1057,7 +1034,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       })
     const brief = {
       leadId: 'lead',
-      system: defenseAttorneySystemPromptOf(WRITE_PREMISE.scope),
+      system: defenseAttorneySystemPromptOf(),
       caseFile: '',
       priorBodies: [],
       verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),
@@ -1108,7 +1085,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
           ...{ path, startLine, endLine, role },
         })
         const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
-        const parsed = decode({ citations }, 'access_control')
+        const parsed = decode({ citations })
         assert.ok(parsed.kind === 'parsed', c.id)
         const settled = settleAdjudicatedConviction({
           reply: parsed.reply,

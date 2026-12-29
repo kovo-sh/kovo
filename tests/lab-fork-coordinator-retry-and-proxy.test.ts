@@ -62,7 +62,7 @@ test('one proxy serves every fork of the run, and a dead one is replaced by the 
 })
 
 for (const [what, step] of [
-  ["a frozen server's S_0 volume", removes('volume', 'kovo-lab-')],
+  ["a frozen server's S_0 volume", removes('volume', 'kovo-lab-pgs0-')],
   ['the run proxy', removes('container', 'kovo-lab-attachproxy-')],
 ] as const)
   test(`disposeRun reports a refused removal of ${what}, and the next one finishes it`, async t => {

@@ -57,6 +57,7 @@ import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mt
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import * as lane from './merge-train-priority.mts'
+import { overdueP0Tickets } from './merge-train-overdue-p0.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
@@ -109,7 +110,8 @@ const pidAliveIn =
  * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * Oldest = `queueAgeStart` (merge-train-first-enqueue.mts): a conflict repair keeps its place, a gate failure does not.
- * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules).
+ * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules);
+ * a batch is led by the fix of a post-merge P0 past its resolve target (merge-train-overdue-p0.mts).
  * A queued `fix-p0-<id>` ticket whose P0 closed meanwhile is settled SUPERSEDED, never claimed.
  * Open post-merge reviews never hold a claim (`DECISION: REVIEW-LIMIT-2`): they block release cuts only.
  * `criticalOnly`: claim only `critical` tickets of that scope (merge-train-critical-scope.mts): the critical lane
@@ -163,23 +165,11 @@ export function dequeueReadyBatch({
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
       .filter(e => !joins.length || size.mayJoinRetest(e, joins))
-      .sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
-    const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
-    const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
-    const sel = lane.selectPriorityBatch(
-      queued,
-      lane.queueLastLane(q),
-      Infinity,
-      aging,
-      drumLane.activeDrumId(drum),
-    )
-    const sweeps = lane.queueNonKernelSweeps(q) // non-kernel fast lane + its kernel starvation guard
-    const fullSweeps = gateHint.queueFullSweeps(q) // gate-lane split + its FULL starvation guard
-    // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
-    const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
-    const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
-    const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
-    const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joins.length))
+    const { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready } = composeBatch(q, queued, {
+      ...{ max, now, soloSlots, env, role },
+      joined: joins.length,
+    })
+    if (overdue.kind === 'unreadable') log(overdue.line)
     if (ready.length && joins.length) {
       // No batch of its own: the lane rotation and the starvation guards count claimed batches only.
       log(`${size.formatBatchSizeLine(bound, ready.length, queued.length)} joins=${joins.length}`)
@@ -221,12 +211,57 @@ export function dequeueReadyBatch({
   })
 }
 
+/**
+ * The batch a claim makes of `tickets` on `q` (claims nothing; writes only `q.batchCeiling`): the highest lane's
+ * tickets, oldest first, of one class, gate lane and Docker side, cut to that pass-rate lane's own batch size and to `max`, less the
+ * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
+ */
+function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
+  const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
+  const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
+  const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
+  const activeDrum = drumLane.activeDrumId(drum)
+  const usual = lane.selectPriorityBatch(queued, lane.queueLastLane(q), Infinity, aging, activeDrum)
+  const fixes = joined ? [] : queued
+  const overdue = overdueP0Tickets(fixes, size.failedHeads(q.entries), now(), env)
+  const sel =
+    overdue.kind === 'known'
+      ? lane.leadWithOverdueP0(usual, overdue.tickets, aging, activeDrum)
+      : usual
+  const sweeps = lane.queueNonKernelSweeps(q) // non-kernel fast lane + its kernel starvation guard
+  const fullSweeps = gateHint.queueFullSweeps(q) // gate-lane split + its FULL starvation guard
+  // One class (kernel | non-kernel), one gate lane (FULL | scoped) and one Docker side unless a P0 claim.
+  const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
+  const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
+  const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
+  const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
+  return { drum, overdue, sel, sweeps, fullSweeps, bound, solo, ready }
+}
+
 /** Tickets the next dequeueReadyBatch() could claim (queued + in-flight claims of a dead consumer). */
 export function claimableTickets(file = queuePath()) {
   return claimable(file)
 }
 export function claimableCount(file = queuePath()) {
   return claimable(file).length
+}
+/**
+ * Would ONE head claim made now take every claimable ticket (that `admit` admits)? The claim's own composition and
+ * size answer it, so tickets a claim never groups (two classes, gate lanes or Docker sides, a second isolated one) do not fit.
+ * A read: nothing is claimed or written back.
+ */
+export function fitsNextBatch({
+  file = queuePath(),
+  max = Infinity,
+  now = Date.now,
+  soloSlots = null,
+  env = process.env,
+  admit = () => true,
+} = {}) {
+  const q = readQueue(file)
+  const waiting = claimableIn(q).filter(e => admit(e))
+  const head = { max, now, soloSlots, env, role: lane.HEAD_CLAIM, joined: 0 }
+  return composeBatch(q, waiting, head).ready.length === waiting.length
 }
 /**
  * Is a `critical` ticket of `scope` (`any` | `emergency`, merge-train-critical-scope.mts) claimable now? The critical
@@ -237,8 +272,9 @@ export function claimableCount(file = queuePath()) {
 export function criticalClaimable(file, scope) {
   return claimable(file ?? queuePath()).some(e => inCriticalScope(e, scope))
 }
-const claimable = file => {
-  const q = readQueue(file) // the tickets dequeueReadyBatch leaves queued are not claimable
+const claimable = file => claimableIn(readQueue(file))
+/** `q`'s claimable tickets: the ones dequeueReadyBatch leaves queued are not. */
+const claimableIn = q => {
   const pidAlive = pidAliveIn(q.entries)
   const prior = superseded.supersededClaimHold(q.entries, pidAlive) // a read: never written back
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back

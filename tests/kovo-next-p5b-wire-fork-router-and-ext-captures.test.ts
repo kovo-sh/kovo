@@ -68,14 +68,13 @@ import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import {
   labForkTemplateOf,
   newLabLaunchProfile,
-  recordLabServiceLaunch,
 } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -402,7 +401,6 @@ async function routerHarness(
     primaryData: { kind: 'none' },
     proxyContainer: RUN_PROXY,
     proxyDir,
-    services: [],
     liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
@@ -489,7 +487,7 @@ test('bootedLabForks launches an isolated fork behind fork.sock and tears every 
     assert.ok(flagValues(clone, '--network-alias').includes(alias), `the clone answers ${alias}`)
   assert.ok(clone.includes('--read-only') && clone.includes('ALL'))
   const cloneName = clone[clone.indexOf('--name') + 1]!
-  assert.deepEqual(fork.connections, [{ ...LIVE_PG, container: cloneName }])
+  assert.deepEqual(databasesOf(fork).connections, [{ ...LIVE_PG, container: cloneName }])
   // The fork runs ONLY on its bridge with the env verbatim; nothing pins a live name.
   const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))
   assert.ok(run)
@@ -669,15 +667,20 @@ test('bootedLabForks forks a sinkhole-armed booted Postgres lab: own sinkhole, b
 })
 
 test('bootedLabForks still refuses a fork whose bridge can never carry a peer or the live sinkhole', async t => {
-  const check = async (label: string, h: Awaited<ReturnType<typeof routerHarness>>) => {
+  const check = async (
+    label: string,
+    h: Awaited<ReturnType<typeof routerHarness>>,
+    reason: 'fork_peers_unattested' | 's0_freeze_refused' = 'fork_peers_unattested',
+  ) => {
     assert.deepEqual(
       bareRefusal(
         await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000), FRESH_STATE),
       ),
-      { kind: 'unavailable', reason: 'fork_peers_unattested' },
+      { kind: 'unavailable', reason },
       label,
     )
     assert.deepEqual(h.engine.networks, [], `${label}: no fork bridge`)
+    assert.deepEqual(h.engine.dumps, [], `${label}: the live server was never dumped`)
     assert.deepEqual(h.engine.forkApps, [], `${label}: no fork launched`)
     await h.router.disposeRun('run-fork-a')
     assert.deepEqual(h.engine.removedVolumes, h.engine.volumes, `${label}: the run S_0 is removed`)
@@ -695,16 +698,30 @@ test('bootedLabForks still refuses a fork whose bridge can never carry a peer or
   for (const peer of [
     // A front answering a live server name AND another: no clone replaces it, the bridge never carries it.
     { container: 'app-a-pgbouncer-1', aliases: ['db', 'pool'] },
-    // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this
-    // run without a bridge role: each can forward a fork's writes into a live server, so none is ever bridged.
-    { container: 'app-a-pgbouncer-2', aliases: ['pool'] },
-    { container: 'app-a-worker-1', aliases: ['worker'] },
-    { container: 'kovo-lab-cache-0011aabbcc', aliases: ['cache'], labels: OURS },
-    { container: 'kovo-lab-db2-0011aabbcc', aliases: ['reports-db'], labels: OURS },
+    // This run's own container that is no service of the lab holds nothing of the target to copy.
+    { container: 'kovo-lab-aux-0011aabbcc', aliases: ['aux'], labels: OURS },
     // A live-server tap front is never bridged, even with a bridge role stamped on it.
     { container: 'kovo-lab-dbtap-ffeeddccbb', aliases: ['db', 'pool'], labels: PROXY },
   ])
     await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]))
+  // A live compose sibling answering only its own names (a pooler, a worker, a cache), unlabelled or booted by this run
+  // without a bridge role: each can forward a fork's writes into a live server, so none is ever bridged. A fork gets its
+  // own frozen copy or, as from this scripted engine that can freeze none, nothing.
+  for (const peer of [
+    { container: 'app-a-pgbouncer-2', aliases: ['pool'] },
+    { container: 'app-a-worker-1', aliases: ['worker'] },
+    {
+      container: 'kovo-lab-cache-0011aabbcc',
+      aliases: ['cache'],
+      labels: { ...OURS, 'dev.kovo.service': 'cache' },
+    },
+    {
+      container: 'kovo-lab-db2-0011aabbcc',
+      aliases: ['reports-db'],
+      labels: { ...OURS, 'dev.kovo.service': 'db2' },
+    },
+  ])
+    await check(peer.container, await routerHarness(t, FORK_ENV, [], [peer]), 's0_freeze_refused')
   const uninspectable = { uninspectable: ['app-a-mystery-1'] }
   const mystery = await routerHarness(t, FORK_ENV, [], [], undefined, uninspectable)
   await check('uninspectable', mystery)
@@ -759,21 +776,13 @@ test('labForkTemplateOf is undefined until the primary launched and the proxy is
   assert.equal(labForkTemplateOf({ ...base, profile: undefined, target }), undefined)
   assert.equal(labForkTemplateOf({ ...base, profile, target }), undefined)
   const runArgs = { ...runArgsInput({}), mountArgs: ['--tmpfs', '/data:rw,mode=0700'] }
-  recordLabServiceLaunch(profile, runArgs, PRIMARY, true)
+  profile.primaryLaunch = { kind: 'launched', runArgs, container: PRIMARY }
   assert.equal(labForkTemplateOf({ ...base, profile, target: undefined }), undefined)
   assert.equal(labForkTemplateOf({ ...base, profile, target, proxy: undefined }), undefined)
   const template = labForkTemplateOf({ ...base, profile, target })
   assert.equal(template?.internalPort, 3000)
   assert.deepEqual([template?.proxyContainer, template?.proxyDir], [RUN_PROXY, '/p'])
-  assert.deepEqual(template?.services, [
-    {
-      service: runArgs.serviceName,
-      containerId: PRIMARY.id,
-      readOnlyRootfs: runArgs.readOnly !== false,
-      writableMounts: ['/data'],
-      sentinelWriteDirs: [],
-    },
-  ])
+  assert.deepEqual([template?.runArgs, template?.primaryContainer], [runArgs, PRIMARY])
 })
 
 function fakePlaneCaptures(): LabExtHostPlaneCaptures {

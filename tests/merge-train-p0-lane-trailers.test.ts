@@ -4,10 +4,11 @@
  * `Fixes-post-merge:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
  * and `admitTicketLane` floors the first open, non-deferred P0 among them to `high`. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
  * P0 id). Hermetic: temp state dir / queue file / repo.
+ * Also the other lane fact of the same enqueue: `needsDocker`, does the branch's landing run a live-Docker suite.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -75,6 +76,17 @@ function setup(t: TestContext) {
     git('checkout', '-q', '-b', branch, 'main')
     git('commit', '-q', '--allow-empty', '-m', message)
   }
+  /** Commit `files` (path -> text) on `branch`, made from main when new. */
+  const commit = (branch: string, files: Readonly<Record<string, string>>) => {
+    if (branch !== 'main') git('checkout', '-q', '-B', branch, 'main')
+    else git('checkout', '-q', 'main')
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), text)
+    }
+    git('add', '-A')
+    git('commit', '-q', '-m', `change ${branch}`)
+  }
   const enqueue = (branch: string, priority: string) => {
     const r = spawnSync(
       process.execPath,
@@ -96,12 +108,13 @@ function setup(t: TestContext) {
       ticket: JSON.parse(r.stdout) as {
         priority: string
         claimedP0s: string[]
+        needsDocker: boolean | null
         laneAdmission: { kind: string; id?: string; via?: { kind: string; id?: string } }
       },
       stderr: r.stderr,
     }
   }
-  return { branchWith, enqueue }
+  return { branchWith, commit, enqueue }
 }
 
 const trailers = (...lines: string[]) =>
@@ -159,5 +172,29 @@ describe('P0 lane admission from commit trailers', () => {
     assert.deepEqual(asked.ticket.claimedP0s, [])
     s.branchWith('agents/plain-normal', 'another plain change')
     assert.equal(s.enqueue('agents/plain-normal', 'normal').ticket.priority, 'normal')
+  })
+})
+
+describe('needsDocker: does the landing of the branch run a live-Docker suite', () => {
+  const SUITE = 'tests/lab-x-docker.test.ts'
+  const TAGGED = '/**\n * @landing-docker-images postgres:16-alpine\n */\n'
+
+  test('the enqueue records it for a Docker source path, a tagged suite file and an unrelated diff', t => {
+    const s = setup(t)
+    s.commit('main', { [SUITE]: TAGGED, 'tests/plain.test.ts': '// plain\n' })
+    s.commit('agents/source', { 'src/server/runtime/lab/lab-fork-pg-server.ts': '1\n' })
+    s.commit('agents/suite', { [SUITE]: `${TAGGED}// changed\n` })
+    s.commit('agents/other', { 'src/ui/x.ts': '1\n', 'tests/plain.test.ts': '// changed\n' })
+    const facts = ['source', 'suite', 'other'].map(
+      b => s.enqueue(`agents/${b}`, 'normal').ticket.needsDocker,
+    )
+    assert.deepEqual(facts, [true, true, false])
+  })
+
+  test("only the branch's own diff counts, not what main gained since", t => {
+    const s = setup(t)
+    s.commit('agents/other', { 'src/ui/x.ts': '1\n' })
+    s.commit('main', { 'worker/a.ts': '1\n' }) // main moved on, by a Docker path
+    assert.equal(s.enqueue('agents/other', 'normal').ticket.needsDocker, false)
   })
 })

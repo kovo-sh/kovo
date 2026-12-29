@@ -184,7 +184,7 @@ test('two services get the same image each for its own platform', async t => {
 
 test('one Dockerfile with an image for two platforms is refused only when they differ', async t => {
   const plan = planOf({
-    web: 'FROM --platform=linux/amd64 busybox AS tools\nFROM busybox\n',
+    web: 'FROM --platform=linux/amd64 busybox AS tools\nFROM busybox\nCOPY --from=tools /bin /bin\n',
   })
   assert.equal((await stage(t, plan, { own: 'linux/amd64' })).result.kind, 'staged')
   const { result, moved } = await stage(t, plan, { own: 'linux/arm64' })

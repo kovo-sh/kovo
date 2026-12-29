@@ -62,8 +62,9 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
   writeFileSync(join(home, 'run', 'openrouter-signin.json'), JSON.stringify(listener), {
     mode: 0o600,
   })
-  setup.connectOpenRouter = async () => ({
+  setup.prepareOpenRouter = async () => ({
     kind: 'needs_human',
+    stage: 'key_check',
     reason: 'OpenRouter rejected that key; sign in again or paste a different key.',
     action: 'Sign in again with `kovo setup --json`.',
     url: null,
@@ -76,8 +77,9 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
 
 test('a rejected piped key without a waiting listener reports no sign-in link', async t => {
   const { cli, setup } = harness(t)
-  setup.connectOpenRouter = async () => ({
+  setup.prepareOpenRouter = async () => ({
     kind: 'needs_human',
+    stage: 'key_check',
     reason: 'OpenRouter rejected that key.',
     action: 'Retry.',
     url: null,
@@ -87,7 +89,10 @@ test('a rejected piped key without a waiting listener reports no sign-in link', 
 })
 
 test('install guide step 5 offers the dashboard through kovo login --json and never relies on data.delivered', () => {
-  const guide = readFileSync(join(import.meta.dirname, '..', 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(
+    join(import.meta.dirname, '..', 'docs', 'llms-install', 'guide.md'),
+    'utf8',
+  )
   const step5 = guide.slice(guide.indexOf('## Step 5: done'))
   assert.doesNotMatch(guide, /data\.delivered/)
   assert.match(step5, /Setup never opens the dashboard/)

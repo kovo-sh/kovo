@@ -43,7 +43,11 @@ const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: 
 /** The production seam port over a real run store, whose reads and writes `faults` may break. */
 function seamOver(
   t: TestContext,
-  faults: { readonly stored?: (json: string) => string; readonly dropBodies?: boolean } = {},
+  faults: {
+    readonly stored?: (json: string) => string
+    readonly dropBodies?: boolean
+    readonly onRead?: (sha256: string) => void
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-kis-parity-'))
   const store = new Store(dir)
@@ -70,12 +74,14 @@ function seamOver(
     workerMaxTurns: 1,
   })
   const events: string[] = []
-  const { stored = json => json, dropBodies = false } = faults
+  const { stored = json => json, dropBodies = false, onRead = () => undefined } = faults
   const storage = {
     insertKernelInputSnapshot: (row: Parameters<Store['insertKernelInputSnapshot']>[0]) =>
       store.insertKernelInputSnapshot({ ...row, snapshotJson: stored(row.snapshotJson) }),
-    readKisExchange: (id: string, sha256: string) =>
-      dropBodies ? null : store.readKisExchange(id, sha256),
+    readKisExchange: (id: string, sha256: string) => {
+      onRead(sha256)
+      return dropBodies ? null : store.readKisExchange(id, sha256)
+    },
     event: (_runId: string | null, kind: string) => void events.push(kind),
     run: (id: string) => store.run(id),
   }
@@ -99,7 +105,7 @@ function seamOver(
     settle: (
       input: TenancyCanaryInput,
       verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
-    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY),
+    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map()),
   }
 }
 
@@ -167,6 +173,27 @@ describe('live KIS replay parity', () => {
     assert.throws(() => scope.assertClean(), new RegExp(NEVER_GAINS))
     assert.equal(s.rows().length, 1)
     assert.equal(s.count('parity.diverged'), 1)
+  })
+
+  it('it still throws at once when the run already read back every body of the capsule', t => {
+    const scope = enforce()
+    const reads: string[] = []
+    const s = seamOver(t, { onRead: sha256 => void reads.push(sha256) })
+    const input = anonymousItemRead('leak', true, 'x y '.repeat(4096))
+    const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
+    withContractScope(scope, () => {
+      s.settle(input)
+      const first = reads.length
+      assert.ok(first > 0, 'its bodies live in `kis_exchanges`')
+      s.settle(input)
+      assert.equal(reads.length, first, 'a verified body is read back once')
+      assert.throws(
+        () => s.settle(input, denied),
+        (err: unknown) =>
+          err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
+      )
+    })
+    assert.deepEqual([s.count('parity.match'), s.count('parity.diverged')], [2, 1])
   })
 })
 

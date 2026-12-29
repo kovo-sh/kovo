@@ -36,7 +36,7 @@ const REASON_PLACEHOLDER = "<the user's reason>"
  */
 const LIVE_APPROVAL_POLICIES = Object.freeze({ review: 'strict', auto: 'auto_review' })
 const APPROVAL_MODES = Object.freeze(Object.keys(LIVE_APPROVAL_POLICIES))
-/** The approvals question, word for word (docs/llms-install.md quotes it). */
+/** The approvals question, word for word (docs/llms-install/live-app.md quotes it). */
 const APPROVALS_QUESTION =
   'Should Kovo ask you about every risky request (review all), or approve the low-risk ones itself and ask you ' +
   'only about the rest (auto)?'

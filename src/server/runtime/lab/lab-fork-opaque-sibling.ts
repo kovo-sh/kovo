@@ -3,6 +3,8 @@
  * driver asks one for a dump. The kernel stops its processes, its writable state is copied as it stands, and a clone
  * recovers from that copy as it would from a power cut.
  *
+ *   - The app itself is not frozen, but it stands still with them while its own mounts are copied, so what it wrote to them
+ *     and what it told a sibling are of one instant.
  *   - Phase A, under the cgroup freezer ({@link quiesced}): lock the containers, name each one paused in the run's crash
  *     record, `pause` them all, then copy every named volume, audit who owns its entries, and commit a rootfs that
  *     changed. Every container must still be paused at the end, else the copies are no single instant
@@ -14,56 +16,49 @@
  *     caller's to {@link dropOpaqueS0}.
  *   - State a sibling holds only in memory, or on a tmpfs, is not in `S_0`: its clone starts without it.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_S0_UNPAUSE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { resumeContainer } from '../sandbox/container-supervisor-artifact-helpers.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
-import type { AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
+import { createForkCloneVolume, isSameMount } from './lab-attach-fork-launch.ts'
+import type { AttachForkVolumeClone, AttachMount } from './lab-attach-fork-launch.ts'
 import { containerLaunchSpec, forkUserOf } from './lab-attach-fork-template.ts'
 import type { ContainerLaunchSpec } from './lab-attach-fork-template.ts'
 import type { LabCgroupUnmappedReason } from './lab-cgroup-resolver.ts'
 import type { ContainerHost } from './lab-container-processes.ts'
-import { reapForkClones } from './lab-fork-app-mounts.ts'
+import { copyAppMount, reapForkClones } from './lab-fork-app-mounts.ts'
+import type { FrozenAppMount } from './lab-fork-app-mounts.ts'
 import { attestedNames } from './lab-fork-cloned-server.ts'
-import type { ForkIo, ForkLedger, ForkSupervisor } from './lab-fork-cloned-server.ts'
+import type { ForkSupervisor } from './lab-fork-cloned-server.ts'
 import { withFreezeLocks } from './lab-fork-freeze-lock.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { inspectVolume, otherContainerMounts } from './lab-fork-pg-mounts.ts'
 import { OWN_FORK_ROLES } from './lab-fork-pg-route.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
-  LAB_MOUNT_CLONE_SUBPATH,
   LAB_VOLUME_CLONE_TIMEOUT_MS,
   copyMountIntoLabVolumeClone,
-  createLabVolumeClone,
-  labVolumeCloneLabels,
-  mountCloneValue,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
+import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { contentDigestOf, endingItsHelper, foreignEntryOf } from './lab-fork-opaque-volumes.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
-import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { mirrorContainerQuotas } from './lab-runner-boot.ts'
+import type { LabFsSentinelMount } from './lab-runner-types.ts'
+import { liveSentinelMounts } from './lab-fork-shared-mounts.ts'
+import { sha256OfParts } from './lab-s0-universe.ts'
+import type { Sha256Hex } from './lab-s0-universe.ts'
 import { mintS0ImageName } from './sandbox-rule-s0-freeze.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-declare const S0_STATE_DIGEST: unique symbol
-
-/** SHA-256 over every frozen sibling's rootfs image and volume contents: only a freeze's Phase B mints one. */
-export type S0StateDigest = string & { readonly [S0_STATE_DIGEST]: true }
-
-/** How to tell that a clone serves, from what the engine and the kernel attested about the live sibling. */
-export type OpaqueReadiness =
-  /** The image the clone runs carries its own health check. */
-  | { readonly kind: 'healthcheck' }
-  /** Ports the sibling both declares and was listening on when it was frozen. */
-  | { readonly kind: 'tcp_ports'; readonly ports: readonly [number, ...number[]] }
-  /** Nothing to dial: it is as ready as its process is running. */
-  | { readonly kind: 'process_up' }
+/** The name a container's processes know themselves by: a service that keys its on-disk state by it finds none under another. */
+interface HostIdentity {
+  readonly hostname: string
+  /** Empty when the live container has none. */
+  readonly domainname: string
+}
 
 /** One frozen sibling: everything a clone is launched from. */
 export interface OpaqueSiblingS0 {
@@ -76,6 +71,7 @@ export interface OpaqueSiblingS0 {
   readonly user: string
   /** Every DNS name the live sibling answers on the live network. */
   readonly aliases: readonly string[]
+  readonly hostIdentity: HostIdentity
   /** Its mounts, each by the `S_0` volume holding the copy (siblings that share a volume share the copy). */
   readonly mounts: readonly {
     readonly volume: string
@@ -85,16 +81,21 @@ export interface OpaqueSiblingS0 {
   readonly readiness: OpaqueReadiness
 }
 
+type CopiedAppMount = Extract<FrozenAppMount, { readonly kind: 'copied' }>
+
 /** What a freeze made and holds until it is dropped. */
-interface HeldOpaqueS0 {
+export interface HeldOpaqueS0 {
   readonly volumes: AttachForkVolumeClone[]
   readonly images: string[]
 }
 
 export interface OpaqueS0 {
   readonly siblings: readonly OpaqueSiblingS0[]
-  readonly digest: S0StateDigest
-  /** How long the live siblings stood still. */
+  /** The app's copied mounts. */
+  readonly appMounts: readonly CopiedAppMount[]
+  /** Over every frozen sibling's rootfs image and volume contents, and every copied app mount. */
+  readonly digest: Sha256Hex
+  /** How long the live containers stood still. */
   readonly pausedMs: number
   readonly held: HeldOpaqueS0
 }
@@ -145,7 +146,15 @@ export interface FreezeIo {
 export interface FreezeInput {
   readonly runId: string
   /** Full engine ids of the live siblings, frozen as one instant. */
-  readonly containerIds: readonly [string, ...string[]]
+  readonly containerIds: readonly string[]
+  /** The live app, which stands still with them while `mounts` are copied for `user` (none: it is not touched). */
+  readonly app: {
+    readonly id: string
+    readonly user: string
+    readonly mounts: readonly AttachMount[]
+  }
+  /** The run's armed sentinel: its binds are the host's own, so they refuse no sibling and no clone holds them. */
+  readonly sentinel: LabFsSentinelMount | undefined
   /** The live network whose names the clones answer. */
   readonly networkName: string
   /** The image whose `cp` and `node` run every helper (the fork's relay image, whatever a sibling ships). */
@@ -164,8 +173,12 @@ interface LiveSibling {
   readonly user: string
   readonly launch: ContainerLaunchSpec
   readonly aliases: readonly string[]
+  readonly hostIdentity: HostIdentity
   readonly ports: readonly number[]
 }
+
+/** A container a freeze pauses, as it ran just before. */
+type RunningContainer = Pick<LiveSibling, 'id' | 'name' | 'run'>
 
 /** One run of a container's processes: a restart, unlike a pause, changes it. */
 interface ContainerRun {
@@ -231,15 +244,29 @@ const declaredTcpPorts = (doc: Record<string, unknown>): number[] =>
     return protocol === 'tcp' ? [Number(port)] : []
   })
 
-/** Read live sibling `id`, or refuse it: nothing here has touched it yet. */
-async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promise<LiveSibling> {
-  const { host, signal, networkName } = input
-  const { doc, run, running, paused, name } = await inspectContainer(io.docker, id, signal)
+/** The host name an inspect document answers, the engine's own short-id default included; one without any throws. */
+function hostIdentityOf(doc: Record<string, unknown>, name: string): HostIdentity {
+  const { Hostname, Domainname } = asRecord(doc.Config)
+  const hostname = asString(Hostname)
+  if (hostname === '') throw new Error(`lab opaque freeze: inspect of ${name} answered no hostname`)
+  return { hostname, domainname: asString(Domainname) }
+}
+
+/** Container `id` as it runs now, or a refusal: one that is stopped or already paused is not ours to resume. */
+async function readRunning(docker: DockerRunner, id: string, signal: AbortSignal) {
+  const { doc, run, running, paused, name } = await inspectContainer(docker, id, signal)
   if (!running || paused)
     throw new FreezeRefusal(
       's0_quiesce_broken',
       `${name} is ${paused ? 'already paused' : 'not running'}`,
     )
+  return { id, doc, run, name }
+}
+
+/** Read live sibling `id`, or refuse it: nothing here has touched it yet. */
+async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promise<LiveSibling> {
+  const { host, signal, networkName } = input
+  const { doc, run, name } = await readRunning(io.docker, id, signal)
   const cgroup = await host.resolveCgroup(io.docker, id, signal)
   if (cgroup.kind === 'unmapped')
     throw new FreezeRefusal(unmappedRefusal(cgroup.reason), `${name}: ${cgroup.detail}`)
@@ -261,7 +288,10 @@ async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promis
     throw new FreezeRefusal('sibling_mount_unsupported', `${name} has a ${type} mount at ${target}`)
   }
   const { launch } = read
-  const bind = launch.mounts.find(mount => mount.kind === 'bind')
+  const hostOwned = liveSentinelMounts(input.sentinel)
+  const bind = launch.mounts.find(
+    mount => mount.kind === 'bind' && !hostOwned.some(own => isSameMount(own, mount)),
+  )
   if (bind !== undefined)
     throw new FreezeRefusal(
       'sibling_host_bind_unquiesced',
@@ -273,6 +303,7 @@ async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promis
     uid: users[0].uid,
     user: forkUserOf(users[0]),
     aliases: [...new Set(attestedNames(doc, networkName, name))].sort(),
+    hostIdentity: hostIdentityOf(doc, name),
     ports: listening.filter(port => declared.has(port)),
   }
 }
@@ -399,12 +430,20 @@ async function freezeRootfs(
   return { image, imageId }
 }
 
+/** Everything read before the pause: the siblings with their volumes, and every container to pause. */
+interface LiveStack {
+  readonly siblings: readonly LiveSibling[]
+  readonly volumes: readonly LiveVolume[]
+  readonly paused: readonly RunningContainer[]
+}
+
 /** What Phase A leaves: the live siblings run again, and nothing writes these any more. */
 interface FrozenCut {
   /** Live volume name to the `S_0` volume holding its copy. */
   readonly volumes: ReadonlyMap<string, string>
   /** In the order of the siblings. */
   readonly rootfs: readonly { readonly image: string; readonly imageId: string }[]
+  readonly appMounts: readonly CopiedAppMount[]
   readonly pausedMs: number
 }
 
@@ -417,10 +456,10 @@ function refusalIn(err: unknown): FreezeRefusal | null {
 
 async function assertHeldPaused(
   io: FreezeIo,
-  siblings: readonly LiveSibling[],
+  paused: readonly RunningContainer[],
   signal: AbortSignal,
 ): Promise<void> {
-  for (const { id, name, run } of siblings) {
+  for (const { id, name, run } of paused) {
     const now = await inspectContainer(io.docker, id, signal)
     const same = now.run.pid === run.pid && now.run.startedAt === run.startedAt
     if (!now.paused || !same)
@@ -449,16 +488,15 @@ async function resumeSiblings(io: FreezeIo, runId: string, ids: readonly string[
     throw new Error(`lab opaque freeze: live container(s) ${stuck.join(', ')} may still be paused`)
 }
 
-/** Phase A: every copy of one instant. The siblings run again when it settles, whichever way it does. */
+/** Phase A: every copy of one instant. The containers run again when it settles, whichever way it does. */
 async function quiesced(
   io: FreezeIo,
   input: FreezeInput,
-  siblings: readonly LiveSibling[],
-  volumes: readonly LiveVolume[],
+  live: LiveStack,
   held: HeldOpaqueS0,
 ): Promise<FrozenCut> {
   const { runId, signal } = input
-  const ids = siblings.map(sibling => sibling.id)
+  const ids = live.paused.map(container => container.id)
   const claimed: string[] = []
   const pausedAt = performance.now()
   let cut: Omit<FrozenCut, 'pausedMs'>
@@ -472,7 +510,7 @@ async function quiesced(
     // Not on the caller's signal: a pause whose CLI was cut off may land after the `unpause` below.
     await admitted(io.docker, ['pause', ...ids], AbortSignal.timeout(LAB_S0_UNPAUSE_TIMEOUT_MS))
     signal.throwIfAborted()
-    cut = await copyPaused(io, input, siblings, volumes, held)
+    cut = await copyPaused(io, input, live, held)
   } catch (error) {
     failed = { error }
     throw error
@@ -495,19 +533,21 @@ async function quiesced(
 async function copyPaused(
   io: FreezeIo,
   input: FreezeInput,
-  siblings: readonly LiveSibling[],
-  volumes: readonly LiveVolume[],
+  { siblings, volumes, paused }: LiveStack,
   held: HeldOpaqueS0,
 ): Promise<Omit<FrozenCut, 'pausedMs'>> {
-  const { signal } = input
+  const { runId, signal, app, helperImage: imageName } = input
   const context = 'lab opaque sibling freeze'
+  const owned = { runId, user: app.user, imageName }
+  const mounts = app.mounts.map(mount => copyAppMount(io, owned, mount, held.volumes, signal))
   const copies = volumes.map(async v => [v.name, await copyVolume(io, input, v, held)] as const)
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
   // One mounted read-only everywhere needs no owner: its clone never writes it, and the copy fails if it cannot read it.
   const audits = volumes.filter(v => v.writable).map(v => auditOwner(io, input, v))
   try {
-    const [copied, images] = await settleForkSteps(
+    const [appMounts, copied, images] = await settleForkSteps(
       [
+        settleForkSteps(mounts, context, signal),
         settleForkSteps(copies, context, signal),
         settleForkSteps(rootfs, context, signal),
         settleForkSteps(audits, context, signal),
@@ -515,12 +555,12 @@ async function copyPaused(
       context,
       signal,
     )
-    await assertHeldPaused(io, siblings, signal)
-    return { volumes: new Map(copied), rootfs: images }
+    await assertHeldPaused(io, paused, signal)
+    return { volumes: new Map(copied), rootfs: images, appMounts }
   } catch (err) {
     if (signal.aborted) throw err
-    // A copy that failed because the sibling was let go says so; an audit that refused outranks the copy it doomed.
-    await assertHeldPaused(io, siblings, signal)
+    // A copy that failed because a container was let go says so; an audit that refused outranks the copy it doomed.
+    await assertHeldPaused(io, paused, signal)
     throw refusalIn(err) ?? err
   }
 }
@@ -549,11 +589,13 @@ function readinessOf(healthcheck: boolean, ports: readonly number[]): OpaqueRead
 async function sealCut(
   io: FreezeIo,
   input: FreezeInput,
-  siblings: readonly LiveSibling[],
-  volumes: readonly LiveVolume[],
+  { siblings, volumes }: LiveStack,
   cut: FrozenCut,
-): Promise<Pick<OpaqueS0, 'siblings' | 'digest'>> {
-  const { signal } = input
+): Promise<Pick<OpaqueS0, 'siblings' | 'appMounts' | 'digest'>> {
+  const { signal, app } = input
+  const { appMounts } = cut
+  const digestOf = (name: string, user: string): Promise<string> =>
+    contentDigestOf(io, input, { name, user, layout: 'clone_subpath' })
   const copyOf = (live: string): string => {
     const copy = cut.volumes.get(live)
     if (copy === undefined) throw new Error(`lab opaque freeze: volume ${live} was never copied`)
@@ -562,7 +604,7 @@ async function sealCut(
   const digests = new Map(
     await settleForkSteps(
       volumes.map(async ({ name, user }) => {
-        return [name, await contentDigestOf(io, input, { name: copyOf(name), user })] as const
+        return [name, await digestOf(copyOf(name), user)] as const
       }),
       'lab opaque sibling digest',
       signal,
@@ -570,7 +612,8 @@ async function sealCut(
   )
   const manifest: unknown[] = []
   const frozen: OpaqueSiblingS0[] = []
-  for (const [at, { id, name, user, aliases, ports, launch }] of siblings.entries()) {
+  for (const [at, sibling] of siblings.entries()) {
+    const { id, name, user, aliases, hostIdentity, ports, launch } = sibling
     const rootfs = cut.rootfs[at]
     if (rootfs === undefined) throw new Error(`lab opaque freeze: ${name} has no rootfs image`)
     const { image: _live, mounts: _mounts, ...rest } = launch
@@ -584,12 +627,20 @@ async function sealCut(
     ])
     frozen.push({
       ...{ live: { id, name }, image: rootfs.image, launch: rest, user, aliases },
+      hostIdentity,
       mounts: mounts.map(({ copy: volume, target, readOnly }) => ({ volume, target, readOnly })),
       readiness: readinessOf(await hasHealthcheck(io.docker, rootfs.image, signal), ports),
     })
   }
-  const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex')
-  return { siblings: frozen, digest: digest as S0StateDigest }
+  const mountDigests = await settleForkSteps(
+    appMounts.map(async ({ live, volume }) => {
+      return [live.target, live.readOnly, await digestOf(volume, app.user)] as const
+    }),
+    'lab app mount digest',
+    signal,
+  )
+  const digest = sha256OfParts([manifest, mountDigests.toSorted()])
+  return { siblings: frozen, appMounts, digest }
 }
 
 /** Remove what a freeze holds, once no fork is cloned from it (idempotent); rejects with every failure, keeping its claim. */
@@ -617,9 +668,24 @@ export async function dropOpaqueS0(io: FreezeIo, runId: string, held: HeldOpaque
     throw new AggregateError(failures, `lab opaque freeze: dropping S_0 of run ${runId} failed`)
 }
 
+/** Read everything the freeze needs of the live containers, before one is paused. */
+async function readStack(
+  io: FreezeIo,
+  input: FreezeInput,
+  ids: readonly string[],
+): Promise<LiveStack> {
+  const siblings: LiveSibling[] = []
+  for (const id of ids) siblings.push(await readSibling(io, input, id))
+  const volumes = await readVolumes(io, input, siblings)
+  const { app, signal } = input
+  if (app.mounts.length === 0) return { siblings, volumes, paused: siblings }
+  return { siblings, volumes, paused: [...siblings, await readRunning(io.docker, app.id, signal)] }
+}
+
 /**
- * Freeze live containers `containerIds` as one crash-consistent instant. A refusal leaves nothing behind and the siblings
- * running; so does a rejection, unless it says a container may still be paused (its claim then stays for recovery).
+ * Freeze live containers `containerIds` as one crash-consistent instant, together with the mounts of the app. A refusal
+ * leaves nothing behind and every container running; so does a rejection, unless it says a container may still be paused
+ * (its claim then stays for recovery).
  */
 export async function freezeOpaqueSiblings(
   io: FreezeIo,
@@ -627,22 +693,17 @@ export async function freezeOpaqueSiblings(
 ): Promise<FreezeOutcome> {
   const { runId, signal } = input
   const ids = [...new Set(input.containerIds)].sort()
-  if (!ids.every(isFullContainerId))
+  const toPause = input.app.mounts.length === 0 ? ids : [...ids, input.app.id]
+  if (!toPause.every(isFullContainerId))
     throw new Error('lab opaque freeze: containers are named by their full 64-hex ids')
   const held: HeldOpaqueS0 = { volumes: [], images: [] }
   try {
-    const { siblings, volumes, cut } = await withFreezeLocks(
-      io.supervisor.stateDir,
-      ids,
-      signal,
-      async () => {
-        const siblings: LiveSibling[] = []
-        for (const id of ids) siblings.push(await readSibling(io, input, id))
-        const volumes = await readVolumes(io, input, siblings)
-        return { siblings, volumes, cut: await quiesced(io, input, siblings, volumes, held) }
-      },
-    )
-    const sealed = await sealCut(io, input, siblings, volumes, cut)
+    const { stateDir } = io.supervisor
+    const { live, cut } = await withFreezeLocks(stateDir, toPause, signal, async () => {
+      const live = await readStack(io, input, ids)
+      return { live, cut: await quiesced(io, input, live, held) }
+    })
+    const sealed = await sealCut(io, input, live, cut)
     return { kind: 'frozen', s0: { ...sealed, pausedMs: cut.pausedMs, held } }
   } catch (err) {
     try {
@@ -654,96 +715,4 @@ export async function freezeOpaqueSiblings(
       return { kind: 'refused', reason: err.reason, detail: err.message }
     throw err
   }
-}
-
-/** One started clone. It runs, but may not serve yet: the caller waits for `readiness` before a fork depends on it. */
-export interface OpaqueSiblingClone {
-  readonly live: OpaqueSiblingS0['live']
-  readonly container: string
-  readonly readiness: OpaqueReadiness
-}
-
-/** The hardened `docker run` argv of one clone, only on the fork's bridge, answering every live name. */
-function cloneRunArgs(input: {
-  readonly name: string
-  readonly network: string
-  readonly sibling: OpaqueSiblingS0
-  readonly volumeOf: (s0Volume: string) => string
-  readonly labels: readonly string[]
-  readonly env: NodeJS.ProcessEnv
-}): string[] {
-  const { sibling, volumeOf } = input
-  const { launch, user, image } = sibling
-  const limits = mirrorContainerQuotas(launch.quotas, input.env)
-  const { entrypoint } = launch
-  const [head, args] =
-    entrypoint.kind === 'argv' ? [entrypoint.head, entrypoint.args] : (['', []] as const)
-  return [
-    ...['run', '--detach', '--pull=never', '--name', input.name, '--network', input.network],
-    ...sibling.aliases.flatMap(alias => ['--network-alias', alias]),
-    ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-    ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
-    ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],
-    ...sibling.mounts.flatMap(({ volume, target, readOnly }) => {
-      const value = mountCloneValue(volumeOf(volume), target)
-      return ['--mount', readOnly ? `${value},readonly` : value]
-    }),
-    ...launch.tmpfs.flatMap(({ target, options }) => ['--tmpfs', `${target}:${options.join(',')}`]),
-    ...Object.entries(launch.env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-    ...(launch.workdir === '' ? [] : ['--workdir', launch.workdir]),
-    ...['--entrypoint', head, '--', image, ...args, ...launch.cmd],
-  ]
-}
-
-/**
- * Start one fork's own clones of `siblings` on its bridge `network`: each `S_0` volume is copied once for this fork, so
- * clones that shared a live volume share its copy and no fork writes `S_0`. Every resource lands in `ledger`, claimed
- * before it is made: the caller reaps it with `stopForkIsolation`, whatever fails.
- */
-export async function startOpaqueSiblingClones(
-  io: Pick<ForkIo, 'pod' | 'supervisor'>,
-  input: {
-    readonly siblings: readonly OpaqueSiblingS0[]
-    readonly network: string
-    readonly helperImage: string
-    /** Operator env holding the `KOVO_LAB_MAX_*` ceilings a clone's limits clamp to. */
-    readonly env: NodeJS.ProcessEnv
-    readonly signal: AbortSignal
-  },
-  ledger: ForkLedger,
-): Promise<OpaqueSiblingClone[]> {
-  const { siblings, network, helperImage: imageName, env, signal } = input
-  const { docker } = io.pod
-  const { runId } = ledger
-  const labels = labVolumeCloneLabels(runId, {
-    [LAB_LABELS.role]: 'fork',
-    ...io.supervisor.ownerExtraLabels(),
-  })
-  const users = new Map(siblings.flatMap(s => s.mounts.map(m => [m.volume, s.user] as const)))
-  const copyFor = async ([s0Volume, user]: readonly [string, string]) => {
-    const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
-    io.supervisor.claimArtifact(runId, { kind: 'volume', name: volumeName, scope: 'fork' })
-    ledger.created.push({ kind: 'volume', name: volumeName })
-    await createLabVolumeClone(docker, { volumeName, labels }, signal)
-    const source = `type=volume,source=${s0Volume},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
-    const copy = { volumeName, user, source, imageName, labels, context: 'lab fork opaque clone' }
-    await copyMountIntoLabVolumeClone(endingItsHelper(docker), copy, signal)
-    return [s0Volume, volumeName] as const
-  }
-  const context = 'lab fork opaque sibling clones'
-  const own = new Map(await settleForkSteps([...users].map(copyFor), context, signal))
-  const volumeOf = (s0Volume: string): string => {
-    const volume = own.get(s0Volume)
-    if (volume === undefined) throw new Error(`lab fork: S_0 volume ${s0Volume} was never cloned`)
-    return volume
-  }
-  const start = async (sibling: OpaqueSiblingS0): Promise<OpaqueSiblingClone> => {
-    const name = `kovo-lab-opaque-${randomBytes(6).toString('hex')}`
-    const argv = cloneRunArgs({ name, network, sibling, volumeOf, labels, env })
-    io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
-    ledger.created.push({ kind: 'container', name })
-    await admitted(docker, argv, signal)
-    return { live: sibling.live, container: name, readiness: sibling.readiness }
-  }
-  return settleForkSteps(siblings.map(start), context, signal)
 }

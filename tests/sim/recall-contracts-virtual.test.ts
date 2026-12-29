@@ -1,6 +1,6 @@
 /**
  * The recall contracts on the virtual clock. Their 64 seeds run in the `recall-contracts-virtual-shard-<k>.test.ts`
- * files, pinned complete here. Then each of six guards is taken out in memory, and exactly its contract trips.
+ * files, pinned complete here. Then each of five guards is taken out in memory, and exactly its contract trips.
  *
  * @recall-contracts-lane virtual
  */
@@ -9,6 +9,7 @@ import { once } from 'node:events'
 import { rmSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { MessageChannel, Worker } from 'node:worker_threads'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
@@ -67,15 +68,6 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
       replace: 'target.openFork(forkId, s0); const { origin } = target',
     },
   },
-  'a settled database-less stack is surveyed again': {
-    contract: 'runtime.lab_fork.standing_refusal_non_retry',
-    ...{ scenario: 'attach-no-lab-db', twin: 'hardened' },
-    fault: {
-      file: 'src/server/runtime/lab/lab-fork-adapter-attach.ts',
-      find: 'if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)',
-      replace: '',
-    },
-  },
   'finish_scan is accepted over running workers': {
     contract: 'engine.swarm.finish_scan_drain_conservation',
     ...{ scenario: SWARM, twin: 'hardened' },
@@ -124,6 +116,25 @@ describe('sim:foreign_async names stray real timers only', () => {
   test('one unattributed real timer beside them is caught', async () => {
     const runtime = await modelCalls(true)
     assert.throws(() => runtime.assertClean(), /sim:foreign_async.*Timeout=4 attributed=3/)
+  })
+
+  test('a settle leaves the core to the worker thread it waits for', async () => {
+    const runtime = createSimRuntime(1)
+    const late = `const { workerData } = require('node:worker_threads')
+setTimeout(() => workerData.postMessage('done'), 200)`
+    const { port1, port2 } = new MessageChannel()
+    const worker = new Worker(late, { eval: true, workerData: port2, transferList: [port2] })
+    try {
+      await runtime.run(async () => void (await once(port1, 'message')))
+    } finally {
+      port1.close()
+      await worker.terminate()
+    }
+    runtime.assertClean()
+    const { busyTurns, settleRealMs } = runtime.stats()
+    assert.ok(busyTurns > 0, 'the settle saw the worker')
+    // Every turn but the first blocks for about 1 ms; a spinning settle takes hundreds a millisecond.
+    assert.ok(busyTurns <= 2 * settleRealMs, `${busyTurns} busy turns in ${settleRealMs} ms`)
   })
 
   test('the lab `docker` takes a late statement before it fails, so no reaper polls it', async t => {

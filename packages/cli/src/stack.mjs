@@ -14,6 +14,7 @@ import {
 } from './stack-files.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
+import { pullProxyImage, pullStackImages } from './stack-pull.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -21,7 +22,8 @@ import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mj
 import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
-import { allowWslUp, keepThisWslUp, letThisWslStop } from './runtime/index.mjs'
+import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
+import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
@@ -51,6 +53,7 @@ export {
   MIN_DOCKER_API_VERSION, assertChromiumSandbox, assertDockerPreflights, checkChromiumSandbox, checkDockerApiVersion,
   evaluateDockerApiVersion,
 } from './stack-preflight.mjs'
+export { pullProxyImage, pullStackImages }
 
 /**
  * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
@@ -69,19 +72,6 @@ export async function enableLocalLab(ctx, home) {
     const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
-}
-
-/** Pull the pinned server and worker images on the selected engine. */
-export async function pullStackImages(ctx, config, { pull = false, json = false } = {}) {
-  const pulled = []
-  for (const image of [config.kovoImage, config.workerImage]) {
-    if (!pull && (await runStackDocker(ctx, config, ['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
-    if (!json) ctx.err(`[kovo] Pulling ${image} ...`)
-    const res = await runStackDocker(ctx, config, ['pull', image], { stdio: json ? 'pipe' : 'inherit' })
-    if (res.code !== 0) throw dockerFailure(`docker pull ${image}`, res)
-    pulled.push(image)
-  }
-  return pulled
 }
 
 /** Read the owner session token from the running `kovo` container (`/data/local-session`). */
@@ -167,6 +157,7 @@ export async function startStack(ctx, flags) {
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
+  await pullProxyImage(ctx, config, flags)
 
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
@@ -311,18 +302,30 @@ async function refuseOtherKovo(ctx, config) {
 }
 
 /**
- * `kovo down`: the stack, then the labs.
+ * `kovo down`: the stack, then the labs, then the machine of Kovo's own Docker.
  * @param {Emit | null} [emit] with `--json`: everything said on the way goes into the one envelope @returns {Promise<number>}
  */
 export async function cmdDown(ctx, flags, emit = null) {
   /** @type {string[]} */
   const said = []
   const teller = emit === null ? ctx : { ...ctx, err: line => said.push(line.replace(/^\[kovo\] /, '')) }
+  const home = resolveHome(ctx, flags.dir)
+  if (flags.volumes !== true && (await offSinceDown(ctx, home))) {
+    requireStack(resolveStackConfig(ctx, home, flags))
+    teller.err(`[kovo] ${offText(ctx)} There is nothing to stop.`)
+    return emit === null ? 0 : emit('ok', said.join(' '), { volumesRemoved: false })
+  }
   /** @type {string[]} */
   let running = []
+  /** @type {import('./sandbox-stop.mjs').MachineStop} */
+  let machine = { kind: 'no_machine' }
   try {
     await downStack(teller, flags, async config => {
       running = await stopLabsToo(teller, config)
+      if (running.length > 0) return
+      machine = await stopOwnMachine(teller, config)
+      const text = machineStopText(machine, ctx)
+      if (text !== null) teller.err(`[kovo] ${text}`)
     })
   } catch (error) {
     // Only a `--json` call has something unsaid here. The envelope of a thrown error is cut at a length, so it is written whole.
@@ -331,6 +334,11 @@ export async function cmdDown(ctx, flags, emit = null) {
     return emit('error', `${redactText(error?.message ?? error)} ${said.join(' ')}`, {}, fixes)
   }
   const data = { volumesRemoved: flags.volumes === true }
+  if (machine.kind === 'failed') {
+    const hint = 'Run `kovo down` again.'
+    if (emit === null) throw new CliError(`Kovo could not stop ${machine.machine}.`, { hint })
+    return emit('error', said.join(' '), data, [{ text: hint, command: null }])
+  }
   if (running.length === 0) return emit === null ? 0 : emit('ok', said.join(' '), data)
   const failure = `The stack was stopped, but Kovo could not stop ${running.join('; ')}.`
   const hint = 'Run `kovo down` again. To remove the lab of an app with its data instead: `kovo lab down --repo <app folder>`.'
@@ -417,7 +425,10 @@ export async function cmdStatus(ctx, flags, emit = null) {
   const config = resolveStackConfig(ctx, home, flags)
   let services = []
   let composeError = null
-  if (existsSync(stackPaths(home).compose)) {
+  const off = await offSinceDown(ctx, home)
+  if (off) {
+    composeError = offText(ctx)
+  } else if (existsSync(stackPaths(home).compose)) {
     const ps = await compose(ctx, config, ['ps', '--all', '--format', 'json'])
     if (ps.code === 0) {
       try {
@@ -435,8 +446,9 @@ export async function cmdStatus(ctx, flags, emit = null) {
   const health = await checkHealth(ctx, conn)
   const result = { dir: home, project: config.project, url: conn.origin, tag: config.tag, services, composeError, health }
   if (emit !== null) {
-    const fixes = health.ok ? [] : [{ text: 'Find out why', command: 'kovo doctor --json' }]
-    return emit(health.ok ? 'ok' : 'error', `Health of ${conn.origin}: ${describeHealth(health)}.`, result, fixes)
+    const why = off ? { text: 'Start Kovo again', command: 'kovo up --json' } : { text: 'Find out why', command: 'kovo doctor --json' }
+    const message = `Health of ${conn.origin}: ${describeHealth(health)}.${off && !health.ok ? ` ${offText(ctx)}` : ''}`
+    return emit(health.ok ? 'ok' : 'error', message, result, health.ok ? [] : [why])
   }
   ctx.out(`Stack dir : ${home}`)
   ctx.out(`Project   : ${config.project}`)
@@ -458,6 +470,12 @@ export async function cmdLogs(ctx, flags, emit = null) {
   }
   const tail = parseIntOption('tail', flags.tail, { min: 0, max: 1_000_000 })
   const args = ['logs']
+  if (await offSinceDown(ctx, home)) {
+    const message = `${offText(ctx)} There are no logs until \`kovo up\` starts it again.`
+    if (emit !== null) return emit('ok', message, { lines: [] })
+    ctx.err(`[kovo] ${message}`)
+    return 0
+  }
   if (emit !== null) {
     if (flags.follow) throw new CliError('--follow never ends, so it cannot answer with --json.', { exitCode: 8, hint: 'kovo logs --json' })
     const shown = tail ?? LAB_BOOT_LOG_TAIL_LINES
@@ -511,6 +529,8 @@ async function loginStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const explicitToken = flags.token ?? ctx.env.KOVO_TOKEN
+  // Reading the session from the container would start the machine, only to find no container.
+  if (!flags.url && explicitToken === undefined && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
   if (explicitToken !== undefined && !TOKEN_RE.test(String(explicitToken).trim())) {
     throw new CliError('The session token is malformed (expected 64 lowercase hex characters).')
   }

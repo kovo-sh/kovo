@@ -3,7 +3,8 @@
  * launch, from the lab's `lab.fork.launch_settled` channel, with how it ended and how long each stage took. `forkId` joins
  * it to the `fork_checkout.settled` event of the checkout it served; a standby nobody took has none.
  *
- * The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
+ * The freeze of the run's `S_0` adds one event with the live siblings it copied, and each clone of one that serves its fork
+ * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
  * run falls back to cold Docker boots, each under its channel's own name.
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
@@ -12,16 +13,31 @@ import {
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
 
+const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
+const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
 const VM_TEMPLATE_CAPTURED = 'lab.fork.vm_template_captured'
 const VM_CLONE_SERVED = 'lab.fork.vm_clone_served'
 const VM_CLONE_FAILED = 'lab.fork.vm_clone_failed'
 const SNAPSHOT_COLD_DOCKER_ONLY = 'lab.fork.snapshot_cold_docker_only'
 
-// What each VM snapshot channel's one publisher sends.
+// What each freeze and VM snapshot channel's one publisher sends.
+type OpaqueS0Frozen = {
+  readonly runId: string
+  readonly siblings: readonly string[]
+  readonly appMounts: number
+  readonly pausedMs: number
+}
+type OpaqueSiblingReady = {
+  readonly runId: string
+  readonly sibling: string
+  readonly readiness: string
+}
 type VmTemplateCaptured = {
   readonly runId: string
   readonly templateId: string
   readonly storage: string
+  /** The kind of the frozen `S_0` it was captured from. */
+  readonly digest: string
   readonly ramBytes: number
   readonly captureMs: number
 }
@@ -75,12 +91,24 @@ export function recordRunForkLaunches(
         phases: phases.map(({ phase, startMs, ms }) => ({ phase, startMs, ms })),
       }),
     ),
+    record<OpaqueS0Frozen>(
+      OPAQUE_S0_FROZEN,
+      OPAQUE_S0_FROZEN,
+      'Live siblings and app mounts frozen.',
+      ({ siblings, appMounts, pausedMs }) => ({ siblings, appMounts, pausedMs }),
+    ),
+    record<OpaqueSiblingReady>(
+      OPAQUE_SIBLING_READY,
+      OPAQUE_SIBLING_READY,
+      'Sibling clone serves its fork.',
+      ({ sibling, readiness }) => ({ sibling, readiness }),
+    ),
     record<VmTemplateCaptured>(
       VM_TEMPLATE_CAPTURED,
       VM_TEMPLATE_CAPTURED,
       'VM template captured.',
-      ({ templateId, storage, ramBytes, captureMs }) => ({
-        ...{ templateId, storage, ramBytes, captureMs },
+      ({ templateId, storage, digest, ramBytes, captureMs }) => ({
+        ...{ templateId, storage, digest, ramBytes, captureMs },
       }),
     ),
     record<VmCloneServed>(

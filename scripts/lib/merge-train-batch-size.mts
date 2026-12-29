@@ -57,7 +57,7 @@ import {
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { sameGateLane } from './merge-train-lane-hint.mts'
+import { sameLaneAndDocker } from './merge-train-lane-hint.mts'
 import {
   entryPriority,
   isKernelTicket,
@@ -143,6 +143,26 @@ function gateFailure(failure: unknown): { readonly sha: string; readonly status:
   return typeof sha === 'string' && FAIL.includes(String(status))
     ? { sha, status: String(status) }
     : null
+}
+
+/**
+ * Every head sha the queue saw fail, whatever branch carries it now (P0-FIX-ORDER a: such a head no longer leads as an
+ * overdue P0 fix): the head a re-queue replaced in state `failed` (`requeues`, which a same-head re-arm appends to), and
+ * the head of a ticket's recorded gate failure (a failed head re-enqueued under another branch name).
+ */
+export function failedHeads(
+  entries: readonly { readonly requeues?: unknown; readonly failure?: unknown }[],
+): ReadonlySet<string> {
+  return new Set(
+    entries.flatMap(e => {
+      const rows = Array.isArray(e.requeues) ? (e.requeues as readonly RequeueRow[]) : []
+      const gate = gateFailure(e.failure)
+      return [
+        ...rows.filter(r => r.prevState === 'failed').map(r => r.prevSha),
+        ...(gate ? [gate.sha] : []),
+      ]
+    }),
+  )
 }
 
 /**
@@ -793,7 +813,8 @@ function soloDetail(r: SoloReason): string {
 
 /**
  * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
- * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.
+ * claim would have grouped with them: their kernel class, gate lane and Docker side, not critical, nothing that gates
+ * alone.
  */
 export function mayJoinRetest(
   e: Parameters<typeof soloReason>[0] & JoinClassified,
@@ -804,10 +825,14 @@ export function mayJoinRetest(
     soloReason(e) === null &&
     !isUnverifiedTicket(e) &&
     kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
-    sameGateLane([...kept, e]).includes(e)
+    sameLaneAndDocker([...kept, e]).includes(e)
   )
 }
-type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknown }
+type JoinClassified = {
+  readonly nonKernel?: unknown
+  readonly gateLane?: unknown
+  readonly needsDocker?: unknown
+}
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:

@@ -5,7 +5,12 @@
  * attested exit read back), so an unplaced run or a lost transport is never the suite's verdict.
  *
  * Exit: 0 the suite passed, 1 it failed, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
- * usage error). The suite fails on an image its node lacks and never pulls one, so a missing image is checked first.
+ * usage error), SUITE_TIMED_OUT_EXIT it ran out of its own time on two nodes (the caller knows whose suite it is). The suite
+ * fails on an image its node lacks and never pulls one, so a missing image is checked first.
+ *
+ * The node ends the suite itself, with every process it started, before the wait here is over: the end of the wait stops
+ * the transport only, and the suite's output would be lost. A container the suite started detached is the daemon's: the
+ * suite's own cleanup removes those, and a suite that is ended runs none.
  *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
@@ -23,15 +28,27 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
-import { runRowTool, toolFail } from './merge-train-manifest-conflict.mts'
+import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
+import {
+  ROW_TOOL_DEADLINE_ENV,
+  type RowToolOutcome,
+  runRowTool,
+  toolFail,
+} from './merge-train-manifest-conflict.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
+/** The whole wait for a row tool, and the last tenth of it: half to end the suite, half to bring its output back. */
+const WAIT_SEC = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000
+const KILL_AFTER_SEC = TRAIN_CHILD_KILL_AFTER_MS / 1000
+/** Starts the line that names each failed test and its cause; the suite's own last lines come before it. */
+const WHY_MARK = 'suite failed because: '
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
-const RUN_SUITE = [
+export const RUN_SUITE = [
   'worker_image() {',
   '  local want tag',
   `  want="$(bash scripts/worker-source-hash.sh --print-hash)" || return ${INFRA_FAULT_EXIT}`,
@@ -77,13 +94,82 @@ const RUN_SUITE = [
   '  docker image inspect "$image" >/dev/null 2>&1 ||',
   `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'done',
+  `limit=$(( \${${ROW_TOOL_DEADLINE_ENV}:-0} - EPOCHSECONDS - ${2 * KILL_AFTER_SEC} ))`,
+  `[ "$limit" -gt 0 ] || { echo "no time left to run the suite on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  // A file, not a pipe: a process the suite leaves behind would hold the pipe open, and this shell with it.
+  `log="$(mktemp)" || exit ${INFRA_FAULT_EXIT}`,
+  `trap 'rm -f "$log"' EXIT`,
+  'mark="KOVO_DOCKER_SUITE_RUN=$$-$EPOCHREALTIME"',
+  // A process that left the group `timeout` ends (setsid, a daemon) still carries the mark in its environment.
+  'end_strays() {',
+  '  local at',
+  '  for at in $(grep -lszxF -e "$mark" /proc/[0-9]*/environ); do',
+  '    at="${at%/environ}"; kill -s KILL "${at#/proc/}" 2>/dev/null',
+  '  done',
+  '}',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
-  'out="$(env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite" 2>&1)"; rc=$?',
+  `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
+  '  node --test "$suite" >"$log" 2>&1 &',
+  'pid=$!; began=$SECONDS',
+  // The dispatcher's abort reaches this shell's group; `timeout` leads one of its own and passes the signal on.
+  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; exit 143' TERM`,
+  'wait "$pid"; rc=$?',
+  'out="$(<"$log")"',
   'printf "%s\\n" "$out" >&2',
+  // 124: ended by TERM at the limit; 137 past the limit: only KILL ended it. Any other 137 is the node's (out of memory).
+  'if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $(( SECONDS - began )) -ge "$limit" ]; }; then',
+  '  end_strays',
+  '  echo "the suite was ended after its $limit s on $(hostname)" >&2',
+  // The node's own preparation (an image build) took most of the wait: the suite never had its time.
+  `  [ $(( limit * 2 )) -ge ${WAIT_SEC} ] || exit ${INFRA_FAULT_EXIT}`,
+  `  exit ${SUITE_TIMED_OUT_EXIT}`,
+  'fi',
   // The caller keeps the last lines only: the failing cases and their errors become one of them.
-  '[ "$rc" = 0 ] || printf "%s\\n" "${out##*failing tests:}" | grep -vE "^ +at |^$" | paste -sd "|" - >&2',
+  // One line, its cause first: a report keeps the first few hundred characters of it, and the last lines of the output.
+  `[ "$rc" = 0 ] || printf "%s%s\\n" '${WHY_MARK}' "$(printf "%s\\n" "\${out##*failing tests:}" | grep -vE '^ +at |^$|^test at |^ +(generatedMessage|code|operator|diff): |^ +}$' | paste -sd "|" -)" >&2`,
   'exit "$rc"',
 ].join('\n')
+
+/** One run of the suite on one host. */
+type SuiteRun =
+  | { readonly kind: 'passed' }
+  | { readonly kind: 'failed'; readonly why: string }
+  /** `node` started the suite, which ran out of its own time there. */
+  | { readonly kind: 'suite_timed_out'; readonly node: string; readonly why: string }
+  /** Never placed, transport lost, host fault, or timed out on this host, which has no second one to ask. */
+  | { readonly kind: 'no_verdict'; readonly why: string }
+
+/** `note` from its marked line on (the last mark: the command before it holds the script), without the output around it. */
+const causeOf = (note: string): string => {
+  const at = note.lastIndexOf(WHY_MARK)
+  return at === -1 ? note : note.slice(at + WHY_MARK.length)
+}
+
+function suiteRun(out: RowToolOutcome): SuiteRun {
+  if (
+    out.kind === 'failed' &&
+    out.exit.kind === 'exited' &&
+    out.exit.code === SUITE_TIMED_OUT_EXIT &&
+    out.node !== null
+  )
+    return { kind: 'suite_timed_out', node: out.node, why: out.detail }
+  const fail = toolFail(out)
+  if (fail === null) return { kind: 'passed' }
+  return fail.kind === 'violation'
+    ? { kind: 'failed', why: causeOf(fail.note) }
+    : { kind: 'no_verdict', why: fail.detail }
+}
+
+/** The suite's run; one that timed out runs once more, on another node (`avoid`), and that run is the answer. */
+export function runSuiteOnTwoNodes(
+  run: (avoid: string | null) => RowToolOutcome,
+  say: (line: string) => void,
+): SuiteRun {
+  const first = suiteRun(run(null))
+  if (first.kind !== 'suite_timed_out') return first
+  say(`ran out of time on ${first.node}, once more on another node: ${first.why}`)
+  return suiteRun(run(first.node))
+}
 
 function main(argv: readonly string[]): number {
   const { values } = parseArgs({
@@ -115,14 +201,26 @@ function main(argv: readonly string[]): number {
       writes: [],
     },
   }
-  const fail = toolFail(runRowTool(tool, resolve(root), process.env))
-  if (fail === null) return 0
-  const isVerdict = fail.kind === 'violation'
-  const why = (isVerdict ? fail.note : fail.detail).replace(tool.argv.join(' '), 'the suite')
-  process.stderr.write(
-    `merge-docker-suite: ${test} ${isVerdict ? 'failed' : 'no verdict'}: ${why}\n`,
-  )
-  return isVerdict ? 1 : INFRA_FAULT_EXIT
+  const say = (line: string) =>
+    void process.stderr.write(
+      `merge-docker-suite: ${test} ${line.replace(tool.argv.join(' '), 'the suite')}\n`,
+    )
+  const got = runSuiteOnTwoNodes(avoid => runRowTool(tool, resolve(root), process.env, avoid), say)
+  switch (got.kind) {
+    case 'passed':
+      return 0
+    case 'failed':
+      say(`failed: ${got.why}`)
+      return 1
+    case 'suite_timed_out':
+      say(`ran out of time on ${got.node} too: ${got.why}`)
+      return SUITE_TIMED_OUT_EXIT
+    case 'no_verdict':
+      say(`no verdict: ${got.why}`)
+      return INFRA_FAULT_EXIT
+    default:
+      return assertNever(got)
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

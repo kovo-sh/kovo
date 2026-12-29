@@ -178,12 +178,12 @@ const ARRIVING_MS = 60_000
 /**
  * Reads how the downloads of a running build go, from the traffic its gate last recorded. A gate that recorded nothing new
  * since the read before is stuck or gone, so its old numbers are not told again.
- * @param {LabEngine} engine @param {{ gate: { id: string } }} build @returns {() => Promise<Downloads>}
+ * @param {LabEngine} engine @param {{ gate: { name: string } }} build @returns {() => Promise<Downloads>}
  */
 export function buildDownloads(engine, build) {
   let seen = 0
   return async () => {
-    const logs = await engine.docker(['logs', build.gate.id])
+    const logs = await engine.docker(['logs', build.gate.name])
     const last = logs.code === 0 ? gateEvents(logs.stdout).findLast(e => e.kovoEgress === 'traffic') : undefined
     if (last === undefined || !Array.isArray(last.hosts) || !(last.n > seen)) return { kind: 'unread' }
     /** @type {import('../assets/lab-egress/gate.mjs').GateTraffic} */

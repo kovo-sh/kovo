@@ -23,12 +23,18 @@ export const STOPS_REST = 'the stop of its labs is over, and Docker ends what el
 /** @param {string[]} labs that still run */
 export const stillRunning = labs => (labs.length === 0 ? '' : ` (still running: ${labs.join(', ')})`)
 
-/** Write the script that stops the labs and starts them again. @param {RuntimeCtx} ctx */
+/**
+ * Write the script that stops the labs and starts them again. As another file: a shell reads its script while that runs, so a start
+ * under way, of an older Kovo, would go on with lines from the middle of the new text.
+ * @param {RuntimeCtx} ctx
+ */
 export async function writeLabsScript(ctx) {
   const p = linuxPaths(ctx.homedir)
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.writeFile(p.labsScript, labsScript(p), { mode: 0o755 })
-  await ctx.fs.chmod(p.labsScript, 0o755)
+  const written = `${p.labsScript}.new`
+  await ctx.fs.writeFile(written, labsScript(p), { mode: 0o755 })
+  await ctx.fs.chmod(written, 0o755)
+  await ctx.fs.rename(written, p.labsScript)
 }
 
 /** The environment of that script for the engine whose runtime dir is `xdg`. @param {RuntimeCtx} ctx @param {string} xdg */

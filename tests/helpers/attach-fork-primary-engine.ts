@@ -35,6 +35,11 @@ export const isStateCopy = (argv: readonly string[]): boolean =>
   argv[0] === 'run' &&
   nameOfRun(argv).startsWith('kovo-lab-volclone-') &&
   flagValues(argv, '--mount').some(m => m.startsWith(`type=volume,source=${DATA_MOUNT.Name},`))
+/** The helper cloning a fork's own app mount from the run's `S_0` copy of it, which no other fork waits for. */
+export const isOwnCopy = (argv: readonly string[]): boolean =>
+  argv[0] === 'run' &&
+  nameOfRun(argv).startsWith('kovo-lab-volclone-') &&
+  flagValues(argv, '--mount').some(m => m.includes('-apps0-') && m.includes('/kovo-baseline'))
 export const isVolumeCreate = (argv: readonly string[], prefix: string): boolean =>
   argv[0] === 'volume' && argv[1] === 'create' && (argv.at(-1) ?? '').startsWith(prefix)
 

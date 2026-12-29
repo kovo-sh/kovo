@@ -5,7 +5,9 @@
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import { createServer } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -15,7 +17,9 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import {
+  pairCanaryWords,
   replayFreshSecondPair,
+  replayHostSixArmWindow,
   untriedBooleanStyleReplays,
   type QueryDiffReplayContext,
 } from '../src/server/verify/coding-prove/prove-query-diff-replays.ts'
@@ -259,5 +263,68 @@ describe('freshPairSwaps sqlBreakout forwarding in query_differential replays', 
       assert.equal(bp.pair.sqlBreakout, undefined)
       assert.equal(Object.hasOwn(bp.pair, 'sqlBreakout'), false)
     }
+  })
+})
+
+/** `[lead, x, y - x, tail]` draws of one minted pair: `[3, 1, 1, 42]` mints the operands `3142` / `3242`. */
+type PairDraw = readonly [number, number, number, number]
+
+/** Run `fn` with the first `booleanPair` mints drawing `draws` from the CSPRNG; every later draw is real. */
+async function withPairDraws(draws: readonly PairDraw[], fn: () => Promise<void>): Promise<void> {
+  const real = crypto.randomInt
+  const queue = draws.flat()
+  const scripted = (min: number, max: number): number => queue.shift() ?? real(min, max)
+  Object.assign(crypto, { randomInt: scripted })
+  syncBuiltinESMExports()
+  try {
+    await fn()
+    assert.deepEqual(queue, [], 'every scripted draw was minted')
+  } finally {
+    Object.assign(crypto, { randomInt: real })
+    syncBuiltinESMExports()
+  }
+}
+
+describe('host-replayed booleanPair windows never reuse a canary word (operand_not_host_fresh)', () => {
+  const SCRIPT: PairDraw = [3, 1, 1, 42] // 3142 / 3242
+  const SHARES_SCRIPT: PairDraw = [3, 2, 1, 42] // 3242 / 3342
+  const FIRST: PairDraw = [5, 1, 1, 42] // 5142 / 5242
+  const SHARES_FIRST: PairDraw = [5, 2, 1, 42] // 5242 / 5342
+  const SECOND: PairDraw = [7, 1, 1, 42] // 7142 / 7242
+  const wordsOf = (state: RoundState) =>
+    state.booleanPairs.map(({ pair }) => pairCanaryWords(pair.trueSuffix, pair.falseSuffix))
+
+  it('six-arm window: re-mints a second pair sharing one word with the first', async () => {
+    await withPairDraws([SCRIPT, FIRST, SHARES_FIRST, SECOND], async () => {
+      const { ctx, state } = makeReplayContext(undefined)
+      const out = await replayHostSixArmWindow(ctx, ctx.trueEx, ctx.trueEx, ctx.falseEx)
+      assert.equal(out.kind, 'replayed')
+      assert.deepEqual(wordsOf(state).slice(1), [
+        ['5142', '5242'],
+        ['7142', '7242'],
+      ])
+    })
+  })
+
+  it('second pair: re-mints a draw sharing one word with the recorded pair', async () => {
+    await withPairDraws([SCRIPT, SHARES_SCRIPT, SECOND], async () => {
+      const { ctx, state } = makeReplayContext(undefined)
+      await replayFreshSecondPair(ctx, undefined)
+      assert.deepEqual(wordsOf(state).slice(1), [['7142', '7242']])
+    })
+  })
+
+  it('untried style: re-mints a second pair sharing one word with the first', async () => {
+    await withPairDraws([SCRIPT, FIRST, SHARES_FIRST, SECOND], async () => {
+      const { ctx, state } = makeReplayContext(undefined)
+      for await (const { arms } of untriedBooleanStyleReplays(ctx)) {
+        assert.equal(arms.length, 4)
+        break
+      }
+      assert.deepEqual(wordsOf(state).slice(1), [
+        ['5142', '5242'],
+        ['7142', '7242'],
+      ])
+    })
   })
 })

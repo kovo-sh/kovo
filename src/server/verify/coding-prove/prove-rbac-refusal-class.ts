@@ -8,14 +8,18 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ProofDecisiveProbe } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
+import { leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
+import { isIdSegment } from '../../kernel/support/id-segment.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import {
   foldTranscriptEntryOutcome,
   outcomeIsNotFound,
 } from '../../kernel/support/typed-outcome.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { operationKeySuffixOf } from '../../protocol/operation-key-serializer.ts'
+import type { OperationKey } from '../../protocol/operation-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
 const HTTP_UNAUTHORIZED = 401
@@ -116,11 +120,51 @@ const sessionLiveAfter = (
   )
 
 /**
+ * A path segment that names an object: the operation key's own `:id`, or a digit-bearing token the canonical route
+ * normalizer folds (`rep_<hex>`). A letters-only segment (`export`, `get_userReport`) may name a route: never an id.
+ */
+const isObjectSegment = (segment: string): boolean =>
+  segment === ':id' || (isIdSegment(segment) && leadPathTemplateOf(`/${segment}`) === '/:id')
+
+/** The same operation on another object: the keys differ in exactly one path segment, an object id on both sides. */
+function isSiblingObjectOperation(a: OperationKey, b: OperationKey): boolean {
+  if (
+    a.transport !== b.transport ||
+    a.method !== b.method ||
+    operationKeySuffixOf(a.transport, a.opId) !== operationKeySuffixOf(b.transport, b.opId)
+  )
+    return false
+  const left = a.pathTemplate.split('/')
+  const right = b.pathTemplate.split('/')
+  if (left.length !== right.length) return false
+  const differing = left.flatMap((segment, i) =>
+    segment === right[i] ? [] : [[segment, right[i]!] as const],
+  )
+  return differing.length === 1 && differing[0]!.every(isObjectSegment)
+}
+
+/**
+ * Some exchange of the round, whoever sent it, was answered `2xx` on the refused hop's operation, on the same object or
+ * on another one ({@link isSiblingObjectOperation}: the operation key keeps a prefixed id such as `rep_<hex>` literal).
+ */
+const operationServed = (
+  refused: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): boolean => {
+  const { operationKey, key } = decodedRequestOf(refused)
+  return exchanges.some(e => {
+    if (!isHttp2xx(e.status) || e.origin !== refused.origin) return false
+    const served = decodedRequestOf(e)
+    return served.operationKey === operationKey || isSiblingObjectOperation(served.key, key)
+  })
+}
+
+/**
  * Whether the decisive probe's answer shows the target deciding this actor's access, for a kernel that rejects every
- * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included: another tenant's
- * object is hidden from both), and a `401` whose credential is served a later read are decisions; any other `4xx` /
- * `5xx` is none, and neither is a login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the
- * kernel's own reading of it.
+ * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included) on an operation the
+ * round saw served, and a `401` whose credential is served a later read are decisions. A `404` / `410` on an operation
+ * nobody was served is none: the object or the route may simply not exist. Neither is any other `4xx` / `5xx`, nor a
+ * login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the kernel's own reading of it.
  */
 export function accessDecisionOf(
   probe: RecordedProveExchange,
@@ -130,7 +174,7 @@ export function accessDecisionOf(
   const { status } = probe
   const observed =
     (status >= 200 && status < 400) ||
-    HIDDEN_OBJECT_STATUSES.includes(status) ||
+    (HIDDEN_OBJECT_STATUSES.includes(status) && operationServed(probe, exchanges)) ||
     status === HTTP_FORBIDDEN ||
     (status === HTTP_UNAUTHORIZED && sessionLiveAfter(probe, exchanges))
   return observed ? 'observed' : 'unobserved'

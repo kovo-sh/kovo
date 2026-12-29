@@ -37,6 +37,7 @@ import {
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
+import { declaredRefusalSightings } from './declared-refusal-sighting.ts'
 import { evaluatePublicVetoScope } from './public-veto-scope.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
@@ -794,12 +795,19 @@ const wireRes = (x: FactExchange): OverlapArgs[1] => ({
   body: x.responseBody ?? undefined,
   json: x.responseJson,
 })
+/** A served REST `2xx` read as a refusal with nothing beside it: only the probe's answer can show it holds the record. */
+const isBareRestRefusal = (f: FactExchange): boolean =>
+  f.transport === 'rest' && isHttp2xx(f.status) && decodesRefusal(f) && !servedBesideRefusal(f)
 /**
- * How the public-access veto scopes each anonymous sighting `query` must rule on (`public-veto-scope.ts`), in graph order.
+ * How the public-access veto scopes each anonymous sighting `query` must rule on (`public-veto-scope.ts`): the graph's own
+ * in graph order, then the refusals that repeat the probe's record (`declared-refusal-sighting.ts`).
  * {@link hasPublicAccessVeto} folds it into one outcome; the prove host counts it.
  */
-export const publicVetoReadings = (graph: EvidenceFactGraph, query: PublicAccessVetoQuery) =>
-  evaluatePublicVetoScope(graph, query, (sighting, probe) =>
+export const publicVetoReadings = (graph: EvidenceFactGraph, query: PublicAccessVetoQuery) => {
+  const target = graph.exchangesById.get(query.probeExchangeId)
+  const beside = target ? declaredRefusalSightings(graph, target, isBareRestRefusal) : []
+  const publicVetoes = [...graph.publicVetoes, ...beside]
+  return evaluatePublicVetoScope({ ...graph, publicVetoes }, query, (sighting, probe) =>
     protocolOperationsOverlapForPublicVeto(
       wireReq(sighting),
       wireRes(sighting),
@@ -807,6 +815,7 @@ export const publicVetoReadings = (graph: EvidenceFactGraph, query: PublicAccess
       wireRes(probe),
     ),
   )
+}
 /** Every code a held public veto carries: a sighting (or a round it cannot read) and the undecided reasons. */
 export type PublicVetoOutcome =
   | Extract<FactPredicateOutcome, { readonly ok: true }>

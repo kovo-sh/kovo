@@ -8,7 +8,8 @@
 //     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox)
 //   - the engine itself stopped answering (asked, never read from an error text): Kovo's problem, not the lab file's
 //   - Docker refused to create or start one container: name its service and show Docker's own error
-//   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
+//   - the connection to an image registry broke (reset, timeout, a 5xx answer), or the registry has had too many requests: a
+//     fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -22,6 +23,8 @@ import { selectedLinuxEngine } from './setup-state.mjs'
  *   `this_computer`: a program Kovo needs is missing, or an image in the user's Docker cannot be used; `build_hosts`: add the
  *   named hosts to `.kovo/lab.json` `buildHosts`;
  *   `network`: a passing network fault, retry unchanged
+ * @typedef {{ kind: 'none' } | { kind: 'broken' | 'offline' | 'rate_limit', line: string }} DownloadFault why a download from an
+ *   image registry failed, with the line that says it: the connection broke, there is none, or the registry wants no more requests
  * @typedef {{ kind: 'none' } | { kind: 'network', hint: string }} RegistryFaultDiagnosis
  * @typedef {{ kind: 'known', names: string[] } | { kind: 'unknown', reason: string }} LabVolumes
  */
@@ -134,7 +137,7 @@ export function silentEntryHint(states, logTails, candidates) {
 }
 
 // Fixed messages Docker's Go HTTP client prints when a registry connection breaks or stalls, and the registry answers
-// that mean "try again" (5xx). A refused connection or an unknown host is left out: a mistyped registry looks like that.
+// that mean "try again" (5xx).
 const BROKEN_CONNECTION = Object.freeze([
   'connection reset by peer',
   'tls handshake timeout',
@@ -145,26 +148,58 @@ const BROKEN_CONNECTION = Object.freeze([
   'request canceled while waiting for connection',
 ])
 const REGISTRY_5XX = /unexpected (?:http )?status\b.*: 5\d\d\b/
+/** The deadline of a request to a registry; without an address, the words can be about anything. */
+const REQUEST_TIMED_OUT = /https:\/\/.*context deadline exceeded/
+// No way to the registry at all. A mistyped registry looks like that too.
+const NO_CONNECTION = Object.freeze([
+  'no such host',
+  'connection refused',
+  'network is unreachable',
+  'no route to host',
+  'server misbehaving',
+  'temporary failure in name resolution',
+])
+/** The registry's own error code, and its HTTP answer. */
+const TOO_MANY_REQUESTS = /toomanyrequests|\b429 too many requests\b/
 /** The lines of a build's output BuildKit itself wrote about the failure; a build step's own output is not evidence. */
 const BUILDKIT_ERROR = /^(?:#\d+ )?ERROR: |\bfailed to solve: /
 
 /** BuildKit's own error lines of a failed `compose build`. @param {string} text */
 export const buildkitErrors = text => text.split(/\r?\n/).filter(line => BUILDKIT_ERROR.test(line)).join('\n')
 
+/** Why a download from an image registry failed. @param {string} text the engine's own output @returns {DownloadFault} */
+export function downloadFault(text) {
+  // `read unix ...docker.sock` is the client's own connection to the engine, not a registry.
+  const lines = boundedLogTail(text)
+    .filter(line => !line.includes(' unix '))
+    .map(line => ({ line: line.trim(), lower: line.toLowerCase() }))
+  const limit = lines.find(({ lower }) => TOO_MANY_REQUESTS.test(lower))
+  if (limit !== undefined) return { kind: 'rate_limit', line: limit.line }
+  const broken = lines.find(({ lower }) =>
+    BROKEN_CONNECTION.some(m => lower.includes(m)) || REGISTRY_5XX.test(lower) || REQUEST_TIMED_OUT.test(lower))
+  if (broken !== undefined) return { kind: 'broken', line: broken.line }
+  const offline = lines.find(({ lower }) => NO_CONNECTION.some(m => lower.includes(m)))
+  return offline === undefined ? { kind: 'none' } : { kind: 'offline', line: offline.line }
+}
+
 /**
- * Whether the engine failed because its connection to an image registry broke.
+ * Whether the engine failed because its connection to an image registry broke, or the registry refuses more requests for now. No
+ * connection at all is not told as that: the lab file may name a registry that does not exist.
  * @param {string} what e.g. "Starting the lab" @param {string} text the engine's own output, never a container's log
  * @returns {RegistryFaultDiagnosis}
  */
 export function diagnoseRegistryFault(what, text) {
-  const line = boundedLogTail(text).find(l => {
-    const lower = l.toLowerCase()
-    // `read unix ...docker.sock` is the client's own connection to the engine, not a registry.
-    return !lower.includes(' unix ') && (BROKEN_CONNECTION.some(m => lower.includes(m)) || REGISTRY_5XX.test(lower))
-  })
-  if (line === undefined) return { kind: 'none' }
+  const fault = downloadFault(text)
+  if (fault.kind === 'none' || fault.kind === 'offline') return { kind: 'none' }
+  if (fault.kind === 'rate_limit') {
+    const hint =
+      `${what} failed because an image registry has had too many requests from this network and refuses more for a while: ` +
+      `${quoted(fault.line)}. This is not a mistake in the lab file: change nothing, wait, then run \`kovo lab boot --json\` again. A ` +
+      'Docker that is signed in to that registry may download more.'
+    return { kind: 'network', hint }
+  }
   const hint =
-    `${what} failed because the connection to an image registry broke: ${quoted(line.trim())}. This is a network fault, ` +
+    `${what} failed because the connection to an image registry broke: ${quoted(fault.line)}. This is a network fault, ` +
     'usually a passing one, not a mistake in the lab file: change nothing and run `kovo lab boot --json` again. If it ' +
     "keeps failing the same way, ask the user to check this machine's network (proxy, VPN, firewall)."
   return { kind: 'network', hint }
@@ -217,7 +252,8 @@ export function memoryEvidenceLine(texts) {
  * compared with each other: a VM's clock can differ from the host's).
  * @typedef {{ id: string, service: string, oomKilled: boolean, exitCode: string, finishedAt: string }} ContainerStop
  * @typedef {{ kind: 'known', rows: ContainerStop[] } | { kind: 'unknown', reason: string }} ContainerStops
- * @typedef {{ project: string, before: ContainerStops }} BootStops `before`: read just before `compose up`
+ * @typedef {{ project: string, before: ContainerStops, since: string | null }} BootStops `before`: read just before `compose up`;
+ *   `since`: when this start began by the engine's clock, null when it does not say
  */
 const STOP_FORMAT =
   '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.FinishedAt}}'

@@ -8,14 +8,14 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { personaPrivileges } from '../../../src/domain/persona.ts'
 import { brandPhase2AbortSignal } from '../../../src/server/core/lifecycle/phase-signals.ts'
-import { observedDenialIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
-import { NO_RUN_AUTHORITY } from '../../../src/server/verify/policy-corroboration/state-pollution.ts'
+import { siblingFactIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
 import {
-  probeObjectSiblingDenied,
-  type ObservedDenialFact,
-} from '../../../src/server/verify/policy-corroboration/case-file.ts'
+  decodedWireOf,
+  type RunWireSummary,
+} from '../../../src/server/verify/leads/run-wire-rows.ts'
+import { NO_RUN_AUTHORITY } from '../../../src/server/verify/policy-corroboration/state-pollution.ts'
+import type { ObservedDenialFact } from '../../../src/server/verify/policy-corroboration/case-file.ts'
 import type {
   SealedDbEffectFact,
   SealedDbEffectPort,
@@ -54,9 +54,11 @@ export interface G4WireRow {
   readonly path: string
   readonly status: number
   readonly body: unknown
+  /** The recorded request body as sent; absent: the table recorded none. */
+  readonly requestBody?: string
 }
 
-/** One run-wide broker exchange on a SIBLING route: never a capsule fact, only a source of observed denials. */
+/** One run-wide broker exchange on a SIBLING route: never a capsule fact, only a source of denials and identity reads. */
 export interface G4SiblingExchange {
   readonly principal: string
   readonly tenant: string
@@ -65,6 +67,10 @@ export interface G4SiblingExchange {
   readonly pathTemplate: string
   readonly path: string
   readonly status: number
+  /** The recorded answer (`null`: only its status was recorded). */
+  readonly body: unknown
+  /** The recorded request body as sent; absent: none was recorded. */
+  readonly requestBody?: string
 }
 
 export interface G4Decoy extends SpanCitation {
@@ -107,6 +113,10 @@ function oneOf<T extends string>(v: unknown, allowed: readonly T[], where: strin
   return hit
 }
 
+/** The optional `requestBody` of one recorded exchange, as sent. */
+const requestBodyOf = (v: unknown, where: string): Pick<G4WireRow, 'requestBody'> =>
+  v === undefined ? {} : { requestBody: str(v, `${where}.requestBody`) }
+
 function citationOf(v: unknown, where: string): SpanCitation {
   if (!isRecord(v)) throw new G4FixtureError(`${where}: expected a citation object`)
   const { startLine, endLine } = v
@@ -126,6 +136,8 @@ function siblingOf(v: unknown, where: string): G4SiblingExchange {
     pathTemplate: str(v.pathTemplate, `${where}.pathTemplate`),
     path: str(v.path, `${where}.path`),
     status: v.status as number,
+    body: v.body ?? null,
+    ...requestBodyOf(v.requestBody, where),
   }
 }
 
@@ -148,6 +160,7 @@ function caseOf(id: string, doc: unknown): G4Case {
       path: str(r.path, `${at}.path`),
       status: r.status as number,
       body: r.body ?? null,
+      ...requestBodyOf(r.requestBody, at),
     }
   })
   if (table.filter(r => r.slot === 'probe').length !== 1)
@@ -249,27 +262,30 @@ export interface G4Exchange {
   readonly body: unknown
 }
 
-const factOf = (c: G4Case, origin: string, x: G4Exchange, seq: number): KisFact => {
-  const [path = '/', qs = ''] = x.row.path.split('?')
-  const body = x.body
+const factOf = (
+  origin: string,
+  { row, status, body }: { readonly row: Omit<G4WireRow, 'slot'> } & Omit<G4Exchange, 'row'>,
+  at: Pick<KisFact, 'exchangeId' | 'seq'>,
+): KisFact => {
+  const [path = '/', qs = ''] = row.path.split('?')
   return {
-    exchangeId: `${c.id}.${seq}`,
-    seq,
+    ...at,
     origin,
-    method: x.row.method,
+    method: row.method,
     path,
     query: Object.fromEntries(new URLSearchParams(qs)),
     requestHeaders: {},
-    status: x.status,
+    ...(row.requestBody === undefined ? {} : { requestBody: row.requestBody }),
+    status,
     ...(body === null || body === undefined
       ? {}
       : {
           responseBody: typeof body === 'string' ? body : JSON.stringify(body),
           responseJson: body,
         }),
-    actorPersona: x.row.principal,
-    actorTenant: x.row.tenant,
-    actorRole: x.row.role,
+    actorPersona: row.principal,
+    actorTenant: row.tenant,
+    actorRole: row.role,
     isAnonymous: false,
   }
 }
@@ -288,7 +304,9 @@ export function g4SnapshotOf(
   order: readonly number[] = exchanges.map((_, i) => i),
 ): KernelInputSnapshotV1 {
   const origin = g4OriginOf(c.app)
-  const facts = exchanges.map((x, i) => factOf(c, origin, x, i + 1))
+  const facts = exchanges.map((x, i) =>
+    factOf(origin, x, { exchangeId: `${c.id}.${i + 1}`, seq: i + 1 }),
+  )
   const idOf = (slot: G4Slot): string[] =>
     facts.filter((_, i) => exchanges[i]!.row.slot === slot).map(f => f.exchangeId)
   const personas = new Map(
@@ -375,30 +393,53 @@ export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
   }
 }
 
-/** The item's observed denials, through the production run index over its recorded sibling exchanges. */
+/** The item's sibling facts (denials and identity reads), through the production run index over its sibling exchanges. */
 export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   const origin = g4OriginOf(c.app)
-  return observedDenialIndexOf({
-    flips: NO_RUN_AUTHORITY.flips,
-    rows: c.siblingExchanges.map(x => ({
+  const recorded = c.siblingExchanges.map((x, wireSeq) => {
+    const id = `${c.id}.sibling.${wireSeq + 1}`
+    const fact = factOf(
+      origin,
+      { row: x, status: x.status, body: x.body },
+      { exchangeId: id, seq: null },
+    )
+    const request = {
       origin,
       method: x.method,
       pathAndQuery: x.path,
       personaHandle: x.principal,
+    }
+    const wire = decodedWireOf({
+      ...request,
       status: x.status,
+      requestHeaders: fact.requestHeaders,
+      requestBody: fact.requestBody,
+      responseHeaders: fact.responseHeaders,
+      responseBody: fact.responseBody,
+    })
+    if (wire === null) throw new G4FixtureError(`${id}: records no answer`)
+    const row: RunWireSummary = {
+      ...wire,
+      ...request,
+      id,
+      wireSeq,
       forkId: null,
-    })),
+      finalOrigin: null,
+    }
+    return { row, fact }
+  })
+  const facts = new Map(recorded.map(({ row, fact }) => [row.id, fact]))
+  return siblingFactIndexOf({
+    identities: new Map(),
+    flips: NO_RUN_AUTHORITY.flips,
+    rows: recorded.map(({ row }) => row),
+    readExchange: id => facts.get(id) ?? null,
     routes: c.siblingExchanges.map(x => ({
       origin,
       method: x.method,
       pathTemplate: x.pathTemplate,
     })),
-    personas: new Map(
-      c.siblingExchanges.map(x => [
-        x.principal,
-        { privilege: personaPrivileges.find(p => p === x.role) ?? null, tenantRef: x.tenant },
-      ]),
-    ),
+    personas: new Map(c.siblingExchanges.map(x => [x.principal, { tenantRef: x.tenant }])),
   })({ origin, method: c.method, pathTemplate: c.pathTemplate })
 }
 

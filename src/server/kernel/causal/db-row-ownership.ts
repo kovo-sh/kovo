@@ -46,7 +46,12 @@ export { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-diff-p
 export type { LinkParties } from './db-row-actor-link.ts'
 import { REQUEST_TARGET_SLOT, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
-import { frameStable, OWNERSHIP_DIGEST_MOVED, type FrameRow } from './frame-stable.ts'
+import {
+  frameStable,
+  frontierRowStable,
+  OWNERSHIP_DIGEST_MOVED,
+  type FrameRow,
+} from './frame-stable.ts'
 
 type Code = DbRowDiffRejectCode
 export type IndexedRow = FrameRow
@@ -129,9 +134,10 @@ export function indexSnapshot(
 const sameRowKeys = (a: ReadonlyMap<string, IndexedRow>, b: ReadonlyMap<string, IndexedRow>) =>
   a.size === b.size && [...a.keys()].every(k => b.has(k))
 /**
- * Two reads carry one link catalog: both none, or one SQLite integrity answer and every table both describe declared
- * alike. A row born between them may bring its own table in (the frame judges that row), and which `tinyint(1)` columns
- * are flags is read from the rows themselves, so neither is a change of schema.
+ * Two reads carry one link catalog: both none, or both (or neither) checked by SQLite and every table both describe
+ * declared alike. What that check found is a fact about rows, never schema: `typedAsOpened` judges it. A row born between
+ * them may bring its own table in (the frame judges that row), and which `tinyint(1)` columns are flags is read from the
+ * rows themselves, so neither is a change of schema.
  */
 function sameLinkCatalog(a: DbLinkCatalogFact | undefined, b: DbLinkCatalogFact | undefined) {
   if (a === undefined || b === undefined) return a === b
@@ -149,7 +155,7 @@ function sameLinkCatalog(a: DbLinkCatalogFact | undefined, b: DbLinkCatalogFact 
     )
   const [da, db] = [declared(a), declared(b)]
   return (
-    a.sqliteFkCheckPassed === b.sqliteFkCheckPassed &&
+    (a.sqliteFkCheckPassed === undefined) === (b.sqliteFkCheckPassed === undefined) &&
     [...da].every(([table, t]) => !db.has(table) || db.get(table) === t)
   )
 }
@@ -160,6 +166,21 @@ export const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): b
   a.tables.length === b.tables.length &&
   a.tables.every((t, i) => b.tables[i] === t) &&
   sameLinkCatalog(a.linkCatalog, b.linkCatalog)
+
+/**
+ * The stages type every read's cells by the FIRST read's catalog, trusted while SQLite found its foreign keys to hold. A
+ * later read that fails the check (a delete orphaned the row's children) may lose rows, but brings no cell the first did
+ * not hold: a dangling value the probe wrote refers to nothing its declaration names, so it may name the actor. A first
+ * read that failed already types nothing (every cell `open`).
+ */
+function typedAsOpened(first: IndexedSnapshot, later: IndexedSnapshot): boolean {
+  const passed = (s: IndexedSnapshot) => s.fact.linkCatalog?.sqliteFkCheckPassed
+  if (passed(first) !== true || passed(later) !== false) return true
+  return [...later.rows].every(([key, r]) => {
+    const opened = first.rows.get(key)
+    return r.row.presence === 'absent' || (opened !== undefined && frontierRowStable(opened, r))
+  })
+}
 
 /** The first miss of `reads`' ownership frame, or `null` when it is stable. */
 function frameMiss(reads: readonly IndexedSnapshot[]): Code | null {
@@ -208,7 +229,7 @@ export function verifyDbRowWindow(input: DbRowWindowedInput): DbRowWindowedVerdi
     ({ fact, phase }) => fact.phase === phase && fact.snapshotId === `${fact.epochId}:${phase}`,
   )
   if (stamped !== 0 && !phaseBound) return rejected('db_row_diff_snapshot_phase_mismatch')
-  if (!rest.every(s => sameRowKeys(first.rows, s.rows)))
+  if (!rest.every(s => sameRowKeys(first.rows, s.rows) && typedAsOpened(first, s)))
     return rejected('db_row_diff_scope_mismatch')
   const unstable = frameMiss(reads)
   if (unstable !== null) return rejected(unstable)

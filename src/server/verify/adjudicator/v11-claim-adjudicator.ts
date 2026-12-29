@@ -23,6 +23,7 @@ import type { KernelInputSnapshotRow } from '../../store.ts'
 import type { KisTextWork } from '../replay/kis-text-work.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
 
 /** Persona roster a KIS capture records (handle -> vault persona; secrets are never read). */
 type KisPersonas = ReadonlyMap<string, ResolvedPersona>
@@ -69,7 +70,7 @@ export interface V11KisSink {
   readonly store: KisReadBackStore
   readonly runId: string
   readonly opId?: string | null
-  /** The run's text-only redaction work (`kisTextMemo`). */
+  /** The run's capsule-independent persistence work (`kisTextMemo`). */
   readonly texts: KisTextWork
   /** Structured persist outcome, saved or not; a callback that throws surfaces as a secret-free `process.emitWarning`. */
   readonly onResult: (result: V11KisPersistResult) => void
@@ -102,7 +103,10 @@ export function persistV11Kis(
     live = capture(personas)
     const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId }, sink.texts)
     result = saved.saved
-      ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live) }
+      ? {
+          saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row),
+          readBack: readBackPersistedKis(sink.store, saved.row, live, sink.texts),
+        }
       : { saved: false, oracle, probe: live.claims.probe, reason: saved.reason, bytes: saved.bytes }
   } catch (err) {
     result = {
@@ -121,7 +125,7 @@ export function persistV11Kis(
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onTenancyCanaryEvaluated`). */
 export interface LiveKernelKisTaps {
   readonly onTenancyCanaryEvaluated: (
-    i: TenancyCanaryInput, v: TenancyCanaryVerdict, c: RunGrantIsolationCustody,
+    i: TenancyCanaryInput, v: TenancyCanaryVerdict, c: RunGrantIsolationCustody, ids: ProberIdentitiesByPersona,
   ) => void
   readonly onProjectorSettled: (s: KernelInputSnapshotV1) => void
   readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
@@ -148,8 +152,8 @@ export function liveKernelKisTaps(
     persistV11Kis({ kisSink, personas }, oracle, ps => capture(kisSink?.opId ?? null, ps))
   }
   return {
-    onTenancyCanaryEvaluated: (i, v, runGrantCustody) =>
-      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, runGrantCustody })),
+    onTenancyCanaryEvaluated: (i, v, runGrantCustody, personaIdentities) =>
+      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, runGrantCustody, personaIdentities })),
     onProjectorSettled: s => tap(s.oracle, (opId, ps) => withRunContext(s, opId, ps)),
     onCausalProofEvaluated: (r, v) => tap('causal_authz', (opId, ps) => captureCausalProofSnapshot(r, v, { opId, personas: ps })),
     onScenarioOracleEvaluated: e => tap(e.family, (opId, ps) => captureScenarioSnapshot(e, { opId, personas: ps })),

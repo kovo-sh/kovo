@@ -46,7 +46,9 @@
  *      each shard also carrying its tail token (`--shard-batches`);
  *   4. runs them (`sharded-gate-run.mts`): idle shards pull tail batches (`gate-batch-dispatch.mts`), so shards
  *      finish within about one batch of each other whatever their node's load; the first failing shard cancels
- *      its siblings (process-group SIGTERM, SIGKILL after a grace) and heads the unified gate log; a killed or
+ *      its siblings (process-group SIGTERM, SIGKILL after a grace) and heads the unified gate log, unless it failed on
+ *      timeouts alone: then its siblings run on while its files re-run on another host, and a pass there keeps the gate
+ *      going (sharded-gate-cross-host-retry.mts); a killed or
  *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
  *      before its gate ran) falls back to the single-node gate;
  *   5. logs one `GATE_TIMING` line with per-shard walls and their spread (merge-batch harvests the shards'
@@ -571,7 +573,10 @@ function placeInto(
       if (d.leaseId) releaseLease(lib, d.leaseId)
       return tracked && d.action !== 'place'
     }
-    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node), lib))
+    // A gate placed beside a pre-queue check on its own node (selectNode reason `floor`) may probe no free CPU: weigh it
+    // at the shard floor, like a floor pick. Every other pick here already has at least that much.
+    const floor = lib.SHARD_GATE_MIN_HEADROOM
+    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node, floor), lib))
   }
   return false
 }
@@ -1302,11 +1307,13 @@ export async function runShardedRemoteGate(
       local && s.node === local.node
         ? local.spawn(shardGateCmd(req, s), s.logPath)
         : deps.spawnShard(deps.shardArgv(req, s), s.logPath)
-    // Cross-host retry host: a held node other than the failed one (its shard has exited), else a fresh pick.
+    // Cross-host retry host: a held node other than the failed one, one without a running shard first (a retry beside
+    // a live gate runs while its siblings do), else a fresh pick.
     const crossHost = {
-      host: async (failed: ShardNode) => {
-        const held = nodes.find(n => n.name !== failed.name && n !== local?.node)
-        if (held) return held
+      host: async (failed: ShardNode, busy: ReadonlySet<string>) => {
+        const held = nodes.filter(n => n.name !== failed.name && n !== local?.node)
+        const host = held.find(n => !busy.has(n.name)) ?? held[0]
+        if (host) return host
         const { node: n, demand } = await deps.attachNode(nodes, () => open)
         demanded ||= demand
         if (!n) return null

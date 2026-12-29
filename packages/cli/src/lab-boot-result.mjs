@@ -20,7 +20,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
- *       | import('./lab-address.mjs').AddressWarning)[], blockedHosts: BlockedHost[],
+ *       | import('./lab-address.mjs').AddressWarning | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     database: import('./lab-database.mjs').LabDatabase,
  *     buildHosts: BuildHostsReport }
@@ -42,7 +42,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
  *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
- * @typedef {{ label: string, step: number, total: number | null }} LabProgress one human-readable boot stage
+ * @typedef {import('./background-job.mjs').StageProgress | (import('./background-job.mjs').StageProgress
+ *   & { amount: import('./terminal-progress.mjs').Amount })} LabProgress one human-readable boot stage
  * @typedef {{
  *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
  *   service: string | null, port: number | null,

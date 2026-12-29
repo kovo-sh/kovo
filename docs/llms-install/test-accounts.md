@@ -1,7 +1,7 @@
 # Test accounts (personas) (Kovo install guide reference)
 
-Read this before the first scan, and before you write the lab seed when the app has sign-in. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 5).
+Read this before the first scan, and before you write the lab seed when the app has sign-in. It
+belongs to step 5 of `kovo guide`.
 
 The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
 in. Kovo calls a test account a persona. Never use the user's own real account. Run these in the app's repo: they act
@@ -102,7 +102,7 @@ first. Then test them all with the command in `remediation`.
 ### Accounts by sign-in service
 
 An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
-`.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each
+`.kovo/lab.json` (see `kovo guide external-services`). Give each
 one the `roles` and `groups` the app maps to its own roles: they arrive as claims in the ID token and userinfo. Then add
 the same email and password as a persona, with `--login-url` set to the app's own URL that starts that sign-in:
 
@@ -127,7 +127,7 @@ it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_
 but can only sign in through Google. Set those in the app's own data instead.
 
 An app that signs in through Supabase Auth gets its accounts from `supabase.accounts` in `.kovo/lab.json` (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md). Kovo creates them when the lab boots, so add
+`kovo guide supabase`). Kovo creates them when the lab boots, so add
 each one with the same email and password and the app's own sign-in page, all at once with `--all-lab-accounts` (above) or one by one:
 
 ```sh
@@ -143,7 +143,7 @@ A tenant or role comes from the app's own data: its seed (give the account a fix
 link or code" below.
 
 A lab that runs Clerk in test mode (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
+`kovo guide external-services`) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives
 an existing one a new password) through Clerk's Backend API with a password it makes up and keeps:
 
@@ -176,7 +176,7 @@ off test mode in their Clerk instance, it refuses the code: ask them to turn it 
 `vendors.clerk` of `.kovo/lab.json`, boot again and add the accounts again.
 
 Other sign-in through a third-party provider that is not OIDC (such as GitHub OAuth) goes through Emulate (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same
+`kovo guide external-services`), seeded with the same
 users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
 `kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
 
@@ -343,10 +343,11 @@ kovo persona test alice --json
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
 
 **Compare the role too.** When the check page says who is signed in, the answer has one line per account in the app's own words, next
-to how you added it: `ada (added as org-a, admin): email: ada, role: MEMBER` (in `message` for one account, in
+to how you added it: `ada (added as org-a, admin): role: MEMBER, email: ada` (in `message` for one account, in
 `data.checks[].appSays` for several). A wrong seed shows here and nowhere else, and a scan would then compare the wrong roles, so test
 all accounts in one command and correct the seed or the labels first. `message` warns when accounts you added with different
-tenants or privileges get the same answer about themselves. When it says that the page does not show who is signed in, name one that
+tenants or privileges get the same answer about themselves; when only their tenants differ, that is right for an app without
+tenants. When it says that the page does not show who is signed in, name one that
 does.
 
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that

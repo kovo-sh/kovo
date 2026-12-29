@@ -16,6 +16,8 @@ import { CliError } from './util.mjs'
 export const PASS = 'PASS'
 export const WARN = 'WARN'
 export const FAIL = 'FAIL'
+export const LIMITS_TITLE = 'Container CPU, memory and pids limits'
+export const SCAN_WORKER_TITLE = 'A scan worker starts'
 
 export function check(id, title, required, status, detail, hint) {
   return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
@@ -39,7 +41,7 @@ export const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, home
  */
 export async function containerLimitsChecks(ctx, probes) {
   const row = (required, status, detail, hint) =>
-    [check('container-limits', 'Container CPU, memory and pids limits', required, status, detail, hint)]
+    [check('container-limits', LIMITS_TITLE, required, status, detail, hint)]
   try {
     const info = await probes.docker([...CGROUP_INFO_ARGS])
     // An engine that does not answer already fails the `docker` row.
@@ -88,7 +90,7 @@ function limitsHint(cgroups) {
  * reports what happens now.
  */
 export async function scanWorkerCheck(ctx, home, flags, pin, health) {
-  const row = (required, status, detail, hint) => check('scan-worker', 'A scan worker starts', required, status, detail, hint)
+  const row = (required, status, detail, hint) => check('scan-worker', SCAN_WORKER_TITLE, required, status, detail, hint)
   if (!health.ok) return row(false, WARN, 'skipped (the Kovo server does not answer)', 'Run `kovo up`, then re-run `kovo doctor`.')
   try {
     const conn = resolveConnection(ctx, { url: flags.url, home })

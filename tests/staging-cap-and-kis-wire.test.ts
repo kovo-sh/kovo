@@ -78,7 +78,7 @@ function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 const tapRejected = (sink: V11KisSink | undefined): void => {
   const { input, verdict } = rejectedEvaluation()
-  liveKernelKisTaps(() => sink, PERSONAS).onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY)
+  liveKernelKisTaps(() => sink, PERSONAS).onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
 }
 
 test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapshot', () => {
@@ -89,7 +89,7 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   liveKernelKisTaps(() => ({
     store, runId: 'run_kis', opId: 'GET /api/items/:id', texts: DIRECT_TEXT_WORK, onResult: r => results.push(r),
   }), PERSONAS)
-    .onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY)
+    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
 
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!

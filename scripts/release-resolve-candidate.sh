@@ -8,7 +8,7 @@
 #     --version <tag>        the release tag, e.g. v0.8.0 or v0.8.0-rc.1
 #     --next-rc              rehearsal: the -rc.0 of the patch after every existing v* tag
 #   commit (one of):
-#     --ref <ref>            a branch, tag or commit on main
+#     --ref <ref>            a branch, tag or commit on main or on a release/v* branch
 #     --newest-green         the newest origin/main commit green on both verify.yml and candidate-smoke.yml
 #   --promote-from <tag>     with --version and --ref: release the commit of this existing prerelease tag
 #
@@ -88,7 +88,8 @@ if [[ -n "$promote_from" ]]; then
   fi
 fi
 
-git fetch --tags --prune origin >&2
+# The refspec is explicit so a clone configured to track only one branch still gets origin/main and origin/release/v*.
+git fetch --tags --prune origin '+refs/heads/*:refs/remotes/origin/*' >&2
 
 # Head commits of the green main-branch runs of one workflow, sorted for comm.
 green_main_shas() {
@@ -126,7 +127,23 @@ else
 fi
 
 if ! git merge-base --is-ancestor "$sha" origin/main; then
-  fail "Commit ${sha} (from ref '${ref}') is not an ancestor of origin/main. Only commits merged to main can be released."
+  # Same names as the 'release/v*' push filter in verify.yml: `*` never crosses a slash.
+  release_branches="$(git for-each-ref --contains "$sha" --format='%(refname:lstrip=2)' 'refs/remotes/origin/release/v*')"
+  if [[ -z "$release_branches" ]]; then
+    fail "Commit ${sha} (from ref '${ref}') is not an ancestor of origin/main or of any origin/release/v* branch. Only commits on main or on a release/v* branch can be released."
+  fi
+  echo "Commit ${sha} is on: ${release_branches//$'\n'/, }" >&2
+fi
+
+# Kernel changes are reviewed before they land. Older ones landed first, with a `Post-review: pending <id>` trailer; a
+# later commit with `Closes-post-review: <id>` and `Reviewed-by:` accepted each. A commit from between the two holds a
+# kernel change nobody accepted.
+review_ids() { sed -nE "s/^$1:[[:space:]]*(pending[[:space:]]+)?([^[:space:]]+).*/\\2/Ip" | sort -u; }
+pending_ids="$(git log -i -E --grep='^Post-review:[[:space:]]*pending[[:space:]]' --format=%B "$sha" -- | review_ids Post-review)"
+closed_ids="$(git log -i -E --all-match --grep='^Closes-post-review:' --grep='^Reviewed-by:' --format=%B "$sha" -- | review_ids Closes-post-review)"
+open_ids="$(comm -23 <(printf '%s\n' "$pending_ids") <(printf '%s\n' "$closed_ids"))"
+if [[ -n "$open_ids" ]]; then
+  fail "Commit ${sha} holds kernel changes without an accepted review (${open_ids//$'\n'/, }). Release a commit that also holds the 'Closes-post-review:' + 'Reviewed-by:' commit of each."
 fi
 
 if git rev-parse -q --verify "refs/tags/${version}" >/dev/null 2>&1 \
@@ -146,12 +163,13 @@ if [[ -z "$verify_url" ]]; then
   )"
 fi
 if [[ -z "$verify_url" ]]; then
-  fail "No successful 'Verify Kovo' (verify.yml) run found for commit ${sha}. Wait for main CI to turn green before releasing."
+  fail "No successful 'Verify Kovo' (verify.yml) run found for commit ${sha}. Wait for its CI to turn green before releasing."
 fi
 
-# A green `Candidate Container Smoke` (candidate-smoke.yml) run on `main` for this exact SHA lets a release skip its
-# inline gate, so the human approval opens in ~15s. Only main-branch runs count (a feature-branch dispatch runs that
-# branch's copy of the workflow). Any miss, API errors included, falls back to the inline gate.
+# A green `Candidate Container Smoke` (candidate-smoke.yml) run on `main` or a `release/v*` branch for this exact SHA
+# lets a release skip its inline gate, so the human approval opens in ~15s. Runs on other branches do not count (a
+# feature-branch dispatch runs that branch's copy of the workflow). Any miss, API errors included, falls back to the
+# inline gate.
 candidate_smoke_url=""
 if [[ "$promote_mode" != "true" ]]; then
   for query in "head_sha=${sha}&per_page=20" "per_page=100"; do
@@ -159,7 +177,7 @@ if [[ "$promote_mode" != "true" ]]; then
     [[ -z "$candidate_smoke_url" ]] || break
     candidate_smoke_url="$(
       { gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/candidate-smoke.yml/runs?${query}" || echo '{}'; } \
-        | jq -rs --arg sha "$sha" '[.[].workflow_runs // [] | .[] | select(.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | .[0].html_url // ""'
+        | jq -rs --arg sha "$sha" '[.[].workflow_runs // [] | .[] | select(.head_sha == $sha and (.head_branch // "" | test("^(main|release/v[^/]*)$")) and .status == "completed" and .conclusion == "success")] | .[0].html_url // ""'
     )"
   done
   if [[ -n "$candidate_smoke_url" ]]; then

@@ -215,8 +215,8 @@ export function createDagMergeTrain({
     const prior = tickets.get(branch)
     // A preflight attestation covers only the tree it reviewed: a rebased / repaired tip re-earns it.
     const verified = preflightVerified && (!prior || prior.sha === sha)
-    const { nonKernel, trainTooling, claimedP0s } = branchLaneFacts(repo, 'main', sha)
-    const skipPreflightReview = !verified && nonKernel
+    const facts = branchLaneFacts(repo, 'main', sha)
+    const skipPreflightReview = !verified && facts.nonKernel
     if (prior && prior.sha !== sha)
       say(
         `[kovo-dispatch] MERGE_REMERGE_TIP job=${stream} pinned=${prior.sha.slice(0, 12)} ` +
@@ -250,9 +250,7 @@ export function createDagMergeTrain({
           sha,
           ...opts,
           skipPreflightReview,
-          nonKernel,
-          trainTooling,
-          claimedP0s,
+          ...facts,
           mainSha: mainHead(repo),
           repairBinding,
           remergeBinding,

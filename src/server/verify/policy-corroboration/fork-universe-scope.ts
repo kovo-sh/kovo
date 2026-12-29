@@ -94,15 +94,6 @@ export const withRowUniverse = (fact: KisFact, rowUniverseOf: RowUniverseReader)
   stateUniverse: universeOf(fact, rowUniverseOf(fact.exchangeId)),
 })
 
-/** The capsule with every fact naming its universe: a round sealed on its own ticks states none. */
-export const withRowUniverses = (
-  snapshot: KernelInputSnapshotV1,
-  rowUniverseOf: RowUniverseReader,
-): KernelInputSnapshotV1 => ({
-  ...snapshot,
-  facts: snapshot.facts.map(f => withRowUniverse(f, rowUniverseOf)),
-})
-
 const oracleExchangeOf = perFact(toOracleExchange)
 
 /** `f` ran on a lab fork that every one of `reads` is attested off: its state reached none of them. */
@@ -332,6 +323,13 @@ function handoverClauseOf(
   }
   return null
 }
+
+/**
+ * No recorded value ties `f` to `read`, whatever universe each ran on: the request of `f` can be read whole, and its answer
+ * handed `read` nothing it sent. An exchange that cannot be read whole may hide a tie (fail closed).
+ */
+export const handedNothingTo = (f: KisFact, read: KisFact, routes: DeclaredRouteReader): boolean =>
+  presentedValuesOf(f) !== null && handoverClauseOf(f, [read], routes) === null
 
 /** Why what `f` did may have changed what `reads` were answered (`null`: it cannot have). */
 export function forkScopeClauseOf(

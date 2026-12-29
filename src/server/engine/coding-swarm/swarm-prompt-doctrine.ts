@@ -97,6 +97,8 @@ export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
+  /** Where the lab keeps its data (`SwarmHostFacts.labDataStores`, which every hosted runtime carries); none: no line. */
+  readonly labDataStores?: readonly string[]
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
   readonly telemetry: Pick<KovoScanRuntime['telemetry'], 'recordCounter'>
 }
@@ -294,7 +296,7 @@ export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
 
 /**
  * Built per session: the role's static head first, then the per-run facts (target, origins, personas, source mount,
- * oracle availability). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
+ * lab data stores, oracle availability). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
  */
 export function buildWorkerSystemPrompt(
   rt: WorkerPromptRuntime,
@@ -322,6 +324,9 @@ export function buildWorkerSystemPrompt(
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',
+    rt.labDataStores?.length
+      ? `Lab data stores (service and image, from the lab): ${rt.labDataStores.join(', ')}.`
+      : '',
     ROUND_TARGET_FACT,
     runFactsOracleLine(kernel.listOracles(), personas),
   ]

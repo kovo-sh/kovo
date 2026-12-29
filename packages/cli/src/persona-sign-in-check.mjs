@@ -2,6 +2,7 @@
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
@@ -13,7 +14,6 @@ import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
-import { guideAddress } from './version.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -26,10 +26,10 @@ function checkFirst(persona) {
   return persona.authKind === 'login' ? `--login-url is the absolute URL of the sign-in page and ${verify}` : verify
 }
 
-const tokenAccounts = () => `"Token accounts for an API that ignores cookies" in ${guideAddress('test-accounts')}`
+const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in `kovo guide test-accounts`'
 
 /**
- * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
+ * What the checked page refused after Kovo signed in: the `session` (401), or this
  * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
  * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
  * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here, so
@@ -208,6 +208,14 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
+    // Kovo's own limit on sessions: the server's words say what helps, and nothing is wrong with the account.
+    if (error.code === 'SESSION_LIMIT') {
+      return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
+        message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked: ${error.message}`,
+        fixes: [{ text: 'Test again once the other checks and scans are done', command: retry(handles) }],
+        facts: null,
+      }) }
+    }
     // The server's words are said once, in the message.
     return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
       message: `${subject(handles)} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`,
@@ -261,7 +269,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
         ...nameOther(handles, signedInPage),
-        ...(token ? [{ text: `If the API takes only a token in a header, see ${tokenAccounts()}`, command: null }] : []),
+        ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
       ],
       facts: null,
     }) }
@@ -324,10 +332,9 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   if (refused === 'session') {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
-        + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
-        + 'not the problem.',
+        + 'The sign-in itself worked, so the sign-in page and the secret are not the problem.',
       fixes: [
-        { text: `If the app's code reads a token there, add a token account: ${tokenAccounts()}`, command: null },
+        { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
         ...nameOther(handles, 'Otherwise test a page the browser session opens'),
       ],
       facts: null,
@@ -375,6 +382,42 @@ export function markDuplicates(before, after, done, projectId) {
       rateLimit, duplicateOf: duplicateHandles(duplicate),
     }
   })
+}
+
+/**
+ * Whether the app itself turned the account away: not a page or a request that failed, nor a refusal of Kovo's own.
+ * @param {CheckedPersona} checked
+ */
+function turnedAway({ persona, verdict: { status, check } }) {
+  const cause = check.signIn?.cause ?? null
+  const byApp = cause === null || ['credentials_refused', 'error_answer', 'no_secret_step', 'unexplained'].includes(cause)
+  const opened = check.origin !== null || check.signIn !== null
+  return status === 'error' && opened && byApp && ['rejected', 'blocked', 'expired', 'failed'].includes(check.outcome)
+    && refusedAfterSignIn(check, persona) === 'none'
+}
+
+/**
+ * What to say first when no test account of a lab signs in any more although some did: a lab that lost its data in a restart refuses
+ * them all, and each refusal alone reads like a wrong password. Null when that is not what happened.
+ * @param {PersonaView[]} after every persona of the project, once checked @param {CheckedPersona[]} done
+ * @param {import('./lab-database.mjs').LabDatabase} database of the lab @param {string} repo its folder @param {{ platform: string }} ctx
+ * @returns {{ message: string, fix: import('./persona-verify-request.mjs').Fix } | null}
+ */
+export function lostAccountsAdvice(after, done, database, repo, ctx) {
+  const tested = done.filter(({ verdict }) => verdict.check.outcome !== 'duplicate')
+  const worked = tested.filter(({ persona }) => persona.signIn.state === 'working').map(({ persona }) => persona.handle)
+  if (worked.length === 0 || !tested.every(turnedAway) || after.some(({ signIn }) => signIn.state === 'working')) return null
+  const stores = database.kind === 'forgetful' ? database.stores.map(({ service }) => service) : []
+  const known = stores.length === 0 ? '' : ` (${stores.join(' and ')} ${stores.length === 1 ? 'has' : 'have'} no volume)`
+  return {
+    message: `No test account of the lab signs in any more, although ${worked.join(', ')} did before. If the lab or the computer was `
+      + `restarted since, the lab may have lost its test data${known}: then the passwords are not the `
+      + "problem, and the lab's seed has to run again.",
+    fix: {
+      text: 'If the lab was restarted since the accounts last signed in, run its seed again, then test again',
+      command: kovoCommand([...SEED_AGAIN.split(' ').slice(1), '--repo', repo], ctx),
+    },
+  }
 }
 
 /**

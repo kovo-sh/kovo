@@ -126,6 +126,7 @@ export interface TrainEntry {
   claimedP0s?: readonly string[]
   docsOnly?: boolean
   gateLane?: gateHint.GateLaneHint | null
+  needsDocker?: boolean | null
   opusReviewSha?: string | null
   lease?: LeaseGlobs | null
   landing?: unknown
@@ -304,6 +305,7 @@ export type EnqueueTicket = {
   readonly mainSha?: string | null
   readonly rearm?: RearmRequest
   readonly gateLane?: unknown
+  readonly needsDocker?: unknown
   readonly repairBinding?: RepairBinding | null
   readonly remergeBinding?: RepairBinding | null
   readonly movedHeadBinding?: MovedHeadBinding | null
@@ -374,6 +376,7 @@ export function enqueueBranch(
   if (!Array.isArray(claimedP0s) || !claimedP0s.every(id => typeof id === 'string'))
     throw new Error('enqueueBranch: claimedP0s must be a string array')
   const gateLane = gateHint.ticketGateLane(ticket) // enqueue-time --print-plan hint; null = unclassified
+  const needsDocker = gateHint.ticketNeedsDocker(ticket) // branchLaneFacts; null = unknown
   const rearm = ticket.rearm ?? MAIN_MOVED_REARM
   if (rearm !== MAIN_MOVED_REARM && rearm !== FLAKE_RETRY_REARM)
     throw new Error('enqueueBranch: rearm must be MAIN_MOVED_REARM or FLAKE_RETRY_REARM')
@@ -446,6 +449,7 @@ export function enqueueBranch(
       claimedP0s, // Fixes-post-merge ids of the head's commits (branchLaneFacts)
       docsOnly: ticket.docsOnly === true, // gate classifier at enqueue (merge-batch-docs-lane.mts); absent = code
       gateLane, // lane-homogeneous claims (merge-train-lane-hint.mts); null = rides either lane
+      needsDocker, // its landing runs a live-Docker suite; null = rides either side
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || ''))
         ? (ticket.opusReviewSha ?? null)
         : null,
@@ -467,6 +471,7 @@ export function enqueueBranch(
       cur.claimedP0s = fields.claimedP0s
       cur.docsOnly = fields.docsOnly || cur.docsOnly === true // same head: an unclassified re-enqueue keeps it
       cur.gateLane = fields.gateLane ?? gateHint.ticketGateLane(cur) // same head: an unhinted re-enqueue keeps it
+      cur.needsDocker = fields.needsDocker ?? gateHint.ticketNeedsDocker(cur) // likewise
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
       cur.lease = fields.lease
       cur.landing = fields.landing

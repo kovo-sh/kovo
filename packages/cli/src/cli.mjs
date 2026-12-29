@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { runDoctor } from './doctor.mjs'
+import { cmdGuide } from './guide.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
@@ -57,17 +58,28 @@ Scanning (Web-RPC against the running server):
   target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
+  guide     Print the guide for setup, lab and first scan, or one of its pages
   mcp       Serve Kovo findings to Claude Code, Cursor, Windsurf, … as an MCP server (stdio)
 
 Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     npx @kovo-sh/cli@latest upgrade   (Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d)
+Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@latest upgrade, only when you run Kovo with npx)
+             Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
 const COMMANDS = {
+  guide: {
+    options: { json: bool },
+    run: (ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
+    positionals: 1,
+    help: `Usage: kovo guide [<page>] [--json]
+
+Print the guide that a coding agent follows after the install, or one of the pages it names (kovo guide lab-file). Both come
+with this Kovo: no network and no setup are needed. The first line says where the file is.`,
+  },
   up: {
     options: { ...DIR, port: str, bind: str, tag: str, pull: bool, 'no-wait': bool, timeout: str, json: bool },
     run: cmdUp,
@@ -91,14 +103,17 @@ Options:
     run: cmdUpgrade,
     help: `Usage: kovo upgrade [options]
 
-Upgrade an existing stack in place (run it as \`npx @kovo-sh/cli@latest upgrade\` to get the newest
-release). Refuses while a scan is running or queued, refreshes docker-compose.yml +
+Move the server of an existing stack to the version of this CLI. When it has that version already,
+the answer names the command that gets a newer Kovo for the way this one was installed. Only when you
+run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`.
+
+Refuses while a scan is running or queued, refreshes docker-compose.yml +
 docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
 the pinned server + worker images if they are missing, recreates the containers, and waits for
 /health.
 
 Options:
-  --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; also how you roll back)
+  --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
   --force           Upgrade even if scans are running (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)
@@ -115,7 +130,9 @@ Docker Compose without the CLI: \`KOVO_VERSION=<vX.Y.Z> docker compose up -d\` i
     run: (ctx, flags) => agentCommand(ctx, flags, 'down', emit => cmdDown(ctx, flags, emit)),
     help: `Usage: kovo down [--dir <path>] [--volumes] [--json]
 
-Stop the stack. Data volumes (projects, runs, findings) are kept unless --volumes is passed.`,
+Stop the stack, every running lab, and the virtual machine or WSL distro that Kovo made for itself, so
+its memory is free. Data volumes (projects, runs, findings) are kept unless --volumes is passed. The next
+\`kovo setup\` or \`kovo up\` starts the machine again.`,
   },
   setup: {
     options: {
@@ -548,15 +565,17 @@ export async function runCli(argv, overrides = {}) {
       return await subSpec.run(ctx, normalizeFlags(values), positionals, overrides)
     }
 
-    const { values } = parse(rest, spec.options, false)
+    const maxPositionals = spec.positionals ?? 0
+    const { values, positionals } = parse(rest, spec.options, maxPositionals > 0)
     if (values.help) {
       help(spec.help)
       return 0
     }
-    // One shape for every command: (ctx, flags, overrides, argv); entries that need a seam read it from overrides, and one that
+    if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
+    // One shape for every command: (ctx, flags, overrides, argv, positionals); entries that need a seam read it from overrides, and one that
     // hands its call on needs the options as they were typed.
     running = true
-    return await spec.run(ctx, normalizeFlags(values), overrides, rest)
+    return await spec.run(ctx, normalizeFlags(values), overrides, rest, positionals)
   } catch (error) {
     if (json) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null

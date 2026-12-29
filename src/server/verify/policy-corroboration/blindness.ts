@@ -133,8 +133,10 @@ export type ReviewerFacts = {
   readonly oracle: string
   readonly opId: string | null
   readonly mode: string | null
-  /** The run-wide state changes that touch the probed object or its actor: possible grants, by exchange id. */
+  /** The state changes that may be active grants and play no named part in the claim, by exchange id. */
   readonly priorRunGrants: readonly string[]
+  /** The grants only the round's window ties to the probe (`SuspectedGrantFact`), by exchange id. */
+  readonly suspectedGrants: readonly string[]
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -224,6 +226,8 @@ export type ReviewerIdentityRead = Pick<
   ReviewerFact,
   | 'method'
   | 'path'
+  | 'query'
+  | 'queryPairs'
   | 'status'
   | 'request'
   | 'response'
@@ -240,6 +244,8 @@ export function reviewerIdentityReadsOf(
   return reads.map(factProjectionOf(snapshot)).map(f => ({
     method: f.method,
     path: f.path,
+    query: f.query,
+    queryPairs: f.queryPairs,
     status: f.status,
     request: f.request,
     response: f.response,
@@ -249,20 +255,32 @@ export function reviewerIdentityReadsOf(
   }))
 }
 
-/** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
-export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts {
+/**
+ * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
+ * always shown, whatever else ties it to the probe.
+ */
+export function reviewerFactsOf(
+  snapshot: KernelInputSnapshotV1,
+  suspectedGrants: readonly string[] = [],
+): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
-  const left = new Set(unrelated)
+  const suspected = new Set(suspectedGrants)
+  const left = new Set(unrelated.filter(f => !suspected.has(f.exchangeId)))
+  const nameOf = slotNamesOf(claims)
   const canaries = capsuleShieldedCanariesOf(snapshot)
   return {
     facts: snapshot.facts.filter(f => !left.has(f)).map(factProjectionOf(snapshot)),
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
-    slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
+    slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf },
     oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
-    priorRunGrants: touching.map(f => f.exchangeId),
+    priorRunGrants: [
+      ...touching.map(f => f.exchangeId),
+      ...suspectedGrants.filter(id => !nameOf.has(id)),
+    ],
+    suspectedGrants,
   }
 }

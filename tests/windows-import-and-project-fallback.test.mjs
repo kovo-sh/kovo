@@ -362,7 +362,7 @@ test('an inconclusive login account names token accounts; a cookie account does 
   }
   const login = await run('ada')
   assert.match(login, /API does not read the browser session, a token account works/)
-  assert.match(login, /Token accounts for an API that ignores cookies.*test-accounts\.md/)
+  assert.match(login, /Token accounts for an API that ignores cookies.*`kovo guide test-accounts`/)
   assert.match(login, /--verify-path/)
   assert.doesNotMatch(await run('bob'), /token account/i)
 })

@@ -67,6 +67,8 @@ export const hardened = (user: string, network = 'none'): string[] => [
   'ALL',
   '--security-opt',
   'no-new-privileges',
+  '--log-driver',
+  'json-file',
 ]
 
 export function scratchDir(t: TestContext, prefix: string): string {

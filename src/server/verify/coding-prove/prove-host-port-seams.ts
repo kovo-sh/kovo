@@ -29,6 +29,7 @@ import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
+import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
 
 /**
  * The run's white-box source checkout for host AST witnesses (e.g. the signed-URL mint handler): `mounted` reads under
@@ -97,13 +98,14 @@ export type ProveWebsocketPort =
 export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
-      /** PGI E5: the probe's run-grant custody rides into the capsule. */
+      /** PGI E5: the probe's run-grant custody and every persona's identities ride into the capsule. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
         runGrantCustody: RunGrantIsolationCustody,
+        personaIdentities: ProberIdentitiesByPersona,
       ) => void
-      /** Every projector-settled round whose family has a KIS codec (`header_contract`, `query_differential`). */
+      /** Every projector-settled round whose family has a KIS codec (`query_differential`, `field_scope_rls`, ...). */
       readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
       /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
       readonly onCausalProofEvaluated: (

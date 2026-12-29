@@ -5,9 +5,16 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { createHash } from 'node:crypto'
+import {
+  ContractViolationError,
+  createContractScope,
+  withContractScope,
+} from '../src/server/core/contracts/index.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import { operationKeyOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
+  captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
   sanitizeKernelInputSnapshot,
@@ -20,11 +27,26 @@ import {
 } from '../src/server/verify/replay/kis-credential-slot-seal.ts'
 import {
   DIRECT_TEXT_WORK,
+  isTrivialText,
   kisTextMemo,
   type KisTextWork,
 } from '../src/server/verify/replay/kis-text-work.ts'
+import {
+  checkKisParity,
+  readBackPersistedKis,
+} from '../src/server/verify/replay/kis-live-parity.ts'
 import { liveKisSink, resolvedOpIdOf } from '../src/server/verify/replay/live-kis-sink.ts'
-import { bearerOf, proofCapsuleOf, shareTokenOf } from './helpers/kis-prior-history.ts'
+import { VerifiedKisBody } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { persistV11Kis } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { anonymousItemRead } from './helpers/anonymous-read-round.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import {
+  bearerOf,
+  mixedCapsuleOf,
+  priorFactOf,
+  proofCapsuleOf,
+  shareTokenOf,
+} from './helpers/kis-prior-history.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const PRIORS = 240
@@ -118,6 +140,105 @@ describe('one run of proofs over a shared history', () => {
   })
 })
 
+describe('a growing history of every recorded body shape', () => {
+  /** The SHA-256 of what each save hands the store, as sealed before any reading was reused between proofs. */
+  const SAVED: readonly string[] = [
+    '495b4e5bf820f4e8dff6209bfe4f5f1c572614633cc3acf7318dd73e76c7a134',
+    'ab812622e12c59a6a1a46e363781e761fb6de8b72161eaca880083767c65ada7',
+    '66a337ee0d85d47b3b4cf7ba648410efab63c3f2592115ce5643851024332ea5',
+    '46ad7346c67be13e6530beef46f5ef3440b69d28a1588a9411d12f966fd8c35d',
+  ]
+
+  test('every save is byte-identical to the one sealed from scratch, before and after reuse', () => {
+    const memo = kisTextMemo()
+    const digests = SAVED.map((_, p) => {
+      const live = mixedCapsuleOf(p, 60 + 9 * p)
+      const reused = savedOf(live, memo)
+      assert.deepEqual(reused, savedOf(live, DIRECT_TEXT_WORK))
+      return createHash('sha256').update(JSON.stringify(reused)).digest('hex')
+    })
+    assert.deepEqual(digests, SAVED)
+  })
+
+  /** What each proof of a run reads anew: sources the first walk reads, and stored bodies. */
+  function workPerProof(priors: number): { readonly sources: number; readonly bodies: number }[] {
+    const memo = kisTextMemo()
+    let sources = 0
+    const texts: KisTextWork = {
+      ...memo,
+      credentials: (grain, source, read) =>
+        memo.credentials(grain, source, () => (sources++, read())),
+    }
+    const readBodies: string[] = []
+    const stored = withKisReadBack({
+      insertKernelInputSnapshot: insert => ({ ...insert, id: 'k', attemptIndex: 0, createdAt: '' }),
+    })
+    // The run holds each recorded value once; every capture copies the exchange around it.
+    const history = Array.from({ length: priors + 8 * PROOFS }, (_, n) => {
+      const fact = priorFactOf(n, 24)
+      return n % 4 === 2 ? fact : { ...fact, responseJson: JSON.parse(fact.responseBody!) }
+    })
+    return Array.from({ length: PROOFS }, (_, p) => {
+      const base = proofCapsuleOf(p, 0, 1)
+      const facts = [...history.slice(0, priors + 8 * p).map(f => ({ ...f })), ...base.facts]
+      const live = { ...base, facts }
+      const before = { sources, bodies: readBodies.length }
+      const opId = resolvedOpIdOf(() => live, texts)
+      const named = sources
+      // The live port hands every proof a store object of its own.
+      const store = {
+        ...stored,
+        readKisExchange: (runId: string, sha256: string) => {
+          readBodies.push(sha256)
+          return stored.readKisExchange(runId, sha256)
+        },
+      }
+      const result = persistV11Kis(
+        { kisSink: liveKisSink(store, 'run', opId, texts), personas: new Map() },
+        live.oracle,
+        () => ({ ...live, opId }),
+      )
+      assert.ok(result?.saved && result.readBack.parity.kind !== 'unreadable')
+      assert.equal(sources, named, 'saving reads nothing that naming the operation read')
+      assert.equal(new Set(readBodies).size, readBodies.length, 'each stored body is read once')
+      return { sources: sources - before.sources, bodies: readBodies.length - before.bodies }
+    })
+  }
+
+  test('a later proof reads its new exchanges alone, however long the history is', () => {
+    const [short, long] = [workPerProof(40), workPerProof(PRIORS)]
+    assert.ok(long[0]!.sources > 4 * short[0]!.sources, 'the first proof reads the whole history')
+    assert.deepEqual(
+      long.slice(1).map(w => w.sources),
+      short.slice(1).map(w => w.sources),
+    )
+    for (const { sources, bodies } of long.slice(1)) {
+      assert.ok(sources > 0 && sources * 10 < long[0]!.sources, `${sources} sources`)
+      assert.ok(bodies > 0 && bodies * 5 < long[0]!.bodies, `${bodies} bodies`)
+    }
+  })
+})
+
+test('a stored body is remembered only once its digest was verified', () => {
+  const memo = kisTextMemo()
+  const body = 'a stored body'
+  const sha256 = createHash('sha256').update(body).digest('hex')
+  const unread = (): never => assert.fail('a verified body is never read again')
+  assert.equal(
+    memo.storedBody('run', sha256, () => null),
+    null,
+  )
+  assert.throws(() => memo.storedBody('run', sha256, () => 'another body'), /digest_mismatch/)
+  const verified = memo.storedBody('run', sha256, () => body)
+  assert.ok(verified instanceof VerifiedKisBody && verified.body === body)
+  assert.equal(memo.storedBody('run', sha256, unread), verified)
+  assert.equal(
+    memo.storedBody('run-b', sha256, () => null),
+    null,
+    'another run reads its own row',
+  )
+})
+
 describe('two capsules that share a memo', () => {
   const NOTE = 'see quiet-summer-picnic-2 and shared-value-0001 for the plan'
   const HANDLE = 'quiet-summer-picnic-2'
@@ -180,6 +301,114 @@ test('a memo answers a text it holds and works one it has no room for', () => {
   const full = kisTextMemo(0)
   assert.notEqual(full.keptRuns(text), full.keptRuns(text))
   assert.deepEqual(full.keptRuns(text), holds.keptRuns(text))
+})
+
+describe('the room of a memo', () => {
+  const SIZE = 1000
+  /** Whether a memo of `room` bytes still remembers `body` after `before` used it. */
+  const holdsIn = (
+    room: number,
+    body: string,
+    before: (memo: KisTextWork) => void = () => undefined,
+  ): boolean => {
+    const memo = kisTextMemo(room)
+    before(memo)
+    return memo.digested(body) === memo.digested(body)
+  }
+
+  test('a one-byte text is charged one byte per character, any other text two', () => {
+    for (const char of ['a', '\u00e9']) {
+      assert.equal(holdsIn(SIZE, char.repeat(SIZE)), true)
+      assert.equal(holdsIn(SIZE - 1, char.repeat(SIZE)), false)
+    }
+    assert.equal(holdsIn(2 * SIZE, '\u20ac'.repeat(SIZE)), true)
+    assert.equal(holdsIn(2 * SIZE - 1, '\u20ac'.repeat(SIZE)), false)
+  })
+
+  test('trivial texts and cheap readings take no room from a costly one', () => {
+    const body = 'a'.repeat(SIZE)
+    const cheap = (memo: KisTextWork): void => {
+      for (let i = 0; i < SIZE; i++) {
+        const text = `id-${i}`
+        assert.ok(isTrivialText(text))
+        assert.equal(memo.redact(text), text)
+        assert.deepEqual(memo.keptRuns(text), [])
+        assert.equal(memo.isJson(`[${i}]`), true)
+      }
+      assert.equal(memo.isJson(JSON.stringify({ rows: 'b'.repeat(SIZE) })), true)
+      assert.equal(memo.isJson('b'.repeat(SIZE)), false)
+    }
+    assert.equal(holdsIn(SIZE, body, cheap), true)
+    assert.equal(
+      holdsIn(SIZE, body, memo => void memo.keptRuns('c'.repeat(SIZE))),
+      false,
+      'a costly reading does take room',
+    )
+  })
+
+  test('a body and the row read back for it are charged once', () => {
+    const body = 'a'.repeat(SIZE)
+    const { sha256 } = DIRECT_TEXT_WORK.digested(body)
+    const memo = kisTextMemo(SIZE + `run\0${sha256}`.length)
+    const cited = memo.digested(body)
+    assert.equal(
+      memo.storedBody('run', sha256, () => body),
+      cited,
+    )
+    assert.equal(
+      memo.storedBody('run', sha256, () => assert.fail('the row is remembered')),
+      cited,
+    )
+  })
+})
+
+test('a later save digests only the bodies new to the run, and hands the store the same bytes', () => {
+  const memo = kisTextMemo()
+  const minted = new Set<VerifiedKisBody>()
+  const texts: KisTextWork = {
+    ...memo,
+    digested: body => {
+      const found = memo.digested(body)
+      minted.add(found)
+      return found
+    },
+  }
+  const stored = new Set<string>()
+  for (let p = 0; p < PROOFS; p++) {
+    const live = proofCapsuleOf(p, 40 + 8 * p, 24)
+    const reused = savedOf(live, texts)
+    assert.deepEqual(reused, savedOf(live, DIRECT_TEXT_WORK))
+    for (const { sha256, body } of reused.exchanges)
+      assert.equal(createHash('sha256').update(body, 'utf8').digest('hex'), sha256)
+    const known = reused.exchanges.filter(e => stored.has(e.sha256)).length
+    assert.equal(known > 0, p > 0, 'a later capsule cites the bodies of the earlier ones')
+    for (const { sha256 } of reused.exchanges) stored.add(sha256)
+    assert.equal(minted.size, stored.size, 'each distinct body of the run is digested once')
+  }
+})
+
+test('a rejection whose saved copy confirms throws at once, its bodies all remembered', () => {
+  const memo = kisTextMemo()
+  const store = withKisReadBack({
+    insertKernelInputSnapshot: insert => ({ ...insert, id: 'k', attemptIndex: 0, createdAt: '' }),
+  })
+  const input = anonymousItemRead('leak', true, 'x y '.repeat(4096))
+  const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
+  const settle = (live: KernelInputSnapshotV1): void => {
+    const saved = saveKernelInputSnapshot(store, live, { runId: 'run' }, memo)
+    assert.ok(saved.saved && saved.row.snapshotJson.includes('"$kis":"exchange"'))
+    checkKisParity(live, readBackPersistedKis(store, saved.row, live, memo).parity)
+  }
+  const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+  withContractScope(scope, () => {
+    settle(captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input)))
+    assert.throws(
+      () => settle(captureTenancyCanarySnapshot(input, denied)),
+      (err: unknown) =>
+        err instanceof ContractViolationError &&
+        String(err.violation.id) === 'verify.kis.rejected_never_flips_confirmed_on_sanitize',
+    )
+  })
 })
 
 /** The longest list searched credential by credential, and one long enough to be searched in one pass over the text. */

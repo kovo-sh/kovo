@@ -36,8 +36,8 @@ $env:KOVO_INSTALL_REF = 'main'
 irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex
 ```
 
-Or paste this one line into your coding agent. The guide carries the base URL and
-`KOVO_INSTALL_REF` itself, and asks which app to test:
+Or paste this one line into your coding agent. Its installer commands carry the
+base URL and `KOVO_INSTALL_REF` themselves:
 
 ```text
 Install Kovo by following https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md
@@ -47,4 +47,7 @@ Install Kovo by following https://raw.githubusercontent.com/kovo-sh/kovo/main/do
 
 - `install.sh`: installer for macOS and Linux.
 - `install.ps1`: installer for Windows.
-- [`../docs/llms-install.md`](../docs/llms-install.md): the step-by-step guide the agent follows.
+- [`../docs/llms-install.md`](../docs/llms-install.md): the page the agent starts from: run the installer, then `kovo guide`.
+- [`../docs/llms-install/`](../docs/llms-install/): the guide with all later steps (`guide.md`) and its pages. They ship inside
+  the CLI, in `guide/`: both installers copy them there from the source of `KOVO_INSTALL_REF`, and the release copies them into
+  the npm package (`node scripts/cli-package-contents.mts --write-guide`). `kovo guide` and `kovo guide <page>` print them.

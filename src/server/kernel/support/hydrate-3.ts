@@ -503,6 +503,54 @@ const refutesTotal = (o: object, cents: number | undefined): boolean =>
     const major = typeof v === 'string' ? parseStrictAmount(v) : v
     return isCents(k) || typeof major !== 'number' || Math.round(major * 100) !== cents
   })
+/**
+ * recall-35a8b89733: whether order reads name two currencies, or one that is not text. An unset (`null`) currency names none.
+ * `unit` is as often the measure of a line item (`each`). It is one only in a list row that neither holds nor encloses a
+ * paid amount or a refund total, and never inside a refund member. Any other `unit` names a currency, and then every
+ * `unit` counts.
+ * R3-05 review (0d4f7ef035c1): a refund member may wrap its rows (`refunds.data[]`) or its money (`refunds[].amount`), and
+ * a tender row or an order its money (`payments[].total`) or itself (`{ unit, order }`), so each is read at every depth.
+ * Stated limit (recall): a unit of measure on a refund's own line items, or outside a list, refuses the window too.
+ */
+function namesTwoCurrencies(roots: readonly unknown[]): boolean {
+  const currencies: unknown[] = [],
+    units: unknown[] = [],
+    refunds: unknown[] = [],
+    rows = new Set<unknown>(),
+    ofMoney = new Set<unknown>()
+  let unitIsMoney = false
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (ECON_KEYS.refundRecords.includes(k.toLowerCase())) refunds.push(v)
+    if (Array.isArray(v)) for (const row of v) rows.add(row)
+    return 'descend'
+  }
+  // Post-order: the members of `o` are in `ofMoney` before `o` is.
+  const onObjectEnd = (o: object): void => {
+    for (const [key, v] of Object.entries(o)) {
+      const k = key.toLowerCase()
+      if (ECON_KEYS.paid.includes(k) || ECON_KEYS.refTotal.includes(k)) ofMoney.add(o)
+      if ([v].flat(Infinity).some(x => ofMoney.has(x))) ofMoney.add(o)
+      if (k === 'unit') units.push(v)
+      else if (LEDGER_CURRENCY_KEYS.has(k)) currencies.push(v)
+    }
+  }
+  const visitor = leafVisitor(() => undefined, { onEntry, onObjectEnd })
+  if (!roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')) return true
+  const onUnit = (k: string): 'descend' => {
+    if (k.toLowerCase() === 'unit') unitIsMoney = true
+    return 'descend'
+  }
+  const isMeasuredRow = (o: object): boolean => rows.has(o) && !ofMoney.has(o)
+  const inRefund = leafVisitor(() => undefined, { onEntry: onUnit }),
+    besideMoney = leafVisitor(() => undefined, { onEntry: onUnit, skipObject: isMeasuredRow })
+  if (walkJsonBounded(refunds, inRefund).kind !== 'complete') return true
+  if (!roots.every(root => walkJsonBounded(root, besideMoney).kind === 'complete')) return true
+  const named = [...currencies, ...(unitIsMoney ? units : [])].filter(v => v !== null)
+  return (
+    named.some(v => typeof v !== 'string') ||
+    new Set(named.map(v => String(v).trim().toLowerCase())).size > 1
+  )
+}
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
   readonly baseline: number | undefined
@@ -523,7 +571,7 @@ export function refundTotalReader(
   finJson: unknown,
 ): RefundReadTotals | undefined {
   if (!paidShownInCents([baseJson, finJson])) return undefined
-  if (mixedUnitRows([baseJson, finJson], LEDGER_CURRENCY_KEYS)) return undefined
+  if (namesTwoCurrencies([baseJson, finJson])) return undefined
   const isTotal = (v: unknown): boolean =>
     Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
   type Total = number | 'ambiguous' | undefined

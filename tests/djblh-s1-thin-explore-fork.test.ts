@@ -156,9 +156,11 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
       : {
           kind: 'bound',
           port: {
-            forkability: mode === 'checkout_fails' ? refusedAtS0('no_lab_db') : forkableAtS0,
+            forkability:
+              mode === 'checkout_fails' ? refusedAtS0('engine_unforkable') : forkableAtS0,
             fork: async () => {
-              if (mode === 'checkout_fails') return { kind: 'unavailable', reason: 'no_lab_db' }
+              if (mode === 'checkout_fails')
+                return { kind: 'unavailable', reason: 'engine_unforkable' }
               if (mode === 'cold_forkable')
                 await new Promise(resolve => setTimeout(resolve, COLD_FORK_BOOT_MS))
               const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
@@ -391,7 +393,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
     assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable'))
     // The refusal reason rides as its own enum token, never silently erased.
-    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable.no_lab_db'))
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable.engine_unforkable'))
   })
 })
 

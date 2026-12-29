@@ -1,4 +1,8 @@
-import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import {
+  isHttp2xx as is2xx,
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+} from '../fact-graph/predicates.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isAuthBoundaryTerminalLabel } from '../../oracle-spec.ts'
 import {
@@ -36,6 +40,7 @@ import {
   decodeEntryRequest,
   isBoundProtocolSemanticDenial,
   isEntryReadOperation,
+  isMutationPossiblyLanded,
   isProtocolSucceedingEntry as isSuccProbe,
 } from '../support/protocol-entry-codec.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
@@ -110,6 +115,55 @@ function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
   return !(text.startsWith('<') && (aFp ?? bFp)?.startsWith('json:'))
 }
 
+/**
+ * Whether a declared control shows `read`'s own session refused the same request on the state `read` was served from:
+ * sent after every write that may have landed before `read`, and done before `read` was sent. A refusal that predates
+ * such a write proves nothing: the write may be what entitled the reader, whoever sent it (a grant by a colleague, or
+ * the reader accepting one). A `GET` may write too (an emailed accept link), so any answered read counts, except one of
+ * this same listing. A `401` refuses the credential, not the principal; a refusal of another session of the reader's
+ * account (another tenant, a narrower key) says nothing about the session that read.
+ */
+function refusedSinceEveryWrite(
+  c: ReceiptCtx,
+  attackerTenants: ReadonlySet<string>,
+  read: Ex,
+): boolean {
+  const follows = (later: Ex, earlier: Ex): boolean =>
+      HO.strictlyBeforeByHostOrder(
+        { e: earlier, span: HO.clockSpanOf(earlier) },
+        { e: later, span: HO.clockSpanOf(later) },
+        (a, b) => c.idx.after(b.e, a.e),
+      ),
+    ctx = {
+      hasExplicitVerifiedTermEdge: false,
+      entriesById: c.exMap,
+      attackerTenants,
+      ...(c.alias.tenantAliases ? { tenantAliases: c.alias.tenantAliases } : {}),
+    }
+  const refusals = [...c.preIds, ...c.termHop.exchangeIds]
+    .map(c.exOf)
+    .filter(
+      (e): e is Ex =>
+        e !== undefined &&
+        e.step.arm === 'control' &&
+        e.step.status !== 401 &&
+        isHttpDeniedOrNotFound(e.step.status) &&
+        c.sameCredAl(e, read) &&
+        follows(read, e) &&
+        matchesBoundTerminalControl(e, read, ctx),
+    )
+  if (refusals.length === 0) return false
+  const mayHaveWritten = (e: Ex): boolean =>
+    isMutationPossiblyLanded(e) ||
+    (isEntryReadOperation(e) &&
+      !isHttpDeniedOrNotFound(e.step.status) &&
+      !matchesBoundTerminalControl(e, read, ctx))
+  const writes = [...c.exMap.values()].filter(
+    e => e !== read && !follows(e, read) && mayHaveWritten(e),
+  )
+  return refusals.some(ctl => writes.every(w => follows(ctl, w)))
+}
+
 export function verifyTerminalImpactGate(
   c: ReceiptCtx,
   prov: ProvenanceOk,
@@ -181,7 +235,8 @@ export function verifyTerminalImpactGate(
   )
     return failUnproven(MA_PROOF_REQUIRED)
   const citedSteps = c.chainExs.map(e => e.step),
-    isMintReadback = (e: Ex): boolean => isCapabilityMintReadback(e.step, citedSteps)
+    isMintReadback = (e: Ex): boolean =>
+      isCapabilityMintReadback(e.step, citedSteps, refusedSinceEveryWrite(c, attackerTenants, e))
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>

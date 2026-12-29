@@ -18,7 +18,7 @@ import {
 import { hostReviewFaultOf } from '../src/server/verify/policy-corroboration/host-review-fault.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
@@ -26,7 +26,6 @@ import {
   type SpanClaimReview,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -170,7 +169,7 @@ describe('HostReviewFault', () => {
 
 describe('the probe of a span-claim check', () => {
   const messagesOf = (input: SpanClaimCheckInput) => ({
-    system: spanClaimSystemPromptOf(input.review, input.scope),
+    system: SPAN_CLAIM_SYSTEM_PROMPT,
     user: spanClaimUserMessageOf(input),
   })
 
@@ -182,12 +181,7 @@ describe('the probe of a span-claim check', () => {
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)
     assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(input.review.probe, null, 2)}`))
-    // Either scope is told of the probe, and keeps the rules that need none.
-    for (const scope of ['access_control', 'not_access_control'] as const satisfies FactScope[]) {
-      const told = messagesOf({ ...input, scope }).system
-      assert.match(told, /PROBE: the recorded HTTP exchange under review/, scope)
-      assert.match(told, /literally contradicted by the CITED SPANS or the PROBE:\n/, scope)
-    }
+    assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })
 
   test('a recorded case whose capsule holds no probe exchange is never argued', async () => {

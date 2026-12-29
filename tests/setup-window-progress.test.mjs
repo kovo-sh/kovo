@@ -1,0 +1,679 @@
+/**
+ * What a person sees while setup runs: one living line under the running step (what happens, for how long, a bar where the
+ * amount is known) and one short line per finished step. A stand-in console shows what the drawing leaves on the screen;
+ * the script that feeds a file to a program runs under a real `sh`, and Ctrl+C goes to a real process.
+ */
+import assert from 'node:assert/strict'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { readJob } from '../packages/cli/src/background-job.mjs'
+import {
+  downloadAmount,
+  imageArchivePath,
+  pullFollower,
+} from '../packages/cli/src/image-prefetch.mjs'
+import { feedFile } from '../packages/cli/src/runtime/windows.mjs'
+import { provisionDistro } from '../packages/cli/src/runtime/windows-distro.mjs'
+import * as windows from '../packages/cli/src/runtime/windows.mjs'
+import { loadImages, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { resolveStackConfig } from '../packages/cli/src/stack.mjs'
+import {
+  elapsedText,
+  knownAmount,
+  percentOf,
+  screenOf,
+  stepLines,
+} from '../packages/cli/src/terminal-progress.mjs'
+import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
+import { harness } from './helpers/cli-setup-harness.ts'
+import { startForTest } from './helpers/spawn-async.ts'
+
+const MB = 1024 * 1024
+const ASCII = { done: 'ok', failed: 'x', open: '>' }
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/
+const OK = { code: 0, stdout: '', stderr: '' }
+
+function tempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-progress-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** A console of `size.columns`: it keeps its lines, breaks a line that is too long, and knows the codes the drawing uses. */
+function fakeConsole(size) {
+  const lines = ['']
+  let row = 0
+  let column = 0
+  let cursor = true
+  const put = char => {
+    if (column === size.columns) [row, column] = [row + 1, 0]
+    while (lines.length <= row) lines.push('')
+    lines[row] =
+      lines[row].slice(0, column).padEnd(column) + char + lines[row].slice(column + char.length)
+    column += 1
+  }
+  const code = (count, letter) => {
+    if (letter === 'A') row = Math.max(0, row - Number(count || 1))
+    else if (letter === 'K') lines[row] = lines[row].slice(0, column)
+    else if (letter === 'J') {
+      lines.splice(row + 1)
+      lines[row] = lines[row].slice(0, column)
+    } else assert.fail(`unknown code ${count}${letter}`)
+  }
+  return {
+    write(text) {
+      for (const [part] of text.matchAll(/\x1b\[\?25[lh]|\x1b\[\d*[A-Za-z]|[^\x1b]/gu)) {
+        if (part.startsWith('\x1b[?25')) cursor = part.endsWith('h')
+        else if (part.startsWith('\x1b')) code(part.slice(2, -1), part.at(-1))
+        else if (part === '\r') column = 0
+        else if (part === '\n') {
+          ;[row, column] = [row + 1, 0]
+          while (lines.length <= row) lines.push('')
+        } else put(part)
+      }
+    },
+    shown: () => lines.map(line => line.trimEnd()).filter(line => line !== ''),
+    cursor: () => cursor,
+    /** A console breaks the lines that are on it when it gets narrower. */
+    narrow(columns) {
+      size.columns = columns
+      const broken = lines.map(line => line.match(new RegExp(`.{1,${columns}}`, 'g')) ?? [''])
+      row = broken.slice(0, row).flat().length
+      lines.splice(0, lines.length, ...broken.flat())
+    },
+  }
+}
+
+/** The drawing on a stand-in console, with a clock the test moves. */
+function drawing({ columns = 100, rows = 30, kind = 'console' } = {}) {
+  const size = { columns, rows }
+  const screen = fakeConsole(size)
+  const world = { now: 0, tick: () => {}, printed: '' }
+  const steps = stepLines({
+    screen:
+      kind === 'console'
+        ? { kind, columns: () => size.columns, rows: () => size.rows, marks: ASCII }
+        : { kind },
+    print: text => {
+      world.printed += `${text}\n`
+      screen.write(`${text}\n`)
+    },
+    margin: '    ',
+    now: () => world.now,
+    every: (_ms, tick) => {
+      world.tick = tick
+      return () => (world.tick = () => {})
+    },
+    onExit: () => () => {},
+  })
+  const after = ms => {
+    world.now += ms
+    world.tick()
+    return screen.shown()
+  }
+  return { steps, after, world, ...screen }
+}
+
+const START = {
+  line: '  [3/7] Starting Kovo (about 5 minutes the first time)',
+  head: '[3/7]',
+  title: 'Starting Kovo (about 5 minutes the first time)',
+}
+const LOADING = 'loading Kovo image 1 of 2 (612 MB)'
+
+test('an amount has a total and something left, so no percentage is made up and none is 100', () => {
+  assert.deepEqual(knownAmount(1, 4, 'bytes'), { done: 1, total: 4, unit: 'bytes' })
+  for (const [done, total] of [
+    [4, 4],
+    [5, 4],
+    [0, 0],
+    [1, Number.NaN],
+    [1, Infinity],
+    [-1, 4],
+  ])
+    assert.equal(knownAmount(done, total, 'bytes'), null, `${done} of ${total}`)
+  assert.equal(percentOf({ done: 999_999_999, total: 1_000_000_000, unit: 'bytes' }), 99)
+})
+
+test('a known amount is a bar with its percentage, in place, and it never goes back', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  assert.deepEqual(d.after(0), [`    >  [3/7] ${START.title}`, '       /  0 s'])
+  d.steps.progress(LOADING, knownAmount(45, 100, 'bytes'), 0)
+  assert.deepEqual(d.after(130_000), [
+    `    >  [3/7] ${START.title}`,
+    `       - [#######---------] 45%  2 min 10 s  ${LOADING}`,
+  ])
+  d.steps.progress(LOADING, knownAmount(30, 100, 'bytes'), 0)
+  assert.match(d.after(1000)[1], / 45% /)
+  assert.equal(d.cursor(), false)
+})
+
+test('an unknown amount is a moving sign and the time, for as long as it takes', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  d.steps.progress('starting the Kovo server', null, 0)
+  const seen = [1000, 250, 250, 20 * 60_000].map(ms => d.after(ms)[1])
+  assert.equal(new Set(seen).size, 4, 'something moves in every frame')
+  assert.match(seen[3], /^ {7}\S {2}20 min 1 s {2}starting the Kovo server$/)
+  assert.doesNotMatch(seen.join('\n'), /%|#/)
+  assert.match(d.shown()[0], /about 5 minutes the first time/, 'how long is normal stays there')
+})
+
+test('work goes from a known to an unknown amount and on: the bar goes, and comes back no lower', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  const percent = (label, amount) => {
+    d.steps.progress(label, amount, 0)
+    return / (\d+)% /.exec(d.after(250)[1])?.[1] ?? null
+  }
+  assert.equal(percent(LOADING, null), null)
+  assert.equal(percent(LOADING, knownAmount(60, 100, 'bytes')), '60')
+  assert.equal(percent('unpacking', null), null)
+  assert.equal(percent(LOADING, knownAmount(50, 100, 'bytes')), '60')
+  assert.equal(percent('another download', knownAmount(1, 40, 'bytes')), '2', 'other work')
+})
+
+test('a finished step is one short line with its time, a failed one says so in the same place', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  d.steps.progress(LOADING, null, 0)
+  d.after(252_000)
+  d.steps.note('  [kovo] something the user has to know')
+  d.steps.end('done')
+  assert.equal(d.cursor(), true)
+  d.steps.begin({ line: '', head: '[6/7]', title: 'Starting the app in the lab (a few minutes)' })
+  assert.equal(d.after(3000).length, 4)
+  d.steps.end('failed')
+  assert.deepEqual(d.shown(), [
+    '  [kovo] something the user has to know',
+    '    ok [3/7] Starting Kovo - 4 min 12 s',
+    '    x  [6/7] Starting the app in the lab - failed after 3 s',
+  ])
+  assert.equal(d.cursor(), true)
+})
+
+test('a finished step that setup only looks at again is not listed twice', () => {
+  const d = drawing()
+  for (const ms of [3000, 1000]) {
+    d.steps.begin(START)
+    d.after(ms)
+    d.steps.end('done')
+    assert.deepEqual(d.shown(), ['    ok [3/7] Starting Kovo - 3 s'])
+  }
+  d.steps.begin(START)
+  d.steps.progress('starting the Kovo server', null, 4000)
+  d.after(2000)
+  d.steps.end('done')
+  assert.equal(d.shown().length, 2, 'it was started again')
+})
+
+test('a step that waits for another one is not called finished', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  d.after(5000)
+  d.steps.begin({ line: '', head: '[2/7]', title: 'Preparing the sandbox (a few seconds)' })
+  d.after(1000)
+  d.steps.end('person')
+  assert.deepEqual(d.shown(), [
+    '    >  [3/7] Starting Kovo - not finished yet (after 5 s)',
+    '    >  [2/7] Preparing the sandbox - waits for you (after 1 s)',
+  ])
+})
+
+test('the time counts from the start of a job that ran before this window opened', () => {
+  const d = drawing()
+  d.world.now = 90_000
+  d.steps.begin(START)
+  d.steps.progress(LOADING, null, 30_000)
+  assert.match(d.after(0)[1], / 1 min 0 s /)
+})
+
+test('a narrow window, one made narrower and long texts leave nothing behind', () => {
+  const long = `building web (12 min; build step: builder 2/9; ${'output '.repeat(20)}/a/${'path'.repeat(20)})`
+  for (const columns of [24, 40, 60, 80, 120]) {
+    const d = drawing({ columns })
+    d.steps.begin(START)
+    d.steps.progress(long, knownAmount(3, 10, 'units'), 0)
+    for (let i = 0; i < 5; i++)
+      for (const line of d.after(1000)) assert.ok(line.length < columns, `${columns}: ${line}`)
+    assert.match(d.shown().join(' '), / 30% /)
+    d.steps.progress('short', null, 0)
+    d.after(1000)
+    d.steps.end('done')
+    assert.equal(
+      d
+        .shown()
+        .map(line => line.trim())
+        .join(' '),
+      'ok [3/7] Starting Kovo - 6 s',
+      `${columns} columns`,
+    )
+  }
+  const smaller = drawing({ columns: 100 })
+  smaller.steps.begin(START)
+  smaller.steps.progress(LOADING, null, 0)
+  smaller.after(250)
+  smaller.narrow(30)
+  assert.ok(smaller.after(250).every(line => line.length < 30))
+  smaller.steps.end('done')
+  assert.deepEqual(smaller.shown(), ['    ok [3/7] Starting Kovo -', '       0 s'])
+  const flat = drawing({ columns: 40, rows: 6 })
+  flat.steps.begin(START)
+  flat.steps.progress(long, null, 0)
+  assert.ok(flat.after(250).length < 6, 'no higher than the window')
+})
+
+test('characters that move the cursor never reach the terminal', () => {
+  const d = drawing()
+  d.steps.begin(START)
+  d.steps.progress('one\r\ntwo\x1b[2Jthree‮', null, 0)
+  assert.match(d.after(250)[1], /one two \[2Jthree$/)
+})
+
+test('a question of setup is under its step, and the living line waits until it is answered', async () => {
+  const d = drawing()
+  d.steps.begin({ line: '', head: '[5/7]', title: 'Choosing the app (about a minute)' })
+  await d.steps.pausedFor(async () => {
+    assert.equal(d.cursor(), true)
+    const before = d.world.printed
+    d.after(5000)
+    assert.equal(d.world.printed, before)
+    assert.deepEqual(d.shown(), ['    >  [5/7] Choosing the app (about a minute)'])
+  })
+  assert.equal(d.after(250).length, 2)
+  d.steps.end('done')
+  assert.equal(d.shown().at(-1), '    ok [5/7] Choosing the app - 5 s')
+  assert.equal(d.shown().length, 2)
+})
+
+test('output that is no console gets plain lines, each once', () => {
+  const d = drawing({ kind: 'plain' })
+  d.steps.begin(START)
+  d.steps.progress(LOADING, knownAmount(1, 100, 'bytes'), 0)
+  d.after(1000)
+  d.steps.progress(LOADING, knownAmount(50, 100, 'bytes'), 0)
+  d.after(1000)
+  d.steps.end('done')
+  assert.equal(
+    d.world.printed,
+    `${START.line}\n       ${LOADING}\n    ok [3/7] Starting Kovo - 2 s\n`,
+  )
+  assert.doesNotMatch(d.world.printed, CONTROL)
+})
+
+test('which terminal gets which check mark', () => {
+  const tty = { isTTY: true, columns: 80, rows: 25 }
+  const mark = (platform, env) => {
+    const screen = screenOf(tty, { platform, env })
+    return screen.kind === 'console' ? screen.marks.done : screen.kind
+  }
+  assert.equal(mark('win32', {}), 'ok')
+  assert.equal(mark('win32', { KOVO_CONSOLE_CHECK_MARK: '1' }), '√')
+  assert.equal(mark('win32', { WT_SESSION: 'x' }), '✓')
+  assert.equal(mark('darwin', { LANG: 'en_US.UTF-8' }), '✓')
+  assert.equal(mark('linux', { LANG: 'C' }), 'ok')
+  assert.equal(mark('linux', { LANG: 'en_US.UTF-8', TERM: 'dumb' }), 'plain')
+  assert.deepEqual(screenOf({}, { platform: 'win32', env: {} }), { kind: 'plain' })
+  assert.deepEqual([elapsedText(59_999), elapsedText(3_720_000)], ['59 s', '1 h 2 min'])
+  // Windows PowerShell reads the script in the code page of the computer: a check mark in it would arrive as other signs.
+  const script = readFileSync(
+    join(import.meta.dirname, '../packages/cli/assets/windows/resume.ps1'),
+    'latin1',
+  )
+  assert.match(script, /\$env:KOVO_CONSOLE_CHECK_MARK = '1'/)
+  assert.doesNotMatch(script, /[^\x00-\x7f]/)
+})
+
+/** A real process that draws a step on what it takes for a console, then does `then`. */
+function drawingProcess(t, then) {
+  const url = pathToFileURL(join(import.meta.dirname, '../packages/cli/src/terminal-progress.mjs'))
+  const script = `
+    import { writeSync } from 'node:fs'
+    import { stepLines } from ${JSON.stringify(url.href)}
+    const screen = { kind: 'console', columns: () => 80, rows: () => 25, marks: ${JSON.stringify(ASCII)} }
+    const steps = stepLines({ screen, print: text => writeSync(1, text + '\\n'), margin: '', now: Date.now })
+    steps.begin({ line: '', head: '[3/7]', title: 'Starting Kovo (minutes)' })
+    ${then}`
+  const { child, output } = startForTest(
+    t,
+    process.execPath,
+    ['--input-type=module', '-e', script],
+    { cwd: import.meta.dirname, env: process.env },
+  )
+  const drew = new Promise(resolve => child.stdout.once('data', resolve))
+  const ended = new Promise(resolve =>
+    child.on('close', (code, signal) => resolve({ code, signal, out: output() })),
+  )
+  return { child, drew, ended }
+}
+
+test(
+  'the cursor comes back after Ctrl+C, which still ends the command, and after an error',
+  { skip: process.platform === 'win32' },
+  async t => {
+    const waiting = drawingProcess(t, 'setTimeout(() => {}, 60_000)')
+    await waiting.drew
+    waiting.child.kill('SIGINT')
+    const stopped = await waiting.ended
+    assert.equal(stopped.signal, 'SIGINT')
+    const thrown = await drawingProcess(t, "throw new Error('broken')").ended
+    assert.equal(thrown.code, 1)
+    for (const { out } of [stopped, thrown]) {
+      const screen = fakeConsole({ columns: 80 })
+      screen.write(out)
+      assert.equal(screen.cursor(), true)
+      assert.match(screen.shown().join('\n'), /^x {2}\[3\/7\] Starting Kovo - stopped after \d s$/m)
+    }
+  },
+)
+
+// ---- Where the amounts come from
+
+/** Runs what Kovo runs in its distro on this computer, with the programs in `bin` first. */
+const inDistro = bin => ({
+  exec: (cmd, args, options) => {
+    assert.equal(cmd, 'wsl')
+    const [program, ...rest] = args.slice(args.indexOf('--exec') + 1)
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+    return defaultRunner(program, rest, { ...options, env })
+  },
+})
+
+test(
+  'a program that is fed a file tells how much of it is read, and keeps its exit code and its words',
+  { skip: process.platform !== 'linux' },
+  async t => {
+    const dir = tempDir(t)
+    const file = join(dir, 'an archive $(x).tar')
+    writeFileSync(file, Buffer.alloc(3 * MB))
+    const read = []
+    const slow =
+      'dd bs=1048576 count=1 of=/dev/null 2>/dev/null; sleep 1.5; cat >/dev/null; echo "$1" >&2; exit 7'
+    const res = await feedFile(
+      inDistro(dir),
+      file,
+      ['sh', '-c', slow, 'sh', 'its words'],
+      (bytes, size) => read.push([bytes, size]),
+    )
+    assert.equal(res.code, 7, res.stderr)
+    assert.equal(res.stderr.trim(), 'its words')
+    assert.ok(
+      read.some(([bytes, size]) => bytes === MB && size === 3 * MB),
+      JSON.stringify(read),
+    )
+    const gone = await feedFile(inDistro(dir), join(dir, 'gone'), ['cat'], () => {})
+    assert.notEqual(gone.code, 0)
+    assert.match(gone.stderr, /gone/)
+  },
+)
+
+test(
+  "loading Kovo's images has one amount over both archives, and none while Docker unpacks one",
+  { skip: process.platform !== 'linux' },
+  async t => {
+    const homedir = tempDir(t)
+    const home = join(homedir, '.kovo')
+    const bin = join(homedir, 'bin')
+    mkdirSync(bin)
+    // Reads half of the archive, then the rest, then unpacks.
+    writeFileSync(
+      join(bin, 'docker'),
+      `#!/bin/sh
+case "$1" in
+  load) dd bs=524288 count=1 of=/dev/null 2>/dev/null; sleep 1.3; cat >/dev/null; sleep 1.3 ;;
+  image) [ "$2" = ls ] ;;
+esac\n`,
+    )
+    chmodSync(join(bin, 'docker'), 0o755)
+    const distro = inDistro(bin)
+    const ctx = {
+      ...createContext({ env: {}, homedir, platform: 'win32', runner: distro.exec }),
+      stackRuntime: {
+        kind: 'ready',
+        engine: 'wsl-kovo',
+        composeArgv: assert.fail,
+        dockerArgv: args => ['wsl', '--exec', 'docker', ...args],
+      },
+    }
+    const { kovoImage, workerImage } = resolveStackConfig(ctx, home, {}, { forUp: true })
+    for (const image of [kovoImage, workerImage]) {
+      mkdirSync(dirname(imageArchivePath(home, image)), { recursive: true })
+      writeFileSync(imageArchivePath(home, image), Buffer.alloc(MB))
+    }
+    const told = []
+    const results = await loadImages(ctx, home, (label, amount) =>
+      told.push(`${label}: ${amount === null ? 'unknown' : percentOf(amount)}`),
+    )
+    assert.deepEqual(
+      results.map(({ kind }) => kind),
+      ['loaded', 'loaded'],
+    )
+    assert.deepEqual(
+      told.filter(
+        (line, i) => line !== told[i - 1] && !line.endsWith(': 0') && !/2 of 2.*: 50$/.test(line),
+      ),
+      [
+        'loading Kovo image 1 of 2 (1 MB): unknown',
+        'loading Kovo image 1 of 2 (1 MB): 25',
+        'unpacking Kovo image 1 of 2 (1 MB): unknown',
+        'loading Kovo image 2 of 2 (1 MB): unknown',
+        'loading Kovo image 2 of 2 (1 MB): 75',
+        'unpacking Kovo image 2 of 2 (1 MB): unknown',
+      ],
+    )
+  },
+)
+
+test("a download by the engine counts the layers that are here, by the registry's sizes", () => {
+  const layers = [
+    { id: 'a1b2c3d4e5f6', bytes: 30 * MB },
+    { id: 'b1b2c3d4e5f6', bytes: 70 * MB },
+  ]
+  const downloads = [
+    { image: 'one', mb: 100, older: false, layers },
+    { image: 'two', mb: 100, older: false, layers: [{ id: 'c1b2c3d4e5f6', bytes: 99 * MB }] },
+  ]
+  const percent = (...args) => {
+    const amount = downloadAmount(...args)
+    return amount === null ? null : percentOf(amount)
+  }
+  const follow = pullFollower()
+  assert.equal(percent(downloads, 0), 0)
+  assert.equal(percent(downloads, 0, follow('a1b2c3d4e5f6: Already exists')), 15)
+  assert.equal(percent(downloads, 0, follow('b1b2c3d4e5f6: Pulling fs layer')), 15)
+  assert.equal(percent(downloads, 0, follow('b1b2c3d4e5f6: Download complete')), null, 'unpacking')
+  assert.equal(percent(downloads, 1), 50)
+  assert.equal(percent(downloads, 1, pullFollower()('c1b2c3d4e5f6: Download complete')), null)
+  assert.equal(percent([downloads[0], { ...downloads[1], mb: null }], 0), null, 'a size is missing')
+})
+
+/** What `windows.install` tells while it downloads WSL from a server that answers with `headers`. */
+async function downloadingWsl(t, headers) {
+  const home = tempDir(t)
+  const notices = []
+  const body = () =>
+    new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < 4; i++) controller.enqueue(new Uint8Array(25))
+        controller.close()
+      },
+    })
+  const result = await windows.install({
+    exec: async () => ({ code: 1, stdout: '', stderr: '' }),
+    fetch: async () => new Response(body(), { headers }),
+    fs: await import('node:fs/promises'),
+    ...{
+      homedir: () => home,
+      log: () => {},
+      interactive: false,
+      arch: 'x64',
+      sleep: async () => {},
+    },
+    notice: event => notices.push(event),
+  })
+  assert.match(result.reason, /SHA-256 mismatch/, 'the bytes are still checked')
+  assert.deepEqual(new Set(notices.map(({ label }) => label)), new Set(['downloading WSL']))
+  return notices.map(({ amount }) => (amount === null ? null : percentOf(amount)))
+}
+
+test('a download of Kovo itself has an amount when the server says how much comes', async t => {
+  assert.deepEqual(await downloadingWsl(t, { 'content-length': '100' }), [null, 25, 50, 75, null])
+  assert.deepEqual(new Set(await downloadingWsl(t, {})), new Set([null]))
+  const zipped = { 'content-length': '100', 'content-encoding': 'gzip' }
+  assert.deepEqual(new Set(await downloadingWsl(t, zipped)), new Set([null]))
+})
+
+test("installing Docker in the sandbox follows apk's own count", async t => {
+  const notices = []
+  const home = tempDir(t)
+  await provisionDistro(
+    {
+      exec: async (_cmd, args, options) => {
+        if (args.at(-1) !== '-s') return OK
+        assert.match(options.input, /apk add .*--progress-fd 3 .*3>&1/)
+        for (const line of [
+          '(1/20) Installing containerd (2.2)',
+          '50/200 install',
+          '200/200 install',
+        ])
+          options.onLine(line)
+        return { ...OK, stdout: 'KOVO_PROVISIONED\n' }
+      },
+      fs: await import('node:fs/promises'),
+      ...{ homedir: () => home, log: () => {}, notice: event => notices.push(event) },
+    },
+    { title: '', command: '' },
+  )
+  assert.deepEqual(
+    notices.map(({ label, amount }) => [label, amount && percentOf(amount)]),
+    [
+      ['installing Docker in the sandbox', null],
+      ['installing Docker in the sandbox', 25],
+      ['installing Docker in the sandbox', null],
+      ['starting Docker in the sandbox', null],
+    ],
+  )
+})
+
+// ---- The whole window
+
+/** The "Kovo setup" window over a clock that runs only while setup waits. Its jobs run beside it, as real ones do. */
+function setupWindow(t, { columns = 100 } = {}) {
+  const h = harness(t, 'win32')
+  const screen = fakeConsole({ columns })
+  const frames = []
+  let now = Date.now()
+  let tick = () => {}
+  const sleep = async ms => {
+    now += ms
+    tick()
+    frames.push(screen.shown())
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  Object.assign(h.setup, {
+    screen: { kind: 'console', columns: () => columns, rows: () => 40, marks: ASCII },
+    every: (_ms, run) => {
+      tick = run
+      return () => (tick = () => {})
+    },
+    spawnJob: (ctx, deps) => async (home, name, task, startedAt) => {
+      void runJobTask(ctx, home, name, task, deps, startedAt)
+      return process.pid
+    },
+  })
+  const open = () =>
+    h.cli(['setup', '--resume', '--skip-model-key', '--app-current'], {
+      env: { KOVO_SETUP_WINDOW: '1' },
+      now: () => now,
+      sleep,
+      stderr: text => screen.write(text),
+    })
+  /** Wait on the window's clock. */
+  const until = async ms => {
+    const end = now + ms
+    while (now < end) await new Promise(resolve => setImmediate(resolve))
+  }
+  return { h, open, until, frames, screen }
+}
+
+test('the window from the first step to the last, and what an agent reads meanwhile', async t => {
+  const w = setupWindow(t)
+  const read = []
+  w.h.setup.loadImages = async (_ctx, home, tell) => {
+    tell(LOADING, null)
+    await w.until(2000)
+    tell(LOADING, knownAmount(62.5, 100, 'bytes'))
+    await w.until(60_000)
+    const { data } = await w.h.cli(['status', '--json'])
+    read.push(data.job.progress, readJob(home, 'start').progress)
+    tell('unpacking Kovo image 2 of 2 (505 MB)', null)
+    await w.until(5000)
+  }
+  const out = await w.open()
+  assert.equal(out.code, 0, w.screen.shown().join('\n'))
+  assert.deepEqual(read, [
+    {
+      ...{ label: LOADING, step: 2, total: 3 },
+      amount: { done: 62.5, total: 100, unit: 'bytes', percent: 62 },
+    },
+    { label: LOADING, step: 2, total: 3, amount: { done: 62.5, total: 100, unit: 'bytes' } },
+  ])
+  const living = w.frames.map(lines => lines.at(-1))
+  assert.ok(
+    living.some(line => /^ {7}\S \[#{10}-{6}\] 62% {2}\d+ s {2}loading Kovo image/.test(line)),
+    living.join('\n'),
+  )
+  assert.ok(living.some(line => /^ {7}\S {2}1 min \d+ s {2}unpacking Kovo image 2 of 2/.test(line)))
+  const list = w.screen.shown().filter(line => line.includes('/7]'))
+  assert.deepEqual(
+    list.map(line => line.replace(/ - .*/, '')),
+    [
+      '    ok [1/7] Checking this computer',
+      '    ok [2/7] Preparing the sandbox',
+      '    ok [3/7] Starting Kovo',
+      '    ok [6/7] Starting the app in the lab',
+      '    ok [7/7] Finishing setup',
+    ],
+  )
+  assert.match(list[2], / - 1 min \d+ s$/)
+  assert.equal(w.screen.cursor(), true)
+  t.diagnostic(w.screen.shown().join('\n'))
+})
+
+test('a lab that takes longer than one look at its job stays one step', async t => {
+  const w = setupWindow(t)
+  const { labBoot } = w.h.setup
+  w.h.setup.labBoot = async (ctx, input) => {
+    input.onProgress({ label: 'building web', step: 2, total: 6 })
+    await w.until(80_000)
+    return labBoot(ctx, input)
+  }
+  const out = await w.open()
+  assert.equal(out.code, 0, w.screen.shown().join('\n'))
+  const lab = w.screen.shown().filter(line => line.includes('[6/7]'))
+  assert.equal(lab.length, 1, lab.join('\n'))
+  assert.match(lab[0], / - 1 min \d+ s$/)
+  assert.ok(w.frames.some(lines => /^ {7}\S {2}1 min \d+ s {2}building web$/.test(lines.at(-1))))
+})
+
+test('a step that fails says so in its own line, and the reason follows under it', async t => {
+  const w = setupWindow(t, { columns: 60 })
+  w.h.setup.startStack = async () => {
+    await w.until(3000)
+    throw new Error('port 8000 is in use')
+  }
+  const out = await w.open()
+  assert.notEqual(out.code, 0)
+  const shown = w.screen.shown()
+  const at = shown.findIndex(line =>
+    /^ {4}x {2}\[3\/7\] Starting Kovo - failed after \d+ s$/.test(line),
+  )
+  assert.ok(at > 0, shown.join('\n'))
+  assert.match(shown.slice(at + 1).join(' '), /port 8000 is in use/)
+  assert.ok(shown.every(line => line.length < 60))
+  assert.equal(w.screen.cursor(), true)
+})

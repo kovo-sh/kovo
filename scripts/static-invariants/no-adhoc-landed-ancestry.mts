@@ -220,6 +220,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('sweep scope: which of local / origin base contains the other'),
   ],
   [
+    'scripts/lib/post-merge-review-release-scope.mts#isAncestor',
+    not("release scope: whether a P0's reviewed commit is in the history of the commit to release"),
+  ],
+  [
     'scripts/lib/pre-enqueue-merged-commit.mts#mergedCommit',
     not('merge preview: a tip already containing main is its own merged commit'),
   ],
@@ -303,7 +307,7 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   ],
   [
     'scripts/release-resolve-candidate.sh#<top-level>',
-    not('release scope: only a commit in origin/main history may be released'),
+    not('release scope: only a commit in origin/main or origin/release/v* history may be released'),
   ],
   [
     'scripts/sync-remote-main.mjs#planSync',

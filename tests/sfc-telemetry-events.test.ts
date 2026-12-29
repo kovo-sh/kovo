@@ -1,6 +1,6 @@
 /**
- * Snapshot fork cloning leaves durable run events (`<5s`, `$0`, no Docker or KVM): the test publishes on the lab's VM
- * snapshot channels, and the real run recorder and the real `ForkBootMeter` report what they heard.
+ * Freezing `S_0` and cloning forks of it leave durable run events (`<5s`, `$0`, no Docker or KVM): the test publishes on
+ * the lab's own channels, and the real run recorder and the real `ForkBootMeter` report what they heard.
  */
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
@@ -17,17 +17,26 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { boundForkUniverse, FRESH_STATE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
+const opaqueFrozen = channel('lab.fork.opaque_s0_frozen')
+const siblingReady = channel('lab.fork.opaque_sibling_ready')
 const captured = channel('lab.fork.vm_template_captured')
 const served = channel('lab.fork.vm_clone_served')
 const cloneFailed = channel('lab.fork.vm_clone_failed')
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
 
-const TEMPLATE = { templateId: 'tpl-1', storage: 'reflink', ramBytes: 4_096, captureMs: 1_200 }
+const FROZEN = { siblings: ['app-a-kv-1'], appMounts: 1, pausedMs: 74 }
+const READY = { sibling: 'app-a-kv-1', readiness: 'tcp_ports' }
+const TEMPLATE = {
+  ...{ templateId: 'tpl-1', storage: 'reflink', digest: 'opaque_only' },
+  ...{ ramBytes: 4_096, captureMs: 1_200 },
+}
 const CLONE = { forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85 }
 const FAILED = { forkId: 'fork-2', templateId: 'tpl-1', reason: 'VM clone restore: timeout' }
 const COLD = 'kvm_absent: /dev/kvm'
 
 function publishAll(runId: string): void {
+  opaqueFrozen.publish({ by: 1, runId, ...FROZEN })
+  siblingReady.publish({ by: 1, runId, ...READY })
   captured.publish({ by: 1, runId, ...TEMPLATE })
   served.publish({ by: 1, runId, ...CLONE })
   cloneFailed.publish({ by: 1, runId, ...FAILED })
@@ -38,7 +47,7 @@ function publishAll(runId: string): void {
 const endRuns = (t: TestContext) =>
   t.after(() => Promise.all(['run-1', 'run-2'].map(runId => disposeRunScope(runId))))
 
-test('the VM snapshot steps of a run are recorded until it stops, and no other run’s', t => {
+test('the freeze and VM snapshot steps of a run are recorded until it stops, and no other run’s', t => {
   endRuns(t)
   const events: unknown[][] = []
   const stop = recordRunForkLaunches('run-1', (...args) => void events.push(args))
@@ -47,6 +56,8 @@ test('the VM snapshot steps of a run are recorded until it stops, and no other r
   assert.deepEqual(events, [])
   publishAll('run-1')
   const expected = [
+    ['lab.fork.opaque_s0_frozen', 'Live siblings and app mounts frozen.', FROZEN],
+    ['lab.fork.opaque_sibling_ready', 'Sibling clone serves its fork.', READY],
     ['lab.fork.vm_template_captured', 'VM template captured.', TEMPLATE],
     ['lab.fork.vm_clone_served', 'VM clone served.', CLONE],
     ['lab.fork.vm_clone_failed', 'VM clone failed; its fork boots cold.', FAILED],
@@ -73,6 +84,8 @@ test('a store that refuses an event costs a warning, never the publisher', t => 
   assert.deepEqual(
     warn.mock.calls.map(call => call.arguments[0]),
     [
+      'lab.fork.opaque_s0_frozen',
+      'lab.fork.opaque_sibling_ready',
       'lab.fork.vm_template_captured',
       'lab.fork.vm_clone_served',
       'lab.fork.vm_clone_failed',

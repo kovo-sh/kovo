@@ -27,7 +27,7 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
   type SpanClaimFinding,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -380,7 +380,7 @@ describe('3. every recorded exchange names the fork it ran on', () => {
     assert.equal(labels.has('live_target'), probe.timeline.length > 2)
 
     const message = spanClaimUserMessageOf({
-      ...{ review: { kind: 'sealed_effect', probe }, scope: 'access_control', citedSpans: [] },
+      ...{ review: { kind: 'sealed_effect', probe }, citedSpans: [] },
       ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
       ...{ executedBranchData: 'tenant_private_or_state_change' },
       ...{ executedBranchPolicy: 'restricted_or_bypassed' },
@@ -416,11 +416,9 @@ describe('3. every recorded exchange names the fork it ran on', () => {
 
   test('the check is told how to read a fork, and when a claim is only not established', () => {
     const flat = (text: string): string => text.replace(/\s+/g, ' ')
-    for (const scope of ['access_control', 'not_access_control'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-      assert.ok(prompt.includes('Exchanges on different forks are separate'))
-      assert.ok(prompt.includes('Report not_established, never contradicted, when nothing refutes'))
-      assert.ok(prompt.includes('any contradiction makes the verdict contradicted'))
-    }
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    assert.ok(prompt.includes('Exchanges on different forks are separate'))
+    assert.ok(prompt.includes('Report not_established, never contradicted, when nothing refutes'))
+    assert.ok(prompt.includes('any contradiction makes the verdict contradicted'))
   })
 })

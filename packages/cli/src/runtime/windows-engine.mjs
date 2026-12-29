@@ -1,6 +1,7 @@
 // The Docker engine inside Kovo's WSL distro: starting dockerd behind the lab wall, telling whether the distro stopped since,
 // and the argv that runs docker and compose in there.
 import { dirname, join } from 'node:path'
+import { knownAmount } from '../terminal-progress.mjs'
 import { labWallScript } from './lab-wall.mjs'
 import {
   ASSETS, blocked, DISTRO, distroDisk, exists, kovoDir, listsKovo, run, withoutBugReport, wslFailure, wslText,
@@ -37,6 +38,44 @@ export const wslRuntime = () => ({ kind: 'ready', engine: 'wsl-kovo', composeArg
 export function wslComposeArgv(args) {
   return wslDockerArgv(['compose', ...args])
 }
+
+/**
+ * Runs a command with a file as its input and says once a second how far it has read: the kernel keeps that position for every
+ * open file (`pos:` in proc_pid_fdinfo(5)), so nothing sits between the command and its file, and nothing slows it down.
+ */
+const FEED_FILE = `file=$1; shift
+size=$(stat -c %s "$file") || exit 1
+"$@" <"$file" &
+command=$!
+{ while read -r _ at <"/proc/$command/fdinfo/0"; do echo "KOVO_READ $at $size"; sleep 1 >/dev/null; done; } 2>/dev/null &
+watch=$!
+wait "$command"
+code=$?
+kill "$watch" 2>/dev/null
+exit "$code"
+`
+
+/**
+ * Run `argv` as root in the distro with the file at `path` (a path of the distro) as its input.
+ * @param {Pick<RuntimeCtx, 'exec'>} ctx @param {string} path @param {string[]} argv @param {(bytes: number, size: number) => void} onRead
+ *   hears how much of the file the command has read
+ */
+export const feedFile = (ctx, path, argv, onRead) =>
+  run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s', path, ...argv], {
+    input: FEED_FILE,
+    onLine: line => {
+      const read = /^KOVO_READ (\d+) (\d+)$/.exec(line.trim())
+      if (read !== null) onRead(Number(read[1]), Number(read[2]))
+    },
+  })
+
+/**
+ * {@link feedFile} for work that ends with its file.
+ * @param {Pick<RuntimeCtx, 'exec'>} ctx @param {string} path @param {string[]} argv
+ * @param {(amount: import('./windows-host.mjs').Amount | null) => void} onAmount
+ */
+export const feedWhole = (ctx, path, argv, onAmount) =>
+  feedFile(ctx, path, argv, (bytes, size) => onAmount(knownAmount(bytes, size, 'bytes')))
 
 /**
  * True when the kovo distro has stopped since the CLI last started its engine: it is not running now, or it runs again
@@ -119,6 +158,22 @@ export async function ensureDistroDockerd(ctx) {
   return blocked(`The Docker engine in the Kovo WSL distro did not start${again}.${engineLogTail(withoutWslNotices(stderr))}${lastResort}`, [
     { title: 'Retry Kovo setup; the Docker engine usually starts on the next try', command: SETUP_RETRY },
   ])
+}
+
+/**
+ * Ends dockerd as a shutdown would, and puts what it wrote on the disk. A launcher that is starting it goes first: it has the lock.
+ * dockerd gives the containers their own stop times, so there is no limit here.
+ */
+const DOCKERD_STOP = `exec 9>${DOCKERD_LOCK}
+flock 9
+pid=$(cat /run/docker.pid 2>/dev/null) && kill "$pid" 2>/dev/null && while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+sync
+`
+
+/** Stop the distro's Docker, before the distro stops. A failure is logged: ending the distro ends it too. @param {RuntimeCtx} ctx */
+export async function stopDistroDockerd(ctx) {
+  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh'], { input: DOCKERD_STOP })
+  if (r.code !== 0) ctx.log(`windows: dockerd did not stop in order (code ${r.code}): ${wslFailure(r)}`)
 }
 
 /**

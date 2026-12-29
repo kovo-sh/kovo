@@ -19,12 +19,13 @@
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
  *     L3-reachable through it. The egress sink attributes peers across every network the proxy is attached to
  *     (`lab-proxy-egress-sink.ts`), so a fork primary's tunnel through the bridged `kovo-egress` keeps its wire witness.
- *   - unreachable (the caller refuses `fork_peers_unreachable`): EVERY other container answering a name, above all a
- *     live application or compose sibling, labelled or not (a connection pooler, an API, a worker, a cache, a second
- *     database server no discovery named: any of them can forward a fork's application-layer writes into a live
- *     server, so none ever joins the fork bridge); a front
+ *   - {@link PgForkPeerAttestation.freezable freezable}: every other container answering a name, labelled or not (a
+ *     connection pooler, an API, a worker, a cache, a second database server no discovery named). Any of them can forward
+ *     a fork's application-layer writes into a live server, so none ever joins the fork bridge: it is frozen into `S_0`
+ *     and a clone of it answers its names there (`lab-fork-opaque-sibling.ts`). Once frozen it counts as replaced.
+ *   - unreachable (the caller refuses `fork_peers_unreachable`): a front
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
- *     run neither stamped nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
+ *     run neither stamped, froze nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
  *     covered by clones (it fronts a live server no clone replaces; never bridged nor exempt), or one answering a
  *     name no `network connect --alias` can carry. Only a running service of the primary's own compose project is the
  *     target's own topology, where every checkout answers the same (`lab-container-lifecycle.ts`): a fork refused only
@@ -34,7 +35,7 @@
  *     just listed on, one whose endpoint names are no list of strings, or a container of another Kovo run (it leaves with that run).
  *
  * Every member but the replaced ones is inspected in one batch, each document matched by its own `Id`. An engine rejects
- * the whole batch when one member is gone, so only then is each member inspected on its own.
+ * the whole batch when one member is gone, so only then is each member inspected on its own ({@link listThenInspect}).
  *
  * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
  * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor
@@ -44,9 +45,9 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { readEngineStrings } from './lab-engine-list.ts'
+import { containerGone, listThenInspect, readEngineStrings } from './lab-engine-list.ts'
+import type { ListedContainer } from './lab-engine-list.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
-import { containerGone } from './lab-fork-pg-mounts.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { NetworkInspectMember } from './lab-network-inspect.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
@@ -64,7 +65,7 @@ export interface PgForkBridgePeer {
   readonly attestedBy: 'run_egress_sink' | 'run_ext_sidecar' | 'sensors_descriptor'
 }
 
-/** A live peer the fork bridge can never carry, by the name it is reported under. */
+/** A live peer the fork bridge never carries, by the name it is reported under. */
 export interface PgForkUnreachablePeer extends SurveyedContainer {
   readonly name: string
 }
@@ -72,6 +73,8 @@ export interface PgForkUnreachablePeer extends SurveyedContainer {
 /** What an isolated fork's bridge must carry, and every live peer it never could (non-empty: refuse the fork). */
 export interface PgForkPeerAttestation {
   readonly bridgeable: readonly PgForkBridgePeer[]
+  /** Live siblings a clone could stand in for that `S_0` does not hold (none is ever carried live). */
+  readonly freezable: readonly PgForkUnreachablePeer[]
   readonly unreachable: readonly PgForkUnreachablePeer[]
   /** Members no answer of the engine settled now (non-empty: refuse this checkout, never call the target unforkable). */
   readonly unattested: readonly string[]
@@ -109,63 +112,46 @@ async function networkMembers(
 /** One member's inspect document, or why the engine could not attest it. */
 type InspectedMember =
   | { readonly kind: 'inspected'; readonly doc: Record<string, unknown> }
-  | { readonly kind: 'gone'; readonly detail: string }
   | { readonly kind: 'uninspectable'; readonly detail: string }
 
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** Inspect one member on its own (an abort still rejects). */
-async function inspectMember(
-  exec: DbPlantExecutor,
-  id: string,
-  signal: AbortSignal,
-): Promise<InspectedMember> {
-  try {
-    const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', id]
-    const doc = asRecord(await inspectJson(exec, argv, signal))
-    return asString(doc.Id) === id
-      ? { kind: 'inspected', doc }
-      : { kind: 'uninspectable', detail: `inspect answered id ${JSON.stringify(doc.Id)}` }
-  } catch (err) {
-    signal.throwIfAborted()
-    return { kind: containerGone(err) ? 'gone' : 'uninspectable', detail: errDetail(err) }
-  }
-}
-
 /**
- * Every member of `ids` as one batched inspect answers it, by id. A document counts only for the `Id` it names, never for
- * its position, and an id answered by none or by several is uninspectable. A batch rejected because a container is gone
- * names no other member's state, so each one is then inspected on its own; any other failure settles none of them.
+ * Every member of `ids` as one inspect answers it, by id. A document counts only for the `Id` it names, never for its
+ * position, and an id answered by none or by several is uninspectable. Only the engine's answer that a container is gone
+ * rejects (it names no other member's state), as an abort does; any other failure settles none of them.
  */
 async function inspectMembers(
   exec: DbPlantExecutor,
   ids: readonly string[],
   signal: AbortSignal,
-): Promise<ReadonlyMap<string, InspectedMember>> {
-  const each = async (): Promise<ReadonlyMap<string, InspectedMember>> =>
-    new Map(
-      await Promise.all(ids.map(async id => [id, await inspectMember(exec, id, signal)] as const)),
-    )
-  if (ids.length <= 1) return each()
-  const all = (detail: string): ReadonlyMap<string, InspectedMember> =>
-    new Map(ids.map(id => [id, { kind: 'uninspectable', detail }] as const))
+): Promise<readonly (readonly [string, InspectedMember])[]> {
+  const all = (detail: string) => ids.map(id => [id, { kind: 'uninspectable', detail }] as const)
+  const [only, ...more] = ids
   let docs: unknown
   try {
-    docs = await inspectJson(exec, ['inspect', '--type', 'container', ...ids], signal)
+    if (only !== undefined && more.length === 0)
+      docs = [
+        await inspectJson(
+          exec,
+          ['inspect', '--type', 'container', '--format', '{{json .}}', only],
+          signal,
+        ),
+      ]
+    else docs = await inspectJson(exec, ['inspect', '--type', 'container', ...ids], signal)
   } catch (err) {
     signal.throwIfAborted()
-    return containerGone(err) ? each() : all(errDetail(err))
+    if (containerGone(err)) throw err
+    return all(errDetail(err))
   }
   if (!Array.isArray(docs)) return all('inspect answered no list of containers')
   const byId = Map.groupBy(docs.map(asRecord), doc => asString(doc.Id))
-  return new Map(
-    ids.map((id): readonly [string, InspectedMember] => {
-      const [doc, ...others] = byId.get(id) ?? []
-      return doc !== undefined && others.length === 0
-        ? [id, { kind: 'inspected', doc }]
-        : [id, { kind: 'uninspectable', detail: 'inspect did not answer its id exactly once' }]
-    }),
-  )
+  return ids.map((id): readonly [string, InspectedMember] => {
+    const [doc, ...others] = byId.get(id) ?? []
+    return doc !== undefined && others.length === 0
+      ? [id, { kind: 'inspected', doc }]
+      : [id, { kind: 'uninspectable', detail: 'inspect did not answer its id exactly once' }]
+  })
 }
 
 /**
@@ -204,42 +190,47 @@ export async function attestPgForkPeers(
     readonly runId: string
     readonly networkName: string
     readonly primary: { readonly name: string; readonly id: string }
-    readonly servers: readonly ClonedServerS0[]
+    readonly servers: readonly Pick<ClonedServerS0, 'spec'>[]
+    /** Full engine ids of the live siblings `S_0` holds, each replaced by its clone. */
+    readonly siblings: ReadonlySet<string>
     /** Full engine ids the host-only sensors descriptor attests as external bridge sidecars (booted mode: empty). */
     readonly externalBridgePeerIds: ReadonlySet<string>
     readonly signal: AbortSignal
   },
 ): Promise<PgForkPeerAttestation> {
   const { networkName, primary, signal } = input
-  const listed = await networkMembers(exec, networkName, signal)
   const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
   const liveIds = new Set(input.servers.map(s0 => s0.spec.liveId))
-  // The primary itself or a frozen server (each replaced by its clone on the fork bridge).
+  // The primary itself, or a frozen server or sibling (each replaced by its clone on the fork bridge).
   const replaced = (known: readonly string[]): boolean =>
-    known.includes(primary.id) || known.includes(primary.name) || known.some(n => servers.has(n))
+    known.includes(primary.id) ||
+    known.includes(primary.name) ||
+    known.some(n => servers.has(n) || input.siblings.has(n))
   const bridgeable: PgForkBridgePeer[] = []
+  const freezable: PgForkUnreachablePeer[] = []
   const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
-  const members = listed.filter(({ id, name }) => !replaced([id, name, shortId(id)]))
-  const inspections = await inspectMembers(
-    exec,
-    members.map(({ id }) => id),
+  const membersOf = (all: readonly ListedContainer[]): readonly ListedContainer[] =>
+    all.filter(({ id, name }) => !replaced([id, name, shortId(id)]))
+  const { listed, read, unsettled } = await listThenInspect({
+    list: () => networkMembers(exec, networkName, signal),
+    select: all => membersOf(all).map(({ id }) => id),
+    inspect: ids => inspectMembers(exec, ids, signal),
+    // One listing newer than every inspect confirms all that answered gone.
+    afterRefusal: 'same_listing',
+    isProtected: id => liveIds.has(id),
     signal,
-  )
-  // One listing newer than every inspect confirms all that answered gone.
-  const relisted = [...inspections].some(([id, { kind }]) => kind === 'gone' && !liveIds.has(id))
-    ? await networkMembers(exec, networkName, signal)
-    : listed
-  for (const member of members) {
+  })
+  const inspections = new Map(read)
+  for (const member of membersOf(listed)) {
     const { id } = member
     const inspected = inspections.get(id)
     if (inspected?.kind !== 'inspected') {
-      // A same-named replacement counts as still listed: it was never classified.
-      const still = relisted.some(m => m.id === id || (m.name !== '' && m.name === member.name))
-      if (inspected?.kind === 'gone' && !liveIds.has(id) && !still) continue
+      const detail = inspected?.detail ?? unsettled.get(id)
+      if (detail === undefined) continue // gone, and no longer listed
       const label = member.name === '' ? shortId(id) : member.name
-      unattested.push(`${label} (uninspectable: ${inspected?.detail ?? 'never inspected'})`)
+      unattested.push(`${label} (uninspectable: ${detail})`)
       continue
     }
     const { doc } = inspected
@@ -288,8 +279,14 @@ export async function attestPgForkPeers(
     // A host-attested external sidecar: only its exact engine id in the descriptor counts, never its labels or name.
     const attested = input.externalBridgePeerIds.has(id)
     const carried = (egressSink || extSidecar || attested) && role !== 'db-tap'
-    if (!carried || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
+    if (frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(refused)
+      continue
+    }
+    if (!carried) {
+      // One of this run's own containers that is no service of the lab is Kovo's: it holds nothing of the target.
+      const sibling = !kovo || labels[LAB_LABELS.service] !== undefined
+      ;(sibling ? freezable : unreachable).push(refused)
       continue
     }
     const attestedBy = egressSink
@@ -300,13 +297,14 @@ export async function attestPgForkPeers(
     bridgeable.push({ container: id, name, aliases: served, attestedBy })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
-  unreachable.sort((a, b) => a.name.localeCompare(b.name))
-  return { bridgeable, unreachable, unattested: unattested.sort() }
+  for (const refused of [unreachable, freezable])
+    refused.sort((a, b) => a.name.localeCompare(b.name))
+  return { bridgeable, freezable, unreachable, unattested: unattested.sort() }
 }
 
 /**
  * The peers the primary dials on its networks other than the one its fork mirrors: the fork joins none of them, so each
- * one that is not the primary, a cloned server, this run's own infrastructure or a host-attested sidecar (whose network
+ * one that is not the primary, a cloned server, a frozen sibling, this run's own infrastructure or a host-attested sidecar (whose network
  * `resolveAttachForkNetwork` drops on purpose) would silently resolve to nothing. Either list non-empty: refuse the fork.
  */
 export async function refusedOtherNetworkPeers(
@@ -319,7 +317,7 @@ export async function refusedOtherNetworkPeers(
   const unattested: string[] = []
   for (const networkName of input.otherNetworks) {
     const attested = await attestPgForkPeers(exec, { ...input, networkName })
-    for (const peer of attested.unreachable)
+    for (const peer of [...attested.unreachable, ...attested.freezable])
       unreachable.push({ ...peer, name: `${networkName}: ${peer.name}` })
     unattested.push(...attested.unattested.map(peer => `${networkName}: ${peer}`))
   }

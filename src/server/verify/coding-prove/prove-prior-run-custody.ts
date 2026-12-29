@@ -27,7 +27,10 @@ import type {
   ProberIdentityAttestation,
   RunGrantCustodyInput,
 } from '../../kernel/causal/run-grant-custody-input.ts'
-import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
+import {
+  proberIdentityPortOf,
+  type ProberIdentitiesByPersona,
+} from '../fact-log-prober-identity.ts'
 
 /** PGI seam edge E1: prior-run kernel inputs that carried a projected broker wire-auth custody plane. */
 export const PRIOR_RUN_WIRE_AUTH_PROJECTED = 'coding_prove.prior_run.wire_auth_custody_projected'
@@ -37,6 +40,10 @@ export const PRE_RUN_VAULT_ATOMS_ATTESTED = 'coding_prove.vault.pre_run_atoms_at
 export const PROBER_IDENTITY_ATTESTED = 'coding_prove.run_grant_isolation.prober_identity_attested'
 export const PROBER_IDENTITY_UNATTESTED =
   'coding_prove.run_grant_isolation.prober_identity_unattested'
+
+/** S0-IdentitySeal: personas whose attested identities a settled round's capsule seals (delta = personas). */
+export const PERSONA_IDENTITIES_SEALED =
+  'coding_prove.run_grant_isolation.persona_identities_sealed'
 
 /** Live counter: guest cookie atoms the settlement filter stripped (a persona hop of the run carried or minted them). */
 export const GUEST_ATOMS_STRIPPED_COUNTER = 'coding_prove.wire_auth_custody.guest_atoms_stripped'
@@ -183,6 +190,37 @@ export function runGrantIsolationCustodyOf(
     identity: proberIdentityAttestationOf(factLog, probePersona),
   })
 }
+
+/**
+ * What a round's capsule seals of the run's custody: the pair a kernel may read, and beside it every persona's attested
+ * identities, which no kernel reads (the policy review tells by them whose account a recorded answer shows).
+ */
+export interface CapsuleCustody {
+  readonly runGrantCustody: RunGrantIsolationCustody
+  readonly personaIdentities: ProberIdentitiesByPersona
+}
+
+/** Every persona's host-attested identities, for the capsule of a settled round (none when the run bound no port). */
+export function sealedPersonaIdentitiesOf(
+  factLog: HostFactLog | undefined,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): ProberIdentitiesByPersona {
+  const port = proberIdentityPortOf(factLog)
+  if (port.kind === 'unbound') return new Map()
+  const { size } = port.identitiesByPersona
+  if (size > 0) onCounter?.(PERSONA_IDENTITIES_SEALED, size)
+  return port.identitiesByPersona
+}
+
+/** {@link CapsuleCustody} of one settled round, by its probe's persona. */
+export const capsuleCustodyOf = (
+  factLog: HostFactLog | undefined,
+  probePersona: string,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): CapsuleCustody => ({
+  runGrantCustody: runGrantIsolationCustodyOf(factLog, probePersona),
+  personaIdentities: sealedPersonaIdentitiesOf(factLog, onCounter),
+})
 
 /**
  * Wave 0 seam telemetry (E1 / E2) of the probe-scoped custody the causal run-grant isolation kernel reads beside

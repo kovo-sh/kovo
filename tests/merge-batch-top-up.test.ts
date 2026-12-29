@@ -2,7 +2,7 @@
  * Top-up of a red batch's retest, train side (merge-train-speculative.mts `topUp` port, merge-train-queue.mjs `joins`):
  *   - waiting tickets join the kept members up to the batch size, settle with the head and count as no batch of their
  *     own in the measured batch pass rate;
- *   - a critical ticket, another kernel class, a re-armed failure and a member of this cycle never join;
+ *   - a critical ticket, another kernel class, gate lane or Docker side, a re-armed failure and a member of this cycle never join;
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
  *   - a later retest tops up again, into the same batch;
  *   - a waiting fast lane does not stop it (the retest runs anyway), but no further batch starts in this cycle;
@@ -184,6 +184,8 @@ async function redHead(t: TestContext, sc: Scenario) {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: SIZE }) as QueueClaim[],
       claimableTickets: () => q.claimableTickets(file),
+      // `stacked` takes the waiting tickets as overflow: ones that fit the next batch never gate beside the head.
+      fitsNextBatch: o => !sc.stacked && q.fitsNextBatch({ ...o, file, env, soloSlots: SIZE }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: sc.stacked ? 0.9 : 0.1, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
@@ -240,6 +242,7 @@ test('only tickets the claim would have grouped with the kept members join', asy
       crit: { priority: 'critical', criticalReason: 'main-red' },
       kernel: { nonKernel: false },
       full: { gateLane: 'full' },
+      docker: { needsDocker: true },
       rearmed: {
         requeues: ['e', 'f'].map(prevSha => ({
           cause: { kind: 'repair' },
@@ -250,7 +253,7 @@ test('only tickets the claim would have grouped with the kept members join', asy
       },
       fits: {},
     },
-    headExtra: { gateLane: 'scoped' },
+    headExtra: { gateLane: 'scoped', needsDocker: false },
   })
   assert.deepEqual(r.asks[0], ['fits'], r.text)
 })
@@ -260,6 +263,22 @@ test('a candidate stacked on the red tip is released at once and its tickets joi
   assert.match(r.text, /SPECULATIVE_DISCARD reason=head_gate_red gate=2 .*branches=w1/)
   assert.deepEqual([...r.asks[0]!].sort(), ['w1', 'w2'], r.text)
   assert.deepEqual(r.passes, [['a', 'bad']], 'nothing is left to gate after the head')
+})
+
+test('a red Docker head discards the candidate of the other side once; it gates next, on its own', async t => {
+  const r = await redHead(t, {
+    head: ['a', 'bad'],
+    headExtra: { needsDocker: true },
+    waiting: { w1: { needsDocker: false }, w2: { needsDocker: true }, w3: { needsDocker: false } },
+    stacked: true,
+  })
+  assert.deepEqual(r.text.match(/SPECULATIVE_DISCARD .*/g)?.length, 1, r.text)
+  assert.match(r.text, /SPECULATIVE_DISCARD reason=head_gate_red gate=2 .*branches=w1,w3/)
+  assert.deepEqual(r.asks[0], ['w2'], 'only the Docker side joins the retest')
+  assert.deepEqual(r.passes, [
+    ['a', 'bad'],
+    ['w1', 'w3'],
+  ])
 })
 
 test('waiting tickets join the retest while a fast lane waits; it goes next, before any new batch', async t => {

@@ -135,6 +135,8 @@ interface CycleIo<C extends LandingClaim> {
   ) => Promise<unknown>
   readonly queue: {
     readonly dequeueReadyBatch: (o: Record<string, unknown>) => C[]
+    /** Would one head claim take every waiting ticket (merge-train-queue.mjs)? Asked of this cycle's own tickets. */
+    readonly fitsNextBatch: (o: Record<string, unknown>) => boolean
     readonly releaseClaims: (claims: readonly C[], o: Record<string, unknown>) => unknown
   }
 }
@@ -228,6 +230,8 @@ export function withCycleLanding<C extends LandingClaim, I extends CycleIo<C>>(
         landing.claim(queue.dequeueReadyBatch({ ...qo, ...landing.admission(qo) }), deferred =>
           queue.releaseClaims(deferred, qo),
         ),
+      fitsNextBatch: (qo: Record<string, unknown>) =>
+        queue.fitsNextBatch({ ...qo, ...landing.admission(qo) }),
     },
     runMergeBatch: (po: Record<string, unknown>, pd: Record<string, unknown>) =>
       runMergeBatch({ ...po, ...landing.resolved() }, pd),

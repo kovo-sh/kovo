@@ -104,6 +104,10 @@ function fakeHost({
       chmod: async () => {},
       readdir: async () => [],
       writeFile: async (path, text) => void files.set(path, text),
+      rename: async (from, to) => {
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
       rm: async path => void files.delete(path),
     },
     exec: async (cmd, args) => {
@@ -284,7 +288,9 @@ test('without sudo, the enable, undo and uninstall commands all use su and ask f
   assert.equal(undo, "run `su - -c 'apt-get remove dbus-user-session'` if nothing else needs it")
   assert.equal(uninstall.command, `su - -c 'sh ${HOME}/.kovo-uninstall-root.sh'`)
   assert.match(uninstall.how, /root password/)
-  assert.doesNotMatch([action, undo, reason, uninstall.command, uninstall.how].join('\n'), /sudo/)
+  const said = [action, undo, reason, uninstall.command, uninstall.how].join('\n')
+  // The random name of the home can spell the word.
+  assert.doesNotMatch(said.replaceAll(HOME, '~'), /sudo/)
 })
 
 test('a home dir with a space and a quote survives the su quoting', async () => {

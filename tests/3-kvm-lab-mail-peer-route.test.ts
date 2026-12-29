@@ -91,7 +91,7 @@ describe('three attested sidecars beside the target', () => {
       return {
         ...{ ...base, env: {} },
         io: { ...base.io, live: { ...live, exec: { ...live.exec, run } } },
-        admit: async () => ({ kind: 'admitted' as const, peers }),
+        peers,
       }
     }
     return { candidateOf, front, doc, bind }

@@ -41,6 +41,7 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { siblingFactIndexOf } from './judged-observed-denials.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
@@ -227,6 +228,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.observed_denials', summary.observedDenialCount)
   trace.count('policy.review.actor_identity_reads', summary.actorIdentityCount)
   trace.count('policy.review.owner_identity_reads', summary.ownerIdentityCount)
+  trace.count('policy.review.suspected_grants_shown', summary.suspectedGrantCount)
   for (const reason of [
     'unwitnessed_source_only',
     'already_acquitted',
@@ -379,6 +381,7 @@ export const observedDenialsReaderOf = (
 ): ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) =>
   siblingFactIndexOf({
     ...{ rows: evidence.wire(), routes, personas },
+    identities: deriveVaultProberIdentities(personas),
     ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
   })
 

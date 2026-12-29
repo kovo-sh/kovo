@@ -11,7 +11,7 @@ const script = readFileSync(
   join(ROOT, 'packages/cli/assets/windows/resume.ps1'),
   'utf8',
 ).replaceAll('\r\n', '\n')
-const guide = readFileSync(join(ROOT, 'docs/llms-install.md'), 'utf8')
+const guide = readFileSync(join(ROOT, 'docs/llms-install/guide.md'), 'utf8')
 
 /** The text between two markers that each occur exactly once. */
 function between(start, end) {

@@ -7,6 +7,7 @@
  * workers interleave differently per seed, and never through the order their requests happened to arrive in. A profile
  * may draw its faults from the same tape, so a failing schedule replays and shrinks as one set of choices.
  */
+import OpenAI from 'openai'
 import { ChoiceTape, choiceKey } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import { createSynthFetch } from '../../scripts/lib/synth-llm/in-process-fetch.ts'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
@@ -97,6 +98,19 @@ export function inProcessModel(clock: SynthClock): SimModel {
 export const modelClockOf = (runtime: HostRuntime): SynthClock => {
   const never = new AbortController().signal
   return { now: runtime.wallNow, sleep: ms => runtime.sleep(ms, never) }
+}
+
+/** The longest delay `setTimeout` takes. */
+const NEVER_FIRES_MS = 2 ** 31 - 1
+
+/**
+ * The SDK arms the request window it is handed on the real clock, but a simulated call waits in virtual time: on a loaded
+ * host the backstop fires while the scan's clock stands still, and the turn fails as a timeout nobody scheduled. It is
+ * still armed and cleared, never due; the same window stays enforced on the scan's clock (`provider-stream-deadline.ts`).
+ */
+const armedFetch = OpenAI.prototype.fetchWithTimeout
+OpenAI.prototype.fetchWithTimeout = function (url, init, _realMs, controller) {
+  return armedFetch.call(this, url, init, NEVER_FIRES_MS, controller)
 }
 
 export interface SimProviderOptions {

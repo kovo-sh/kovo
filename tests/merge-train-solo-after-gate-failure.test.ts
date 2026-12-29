@@ -384,6 +384,7 @@ async function pipeline(t: TestContext, headOk: boolean) {
         }
       },
       claimableTickets: () => q.claimableTickets(f.file),
+      fitsNextBatch: () => false, // the waiting tickets overflow the next batch: they gate beside the head
       criticalClaimable: (_f, scope) => q.criticalClaimable(f.file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file: f.file }),

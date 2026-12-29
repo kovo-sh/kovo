@@ -90,9 +90,10 @@ describe('the SQLite volume of a pod', () => {
     const { live, cloneName, layout } = bound.volume
     const mount = ['--mount', 'type=volume,source=app-a_data,target=/data']
     assert.deepEqual(probed, [{ user: USER, seed: { image: 'app-a:1', dir: '/data' } }])
-    assert.deepEqual(bound.connections, [
-      { engine: 'sqlite', container: 'fork-1', file: '/data/app.db' },
-    ])
+    assert.deepEqual(bound.sql, {
+      kind: 'sql',
+      connections: [{ engine: 'sqlite', container: 'fork-1', file: '/data/app.db' }],
+    })
     return { copies, mount: forkVolumeMountArgs(mount, live, cloneName, layout)[1] }
   }
 

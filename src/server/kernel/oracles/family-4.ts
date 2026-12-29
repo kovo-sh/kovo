@@ -298,6 +298,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     sh = scanPayloadShape(guardJson(term))
   // c60-f7910c6032: veto polarity, an `unread` terminal (`{"projects":[..],"projects":null}`) may be the own
   // collection, so it holds the own-collection veto; never the last-wins `null` that reads as no array.
+  // A walk cut by its ceiling is also only partly read: a large id-keyed map or a deep list may be the own collection.
   const termUnread = readBodyJson(term.step).kind === 'unread'
   if (
     reads &&

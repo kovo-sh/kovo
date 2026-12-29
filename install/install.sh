@@ -694,6 +694,13 @@ PICK_JS
   CLI_SRC="$SRC_ROOT/packages/cli"
   [ -f "$CLI_SRC/bin/kovo.mjs" ] && [ -f "$CLI_SRC/src/cli.mjs" ] \
     || die "ref ${REF} has no packages/cli (is it a Kovo ref?)."
+  # What `kovo guide` prints, as the npm package brings it. A ref from before that command has no guide.md.
+  if [ -f "$SRC_ROOT/docs/llms-install/guide.md" ]; then
+    mkdir "$CLI_SRC/guide"
+    for page in "$SRC_ROOT"/docs/llms-install/*.md; do
+      [ "${page##*/}" = 'INVENTORY.md' ] || cp "$page" "$CLI_SRC/guide/" || die "could not copy the guide page ${page##*/}."
+    done
+  fi
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -875,9 +882,15 @@ if [ -n "$SYSTEM_NODE" ]; then
 else
   say "installed Kovo CLI (${INSTALL_LABEL}) with Node.js v${NODE_VERSION} into ${KOVO_DIR}"
 fi
-if [ -n "$REF" ]; then GUIDE_REF="$COMMIT"; else GUIDE_REF="$REINSTALL_REF"; fi
-say 'coding agents: go on with the guide for this version:'
-say "    https://raw.githubusercontent.com/${GITHUB_REPO}/${GUIDE_REF}/docs/llms-install.md"
+if [ -f "$CLI_DIR/guide/guide.md" ]; then
+  say 'coding agents: go on with the guide of this Kovo, unless you have read it already (then do not open it again):'
+  say '    ~/.kovo/bin/kovo guide'
+else
+  # An older Kovo has no `kovo guide`: its guide is on the web.
+  if [ -n "$REF" ]; then GUIDE_REF="$COMMIT"; else GUIDE_REF="$REINSTALL_REF"; fi
+  say 'coding agents: go on with the guide for this version:'
+  say "    https://raw.githubusercontent.com/${GITHUB_REPO}/${GUIDE_REF}/docs/llms-install.md"
+fi
 say 'to use kovo in this terminal right now, run:'
 say "    export PATH=\"\$HOME/.kovo/bin:\$PATH\""
 case "$LEFT_RC_FILES" in

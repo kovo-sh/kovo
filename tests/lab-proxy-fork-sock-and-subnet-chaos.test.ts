@@ -59,6 +59,7 @@ import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worke
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024
@@ -294,6 +295,7 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
         servers: [],
         peers: [],
         resolver: { kind: 'engine_internal' },
+        ...NO_SIBLINGS,
         readyTimeoutMs: 1_000,
         signal: cancel.signal,
       },
@@ -411,7 +413,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   }
   const docker: DockerRunner = async (args, signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
-    return (await execFileAsync('docker', [...args], { signal })).stdout
+    return (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
   }
   const uid = process.getuid?.() || 1000
   const user = `${uid}:${process.getgid?.() || 1000}`
@@ -443,7 +445,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   await docker(
     [
       ...['run', '-d', '--pull=never', '--name', app, '--network', fork, '--user', user],
-      ...[...hardened, '--label', `dev.kovo.run=${id}`],
+      ...[...hardened, '--log-driver', 'none', '--label', `dev.kovo.run=${id}`],
       ...['--', LAB_PROXY_IMAGE_DEFAULT, 'node', '-e', appJs],
     ],
     signal,

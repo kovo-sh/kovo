@@ -268,12 +268,13 @@ test('the forward command never names an address behind NAT (SSH in through the 
 
 // ---- install guide ----
 
-test('the install guide reads the text from data.message and links troubleshooting by absolute URL', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+test('the install guide reads the text from data.message and names troubleshooting by its command', () => {
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   const bare = guide
     .split('\n')
     .filter(line => /(?<!data\.)`message`/.test(line) && !line.includes('no top-level'))
   assert.deepEqual(bare, [], 'every envelope text reference is data.message')
-  assert.doesNotMatch(guide, /troubleshooting page/, 'every troubleshooting reference is a URL')
+  assert.doesNotMatch(guide, /troubleshooting page/, 'every troubleshooting reference is a command')
+  assert.match(guide, /`kovo guide troubleshooting`/)
   assert.match(guide, /model_credit_below_cap/)
 })

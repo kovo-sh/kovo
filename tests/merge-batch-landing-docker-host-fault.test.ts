@@ -6,15 +6,20 @@
  * branch's failure before it is queued, a host fault defers to the merge gate.
  * Landing overhead: scripts/velocity-gate.mjs `merge_overhead_median_sec` counts a landing's time outside its gate runs
  * (real LANDING_TIMING lines), so slow gates alone never trip the merge-speed tripwire and a slow preflight does.
+ * Checks end with the use of their tip: a gate that gave no verdict, went red or threw stops the suites still running
+ * beside it, and the batch returns at once; a passing gate's checks, and those of a red gate that lands anyway
+ * (FLAKY_UNREACHABLE), are awaited. A stopped check is no verdict: no process, worktree or log of it is left.
  * Real processes: a real git repo and a `docker` shim on PATH (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -22,7 +27,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { appendFlakyRows, readFlakyRows } from '../scripts/lib/flaky-test-ledger.mts'
 import { runLandingChecks } from '../scripts/lib/merge-batch-landing.mts'
+import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import { withSpecChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
+import type { GateResult } from '../scripts/lib/merge-train-speculative.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
@@ -96,6 +107,7 @@ async function check(baseSha: string, tipSha: string) {
       refs: ['agents/s1'],
       integration: false,
       stateDir: join(tmp, 'state'),
+      stop: null,
     })
     return { got, stderr }
   } finally {
@@ -174,6 +186,254 @@ test('no boundary diff passes', async () => {
   const { got, stderr } = await check(base, plain)
   assert.deepEqual(got, { ok: true, reason: '' })
   assert.doesNotMatch(stderr, /docker boundary fidelity/)
+})
+
+const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
+  runMergeBatch: (
+    o: object,
+    deps: object,
+  ) => Promise<{ results: { status: string; outcome: string; note: string }[] }>
+}
+const UNREACHED = 'tests/unreached.test.ts'
+const FAST_PHASE = 'fast behavioral suites / quarantine / orphan check'
+/** A complete worker-gate log whose one failing test is `UNREACHED`. */
+const FLAKY_LOG = `== gate scope
+Scoped fast-test run: 2/2 file(s) selected (skipped full 9-suite corpus; concurrency=2)
+Fast-test summary (3s): 1/2 files passed, 1 failed (5/6 cases passed)
+
+Failing test files (unlisted failures):
+  FAIL ${UNREACHED} (1 unlisted / 3 cases, 12ms) — boom
+    - [unlisted] a case (${UNREACHED}:9:3)
+
+== phase summary
+  FAIL        9.0s  ${FAST_PHASE}
+worker-gate: FAILED_PHASES=${FAST_PHASE}
+
+worker-gate: FAIL (42s)
+`
+/** `FLAKY_LOG` when the runner killed `UNREACHED` at its wall cap. */
+const TIMEOUT_LOG = FLAKY_LOG.replace(
+  /  FAIL tests[^]*?9:3\)/,
+  `  FAIL ${UNREACHED} (1 unlisted / 0 cases, 55012ms) — <timeout> — TIMEOUT (>55s)
+    - [unlisted] <timeout> (${UNREACHED})
+      TIMEOUT (>55s)`,
+).replace('Fast-test', `GATE_FILE_VERDICT {"file":"${UNREACHED}","verdict":"timeout"}\nFast-test`)
+
+/** One batch of `agents/vm`, whose diff runs `VM_SUITE`: it waits for `release()` with a child of its own. */
+function landingBatch(t: TestContext) {
+  const dir = mkdtempSync(join(tmp, 'batch-'))
+  const [own, state, live] = [join(dir, 'repo'), join(dir, 'state'), join(dir, 'live')] as const
+  for (const d of [join(own, 'scripts'), join(own, 'tests'), state, live])
+    mkdirSync(d, { recursive: true })
+  const suite = `/**
+ * @landing-docker-images postgres:16-alpine
+ */
+import { spawn } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
+const child = spawn('sleep', ['1000'], { stdio: 'ignore' })
+writeFileSync('${live}/pid-' + process.pid, String(child.pid))
+const poll = setInterval(() => {
+  if (!existsSync('${live}/release')) return
+  clearInterval(poll)
+  child.kill()
+}, 10)
+`
+  writeFileSync(join(own, 'scripts/kernel-manifest.json'), '{"files":[]}\n')
+  writeFileSync(join(own, 'docs.md'), 'x\n')
+  writeFileSync(join(own, VM_SUITE), suite)
+  sh(`git init -q -b main && ${g} add -A && ${g} commit -qm base`, own)
+  writeFileSync(join(own, VM_SUITE), `${suite}// changed\n`)
+  sh(`git checkout -qb agents/vm && ${g} commit -qam vm && git checkout -q main`, own)
+  const saved = process.env.KOVO_STATE_DIR
+  process.env.KOVO_STATE_DIR = state
+  t.after(() => {
+    if (saved === undefined) delete process.env.KOVO_STATE_DIR
+    else process.env.KOVO_STATE_DIR = saved
+  })
+  const runs = () => readdirSync(live).filter(f => f.startsWith('pid-'))
+  const alive = () =>
+    runs()
+      .flatMap(f => [f.slice('pid-'.length), readFileSync(join(live, f), 'utf8')])
+      .filter(pid => existsSync(`/proc/${pid}`))
+  const release = () => writeFileSync(join(live, 'release'), '')
+  t.after(release)
+  /** Run the batch: `end` is the gate's, reached once the suite runs beside it. */
+  async function run(end: () => Promise<object>) {
+    let stderr = ''
+    t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
+      stderr += Buffer.from(chunk).toString('utf8')
+      return true
+    })
+    const opts = { repo: own, branches: ['agents/vm'], base: 'main', stateDir: state }
+    const settled = mb.runMergeBatch(
+      { ...opts, remoteGate: 'off', opusReview: false },
+      {
+        gate: async (req: { onStarted: () => void }) => {
+          req.onStarted()
+          for (let i = 0; i < 800 && alive().length < 2; i++) await delay(10)
+          assert.equal(alive().length, 2, `the suite never ran: ${stderr}`)
+          return end()
+        },
+        kernelReview: () => ({ kind: 'pass', ok: true, note: '' }),
+        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // green on the base
+        flakyDispatch: { env: { KOVO_FLAKY_AUTODISPATCH: '0' } },
+        skipSync: true,
+      },
+    )
+    return settled.finally(() => t.mock.restoreAll()).then(s => ({ row: s.results[0]!, stderr }))
+  }
+  const left = () => ({
+    processes: alive(),
+    worktrees: sh('git worktree list', own).split('\n').length,
+    logs: existsSync(join(state, 'merge-logs')) ? readdirSync(join(state, 'merge-logs')) : [],
+  })
+  /** The gate log of a red gate whose one failing test the branch does not reach. */
+  const redLog = (log = FLAKY_LOG) => {
+    const path = join(state, 'gate.log')
+    writeFileSync(path, log)
+    return path
+  }
+  return { state, run, runs, release, left, redLog }
+}
+
+for (const [name, reply, status, outcome] of [
+  ['gave no verdict', { ok: false, unavailable: true }, 'GATE_UNAVAILABLE', 'infra_fault'],
+  ['went red', { ok: false, logPath: 'gate.log' }, 'GATE_FAILED', 'violation'],
+  ['threw', null, '', ''],
+] as const)
+  test(`a gate that ${name} stops the suite still running beside it, and the batch returns`, async t => {
+    const b = landingBatch(t)
+    let endedAt = 0
+    const got = b.run(async () => {
+      endedAt = Date.now()
+      if (reply === null) throw new Error('the gate broke')
+      return 'logPath' in reply ? { ...reply, logPath: b.redLog() } : reply
+    })
+    if (reply === null) await assert.rejects(got, /the gate broke/)
+    else {
+      const { row, stderr } = await got
+      assert.deepEqual([row.status, row.outcome], [status, outcome], stderr)
+      assert.doesNotMatch(row.note, /landing/, 'the stopped check names nothing')
+      assert.match(stderr, /^SPEC_CHECKS_STOPPED tip=\w{40} on=\w{40} \(no verdict\)$/m)
+      assert.doesNotMatch(stderr, /SPEC_CHECKS_FAILED|^FAIL tests/m)
+    }
+    assert.ok(Date.now() - endedAt < TRAIN_CHILD_KILL_AFTER_MS, 'ended by SIGTERM')
+    assert.deepEqual(b.left(), { processes: [], worktrees: 1, logs: [] })
+    assert.equal(b.runs().length, 1)
+  })
+
+test('a passing gate waits for its checks', async t => {
+  const b = landingBatch(t)
+  const got = b.run(async () => {
+    setTimeout(b.release, 300)
+    return { ok: true }
+  })
+  const { row, stderr } = await got
+  assert.equal(row.status, 'MERGED', `${row.note}\n${stderr}`)
+  assert.equal(b.runs().length, 1)
+  assert.doesNotMatch(stderr, /SPEC_CHECKS_/)
+})
+
+for (const [how, log, cause] of [
+  ['failed', FLAKY_LOG, 'unknown'],
+  ['timed out', TIMEOUT_LOG, 'timeout'],
+] as const)
+  test(`a red gate whose one open flake ${how} lands on the checks that ran beside it (cause ${cause})`, async t => {
+    const b = landingBatch(t)
+    appendFlakyRows(b.state, [
+      {
+        kind: 'flaky_test',
+        origin: 'gate_rerun',
+        ...{ id: 'f', test: UNREACHED, cases: [], baseSha: base, fails: 1, runs: 3, log: '' },
+        cause: 'unknown',
+        quarantine: 'skipped:cap_zero',
+        ts: new Date().toISOString(),
+      },
+    ])
+    const { row, stderr } = await b.run(async () => {
+      setTimeout(b.release, 300)
+      return { ok: false, logPath: b.redLog(log) }
+    })
+    assert.equal(row.status, 'MERGED', `${row.note}\n${stderr}`)
+    assert.match(row.note, /FLAKY_UNREACHABLE/)
+    assert.equal(b.runs().length, 1, 'the landing ran no second check')
+    assert.doesNotMatch(stderr, /SPEC_CHECKS_/)
+    const last = readFlakyRows(b.state).at(-1)
+    assert.equal(last?.kind === 'flaky_test' ? last.cause : last?.kind, cause)
+  })
+
+test("a speculative candidate's checks end with its use", async () => {
+  const lc = { ok: true, reason: '' } as const
+  const kr = { kind: 'pass', ok: true, note: '' } as const
+  /** Checks that end only when stopped; `until` holds the gate open. */
+  const candidate = (reply: GateResult | null, until: Promise<unknown> = Promise.resolve()) => {
+    const dropped = new AbortController()
+    const seen = { started: 0, stopped: 0, begin: () => {} }
+    const gate = withSpecChecks(
+      async req => {
+        seen.begin = () => req.onStarted?.()
+        seen.begin()
+        await until
+        if (reply === null) throw new Error('the gate broke')
+        return reply
+      },
+      (baseSha, tipSha, refs, _time, stop) => {
+        seen.started += 1
+        return new Promise((res, rej) => {
+          if (reply?.host === 'checks-pass')
+            res({ baseSha, tip: tipSha, refs: refs.join(','), kr, lc })
+          stop?.addEventListener('abort', () => rej(stop.reason))
+          stop?.addEventListener('abort', () => (seen.stopped += 1))
+        })
+      },
+      logPath => logPath === 'open-flaky.log',
+      () => {},
+    )
+    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const got = gate({
+      ...at,
+      priorityLane: 'speculative',
+      shardRequest: DEFAULT_SHARD_REQUEST,
+      dropped: dropped.signal,
+    })
+    return { got, seen, dropped }
+  }
+  for (const reply of [
+    { ok: false, unavailable: true },
+    { ok: false, logPath: 'red.log' },
+  ]) {
+    const c = candidate(reply)
+    assert.equal(await (await c.got).checks?.settled, null, 'no verdict')
+    assert.equal(c.seen.stopped, 1)
+  }
+  const broken = candidate(null)
+  await assert.rejects(broken.got, /the gate broke/)
+  assert.equal(broken.seen.stopped, 1)
+  // Its red verdict may still land, and a passing one does: both wait for the head, until the candidate is dropped.
+  for (const reply of [{ ok: true }, { ok: false, logPath: 'open-flaky.log' }]) {
+    const c = candidate(reply)
+    const { checks } = await c.got
+    assert.equal(c.seen.stopped, 0)
+    c.dropped.abort()
+    assert.equal(await checks?.settled, null)
+    assert.equal(c.seen.stopped, 1)
+  }
+  // Dropped while its gate runs: the checks end now, and a late start begins none.
+  let open = () => {}
+  const running = candidate({ ok: true }, new Promise<void>(res => (open = res)))
+  running.dropped.abort()
+  assert.equal(running.seen.stopped, 1)
+  open()
+  await running.got
+  const late = candidate({ ok: true }, delay(1))
+  late.dropped.abort()
+  late.seen.begin()
+  await late.got
+  assert.equal(late.seen.started, 1)
+  // A verdict that was there before the stop stays one.
+  const done = await candidate({ ok: true, host: 'checks-pass' }).got
+  await done.checks?.stop()
+  assert.deepEqual((await done.checks?.settled)?.lc, lc)
 })
 
 const { computeVelocity } = (await import(

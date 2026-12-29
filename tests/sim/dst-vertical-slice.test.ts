@@ -7,12 +7,14 @@
  * over whole scans.
  */
 import assert from 'node:assert/strict'
+import { open, stat } from 'node:fs/promises'
 import { describe, test, type TestContext } from 'node:test'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
+import OpenAI from 'openai'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import { runSettleGraceMs } from '../../src/server/core/budgets/run-safety-budgets-deadline.ts'
 import type { SimProfile } from './sim-provider.ts'
-import type { SimRuntime } from './sim-runtime.ts'
+import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
 import {
   assertSound,
   COLLECTIONS,
@@ -279,6 +281,36 @@ describe('CT-4: the harness catches what it claims to', () => {
     const s = await planted(() => void (raw = setTimeout(() => {}, 60_000)))
     clearTimeout(raw)
     assert.throws(() => s.runtime.assertClean(), /sim:foreign_async/)
+  })
+
+  test('a file call settles before the next event-loop turn, and one that cannot is refused', async () => {
+    const first = await createSimRuntime(1).run(() =>
+      Promise.race([
+        new Promise(resolve => setImmediate(resolve, 'turn')),
+        stat('.').then(() => 'file'),
+      ]),
+    )
+    assert.equal(first, 'file')
+    const opened = createSimRuntime(1).run(() => open('.'))
+    await assert.rejects(opened, /sim:foreign_async.*open/)
+  })
+
+  test('a host slower than the request window times out no model request', async () => {
+    const client = new OpenAI({
+      ...{
+        apiKey: 'sk-sim',
+        baseURL: 'https://models.kovo-sim.example',
+        maxRetries: 0,
+        timeout: 1,
+      },
+      fetch: async (_url, init) => {
+        const slowUntil = performance.now() + 20
+        while (performance.now() < slowUntil) await new Promise(resolve => setImmediate(resolve))
+        init?.signal?.throwIfAborted()
+        return Response.json({ data: [] })
+      },
+    })
+    assert.equal((await client.get('/models').asResponse()).status, 200)
   })
 
   test('an unplanted scan leaves nothing behind', async () => {

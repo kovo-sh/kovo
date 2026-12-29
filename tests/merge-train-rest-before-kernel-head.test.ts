@@ -202,6 +202,7 @@ test('the real queue + pipeline: a kernel ticket stacks on the first rest head, 
         }
       },
       claimableTickets: () => q.claimableTickets(file),
+      fitsNextBatch: o => q.fitsNextBatch({ ...o, file, env, soloSlots: 4 }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),

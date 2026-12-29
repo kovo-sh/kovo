@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs'
 import { release } from 'node:os'
 import { join } from 'node:path'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
+import { UNLOGGED } from '../../src/server/runtime/lab/sandbox-rule-log-driver.ts'
 import {
   classifyContainerRuntime,
   parseProbeDoc,
@@ -238,6 +239,7 @@ async function localSmoke(o: RuntimeSmokeOptions, deadline: number, started: num
       'ALL',
       '--security-opt',
       'no-new-privileges',
+      ...UNLOGGED, // the attached CLI still streams the marker
       ...resolveScratchMountArgs(
         { scratchDir: scratch.scratchDir },
         o.env,
