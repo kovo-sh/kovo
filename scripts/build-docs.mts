@@ -432,7 +432,7 @@ const topics = renderProveSdkDocs().map(d => {
   }
 })
 
-const accessControlPrompt = defenseAttorneySystemPromptOf('access_control')
+const accessControlPrompt = defenseAttorneySystemPromptOf()
 const oracles = describeOracles()
 const oracleMap = new Map<string, (typeof oracles)[number]>(oracles.map(o => [o.canonical, o]))
 const codeGraphLangs = extractCodeGraphLanguages()

@@ -235,10 +235,7 @@ describe('kovo-board lead --at', () => {
     const argv = ['lead', '--at', `${VIEW}:44`, '--route', 'POST /templates/preview']
     const out = h.run([...argv, '--oracle', 'template_eval', 'renders', 'user', 'input'])
     assert.equal(out.exitCode, 0, out.text)
-    assert.equal(
-      out.text,
-      `posted lead #1 for area ${VIEW} (${VIEW}:44 verified); reviewed_as=not_access_control`,
-    )
+    assert.equal(out.text, `posted lead #1 for area ${VIEW} (${VIEW}:44 verified)`)
     assert.deepEqual(h.sourceRoutes.readAnchor(`/repos/${VIEW}:44`), {
       kind: 'verified',
       packet: { path: VIEW, line: 44 },
@@ -258,12 +255,7 @@ describe('kovo-board lead --at', () => {
     for (const line of [1, 60]) {
       const out = h.run(['lead', '--at', `${VIEW}:${line}`, '--route', 'GET /ok', `x${line}`])
       assert.equal(out.exitCode, 0, out.text)
-      assert.match(
-        out.text,
-        new RegExp(
-          `\\(${VIEW}:${line} verified\\); reviewed_as=access_control and not_access_control \\(no --oracle\\)$`,
-        ),
-      )
+      assert.match(out.text, new RegExp(`\\(${VIEW}:${line} verified\\)$`))
       assert.doesNotMatch(out.text, /cached/)
     }
   })
@@ -273,8 +265,7 @@ describe('kovo-board lead --at', () => {
     assert.equal(h.run(['lead', '--route', 'GET /ok', 'x']).exitCode, 2)
     const out = h.run(['lead', 'app', '--route', 'GET /ok', 'x'])
     assert.equal(out.exitCode, 0)
-    const both = 'access_control and not_access_control'
-    assert.equal(out.text, `posted lead #1 for area app; reviewed_as=${both} (no --oracle)`)
+    assert.equal(out.text, `posted lead #1 for area app`)
   })
 })
 

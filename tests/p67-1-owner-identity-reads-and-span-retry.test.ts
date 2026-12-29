@@ -30,7 +30,7 @@ import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration
 import {
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
@@ -209,7 +209,7 @@ describe('1. identity reads of the persona a reference of the probed record name
     )
     assert.ok(text.includes('a number can also be the id of another kind of record'))
     assert.doesNotMatch(text, /higher-ranked|unassigned|RESTRICTION_VIOLATED/)
-    const standard = flat(defenseAttorneySystemPromptOf('access_control'))
+    const standard = flat(defenseAttorneySystemPromptOf())
     for (const rule of [
       'that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_UNSPECIFIED',
       'If none does, the shared rule above still acquits.',
@@ -397,11 +397,8 @@ describe('2. a conviction with an unestablished claim goes back to its reviewer 
 })
 
 describe('3. a cited restriction has to apply where the claim says it does', () => {
-  const promptOf = (scope: 'access_control' | 'not_access_control') =>
-    flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-
   test('the check is told both rules, and that a sibling-only restriction is no contradiction', () => {
-    const prompt = promptOf('access_control')
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
     for (const rule of [
       'a base class, mixin, trait, decorator, wrapper or middleware applying to a handler',
       'shows that it does not inherit, carry or invoke it',
@@ -410,10 +407,6 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
       'actorIdentity or ownerIdentity entry) shows',
     ])
       assert.ok(prompt.includes(rule), rule)
-    assert.ok(
-      !promptOf('not_access_control').includes('mixin'),
-      'a defect claim cites no handler guard',
-    )
   })
 
   const cases = [

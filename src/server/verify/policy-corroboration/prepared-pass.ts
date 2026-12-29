@@ -83,8 +83,7 @@ export function briefOfCase(
   const offer: VerdictOffer = { labels: call.labels, ...premise }
   return {
     leadId: call.leadId,
-    // A sealed live effect is always an access-control one (`LiveEffectByScope`).
-    system: defenseAttorneySystemPromptOf('access_control'),
+    system: defenseAttorneySystemPromptOf(),
     caseFile: projectDefenseCaseFile(doc),
     priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),

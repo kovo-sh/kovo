@@ -43,7 +43,7 @@ import {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSpanClaimReport,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -58,11 +58,6 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
 
 const GUARD = "if (req.user.role !== 'owner') return res.status(403).end()"
 const KEYS_JS = `export function rotate(req, res) {\n  ${GUARD}\n  return res.json(1)\n}\n`
@@ -357,7 +352,7 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
   const message = spanClaimUserMessageOf(input)
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
-  for (const prompt of [defenseAttorneySystemPromptOf('access_control'), SPAN_CLAIM_SYSTEM_PROMPT])
+  for (const prompt of [defenseAttorneySystemPromptOf(), SPAN_CLAIM_SYSTEM_PROMPT])
     assert.equal(prompt.split(UNTRUSTED_DATA_RULE).length, 2)
 })
 

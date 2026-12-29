@@ -122,6 +122,5 @@ test('the sibling-helper duty covers INSUFFICIENT_EVIDENCE as well as an acquitt
     'Before you acquit under a rule that unassigned (no-group) records are visible, or submit INSUFFICIENT_EVIDENCE on a ' +
     'case that turns on such a rule, read the whole policy, voter or scope file that states it: check the other access ' +
     'helpers there for the same owner or entity'
-  assert.equal(flat(defenseAttorneySystemPromptOf('access_control')).split(duty).length, 2)
-  assert.ok(!flat(defenseAttorneySystemPromptOf('not_access_control')).includes(duty))
+  assert.equal(flat(defenseAttorneySystemPromptOf()).split(duty).length, 2)
 })

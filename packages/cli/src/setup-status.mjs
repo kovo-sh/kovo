@@ -17,6 +17,8 @@ import {
 } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { offSinceDown } from './runtime/index.mjs'
+import { offText } from './sandbox-stop.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
@@ -103,12 +105,16 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (!health.ok) {
         const command = STEP_COMMAND_RESUME
         const vm = await deps.vmState(ctx, home)
+        const off = await offSinceDown(ctx)
         const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
         const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
-        const why = downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
+        // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
+        const why = off
+          ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
+          : downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
         return emit(
           'ok',
-          `${why.message}${where}`,
+          `${why.message}${off ? '' : where}`,
           {
             ...data,
             ...why.job,

@@ -4,7 +4,8 @@
  * `ssh` / `scp` that run the "remote" side on this host) reads the caller's `KOVO_GATE_BASE_REF`, not the offload
  * snapshot the remote job script pins: a raised shrink-only baseline returns the check's real verdict (exit 1), a
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
- * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason.
+ * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
+ * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route.
  *
  * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
  * keeps only its prunes, and a raised count or a new key is the batch's growth. A carried copy that is not JSON is a
@@ -28,11 +29,14 @@ import {
   ratchetRegenVerdict,
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
+import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NODE = 'kovo-test-a'
+const OTHER_NODE = 'kovo-test-b'
 const lib = (rel: string) => pathToFileURL(join(ROOT, 'scripts/lib', rel)).href
 
 function sandbox(t: TestContext, tipCount: number) {
@@ -99,7 +103,7 @@ function sandbox(t: TestContext, tipCount: number) {
       '#!/bin/sh',
       'while [ "$1" != -- ]; do shift; done',
       'shift',
-      `exec cp "\${1#${NODE}:}" "\${2#${NODE}:}"`,
+      'exec cp "${1#*:}" "${2#*:}"',
       '',
     ].join('\n'),
   )
@@ -155,8 +159,53 @@ function sandbox(t: TestContext, tipCount: number) {
     }
     return { out, stderr: r.stderr }
   }
-  return { run, mainSha }
+  /** The Docker suite runner over the same route, on the pool of `nodes`; `cmd` stands in for its script. */
+  const suite = (nodes: readonly string[], cmd: string) => {
+    const pool = nodes.map(name => ({ name, repoDir: remote }))
+    const argv = ['--root', local, '--images', 'x', '--test', 'tests/x.test.ts']
+    const r = spawnSync(
+      process.execPath,
+      [join(ROOT, 'scripts/lib/merge-docker-suite.mts'), ...argv],
+      {
+        cwd: local,
+        env: {
+          ...env,
+          KOVO_COMPUTE_POOL: JSON.stringify({
+            nodes: [{ name: 'local', disabled: true }, ...pool],
+          }),
+          KOVO_POOL_PROBE_FIXTURE: probeFixture({
+            local: null,
+            ...Object.fromEntries(nodes.map(name => [name, IDLE_PROBE])),
+          }),
+          KOVO_MERGE_DOCKER_SUITE_CMD: JSON.stringify(['sh', '-c', cmd]),
+        },
+        encoding: 'utf8',
+      },
+    )
+    const ranOn = [...r.stderr.matchAll(/^POST_JOB_OFFLOAD host=(\S+) /gm)].map(m => m[1])
+    return { status: r.status, stderr: r.stderr, ranOn }
+  }
+  return { run, suite, mainSha }
 }
+
+test('a Docker suite that timed out on its node runs once more on another; with no other node it is no verdict', t => {
+  const { suite } = sandbox(t, 1)
+  const before = Date.now()
+  const hung = `echo "until=$KOVO_ROW_TOOL_DEADLINE_EPOCH_SEC" >&2; exit ${SUITE_TIMED_OUT_EXIT}`
+  const twice = suite([NODE, OTHER_NODE], hung)
+  assert.equal(twice.status, SUITE_TIMED_OUT_EXIT, twice.stderr)
+  assert.deepEqual(twice.ranOn.toSorted(), [NODE, OTHER_NODE])
+  // The node is told when the wait here ends, never a later moment.
+  const until = [...twice.stderr.matchAll(/until=(\d+)/g)].map(m => Number(m[1]) * 1000)
+  assert.equal(until.length, 2, twice.stderr)
+  for (const at of until) {
+    assert.ok(at > before)
+    assert.ok(at - KERNEL_REVIEW_CHILD_TIMEOUT_MS <= Date.now())
+  }
+  const alone = suite([NODE], hung)
+  assert.equal(alone.status, INFRA_FAULT_EXIT, alone.stderr)
+  assert.deepEqual(alone.ranOn, [NODE, 'none'])
+})
 
 test('offloaded row check compares against the caller base, not the snapshot: a raised baseline is exit 1', t => {
   const { run, mainSha } = sandbox(t, 2)

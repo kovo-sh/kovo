@@ -148,7 +148,6 @@ async function runTrial(
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
       review: { kind: 'sealed_effect', probe: c.probe },
-      scope: c.offer.scope,
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
       platformGlobalAuthority: reply.platformGlobalAuthority,
@@ -241,7 +240,6 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf({
         review: { kind: 'sealed_effect', probe: c.probe },
-        scope: c.offer.scope,
         ...parse.reply,
         citedSpans: [],
       })

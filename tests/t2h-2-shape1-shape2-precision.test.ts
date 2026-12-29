@@ -16,14 +16,14 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { cite, close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const review = flat(defenseAttorneySystemPromptOf('access_control'))
-const check = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+const review = flat(defenseAttorneySystemPromptOf())
+const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
 const has = (prompt: string, rules: readonly string[]): void => {
   for (const rule of rules) assert.ok(prompt.includes(rule), rule)
 }

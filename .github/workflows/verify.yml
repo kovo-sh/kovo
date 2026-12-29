@@ -44,6 +44,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Checkout creates only the pushed branch, but some checks and suites compare against a local `main`.
+      # Pinned by tests/ci-verify-workflow.test.ts in every full-history job.
+      - name: Create local main for release-branch checks
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          git show-ref --verify --quiet refs/remotes/origin/main || git fetch --no-tags origin main:refs/remotes/origin/main
+          git branch -f main origin/main
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.14.0'
@@ -164,6 +171,11 @@ jobs:
           # Real-repo history audits (parallel-pulse repeat-patch / net LOC) need landed commits; a
           # depth-1 clone grafts HEAD as a parentless root whose "diff" is the whole tree.
           fetch-depth: 0
+      - name: Create local main for release-branch checks
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          git show-ref --verify --quiet refs/remotes/origin/main || git fetch --no-tags origin main:refs/remotes/origin/main
+          git branch -f main origin/main
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.14.0'
@@ -213,6 +225,11 @@ jobs:
           # run-fast-tests.sh compares tests/QUARANTINE.json caps against origin/main (no local main on PR
           # checkouts) and fails closed when it cannot resolve; a depth-1 clone has no origin/main ref.
           fetch-depth: 0
+      - name: Create local main for release-branch checks
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          git show-ref --verify --quiet refs/remotes/origin/main || git fetch --no-tags origin main:refs/remotes/origin/main
+          git branch -f main origin/main
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.14.0'

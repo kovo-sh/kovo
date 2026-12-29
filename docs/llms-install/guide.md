@@ -239,5 +239,6 @@ Colima VM and its disk in `~/.colima`). `data.message` names what is still on th
 `needs_human`, because system files of the sandbox script are left: name them to the user, and follow `data.adminLine` by the
 rules of the "One-time sandbox script" in step 2 (its script is `.kovo-uninstall-root.sh`).
 
-To only free the memory Kovo uses, run `kovo down`: it stops Kovo and every running lab and keeps their data. The next
-`kovo setup --json` or `kovo up` starts them again.
+To only free the memory Kovo uses, run `kovo down`: it stops Kovo and every running lab and keeps their data. Kovo's own
+virtual machine (on Windows its WSL distro) stops too, unless something that is not Kovo's runs in it; the answer says so.
+The next `kovo setup --json` or `kovo up` starts them again, which then takes a little longer.

@@ -22,7 +22,7 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL,
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
@@ -481,21 +481,19 @@ describe('4. another fork is an isolated database', () => {
     assert.deepEqual(new Set(probe.timeline.map(s => s.database)), new Set(['unattested']))
   })
 
-  test('both checks are told never to cite it against the proved fork', () => {
-    for (const scope of ['access_control', 'not_access_control'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-      for (const rule of [
-        'Every other fork is an isolated database universe',
-        'NEVER cite an exchange of an isolated database as contradicting what the probe',
-        "A claim that itself names an exchange is still checked against that exchange's own recorded status and body",
-      ])
-        assert.ok(prompt.includes(rule), rule)
-    }
+  test('the check is told never to cite it against the proved fork', () => {
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    for (const rule of [
+      'Every other fork is an isolated database universe',
+      'NEVER cite an exchange of an isolated database as contradicting what the probe',
+      "A claim that itself names an exchange is still checked against that exchange's own recorded status and body",
+    ])
+      assert.ok(prompt.includes(rule), rule)
   })
 })
 
 test('5. a violation explains why the restriction denies this actor, and the check tests it', () => {
-  const standard = flat(defenseAttorneySystemPromptOf('access_control'))
+  const standard = flat(defenseAttorneySystemPromptOf())
   assert.ok(standard.includes('violationCase also states why that restriction denies THIS actor'))
   const { parameters } = submitVerdictTool({
     labels: [
@@ -503,14 +501,11 @@ test('5. a violation explains why the restriction denies this actor, and the che
       'EXPLICIT_RESTRICTION_VIOLATED',
       'INSUFFICIENT_EVIDENCE',
     ],
-    ...{ scope: 'access_control', conflictingDenials: [] },
+    conflictingDenials: [],
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))
-  const check = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
   assert.ok(
     check.includes("denies this actor's role, and the cited lines of that restriction admit"),
-  )
-  assert.ok(
-    !flat(defenseAttorneySystemPromptOf('not_access_control')).includes('denies THIS actor'),
   )
 })

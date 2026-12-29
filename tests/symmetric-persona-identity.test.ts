@@ -23,7 +23,7 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { recordedPrincipalIdsOf } from '../src/server/verify/policy-corroboration/prober-recipient.ts'
 import {
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   type SpanClaimProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
@@ -378,7 +378,7 @@ describe('4. the claim check keeps who a party is', () => {
   })
 
   test('the check is told that an identity read alone never exposes auth material', () => {
-    const prompt = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control')
+    const prompt = SPAN_CLAIM_SYSTEM_PROMPT
     assert.ok(
       prompt
         .replace(/\s+/g, ' ')

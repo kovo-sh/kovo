@@ -7,6 +7,7 @@ import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isRestorable, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
@@ -111,6 +112,8 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
   if (labJobRunning(home, repo, ctx.now())) return { kind: 'job_running' }
+  // Asking Docker would start the machine again, for an answer that is known.
+  if (await offSinceDown(ctx)) return { kind: 'down', reason: 'Kovo is off since `kovo down`' }
   if (await deps.liveProof.holds(ctx, home, repo)) return { kind: 'live' }
   const engine = deps.labEngine(ctx, home)
   const seen = await deps.liveProof.observe(engine, home, repo)

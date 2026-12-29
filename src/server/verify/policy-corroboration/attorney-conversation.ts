@@ -72,7 +72,7 @@ async function assess(
   // The mint reports this same gap first, so no check ran and there is no report to read.
   if (argued.kind === 'gap')
     return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
-  const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
+  const claim = { packet, review, reply, verified: argued.spans }
   const spanClaim = await checkSpanClaims(pass, claim)
   switch (spanClaim.kind) {
     case 'host_fault':

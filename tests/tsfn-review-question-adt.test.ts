@@ -5,9 +5,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { BoardLeadHost } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
-import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   answersQuestion,
   factScopeOf,
@@ -25,9 +22,8 @@ import {
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { nonAuthzTwinHarness, type TwinPair } from './helpers/non-authz-twins.ts'
-import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
-const ACCESS = { scope: { kind: 'known', scope: 'access_control' }, contract: 'access_control' }
+const ACCESS = { contract: 'access_control' }
 
 describe('the three arms', () => {
   test('access_control: authorization, authentication and disclosure aliases, with the actors they name', () => {
@@ -52,18 +48,16 @@ describe('the three arms', () => {
     ] as const) {
       const question = reviewedQuestionOf(c)
       assert.deepEqual(question, { kind: 'defect', contract: { kind: 'class', id: contract } }, c)
-      const scope = { kind: 'known', scope: 'not_access_control' }
-      const terms = { scope, contract, actor: 'unscoped' }
-      assert.deepEqual(reviewTermsOf(question), terms, c)
+      assert.deepEqual(reviewTermsOf(question), { contract, actor: 'unscoped' }, c)
     }
   })
 
-  test('unspecified: an absent or unknown class says so, and leaves its fact set undetermined', () => {
+  test('unspecified: an absent or unknown class says so, and is a contract of its own', () => {
     for (const c of [null, '', 'unspecified', 'nonsense', 'explore_unproved']) {
       assert.deepEqual(reviewedQuestionOf(c), { kind: 'unspecified' }, String(c))
       assert.deepEqual(
         reviewTermsOf(reviewedQuestionOf(c)),
-        { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' },
+        { contract: 'unspecified', actor: 'unscoped' },
         String(c),
       )
     }
@@ -94,31 +88,6 @@ describe('the three arms', () => {
     // Directional: a refuted cross-tenant read says nothing about a claim naming no actors.
     assert.deepEqual([refutesQuestion(bola, none), refutesQuestion(none, bola)], [false, true])
   })
-})
-
-test('kovo-board lead echoes the scope its class resolves to', () => {
-  const { board } = factBoundBoard()
-  const host: BoardLeadHost = {
-    repoRoot: () => null,
-    readWire: cursor => ({ rows: [], cursor }),
-    recordAcquittal: () => assert.fail('nothing is acquitted'),
-  }
-  const both = 'access_control and not_access_control'
-  for (const [oracle, scopes] of [
-    [null, both],
-    ['nonsense', both],
-    ['bola', 'access_control'],
-    ['csrf', 'not_access_control'],
-    ['mass_assignment', 'not_access_control'],
-  ] as const) {
-    const flag = oracle === null ? [] : ['--oracle', oracle]
-    const argv = ['lead', 'src', '--route', 'PATCH /items/:id', ...flag, `claim ${oracle}`]
-    const out = runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
-    assert.equal(out.exitCode, 0, out.text)
-    const echoed = /; reviewed_as=(.*)$/.exec(out.text)?.[1]
-    const suffix = oracle === null ? ' (no --oracle)' : ''
-    assert.equal(echoed, `${scopes}${suffix}`, String(oracle))
-  }
 })
 
 describe('the anonymous public veto is its own axis', () => {

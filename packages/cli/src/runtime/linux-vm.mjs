@@ -126,6 +126,8 @@ export function vmPaths(home) {
     runState: join(run, 'vm.json'),
     sshControl: join(run, 'vm-ssh.ctl'),
     dockerSocket: join(run, 'docker.sock'),
+    /** The process of the QEMU whose guest took the order to power off (`linux-vm-shutdown.mjs`). */
+    askedOff: join(run, 'vm-asked-off'),
     logs,
     serialLog: join(logs, 'vm.log'),
     sshLog: join(logs, 'vm-ssh.log'),
@@ -134,7 +136,7 @@ export function vmPaths(home) {
 
 /** Run-directory files a booted VM creates; `stopVm` / `removeVm` delete exactly these. */
 function runFiles(p) {
-  return [p.qmpSocket, p.pidfile, p.runState, p.sshControl, p.dockerSocket]
+  return [p.qmpSocket, p.pidfile, p.runState, p.sshControl, p.dockerSocket, p.askedOff]
 }
 
 /**

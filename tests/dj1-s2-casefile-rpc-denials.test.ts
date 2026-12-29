@@ -216,7 +216,7 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
 })
 
 test('the attorney prompt names cross-router siblings and rejects an empty-group fallback as a grant', () => {
-  const prompt = defenseAttorneySystemPromptOf('access_control').replace(/\s+/g, ' ')
+  const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
   assert.ok(prompt.includes('other routers or transports serving that entity'))
   assert.ok(
     prompt.includes(

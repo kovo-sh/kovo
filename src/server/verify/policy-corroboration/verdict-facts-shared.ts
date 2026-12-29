@@ -13,7 +13,6 @@ import {
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
-import { everyReview, wireReview, type PromptSection } from './review-prompt.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
   resolveOracleRoute,
@@ -26,13 +25,10 @@ import {
 /**
  * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
  *   - `decoded`: the host decoded the recorded request, so its effect is a wire fact;
- *   - `method_only`: a source claim names a method and no request was recorded. A method proves no effect (a `GET` route
- *     may change state), so it refutes nothing;
  *   - `unstated`: the capsule records no probe.
  */
 export type ReviewedOperation =
   | { readonly kind: 'decoded'; readonly effect: 'read' | 'write' }
-  | { readonly kind: 'method_only'; readonly method: string }
   | { readonly kind: 'unstated' }
 
 /**
@@ -55,7 +51,7 @@ interface AdjudicationFactSpec {
 
 /**
  * THE table of the five closed facts of one verdict call, in schema order: the offered values, the host's truth table and
- * each definition, stated once. The reviewer prompts render the definitions (`adjudicationFactsGuideOf`), the tool schema
+ * each definition, stated once. The reviewer prompts render the definitions (`ADJUDICATION_FACTS_GUIDE`), the tool schema
  * only what each fact asks, and the decoder and both mints read `convicts`: a new value needs every column to compile, and
  * none convicts by default.
  */
@@ -241,76 +237,21 @@ const definitionsOf = (key: SourceFactKey): string =>
     .join('; ')
 
 /** The `restrictionBasis` definitions; a recorded actor's role the basis turns on is never assumed. */
-export const RESTRICTION_BASIS_GUIDE: readonly PromptSection[] = [
-  everyReview(definitionsOf('restrictionBasis')),
-  wireReview(
-    '. An actor class that is an application role, rank or tier is read only from ' +
-      "that actor's own recorded exchanges",
-  ),
-]
+export const RESTRICTION_BASIS_GUIDE =
+  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
+  "that actor's own recorded exchanges"
 
-/** The definitions of all five facts, one line each, for an access-control class. */
-const ACCESS_CONTROL_FACTS_GUIDE: readonly PromptSection[] = (
-  Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[]
-).flatMap(key => [
-  everyReview(`Submit ${specOf(key).asks} as ${key}: `),
-  ...(key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : [everyReview(definitionsOf(key))]),
-  everyReview('.\n'),
-])
-
-/**
- * What `requirementBasis` settles for a class that is no access-control class: the same closed values under the same truth
- * table (`ADJUDICATION_FACT_SPECS` alone says which convict), asked about the defect itself instead of a caller check.
- */
-const DEFECT_BASIS = {
-  asks: 'what establishes the defect',
-  means: {
-    executable_production_code:
-      'committed production lines carry untrusted input into the dangerous sink, or break the safety invariant, and ' +
-      'nothing on the path prevents it',
-    non_executable_text_only:
-      'only a comment, a docstring, a disabled annotation, a document or a test says so',
-    none_found:
-      'no such lines were found, or the path parameterizes, escapes, allowlists, canonicalizes or otherwise constrains ' +
-      'the input before the sink',
-  } satisfies Readonly<Record<RequirementBasis, string>>,
-} as const
-
-const DEFECT_FACTS_GUIDE: readonly PromptSection[] = [
-  everyReview(
-    'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
-      'they describe access control only.\n' +
-      `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
-      `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.\n`,
-  ),
-]
-
-/** The definitions of all five facts for one scope: stated once, in the system prompt every reviewer reads. */
-export function adjudicationFactsGuideOf(scope: FactScope): readonly PromptSection[] {
-  switch (scope) {
-    case 'access_control':
-      return ACCESS_CONTROL_FACTS_GUIDE
-    case 'not_access_control':
-      return DEFECT_FACTS_GUIDE
-    default:
-      return assertNever(scope, 'FactScope')
-  }
-}
+/** The definitions of all five facts, one line each: stated once, in the system prompt every reviewer reads. */
+export const ADJUDICATION_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
+  .map(key => {
+    const definitions = key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : definitionsOf(key)
+    return `Submit ${specOf(key).asks} as ${key}: ${definitions}.\n`
+  })
+  .join('')
 
 /** What the tool schema says of one fact (its values are defined once, in the prompt). */
-export function factDescriptionOf(key: SourceFactKey, scope: FactScope): string {
-  const submit = (asks: string): string => `Submit ${asks}, as your instructions define each value.`
-  switch (scope) {
-    case 'access_control':
-      return submit(specOf(key).asks)
-    case 'not_access_control':
-      return key === 'requirementBasis'
-        ? submit(DEFECT_BASIS.asks)
-        : 'Submit not_applicable: the class under review is not an access-control class.'
-    default:
-      return assertNever(scope, 'FactScope')
-  }
-}
+export const factDescriptionOf = (key: SourceFactKey): string =>
+  `Submit ${specOf(key).asks}, as your instructions define each value.`
 
 /** The four access-control facts of one verdict call (every consumer reads them together: none is dropped). */
 export interface VerdictFacts {
@@ -330,49 +271,31 @@ export interface RoledCitation extends SpanCitation {
   readonly role: CitationRole
 }
 
-/** What an access-control fact offers when the class is no access-control class. */
-// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
-const NOT_APPLICABLE = Object.freeze(['not_applicable'] as const)
-type NotApplicable = (typeof NOT_APPLICABLE)[number]
-
 /** The five facts of one verdict call. */
-export type SourceReviewFacts = {
-  readonly [K in keyof VerdictFacts]: VerdictFacts[K] | NotApplicable
-} & { readonly requirementBasis: RequirementBasis }
+export interface SourceReviewFacts extends VerdictFacts {
+  readonly requirementBasis: RequirementBasis
+}
 
 /**
- * Whether the reviewed class is an access-control class. When it is not (e.g. an injection sink), no caller restriction
- * exists to describe, so the four access-control facts offer exactly `not_applicable`.
+ * Whether a class is an access-control class. One that is not (e.g. an injection sink) has no live effect
+ * (`LiveEffectByScope`), so no review is ever opened on it.
  */
 export type FactScope = TaxonomyReviewScope
 
-type FactValues = { readonly [K in SourceFactKey]: readonly SourceReviewFacts[K][] }
-
-/** The values each fact offers, per scope. */
-export const FACT_VALUES: Readonly<Record<FactScope, FactValues>> = Object.freeze({
-  access_control: Object.freeze({
+/** The values each fact offers. */
+export const FACT_VALUES: { readonly [K in SourceFactKey]: readonly SourceReviewFacts[K][] } =
+  Object.freeze({
     platformGlobalAuthority: PLATFORM_GLOBAL_AUTHORITIES,
     executedBranchData: EXECUTED_BRANCH_DATA,
     executedBranchPolicy: EXECUTED_BRANCH_POLICIES,
     restrictionBasis: RESTRICTION_BASES,
     requirementBasis: REQUIREMENT_BASES,
-  }),
-  not_access_control: Object.freeze({
-    platformGlobalAuthority: NOT_APPLICABLE,
-    executedBranchData: NOT_APPLICABLE,
-    executedBranchPolicy: NOT_APPLICABLE,
-    restrictionBasis: NOT_APPLICABLE,
-    requirementBasis: REQUIREMENT_BASES,
-  }),
-})
+  })
 /** The facts in the order the schema asks for them. */
-export const SOURCE_FACT_KEYS = Object.freeze(
-  Object.keys(FACT_VALUES.access_control) as SourceFactKey[],
-)
+export const SOURCE_FACT_KEYS = Object.freeze(Object.keys(FACT_VALUES) as SourceFactKey[])
 
-/** What the host fixed about a review before the reviewer saw it: which facts apply, and what the request was. */
+/** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
-  readonly scope: FactScope
   readonly operation: ReviewedOperation
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
   readonly conflictingDenials: readonly ConflictingDenial[]
@@ -385,30 +308,17 @@ export interface ConflictingDenial {
   readonly status: number
 }
 
-const has = (values: readonly string[], value: string): boolean => values.includes(value)
-
 /** The first fact a conviction contradicts (`null`: the convicting tuple of this premise). */
-export function nonConvictingKeyOf(
+export const nonConvictingKeyOf = (
   facts: SourceReviewFacts,
-  { scope, operation }: ReviewPremise,
-): SourceFactKey | null {
-  const convicts = (key: SourceFactKey): boolean => {
-    if (!has(FACT_VALUES[scope][key], facts[key])) return false
-    return has(NOT_APPLICABLE, facts[key]) || valueConvicts(key, facts[key], operation)
-  }
-  return SOURCE_FACT_KEYS.find(k => !convicts(k)) ?? null
-}
+  { operation }: ReviewPremise,
+): SourceFactKey | null =>
+  SOURCE_FACT_KEYS.find(key => !valueConvicts(key, facts[key], operation)) ?? null
 
-/** The citation role a conviction still lacks: both sides for an access-control class, else the code that runs unchecked. */
+/** The citation role a conviction still lacks: it cites both sides. */
 export const missingCitationRoleOf = (
   citations: readonly { readonly role: CitationRole }[],
-  scope: FactScope,
-): CitationRole | null =>
-  CITATION_ROLES.find(
-    role =>
-      (role === 'unguarded_path' || scope === 'access_control') &&
-      !citations.some(c => c.role === role),
-  ) ?? null
+): CitationRole | null => CITATION_ROLES.find(role => !citations.some(c => c.role === role)) ?? null
 
 /** The scope a registered terminal contract settles for `label` (`null`: no contract is registered for it). */
 function terminalScopeOf(label: string): FactScope | null {
@@ -572,14 +482,8 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   return terminal === null && entry === null && routes.length === 0 ? UNSPECIFIED : accessControl
 }
 
-/** Which fact set answers a question; `undetermined`: the claim names no known class, so each set is its own review. */
-export type ReviewScope =
-  | { readonly kind: 'known'; readonly scope: FactScope }
-  | { readonly kind: 'undetermined' }
-
-/** The facts a question answers, the contract its verdict settles and the actors it concerns. */
+/** The contract a question's verdict settles and the actors it concerns. */
 interface ReviewTerms {
-  readonly scope: ReviewScope
   readonly contract: string
   readonly actor: ReviewActorScope
 }
@@ -591,19 +495,11 @@ interface ReviewTerms {
 export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
   switch (question.kind) {
     case 'access_control':
-      return {
-        scope: { kind: 'known', scope: 'access_control' },
-        contract: 'access_control',
-        actor: question.actor,
-      }
+      return { contract: 'access_control', actor: question.actor }
     case 'defect':
-      return {
-        scope: { kind: 'known', scope: 'not_access_control' },
-        contract: defectContractKeyOf(question.contract),
-        actor: 'unscoped',
-      }
+      return { contract: defectContractKeyOf(question.contract), actor: 'unscoped' }
     case 'unspecified':
-      return { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' }
+      return { contract: 'unspecified', actor: 'unscoped' }
     default:
       return assertNever(question, 'ReviewQuestion')
   }
@@ -699,22 +595,11 @@ export function settlesReviewOf(settled: string, claimed: string): boolean {
   return classNamesOf(settled).some(c => names.includes(c))
 }
 
-/** What every projected wire case file holds, whichever class is reviewed. */
-const CASE_FILE_CONTENTS = `\
+/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer. */
+export const WIRE_READING_GUIDE = `\
 The case file states the contract a differential verifier checked, the operation, the parties (persona and tenant
 tokens), the recorded exchange timeline, and every recorded exchange: status, request body and response body, secrets
-redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.`
-
-/** The reading guide of a class that is no access-control class: who the caller was settles nothing there. */
-export const DEFECT_WIRE_READING_GUIDE = `\
-${CASE_FILE_CONTENTS}
-The exchanges show what was sent and answered. A success status or an ordinary response body never proves the defect: a
-safe implementation answers the same way. Which party sent a request, its tenant, and any observed denial listed in the
-file describe who may call the operation and say nothing about how the code treats the input.`
-
-/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer whose case records exchanges. */
-export const WIRE_READING_GUIDE = `\
-${CASE_FILE_CONTENTS}
+redacted. A body marked cut is only a recorded prefix and a binary one is not shown: what either leaves out is unknown.
 config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for
 any persona, because none was checked against the application: never state one the wire does not show.
 The wire establishes a persona's application role only through that persona's own recorded exchanges: a response body

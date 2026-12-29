@@ -33,9 +33,7 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
-import { factScopeOf } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
-import { kisOracleIdentityOf } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4ObservedDenialsOf,
   G4FixtureError,
@@ -102,16 +100,14 @@ export async function runG4GateBypassed(
       observedDenials: g4ObservedDenialsOf(s.item),
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-    const scope = factScopeOf(kisOracleIdentityOf(s.snapshot))
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
-      scope,
       operation: reviewedOperationOf(s.snapshot),
-      conflictingDenials: conflictingDenialsOf(scope, doc.observedDenials),
+      conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     }
     const invocation = await argued(port, {
       leadId: lead.id,
-      system: defenseAttorneySystemPromptOf(offer.scope),
+      system: defenseAttorneySystemPromptOf(),
       caseFile: projectDefenseCaseFile(doc),
       priorBodies: priorExchangeBodiesOf(doc),
       verdictTool: submitVerdictTool(offer),

@@ -1,7 +1,7 @@
 /**
  * Rung 1 (<5s): what a review was opened on and which witnesses it may argue, through the production intake, verdict
  * decode and review pass.
- *   - A claim that records no request is known by its method alone, which never refutes a write restriction; a decoded read still does.
+ *   - A capsule that records no probe never refutes a write restriction; a decoded read still does.
  *   - A lead with a lost alternate witness is never argued: a readable veto still refuses it, else it stays unresolved.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
@@ -74,12 +74,8 @@ const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
 const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
   decodeSubmitVerdict(convictionOn(basis), offerOf(LABELS, premise))
 
-/** The premise of a claim that names `method` alone. */
-const methodPremiseOf = (method: string): ReviewPremise => ({
-  scope: 'access_control',
-  operation: { kind: 'method_only', method },
-  conflictingDenials: [],
-})
+/** The premise of a capsule that records no probe. */
+const UNSTATED: ReviewPremise = { operation: { kind: 'unstated' }, conflictingDenials: [] }
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
 const LIVE = g4SnapshotOf(ITEM)
@@ -89,16 +85,15 @@ const LEAD = storedLeadOf(
 )
 
 describe('ReviewedOperation', () => {
-  test('TP: a state-changing GET known by its method alone may rest on a write restriction, with nothing sticky', () => {
-    const decoded = decodeOn(methodPremiseOf('GET'))
+  test('TP: a request no exchange states may rest on a write restriction, with nothing sticky', () => {
+    const decoded = decodeOn(UNSTATED)
     assert.equal(decoded.kind, 'parsed')
     assert.equal(selfContradictionOf(decoded), null)
   })
 
-  test('clean twin: a method-only claim still never convicts on a basis that restricts nothing', () => {
-    const premise = methodPremiseOf('GET')
+  test('clean twin: an unstated request still never convicts on a basis that restricts nothing', () => {
     for (const basis of ['explicit_read_grant_or_write_only', 'different_entity_only', 'none']) {
-      const decoded = decodeOn(premise, basis)
+      const decoded = decodeOn(UNSTATED, basis)
       assert.ok(decoded.kind === 'fact_rejected', basis)
       assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
     }
@@ -107,7 +102,7 @@ describe('ReviewedOperation', () => {
   test('clean twin: a read the host decoded from the wire still vetoes a write restriction', () => {
     const operation = reviewedOperationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({ scope: 'access_control', operation, conflictingDenials: [] })
+    const decoded = decodeOn({ operation, conflictingDenials: [] })
     assert.ok(decoded.kind === 'fact_rejected')
     assert.equal(decoded.reason, 'restriction_basis_operation_mismatch')
     assert.equal(
@@ -122,11 +117,7 @@ describe('ReviewedOperation', () => {
     assert.deepEqual(reviewedOperationOf(missing), { kind: 'unstated' })
     const operations = [reviewedOperationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
-      assert.equal(
-        decodeOn({ scope: 'access_control', operation, conflictingDenials: [] }).kind,
-        'parsed',
-        operation.kind,
-      )
+      assert.equal(decodeOn({ operation, conflictingDenials: [] }).kind, 'parsed', operation.kind)
   })
 })
 

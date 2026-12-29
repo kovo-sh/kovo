@@ -88,6 +88,7 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
   runOffloadedPostJobCommand,
+  type SchedulerSpawn,
   spawnPoolScheduler,
   type UnplacedCause,
 } from './post-job-remote-offload.mts'
@@ -245,7 +246,7 @@ function runTool(
 ): MergeFail | null {
   const r = spawnTool(cmd, extra, cwd, env)
   return toolFail(
-    r.detail ? { kind: 'failed', detail: r.detail, exit: r.exit } : { kind: 'passed' },
+    r.detail ? { kind: 'failed', detail: r.detail, exit: r.exit, node: null } : { kind: 'passed' },
   )
 }
 
@@ -276,37 +277,79 @@ function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr:
  */
 export type RowToolOutcome =
   | { readonly kind: 'passed' }
-  | { readonly kind: 'failed'; readonly detail: string; readonly exit: ChildExit }
+  | {
+      readonly kind: 'failed'
+      readonly detail: string
+      readonly exit: ChildExit
+      /** The pool node it ran on; null: this host. */
+      readonly node: string | null
+    }
   | { readonly kind: 'unplaced'; readonly detail: string; readonly cause: UnplacedCause }
 
-/** Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. */
+/**
+ * When the wait for a row tool ends (epoch seconds), in the tool's environment. A tool that must leave nothing running
+ * ends itself before it: the end of the wait stops the transport, not what runs on the node.
+ */
+export const ROW_TOOL_DEADLINE_ENV = 'KOVO_ROW_TOOL_DEADLINE_EPOCH_SEC'
+const rowToolDeadline = () =>
+  String(Math.floor((Date.now() + KERNEL_REVIEW_CHILD_TIMEOUT_MS) / 1000))
+
+/**
+ * The pool transport whose pick skips `node` as well: `pick` keeps its last `--exclude-node`, and the `local` it drops is
+ * not in the registry whenever a tool goes to the pool at all (`isLocalNodeDisabled`).
+ */
+const schedulerAvoiding =
+  (node: string): SchedulerSpawn =>
+  (args, opts) =>
+    spawnPoolScheduler(args[0] === 'pick' ? [...args, '--exclude-node', node] : args, opts)
+
+/**
+ * Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. `avoid`: a
+ * pool node an earlier run of the same tool ended on.
+ */
 function runOnRowHost(
   argv: readonly string[],
   host: ToolHost,
   wt: string,
   env: Env,
   say: (line: string) => void,
+  avoid: string | null = null,
 ): RowToolOutcome {
   // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
   // reads `env` itself.
-  const tool = attestRowTool(argv, rowToolBasePins(wt, env))
+  const base = rowToolBasePins(wt, env)
+  // Each attempt has a wait of its own, and so a deadline of its own.
+  const attested = () => {
+    const deadline = `${ROW_TOOL_DEADLINE_ENV}=${rowToolDeadline()}`
+    return attestRowTool(
+      argv,
+      base.kind === 'pinned' ? { ...base, prefix: [...base.prefix, deadline] } : base,
+    )
+  }
+  let tool = attested()
   const run = { label: host.label, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
-  const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () =>
-    runOffloadedPostJobCommand({
+  const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () => {
+    tool = attested()
+    return runOffloadedPostJobCommand({
       ...run,
       argv: tool.argv,
       writes: host.writes,
       jobKind: host.jobKind,
       requiredCap: host.requiredCap,
       runLocal: (_attested, cwd) => {
-        const r = spawnTool(argv, [], cwd, env) // the raw tool: spawnSync observes its exit directly
+        // the raw tool: spawnSync observes its exit directly
+        const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })
         return { status: r.detail ? exitStatus(r.exit) : 0, stdout: '', stderr: r.detail }
       },
-      scheduler: spawnPoolScheduler,
-    }),
-  )
-  const failed = (detail: string, exit: () => ChildExit): RowToolOutcome =>
-    detail ? { kind: 'failed', detail, exit: exit() } : { kind: 'passed' }
+      scheduler: avoid === null ? spawnPoolScheduler : schedulerAvoiding(avoid),
+    })
+  })
+  const failed = (
+    detail: string,
+    exit: () => ChildExit,
+    node: string | null = null,
+  ): RowToolOutcome =>
+    detail ? { kind: 'failed', detail, exit: exit(), node } : { kind: 'passed' }
   switch (out.where) {
     case 'unplaced':
       return {
@@ -322,7 +365,7 @@ function runOnRowHost(
       // remote-exec --json: the job's stdout + stderr arrive on stderr; its stdout is the transport's result JSON.
       const { status, stderr } = out.result
       const text = exitText(argv, status, '', tool.toolStderr(stderr))
-      return failed(text, () => tool.remoteExit(stderr))
+      return failed(text, () => tool.remoteExit(stderr), out.node)
     }
     default: {
       const never: never = out
@@ -330,6 +373,7 @@ function runOnRowHost(
         kind: 'failed',
         detail: `unknown offload outcome ${JSON.stringify(never)}`,
         exit: { kind: 'spawn_error', message: 'unknown offload outcome' },
+        node: null,
       }
     }
   }
@@ -357,9 +401,17 @@ export function runGeneratedJsonCheck(
 
 const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
-/** A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. */
-export function runRowTool(tool: RowTool, wt: string, env: Env): RowToolOutcome {
-  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, stderrSay)
+/**
+ * A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. `avoid`: the pool
+ * node a first run of it ended on.
+ */
+export function runRowTool(
+  tool: RowTool,
+  wt: string,
+  env: Env,
+  avoid: string | null = null,
+): RowToolOutcome {
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, stderrSay, avoid)
 }
 
 /**

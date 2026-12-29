@@ -240,7 +240,7 @@ describe('3. no other end is asked or retried', () => {
 })
 
 describe('4. the access-control checklist keeps every precision boundary', () => {
-  const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+  const prompt = flat(defenseAttorneySystemPromptOf())
   const BOUNDARIES: Readonly<Record<string, readonly string[]>> = {
     'rules (a), (b), (c)': [
       "(a) a restriction on this operation's call path that is bypassed or misapplied for this actor",

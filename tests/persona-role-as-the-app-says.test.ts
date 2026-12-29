@@ -165,6 +165,26 @@ test('a display name that is nothing like the handle is no difference once three
   assert.match(message, /ada \(.*\) and bob \([^)]*\) get the same answer/)
 })
 
+test('a first page with name, role and company in one text tells two accounts apart', async t => {
+  const as = (privilege: 'admin' | 'member', name: string, role: string) => ({
+    ...{ tenant: 'acme', privilege },
+    answer: `<title>App A</title><header>${name}@app-a.test (${role}, Acme)</header><main>Orders</main>`,
+  })
+  const { lines, message, fixes } = await personaTest(t, {
+    ada: as('admin', 'ada', 'Admin'),
+    bob: as('member', 'bob', 'Member'),
+  })
+  assert.match(lines[0]!, /^ada .*\(Admin, Acme\)/)
+  assert.match(lines[1]!, /^bob .*\(Member, Acme\)/)
+  assert.doesNotMatch(message, SAME)
+  assert.deepEqual(fixes, [])
+  const wrong = await personaTest(t, {
+    ada: as('admin', 'ada', 'Member'),
+    bob: as('member', 'bob', 'Member'),
+  })
+  assert.match(wrong.message, SAME)
+})
+
 test('two accounts that are the same user are told so', async t => {
   const answer = { email: 'root@app-a.test', user: { login: 'root' }, role: 'admin' }
   // Without an id the page cannot be compared by it: only the whole answer tells.

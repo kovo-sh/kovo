@@ -110,6 +110,56 @@ function ownNamesShared(answers) {
 /** @param {string[]} items */
 const and = items => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
+/** The words of a text: runs of letters and digits, in lower case. @param {string} text */
+const wordsOf = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** `words` without each place where all of `part` stands. @param {string[]} words @param {string[]} part @returns {string[]} */
+function without(words, part) {
+  const rest = [...words]
+  for (let at = 0; part.length > 0 && at + part.length <= rest.length;) {
+    if (part.every((word, i) => rest[at + i] === word)) rest.splice(at, part.length)
+    else at++
+  }
+  return rest
+}
+
+/**
+ * Does the page show `account` with its own `label`, and not with the `other` account's? Only a text that names the account counts,
+ * such as "ada (admin, Acme)": what stands beside its name there. A text that is the other label and nothing else says the opposite.
+ * @param {Answer} account @param {string} label @param {string} other
+ */
+function showsLabel({ persona, facts }, label, other) {
+  const [own, others] = [wordsOf(label), wordsOf(other)]
+  const texts = facts.flatMap(({ name, text, own: names }) => (name === null && text !== null ? [{ text, names }] : []))
+  if (texts.some(({ text }) => wordsOf(text).length > 0 && without(wordsOf(text), others).length === 0)) return false
+  const handle = persona.handle.toLowerCase()
+  /** As it is written: in "admin-acme (admin, Acme)" the same words stand twice, and only the first two are the name. */
+  const beside = (/** @type {string} */ text) => {
+    const [before, ...after] = text.toLowerCase().split(handle)
+    // Of an account called `admin`, only the first `admin` is taken for its name.
+    return `${before} ${after.join(handle === label.toLowerCase() ? handle : ' ')}`
+  }
+  return texts.some(({ text, names }) => {
+    if (!names) return false
+    const said = wordsOf(beside(text))
+    const rest = without(said, own)
+    return rest.length < said.length && without(rest, others).length === rest.length
+  })
+}
+
+/**
+ * Does the page tell two accounts apart by a label they were added with? A first page often has the name, the role and the company in
+ * one text, which counts as the account's name. @param {Answer} a @param {Answer} b
+ */
+const toldApart = (a, b) =>
+  /** @type {const} */ (['tenantRef', 'privilege']).some(kind => {
+    const [ofA, ofB] = [a.persona[kind], b.persona[kind]]
+    return ofA !== null && ofB !== null && ofA !== ofB && showsLabel(a, ofA, ofB) && showsLabel(b, ofB, ofA)
+  })
+
+/** @param {Added} persona */
+const labelsOf = ({ tenantRef, privilege }) => JSON.stringify([tenantRef, privilege])
+
 /**
  * Accounts that were added with different labels and get one answer, apart from what names each of them.
  * @param {Answer[]} answers of one page @param {Set<string>} personal
@@ -126,10 +176,10 @@ function sameAnswerNotes(answers, personal) {
   }
   return [...groups.values()].flatMap(group => {
     // Accounts already told to be one user need no second reason.
-    const users = group.filter(({ persona, duplicateOf }, i) =>
+    const single = group.filter(({ persona, duplicateOf }, i) =>
       !group.slice(0, i).some(before => duplicateOf.includes(before.persona.handle) || before.duplicateOf.includes(persona.handle)))
-    const labels = new Set(users.map(({ persona }) => JSON.stringify([persona.tenantRef, persona.privilege])))
-    if (labels.size < 2) return []
+    const users = single.filter(a => single.some(b => labelsOf(a.persona) !== labelsOf(b.persona) && !toldApart(a, b)))
+    if (users.length === 0) return []
     const [first, ...others] = users.map(({ facts }) => new Set(facts.map(keyOf)))
     const differs = (/** @type {AppFact} */ fact) => others.some(keys => !keys.has(keyOf(fact))) || !first.has(keyOf(fact))
     const names = [...new Set(users.flatMap(({ facts }) => facts.filter(differs).map(({ name }) => name ?? 'name')))]

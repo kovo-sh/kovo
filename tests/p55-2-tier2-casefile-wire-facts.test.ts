@@ -29,7 +29,7 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import {
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
@@ -327,10 +327,7 @@ describe('actor identity reads', () => {
 })
 
 test('the span-claim check is told how to read both facts and what the wire cannot contradict', () => {
-  const prompt = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control').replace(
-    /\s+/g,
-    ' ',
-  )
+  const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
   assert.ok(!prompt.includes('no application role is recorded for any party'))
   for (const phrase of [
     'raw application responses that show it (an actorIdentity body',
