@@ -32,6 +32,7 @@ import { isJwtWireCarrier, isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
 import { isCredentialStanding } from './kis-causal-standing.ts'
+import { obligationMissCode } from './kis-obligation-code.ts'
 import {
   ANON_MUTATIONS,
   AUTHZ_EFFECTS,
@@ -790,7 +791,7 @@ export function causalKisVerdictOf(r: CausalProofFacadeResult): {
   const u = r.unsat
   const miss =
     'cause' in u
-      ? `obligation:${u.cause.kind}`
+      ? obligationMissCode(u)
       : u.kind === 'adapter'
         ? `${u.family}:${u.reason}`
         : `${u.primitive}:${u.reason}`
