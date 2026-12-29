@@ -33,30 +33,35 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   const load = name => import(pathToFileURL(join(cli, 'src', name)).href)
   const { cmdUpgrade } = await load('stack-upgrade.mjs')
   const { materializeStack, writeState } = await load('stack.mjs')
-  const { createContext } = await load('util.mjs')
+  const { createContext, readState } = await load('util.mjs')
   const home = join(homedir, 'stack')
   materializeStack(home)
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-  const docker = { upFails: false, serverUp: false }
+  const docker = { upFails: false, serverUp: false, starts: 0 }
   const runner = async (_command, args) => {
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
     if (args.includes('ps')) return ok('kovoid\n')
-    if (args[0] === 'inspect')
-      return ok(JSON.stringify({ 'org.opencontainers.image.version': `v${version}` }))
+    if (args[0] === 'inspect') {
+      // An image says the version of its tag, and the container the one of the image the stack files name.
+      const tag = /:(v[^:]+)$/.exec(args.at(-1))?.[1] ?? readState(home).tag
+      return ok(JSON.stringify({ 'org.opencontainers.image.version': tag }))
+    }
     if (args.includes('up')) {
       if (docker.upFails) return { code: 1, stdout: '', stderr: 'no space' }
       docker.serverUp = true
+      docker.starts += 1
     }
     return ok()
   }
+  /** `flags.dir` undefined: the Kovo home comes from KOVO_HOME, as the usual one. */
   const upgrade = async (flags = {}) => {
     let stdout = ''
     docker.serverUp = false
     const ctx = createContext({
-      ...{ homedir, platform, env: {}, runner, sleep: async () => {} },
+      ...{ homedir, platform, env: { KOVO_HOME: home }, runner, sleep: async () => {} },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
         if (!docker.serverUp) throw new TypeError('fetch failed')
@@ -87,7 +92,8 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
         running: { kind: 'labeled', revision: null, version: `v${from}` },
       },
     })
-  return { home, docker, upgrade, ran }
+  const saved = () => readState(home)
+  return { home, docker, upgrade, ran, saved, load }
 }
 
 const installer = {
@@ -95,16 +101,29 @@ const installer = {
   win32: `$env:KOVO_INSTALL_NO_SETUP='1'; irm ${RAW}/main/install/install.ps1 | iex`,
 }
 const both = line => ({ linux: line, win32: line.replace(/^np[mx]/, '$&.cmd') })
-/** `finish`: the command that ends the move; null when the line itself does it. DIR: `--dir` with the Kovo home of the call. */
+const branch = {
+  linux: `curl -fsSL ${RAW}/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup`,
+  win32: `$env:KOVO_INSTALL_NO_SETUP='1'; $env:KOVO_INSTALL_REF='main'; irm ${RAW}/main/install/install.ps1 | iex`,
+}
+/**
+ * `finish`: the command that ends the move, for a call with `--dir`; null when the line itself does it. DIR: `--dir` with the
+ * Kovo home of the call. `usual`: the same for a call without `--dir`, where it is another one: `kovo setup` has no `--dir`.
+ */
 const WAYS = {
   'the installer': {
     folder: PLACED,
     version: RELEASE,
     line: installer,
-    finish: 'kovo setup --json',
+    finish: 'kovo upgrade DIR',
+    usual: 'kovo setup --json',
+  },
+  // The new CLI pins the image of its commit, and `kovo upgrade` moves no such server.
+  'the installer, from a branch': {
+    ...{ folder: PLACED, version: RELEASE, installRef: 'main', line: branch },
+    ...{ finish: 'kovo up DIR', usual: 'kovo setup --json' },
   },
   'npx setup, a prerelease': {
-    ...{ folder: PLACED, version: RC, finish: 'kovo setup --json' },
+    ...{ folder: PLACED, version: RC, finish: 'kovo upgrade DIR', usual: 'kovo setup --json' },
     line: both('npx @kovo-sh/cli@next setup'),
   },
   'npm, globally': {
@@ -125,34 +144,39 @@ const WAYS = {
   },
 }
 
-for (const [name, { folder, version, line, finish }] of Object.entries(WAYS))
+for (const [name, way] of Object.entries(WAYS))
   for (const platform of ['linux', 'win32'])
-    test(`installed with ${name} (${platform}): nothing newer names the command for a newer Kovo`, async t => {
-      const pc = await computer(t, { folder, version, platform })
-      pc.ran(version)
-      const here = text => text.replace('DIR', `--dir ${pc.home}`)
-      const command = here(line[platform])
+    for (const withDir of [true, false])
+      test(`installed with ${name} (${platform}, ${withDir ? 'with' : 'no'} --dir): nothing newer names the command for a newer Kovo`, async t => {
+        const { version } = way
+        const pc = await computer(t, { ...way, platform })
+        pc.ran(version)
+        const flags = withDir ? {} : { dir: undefined }
+        const here = text => text.replace(/ DIR$/, withDir ? ` --dir ${pc.home}` : '')
+        const command = here(way.line[platform])
+        const finish = withDir ? way.finish : (way.usual ?? way.finish)
 
-      const { code, stdout } = await pc.upgrade({ json: true })
-      const out = JSON.parse(stdout)
-      assert.deepEqual([code, out.status, out.data.kind], [0, 'ok', 'unchanged'], stdout)
-      assert.match(out.data.message, new RegExp(`Kovo runs v${version}, as before\\.`))
-      assert.match(out.data.message, /server follows the version of this CLI/)
-      assert.deepEqual(
-        out.remediation.map(fix => fix.command),
-        [command],
-      )
-      const [{ message }] = out.remediation
-      assert.ok(message.startsWith(`To get a newer Kovo, if there is one, run \`${command}\``))
-      assert.ok(out.data.message.endsWith(message))
-      const named = [...message.matchAll(/`([^`]+)`/g)].map(m => m[1])
-      assert.deepEqual(named, finish === null ? [command] : [command, here(finish)])
+        const { code, stdout } = await pc.upgrade({ json: true, ...flags })
+        const out = JSON.parse(stdout)
+        assert.deepEqual([code, out.status, out.data.kind], [0, 'ok', 'unchanged'], stdout)
+        assert.match(out.data.message, new RegExp(`Kovo runs v${version}, as before\\.`))
+        assert.match(out.data.message, /server follows the version of this CLI/)
+        assert.deepEqual(
+          out.remediation.map(fix => fix.command),
+          [command],
+        )
+        const [{ message }] = out.remediation
+        assert.ok(message.startsWith(`To get a newer Kovo, if there is one, run \`${command}\``))
+        assert.ok(out.data.message.endsWith(message))
+        const named = [...message.matchAll(/`([^`]+)`/g)].map(m => m[1])
+        // Without --dir, the setup of npx moves the server, and `kovo setup` goes on with one that stopped.
+        assert.deepEqual(named, finish === null ? [command] : [command, here(finish)])
 
-      const text = await pc.upgrade()
-      assert.equal(text.code, 0)
-      assert.ok(text.stdout.includes(message), text.stdout)
-      assert.doesNotMatch(stdout + text.stdout, /upgraded|upgrading/i)
-    })
+        const text = await pc.upgrade(flags)
+        assert.equal(text.code, 0)
+        assert.ok(text.stdout.includes(message), text.stdout)
+        assert.doesNotMatch(stdout + text.stdout, /upgraded|upgrading/i)
+      })
 
 test('an upgrade that moves the server says "upgraded" and names no other command', async t => {
   const pc = await computer(t, { folder: PLACED, version: RELEASE })
@@ -188,4 +212,38 @@ test('an install of one release says so and offers no command', async t => {
   assert.equal(data.kind, 'unchanged')
   assert.match(data.message, /this Kovo is pinned to release v0\.0\.7/)
   assert.deepEqual(remediation, [])
+})
+
+test('the help says what the command does, and sends nobody to a way of installing that may not be theirs', async t => {
+  for (const platform of ['linux', 'win32']) {
+    const pc = await computer(t, { folder: PLACED, version: RELEASE, platform })
+    const { runCli } = await pc.load('cli.mjs')
+    const help = async argv => {
+      let stdout = ''
+      assert.equal(await runCli(argv, { platform, env: {}, stdout: text => (stdout += text) }), 0)
+      return stdout
+    }
+    const text = await help(['upgrade', '--help'])
+    assert.match(text, /Move the server .* to the version of this CLI\./)
+    assert.match(text, /names the command that gets a newer Kovo/)
+    assert.doesNotMatch(text + (await help(['--help'])), /\bnp[mx](\.cmd)? |roll back/)
+  }
+})
+
+test('the previous CLI rolls the server back; `--tag` of the newer one does not, and leaves the server as it is', async t => {
+  const newer = await computer(t, { folder: PLACED, version: RELEASE })
+  newer.ran(RELEASE)
+  const before = newer.saved()
+  const refused = JSON.parse((await newer.upgrade({ json: true, tag: 'v0.0.6' })).stdout)
+  assert.equal(refused.status, 'error')
+  assert.match(refused.data.message, /--tag v0\.0\.6 overrides the pin/)
+  assert.deepEqual([newer.docker.starts, newer.saved()], [0, before])
+
+  const previous = await computer(t, { folder: NPX, version: '0.0.6' })
+  previous.ran(RELEASE)
+  const { data } = JSON.parse((await previous.upgrade({ json: true })).stdout)
+  assert.deepEqual([data.kind, data.from, data.tag, previous.docker.starts], ['upgraded', 'v0.0.7', 'v0.0.6', 1])
+
+  for (const path of [join(CLI, 'README.md'), join(CLI, '..', '..', 'README.md')])
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /To roll back, run\s+`kovo upgrade --tag/)
 })

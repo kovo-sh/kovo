@@ -126,7 +126,7 @@ On Windows, type `npx.cmd` and `npm.cmd` in place of `npx` and `npm`: PowerShell
 
 If you installed the CLI, update it first: run the install script again and then `kovo setup`, or run `npm install -g @kovo-sh/cli@latest` and then `kovo upgrade`.
 
-`kovo upgrade` refreshes `docker-compose.yml` and `docker/chromium-seccomp.json`, pulls the pinned `kovo` and `kovo-worker` images, recreates the containers, and waits for `/health`. Your `.env`, `compose.override.yml`, and data volumes are kept. To roll back, run `kovo upgrade --tag <previous tag>`. The release check is a single anonymous request to the GitHub Releases API, cached for 6 hours. Set `KOVO_DISABLE_UPDATE_CHECK=1` to turn it off.
+`kovo upgrade` refreshes `docker-compose.yml` and `docker/chromium-seccomp.json`, pulls the pinned `kovo` and `kovo-worker` images, recreates the containers, and waits for `/health`. Your `.env`, `compose.override.yml`, and data volumes are kept. To roll back, see [Upgrading](packages/cli/README.md#upgrading). The release check is a single anonymous request to the GitHub Releases API, cached for 6 hours. Set `KOVO_DISABLE_UPDATE_CHECK=1` to turn it off.
 
 #### Option B — Run from source
 

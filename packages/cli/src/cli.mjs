@@ -65,7 +65,7 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     npx @kovo-sh/cli@latest upgrade   (Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d)
+Upgrade:     kovo upgrade --help   (Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d)
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
@@ -102,14 +102,16 @@ Options:
     run: cmdUpgrade,
     help: `Usage: kovo upgrade [options]
 
-Upgrade an existing stack in place (run it as \`npx @kovo-sh/cli@latest upgrade\` to get the newest
-release). Refuses while a scan is running or queued, refreshes docker-compose.yml +
+Move the server of an existing stack to the version of this CLI. When it has that version already,
+the answer names the command that gets a newer Kovo for the way this one was installed.
+
+Refuses while a scan is running or queued, refreshes docker-compose.yml +
 docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
 the pinned server + worker images if they are missing, recreates the containers, and waits for
 /health.
 
 Options:
-  --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; also how you roll back)
+  --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
   --force           Upgrade even if scans are running (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)

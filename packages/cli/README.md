@@ -142,8 +142,19 @@ installed (in `remediation` with `--json`). It does not say whether there is a n
 use `@next` in place of `@latest` in the lines above.
 
 It checks the running server for active scans first and stops with exit code 1 if any are running or
-queued. Pass `--force` to upgrade anyway, which interrupts those scans. To roll back, run
-`kovo upgrade --tag <previous tag>`.
+queued. Pass `--force` to upgrade anyway, which interrupts those scans.
+
+To roll back, go back to the previous CLI, which brings its server along. `kovo upgrade --tag <previous tag>` does
+not do it: a CLI refuses a server of another version, and the running one stays as it is.
+
+```sh
+npx @kovo-sh/cli@<X.Y.Z> upgrade                        # when you run Kovo with npx
+npm install -g @kovo-sh/cli@<X.Y.Z> && kovo upgrade     # when you installed it globally
+kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kovo/cli (your data is kept)
+```
+
+If the newer Kovo changed the format of the database, the older server refuses to open it and does not start. Your
+data stays as it is: upgrade again to use it.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The
 check is one anonymous GitHub API request with a 1.5 s limit. It never changes the exit code and
@@ -153,8 +164,8 @@ stays silent when you are offline, use `--json`, run in CI, or pipe the output.
 
 - **Zero runtime dependencies.** The package uses only Node.js built-ins and has no install scripts.
 - **Pinned images.** Each CLI release pins `ghcr.io/kovo-sh/kovo` and `ghcr.io/kovo-sh/kovo-worker` to
-  the release tag it shipped with (`@kovo-sh/cli@X.Y.Z` runs `vX.Y.Z`). Pass `--tag` to use a
-  different tag.
+  the release tag it shipped with (`@kovo-sh/cli@X.Y.Z` runs `vX.Y.Z`). `--tag` takes
+  another tag only for an image of that same version.
 - **Isolation.** The `kovo` container never mounts `/var/run/docker.sock`. Worker containers are
   spawned only through `docker-socket-proxy` with `EXEC=0`, and `kovo doctor` checks this.
 - **Provenance.** Releases are published from GitHub Actions with npm Trusted Publishing (OIDC) and
