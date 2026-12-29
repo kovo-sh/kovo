@@ -27,6 +27,7 @@ import {
   labDown,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
+import { labAlias } from '../packages/cli/src/lab-engine.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/node-image.mjs'
 import { compose, resolveStackConfig } from '../packages/cli/src/stack-engine.mjs'
@@ -41,6 +42,8 @@ import {
 import { isLabName } from '../src/domain/lab-copies.ts'
 import { recordedLab } from '../src/server/runtime/lab-copy-gate/lab-record.ts'
 import { readSettings } from '../src/server/runtime/lab-copy-gate/settings.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { holdEnv } from './helpers/env-hold.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { fittingRunner } from './helpers/windows-command-line.ts'
@@ -209,6 +212,21 @@ for (const engine of ['wsl-kovo', 'kovo-vm', 'Kovo Colima profile'])
       .map(([name]) => name)
     assert.deepEqual(holders.sort(), ['docker-proxy', GATE])
   })
+
+test('the server finds the gate by the settings the switch adds to its service', async t => {
+  const k = kovo(t)
+  const without = (await k.run(UP)).up.model.services.kovo.environment
+  const given = (await k.run(UP, ON)).up.model.services.kovo.environment
+  const added = Object.fromEntries(Object.entries(given).filter(([name]) => !(name in without)))
+  const lab = labProjectName('/home/u/shop')
+  const origin = `http://${labAlias(lab, 'web')}:3000`
+  assert.deepEqual(labRunAttachScope(false, origin), { kind: 'no_lab' })
+  const held = holdEnv(added)
+  t.after(() => held[Symbol.dispose]())
+  assert.deepEqual(labRunAttachScope(false, origin), {
+    ...{ kind: 'installed_lab', origin, lab, gate: 'http://lab-copy-gate:7070/', reads: ['/'] },
+  })
+})
 
 test('the gate can read what it is given, and an empty record of labs', async t => {
   const k = kovo(t)

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { LAB_COPY_GATE_ENV } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { NODE, Rig, docker, inspect, named, skip } from './helpers/lab-copy-gate-rig.ts'
 import type { Lab, LabShape } from './helpers/lab-copy-gate-rig.ts'
@@ -104,7 +105,7 @@ describe('an installed lab with its gate and the server', { skip }, () => {
         ...[lab.network, rig.gate, rig.reachNetwork].flatMap(net => ['--network', net]),
         ...['--volume', `${REPO}:/kovo:ro`, '--volume', `${modules}:${modules}:ro`],
         ...['--env', 'HOME=/tmp', '--env', 'KOVO_ALLOW_LOCAL_LAB=1'],
-        ...['--env', `KOVO_LAB_COPY_GATE=${gate}`, '--workdir', '/kovo', NODE],
+        ...['--env', `${LAB_COPY_GATE_ENV}=${gate}`, '--workdir', '/kovo', NODE],
         ...['node', '/kovo/tests/helpers/installed-lab-driver.ts', origin],
       ],
       { stdio: ['pipe', 'pipe', 'inherit'] },
