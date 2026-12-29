@@ -68,58 +68,11 @@ jobs:
               exit 1
             fi
           fi
-          echo "worker_source_hash=$(git rev-parse --verify HEAD:worker)" >> "$GITHUB_ENV"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build kovo-worker:release-candidate (local only, no push)
-        uses: docker/build-push-action@v6
+      - name: Build and smoke-test candidate containers
+        uses: ./.github/actions/build-and-smoke
         with:
-          context: ./worker
-          file: ./worker/Dockerfile
-          platforms: linux/amd64
-          push: false
-          load: true
-          build-args: |
-            KOVO_WORKER_SOURCE_HASH=${{ env.worker_source_hash }}
-          tags: kovo-worker:release-candidate
-          cache-from: type=gha,scope=kovo-worker-amd64
-          sbom: false
-          provenance: false
-
-      - name: Build kovo:release-candidate (local only, no push)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: false
-          load: true
-          build-args: |
-            KOVO_WORKER_IMAGE=kovo-worker:release-candidate
-          tags: kovo:release-candidate
-          cache-from: |
-            type=gha,scope=kovo-server
-            type=gha,scope=kovo-amd64
-          sbom: false
-          provenance: false
-
-      - name: Smoke-test candidate worker image (UID 10001 + bridge handshake)
-        env:
-          KOVO_WORKER_IMAGE: kovo-worker:release-candidate
-        run: bash scripts/docker-smoke.sh
-
-      - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
-        # Same host AppArmor userns relaxation as release.yml's candidate-smoke job; the Chromium
-        # seccomp profile and its default-profile negative control stay intact.
-        run: |
-          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-
-      - name: Smoke-test candidate production kovo container (health, SSR + assets, CLI, 0-LLM scan E2E, real worker session)
-        run: bash scripts/docker-prod-smoke.sh --kovo-image kovo:release-candidate --worker-image kovo-worker:release-candidate
+          arch: amd64
 
       - name: Record candidate smoke result
         env:
