@@ -35,7 +35,7 @@ const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const IMAGE = 'node:24-bookworm-slim'
 
 const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
-  (await execFileAsync('docker', [...args], { signal })).stdout
+  (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
 
 const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
 if (REQUIRE_DOCKER) await raw(['image', 'inspect', '--format', 'ok', IMAGE])
