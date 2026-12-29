@@ -167,7 +167,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, fork, opId}',
+      'redirectLocationTemplate, fork, opId, surfacePath}',
     oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
@@ -187,7 +187,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
-      "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
+      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
       '[{op, origin, access, personas, refusedElsewhere}], ' +

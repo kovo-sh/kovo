@@ -5,13 +5,15 @@
 // The real CLI and the real runtimes over temp homes; every command is a fake (`helpers/kovo-machines.mjs`): no Docker, WSL, Colima
 // or network.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
+import { machineStandsStill, offSinceDown, runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
+import { markMachineOff } from '../packages/cli/src/runtime/own-machine.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -461,6 +463,58 @@ test(
     assert.equal((await older.ready()).engine, 'kovo-rootless-docker')
   },
 )
+
+test(
+  'Linux: of several Dockers of the user, only the recorded one counts, also while it does not answer',
+  { skip: process.platform !== 'linux' },
+  async t => {
+    const recorded = 'unix:///run/user/1000/docker.sock'
+    const pc = linux(t, { engine: 'docker', host: recorded })
+    /** The user's rootless Docker is off or on; the system's answers everywhere else. */
+    const detect = async isOn => {
+      const asked = []
+      const runner = async (cmd, argv, options) => {
+        const isDocker = [cmd, ...argv].some(arg => arg === 'docker')
+        if (!isDocker || !argv.includes('info')) return pc.ctx.runner(cmd, argv, options)
+        const host = options?.env?.DOCKER_HOST ?? null
+        asked.push(host)
+        if (host === recorded && !isOn) return failed('Cannot connect to the Docker daemon')
+        const folder = host === recorded ? '/home/ana/.local/share/docker' : '/var/lib/docker'
+        return ok(argv.some(arg => arg.includes('DockerRootDir')) ? `${folder}\n` : '29.0.0\n')
+      }
+      return { found: await runtimeFor({ ...pc.ctx, runner }, false).detect(), asked }
+    }
+    const on = await detect(true)
+    assert.deepEqual([on.found.kind, on.found.dockerHost], ['ready', recorded])
+    const off = await detect(false)
+    assert.equal(off.found.kind, 'missing', JSON.stringify(off.found))
+    assert.match(off.found.plan, /Docker that Kovo runs in does not answer/)
+    for (const { asked } of [on, off]) assert.deepEqual([...new Set(asked)], [recorded])
+  },
+)
+
+test('Linux: whether Kovo is off is said of the Kovo home that is asked about, not of the one of this shell', async t => {
+  const homedir = mkdtempSync(join(tmpdir(), 'kovo-homes-'))
+  t.after(() => rmSync(homedir, { recursive: true, force: true }))
+  const homeWith = engine => {
+    const home = join(homedir, engine)
+    const done = { status: 'done', at: '2026-12-29T10:00:00.000Z', details: {} }
+    const steps = { ...initialSetupState(0).steps, preflight: done, runtime: done }
+    saveSetupState(home, { ...initialSetupState(0), runtime: { setting: engine, engine }, steps })
+    return home
+  }
+  const homes = { vm: homeWith('vm'), native: homeWith('native') }
+  // `kovo down` stopped Kovo's virtual machine, and only the first home runs in it.
+  markMachineOff({ homedir })
+  for (const shell of Object.values(homes)) {
+    const ctx = createContext({
+      ...{ env: { KOVO_HOME: shell }, homedir, cwd: homedir, platform: 'linux' },
+      runner: async () => failed('no machine runs'),
+    })
+    for (const ask of [offSinceDown, machineStandsStill])
+      assert.deepEqual([await ask(ctx, homes.vm), await ask(ctx, homes.native)], [true, false])
+  }
+})
 
 test('kovo setup --help says how to move Kovo, and that its data does not move along', async () => {
   let said = ''

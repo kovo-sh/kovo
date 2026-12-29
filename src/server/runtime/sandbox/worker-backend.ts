@@ -378,6 +378,7 @@ export class LinuxWorkerBackend implements WorkerBackend {
   reclaimInactive() {
     return this.reclaiming ??= (async () => {
       try {
+        await this.core.removeRetained()
         // This workspace's containers in any state, except this process's own.
         const { owner } = this.core
         if (owner) {

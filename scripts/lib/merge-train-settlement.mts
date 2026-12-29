@@ -110,15 +110,25 @@ export function markLanded(
     readonly from?: readonly string[]
   } = {},
 ): boolean {
-  const reason = landedSha ? `landed ${landedSha}` : ''
+  return withQueue(file, (q, landed) => markLandedIn(q, landed, branch, sha, { landedSha, from }))
+}
+
+/** `markLanded` for a caller that already holds the queue flock (`q`, `landed`: its `withQueue` arguments). */
+export function markLandedIn(
+  q: TrainQueue,
+  landed: string[],
+  branch: string,
+  sha: string,
+  { landedSha, from }: { readonly landedSha: string; readonly from: readonly string[] },
+): boolean {
   // `landedSha` (the pushed landing tip) is the landing record red-revert maps first-parent history through.
   const patch: SettlePatch = {
     state: 'landed',
     status: 'MERGED',
-    reason,
+    reason: landedSha ? `landed ${landedSha}` : '',
     landedSha: landedSha || null,
   }
-  return withQueue(file, (q, landed) => settle(q, landed, branch, sha, patch, from))
+  return settle(q, landed, branch, sha, patch, from)
 }
 
 /** Per-attempt facts a terminal real verdict clears: `infraFaults` > 0 on a failed ticket means its LAST attempt was an

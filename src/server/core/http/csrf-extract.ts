@@ -80,6 +80,20 @@ export function csrfRequestHeaderOf(t: {
   return DEFAULT_CSRF_REQUEST_HEADER
 }
 
+/**
+ * A `<meta>` token only its generic `*token` name nominates (`token`, `api-token`): as likely an API or map key as an
+ * anti-forgery token, so every consumer sends it only when no double-submit cookie or other header carrier supplies one.
+ */
+export function isGenericMetaToken(t: {
+  readonly value: string
+  readonly sourceKind: string
+  readonly detectedName?: string
+}): boolean {
+  if (t.sourceKind !== 'meta' || t.detectedName === undefined) return false
+  const kind = classifyAntiForgeryFormField(t.detectedName, t.value)
+  return kind === 'generic_token' || kind === 'ordinal_token'
+}
+
 let csrfHtmlScanTruncationWarned = false
 
 /** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */
@@ -95,14 +109,6 @@ function boundedCsrfHtmlScanWindow(body: string): string {
   return body.slice(0, maxScanChars)
 }
 
-/** `<meta name>` wire names that carry the request anti-forgery token (exact, case-insensitive). */
-const ANTI_FORGERY_META_NAMES: Readonly<Record<string, true>> = {
-  'csrf-token': true,
-  'xsrf-token': true,
-  _csrf: true,
-  csrf_token: true,
-}
-
 /** The character-reference-decoded, trimmed value of attribute `name` on `token` (`null` when absent). */
 function attributeOf(token: HtmlToken, name: string): string | null {
   const raw = htmlAttributeOf(token, name)
@@ -113,38 +119,35 @@ function attributeOf(token: HtmlToken, name: string): string | null {
 const renderedTags = (tokens: readonly HtmlToken[], name: string): HtmlToken[] =>
   tokens.filter(t => t.kind === 'tag' && t.name === name && !t.inTemplate)
 
-/** First `<meta>` anti-forgery token (an exact `ANTI_FORGERY_META_NAMES` name) in the scanned HTML window. */
-function firstCsrfMeta(
-  tokens: readonly HtmlToken[],
-): Pick<CsrfBodyToken, 'value' | 'detectedName'> | null {
-  for (const tag of renderedTags(tokens, 'meta')) {
-    const name = attributeOf(tag, 'name')
-    if (!name || !Object.hasOwn(ANTI_FORGERY_META_NAMES, name.toLowerCase())) continue
-    const content = attributeOf(tag, 'content')
-    if (content) return { value: content, detectedName: name }
-  }
-  return null
+/** A harvested anti-forgery tag: its token plus whether the shared classifier read its name as canonical. */
+interface AntiForgeryTag {
+  readonly field: CsrfFormFieldToken
+  readonly canonical: boolean
 }
 
 /**
- * The anti-forgery form field in the scanned HTML window, classified by the shared `classifyAntiForgeryFormField` (the
- * same classifier the receipt kernel's token-absence veto reads): the first canonical field (any input type, any opaque
- * value — a UUID `_csrf` included) wins over every generic carrier. The generic fallback is the first `type="hidden"`
- * field whose final name segment is exactly `token` (`form_token`, `formToken`) with a non-ordinal value. Other hidden
- * inputs of the same `<form>` (single-use nonces) ride a real-browser capture replay verbatim, never guessed here by
- * name.
+ * First anti-forgery `<meta content>` / `<input value>` in the scanned HTML window, classified by the shared
+ * `classifyAntiForgeryFormField` (the same classifier the receipt kernel's token-absence veto reads): the first canonical
+ * tag (any input type, any opaque value — a UUID `_csrf` included) wins over every generic carrier. The generic fallback
+ * is the first tag whose final name segment is exactly `token` (`token`, `form_token`, `formToken`) with a non-ordinal
+ * value; a generic `<input>` must also be `type="hidden"`. Other hidden inputs of the same `<form>` (single-use nonces)
+ * ride a real-browser capture replay verbatim, never guessed here by name.
  */
-function firstHiddenCsrfField(tokens: readonly HtmlToken[]): CsrfFormFieldToken | null {
-  let generic: CsrfFormFieldToken | null = null
-  for (const tag of renderedTags(tokens, 'input')) {
+function firstAntiForgeryTag(
+  tokens: readonly HtmlToken[],
+  tagName: 'meta' | 'input',
+): AntiForgeryTag | null {
+  let generic: AntiForgeryTag | null = null
+  for (const tag of renderedTags(tokens, tagName)) {
     const name = attributeOf(tag, 'name')
-    const value = attributeOf(tag, 'value')
+    const value = attributeOf(tag, tagName === 'meta' ? 'content' : 'value')
     if (!name || !value) continue
-    const field = classifyAntiForgeryFormField(name, value)
-    if (field === 'canonical') return { value, detectedName: name }
-    if (field !== 'generic_token' || generic) continue
-    if (attributeOf(tag, 'type')?.toLowerCase() === 'hidden')
-      generic = { value, detectedName: name }
+    const kind = classifyAntiForgeryFormField(name, value)
+    const field = { value, detectedName: name }
+    if (kind === 'canonical') return { field, canonical: true }
+    if (kind !== 'generic_token' || generic) continue
+    if (tagName === 'meta' || attributeOf(tag, 'type')?.toLowerCase() === 'hidden')
+      generic = { field, canonical: false }
   }
   return generic
 }
@@ -263,7 +266,7 @@ export function extractFormActionCsrf(
 ): readonly CsrfFormActionToken[] {
   const byPath = new Map<string, CsrfFormActionToken>()
   for (const { contents, target } of sameOriginForms(mediaType, body, pageUrl)) {
-    const field = firstHiddenCsrfField(contents)
+    const field = firstAntiForgeryTag(contents, 'input')?.field
     if (!field || byPath.has(target.pathname)) continue
     byPath.set(target.pathname, { ...field, actionPath: target.pathname })
   }
@@ -271,19 +274,22 @@ export function extractFormActionCsrf(
 }
 
 /**
- * First CSRF token in an HTML (`<meta>`, else hidden `<input>`) or JSON (top-level / `data.*`) response body; an HTML
- * body's hidden `<input>` also rides separately as `formField`. HTML tags come from the WHATWG `html-wire-codec`
- * tokenizer (exact attribute names, character-reference-decoded values): markup inside comments, RCDATA / RAWTEXT
- * bodies or inert `<template>` content is never a carrier.
+ * First CSRF token in an HTML (`<meta>`, else hidden `<input>`; a canonical name in either beats a generic `*token`) or
+ * JSON (top-level / `data.*`) response body; an HTML body's hidden `<input>` also rides separately as `formField`.
+ * HTML tags come from the WHATWG `html-wire-codec` tokenizer (exact attribute names, character-reference-decoded
+ * values): markup inside comments, RCDATA / RAWTEXT bodies or inert `<template>` content is never a carrier.
  */
 export function extractCsrfFromBody(mediaType: string, body: string): CsrfBodyToken | null {
   if (!body) return null
   const lowerMedia = mediaType.toLowerCase()
   if (looksLikeHtml(mediaType, body)) {
     const tokens = htmlTokens(boundedCsrfHtmlScanWindow(body))
-    const formField = firstHiddenCsrfField(tokens)
-    const meta = firstCsrfMeta(tokens)
-    if (meta) return { ...meta, sourceKind: 'meta', ...(formField ? { formField } : {}) }
+    const input = firstAntiForgeryTag(tokens, 'input')
+    const formField = input?.field
+    const meta = firstAntiForgeryTag(tokens, 'meta')
+    // A generic `<meta name="api-token">` never displaces the page's canonical hidden field.
+    if (meta && (meta.canonical || !input?.canonical))
+      return { ...meta.field, sourceKind: 'meta', ...(formField ? { formField } : {}) }
     if (formField) return { ...formField, sourceKind: 'hidden_input', formField }
   }
   const looksJson = lowerMedia.includes('json') || /^\s*\{/.test(body)

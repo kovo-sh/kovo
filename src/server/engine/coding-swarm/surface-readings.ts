@@ -3,15 +3,18 @@
  * what `RunSurfaceAdapter` read off its own state at that moment; nothing is kept here.
  */
 import type {
+  ObservedMountFact,
   RunSurfaceSnapshot,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { SourceDirRow } from './board-frontier.ts'
 import type { UnreadSource, UnvisitedCodeGraph } from './code-graph-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
+import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
+import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 import type { RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
-import { unprovedOperationsOf, unprovedTallyOf } from './unproved-operations.ts'
+import { is2xx, unprovedOperationsOf, unprovedTallyOf } from './unproved-operations.ts'
 
 /** One moment of the run's surface, as its owner read it. */
 interface SurfaceReading {
@@ -21,6 +24,29 @@ interface SurfaceReading {
   readonly siblings: MethodSiblings
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
+}
+
+/**
+ * The distinct operations this run saw answered `2xx`, by the directory of a handler registered for them. A route the
+ * source spells without its mount counts by the mounted operation that answered, so both spellings are one.
+ */
+function servedByDir(
+  operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const served = new Map<string, Set<string>>()
+  for (const o of operations) {
+    if (o.handlers.length === 0) continue
+    const answered = [o, ...spellingsOf(o).flatMap(m => m.record ?? [])]
+      .filter(r => r.answers.some(a => a.phase !== 'prior_run' && is2xx(a.status)))
+      .map(r => placeOf(r.identity.origin, r.identity.operation.key))
+    if (answered.length === 0) continue
+    // `dirOf` drops the last path segment, and the `:line` with it.
+    for (const dir of new Set(o.handlers.map(dirOf)))
+      served.set(dir, new Set([...(served.get(dir) ?? []), ...answered]))
+  }
+  return served
 }
 
 /** The counts of `RunSurfaceAdapter.tally`. */
@@ -39,7 +65,12 @@ export function surfaceTallyOf({
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
   const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts))
-  const unreadSiblingDirs = unread?.siblingDirs ?? []
+  const siblingDirs = unread?.siblingDirs ?? []
+  const served = siblingDirs.length === 0 ? null : servedByDir(operations, mounts)
+  const unreadSiblingDirs = siblingDirs.map(d => ({
+    ...d,
+    served2xxRoutes: served?.get(d.dir)?.size ?? 0,
+  }))
   return {
     unproved,
     discovered: count(o => o.sources.length > 0),

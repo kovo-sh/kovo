@@ -41,6 +41,7 @@ import {
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveSwarmContextBudget } from '../engine/swarm-worker.ts'
 import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
+import { SLOW_WORKER_START } from '../runtime/sandbox/worker-create-wait.ts'
 import {
   resolvePoolMinContextWindow,
   resolveProviderRuntimePolicy,
@@ -343,6 +344,7 @@ export function bindPinnedRepoReviewer(
       reviewEvent(session, input.sandboxCloseFailedEvent, 'Reviewer sandbox close failed.', {
         errorName: err instanceof Error ? err.name : typeof err,
       }),
+    onSlowStart: () => reviewEvent(session, 'sandbox.slow_start', SLOW_WORKER_START, {}),
   })
   /** Code-graph and shell counts of this pass, recorded as one run event at close. */
   const graphCounts = new Map<string, number>()

@@ -154,6 +154,7 @@ function world(services) {
         model,
         recreate: false,
         seeded: new Set(),
+        place: { root: '/app-a', hostRoot: '/app-a' },
         ...more,
       },
     )

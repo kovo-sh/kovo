@@ -110,7 +110,11 @@ describe('surface readings', () => {
     const reading = { snapshot, siblings, unplaced: [], verbsSent }
     const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
     const tally = surfaceTallyOf({ ...reading, graph, unread: { siblingDirs, dirCount: 1 } })
-    assert.deepEqual(tally.unreadSiblingDirs, siblingDirs)
+    assert.deepEqual(
+      tally.unreadSiblingDirs,
+      siblingDirs.map(d => ({ ...d, served2xxRoutes: 0 })),
+      'the answered read has no handler there',
+    )
     assert.deepEqual(tally.openWork, {
       untriedWritesCount: 0,
       unreadSiblingsTotal: 2,

@@ -20,6 +20,7 @@ import {
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { SLOW_WORKER_START } from '../runtime/sandbox/worker-create-wait.ts'
 import { runHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
@@ -309,6 +310,7 @@ export function buildV9LiveSeam(
           onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
             error: err instanceof Error ? err.message : String(err),
           }),
+        onSlowStart: () => onEvent('v9.worker_shell_pool.slow_start', SLOW_WORKER_START, {}),
       })
     : null
 
@@ -399,6 +401,7 @@ export function buildV9LiveSeam(
     v9StatementJournal: session.statementJournal, // Council 2 M2: the run's DB statement journals (SQL containment)
     v9FsSentinel: session.fsSentinel, // where `kovo.mint('fsSentinel')` plants: the run's lab mount
     v9ForkUniverse: session.forkUniverse, // P5C: the run's lab fork universe (`kovo.fork` / a `kovo.sync` probe's twins)
+    v9LabCopy: session.labCopy, // the Root's `lab_copy` footer fact
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.

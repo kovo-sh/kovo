@@ -58,6 +58,8 @@ export interface WorkerShellPoolOptions {
   readonly capacity: number
   /** A session close that failed (the container is reaped by the backend's live-resource ledger); never silent. */
   readonly onCloseFailed: (error: unknown) => void
+  /** The engine takes longer than usual to create a session's container; called once per pool, however many wait. */
+  readonly onSlowStart: () => void
 }
 
 export interface WorkerShellPool {
@@ -91,6 +93,7 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
   let live = 0
   let created = 0
   let closed = false
+  let slowStartSaid = false
 
   const dispose = (session: Pick<WorkerShellSession, 'close'>): Promise<void> =>
     session.close().catch((error: unknown) => options.onCloseFailed(error))
@@ -107,6 +110,11 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
         ...(options.reposDir ? { reposDir: options.reposDir } : {}),
         ...(mounts?.kind === 'sticky' ? { scratchDir: mounts.scratchDir } : {}),
         ...(mounts ? { sharedDir: mounts.sharedDir } : {}),
+        onSlowStart: () => {
+          if (slowStartSaid) return
+          slowStartSaid = true
+          options.onSlowStart()
+        },
       },
     )
     if (signal.aborted) {

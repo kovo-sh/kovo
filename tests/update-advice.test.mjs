@@ -183,6 +183,7 @@ async function helperHint(t, ctx, attempt, { stderr = '', stopped = null, log = 
       lab: async args =>
         args.includes('ps') ? ok(stopped === null ? '' : JSON.stringify(row)) : ok(log),
       up: await failedUpAnswer(stderr, 'p', model),
+      saved: null,
       boot: { project: 'p', before: { kind: 'known', rows: [] } },
       secrets: { lab: [], clerk: [], clerkFrom: '' },
       signIn: { kind: 'on' },

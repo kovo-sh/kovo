@@ -402,8 +402,9 @@ test('a session closing mid-freeze removes S_0 only after the blocked VACUUM INT
   const h = await harness(t, 'attach')
   writeFileSync(join(h.shimDir, 'gate-freeze'), '')
   await h.session(
-    sourceOf('llm', async () => {
+    sourceOf('llm', async session => {
       await until(() => h.calls().some(isFreeze), 'the blocked S_0 freeze')
+      assert.equal(session.labCopy.state().kind, 'preparing', 'the Root is told while S_0 freezes')
       // The blocked engine call is released a little after close (or killed by teardown, whichever comes first).
       setTimeout(() => rmSync(join(h.shimDir, 'gate-freeze'), { force: true }), 200).unref()
     }),
@@ -466,6 +467,7 @@ test('pause / resume: a second session on the same run id prewarms and forks aga
             .some(e => e.kind === 'fork_prewarm.ready'),
         'the second session ready standby',
       )
+      assert.deepEqual(session.labCopy.state(), { kind: 'idle' }, 'a ready copy is no longer told')
       return turnOneFork(h, session)
     }),
   )
@@ -498,7 +500,16 @@ test('no wasted prewarm: a --no-llm session and a remote target never freeze nor
   assert.deepEqual(kindsOf(attached, 'fork_prewarm.'), [], '--no-llm: no prewarm at all')
 
   const remote = await harness(t, 'remote')
-  await remote.session(sourceOf('llm', async () => 'settled'))
+  const offLab = await remote.session(
+    sourceOf('llm', async session => {
+      await until(
+        () => kindsOf(remote, 'fork_prewarm.').includes('fork_prewarm.unavailable'),
+        'the refused prewarm',
+      )
+      return session.labCopy.state()
+    }),
+  )
+  assert.deepEqual(offLab, { kind: 'idle' }, 'a remote target prepares no copy')
   assert.deepEqual(remote.calls(), [], 'a remote target makes no engine call')
 })
 

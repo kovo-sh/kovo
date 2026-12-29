@@ -97,7 +97,11 @@ async function lab(t: TestContext, store: object, volumes: object = {}) {
       { now: Date.now },
       {
         ...{ attempt, engine, boot, lab: compose, override, model, recreate: false },
-        ...{ deadline: Date.now() + 120_000, seeded: new Set() },
+        ...{
+          deadline: Date.now() + 120_000,
+          seeded: new Set(),
+          place: { root: dir, hostRoot: dir },
+        },
       },
     )
   }

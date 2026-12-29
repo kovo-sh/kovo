@@ -31,7 +31,8 @@ const OK: ShellExecResult = {
 
 interface Opened {
   readonly id: string
-  readonly options: WorkerSessionOptions
+  /** What the session is opened with, apart from the slow-start callback every open carries. */
+  readonly options: Omit<WorkerSessionOptions, 'onSlowStart'>
   closed: number
 }
 
@@ -39,7 +40,8 @@ interface Opened {
 function fakeBackend(shape: { closeFails?: boolean } = {}) {
   const opened: Opened[] = []
   const backend: WorkerShellBackendPort = {
-    async openSession(id, _signal, options) {
+    async openSession(id, _signal, { onSlowStart, ...options }) {
+      assert.equal(typeof onSlowStart, 'function')
       const rec: Opened = { id, options, closed: 0 }
       opened.push(rec)
       const close = async () => {
@@ -63,6 +65,7 @@ function pool(
     reposDir: '/host/repos',
     capacity: 1,
     onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
+    onSlowStart: () => undefined,
     ...extra,
   })
 }

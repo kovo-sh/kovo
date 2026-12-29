@@ -54,7 +54,7 @@ const UNREAD = [
   'modules/Billing/Refund.php',
 ]
 const FINISH = { disposition: 'verified', summary: 'done' }
-const SEALED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 
 const opOf = (op: string) => {
@@ -196,8 +196,8 @@ describe('open_work', () => {
     assert.equal(s.openWork, counts)
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
     assert.deepEqual(s.unreadSiblingDirs, [
-      { dir: 'modules/Accounts/', unreadCount: 1, sample: UNREAD[0] },
-      { dir: 'modules/Billing/', unreadCount: 2, sample: UNREAD[1] },
+      { dir: 'modules/Accounts/', unreadCount: 1, sample: UNREAD[0], served2xxRoutes: 1 },
+      { dir: 'modules/Billing/', unreadCount: 2, sample: UNREAD[1], served2xxRoutes: 1 },
     ])
     assert.deepEqual(await finish(), { kind: 'finished', ...FINISH }, 'a fact, never a gate')
   })
@@ -233,6 +233,65 @@ describe('open_work', () => {
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), 'unread_dirs=1')
     read('lib/b.php')
     assert.equal(renderOpenWorkCounts(adapter.tally().openWork), null)
+  })
+})
+
+describe('served2xxRoutes', () => {
+  const [ACCOUNTS, BILLING] = ['modules/Accounts/', 'modules/Billing/']
+  const servedOf = async (s: Awaited<ReturnType<typeof rootOver>>) =>
+    (await s.summary()).unreadSiblingDirs.map(d => [d.dir, d.served2xxRoutes])
+  const register = (s: Awaited<ReturnType<typeof rootOver>>) =>
+    s.register([
+      'GET /accounts modules/Accounts/AccountController.php:3',
+      'GET /users modules/Billing/InvoiceController.php:3',
+    ])
+
+  it('counts an operation answered under a served mount once, whoever it answered', async t => {
+    const s = await rootOver(t)
+    register(s)
+    s.adapter.seedServedSpecDocuments([{ bodyDigest: 'spec-0', mount: '/api' }])
+    s.answer('GET /accounts', 'mia', 404)
+    s.answer('GET /users', 'mia', 404)
+    const before = s.progress()
+    assert.deepEqual(await servedOf(s), [
+      [ACCOUNTS, 0],
+      [BILLING, 0],
+    ])
+    s.answer('GET /api/users', 'mia', 200)
+    const joined = [
+      [ACCOUNTS, 0],
+      [BILLING, 1],
+    ]
+    assert.deepEqual(await servedOf(s), joined, 'path order, the unserved directory first')
+    s.answer('GET /api/users', 'max', 200)
+    assert.deepEqual(await servedOf(s), joined)
+    s.register(['GET /api/users modules/Billing/InvoiceController.php:3'])
+    assert.deepEqual(await servedOf(s), joined, 'both spellings of one route are one operation')
+    for (const line of [before, s.progress()]) {
+      assert.ok(line.includes(' open_work(unread_siblings=3 in 2 dirs)'), line)
+      assert.doesNotMatch(line, /served2xx|modules/)
+    }
+  })
+
+  it('stays 0 without an answer, on a 404, and on a 2xx no observed mount joins', async t => {
+    const s = await rootOver(t)
+    register(s)
+    const none = [
+      [ACCOUNTS, 0],
+      [BILLING, 0],
+    ]
+    assert.deepEqual(await servedOf(s), none, 'nothing sent')
+    s.answer('GET /accounts', 'mia', 404)
+    s.answer('GET /users', 'mia', 404)
+    s.answer('GET /api/users', 'mia', 200)
+    assert.deepEqual(await servedOf(s), none, 'the app named no mount')
+  })
+
+  it('is defined in the wait_for_workers description, with what 0 means', () => {
+    assert.match(
+      WAIT_FOR_WORKERS_PI_TOOL.description,
+      /served2xxRoutes: .*; 0: no 2xx answer was joined to the directory, never proof that it is unserved\)/,
+    )
   })
 })
 

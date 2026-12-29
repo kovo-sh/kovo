@@ -228,11 +228,16 @@ describe('introspect-first lab DB discovery', () => {
   })
 })
 
-describe('a fork that left out the private SQLite of a sidecar', () => {
+describe('a fork that left out the private SQLite of a sidecar or of its primary', () => {
   const SIDECAR_GAP: LabDbGap = {
     permanence: 'standing',
     reason: 'sibling_private_sqlite_unobserved',
     detail: 'sqlite@555555555555: /state/s.db',
+  }
+  const PRIMARY_GAP: LabDbGap = {
+    permanence: 'standing',
+    reason: 'primary_sqlite_unobserved',
+    detail: 'sqlite@aaaaaaaaaaaa: /srv/app-a/libs/captcha.sq3',
   }
   /** A fork's port as a run binds it, over the clone of its one database server. */
   const forkPort = (gaps: readonly LabDbGap[]) => {
@@ -253,25 +258,26 @@ describe('a fork that left out the private SQLite of a sidecar', () => {
   const targets = [{ table: 'invoices', pk: '1', owner: null }]
   const ownership = { personas: [] }
 
-  test('refuses every whole-lab read by that name, and answers the ones its server holds', async () => {
-    const port = forkPort([SIDECAR_GAP])
-    const named = `sibling_private_sqlite_unobserved: ${SIDECAR_GAP.detail}`
-    const reason = `database_unverified; ${named}`
-    assert.deepEqual(await port.captureScope(signal), { kind: 'refused', reason })
-    assert.deepEqual(await port.scanGrantRows(0, signal), { kind: 'refused', reason })
-    const digest = await port.digestScope(signal)
-    assert.ok(digest.kind !== 'attested', JSON.stringify(digest))
-    assert.deepEqual([digest.reason, digest.detail], ['database_unverified', named])
+  for (const gap of [SIDECAR_GAP, PRIMARY_GAP])
+    test(`refuses every whole-lab read by ${gap.reason}, and answers the ones its server holds`, async () => {
+      const port = forkPort([gap])
+      const named = `${gap.reason}: ${gap.detail}`
+      const reason = `database_unverified; ${named}`
+      assert.deepEqual(await port.captureScope(signal), { kind: 'refused', reason })
+      assert.deepEqual(await port.scanGrantRows(0, signal), { kind: 'refused', reason })
+      const digest = await port.digestScope(signal)
+      assert.ok(digest.kind !== 'attested', JSON.stringify(digest))
+      assert.deepEqual([digest.reason, digest.detail], ['database_unverified', named])
 
-    const captured = await port.capture(targets, ownership, signal)
-    assert.equal(captured.capture.kind, 'complete', JSON.stringify(captured.capture))
-    const planted = await port.capturePlant(0, targets, ownership, signal)
-    assert.equal(planted.capture.kind, 'complete', JSON.stringify(planted.capture))
-    // A table no verified database holds may be the sidecar's.
-    const elsewhere = [{ table: 'grants', pk: '1', owner: null }]
-    const missing = await port.capture(elsewhere, ownership, signal)
-    assert.deepEqual(missing.capture, { kind: 'refused', reason })
-  })
+      const captured = await port.capture(targets, ownership, signal)
+      assert.equal(captured.capture.kind, 'complete', JSON.stringify(captured.capture))
+      const planted = await port.capturePlant(0, targets, ownership, signal)
+      assert.equal(planted.capture.kind, 'complete', JSON.stringify(planted.capture))
+      // A table no verified database holds may be in the file left out.
+      const elsewhere = [{ table: 'grants', pk: '1', owner: null }]
+      const missing = await port.capture(elsewhere, ownership, signal)
+      assert.deepEqual(missing.capture, { kind: 'refused', reason })
+    })
 
   test('clean twin: a fork that left nothing out reads its whole lab', async () => {
     const port = forkPort([])

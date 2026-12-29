@@ -11,6 +11,8 @@
  * - Beside a server DB, a SQLite file is left out only when fresh inspects prove its container shares no mount and no
  *   network namespace with the primary; a shared, joined or unreadable one stays ambiguous. One the primary may dial is
  *   left out as a standing gap (pmr-7bc3a8fd2a43: its grants would be missing from a read of the whole lab).
+ * - Beside a server DB, the primary's own SQLite file is left out as a standing gap too, unless it or a journal of it is on
+ *   a host bind the primary may write or on a mount the engine does not describe. Without a server DB it is the fork's DB.
  * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
  *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
@@ -367,6 +369,15 @@ const unobserved = (file: string): LabDbGap => ({
   detail: `sqlite@${'5'.repeat(12)}: ${file}`,
 })
 
+/** The standing gap of the primary's own SQLite `file`. */
+const ownUnobserved = (file: string): LabDbGap => ({
+  ...{ permanence: 'standing', reason: 'primary_sqlite_unobserved' },
+  detail: `sqlite@${'a'.repeat(12)}: ${file}`,
+})
+const selectsWithout = (gaps: readonly LabDbGap[], server: DbConnection) => ({
+  ...{ kind: 'selected', sql: { kind: 'sql', connections: [server], gaps } },
+})
+
 test('beside a server DB, SQLite private to an unrelated sidecar is no candidate of the fork', async () => {
   const mariadb: DbConnection = { ...LIVE, engine: 'mariadb' }
   const byName: DbConnection = { ...SIDECAR_DB, container: SIDECAR.name, file: '/state/t.db' }
@@ -425,10 +436,11 @@ test('beside a server DB, SQLite of a service the primary can dial is left out a
     const byName: DbConnection = { ...SIDECAR_DB, container: SIDECAR.name, file: '/state/t.db' }
     const { selection } = await selectedBeside([SIDECAR_DB, LIVE, byName], sidecar, app)
     assert.deepEqual(selection, expected, what)
-    // The primary's own SQLite file beside them is still one database too many.
+    // The primary's own SQLite file beside them is a gap of its own.
     const ofApp: DbConnection = { ...SIDECAR_DB, container: PRIMARY.id }
     const mixed = await selectedBeside([LIVE, ofApp, SIDECAR_DB], sidecar, app)
-    assert.deepEqual(mixed.selection, AMBIGUOUS, what)
+    const both = [ownUnobserved('/state/s.db'), unobserved('/state/s.db')]
+    assert.deepEqual(mixed.selection, selectsWithout(both, LIVE), what)
   }
   // A gap beside no database at all never reads as a stack without one.
   assert.deepEqual(selectForkDbConnections({ conns: [], gaps }), AMBIGUOUS)
@@ -541,7 +553,77 @@ test('beside a server DB, SQLite of a container the engine does not settle stays
   assert.deepEqual((await selectedBeside([LIVE, SIDECAR_DB], apart, renamed)).selection, AMBIGUOUS)
 })
 
-test("the primary's own SQLite, and SQLite without a server DB, are candidates as before", async () => {
+const CAPTCHA = '/srv/app-a/libs/captcha.sq3'
+const ownSqlite = (container: string, file = CAPTCHA): DbConnection => ({
+  ...{ engine: 'sqlite', container, file },
+})
+const mountAt = (Type: string, Destination: string | undefined, RW?: boolean) => ({
+  ...{ Type, Name: 'app-data', Source: '/srv/host', Destination, RW },
+})
+const selectedWithMounts = async (conns: readonly DbConnection[], mounts: unknown) =>
+  (await selectedBeside(conns, null, inspectedAs(PRIMARY, 'app-a_default', mounts))).selection
+
+test('beside a server DB, SQLite the primary alone holds is left out as a standing gap', async () => {
+  const mariadb: DbConnection = { ...LIVE, engine: 'mariadb' }
+  const left = [ownUnobserved(CAPTCHA)]
+  for (const server of [LIVE, mariadb])
+    for (const mounts of [
+      null,
+      [],
+      // Mounts beside the file, and one whose path only starts with the same letters.
+      [mountAt('bind', '/srv/app-a/lib', true), mountAt('bind', '/srv/app-a/libs/x', true)],
+      [mountAt('bind', '/srv/app-a', false)],
+      [mountAt('volume', '/srv/app-a/libs/', true)],
+      [mountAt('tmpfs', '/srv/app-a/libs', true)],
+      // The deepest mount holds the file, whichever the engine lists first.
+      [mountAt('bind', '/srv', true), mountAt('volume', '/srv/app-a', true)],
+      [mountAt('volume', '/srv/app-a', true), mountAt('bind', '/srv', true)],
+    ]) {
+      const conns = [ownSqlite(PRIMARY.id), server, ownSqlite(PRIMARY.name)]
+      const selection = await selectedWithMounts(conns, mounts)
+      assert.deepEqual(selection, selectsWithout(left, server), JSON.stringify(mounts))
+    }
+})
+
+test('beside a server DB, SQLite of the primary the host may share stays ambiguous', async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  for (const mounts of [
+    [mountAt('bind', '/srv/app-a', true)],
+    [mountAt('bind', '/srv/app-a')],
+    [mountAt('bind', '/', true)],
+    [mountAt('bind', CAPTCHA, true)],
+    ...['-wal', '-shm', '-journal'].map(end => [mountAt('bind', `${CAPTCHA}${end}`, true)]),
+    [mountAt('volume', '/srv', true), mountAt('bind', '/srv/app-a/libs', true)],
+    [mountAt('other', '/srv/app-a', false)],
+    // A mount that names no place in the container may hold the file.
+    [mountAt('volume', undefined, true)],
+    [mountAt('volume', 'srv/app-a', true)],
+    [mountAt('volume', '', true)],
+    'none',
+  ]) {
+    const selection = await selectedWithMounts([LIVE, ownSqlite(PRIMARY.id)], mounts)
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify(mounts))
+  }
+  for (const file of ['srv/captcha.sq3', '/srv/../data/captcha.sq3', '/srv//captcha.sq3'])
+    assert.deepEqual(
+      await selectedWithMounts([LIVE, ownSqlite(PRIMARY.id, file)], []),
+      AMBIGUOUS,
+      file,
+    )
+  const unread = await selectedBeside([LIVE, ownSqlite(PRIMARY.id)], null, null)
+  assert.deepEqual(unread.selection, AMBIGUOUS)
+})
+
+test('without a server DB, SQLite of the primary is the DB of the fork, with no gap', async () => {
+  for (const container of [PRIMARY.id, PRIMARY.name]) {
+    const own = ownSqlite(container)
+    const { selection, calls } = await selectedBeside([own], null)
+    assert.deepEqual(selection, selects(own))
+    assert.deepEqual(calls, [], 'nothing is inspected without a server DB')
+  }
+})
+
+test('SQLite without a server DB, or in a container named by a short id, is a candidate as before', async () => {
   const joined = inspectedAs(SIDECAR, `container:${PRIMARY.id}`, [])
   const apart = inspectedAs(SIDECAR, 'bridge', [])
   for (const sidecar of [joined, apart]) {
@@ -553,8 +635,6 @@ test("the primary's own SQLite, and SQLite without a server DB, are candidates a
     const own: DbConnection = { engine: 'sqlite', container, file: '/data/app.db' }
     const other: DbConnection = { ...own, file: '/data/b.db' }
     const ambiguous: readonly (readonly DbConnection[])[] = [
-      [LIVE, own],
-      [LIVE, own, SIDECAR_DB],
       [own, other],
       [own, SIDECAR_DB],
     ]

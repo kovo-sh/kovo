@@ -10,11 +10,13 @@ import {
   redactCredentialText,
   redactSecretQueryParams,
 } from '../../../../secret-redaction.ts'
+import { forPlaces, jsonText } from '../../../core/json/json-walk.ts'
 import {
   decodeUrlValue,
   encodeAroundPlaceholders,
   redactExportJson,
 } from '../../../core/redact/redact-export.ts'
+import { rebuildJson } from '../../../core/redact/redact-heuristic.ts'
 import {
   redactExactValues,
   redactExportText,
@@ -42,6 +44,15 @@ const ADDRESS_PARTS = /([?&#])/
 /** JSON's own words are never a secret, whatever their name (`"password_set": true`). */
 const isJsonWord = (value: string): boolean =>
   value === 'true' || value === 'false' || value === 'null'
+
+/** `work` done once for each text: a nested document has the same few keys at every level. */
+function remembered<T>(work: (text: string) => T): (text: string) => T {
+  const done = new Map<string, T>()
+  return text => {
+    if (!done.has(text)) done.set(text, work(text))
+    return done.get(text)!
+  }
+}
 
 // @syntactic-regex: wire-grammar form field nesting `user[password]` and JSON paths `user.password` — splits, never matches words
 const NAME_PARTS = /[.[\]]+/
@@ -106,18 +117,23 @@ export function redactorOf(
       REDACTED,
     )
 
-  const isSecretName = (part: string): boolean =>
-    isCredentialFieldName(part) ||
-    Object.values(redactExportJson({ [part]: 'v' }, policy, null))[0] !== 'v'
+  const isSecretName = remembered(
+    (part: string): boolean =>
+      isCredentialFieldName(part) ||
+      Object.values(redactExportJson({ [part]: 'v' }, policy, null))[0] !== 'v',
+  )
+  const partsOf = (name: string): string[] => name.split(NAME_PARTS).filter(Boolean)
+  const isInSecret = forPlaces(false, (isIn, key) => isIn || partsOf(key).some(isSecretName))
 
   const hides = ({ place, name, value }: SentValue): boolean => {
     if (value === '') return false
+    if (typeof name !== 'string') return !isJsonWord(value) && isInSecret(name)
     if (place === 'header' && redactHeaders({ [name]: value })[name] === value) {
       // The public marker Kovo sends as a wrong credential is no secret.
       if (redactHeaders({ [name]: 'v' })[name] !== 'v') return false
     }
     // `user[password]` and `user.password` hold a password as `password` does.
-    const parts = place === 'header' ? [name] : name.split(NAME_PARTS).filter(Boolean)
+    const parts = place === 'header' ? [name] : partsOf(name)
     if (place === 'query' || place === 'form')
       if (parts.some(part => redactSecretQueryParams(`?${part}=v`).endsWith(REDACTED))) return true
     return !isJsonWord(value) && parts.some(isSecretName)
@@ -141,16 +157,16 @@ export function redactorOf(
     return clean([path.split('/').map(known).join('/'), ...pairs].join(''))
   }
 
-  const jsonOf = (value: unknown, path: readonly string[]): unknown => {
-    if (Array.isArray(value)) return value.map((item, i) => jsonOf(item, [...path, String(i)]))
-    if (value !== null && typeof value === 'object')
-      return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [clean(key), jsonOf(item, [...path, key])]),
-      )
-    const text = String(value)
-    const shown = shownValue({ place: 'json', name: path.join('.'), value: text })
-    return shown === text ? value : shown
-  }
+  const jsonOf = (document: unknown): unknown =>
+    rebuildJson(document, {
+      key: remembered(clean),
+      leaf: (value, name) => {
+        const text = String(value)
+        const shown = shownValue({ place: 'json', name, value: text })
+        return shown === text ? value : shown
+      },
+      entry: () => 'walk',
+    })
 
   const bodyText = (raw: string, request: RecordedRequest): string => {
     const body = bodyOf(request.headers, raw)
@@ -173,8 +189,8 @@ export function redactorOf(
         return out + rest
       }
       case 'json': {
-        const shown = JSON.stringify(jsonOf(body.document, []))
-        return shown === JSON.stringify(body.document) ? raw : shown
+        const shown = jsonText(jsonOf(body.document))
+        return shown === jsonText(body.document) ? raw : shown
       }
       case 'text':
         return known(raw)

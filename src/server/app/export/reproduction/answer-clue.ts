@@ -1,28 +1,52 @@
 /** What a reader looks for in an answer: the one place where it differs from an earlier answer, or gives back what was sent. */
 import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import { htmlDomTokens } from '../../../core/http/html-dom-codec.ts'
+import {
+  isContainer,
+  jsonPathOf,
+  type JsonPlace,
+  walkJson,
+  WHOLE_DOCUMENT,
+} from '../../../core/json/json-walk.ts'
+
+/** The name of a value: in a JSON document the place it stands in. */
+export type ValueName = string | JsonPlace
+
+export const nameText = (name: ValueName): string =>
+  typeof name === 'string' ? name : jsonPathOf(name)
 
 /** One value an answer shows, and where. */
 export interface AnswerPiece {
-  readonly place: string
+  readonly place: ValueName
   readonly value: string
 }
 
-/** Every scalar of a JSON document with its path (`items.0.name`). */
-export function jsonLeavesOf(value: unknown, path = ''): AnswerPiece[] {
-  if (value !== null && typeof value === 'object')
-    return Object.entries(value).flatMap(([key, v]) =>
-      jsonLeavesOf(v, path === '' ? key : `${path}.${key}`),
-    )
-  return [{ place: path, value: String(value) }]
+/** Every scalar of a JSON document with its place. */
+export function jsonLeavesOf(document: unknown): { place: JsonPlace; value: string }[] {
+  if (!isContainer(document)) return [{ place: WHOLE_DOCUMENT, value: String(document) }]
+  const leaves: { place: JsonPlace; value: string }[] = []
+  walkJson(document, WHOLE_DOCUMENT, (key, value, around) => {
+    const place = { around, key }
+    if (isContainer(value)) return place
+    leaves.push({ place, value: String(value) })
+    return null
+  })
+  return leaves
+}
+
+/** `undefined`: it is not JSON. */
+export const parsedJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
 }
 
 function piecesOf(answer: string): readonly AnswerPiece[] {
-  try {
-    return jsonLeavesOf(JSON.parse(answer))
-  } catch {
-    // Not JSON: read it as a page. A plain text is one run of text there.
-  }
+  const document = parsedJson(answer)
+  if (document !== undefined) return jsonLeavesOf(document)
+  // Not JSON: read it as a page. A plain text is one run of text there.
   return htmlDomTokens(answer).tokens.flatMap((token): AnswerPiece[] => {
     const attributes = (): AnswerPiece[] =>
       token.kind === 'startTag' || token.kind === 'rawText'
@@ -42,7 +66,7 @@ function piecesOf(answer: string): readonly AnswerPiece[] {
 /** One value of an answer, and every place that shows it: its name says whether it is a secret. */
 export interface AnswerValue {
   readonly value: string
-  readonly places: readonly string[]
+  readonly places: readonly ValueName[]
 }
 
 function valuesOf(answer: string): readonly AnswerValue[] {
@@ -85,8 +109,12 @@ export function answerChangeOf(
 ): AnswerChange {
   if (answer === earlier) return { kind: 'same' }
   const [here, there] = [valuesOf(answer), valuesOf(earlier)]
-  const fresh = here.filter(v => !there.some(t => t.value === v.value))
-  const gone = there.filter(v => !here.some(h => h.value === v.value))
+  const missingIn = (other: readonly AnswerValue[]): ((v: AnswerValue) => boolean) => {
+    const values = new Set(other.map(v => v.value))
+    return v => !values.has(v.value)
+  }
+  const fresh = here.filter(missingIn(there))
+  const gone = there.filter(missingIn(here))
   const echoing = fresh.filter(v => sent.some(s => holdsValue(v.value, s)))
   const [value, ...others] = echoing.length === 1 ? echoing : fresh
   if (value === undefined || others.length > 0) return { kind: 'several' }

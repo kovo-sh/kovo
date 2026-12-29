@@ -26,7 +26,7 @@ import { composeErrorTeller, hidingInBuildLine, isBuildLog } from './compose-err
 import { composeHiding, quotableSecrets } from './compose-secrets.mjs'
 import { dotenvEntries, dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
-import { refusedContainer, refusedPort } from './lab-boot-diagnostics.mjs'
+import { lostMount, refusedContainer, refusedPort } from './lab-boot-diagnostics.mjs'
 import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
@@ -235,7 +235,8 @@ function refusal(result, hidden, project, model) {
     : refusedContainer(result.stderr, project, model)
   if (refused.kind === 'none' || model === undefined) return { kind: 'none', port: null }
   const collidedIn = collidedVolume(project, model, refused.error)
-  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error), collidedIn }
+  const said = { port: refusedPort(model, refused.error), collidedIn, lostMount: lostMount(refused.error) }
+  return { ...refused, error: hidden(refused.error), ...said }
 }
 
 /**

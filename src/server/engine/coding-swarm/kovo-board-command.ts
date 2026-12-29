@@ -9,6 +9,7 @@ import { isExactOperation } from '../../core/url/exact-operation.ts'
 import {
   parseSourceOperationKey,
   splitLeadOperationKey,
+  withSpelledVariant,
 } from '../../core/url/lead-operation-key.ts'
 import {
   leadStateLabel,
@@ -468,7 +469,7 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       const named = parseSourceOperationKey(value)
       if (named === null)
         return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
-      route = named
+      route = withSpelledVariant(named, value)
       routePath = splitLeadOperationKey(value).path
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'

@@ -133,11 +133,12 @@ describe('credentials/ holds first-party source and secret data', () => {
 })
 
 describe('only a confirmation or a refutation settles an operation', () => {
-  const reject = (reasonCode: string) =>
-    ({ confirmed: false, oracle: 'cross_tenant_read', reasonCode }) as Parameters<
-      typeof recordProveVerdict
-    >[1]
-  const unprovedAfter = (reasonCode: string): number => {
+  const reject = (reasonCode: string, fact: object | null) =>
+    ({
+      ...{ confirmed: false, oracle: 'cross_tenant_read', reasonCode },
+      ...(fact === null ? {} : { rejectionFacts: { witness: { kind: 'typed_fact', fact } } }),
+    }) as Parameters<typeof recordProveVerdict>[1]
+  const unprovedAfter = (reasonCode: string, fact: object | null = null): number => {
     const r = verdictRecorder({ origin: TARGET, actor: 'bob', n: 1 })
     r.ledger.recordDiscovery({
       source: 'source_attested',
@@ -145,13 +146,14 @@ describe('only a confirmation or a refutation settles an operation', () => {
       method: 'GET',
       path: '/api/o0/items',
     })
-    r.record(reject(reasonCode), 0)
+    r.record(reject(reasonCode, fact), 0)
     assert.equal(r.proofsOf(0).length, 1, `${reasonCode} is recorded`)
     const checkpoint = JSON.parse(JSON.stringify(surfaceCheckpointOf(r.ledger.snapshot())))
     assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'loaded')
     for (const verdict of [
       { kind: 'kernel_judged', outcome: 'confirmed' },
       { kind: 'host_unarmed', outcome: 'enforced_control' },
+      { kind: 'policy_sealed', outcome: 'enforced_control' },
     ]) {
       checkpoint.operations[0].proofs[0].verdict = verdict
       assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'invalid', verdict.kind)
@@ -176,13 +178,27 @@ describe('only a confirmation or a refutation settles an operation', () => {
       'not_applicable',
       'terminal_oracle_rejected',
       'baseline_already_authorized',
+      'effect_policy_open',
     ])
       assert.equal(unprovedAfter(code), 1, code)
   })
 
-  test('clean twin: a refutation closes it, and so does an effect sealed for the policy review', () => {
-    const codes = ['public_operation_veto', 'actor_role_not_below_required', 'effect_policy_open']
-    for (const code of codes) assert.equal(unprovedAfter(code), 0, code)
+  test('clean twin: a refutation closes it', () => {
+    for (const code of ['public_operation_veto', 'actor_role_not_below_required'])
+      assert.equal(unprovedAfter(code), 0, code)
+  })
+
+  test('an open policy closes it only beside the host fact that its effect is sealed for the review', () => {
+    const sealed = { kind: 'policy_effect_sealed', effect: 'disclosure' }
+    const role = (wireEffectSealed: boolean) => ({ kind: 'role_premise_gap', wireEffectSealed })
+    assert.equal(unprovedAfter('effect_policy_open', sealed), 0)
+    assert.equal(unprovedAfter('effect_policy_open', role(true)), 0)
+    assert.equal(unprovedAfter('effect_policy_open', role(false)), 1)
+    assert.equal(
+      unprovedAfter('enforced_control', sealed),
+      1,
+      'the seal speaks for an open policy alone',
+    )
   })
 
   test('a confirmation is judged only with its receipt', () => {

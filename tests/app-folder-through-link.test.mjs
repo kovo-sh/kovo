@@ -19,7 +19,7 @@ function computer(t) {
   const h = harness(t)
   // The real choice of a folder, not the harness's fixed one.
   Object.assign(h.setup, { resolveChoice: undefined, listCandidates: undefined })
-  h.setup.stopLab = async (_ctx, _docker, _home, project) => {
+  h.setup.restLab = async (_ctx, _docker, _home, project) => {
     h.calls.push(`stop_lab:${project}`)
     return { kind: 'stopped' }
   }

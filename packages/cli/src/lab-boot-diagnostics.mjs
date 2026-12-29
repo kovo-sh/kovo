@@ -331,8 +331,9 @@ const UNFINISHED = new Set(['Creating', 'Recreate', 'Starting'])
 /**
  * The services whose container Docker refused to create or start, with Docker's own error.
  * @typedef {{ kind: 'none', port: null } | (Extract<RefusedContainer, { kind: 'refused' }> & {
- *   port: { service: string, published: string } | null, collidedIn: string | null })} Refusal `port`: the one in the error, when the
- *   lab file publishes it; `collidedIn`: the volume that two containers were filling at once (`lab-shared-volumes.mjs`)
+ *   port: { service: string, published: string } | null, collidedIn: string | null, lostMount: boolean })} Refusal `port`: the
+ *   one in the error, when the lab file publishes it; `collidedIn`: the volume that two containers were filling at once
+ *   (`lab-shared-volumes.mjs`); `lostMount`: {@link lostMount}
  * @typedef {{ kind: 'none' } | { kind: 'refused', services: string[], error: string }} RefusedContainer `services` has
  *   more than one name only when compose was busy with several and did not say which one was refused
  * @param {string} stderr of `docker compose up` as Compose printed it, which only `labCompose` has (`lab-repo-config.mjs`): with the
@@ -361,6 +362,19 @@ export function refusedContainer(stderr, project, model) {
   const services = [...last].filter(([, event]) => UNFINISHED.has(event)).map(([name]) => serviceOf(name)).sort()
   return services.length === 0 ? { kind: 'none' } : { kind: 'refused', services, error }
 }
+
+/** A path below a volume that Docker held was gone when it mounted it, in one of two steps, or was not there when it looked. */
+const LOST_MOUNTS = [
+  /\bfailed to mount resolved path: no such file or directory\b/,
+  /\berror mounting "[^"\n]*\/safe-mount\d+" to rootfs at [^\n]*\bno such file or directory\b/,
+  /\bcannot access path [^\n]*\/_data\/[^\n]*\bno such file or directory\b/,
+]
+
+/**
+ * Whether Docker lost a mounted file or folder, as when it is replaced at that moment (`lab-saved-files.mjs`), or found none.
+ * @param {string} error as {@link refusedContainer} gives it
+ */
+export const lostMount = error => LOST_MOUNTS.some(said => said.test(error))
 
 /**
  * The published lab port Docker names in its error: Kovo's gate publishes the lab's ports, so a port it cannot open is one the

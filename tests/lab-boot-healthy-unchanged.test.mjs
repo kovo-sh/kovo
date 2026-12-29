@@ -5,7 +5,15 @@
  * no Docker, no network.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -89,7 +97,7 @@ function appLab(t) {
     labLive: (ctx, labEngine, home, repo) =>
       labLive(ctx, labEngine, home, repo, async () => true, ctx.now()),
   }
-  const boot = async (...flags) => {
+  const run = async (...flags) => {
     const before = lab.ups
     let stdout = ''
     const host = {
@@ -106,11 +114,14 @@ function appLab(t) {
       const ctx = { ...createContext(host), installSource: () => lab.install }
       await cmdLabBoot(ctx, { json: true, repo: h.repo }, deps)
     }
-    const { status, data } = JSON.parse(stdout)
-    assert.equal(status, 'ok', stdout)
-    return { data, started: lab.ups > before }
+    return { ...JSON.parse(stdout), started: lab.ups > before }
   }
-  return { ...h, lab, write, boot }
+  const boot = async (...flags) => {
+    const { status, data, started } = await run(...flags)
+    assert.equal(status, 'ok', JSON.stringify(data))
+    return { data, started }
+  }
+  return { ...h, lab, write, run, boot }
 }
 
 const ENTRY = ['--service', 'web', '--port', '3000']
@@ -200,6 +211,65 @@ test('a lab that was healthy but does not run now is started again', async t => 
     assert.equal((await boot()).started, true, what)
     assert.equal((await boot()).started, false, `${what}, asked again`)
   }
+})
+
+/** Every file Kovo keeps about its labs and jobs, and setup's state. */
+const onRecord = home =>
+  readdirSync(home, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name))
+    .sort()
+    .map(path => [path, readFileSync(path, 'utf8')])
+
+test('a mistyped lab file is named with the one that is there, and changes nothing on record', async t => {
+  const { run, boot, home, repo, write } = appLab(t)
+  await boot(...ENTRY)
+  await boot()
+  const before = onRecord(home)
+  const slip = await run('--compose-file', '.kovo/lab.compse.yml')
+  assert.deepEqual([slip.status, slip.exitCode, slip.started], ['usage', 8, false])
+  assert.ok(slip.data.message.includes(join(repo, '.kovo/lab.compse.yml')), slip.data.message)
+  assert.match(
+    slip.data.message,
+    /is not there\. The lab file of this app is \.kovo\/lab\.compose\.yml\./,
+  )
+  assert.doesNotMatch(slip.data.message, /write its lab file/)
+  assert.match(slip.remediation[0].command, /^kovo lab boot( --repo \S+)? --json( --repo \S+)?$/)
+  assert.deepEqual(onRecord(home), before)
+  assert.equal((await boot()).started, false, 'nothing changed')
+
+  // The lab file has another name: that one is told.
+  write('.kovo/other.yml', readFileSync(join(repo, LAB_COMPOSE_FILE), 'utf8'))
+  await boot('--compose-file', '.kovo/other.yml')
+  rmSync(join(repo, LAB_COMPOSE_FILE))
+  const plain = await run()
+  assert.match(
+    plain.data.message,
+    /lab\.compose\.yml is not there\. The lab file of this app is \.kovo\/other\.yml\./,
+  )
+  assert.match(plain.remediation[0].command, /--compose-file \.kovo\/other\.yml/)
+})
+
+test('an app without any lab file is still told to write one', async t => {
+  const { run, repo } = appLab(t)
+  rmSync(join(repo, LAB_COMPOSE_FILE))
+  const first = await run()
+  assert.equal(first.status, 'lab_file_needed')
+  assert.match(first.data.message, /Next, write its lab file: .* does not exist yet/)
+})
+
+test('a boot that failed before it touched the lab leaves the healthy one as it stands', async t => {
+  const { run, boot, write } = appLab(t)
+  await boot(...ENTRY)
+  write('.kovo/lab.json', '{ broken')
+  const failed = await run()
+  assert.deepEqual([failed.status, failed.started], ['lab_boot_failed', false])
+  write('.kovo/lab.json', '{"buildHosts":["files.example"]}')
+  await boot()
+  write('.kovo/folder/keep', '')
+  await boot()
+  assert.equal((await run('--compose-file', '.kovo/folder')).status, 'lab_boot_failed')
+  assert.equal((await boot()).started, false)
 })
 
 test('an edit made while the lab was starting is a change that this start did not have', async t => {
