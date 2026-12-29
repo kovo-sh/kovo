@@ -30,6 +30,7 @@ import test from 'node:test'
 import { labDown, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const IMAGE = 'kovo:test'
 const APPS = '/var/lib/kovo/apps'
@@ -286,7 +287,7 @@ test('`kovo lab down` ends the copy once: a failed copy is made anew again, a la
   await refresh('imported')
   const docker = async () => ({ code: 0, stdout: '', stderr: '' })
   const down = await labDown(
-    { kovoProject: 'kovo', docker, compose: docker },
+    { kovoProject: 'kovo', docker, compose: docker, sandbox: idleSandbox(home) },
     home,
     project,
     'keep',

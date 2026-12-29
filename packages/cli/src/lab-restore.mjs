@@ -238,7 +238,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const bound = { repo: input.repo, project, args: spec.args, env }
   const lab = labCompose(engine, bound)
-  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
   // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
   const hostRoot = resolve(input.repo)
@@ -302,6 +301,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   })
   if (pulled.kind === 'failed')
     return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)
+  // The time the lab has to start, as in a boot: a long download uses up none of it.
+  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (toDownload.length > 0) input.onProgress(starting)

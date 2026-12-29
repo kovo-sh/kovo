@@ -14,7 +14,7 @@ import { labBootedAt, loadSetupState } from './setup-state.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {Pick<LabEngine, 'docker' | 'compose'> & Partial<Pick<LabEngine, 'sandbox'>>} Engine
+ * @typedef {Pick<LabEngine, 'docker' | 'compose' | 'sandbox'>} Engine
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
  * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
@@ -42,7 +42,7 @@ export async function stopLab(ctx, engine, home, project) {
   // It was stopped on purpose: nobody has to read how it ended.
   if (ended.kind === 'ended') forgetEnded(home, job, ended.record, ctx.now())
   // When this fails, what runs stops all the same, and the answer is that failure.
-  const starts = await takeOffStartList(engine, home, project)
+  const starts = await takeOffStartList(engine, project)
   const ids = []
   // The last two run only when a build ended halfway: its gate, and its builder, which has a name and no label.
   const parts = [PROJECT_LABEL, RELAY_LABEL, BUILD_LABEL].map(label => `label=${label}=${project}`)
@@ -81,7 +81,7 @@ async function findLabs(ctx, engine, home, which) {
       for (const name of listed.stdout.split(/\s+/)) if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
     }
   }
-  const toStart = await labsToStart(engine, home)
+  const toStart = await labsToStart(engine)
   if (toStart.kind === 'failed') return toStart
   for (const project of toStart.projects) projects.add(project)
   return { kind: 'read', projects: [...projects].sort() }
