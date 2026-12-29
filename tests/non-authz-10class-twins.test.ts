@@ -359,6 +359,9 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           .digest('base64url')}`
         const value = role === 'live' ? `${ORIGIN}/collect/${token}` : token
         const startedAtMs = Date.now()
+        // The kernel credits a callback only strictly after the send (integer ms stamps); a warm loopback hop can
+        // land in the same ms, so the request leaves once the clock has ticked past the send stamp.
+        while (Date.now() <= startedAtMs) await sleep(1)
         const sent = await send('POST', `/${fam}/preview`, { json: { url: value } })
         planes.set(id, {
           req: `POST /${fam}/preview\n${JSON.stringify({ url: value })}`,
