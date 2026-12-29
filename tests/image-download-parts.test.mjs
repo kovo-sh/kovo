@@ -1,6 +1,6 @@
 /**
  * The download of Kovo's images says how many parts of the image are here, as `docker pull` prints them, in the same
- * line as the count and the size. `kovo setup` runs against a stand-in engine.
+ * line as the count and the size, and that Docker unpacks it once all are. `kovo setup` runs against a stand-in engine.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -59,7 +59,8 @@ test('each part that arrived moves the line of the download', async t => {
   assert.equal(labels[4], line(', 1 of 3 parts here'))
   assert.equal(labels[5], line(', 2 of 3 parts here'))
   assert.equal(labels[6], line(', 2 of 3 parts here'), 'unpacked, not arrived twice')
-  assert.equal(labels.at(-1), line(', 3 of 3 parts here'))
+  assert.equal(labels[7], "unpacking Kovo's images (1 of 1, 505 MB)")
+  assert.equal(labels.at(-1), labels[7])
 })
 
 test('an engine that prints no parts leaves the line as it is', async t => {

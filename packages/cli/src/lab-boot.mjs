@@ -294,24 +294,27 @@ async function bootLab(ctx, input, secrets, egress) {
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
-  const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
-  if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
+  /** @type {import('./lab-own-images.mjs').OnDownload} */
+  const onDownload = (label, amount) => input.onProgress(withAmount({ label, step, total }, amount))
+  const plan = await planLabSubnets(engine, {
+    home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes, onDownload,
+  })
+  if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', plan.fixBy, [], plan.reason)
   const toBuild = {
     files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts,
-    net: plan.subnets.build, stage, outOfMemory,
+    net: plan.subnets.build, stage, onDownload, outOfMemory,
   }
   const built = await buildLab(ctx, input, toBuild, secrets, egress)
   if (built.kind === 'failed') return built
 
   if (supabase.kind === 'on') {
-    const pulling = stage('checking the Supabase images')
-    const ready = await pullSupabaseImages(engine, supabase, (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount)))
+    stage('checking the Supabase images')
+    const ready = await pullSupabaseImages(engine, supabase, onDownload)
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
   if (toDownload.length > 0) {
-    const pulling = stage('downloading the images of the lab')
-    const onDownload = (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount))
+    stage('downloading the images of the lab')
     const how = { home: input.home, model, shown, fetch: input.fetch, told: labPullText(bound), onDownload }
     const ready = await pullServiceImages(engine, toDownload, how)
     if (ready.kind === 'failed')

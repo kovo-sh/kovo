@@ -121,6 +121,29 @@ function Get-SetupEnding($ExitCode, [bool]$Finished) {
     default { return 'failed' }
   }
 }
+# A click into an old console window starts to mark text there, and until that ends the window draws nothing: setup would look
+# stuck. So the mouse marks nothing while setup draws. Returns the setting to put back, $null where it cannot be changed.
+function Disable-MouseMarking {
+  try {
+    Add-Type -Namespace KovoConsole -Name Native -ErrorAction Stop -MemberDefinition @'
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetStdHandle(int which);
+[DllImport("kernel32.dll")]
+public static extern bool GetConsoleMode(IntPtr console, out uint mode);
+[DllImport("kernel32.dll")]
+public static extern bool SetConsoleMode(IntPtr console, uint mode);
+'@
+    [uint32]$mode = 0
+    # STD_INPUT_HANDLE
+    if (-not [KovoConsole.Native]::GetConsoleMode([KovoConsole.Native]::GetStdHandle(-10), [ref]$mode)) { return $null }
+    # Windows reads ENABLE_QUICK_EDIT_MODE (0x40) only together with ENABLE_EXTENDED_FLAGS (0x80), also to put it back.
+    if (-not (Set-MouseMarking ([uint32](($mode -band 0xFFFFFFBFL) -bor 0x80)))) { return $null }
+    return [uint32]($mode -bor 0x80)
+  } catch { return $null }
+}
+function Set-MouseMarking([uint32]$Mode) {
+  return [KovoConsole.Native]::SetConsoleMode([KovoConsole.Native]::GetStdHandle(-10), $Mode)
+}
 $Host.UI.RawUI.WindowTitle = 'Kovo setup'
 Write-Host ''
 Write-Host '  Kovo setup' -ForegroundColor Cyan
@@ -139,8 +162,13 @@ $codePage = [Console]::OutputEncoding
 if ($codePage.GetString($codePage.GetBytes($check)) -eq $check) { $env:KOVO_CONSOLE_CHECK_MARK = '1' }
 # Only what this run says about the chat counts.
 Remove-Item -LiteralPath $wayBackFile -Force -ErrorAction SilentlyContinue
-& $Node $Cli setup --resume
-$code = $LASTEXITCODE
+$marking = Disable-MouseMarking
+try {
+  & $Node $Cli setup --resume
+  $code = $LASTEXITCODE
+} finally {
+  if ($null -ne $marking) { [void](Set-MouseMarking $marking) }
+}
 Write-Host ''
 # A finished run always records `ready` anew. Exit code 0 without that means the lab still waits for the agent.
 $readyAt = Get-ReadyAt (Read-KovoState)

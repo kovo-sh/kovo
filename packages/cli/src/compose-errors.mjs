@@ -76,6 +76,7 @@ const UNDERSTOOD = Object.freeze([
   ['broken pipe', 'broken pipe'],
   ['Client.Timeout exceeded', 'Client.Timeout exceeded'],
   ['request canceled while waiting for connection', 'request canceled while waiting for connection'],
+  ['toomanyrequests', 'toomanyrequests: the registry limits downloads'],
   ['cannot allocate memory', 'cannot allocate memory'],
 ])
 

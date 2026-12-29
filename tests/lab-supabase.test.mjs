@@ -471,6 +471,7 @@ describe('the lab file', () => {
 })
 
 test('images are pulled before the lab starts, only when missing', async () => {
+  const sandbox = { sleep: async () => {} }
   const run = async (has, pull) => {
     const calls = []
     const docker = async args => {
@@ -479,7 +480,7 @@ test('images are pulled before the lab starts, only when missing', async () => {
       return pull
     }
     return {
-      result: await pullSupabaseImages({ docker }, { postgres: 17 }, () => {}),
+      result: await pullSupabaseImages({ docker, sandbox }, { postgres: 17 }, () => {}),
       pulled: calls.filter(c => c[0] === 'pull').map(c => c[1]),
     }
   }
