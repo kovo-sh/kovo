@@ -10,8 +10,9 @@
  * travels inside a longer one (`v1.<link>`, a base64 pair), so the comparison runs both ways: a sent value inside an
  * answer, and an answered token inside a request. No token shape excuses a value: a letters-only code reads like a word, so
  * any answered run inside a value the request presents keeps its hop. A JSON key is the app's schema, and `true`, `false`
- * and `null` are its grammar: a key counts only when its shape is no word's, a literal never. An answer the host did not
- * read whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too.
+ * and `null` are its grammar: a literal never counts, and a key only when its shape is no word's or when the request
+ * presents the whole key as a value (`{"invites":{"<code>":…}}`, then `?share=<code>`). An answer the host did not read
+ * whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too.
  * A live-target hop, a hop no dispatch attests and an unreadable request
  * set nothing aside, so the kernel's own run vetoes keep judging them.
  */
@@ -181,6 +182,8 @@ interface Answer {
   readonly f: Fact
   readonly own: Sent | null
   readonly valueText: string
+  /** The JSON object keys it answered and did not send as a whole run, lower-cased: only a whole sent value repeats one. */
+  readonly keys: ReadonlySet<string>
   /** What the hop answered and did not send. */
   readonly tokens: readonly AnsweredToken[]
 }
@@ -189,8 +192,8 @@ interface Answer {
 interface AnswerSurface {
   /** Every string and number it holds, one a line; a text that is no JSON, whole. */
   readonly valueText: string
-  /** The JSON object keys no word's shape explains: an id or a code used as one. */
-  readonly opaqueKeys: readonly string[]
+  /** Every JSON object key: a field name, or an id or a code used as one. */
+  readonly keys: readonly string[]
 }
 
 const isOpaqueToken = (t: string): boolean =>
@@ -198,9 +201,9 @@ const isOpaqueToken = (t: string): boolean =>
 
 function surfaceOf(text: string): AnswerSurface {
   const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return { valueText: text, opaqueKeys: [] }
+  if (wire.kind !== 'unique') return { valueText: text, keys: [] }
   const values: string[] = []
-  const opaqueKeys: string[] = []
+  const keys: string[] = []
   const open: unknown[] = [spelledJsonReading(wire)]
   for (const node of open) {
     if (typeof node === 'string') {
@@ -212,11 +215,11 @@ function surfaceOf(text: string): AnswerSurface {
     } else if (Array.isArray(node)) for (const item of node) open.push(item)
     else if (typeof node === 'object' && node !== null)
       for (const [key, value] of Object.entries(node)) {
-        if (isOpaqueToken(key)) opaqueKeys.push(key)
+        keys.push(key)
         open.push(value)
       }
   }
-  return { valueText: values.join('\n'), opaqueKeys }
+  return { valueText: values.join('\n'), keys }
 }
 
 /**
@@ -238,9 +241,15 @@ function runsOf(text: string): ReadonlySet<string> {
 const isYear = (t: string): boolean =>
   t.length === 4 && (t.startsWith('19') || t.startsWith('20')) && Number.isInteger(Number(t))
 
-/** The tokens of a surface that `known` (a byte view) holds in no form: the very test {@link composedAround} makes. */
-function tokensOf({ valueText, opaqueKeys }: AnswerSurface, known: string): AnsweredToken[] {
-  const keyRuns = opaqueKeys.flatMap(key => [key, ...runsOf(key)]).filter(isOpaqueToken)
+/**
+ * The tokens of a surface that `known` (a byte view) holds in no form: the very test {@link composedAround} makes. A key is
+ * one only when no word's shape explains it.
+ */
+function tokensOf({ valueText, keys }: AnswerSurface, known: string): AnsweredToken[] {
+  const keyRuns = keys
+    .filter(isOpaqueToken)
+    .flatMap(key => [key, ...runsOf(key)])
+    .filter(isOpaqueToken)
   return [...new Set([...runsOf(valueText), ...keyRuns])]
     .filter(t => t.length >= MIN_RUN_CHARS && !isYear(t) && t.toLowerCase() !== HOST_DRAW_NAME)
     .map(t => ({ forms: canaryByteForms(t), opaque: isOpaqueToken(t) }))
@@ -264,13 +273,21 @@ function answerOf(f: Fact): Answer {
   const own = sentBy(f)
   const body = surfaceOf(f.rawResponseBody ?? '')
   const valueText = [body.valueText, ...Object.values(f.responseHeaders)].join('\n')
-  const tokens = tokensOf({ ...body, valueText }, own?.view ?? '')
-  return { f, own, valueText, tokens }
+  const known = own?.view ?? ''
+  const tokens = tokensOf({ ...body, valueText }, known)
+  const knownRuns = runsOf(known)
+  const keys = new Set(body.keys.map(k => k.toLowerCase()).filter(k => !knownRuns.has(k)))
+  return { f, own, valueText, keys, tokens }
 }
 
-/** `sent` repeats a value of the answer: whole or cut out of it, or composed around one of its tokens. */
-const repeats = (sent: Sent, { own, valueText, tokens }: Answer): boolean =>
-  [...sent.values].some(v => !own?.values.has(v) && carriesCanaryBytes(valueText, v)) ||
+/**
+ * `sent` repeats a value of the answer: whole or cut out of it, equal to a whole key of it, or composed around one of its
+ * tokens. A field name `sent` uses is no value, so it repeats no key.
+ */
+const repeats = (sent: Sent, { own, valueText, keys, tokens }: Answer): boolean =>
+  [...sent.values].some(
+    v => !own?.values.has(v) && (keys.has(v.toLowerCase()) || carriesCanaryBytes(valueText, v)),
+  ) ||
   composedAround(sent, tokens)
 
 /** The foreign hops whose answer may have reached the round. */
