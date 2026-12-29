@@ -37,7 +37,7 @@ describe('A. a redirected write names the superior readback', { concurrency: tru
       title = String(json.title)
       return [status, {}, { location }]
     })
-    const kis = loopbackKisCapture(origin, PERSONAS)
+    const kis = loopbackKisCapture(t, origin, PERSONAS)
     const { host } = loopbackProveHost(t, origin, PERSONAS, {
       ...{ kernelSnapshots: kis.port, redirects: 'recorded' },
     })

@@ -333,9 +333,9 @@ export interface LoopbackKisRow {
  * The production live KIS wiring (`seamKernelSnapshotPort`) over an in-memory run store, bound as the prove host's
  * `kernelSnapshots` port. `prove` runs one proof as the run's kernel port does: a rejection no kernel capsule holds is
  * sealed as the round closes. `read` decodes a persisted row through the same `readKernelInputSnapshot` +
- * digest-verified exchange resolver the Tier 2 lead snapshot source uses.
+ * digest-verified exchange resolver the Tier 2 lead snapshot source uses. The run closes with the test `t`.
  */
-export function loopbackKisCapture(origin: string, personas: readonly LoopbackPersona[]) {
+export function loopbackKisCapture(t: T, origin: string, personas: readonly LoopbackPersona[]) {
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
@@ -361,12 +361,14 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
       throw new Error('the KIS tap never persists a swarm lead')
     },
   }
-  const { port, captureHostGap, saved } = seamKernelSnapshotPort(
+  const { port, captureHostGap, saved, close } = seamKernelSnapshotPort(
     createTestExecutionSeam({ storage, swarmRuntime }),
     LOOPBACK_RUN_ID,
     () => undefined,
     Number.MAX_SAFE_INTEGER,
   )
+  // Each open capture holds a save thread of its own, which costs over a CPU second to start.
+  t.after(close)
   const prove = async (
     host: Pick<CodingProveHost, 'runProofScriptDecisive'>,
     input: ProofScriptInput,

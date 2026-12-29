@@ -221,7 +221,7 @@ describe('adopted id re-anchors on the owner beforeRead across a cookie rotation
 describe('host-gap capsule', () => {
   const gapOf = async (t: TestContext, controls: string) => {
     const origin = await startJsonFixture(t, PERSONAS, recordsApp('enforced', 'json', []))
-    const kernelSnapshots = loopbackKisCapture(origin, PERSONAS).port
+    const kernelSnapshots = loopbackKisCapture(t, origin, PERSONAS).port
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots })
     const script = `${CREATE} ${controls}
       await kovo.probe(() => kovo.user('peer').fetch('/api/clone?src=' + id));`
@@ -257,7 +257,7 @@ describe('host-gap capsule', () => {
 
   it('travels on a non-tenancy rejection without bumping the tenancy round-view counters', async t => {
     const origin = await startJsonFixture(t, PERSONAS, recordsApp('enforced', 'json', []))
-    const kernelSnapshots = loopbackKisCapture(origin, PERSONAS).port
+    const kernelSnapshots = loopbackKisCapture(t, origin, PERSONAS).port
     const { host, counters } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots })
     const { outcome, hostGap } = await host.runProofScriptDecisive({
       oracle: 'compute_expr',

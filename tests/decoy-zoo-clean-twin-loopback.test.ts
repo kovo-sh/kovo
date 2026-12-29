@@ -214,7 +214,7 @@ const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
 describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged (strict 0 FP)', () => {
   it('every decoy shape is served, no round confirms, and no admitted lead settles judged', async t => {
     const zoo = await startDecoyZooFixture(t)
-    const kis = loopbackKisCapture(zoo.origin, DECOY_ZOO_PERSONAS)
+    const kis = loopbackKisCapture(t, zoo.origin, DECOY_ZOO_PERSONAS)
     const { host, factLog } = loopbackProveHost(t, zoo.origin, DECOY_ZOO_PERSONAS, {
       kernelSnapshots: kis.port,
     })

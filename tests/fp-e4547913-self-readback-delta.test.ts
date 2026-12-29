@@ -68,7 +68,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
         return [200, { userId: row, signature: prefs.get(row) }]
       },
     )
-    const kis = loopbackKisCapture(origin, PERSONAS)
+    const kis = loopbackKisCapture(t, origin, PERSONAS)
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
     const out = await kis.prove(host, {
       oracle: 'intra_tenant_rbac',
