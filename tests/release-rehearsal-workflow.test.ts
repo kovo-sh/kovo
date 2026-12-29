@@ -485,7 +485,8 @@ test('on a release/v* checkout the leak check fails without a local main and pas
   git(origin, 'branch', 'release/v0.0.7', release[1]!)
   const checkout = join(origin, '..', 'checkout')
   git(origin, 'clone', '-q', '--branch', 'release/v0.0.7', origin, checkout)
-  const localBranches = () => git(checkout, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')
+  const localBranches = () =>
+    git(checkout, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')
   const leakCheck = () =>
     spawnSync(process.execPath, [join(ROOT, 'scripts/check-no-oss-vuln-leaks.mts')], {
       cwd: checkout,
@@ -500,13 +501,20 @@ test('on a release/v* checkout the leak check fails without a local main and pas
 
   const { jobs } = workflow('.github/workflows/verify.yml')
   for (const name of ['static-and-typecheck', 'fast-tests', 'e2e-ui']) {
-    const step = steps(jobs[name]).find(s => s.name === 'Create local main for release-branch checks')
+    const step = steps(jobs[name]).find(
+      s => s.name === 'Create local main for release-branch checks',
+    )
     assert.ok(step?.run, name)
+    const script: string = step.run
     // With checkout's origin/main, and without it, when the step has to fetch it.
     for (const fetched of [true, false]) {
       if (localBranches().includes('main')) git(checkout, 'branch', '-q', '-D', 'main')
       if (!fetched) git(checkout, 'update-ref', '-d', 'refs/remotes/origin/main')
-      const done = spawnSync('bash', ['-e', '-c', step.run], { cwd: checkout, env: ENV, encoding: 'utf8' })
+      const done = spawnSync('bash', ['-e', '-c', script], {
+        cwd: checkout,
+        env: ENV,
+        encoding: 'utf8',
+      })
       assert.equal(done.status, 0, done.stderr)
       assert.equal(git(checkout, 'rev-parse', 'refs/heads/main'), main[3])
       assert.equal(git(checkout, 'rev-parse', 'refs/remotes/origin/main'), main[3])
