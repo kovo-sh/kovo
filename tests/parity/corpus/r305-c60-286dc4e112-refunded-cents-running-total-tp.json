@@ -1,12 +1,12 @@
 {
   "id": "r305-c60-286dc4e112-refunded-cents-running-total-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "over-refund-refund-amounts-beside-cumulative-refunded-cents",
-  "description": "Two distinct refunds of 4000 and 10000 cents on a paid 10000 each report their own amount beside the order's cumulative refundedCents (4000, then 14000), with ordinary noise: the echoed order id, RFC 3339 timestamps and a note. The final read shows 14000 refunded, above the paid amount.",
+  "description": "Rejects since the echoed-refund readers were deleted (c60-7638b12f54): only the final read shows the order's own refund total. Before that: Two distinct refunds of 4000 and 10000 cents on a paid 10000 each report their own amount beside the order's cumulative refundedCents (4000, then 14000), with ordinary noise: the echoed order id, RFC 3339 timestamps and a note. The final read shows 14000 refunded, above the paid amount.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
-      "src/server/kernel/support/refund-mint.ts"
+      "src/server/kernel/support/hydrate-5.ts"
     ],
     "classes": [
       "economic_conservation",
@@ -34,7 +34,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

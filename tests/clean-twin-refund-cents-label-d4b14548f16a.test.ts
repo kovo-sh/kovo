@@ -22,7 +22,7 @@ const pin = (id: string): CorpusCase => {
   return found
 }
 const FP = pin('r305-over-refund-nested-final-total-in-cents-d4b14548f16a-fp')
-const TP = pin('r305-recall-b1efc6a474-first-refund-nested-final-tp')
+const TP = pin('r305-recall-b1efc6a474-enveloped-cents-response-tp')
 type Json = Record<string, unknown>
 
 /** The pinned round with its order reads and its refund response replaced; `paid` is the order's paid amount. */
@@ -48,7 +48,7 @@ const refund = (o: Json): Json => ({ refund: o })
 const MAJOR = { total_paid: 100 }
 const BOTH = { ...MAJOR, total_paid_cents: 10000 }
 
-test('the corpus pins hold: the refund in cents rejects and the refund labelled in cents confirms', () => {
+test('the corpus pins hold: the refund in cents rejects and the order total labelled in cents confirms', () => {
   assert.equal(replayCase(FP).confirmed, false)
   assert.equal(replayCase(TP).confirmed, true)
 })
@@ -92,10 +92,12 @@ const both = { refunded: 140, refunded_cents: 14000 }
 
 test('TP twin: a refund of 140.00 confirms when both sides are labelled in cents', () => {
   const rounds: Readonly<Record<string, readonly [Json, Json, Json]>> = {
-    'label on the response': [{}, { amount: 140, amount_cents: 14000 }, { state: 'refunded' }],
     'order total': [none, { amount: 140 }, both],
-    'order total on the final read': [{}, { amount_cents: 14000 }, both],
+    'order total, labelled response': [none, { amount: 140, amount_cents: 14000 }, both],
   }
+  const echoed = { amount: 140, amount_cents: 14000 }
+  assert.equal(confirmed(BOTH, {}, echoed, { state: 'refunded' }), false, 'response only')
+  assert.equal(confirmed(BOTH, {}, echoed, both), false, 'order total on the final read only')
   for (const [name, round] of Object.entries(rounds)) {
     assert.equal(confirmed(BOTH, ...round), true, name)
     assert.equal(confirmed(MAJOR, ...round), false, `unlabelled paid amount: ${name}`)

@@ -46,7 +46,6 @@ const ID = 'clean_twin_dg_1'
 const ROUND: {
   readonly [K in Shape]: {
     refund: number
-    minActions: number
     answer: (at: number) => Rec
     /** What both reads show beside the order's own amounts. */
     beside?: Rec
@@ -56,35 +55,29 @@ const ROUND: {
 } = {
   major_amount: {
     refund: 8000,
-    minActions: 1,
     answer: at => (at === 0 ? { refund_id: ID, amount: 80 } : { state: 'refused' }),
   },
   silent_response: {
     refund: 8000,
-    minActions: 1,
     answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
   },
   replayed_answer: {
     refund: 6000,
-    minActions: 2,
     answer: at => (at < 2 ? { refund_id: ID, amount_cents: 6000 } : { state: 'refused' }),
   },
   steady_payment: {
     refund: 8000,
-    minActions: 1,
     answer: at => (at === 0 ? { refund_id: ID, amount_cents: 8000 } : { state: 'refused' }),
     beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
   },
   paid_object: {
     refund: 8000,
-    minActions: 1,
     answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
     beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
     paid: cents => ({ paid: { amount_cents: cents } }),
   },
   nested_payment: {
     refund: 8000,
-    minActions: 1,
     answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
     beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
     paid: cents => ({ net_paid_cents: cents }),
@@ -102,8 +95,7 @@ const showPaidNetOfRefunds =
     if (!isRec(raw) || raw.equation !== 'over_refund' || !Array.isArray(raw.actions))
       return skip('not an over_refund round')
     const actions: readonly unknown[] = raw.actions
-    const { refund, minActions, answer, beside, paid } = ROUND[shape]
-    if (actions.length < minActions) return skip('too few refund actions')
+    const { refund, answer, beside, paid } = ROUND[shape]
     const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
     const read = (refunded: number): string =>
       JSON.stringify({

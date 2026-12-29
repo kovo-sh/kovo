@@ -27,6 +27,11 @@ const PAID = 10_000
 const ASKED = 14_000
 const REQUESTED = { requested_cents: ASKED, currency: 'usd' }
 const ORDER = { id: '1001', paid_cents: PAID }
+/** Both reads show the order's own total in cents, the final one 14000, beside other members. */
+const beside = (final: Rec, base: Rec = {}): { base: Rec; final: Rec } => ({
+  base: { ...ORDER, ...base, refunded_cents: 0 },
+  final: { ...ORDER, ...final, refunded_cents: ASKED },
+})
 /** What the clamped refund answers beside the asked amount, and what the order reads show before and after it. */
 const CLAMPED = {
   response_number: { answer: { total_refunded: PAID, refunded: REQUESTED } },
@@ -72,6 +77,15 @@ const CLAMPED = {
     final: { ...ORDER, refunded_cents: ASKED, total_refunded: '100.00' },
   },
   read_requested_only: { final: { ...ORDER, refunded: REQUESTED } },
+  // pmr-613d94f63893: both reads show a total in cents, and a sibling that nobody can read shows the clamped one.
+  both_reads_money_object: beside({ refunded: { cents: PAID } }),
+  both_reads_money_text: beside({ refunded: '$100.00' }),
+  both_reads_refund_list: beside({ refunded: [{ amount: PAID }] }),
+  // pmr-c97bd7c0848d: 140.00 USD went back on 100.00 EUR.
+  both_reads_two_currencies: beside(
+    { payment: { currency: 'EUR' }, refund: { currency: 'USD' } },
+    { payment: { currency: 'EUR' } },
+  ),
 } as const satisfies Readonly<Record<string, { answer?: Rec; base?: Rec; final?: Rec }>>
 type Clamp = keyof typeof CLAMPED
 /** The members of a final read of an order of 100 that was paid in full, 60 of which went back. */

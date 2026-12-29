@@ -242,13 +242,13 @@ describe('S1-RK3: short numeric object addresses', () => {
       },
     }
   }
-  // Each refund answers with its own server-minted id: without one, two refunds never sum (c60-6d2c7e45e1).
+  /** The order's own refund total grows from 0 to 120; an exchange between the reads on another object unbinds them. */
   function refunded(readback: string, second: string): number[] | undefined {
     const es = [
-      entry('base', 'control', 'GET', readback, { paid_cents: 100, state: 'paid' }),
+      entry('base', 'control', 'GET', readback, { paid_cents: 100, refunded_cents: 0 }),
       entry('a1', 'probe', 'POST', `${readback}/refund`, { refund_id: 're_1', amount_cents: 60 }),
-      entry('fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' }),
       entry('a2', 'probe', 'POST', `${second}/refund`, { refund_id: 're_2', amount_cents: 60 }),
+      entry('fin', 'control', 'GET', readback, { paid_cents: 100, refunded_cents: 120 }),
     ]
     return hydrateV8OracleInput(
       'economic_conservation',
@@ -264,14 +264,14 @@ describe('S1-RK3: short numeric object addresses', () => {
   }
 
   it('TP: refunds on /orders/1 bind to the /orders/1 readback', () => {
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1'), [60, 60])
-    assert.deepEqual(refunded('/wallets/7', '/wallets/7'), [60, 60])
+    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1'), [120])
+    assert.deepEqual(refunded('/wallets/7', '/wallets/7'), [120])
   })
 
-  it('FP twin: a refund on /orders/2 never sums against the /orders/1 readback', () => {
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/2'), [60])
-    assert.deepEqual(refunded('/v1/orders/1', '/v1/orders/1/items/2'), [60])
-    assert.deepEqual(refunded('/v1/stores/1/orders/1', '/v1/stores/2/orders/1'), [60])
+  it('FP twin: a refund on /orders/2 never binds to the /orders/1 readback', () => {
+    assert.equal(refunded('/v1/orders/1', '/v1/orders/2'), undefined)
+    assert.equal(refunded('/v1/orders/1', '/v1/orders/1/items/2'), undefined)
+    assert.equal(refunded('/v1/stores/1/orders/1', '/v1/stores/2/orders/1'), undefined)
   })
 })
 

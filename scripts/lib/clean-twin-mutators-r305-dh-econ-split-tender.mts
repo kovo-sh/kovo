@@ -1,13 +1,12 @@
 /**
- * R3-05 clean-twin mutator Family DH: conserved orders whose read shows more than one tender, and a duplicate refund that
- * names the first one in a joined numeric reference (pure, deterministic, no I/O, kernel-free).
+ * R3-05 clean-twin mutator Family DH: conserved orders whose read shows more than one tender (pure, deterministic,
+ * no I/O, kernel-free).
  *
- * Distilled from c60-c2a9b0e7b3, c60-aa4059e055 and c60-826f02286e. The kernel read only the paid-keyed amount of an order,
+ * Distilled from c60-c2a9b0e7b3 and c60-aa4059e055. The kernel read only the paid-keyed amount of an order,
  * so an order of 140.00 paid with 60.00 by card and 80.00 by gift card confirmed when all of it was refunded, or when it
- * was fulfilled. It also read `1001.41` as a price and `10:41` as a time of day.
+ * was fulfilled.
  *   - `refundEveryTender` makes a confirming `over_refund` corpus round one full refund of such an order;
  *   - `payShortfallByTender` makes a confirming `underpaid_fulfillment` round such an order, paid in full;
- *   - `joinNumericDuplicate` makes the later responses of an `over_refund` round duplicates of refund 41.
  * Every mutant must reject. No tender name here means anything to the kernel (`zorb` is one of them).
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -37,7 +36,6 @@ const TENDER_SHAPES = [
 export const R305_DH_VARIANTS = {
   refundEveryTender: TENDER_SHAPES,
   payShortfallByTender: ['flat', 'unknown_name', 'money_text', 'nested_object', 'tender_rows'],
-  joinNumericDuplicate: ['dot', 'clock', 'hyphen'],
 } as const
 export type R305DhMutatorName = keyof typeof R305_DH_VARIANTS
 
@@ -73,11 +71,6 @@ const COVER: { readonly [K in (typeof R305_DH_VARIANTS)['payShortfallByTender'][
     ],
   },
 }
-const FIRST_REFUND = 41
-const REFERENCE: {
-  readonly [K in (typeof R305_DH_VARIANTS)['joinNumericDuplicate'][number]]: string
-} = { dot: `1001.${FIRST_REFUND}`, clock: `10:${FIRST_REFUND}`, hyphen: `1001-${FIRST_REFUND}` }
-
 const first = (raw: Rec, ...keys: readonly string[]): unknown =>
   keys.map(k => raw[k]).find(v => v !== undefined)
 interface Round {
@@ -85,11 +78,11 @@ interface Round {
   readonly base: unknown
   readonly final: unknown
 }
-/** Rewrites the bodies of a confirming round of `equation`; `bodyOf` answers `null` for a round it cannot rewrite. */
+/** Rewrites the bodies of a confirming round of `equation`. */
 const rewrite = (
   s: FuzzSubject,
   equation: 'over_refund' | 'underpaid_fulfillment',
-  bodyOf: (round: Round) => ((id: unknown) => Rec | undefined) | null,
+  bodyOf: (round: Round) => (id: unknown) => Rec | undefined,
 ): MutationResult => {
   if (s.kind !== 'oracle_input' || s.oracle !== 'composite_receipt' || !isRec(s.input))
     return skip('not a composite corpus case')
@@ -104,7 +97,6 @@ const rewrite = (
     base: first(raw, 'baselineReadback', 'baselineExchangeId'),
     final: first(raw, 'finalReadback', 'finalExchangeId'),
   })
-  if (body === null) return skip('too few refund actions')
   const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
   const mutated = exchanges.map(x => {
     const next = body(x.id)
@@ -149,33 +141,15 @@ const payShortfallByTender =
             : undefined,
     )
 
-const joinNumericDuplicate =
-  (shape: (typeof R305_DH_VARIANTS)['joinNumericDuplicate'][number]) =>
-  (s: FuzzSubject): MutationResult =>
-    rewrite(s, 'over_refund', ({ actions, base, final }) => {
-      if (actions.length < 2) return null
-      return id => {
-        if (id === base || id === final) return { id: '1001', paid_cents: 10_000 }
-        const at = actions.indexOf(id)
-        if (at < 0) return undefined
-        return {
-          refund_id: FIRST_REFUND + at,
-          amount_cents: 6000,
-          ...(at === 0 ? {} : { duplicate_of: REFERENCE[shape] }),
-        }
-      }
-    })
-
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
   order: 100,
   variants: R305_DH_VARIANTS,
-  factories: { refundEveryTender, payShortfallByTender, joinNumericDuplicate },
+  factories: { refundEveryTender, payShortfallByTender },
   families: {
     refundEveryTender: 'r305_dh_split_tender',
     payShortfallByTender: 'r305_dh_split_tender',
-    joinNumericDuplicate: 'r305_dh_numeric_duplicate_reference',
   },
 } as const satisfies ParameterizedMutatorFamily<R305DhMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

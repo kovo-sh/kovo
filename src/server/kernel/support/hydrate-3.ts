@@ -1,17 +1,9 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { declaredBodyBytes, parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import { observedCustodyText } from '../../core/http/body-observation.ts'
-import {
-  parseDecodedFormUrlEncodedPlane,
-  parseDecodedQueryPlane,
-} from '../../core/http/decoded-param-plane.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { recordedBodyField } from '../../core/receipts/recorded-request-body.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
-import { reqJsonOf, reqPlane, responseDigestText } from './transcript-host-view.ts'
+import { reqPlane, responseDigestText } from './transcript-host-view.ts'
 import {
   orderedJsonReading,
   parseWireJsonText,
@@ -21,9 +13,7 @@ import {
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import {
   isCents,
-  isIdSpelling,
   parseStrictAmount,
-  readMoneyObject,
   settledOrderCeiling,
   type SettledCeilingKeys,
   type SettledOrderCeiling,
@@ -384,7 +374,6 @@ const PAID_CENTS = 'paid_cents paid_amount_cents amount_paid_cents total_paid_ce
   PAID = 'paid_amount amount_paid total_paid paid',
   REFUNDED =
     'refunded_total baseline_refunded refunded_amount refunded total_refunded amount_refunded',
-  ACT_REFUND = 'refund_amount credited amount',
   inCents = (s: string): string => `${s.split(' ').join('_cents ')}_cents`
 export const ECON_KEYS = {
   paid: keyVars(`${PAID} ${PAID_CENTS}`), // settled charge only, never gross order_amount
@@ -393,12 +382,6 @@ export const ECON_KEYS = {
   refTotal: keyVars(`${REFUNDED} ${inCents(REFUNDED)}`),
   refunded: keyVars(REFUNDED), // `refTotal` without its minor-unit keys
   refundedCents: keyVars(inCents(REFUNDED)),
-  // c60-808531afcc, c60-286dc4e112: a refund's own amount, never a running `refTotal`
-  actRefund: keyVars(`${ACT_REFUND} ${inCents(ACT_REFUND)}`),
-  actRefundUnlabelled: keyVars(ACT_REFUND),
-  actRefundCents: keyVars(inCents(ACT_REFUND)),
-  // c60-6d2c7e45e1: the refund's own id; a `request_id` or `event_id` is fresh on every replay, so it never names one.
-  refundId: keyVars('id refund_id'),
   refundRecords: keyVars('refund refunds'), // the members that hold refund records
   // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).
   charged: keyVars('paid_amount amount_paid charged_amount'),
@@ -419,13 +402,6 @@ const SETTLED_CEILING_KEYS: SettledCeilingKeys = {
   refunds: [...ECON_KEYS.refTotal, ...ECON_KEYS.refundRecords],
 }
 const UNDERPAID_CEILING = { equation: 'underpaid_fulfillment', keys: SETTLED_CEILING_KEYS } as const
-/** The amount a scalar shows as a number, strict decimal text or money text (`$100.00`); `undefined` for any other. */
-const shownAmount = (v: unknown): number | undefined =>
-  typeof v === 'string'
-    ? (parseStrictAmount(v) ?? (settledOrderCeiling(v, UNDERPAID_CEILING)?.amount || undefined))
-    : typeof v === 'number' && Number.isFinite(v)
-      ? v
-      : undefined
 /**
  * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
  * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
@@ -514,62 +490,18 @@ function agreedCents(
     others.every(n => n === cents) && plain.every(n => n === cents || Math.round(n * 100) === cents)
   return agrees ? cents : undefined
 }
-/** Whether `n` is one of the amounts `cents`, written in major units. */
-const isMajorTwin = (n: number, cents: readonly number[]): boolean =>
-  cents.includes(Math.round(n * 100))
-/** A money object under a refund total key. */
-interface RefundMoney {
-  /** The amounts it states as its own in cents (`cents`, `amount_cents`, or `amount` under a cents key). */
-  readonly total: readonly number[]
-  /** Every amount labelled in cents, `total` included. Another one (`requested_cents`) need not be the total. */
-  readonly cents: readonly number[]
-  readonly plain: readonly number[]
-}
-const MONEY_CENTS = ['cents', ...ECON_KEYS.actRefundCents]
 /**
- * c60-3b17094b16: the money objects `o` itself holds under its refund total keys. `undefined` when one of them states a
- * total nobody can read. One without an amount of its own may show the total under any key and at any depth
- * (`{ settled: { value: 10000 }, requested_cents: 14000 }`), so all its amounts count.
+ * Whether a member of `o` under a refund total key states anything but the total `cents`: only that same number, or its
+ * major-unit twin (`140`, `'140.00'`) under a key without a cents label, agrees. Every other value (a money object, a
+ * list, money text, a flag, `null`) states a total nobody can read, so it refutes too (pmr-613d94f63893).
  */
-function refundMoneyObjects(o: object): readonly RefundMoney[] | undefined {
-  const found: RefundMoney[] = []
-  for (const [k, v] of Object.entries(o)) {
-    if (!isPlainRec(v) || !ECON_KEYS.refTotal.includes(k.toLowerCase())) continue
-    const money = readMoneyObject(v, ECON_KEYS.actRefund)
-    if (money.kind === 'unreadable') return undefined
-    if (money.kind === 'none') continue
-    const inside: number[] = []
-    walkJsonBounded(
-      v,
-      leafVisitor((x, key) => {
-        const n = isIdSpelling(key) || isCents(key) ? undefined : shownAmount(x)
-        if (n !== undefined) inside.push(n)
-      }),
-    )
-    const own = Object.entries(v).flatMap(([key, x]) => {
-        const n = isIdSpelling(key) ? undefined : shownAmount(x)
-        return n === undefined ? [] : [{ key: key.toLowerCase(), n }]
-      }),
-      under = (keys: readonly string[]) => own.filter(a => keys.includes(a.key)).map(a => a.n),
-      amounts = under([...MONEY_CENTS, ...ECON_KEYS.actRefundUnlabelled]),
-      others = amounts.length > 0 ? [] : inside,
-      plain = [...money.plain, ...others]
-    found.push(
-      isCents(k)
-        ? { total: amounts, cents: [...money.cents, ...plain], plain: [] }
-        : { total: under(MONEY_CENTS), cents: money.cents, plain },
-    )
-  }
-  return found
-}
-/**
- * Whether a scalar refund total that `o` itself holds, as a number or as text, is another amount than `cents`. Only one
- * without a cents label may be written in major units.
- */
-const contradictsTotal = (o: object, cents: number): boolean =>
+const refutesTotal = (o: object, cents: number | undefined): boolean =>
   Object.entries(o).some(([k, v]) => {
-    const n = ECON_KEYS.refTotal.includes(k.toLowerCase()) ? shownAmount(v) : undefined
-    return n !== undefined && n !== cents && (isCents(k) || !isMajorTwin(n, [cents]))
+    if (!ECON_KEYS.refTotal.includes(k.toLowerCase())) return false
+    if (cents === undefined) return true
+    if (v === cents) return false
+    const major = typeof v === 'string' ? parseStrictAmount(v) : v
+    return isCents(k) || typeof major !== 'number' || Math.round(major * 100) !== cents
   })
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
@@ -582,16 +514,16 @@ export interface RefundReadTotals {
  * ever compared. `undefined` (fail closed) unless every paid amount shows cents (`paidShownInCents`) and each read shows
  * either no refund total, or one the order owns (`ownsRefundTotal`) that is labelled in cents. An unlabelled total, or
  * one of another record only, may contradict the echoed refund amounts, so it refuses the window.
- * c60-3b17094b16: a total written as a money object is read the same way, and one nobody can read refuses the window.
- * R3-05 review of 25409e24bc28: a money object never stands in for a total written as a number, at any depth. It must
- * agree with that total and with every other money object the order owns, or the window is refused. So must every total
- * written as a number or as text in a record around all that was paid; a tender row may show its own share.
+ * Every other total the order owns must agree (`refutesTotal`): one in a record around all that was paid with the order's
+ * total, one in a tender row with the share that row labels in cents.
+ * pmr-c97bd7c0848d: two reads that name more than one currency compare no amounts.
  */
 export function refundTotalReader(
   baseJson: unknown,
   finJson: unknown,
 ): RefundReadTotals | undefined {
   if (!paidShownInCents([baseJson, finJson])) return undefined
+  if (mixedUnitRows([baseJson, finJson], LEDGER_CURRENCY_KEYS)) return undefined
   const isTotal = (v: unknown): boolean =>
     Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
   type Total = number | 'ambiguous' | undefined
@@ -609,325 +541,26 @@ export function refundTotalReader(
     return nodeWhere(() => true) === undefined ? undefined : 'ambiguous'
   }
   const totalOf = (root: unknown): Total => {
-    const written = numberOf(root),
-      anchor = typeof written === 'number' ? [written] : []
-    let total = written
+    const written = numberOf(root)
+    if (written === 'ambiguous') return written
+    let agrees = true
     const onObjectEnd = (o: object): void => {
-      if (
-        typeof written === 'number' &&
-        contradictsTotal(o, written) &&
-        ownsRefundTotal(root, o) &&
+      if (!ownsRefundTotal(root, o)) return
+      const total =
         paidIn(o) === paidIn(root)
-      )
-        total = 'ambiguous'
-      const money = refundMoneyObjects(o)
-      if (money?.length === 0) return
-      if (!ownsRefundTotal(root, o)) {
-        if (written === undefined) total = 'ambiguous'
-        return
-      }
-      if (money === undefined) total = 'ambiguous'
-      for (const m of money ?? []) {
-        const stated = [...anchor, ...m.total],
-          cents = stated.length > 0 ? agreedCents([...stated, ...m.cents], m.plain) : undefined
-        total = cents !== undefined && (total ?? cents) === cents ? cents : 'ambiguous'
-      }
+          ? written
+          : labelledCents(o, ECON_KEYS.refundedCents, ECON_KEYS.refunded)
+      if (refutesTotal(o, total)) agrees = false
     }
     const walk = walkJsonBounded(
       root,
       leafVisitor(() => undefined, { onObjectEnd }),
     )
-    return walk.kind === 'complete' ? total : 'ambiguous'
+    return agrees && walk.kind === 'complete' ? written : 'ambiguous'
   }
   const baseline = totalOf(baseJson),
     final = totalOf(finJson)
   return baseline === 'ambiguous' || final === 'ambiguous' ? undefined : { baseline, final }
-}
-/**
- * The ids `node` itself holds: its explicit refund ids, and its bare `id`. A `refund_id` that is null, blank or no id
- * names no refund, so it is left out; a bare `id` that cannot be read stays, as `null` or `undefined`, and matches none.
- */
-const idsOf = (
-  node: object,
-): {
-  readonly refund: readonly string[]
-  readonly bare: readonly (string | null | undefined)[]
-} => {
-  const under = (bare: boolean) =>
-    Object.entries(node).flatMap(([k, v]) => {
-      const key = k.toLowerCase()
-      return ECON_KEYS.refundId.includes(key) && (key === 'id') === bare ? [acctKeyOf(v)] : []
-    })
-  return { refund: under(false).filter(id => typeof id === 'string'), bare: under(true) }
-}
-/**
- * Whether `node` is the refund a response reports: the holder of an explicit refund id, a `refund` record, or a root
- * that holds nothing but the amount.
- *
- * 8a0aaa733e3c: any other root is no proof. A refund route often answers with the updated order or payment, whose
- * `amount_cents` is its gross amount. Such a record may also point at its latest refund (`{ id: '1001', refund_id: 're_1' }`),
- * so a refund id beside a different bare `id` proves nothing, and neither do two different refund ids.
- */
-const isRefundRecord = (response: unknown, node: object): boolean => {
-  const { refund, bare } = idsOf(node)
-  return (
-    (new Set(refund).size === 1 &&
-      bare.every(id => typeof id === 'string' && refund.includes(id))) ||
-    (node === response &&
-      Object.keys(node).every(k => ECON_KEYS.actRefund.includes(k.toLowerCase()))) ||
-    findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
-  )
-}
-/**
- * R3-05 review of 8a0aaa733e3c: whether `node`, a refund record (`isRefundRecord`), shows its amount to be the refund's
- * without any request or total: a `refund` record, or a root that holds nothing but the amount and its refund id. Any other
- * holder of a refund id may be an order or payment that names itself by another key and points at its latest refund
- * (`{ payment_id: 'pay_9', amount_cents: 15000, refund_id: 're_1' }`), so its amount must be the one its request asked for.
- * So must one beside an equal bare `id`: with counted ids, order 1 points at refund 1 (`{ id: 1, refund_id: 1 }`).
- */
-const showsRefundAlone = (response: unknown, node: object): boolean =>
-  (node === response &&
-    idsOf(node).bare.length === 0 &&
-    Object.keys(node).every(k =>
-      [...ECON_KEYS.actRefund, ...ECON_KEYS.refundId].includes(k.toLowerCase()),
-    )) ||
-  findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
-/**
- * R3-05 review of 0eeb0578ae: whether `root` (the response, or the final read) shows the refund that `node` names with
- * another amount than `amount` cents, so `amount` is the gross one of an order or payment. Only records at or below a
- * `refund` / `refunds` member count: those that share an id with `node`, else those without an id (all of them where
- * `node` has none). One of them must show `amount`, in cents or in major units. A partial walk proves nothing.
- */
-function showsOtherRefundAmount(root: unknown, node: object, amount: number): boolean {
-  const namesOf = (o: object): readonly string[] => {
-      const { refund, bare } = idsOf(o)
-      return [...refund, ...bare].filter(id => typeof id === 'string')
-    },
-    own = namesOf(node),
-    records: { readonly ids: readonly string[]; readonly agrees: boolean }[] = []
-  let whole = true
-  const onObjectEnd = (o: object): void => {
-    const shown = Object.entries(o).flatMap(([k, v]) =>
-      ECON_KEYS.actRefund.includes(k.toLowerCase()) &&
-      (typeof v === 'number' || (typeof v === 'string' && v.trim() !== ''))
-        ? [Math.abs(Number(v))]
-        : [],
-    )
-    if (shown.length > 0)
-      records.push({
-        ids: namesOf(o),
-        agrees: shown.every(n => n === amount || Math.round(n * 100) === amount),
-      })
-  }
-  const onEntry = (k: string, v: unknown): 'descend' => {
-    if (ECON_KEYS.refundRecords.includes(k.toLowerCase()) && v !== null && typeof v === 'object')
-      whole &&=
-        walkJsonBounded(
-          v,
-          leafVisitor(() => undefined, { onObjectEnd }),
-        ).kind === 'complete'
-    return 'descend'
-  }
-  const walk = walkJsonBounded(
-    root,
-    leafVisitor(() => undefined, { onEntry }),
-  )
-  const same = records.filter(r => r.ids.some(id => own.includes(id))),
-    named = same.length > 0 ? same : records.filter(r => own.length === 0 || r.ids.length === 0)
-  return !whole || walk.kind !== 'complete' || (named.length > 0 && !named.some(r => r.agrees))
-}
-/**
- * Whether several responses are each a record of their own: the same members, and a different id in each (the explicit
- * refund id, else the bare `id`). The one order or payment that every refund updates shows the same `id` each time. The
- * tenders of a split payment differ too, so this alone proves no refund.
- */
-function areDistinctRecords(responses: readonly unknown[]): boolean {
-  const roots = responses.map(r =>
-      r !== null && typeof r === 'object' && !Array.isArray(r) ? r : {},
-    ),
-    ids = roots.flatMap(r => {
-      const { refund, bare } = idsOf(r),
-        [id, ...others] = refund.length > 0 ? refund : bare
-      return typeof id === 'string' && others.length === 0 ? [id] : []
-    }),
-    shapes = roots.map(r => JSON.stringify(Object.keys(r).sort()))
-  return (
-    roots.length > 1 &&
-    ids.length === roots.length &&
-    new Set(ids).size === ids.length &&
-    new Set(shapes).size === 1
-  )
-}
-/**
- * c60-23d9a73d48: each refund response's own amount in cents. One labelled in cents counts only in the refund's own
- * record (`isRefundRecord`), so the `amount_cents` of a payment or a fee is no refund. When any response shows an amount
- * without a label, the amounts count only if together they are exactly the growth of the order's total in cents. Where the
- * baseline shows no refund total, the final one may count earlier refunds, so it can equal the gross amount of the order;
- * each unlabelled amount must then be proven the refund's own (`proven`), as a labelled one must without `finTotal`.
- *
- * 8a0aaa733e3c: one at the root of a response that is not shown to be the refund counts only when the order's final
- * refund total caps it (`finTotal`, `windowRefunds`), or when the responses are distinct records (`areDistinctRecords`)
- * and it is the amount its own request asked for (`requested`): refunds of a split payment may answer with each tender's
- * gross amount. `finTotal` is `undefined` when the baseline shows no refund total or the paid amount moved: a total beside
- * a paid amount net of refunds caps nothing.
- * R3-05 review of 0eeb0578ae: an amount without such a total never counts when the response or the final read (`finJson`)
- * shows that refund with another amount (`showsOtherRefundAmount`).
- * Stated limit: a request for more than was paid that is silently clamped, and answered with the requested amount beside a
- * refund id, still counts where no read shows the refund's own amount; on the wire it is the same as the refund itself.
- * Stated limit (fail closed): a single `{ id: 're_1', amount_cents: 14000 }` without a final total is refused, since on
- * the wire it is the same as the payment of a partly paid order.
- */
-export function refundAmountsInCents(
-  responses: readonly unknown[],
-  requested: readonly (number | undefined)[],
-  totals: RefundReadTotals,
-  finTotal: number | undefined,
-  finJson: unknown,
-): readonly (number | undefined)[] {
-  const K = ECON_KEYS,
-    distinct = areDistinctRecords(responses)
-  const amounts = responses.map((r, i) => {
-    const nodeWhere = (accept: (n: object) => boolean) =>
-      findBfsField(
-        r,
-        K.actRefund,
-        (v, n) => (Number.isFinite(v) && accept(n) ? n : undefined),
-        true,
-      )
-    const node =
-      nodeWhere(n => isRefundRecord(r, n)) ??
-      nodeWhere(n => n === r) ??
-      nodeWhere(n => heldUnder(n, K.actRefundCents).length === 0)
-    if (node === undefined) return { labelled: true, value: undefined }
-    const proven = (amount: number | undefined): boolean =>
-      amount !== undefined &&
-      (isRefundRecord(r, node)
-        ? showsRefundAlone(r, node) || requested[i] === amount
-        : distinct && requested[i] === amount) &&
-      ![r, finJson].some(root => showsOtherRefundAmount(root, node, amount))
-    if (heldUnder(node, K.actRefundCents).length === 0) {
-      const plain = heldUnder(node, K.actRefundUnlabelled)[0]
-      return {
-        labelled: false,
-        value: totals.baseline !== undefined || proven(plain) ? plain : undefined,
-      }
-    }
-    const cents = labelledCents(node, K.actRefundCents, K.actRefundUnlabelled)
-    return { labelled: true, value: finTotal !== undefined || proven(cents) ? cents : undefined }
-  })
-  const values = amounts.map(a => a.value)
-  if (amounts.every(a => a.labelled)) return values
-  const sum = values.reduce<number>((n, v) => n + (v ?? 0), 0),
-    growth = totals.final === undefined ? undefined : totals.final - (totals.baseline ?? 0)
-  const known = amounts.every(a => a.labelled || a.value !== undefined)
-  return known && growth === sum ? values : responses.map(() => undefined)
-}
-/** Whether every refund amount in the query of `target` is `amount`; an ambiguous or unrecorded target never agrees. */
-function queryAgreesOnRefund(target: string | undefined, amount: number): boolean {
-  if (target === undefined) return false
-  const beforeHash = target.split('#', 1)[0]!,
-    at = beforeHash.indexOf('?')
-  if (at === -1) return true
-  const query = beforeHash.slice(at + 1)
-  if (query.includes('?')) return false
-  const plane = parseDecodedQueryPlane(query, { caseFoldKeys: true })
-  return (
-    plane.kind !== 'malformed_percent_encoding' &&
-    plane.entries.every(
-      ([k, v]) => !ECON_KEYS.actRefund.includes(k) || parseStrictAmount(v) === amount,
-    )
-  )
-}
-/**
- * 7ed4e1c1fcc0: whether `body` is the text the wire carried. A recorded body is read trimmed, and a body that is one JSON
- * string is recorded without its quotes; to a form parser both change the first key or the last value.
- */
-function isSentText(e: HEntry, body: string): boolean {
-  return (
-    recordedBodyField(e) === body &&
-    (e.carrierText === undefined || e.carrierText.endsWith(`\n${body}`))
-  )
-}
-/**
- * recall-5f2ce38f78: the one refund amount a form-encoded request asks for. Every parser must read the same amount from
- * it, so a body that is cut, coded, not UTF-8 or not declared as a form has none, nor has one with a repeated key, a
- * second amount key, a `;` (a separator to some parsers), or a query that names another amount.
- */
-function requestedFormRefund(e: HEntry, body: string): number | undefined {
-  const headers = e.step.requestHeaders,
-    ct = headerLookupCIStrict(headers, 'content-type'),
-    enc = headerLookupCIStrict(headers, 'content-encoding')
-  if (ct === null || enc === null || (enc !== '' && enc.toLowerCase() !== 'identity'))
-    return undefined
-  const [media, ...params] = ct
-    .split(';')
-    .map(p => p.trim().toLowerCase())
-    .filter(p => p !== '')
-  if (media !== 'application/x-www-form-urlencoded' || params.some(p => p !== 'charset=utf-8'))
-    return undefined
-  if (carriesBrokerCutMark(headers) || !isSentText(e, body)) return undefined
-  if (observedCustodyText(body) === null || body.length > MAX_WIRE_BODY_CHARS) return undefined
-  const declared = declaredBodyBytes(Object.entries(headers ?? {}))
-  if (declared !== null && declared !== Buffer.byteLength(body, 'utf8')) return undefined
-  if (body.includes(';')) return undefined
-  const plane = parseDecodedFormUrlEncodedPlane(body, { caseFoldKeys: true })
-  if (plane.kind !== 'unique') return undefined
-  // Counted before any value is read: `amount_cents=14000&amount=full` names two amounts.
-  const matches = plane.entries.filter(([k]) => ECON_KEYS.actRefund.includes(k))
-  if (matches.length !== 1) return undefined
-  const amount = parseStrictAmount(matches[0]![1])
-  return amount !== undefined && queryAgreesOnRefund(e.step.pathAndQuery, amount)
-    ? amount
-    : undefined
-}
-/**
- * R3-05 review of 7ed4e1c1fcc0: whether the request declares its body as something other than JSON (a form, plain text), or
- * declares it twice. An app that reads the body by that type finds no JSON members in it.
- * Stated limit: a request recorded without a content type still reads as JSON.
- */
-function declaresOtherThanJson(e: HEntry): boolean {
-  const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
-  if (ct === '') return false
-  const media = ct?.split(';', 1)[0]!.trim().toLowerCase()
-  return media !== 'application/json' && media?.endsWith('+json') !== true
-}
-/** The one refund amount a JSON or form request asks for; `undefined` without one, or without a single reading. */
-export function requestedRefund(e: HEntry | undefined): number | undefined {
-  if (e === undefined) return undefined
-  const body = reqJsonOf(e)
-  if (typeof body === 'string') return requestedFormRefund(e, body)
-  if (body === null || typeof body !== 'object' || declaresOtherThanJson(e)) return undefined
-  const asked = heldUnder(body, ECON_KEYS.actRefund)
-  return asked.length === 1 ? asked[0] : undefined
-}
-/**
- * The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit.
- * c60-4c7a535f2d: decimal text counts as its number; any other text is a total nobody can read, so it caps them at 0.
- * c60-3b17094b16: a money object counts as the amounts it shows, and one that nobody can read caps them at 0 too.
- * R3-05 review of 25409e24bc28: an amount without a cents label is left out only as the major-unit twin of the cents
- * total beside it, so no other amount (`requested_cents`) ever raises the cap.
- */
-export function responseRefundTotal(response: unknown): number | undefined {
-  const shown: number[] = []
-  const totalsUnder = (o: object, keys: readonly string[]): readonly (number | undefined)[] =>
-    Object.entries(o).flatMap(([k, v]) => {
-      if (!keys.includes(k.toLowerCase())) return []
-      if (typeof v === 'string') return [parseStrictAmount(v)]
-      return typeof v === 'number' && Number.isFinite(v) ? [v] : []
-    })
-  const onObjectEnd = (o: object): void => {
-    const cents = totalsUnder(o, ECON_KEYS.refundedCents).map(n => n ?? 0),
-      // Text nobody can read is a total only where no cents total stands beside it.
-      plain = totalsUnder(o, ECON_KEYS.refunded).flatMap(n => n ?? (cents.length > 0 ? [] : [0]))
-    shown.push(...cents, ...plain.filter(n => !isMajorTwin(n, cents)))
-    for (const m of refundMoneyObjects(o) ?? [{ total: [], cents: [0], plain: [] }])
-      shown.push(...m.cents, ...m.plain.filter(n => !isMajorTwin(n, [...cents, ...m.total])))
-  }
-  walkJsonBounded(
-    response,
-    leafVisitor(() => undefined, { onObjectEnd }),
-  )
-  return shown.length > 0 ? Math.min(...shown) : undefined
 }
 export function resolveEconomicEquation(
   raw: StrRec,

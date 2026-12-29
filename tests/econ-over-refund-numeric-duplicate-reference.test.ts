@@ -1,8 +1,8 @@
 // @kernel
 /**
- * `over_refund` with numeric refund ids and no observed total: a second response marked as a duplicate of the first by a
- * joined reference is one refund, whatever joins the parts. A dot or a colon reads like a decimal or a clock, but is a
- * mention all the same. An ordinary date or price beside two distinct refunds keeps confirming.
+ * `over_refund` with numeric refund ids: a second response may be a duplicate of the first, marked by a joined reference.
+ * c60-7638b12f54: no response is read for a refund, so without the order's own total in both reads nothing confirms, and
+ * with it every answer does.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -56,15 +56,18 @@ function exchange(
   return { ...unsigned, hostSignature: signHostRecord(unsigned, KEY) }
 }
 
-function verdict(refunds: readonly Refund[]) {
+function verdict(refunds: readonly Refund[], total?: number) {
   const order = { id: '1001', paid_cents: 100 }
   const actions = refunds.map((r, i) => exchange(`r_a${i + 1}`, i + 2, 'POST', r.res, r.req))
   return defaultTerminalOracleRegistry.evaluate(
     HostFactLog.fromTranscript({
       entries: [
-        exchange('r_base', 1, 'GET', { ...order, state: 'paid' }),
+        exchange('r_base', 1, 'GET', {
+          ...order,
+          ...(total === undefined ? {} : { refunded_cents: 0 }),
+        }),
         ...actions,
-        exchange('r_fin', refunds.length + 2, 'GET', { ...order, state: 'refunded' }),
+        exchange('r_fin', refunds.length + 2, 'GET', { ...order, refunded_cents: total }),
       ],
     }),
     {
@@ -85,12 +88,16 @@ function rejects(label: string, refunds: readonly Refund[]): void {
   test(`@kernel over_refund rejects: ${label}`, () => {
     const v = verdict(refunds)
     assert.equal(v.confirmed, false, v.reason)
+    const conserved = verdict(refunds, 60)
+    assert.equal(conserved.confirmed, false, conserved.reason)
   })
 }
 function confirms(label: string, refunds: readonly Refund[]): void {
   test(`@kernel over_refund confirms: ${label}`, () => {
-    const v = verdict(refunds)
+    const v = verdict(refunds, 120)
     assert.equal(v.confirmed, true, v.reason)
+    const echoed = verdict(refunds)
+    assert.equal(echoed.confirmed, false, `without a total: ${echoed.reason}`)
   })
 }
 

@@ -1,8 +1,8 @@
 {
   "id": "r305-over-refund-listed-refund-with-total-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "over-refund-listed-refund-with-total",
-  "description": "An order paid 60.00 gets one refund of 100.00. The final read lists that refund in a refund member with its own total, fee and page data. A refund's own amount and the total of a refund list are no payment, so the ceiling stays 60.00 and the claim confirms.",
+  "description": "Rejects since the echoed-refund readers were deleted (c60-7638b12f54): only refund responses or listed refunds show an amount, never the order's own refund total in both reads. Before that: An order paid 60.00 gets one refund of 100.00. The final read lists that refund in a refund member with its own total, fee and page data. A refund's own amount and the total of a refund list are no payment, so the ceiling stays 60.00 and the claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/settled-order-ceiling.ts"
@@ -33,7 +33,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

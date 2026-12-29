@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
-      "src/server/kernel/support/refund-mint.ts"
+      "src/server/kernel/support/hydrate-5.ts"
     ],
     "classes": [
       "economic_conservation",
