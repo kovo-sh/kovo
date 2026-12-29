@@ -225,7 +225,9 @@ boot: validate the selected app's (or the current git repository's) .kovo/lab.co
 privileged/host-namespace services, added capabilities, devices, the Docker socket, bind mounts outside
 the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, connect Kovo to it and
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
-Reports which line to change, or lab health and log tails when a service fails.
+Reports which line to change, or lab health and log tails when a service fails. What a failed boot started goes on
+running, so that its logs can be read; a lab that must not run, such as one whose stand-in for a vendor accepts made-up
+credentials, is stopped. The message says which.
 --plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
 before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
 --learn-build-hosts: let this boot's image build reach any public host again and add the hosts it uses to

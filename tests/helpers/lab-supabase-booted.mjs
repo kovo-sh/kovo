@@ -14,7 +14,7 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
 /**
  * A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0.
- * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot;
+ * `boot(tamper)` boots it again from the start. `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot;
  * `files`: the repo's other files, by path. A download takes `state.pullMs`; the app answers `state.startsIn` ms after `compose up`.
  */
 export async function booted(
@@ -60,6 +60,7 @@ export async function booted(
     kovoProject: 'kovo',
     compose: async args => {
       state.verbs.push(...['up', 'down'].filter(verb => args.includes(verb)))
+      if (state.verbs.at(-1) === 'down') return ok()
       if (args.includes('up')) state.upAt = now
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('ps'))
@@ -104,29 +105,37 @@ export async function booted(
   const clock = { now: () => now, sleep: async ms => void (now += ms) }
   const home = join(base, 'home')
   const bootSteps = []
-  const ready = await labBoot(
-    { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
-    {
-      repo,
-      labSource,
-      composeFile: LAB_COMPOSE_FILE,
-      service: 'web',
-      port: 3000,
-      engine,
-      rpc: async name =>
-        name === 'createProject'
-          ? { id: '00000000-0000-4000-8000-0000000000eb' }
-          : name === 'workspaceData'
-            ? { projects: [] }
-            : { hosts: [] },
-      home,
-      env: {},
-      onProgress: p => bootSteps.push(p),
-    },
-  )
+  const bootLab = () =>
+    labBoot(
+      { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
+      {
+        repo,
+        labSource,
+        composeFile: LAB_COMPOSE_FILE,
+        service: 'web',
+        port: 3000,
+        engine,
+        rpc: async name =>
+          name === 'createProject'
+            ? { id: '00000000-0000-4000-8000-0000000000eb' }
+            : name === 'workspaceData'
+              ? { projects: [] }
+              : { hosts: [] },
+        home,
+        env: {},
+        onProgress: p => bootSteps.push(p),
+      },
+    )
+  const ready = await bootLab()
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
-  const restore = (tamper = a => a) => {
+  const anew = tamper =>
     Object.assign(state, { tamper, asked: 0, verbs: [], calls: [], steps: [], pulled: [] })
+  const boot = (tamper = a => a) => {
+    anew(tamper)
+    return bootLab()
+  }
+  const restore = (tamper = a => a) => {
+    anew(tamper)
     return labRestore(clock, {
       repo,
       labSource,
@@ -136,5 +145,5 @@ export async function booted(
       onProgress: p => state.steps.push(p),
     })
   }
-  return { ready, bootSteps, restore, state, write, env, secret, repo, home }
+  return { ready, bootSteps, boot, restore, state, write, env, secret, repo, home }
 }

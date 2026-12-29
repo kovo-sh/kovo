@@ -200,6 +200,7 @@ Add the test accounts to Kovo (one command: `kovo persona add --all-lab-accounts
 Before the lab counts as ready, Kovo sends the stack forged credentials (tokens signed with the Supabase CLI's public
 secret, made-up and published keys, an unsigned token, the anon key where `service_role` is needed, a wrong password, a
 changed signed URL, made-up and published S3 keys, the default database password). Any that is accepted fails the boot.
+Kovo then stops the lab, and the data in its volumes stays.
 `data.credentialChecks` lists them. Kovo sends them again when it restarts a stopped lab. After a change to `supabase` in
 `.kovo/lab.json`, boot the lab again: a restart refuses it. The gateway is part of
 the scan, like the app: a table anyone can read with the anon key is a real finding, because that key is in every browser.

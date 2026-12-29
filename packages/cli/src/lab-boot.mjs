@@ -489,6 +489,12 @@ async function bootLab(ctx, input, secrets, egress) {
     const fake = await diagnoseStoppedFake(ctx, engine, { attempt: 'boot', home: input.home, shown, model, lab, boot })
     return fake.kind === 'none' ? null : failed('health', fake.fixBy, fake.services, fake.hint)
   }
+  /**
+   * A stand-in that accepts made-up credentials makes every finding worthless, so its lab does not go on running, as after a restore.
+   * One that only gave no clear answer does: its logs say why. @param {CredentialCheck[]} checks @returns {Promise<string>} for the reason
+   */
+  const stopAccepting = async checks =>
+    checks.some(({ result }) => result === 'accepted') ? (await stop()) || ' Kovo stopped the lab; the data in its volumes stays.' : ''
 
   stage('waiting for the app to answer')
   const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
@@ -558,7 +564,9 @@ async function bootLab(ctx, input, secrets, egress) {
       const fake = proof.kind === 'unanswered' ? await stoppedFake() : null
       if (fake !== null) return fake
       const name = proof.composeService
-      return failed('health', proof.fixBy, [{ name, healthy: false, logTail: await logTail(name) }], proof.hint)
+      // Before the stop, which removes the containers.
+      const services = [{ name, healthy: false, logTail: await logTail(name) }]
+      return failed('health', proof.fixBy, services, proof.hint + (await stopAccepting(proof.checks)))
     }
   }
 
@@ -570,14 +578,14 @@ async function bootLab(ctx, input, secrets, egress) {
       timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
     })
     egress.credentialChecks.push(...proof.checks)
-    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
+    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason) + (await stopAccepting(proof.checks)))
   }
 
   if (supabase.kind === 'on') {
     stage("checking that the lab's Supabase refuses forged credentials")
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(repoDir, supabase) })
     egress.credentialChecks.push(...proof.checks)
-    if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint))
+    if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
 
   stage('registering the lab with Kovo')
