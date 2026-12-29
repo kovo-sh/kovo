@@ -4,6 +4,7 @@
  * worker failure formatting. Mount args and mount backing dirs live in `mount-manifest.ts`.
  * Config-free: callers pass `env` / `WorkerHost` explicitly (the facade binds `process.env`).
  */
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -26,8 +27,41 @@ import type {
   WorkerHost,
 } from './worker-backend-types.ts'
 
-/** The kernel's `MemAvailable` in bytes (`os.freemem()` where `/proc/meminfo` does not exist). */
+/** Hang ceiling of one `vm_stat` run, which answers from kernel counters within milliseconds. */
+const DARWIN_VM_STAT_TIMEOUT_MS = 1_000
+
+/**
+ * What macOS can reclaim for a new process, from `vm_stat`: free, inactive, speculative and (when listed) purgeable
+ * pages. `null` when the page size or a required counter is missing, or nothing is available.
+ */
+export function parseDarwinVmStatAvailBytes(stdout: string): number | null {
+  const pages = (counter: string): number =>
+    Number(new RegExp(`^Pages ${counter}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(stdout)?.[1])
+  const pageBytes = Number(/page size of (\d+) bytes/.exec(stdout)?.[1])
+  const purgeable = /^Pages purgeable:/m.test(stdout) ? pages('purgeable') : 0
+  const bytes =
+    (pages('free') + pages('inactive') + pages('speculative') + purgeable) * pageBytes
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null
+}
+
+/** `null` when `vm_stat` is missing, fails, times out or prints something else. */
+function readDarwinAvailMemBytes(): number | null {
+  // `spawnSync` reports a failed spawn or a timeout in its result: `status` is `null` then.
+  const { status, stdout } = spawnSync('vm_stat', [], {
+    env: { PATH: process.env.PATH },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: DARWIN_VM_STAT_TIMEOUT_MS,
+  })
+  return status === 0 ? parseDarwinVmStatAvailBytes(stdout) : null
+}
+
+/**
+ * Memory the host can still hand out, in bytes: `MemAvailable` on Linux, the reclaimable pages of `vm_stat` on macOS.
+ * `os.freemem()` where neither can be read; on macOS it leaves out the inactive and purgeable pages.
+ */
 export function readHostAvailMemBytes(): number {
+  if (process.platform === 'darwin') return readDarwinAvailMemBytes() ?? osFreemem()
   try {
     const m = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'))
     if (m) {
