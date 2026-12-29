@@ -14,7 +14,8 @@
  *     fixed subpath of a fresh volume, which the fork then mounts by `volume-subpath` ({@link mountCloneValue}). The
  *     fork user owns that copy whoever owns the source, and its helper image is the caller's (never the primary's, which
  *     may ship no `cp` and seeds a fresh volume with its own, possibly root, ownership).
- *     Where that user may not read a named volume of a root primary, `lab-volume-tar-stream.ts` copies it instead.
+ *     Where that user may not read a named volume of a root primary or of an opaque sibling,
+ *     `lab-volume-tar-stream.ts` copies it instead.
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.

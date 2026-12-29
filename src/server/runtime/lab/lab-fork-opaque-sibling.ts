@@ -41,17 +41,19 @@ import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_VOLUME_CLONE_TIMEOUT_MS,
   copyMountIntoLabVolumeClone,
+  isCloneSourceDenied,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { contentDigestOf, endingItsHelper, foreignEntryOf } from './lab-fork-opaque-volumes.ts'
 import { bindSourcesOf, siblingMountsToCopy, sourceKeyOf } from './lab-fork-opaque-sources.ts'
-import type { LiveSource } from './lab-fork-opaque-sources.ts'
+import type { LiveBind, LiveVolume } from './lab-fork-opaque-sources.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { JoinedNetnsOwner } from './lab-netns-owner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { liveSentinelMounts } from './lab-fork-shared-mounts.ts'
+import { copyRootOnlyVolume } from './lab-volume-tar-stream.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import type { Sha256Hex } from './lab-s0-universe.ts'
 import { mintS0ImageName } from './sandbox-rule-s0-freeze.ts'
@@ -200,14 +202,6 @@ interface ContainerRun {
   readonly startedAt: string
 }
 
-/** One live volume to copy. */
-interface LiveVolume extends LiveSource {
-  readonly name: string
-  readonly uid: number
-  /** Some sibling writes it, so the clone must own every entry. */
-  readonly writable: boolean
-}
-
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -346,7 +340,12 @@ async function readVolumes(
         )
       const writable = !mount.readOnly || seen?.writable === true
       const key = sourceKeyOf(mount, user)
-      const copied = { key, source: `type=volume,source=${name}`, label: `volume ${name}` }
+      const copied = {
+        kind: 'volume',
+        key,
+        source: `type=volume,source=${name}`,
+        label: `volume ${name}`,
+      } as const
       volumes.set(name, { ...copied, name, uid, user: seen?.user ?? user, writable })
     }
   const [first] = siblings
@@ -399,14 +398,18 @@ async function auditOwner(io: FreezeIo, input: FreezeInput, volume: LiveVolume):
     )
 }
 
-/** Copy one live source into a fresh `S_0` volume its sibling's user owns; returns that volume's name. */
+/**
+ * Copy one live source into a fresh `S_0` volume its sibling's user owns; returns that volume's name. A named volume
+ * holding an entry that user may not read is copied through the read-only root reader; a host path never is.
+ */
 async function copySource(
   io: FreezeIo,
   input: FreezeInput,
-  { source, label, user }: LiveSource,
+  live: LiveVolume | LiveBind,
   held: HeldOpaqueS0,
 ): Promise<string> {
   const { runId, helperImage: imageName, signal } = input
+  const { source, label, user } = live
   const volumeName = labDataVolumeName(runId, 'opaques0', randomBytes(4).toString('hex'))
   const into = {
     kind: 'volume',
@@ -416,7 +419,13 @@ async function copySource(
   const labels = await createForkCloneVolume(io, { runId, into }, held.volumes, signal)
   const context = `lab opaque freeze of ${label}`
   const copy = { volumeName, user, source, imageName, labels, context }
-  await copyMountIntoLabVolumeClone(endingItsHelper(io.docker), copy, signal)
+  try {
+    await copyMountIntoLabVolumeClone(endingItsHelper(io.docker), copy, signal)
+  } catch (err) {
+    if (live.kind === 'bind' || !isCloneSourceDenied(err)) throw err
+    // It ends its own helpers on an abort.
+    await copyRootOnlyVolume(io.docker, { ...copy, volume: live.name }, signal)
+  }
   return volumeName
 }
 
@@ -452,7 +461,7 @@ async function freezeRootfs(
 interface LiveStack {
   readonly siblings: readonly LiveSibling[]
   readonly volumes: readonly LiveVolume[]
-  readonly binds: readonly LiveSource[]
+  readonly binds: readonly LiveBind[]
   readonly paused: readonly RunningContainer[]
 }
 
@@ -562,7 +571,7 @@ async function copyPaused(
   const sources = [...volumes, ...binds]
   const copies = sources.map(async s => [s.key, await copySource(io, input, s, held)] as const)
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
-  // One mounted read-only everywhere needs no owner: its clone never writes it, and the copy fails if it cannot read it.
+  // One mounted read-only everywhere needs no owner: its clone never writes it.
   const audits = volumes.filter(v => v.writable).map(v => auditOwner(io, input, v))
   try {
     const [appMounts, copied, images] = await settleForkSteps(

@@ -1,7 +1,7 @@
 /**
  * A named volume copied as a `tar` stream (`layer: runtime`): one read-only reader writes it to its output and one
  * unprivileged writer unpacks it, so the copy is the writer's user's whatever uid owned an entry. A VM guest is filled so
- * (`lab-fork-snapshot-pod.ts`), and so is the `S_0` of a volume holding entries only root may read
+ * (`lab-fork-snapshot-pod.ts`), and so is the `S_0` of a volume holding entries its new owner may not read
  * ({@link copyRootOnlyVolume}).
  */
 import type { ChildProcess } from 'node:child_process'
@@ -87,8 +87,8 @@ const UNPACK_OWNED = [
 ].join('\n')
 
 /**
- * Copies the named `volume` of a root primary into `volumeName`, laid out as `copyMountIntoLabVolumeClone` does and owned
- * by `user`, where that one's `cp` was denied an entry. Only a plain volume of the host's engine is read as root: one
+ * Copies the named `volume` of a root primary or an opaque sibling into `volumeName`, laid out as
+ * `copyMountIntoLabVolumeClone` does and owned by `user`, where that one's `cp` was denied an entry. Only a plain volume of the host's engine is read as root: one
  * backed by a host directory or another driver is refused, as a host bind is. A failure of either half ends the other,
  * and no helper is left behind.
  */

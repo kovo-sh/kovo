@@ -23,6 +23,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import {
   hostForkIo,
@@ -42,6 +43,7 @@ import type {
   FreezeOutcome,
   OpaqueS0,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+import { isCloneSourceDenied } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -58,6 +60,17 @@ const srcUrl = (path: string): string =>
 
 const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
   (await execFileAsync('docker', [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
+
+/** `raw`, failing as the lab's own engine runner does: with the exit status and stderr of the command. */
+const engineCli: DockerRunner = async (args, signal) => {
+  try {
+    return await raw(args, signal)
+  } catch (err) {
+    const { code, stderr } = err as { readonly code?: unknown; readonly stderr?: string }
+    if (typeof code !== 'number') throw err
+    throw new EngineArgvExitError(`docker ${args[0]}: ${stderr}`, code, (stderr ?? '').trim())
+  }
+}
 
 /** Docker contracts stay opt-in: unset, no engine is probed. Set, a missing daemon or image fails here. */
 const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
@@ -182,7 +195,7 @@ async function rig(t: TestContext): Promise<Rig> {
         assertSandboxRuleArgv(args, 'lab')
         seen.push([...args])
         await intercept(args, signal)
-        return raw(args, signal)
+        return engineCli(args, signal)
       }
       const supervisor = new ContainerSupervisor({ docker, stateDir, env: {} })
       const exec = {
@@ -661,5 +674,64 @@ await freezeOpaqueSiblings(
     const outcome = await freezeOpaqueSiblings(r.io(), r.input([id]))
     await assertRefused(r, outcome, 'sibling_multi_uid', id)
     assert.match(outcome.kind === 'refused' ? outcome.detail : '', /uid 0 owns \/root-owned/)
+  })
+
+  test("a read-only volume holding another user's 0600 file is frozen and readable; a host file is not", async t => {
+    const r = await rig(t)
+    const seed = `${r.network}-init`
+    // A finished init container of another uid; the image's sticky `/tmp` seeds the volume, so that uid may write it.
+    const init = ['run', '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
+    t.after(async () => {
+      await raw(['rm', '--force', seed])
+      await raw(['volume', 'rm', '--force', seed])
+    })
+    const write = 'umask 077; mkdir /tmp/keys; printf secret > /tmp/keys/key; printf top > /tmp/top'
+    const into = ['--mount', `type=volume,source=${seed},target=/tmp`]
+    await raw([...init, ...into, IMAGE, 'sh', '-c', write])
+    const { id } = await r.sibling({
+      flags: ['--mount', `type=volume,source=${seed},target=/keys,readonly`],
+    })
+    await assert.rejects(raw(['exec', id, 'cat', '/keys/top']), /Permission denied/)
+
+    const io = r.io()
+    await using cleanup = new AsyncDisposableStack()
+    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    assert.equal(await isPaused(id), false)
+    const forkNetwork = `${r.network}-fork`
+    await raw(['network', 'create', '--internal', forkNetwork])
+    cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
+    const ledger: ForkLedger = { runId: r.runId, created: [] }
+    cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
+    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
+    const bounds = { readyTimeoutMs: 30_000, signal: AbortSignal.timeout(60_000) }
+    const started = await startOpaqueSiblingClones(hostForkIo(io), { ...start, ...bounds }, ledger)
+    const [clone] = started.clones
+    assert.ok(clone)
+    const inClone = (script: string) => raw(['exec', clone.container, 'sh', '-c', script])
+    assert.equal(await inClone('cat /keys/keys/key /keys/top'), 'secrettop')
+    assert.equal(await inClone("stat -c '%u %a' /keys/top"), '1000 600\n')
+    await assert.rejects(inClone('echo x > /keys/top'), /Read-only file system/)
+    await cleanup.disposeAsync()
+    assert.deepEqual(await r.leftovers(), [])
+
+    // This user's own 0600 host file, bound into a sibling of another uid whose data volume that uid owns.
+    assert.notEqual(process.getuid?.(), 1654)
+    const key = join(r.stateDir, 'secret-key')
+    writeFileSync(key, 'secret', { mode: 0o600 })
+    const data = `${r.network}-data`
+    const asRoot = ['run', '--rm', ...HARDENED, '--cap-add', 'CHOWN', '--user', '0:0']
+    const mount = ['--network', 'none', '--mount', `type=volume,source=${data},target=/v`]
+    const chown = 'touch /v/kept && chown 1654:1654 /v/kept /v'
+    await raw([...asRoot, ...mount, IMAGE, 'sh', '-c', chown])
+    const bound = await r.sibling({
+      ...{ user: '1654:1654', volume: data },
+      flags: ['--volume', `${key}:/etc/secret-key:ro`],
+    })
+    // Still the failure of the unprivileged `cp`: a root reader would have copied it, or failed as itself.
+    await assert.rejects(freezeOpaqueSiblings(r.io(), r.input([bound.id])), isCloneSourceDenied)
+    assert.equal(await isPaused(bound.id), false)
+    assert.deepEqual(await r.leftovers(), [])
+    assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
   })
 })
