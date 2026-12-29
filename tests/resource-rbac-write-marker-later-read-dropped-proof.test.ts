@@ -151,10 +151,12 @@ describe('c60-09dcbecf28: the write marker must still show on every later owner 
 })
 
 describe('c60-09dcbecf28: only a later accepted write to the same object explains a dropped marker', () => {
-  test('TP: an owner write explains it, whatever per-write headers it carries', () => {
+  test('TP: an owner write explains it, with or without an RFC 9110 precondition', () => {
     assert.equal(verdict(write(), MINE), null)
     assert.equal(verdict(write(P2, { 'If-Match': '"v2"' }), MINE), null)
-    assert.equal(verdict(write(P2, { 'Idempotency-Key': 'k-1' }), MINE), null)
+  })
+  test('sound limit: an owner write under an idempotency key explains nothing', () => {
+    assert.equal(verdict(write(P2, { 'Idempotency-Key': 'k-1' }), MINE), DROPPED)
   })
   test('FP: a write to a sibling, a child or under another selector explains nothing', () => {
     for (const path of [`${P2}?lang=de`, P2.toLowerCase(), `${P2}/comments`])

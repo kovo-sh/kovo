@@ -117,16 +117,19 @@ describe('c60-17afaad8e2: the refused write must still show on every later peer 
 })
 
 describe('c60-17afaad8e2: only a later accepted write to the same object explains a dropped canary', () => {
-  test('TP: an owner write explains it, whatever per-write headers it carries', () => {
+  test('TP: an owner write explains it, under an RFC 9110 precondition or an RFC 7240 response form too', () => {
     assert.equal(verdict([write('old'), OLD]), null)
     const perWrite: readonly NonNullable<Over['headers']>[] = [
       { 'If-Match': '"v2"' },
       { 'If-None-Match': '*' },
-      { 'Idempotency-Key': 'k-1' },
       { Prefer: 'return=representation' },
     ]
     for (const headers of perWrite)
       assert.equal(verdict([write('old', { headers }), OLD]), null, JSON.stringify(headers))
+  })
+  test('sound limit: an owner write under an idempotency key explains nothing', () => {
+    const headers = { 'Idempotency-Key': 'k-1' }
+    assert.equal(verdict([write('old', { headers }), OLD]), DROPPED)
   })
   test('FP: a write to a sibling, a child or under another selector explains nothing', () => {
     const siblings: readonly Over[] = [
