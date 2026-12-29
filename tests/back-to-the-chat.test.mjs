@@ -251,8 +251,7 @@ async function parkedBy(t, env) {
   const h = parkedWindows(t)
   h.setup.realPath = computer().realPath
   const calls = h.cli
-  const cli = (args, options = {}) =>
-    calls(args, { cwd: SHOP, ...options })
+  const cli = (args, options = {}) => calls(args, { cwd: SHOP, ...options })
   const parked = await cli(FIRST, { env })
   assert.equal(parked.code, 3, JSON.stringify(parked.data))
   return { ...h, cli, wayFile: join(h.home, 'run', 'back-to-chat.json') }
@@ -333,10 +332,7 @@ test('a stop that needs the user keeps its message and still leaves the way back
   h.setup.startStack = async () => assert.fail('no engine')
   await h.cli(['setup', '--resume'], WINDOW)
   assert.equal(h.toasts.at(-1).title, 'Kovo setup stopped')
-  tells(
-    read(h.wayFile),
-    'Open Cursor in C:\\work\\shop and write: continue the Kovo setup',
-  )
+  tells(read(h.wayFile), 'Open Cursor in C:\\work\\shop and write: continue the Kovo setup')
 })
 
 test('without an agent nothing is kept and the window offers nothing', async t => {
@@ -388,16 +384,17 @@ test('the window opens nothing before Enter, and gives the chat to no command li
 })
 
 test('what the window starts gets none of its own settings', () => {
-  for (const name of ['KOVO_SETUP_WINDOW', 'KOVO_CONSOLE_CHECK_MARK', 'PSExecutionPolicyPreference'])
+  for (const name of [
+    'KOVO_SETUP_WINDOW',
+    'KOVO_CONSOLE_CHECK_MARK',
+    'PSExecutionPolicyPreference',
+  ])
     assert.ok(script.includes(`'Env:${name}'`), name)
   assert.match(script, /^ {2}\$env:NoDefaultCurrentDirectoryInExePath = '1'$/m)
 })
 
 test('the guide says what the message that reopens the chat means', () => {
-  const guide = readFileSync(
-    join(import.meta.dirname, '../docs/llms-install/guide.md'),
-    'utf8',
-  )
+  const guide = readFileSync(join(import.meta.dirname, '../docs/llms-install/guide.md'), 'utf8')
   const step = guide.split('## Step 3')[1].split('## Step 4')[0]
   assert.ok(step.includes(`"${GO_ON}"`))
 })

@@ -10,7 +10,7 @@ import { onKovoVm } from './lab-vm.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
-import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
@@ -125,7 +125,8 @@ export function chatIsBack(home, surface, state) {
   const { chat: _, ...restart } = state.restart
   const next = { ...state, restart }
   saveSetupState(home, next)
-  for (const file of [wayBackFile(home), openedFile(home)]) rmSync(file, { force: true })
+  // The window may be reading one of them.
+  for (const file of [wayBackFile(home), openedFile(home)]) retryWhileOpen(() => rmSync(file, { force: true }))
   return next
 }
 
@@ -176,8 +177,8 @@ function leaveWayBack(ctx, deps, home, running) {
 
 /** What the notification says of the way back, with the link a click on it opens when the chat needs just that. */
 function backToast(way) {
-  if (way === null) return { body: BACK_TO_AGENT, link: undefined }
-  if (way.steps.length === 0) return { body: `${way.tell}.`, link: undefined }
+  // Where Kovo cannot open the chat, the window has the program, the folder and the words to write.
+  if (way === null || way.steps.length === 0) return { body: BACK_TO_AGENT, link: undefined }
   const [{ start }] = way.steps
   return way.steps.length === 1 && start.kind === 'link'
     ? { body: 'Click here, or press Enter in the Kovo setup window, to go back to your chat.', link: start.link }
