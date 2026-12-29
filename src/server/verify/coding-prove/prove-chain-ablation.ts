@@ -18,6 +18,7 @@
  */
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
+import { translateSyntheticWireTarget } from '../../protocol/wire-target.ts'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
 import {
   replaceHandlesRaw,
@@ -65,6 +66,20 @@ interface ResolvedProveWire {
   readonly resolvedBody: string | undefined
 }
 
+/**
+ * `headers` plus the `Next-Action` a `#next-action:<id>` url names. The egress sends that header, so the round has to
+ * record it: without it two different actions of one page would both read as `POST /page` and pair as probe and control.
+ * `GET`: only the headers are read here; the egress itself refuses a malformed key or a GraphQL POST with no document.
+ */
+function headersWithNamedAction(
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const path = `${url.pathname}${url.search}${url.hash}`
+  const wire = translateSyntheticWireTarget({ method: 'GET', path, headers })
+  return wire.ok ? wire.headers : headers
+}
+
 /** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy. */
 export function resolveProveWire(
   targetOrigin: string,
@@ -72,8 +87,12 @@ export function resolveProveWire(
   raw: ProveRawWire,
 ): ResolvedProveWire {
   const resolvedHref = substituteUrlHandles(raw.url, targetOrigin, mints)
-  const resolvedHeaders = Object.fromEntries(
-    Object.entries(raw.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
+  const resolvedUrl = new URL(resolvedHref)
+  const resolvedHeaders = headersWithNamedAction(
+    resolvedUrl,
+    Object.fromEntries(
+      Object.entries(raw.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
+    ),
   )
   const resolvedWireBody = raw.wireBody
     ? mapProveWireBodyText(raw.wireBody, t => replaceHandlesRaw(t, mints))
@@ -81,7 +100,6 @@ export function resolveProveWire(
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(raw.body, raw.headers, mints)
-  const resolvedUrl = new URL(resolvedHref)
   return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody }
 }
 
