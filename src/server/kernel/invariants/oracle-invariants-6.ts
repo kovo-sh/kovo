@@ -2,11 +2,7 @@ import { stepHostOrder, type HostOrderVerdict } from '../support/host-order.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { orderDomains, stepBodyFields } from './impact-step-custody.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
-import {
-  collectJsonLeavesBounded,
-  leafVisitor,
-  walkJsonBounded,
-} from '../support/bounded-json-walk.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange } from '../evidence-view/types.ts'
@@ -51,10 +47,12 @@ import {
   surfaceAddressesObject,
   type BusinessLogicAssessment,
   firstOriginGap,
+  flattensWhole,
   isDeleteStep,
   freshDelta,
   hasOracle,
   isBogusIdSelectivity404,
+  rawRecordById,
   rootOwnId,
 } from './oracle-invariants-2.ts'
 import {
@@ -78,45 +76,6 @@ import {
   findVerifiedRepeatedTransition,
   type RepeatedTransitionReadings,
 } from './repeated-transition.ts'
-
-/**
- * QA-4C9322568 flush 2: `flattenJson` stops silently at its entry / depth / array ceilings (and collapses colliding paths).
- * A readback view it could not flatten whole never feeds the state delta: its unseen remainder would read as added,
- * removed or changed fields. Only a complete registered-budget walk whose every leaf the flat map carries verbatim passes.
- */
-const flattensWhole = (view: unknown): boolean => {
-  const leaves = collectJsonLeavesBounded(view)
-  if (leaves.kind === 'exhausted') return false
-  const flat = flattenJson(view)
-  return (
-    flat.size === leaves.value.length &&
-    leaves.value.every(leaf => flat.get(leaf.path) === String(leaf.value))
-  )
-}
-
-/**
- * Unflattened row of a single-array collection response whose own id equals `id`, or `null` when no unique row exists.
- * Checking `flattensWhole` against this raw row (never `recordById`'s already-flattened projection) prevents
- * pre-truncation from hiding overflow, depth, array-length, or colliding-path loss.
- */
-const rawRecordById = (json: unknown, id: string): object | null => {
-  const arrays: object[][] = []
-  const stack: Array<readonly [unknown, number]> = [[json, 0]]
-  while (stack.length > 0) {
-    const [v, depth] = stack.pop()!
-    if (Array.isArray(v)) {
-      const rows = v.filter(
-        (el): el is object => !!el && typeof el === 'object' && !Array.isArray(el),
-      )
-      if (rows.length > 0) arrays.push(rows)
-    } else if (v && typeof v === 'object' && depth < 2 && rootOwnId(v) === null) {
-      for (const child of Object.values(v)) stack.push([child, depth + 1])
-    }
-  }
-  if (arrays.length !== 1) return null
-  const rows = arrays[0]!.filter(row => rootOwnId(row) === id)
-  return rows.length === 1 ? rows[0]! : null
-}
 
 const rawProbeView = (
   steps: readonly ImpactStep[],
