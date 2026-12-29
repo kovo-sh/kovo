@@ -77,7 +77,10 @@ function readRecord(
   | { readonly kind: 'json'; readonly value: unknown }
   | { readonly kind: 'error'; readonly detail: string } {
   try {
-    return { kind: 'json', value: JSON.parse(readFileSync(recordPath(repo, dir, sha, env), 'utf8')) }
+    return {
+      kind: 'json',
+      value: JSON.parse(readFileSync(recordPath(repo, dir, sha, env), 'utf8')),
+    }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'none' }
     return { kind: 'error', detail: errorLine(err) }
@@ -287,7 +290,12 @@ export function markScopedGatePass(o: {
   const pre = skips.line ? `${skips.line}; ` : ''
   if (lanes.length === 1 && lanes[0] === 'full') return { ok: true, line: '' }
   const fastLane = lanes.join(',')
-  const mark = { lane: SCOPED_GATE_LANE, stateDir: o.stateDir, baseSha: o.baseSha, fastLane } as const
+  const mark = {
+    lane: SCOPED_GATE_LANE,
+    stateDir: o.stateDir,
+    baseSha: o.baseSha,
+    fastLane,
+  } as const
   const w = writeSweepMark(o.repo, o.tipSha, mark, o.env)
   return w.ok
     ? {

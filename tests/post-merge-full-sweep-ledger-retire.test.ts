@@ -80,7 +80,12 @@ function fixture(t: TestContext) {
     git('commit', '-qm', file)
     const sha = git('rev-parse', 'HEAD')
     if (markBase) {
-      const mark = { lane: SCOPED_GATE_LANE, stateDir, baseSha: markBase, fastLane: 'graph' } as const
+      const mark = {
+        lane: SCOPED_GATE_LANE,
+        stateDir,
+        baseSha: markBase,
+        fastLane: 'graph',
+      } as const
       assert.deepEqual(writeSweepMark(repo, sha, mark), { ok: true })
     }
     return sha
