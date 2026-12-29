@@ -4,9 +4,10 @@
  * (`thin-wire-effect.ts`), which settles Tier 2.
  *
  * Whatever has no host-sealed effect is excluded before a brief is built (`unwitnessed_source_only`): a sealed lead that
- * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a
- * sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`), and every
- * `kovo-board lead` post. A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
+ * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
+ * a sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`). A
+ * `kovo-board lead` post is no candidate: it stays on the worker board and gets no decision.
+ * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
  * that change may have reached: a lead with no other witness is excluded as `state_pollution`. A grant that nothing but the
  * round's window ties to the probe is only suspected: the lead is argued, and the case shows every such raw exchange that
  * may have reached the argued witness, whichever attempt recorded it.
@@ -97,7 +98,7 @@ export type SealedEffectCase = {
 } & WithholdsPriorJudgment
 
 export type SourceReviewExclusion =
-  /** The host sealed no live effect for it: a board post, or a lead whose recorded wire proves none. */
+  /** The host sealed no live effect for it: its recorded wire proves none. */
   | 'unwitnessed_source_only'
   /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
   | 'state_pollution'
@@ -655,13 +656,10 @@ export function oneReviewPerProbeExchange(
   return { leads: leads.filter(lead => !folded.has(lead)), duplicates, settledChoices }
 }
 
-/** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */
+/** Decide every stored lead in order (one host draw sequence: a seeded replay is exact); a board post is no candidate. */
 export function selectUnifiedReviewCandidates(
   input: UnifiedIntakeInput,
   draw: HostDraw,
 ): readonly ReviewIntake[] {
-  return [
-    ...input.leads.map(lead => decideLead(input, lead, draw)),
-    ...input.source.boardLeads.map(post => excluded(post.id, UNWITNESSED)),
-  ]
+  return input.leads.map(lead => decideLead(input, lead, draw))
 }

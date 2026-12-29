@@ -5,10 +5,12 @@ import { isAbsolute, resolve } from 'node:path'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { HANDLE_RE, PRIVILEGES } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { usage } from './persona-context.mjs'
 import { checkPrintable, checkVerifyPath } from './persona-verify-request.mjs'
 import { kovoCommand, userKovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
+import { withoutMark } from './written-json.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
@@ -40,7 +42,7 @@ export const PROCESS_IO = {
     process.stdin.isTTY && typeof process.stdin.setRawMode === 'function'
       ? readHiddenLine({ input: process.stdin, output: process.stderr, prompt: label, maxBytes: SECRET_PROMPT_BYTES })
       : Promise.resolve({ kind: 'no_tty' }),
-  fetch: (url, init) => fetch(url, init),
+  fetch: outsideFetch,
 }
 
 /** The arguments of the same `persona add`, without a secret source. @returns {string[]} */
@@ -89,7 +91,7 @@ export function mailAccountSecret(flags, from) {
  * What was piped in, without what the shell added: the line ending of `echo` or of a PowerShell pipe (CRLF), and the byte
  * order mark Windows PowerShell 5.1 writes first when its output encoding is UTF-8. @param {string} text
  */
-const pipedText = text => text.replace(/^\ufeff/, '').replace(/\r?\n$/, '')
+const pipedText = text => withoutMark(text).replace(/\r?\n$/, '')
 
 /**
  * `--verify-body -`: the JSON comes on stdin, where no shell reads its quotes. Any other flags pass through.
@@ -274,7 +276,7 @@ export function readStorageState(ctx, path) {
   }
   let parsed
   try {
-    parsed = JSON.parse(text)
+    parsed = JSON.parse(withoutMark(text))
   } catch {
     parsed = null
   }

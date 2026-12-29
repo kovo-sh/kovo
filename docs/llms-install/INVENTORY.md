@@ -62,6 +62,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-20 [ref:troubleshooting] A Node.js that a system update removes later. «`kovo` uses the `node` on PATH»
 - S1-21 [core] Read a page when a step names it, and the guide and each page once. «run that at that moment» «Read the guide and each page once»
 - S1-22 [cli:guide.mjs] An answer that names the guide says that who has read it goes on. «go on without opening it again»
+- S1-23 [start] Tell the user about trusted apps and updating, word for word. «Write these two sentences into your own reply to the user, word for word» «"Only start labs for apps whose code you trust. If you installed Kovo earlier, run the installer again to get the newest version."»
 
 ## Remote machine (SSH) key
 
@@ -136,6 +137,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S3-01 [core] Always check progress first. «Always check progress first with `kovo status --json`»
 - S3-02 [core] Never start over or re-run the installer to resume. «Never start over, and never re-run the installer just to resume.»
 - S3-03 [core] `down` and `lab_down` both lead to setup. «`data.live.kind` is `down` or `lab_down`»
+- S3-10 [core] A lab stopped on purpose is no fault; ask before starting it. «When `data.live.kind` is `lab_stopped`, nothing is broken»
 - S3-04 [ref:troubleshooting] Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
 - S3-05 [ref:troubleshooting] A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
@@ -368,12 +370,14 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
 - S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
+- S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
 - S5-10 [core] Mention the dashboard once, as optional. «"To browse the full evidence, ask me for a dashboard link."»
 - S5-11 [core] The scan reports the budget. «`data.budget`»

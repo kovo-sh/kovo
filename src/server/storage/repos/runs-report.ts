@@ -5,7 +5,7 @@
  * provenance-filtered finding set, OWASP coverage, and patch proposals. Reaches the repository
  * only through `RunsFacadeHost`.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import type {
   CheckCoverage,
   Finding,
@@ -28,6 +28,11 @@ import {
   type Run,
   type RunDetailOptions,
 } from '../store-session.ts'
+import {
+  JUDGING_SHORT_OF_MONEY_EVENT,
+  MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+  PRICE_LOOKUP_FAILED_EVENT,
+} from '../../core/ports/llm-spend.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
@@ -377,6 +382,28 @@ export function selectReportFindings(
         return excluded('access_receipt_mismatch')
       return included({ ...finding, evidenceIds: [retained.sourceId, retained.evidenceId] })
     })
+}
+
+/** What the budget kept the run from doing, as it recorded it: the last word of each kind, in the order of the run. */
+export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
+  const last = new Map<string, string>()
+  const rows = session.db
+    .select({ kind: tables.events.kind, message: tables.events.message })
+    .from(tables.events)
+    .where(
+      and(
+        eq(tables.events.runId, runId),
+        inArray(tables.events.kind, [
+          PRICE_LOOKUP_FAILED_EVENT,
+          MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+          JUDGING_SHORT_OF_MONEY_EVENT,
+        ]),
+      ),
+    )
+    .orderBy(asc(tables.events.id))
+    .all()
+  for (const { kind, message } of rows) last.set(kind, message)
+  return [...last.values()]
 }
 
 /** Chain-step report metrics of the current goal revision; pushes untested / revoked-step gaps. */

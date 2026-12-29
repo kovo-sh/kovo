@@ -73,7 +73,10 @@ async function failedStart(t, { upError, dies }) {
     if (args[0] === 'version') asked.push(options)
     return dead ? fail(upError) : run(args, options)
   }
-  const engine = { ...fakes, docker: alive(fakes.docker), compose: alive(fakes.compose) }
+  // `compose version` comes before any start and does not ask whether the engine is alive.
+  const compose = (args, options) =>
+    args[0] === 'version' ? ok('5.8.1\n') : alive(fakes.compose)(args, options)
+  const engine = { ...fakes, docker: alive(fakes.docker), compose }
   const ctx = {
     cwd: repo,
     now: () => 0,

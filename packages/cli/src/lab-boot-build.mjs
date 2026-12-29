@@ -1,6 +1,5 @@
 // The build phase of `kovo lab boot`: the base images, the build folders, Kovo's sealed builder, then every built service,
 // and for a build that failed, why.
-import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { baseImagesLabel, stageBaseImages } from './lab-base-images.mjs'
@@ -10,13 +9,13 @@ import { stageBuildFolders } from './lab-build-folder.mjs'
 import { buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
 import { BUILDKIT_IMAGE, buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { FILES_HERE, filesInDistro } from './lab-client-files.mjs'
 import { diagnoseBuildBlocks } from './lab-egress.mjs'
 import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
 import { LAB_BOOT_WAIT_MS } from './lab-engine.mjs'
 import { labBuildOverride } from './lab-image-names.mjs'
 import { buildFailureLog, output } from './lab-network.mjs'
 import { getOwnImage } from './lab-own-images.mjs'
-import { toWslPath } from './runtime/windows-engine.mjs'
 
 /**
  * @typedef {import('./lab-boot-result.mjs').BuildHostsReport} BuildHostsReport
@@ -33,12 +32,13 @@ import { toWslPath } from './runtime/windows-engine.mjs'
  *   builds: string[], names: ReturnType<typeof import('./lab-image-names.mjs').labImageNames>, sidecars: string[],
  *   externalServices: import('./lab-boot-result.mjs').ExternalService[], faked: Set<string>,
  *   fakedHosts: Awaited<ReturnType<typeof import('./lab-vendors.mjs').fakedVendorHosts>>,
- *   net: Parameters<typeof startLabBuild>[2]['net'],
+ *   net: Parameters<typeof startLabBuild>[2]['net'], composeVersion: string,
  *   stage: (label: string) => LabProgress, onDownload: import('./lab-own-images.mjs').OnDownload,
  *   outOfMemory: (what: string, texts: string[], boot: import('./lab-boot-diagnostics.mjs').BootStops | null) =>
  *     ReturnType<typeof import('./lab-boot-diagnostics.mjs').diagnoseOutOfMemory>,
  * }} LabBuildPlan what the boot settled before it builds: `builds` are the services to build, `sidecars` those that are
- *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network; `stage` publishes the
+ *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network,
+ *   `composeVersion` as Compose prints it; `stage` publishes the
  *   next stage of the boot, `onDownload` a download within the stage that runs, and `outOfMemory` says whether the
  *   sandbox ran out of memory
  */
@@ -54,10 +54,11 @@ import { toWslPath } from './runtime/windows-engine.mjs'
 export async function buildLab(ctx, input, plan, secrets, egress) {
   const { engine } = input
   const { files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts, net } = plan
-  const { stage, onDownload, outOfMemory } = plan
+  const { composeVersion, stage, onDownload, outOfMemory } = plan
   const { repoDir, shown, project, git, prepared } = files
   const labRoot = source.path
-  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages },
+  const clientFiles = source.kind === 'distro' ? filesInDistro(ctx) : FILES_HERE
+  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages, files: clientFiles },
     missing => stage(baseImagesLabel(baseImages.refs, missing)),
     ref => onDownload(`pulling the base image ${ref}: the connection failed, trying again`, null),
   )
@@ -70,30 +71,37 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
   }
   egress.registries = baseImages.registries
   const dir = join(pulled.dir, 'dockerfiles')
-  const engineDir = source.kind === 'distro' ? toWslPath(dir) : dir
+  const engineDir = clientFiles.seen(dir)
   const folders = await stageBuildFolders(model, { root: labRoot, hostRoot: repoDir, shown, git, dir, engineDir })
   if (folders.kind === 'failed') {
-    rmSync(pulled.dir, { recursive: true, force: true })
+    await clientFiles.clear(pulled.dir)
     return failed('build', folders.fixBy, [], redactText(folders.reason))
+  }
+  if (Object.keys(folders.dockerfiles).length > 0) {
+    const given = await clientFiles.give(dir)
+    if (given.kind === 'failed') {
+      await clientFiles.clear(pulled.dir)
+      return failed('build', 'kovo', [], redactText(`Kovo could not copy the lab's Dockerfiles into its sandbox: ${given.reason}`))
+    }
   }
   if (builds.length > 0) {
     // `docker buildx create` would download it itself, without a word.
     const image = await getOwnImage(engine, BUILDKIT_IMAGE, "Kovo's image builder", onDownload)
     if (image.kind === 'failed') {
-      rmSync(pulled.dir, { recursive: true, force: true })
+      await clientFiles.clear(pulled.dir)
       return failed('build', image.fixBy, [], image.reason)
     }
   }
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, reach, fakedHosts: [...faked], net,
+    project, externalServices, reach, fakedHosts: [...faked], net, composeVersion, files: clientFiles,
     // From here on, with every image on this computer: a long download uses up none of the gate's time to start.
     deadline: ctx.now() + LAB_BOOT_WAIT_MS,
   })
   if (gate?.kind === 'failed') {
-    rmSync(pulled.dir, { recursive: true, force: true })
+    await clientFiles.clear(pulled.dir)
     const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
-    return failed('build', 'kovo', logs, gate.reason)
+    return failed('build', gate.fixBy, logs, gate.reason)
   }
   // The base images' layouts as named build contexts (`lab-base-images.mjs`), the Dockerfiles with their ignore files and the
   // lab's own names for what is built (`lab-image-names.mjs`), on stdin like the `up` override.
@@ -154,7 +162,7 @@ export async function buildLab(ctx, input, plan, secrets, egress) {
     await endBuild(true)
   } finally {
     await endBuild(false)
-    rmSync(pulled.dir, { recursive: true, force: true })
+    await clientFiles.clear(pulled.dir)
   }
   return { kind: 'built' }
 }

@@ -194,6 +194,7 @@ const planJob = () => ({
 function dispatchedRemote(t: ReturnType<typeof tracker>) {
   const plan = { repoRoot: root, jobs: [planJob()] }
   t.arm(plan)
+  assert.equal('cpuFloor' in plan.jobs[0].runBatchJob, false, 'a fresh worker waits for headroom')
   const sessionId = /KOVO_JOB_SESSION=fresh:([0-9a-f-]+)/.exec(plan.jobs[0].runBatchJob.cmd)?.[1]
   assert.ok(
     sessionId,
@@ -234,6 +235,8 @@ function recorder(calls: Calls, exit = 0, t?: ReturnType<typeof tracker>) {
         plan.jobs[0].runBatchJob.cmd,
         new RegExp(`KOVO_JOB_SESSION=resume:${session.sessionId}`),
       )
+      const { cpuFloor } = plan.jobs[0].runBatchJob as { cpuFloor?: true }
+      assert.equal(cpuFloor, true, 'the pinned turn never waits for CPU headroom alone')
     }
     return { rows: [{ exit: session ? exit : 0 }] }
   }

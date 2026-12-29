@@ -2,11 +2,13 @@
 // (engine, compose and buildx all answer). It only asks: nothing here installs, starts or changes an engine.
 import { join } from 'node:path'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
+import { checkBuildx, checkCompose } from './docker-tools.mjs'
 import { COLIMA_PROFILE, exists, firstLine, KOVO_ENGINE_SOURCE, log, macPaths, run } from './macos-host.mjs'
 import { NOT_RESTARTED } from './sick-vm.mjs'
 
 /**
  * @typedef {import('./macos-host.mjs').ExecResult} ExecResult
+ * @typedef {import('./last-docker.mjs').LastDocker} LastDocker
  * @typedef {import('./macos-host.mjs').MacPaths} MacPaths
  * @typedef {import('./macos-host.mjs').Ready} Ready
  * @typedef {import('./macos-host.mjs').Reuse} Reuse
@@ -59,8 +61,22 @@ export function macDockerSockets(ctx) {
   ]
 }
 
-/** Candidate engine endpoints in priority order (deduplicated). @returns {Promise<Endpoint[]>} */
-async function candidateEndpoints(ctx) {
+/**
+ * The endpoints where Kovo's Docker may be, in priority order (deduplicated): all for a first setup, else only those of the Docker
+ * that Kovo last ran in. Kovo's own socket is Kovo's own Docker, also when DOCKER_HOST or a docker context names it.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<Endpoint[]>}
+ */
+export async function candidateEndpoints(ctx, last) {
+  // It may answer there although no variable or context of this shell names it.
+  if (last.kind === 'users' && last.host !== null) return [{ host: last.host, source: last.engine }]
+  const own = `unix://${macPaths(ctx).kovoSocket}`
+  const all = (await everyEndpoint(ctx)).map(e => (e.host === own ? { ...e, source: KOVO_ENGINE_SOURCE } : e))
+  if (last.kind === 'none') return all
+  return all.filter(({ host }) => (host === own) === (last.kind === 'own'))
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<Endpoint[]>} */
+async function everyEndpoint(ctx) {
   const out = []
   const host = ctx.env.DOCKER_HOST?.trim()
   if (host) out.push({ host, source: 'DOCKER_HOST' })
@@ -97,12 +113,13 @@ const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code 
 /**
  * The first endpoint where `docker info` and `docker compose version` succeed through one of `clis`; it is ready when
  * `docker buildx version` also runs through one of them. A lower-priority endpoint never replaces the user's engine
- * because its client lacks buildx: Kovo repairs the client instead ({@link repairClient}). It does the same for Kovo's own
- * VM when docker or compose does not run: that says nothing about the VM. An engine of the user's without compose is passed over.
- * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @returns {Promise<EngineProbe>}
+ * because its client lacks buildx, or has a compose or buildx too old for a lab: Kovo repairs the client instead
+ * ({@link repairClient}). It does the same for Kovo's own VM when docker or compose does not run: that says nothing about the VM.
+ * An engine of the user's without compose is passed over.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @param {LastDocker} last @returns {Promise<EngineProbe>}
  */
-export async function probeEngine(ctx, paths, clis) {
-  const endpoints = await candidateEndpoints(ctx)
+export async function probeEngine(ctx, paths, clis, last) {
+  const endpoints = await candidateEndpoints(ctx, last)
   log(ctx, `engine candidates: ${endpoints.map(e => `${e.source}=${e.host}`).join(', ') || 'none'}`)
   for (const endpoint of endpoints) {
     /** @type {NeedsProgram | null} what is missing for the client that got furthest */
@@ -132,6 +149,13 @@ export async function probeEngine(ctx, paths, clis) {
         needs('buildx', buildx)
         continue
       }
+      // The repair of buildx puts Kovo's compose beside it.
+      const old = [checkCompose(composeVersion.stdout), checkBuildx(buildx.stdout, composeVersion.stdout)].find(c => c.kind === 'too_old')
+      if (old?.kind === 'too_old') {
+        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but the ${cli.kind} CLI is too old for a lab: ${old.reason}`)
+        needs('buildx', { stdout: old.reason, stderr: '', code: 0 })
+        continue
+      }
       log(ctx, `using ${endpoint.source} (${endpoint.host}) via ${cli.kind} CLI, engine ${info.stdout.trim()}, ` +
         `compose ${composeVersion.stdout.trim()}, ${firstLine(buildx.stdout)}`)
       const reuse = endpoint.source === KOVO_ENGINE_SOURCE ? reusedVm(paths, 'is already running') : FRESH
@@ -158,7 +182,7 @@ export function reusedVm(paths, state) {
     notice:
       `Reusing the Kovo sandbox VM from an earlier install (Colima profile "${COLIMA_PROFILE}" ${state}, VM files in ` +
       `${paths.colimaProfileDir}). Its Docker data, including any earlier Kovo projects and settings, is kept. For a ` +
-      'clean start, run `kovo uninstall --purge`, then install again.',
+      'clean start, run `kovo uninstall --purge`, which deletes the VM or says how you can, then install again.',
   }
 }
 

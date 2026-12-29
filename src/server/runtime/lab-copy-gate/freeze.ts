@@ -1,30 +1,39 @@
 /**
  * `freeze` (`layer: runtime`): the lab's data as of one moment, copied while every container of the lab stands still.
  *
- *   1. Look at the lab and refuse what cannot be copied whole. Nothing is paused yet.
+ *   1. Look at the lab and refuse what cannot be copied whole, or what there is no room for. Nothing is paused yet.
  *   2. Pause the app and Kovo's own containers. Nobody writes to the database now, so its rows can be counted (one hash
  *      over all of them) and it can write down what it still holds in memory. Then pause the database as well.
  *   3. Copy every mount through the engine, and the containers' own files as images. Let everything go on.
  *   4. Read the copies back: each must be byte for byte what step 3 read. A copy whose database then answers with
- *      other rows than step 2 counted never counts as one (`copy.ts`).
+ *      other rows than step 2 counted never counts as one (`copy.ts`). Nobody counts the rows of a SQLite file, so SQLite
+ *      itself looks each one over instead. The answer names those that it could not check.
  */
 import { posix } from 'node:path'
-import type { FrozenId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
+import type { FrozenId, LabCopyAnswer, LabName } from '../../../domain/lab-copies.ts'
 import {
   answering,
   flushServer,
+  seesEveryDatabase,
   serverDataFolder,
   serverDigest,
   serverEngineOf,
   serverLoginsOf,
   sqliteFilesIn,
+  sqliteCheckOf,
+  unlessLocked,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
 import { measuring } from './engine.ts'
+import { appFolderVolumeOf, containersOf } from './lab-record.ts'
 import type { RecordedLab } from './lab-record.ts'
-import { originalOf, runOf, stateOf } from './original.ts'
+import { isUnder, named, originalOf, runOf, stateOf } from './original.ts'
 import type { Original, OriginalMount } from './original.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
+import { bytesOf, demandDisk } from './room.ts'
+import type { Room } from './room.ts'
+import { databasesOf, inReader, namesUnsafeJournal, ownSqliteFiles } from './sqlite-files.ts'
+import type { AppMount, SqliteFile } from './sqlite-files.ts'
 import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
@@ -33,18 +42,14 @@ interface FrozenTree {
   /** The end of its path: what the engine calls its copy inside the volume. */
   readonly base: string
   readonly sha256: string
+  readonly bytes: number
 }
 
 /** One container of the lab as its copies are started. */
 export interface FrozenPart {
   readonly original: Original
   readonly image: string
-  readonly mounts: readonly {
-    /** Into {@link Frozen.trees}. */
-    readonly tree: number
-    readonly target: string
-    readonly readOnly: boolean
-  }[]
+  readonly mounts: readonly AppMount[]
 }
 
 export type FrozenDatabase =
@@ -55,11 +60,13 @@ export type FrozenDatabase =
       /** Over every row it held when it stood still. */
       readonly digest: string
     }
-  /** In files of the app's container, by their paths there. */
-  | { readonly kind: 'sqlite'; readonly files: readonly string[] }
+  /** In files of the app's container. */
+  | { readonly kind: 'sqlite' }
 
 export interface Frozen {
   readonly owner: Owner
+  /** The lab as it was recorded then. A lab that was started anew has other containers. */
+  readonly recorded: RecordedLab
   readonly app: FrozenPart
   readonly port: number
   readonly database: FrozenDatabase
@@ -78,17 +85,27 @@ const treeKey = (original: Original, mount: OriginalMount): string =>
     ? JSON.stringify([mount.volume, mount.subpath])
     : JSON.stringify([original.id, mount.target])
 
-const isUnder = (path: string, folder: string): boolean =>
-  path === folder || path.startsWith(`${folder}/`)
+/** The options `kovo lab boot` makes the volume of the app's folder with, and no others. */
+const bindsFolder = (options: Record<string, unknown>): boolean =>
+  Object.keys(options).sort().join() === 'device,o,type' &&
+  options.type === 'none' &&
+  options.o === 'bind' &&
+  posix.isAbsolute(asText(options.device))
 
-/** Refuses a volume that is no plain folder of the engine, or that a container outside the lab writes to. */
-async function checkVolume(
+/**
+ * What a volume is: `data` of the lab in a plain folder of the engine, or the folder of the app on the computer, whose files
+ * count as the computer's own like any other the lab mounts. Refuses any other. The engine alone says so: the name counts only
+ * together with the options.
+ */
+async function volumeKind(
   { engine }: Workshop,
+  lab: LabName,
   volume: string,
-  lab: ReadonlySet<string>,
-): Promise<void> {
+): Promise<'data' | 'app_folder'> {
   const { Driver, Options } = asRecord(await engine.get(['volumes', volume]))
   const options = asRecord(Options)
+  if (Driver === 'local' && volume === appFolderVolumeOf(lab) && bindsFolder(options))
+    return 'app_folder'
   if (options.type === 'tmpfs')
     throw new Refused('data_in_memory', 'The lab keeps data in a volume that is only in memory.')
   if (Driver !== 'local' || Object.keys(options).length > 0)
@@ -96,7 +113,17 @@ async function checkVolume(
       'data_on_host_path',
       'The lab keeps data in a volume that is a folder of the computer or lies outside it.',
     )
-  const filters = JSON.stringify({ volume: [volume], status: ['running'] })
+  return 'data'
+}
+
+/** Refuses a volume that a container outside the lab writes to, or could at any moment. */
+async function checkWriters(
+  { engine }: Workshop,
+  volume: string,
+  lab: ReadonlySet<string>,
+): Promise<void> {
+  const status = ['running', 'paused', 'restarting']
+  const filters = JSON.stringify({ volume: [volume], status })
   const users = asList(await engine.get(['containers', 'json'], { filters })).map(asRecord)
   const writes = (raw: unknown): boolean => {
     const { Name, RW } = asRecord(raw)
@@ -123,6 +150,7 @@ export async function freeze(
   shop: Workshop,
   recorded: RecordedLab,
   id: FrozenId,
+  room: Room,
   signal: AbortSignal,
 ): Promise<{ readonly frozen: Frozen; readonly answer: LabCopyAnswer }> {
   const { engine } = shop
@@ -144,11 +172,23 @@ export async function freeze(
   for (const container of recorded.kovo) await inspected(container)
 
   const originals = server === null ? [app] : [app, server]
-  const all = new Set([recorded.app.container, ...recorded.services, ...recorded.kovo])
+  const all = new Set(containersOf(recorded))
+  const shared = new Set<string>()
   const trees = new Map<string, { from: { container: string; path: string }; base: string }>()
   for (const original of originals)
     for (const mount of original.mounts) {
-      if (mount.kind === 'volume') await checkVolume(shop, mount.volume, all)
+      if (mount.kind === 'volume') {
+        const kind = await volumeKind(shop, recorded.lab, mount.volume)
+        if (kind === 'data') {
+          await checkWriters(shop, mount.volume, all)
+          shared.add(mount.volume)
+        } else if (!mount.readOnly)
+          throw new Refused(
+            'data_on_host_path',
+            `${named(original.part)} may write to the app's own folder on the computer, or to a path in it. ` +
+              'In the lab file, mount that path read-only, and use a named volume for what is written.',
+          )
+      }
       const { target } = mount
       const tree = { from: { container: original.id, path: target }, base: posix.basename(target) }
       const key = treeKey(original, mount)
@@ -174,9 +214,21 @@ export async function freeze(
       break
     }
     if (login === null) throw refused
+    if (!seesEveryDatabase(login.as))
+      throw new Refused(
+        'data_not_all_visible',
+        'The lab names no database login that sees everything, so Kovo cannot check a copy of it. Name the root password.',
+      )
   }
   let memoryBytes = 0
-  for (const original of originals) memoryBytes += await memoryOf(shop, original.id)
+  let diskBytes = 0
+  for (const original of originals) {
+    memoryBytes += await memoryOf(shop, original.id)
+    const from = [...trees.values()].filter(tree => tree.from.container === original.id)
+    const folders = from.map(tree => tree.from.path)
+    diskBytes += await bytesOf(shop, owner, original, folders, signal)
+  }
+  demandDisk(room, diskBytes)
 
   const volumes: string[] = []
   for (const at of [...trees.keys()].keys()) volumes.push(await shop.volume(owner, `data${at}`))
@@ -184,16 +236,17 @@ export async function freeze(
   signal.throwIfAborted()
 
   const before = performance.now()
-  const cut = await shop.whilePaused([...all], async pause => {
+  const cut = await shop.whilePaused([...all], signal, async pause => {
     await pause([...all].filter(container => container !== service))
     let digest = ''
     if (login !== null) {
       const { server: from, as } = login
       digest = await answering(
-        async () => {
-          await flushServer(engine, from.id, as, signal)
-          return serverDigest(engine, from.id, as, signal)
-        },
+        () =>
+          unlessLocked(engine, from.id, as, signal, async within => {
+            await flushServer(engine, from.id, as, within)
+            return serverDigest(engine, from.id, as, within)
+          }),
         OF_THE_LAB,
         shop.log,
         signal,
@@ -213,6 +266,8 @@ export async function freeze(
       if (!stateOf(doc).paused || runOf(doc) !== original.run)
         throw new Refused('pause_broken', 'The lab did not stand still while its data was copied.')
     }
+    // One may have started since the first look.
+    for (const volume of shared) await checkWriters(shop, volume, all)
     return { digest, copied, images }
   })
   const pausedMs = Math.round(performance.now() - before)
@@ -238,39 +293,73 @@ export async function freeze(
       throw new Refused('copy_differs', "The copy of the lab's data is not what the lab held.")
     return files
   }
-  const found: string[][] = []
-  for (const [at, { base }] of [...trees.values()].entries()) found.push(await verified(at, base))
-
-  let database: FrozenDatabase
-  if (login !== null)
-    database = {
-      kind: 'server',
-      part: partOf(login.server, serverImage),
-      login: login.as,
-      digest: cut.digest,
-    }
-  else {
-    const mounted = appPart.mounts.flatMap(({ tree, target }) => {
-      const base = trees.get(keys[tree] ?? '')?.base ?? ''
-      return (found[tree] ?? []).map(path => `${target}${path.slice(base.length)}`)
-    })
-    const body = { ...app.config, Image: appPart.image, HostConfig: { NetworkMode: 'none' } }
-    const files = await shop.container(owner, 'files', body)
-    const own = await sqliteFilesIn(await engine.rootfs(files, signal))
-    database = { kind: 'sqlite', files: [...mounted, ...own.map(path => posix.join('/', path))] }
-    if (database.files.length === 0)
-      throw new Refused(
-        'no_database_on_disk',
-        'Kovo found no database of the lab on disk. One that is only in memory cannot be copied.',
-      )
-  }
+  const mounted = new Map<number, readonly string[]>()
+  const bases = [...trees.values()].map(({ base }) => base)
+  for (const [at, base] of bases.entries()) mounted.set(at, await verified(at, base))
+  const body = { ...app.config, Image: appPart.image, HostConfig: { NetworkMode: 'none' } }
+  const files = await shop.container(owner, 'files', body)
+  const own = await ownSqliteFiles(engine, files, signal)
+  const { databases, leftOut } = databasesOf(app, appPart.mounts, own, mounted)
+  const sqlite = databases.map(({ name, tree, path }) => ({
+    name,
+    at:
+      tree === null
+        ? { container: files, path }
+        : { container: keeper, path: `${keptFolder(tree)}/${bases[tree]}${path}` },
+  })) satisfies SqliteFile[]
+  if (login === null && sqlite.length === 0)
+    throw new Refused(
+      'no_database_on_disk',
+      leftOut.length === 0
+        ? 'Kovo found no database of the lab on disk. One that is only in memory cannot be copied.'
+        : 'Kovo found SQLite files only where an app keeps no data. If one is its database, name it in a setting of the app.',
+    )
+  if (sqlite.length > 0 && namesUnsafeJournal(app))
+    throw new Refused(
+      'data_unsafe_to_copy',
+      'The app writes its SQLite database without a journal on disk, so there is no safe moment to copy it.',
+    )
+  const checks = await inReader(
+    shop,
+    owner,
+    signal,
+    take => take(sqlite),
+    (reader, file) => sqliteCheckOf(engine, reader, file, signal),
+  )
+  if (checks.includes('damaged'))
+    throw new Refused(
+      'data_unsafe_to_copy',
+      'SQLite finds a database file of the lab broken. The app may have been in the middle of a write.',
+    )
+  const database: FrozenDatabase =
+    login === null
+      ? { kind: 'sqlite' }
+      : {
+          kind: 'server',
+          part: partOf(login.server, serverImage),
+          login: login.as,
+          digest: cut.digest,
+        }
   const frozen: Frozen = {
-    ...{ owner, app: appPart, port: recorded.app.port, database, keeper, memoryBytes },
+    ...{ owner, recorded, app: appPart, port: recorded.app.port, database, keeper, memoryBytes },
     trees: [...trees.values()].map(({ base }, at) => ({
       base,
       sha256: cut.copied[at]?.sha256 ?? '',
+      bytes: cut.copied[at]?.bytes ?? 0,
     })),
   }
   const copiedBytes = cut.copied.reduce((sum, { bytes }) => sum + bytes, 0)
-  return { frozen, answer: { kind: 'frozen', frozen: id, pausedMs, copiedBytes } }
+  // The engine's own `/dev` holds no data of anybody's.
+  const startsEmpty = app.inMemory.filter(folder => folder !== '/dev')
+  const notChecked = sqlite.flatMap(({ name }, at) => (checks[at] === 'not_checked' ? [name] : []))
+  const answer = {
+    kind: 'frozen',
+    frozen: id,
+    pausedMs,
+    copiedBytes,
+    startsEmpty,
+    leftOut,
+    notChecked,
+  } as const
+  return { frozen, answer }
 }

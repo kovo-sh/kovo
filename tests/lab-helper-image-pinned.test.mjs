@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-images.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
 import {
   EMULATE_CONTEXT,
@@ -70,7 +71,8 @@ async function stageHelper(t, pull) {
     }
     return assert.fail(`unexpected docker ${args.join(' ')}`)
   }
-  const staged = await stageBaseImages({ docker }, { home: temp(t), project: PROJECT, plan })
+  const where = { home: temp(t), project: PROJECT, plan, files: FILES_HERE }
+  const staged = await stageBaseImages({ docker }, where)
   return { plan, staged, images, calls }
 }
 

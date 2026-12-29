@@ -4,20 +4,24 @@ import { existsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
+import { dirname, isAbsolute, relative } from 'node:path'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { clearCopies, forgetGate, settleCopies } from './lab-copy-gate.mjs'
+import { clearCopies, findLostGate, forgetGate, leaveGate, settleCopies } from './lab-copy-gate.mjs'
+import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
-import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
-import { isMarkedOff, machineHere } from './runtime/own-machine.mjs'
+import { isKovosEngine, isMarkedOff, machineHere, machineOf } from './runtime/own-machine.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { distroStopped } from './runtime/windows.mjs'
+import { giveFiles } from './runtime/windows-files.mjs'
+import { wslenvWithoutPaths, wslFailure } from './runtime/windows-host.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
+import { recordEngine } from './stack-started.mjs'
 import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
 import {
   DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
@@ -79,12 +83,8 @@ export function composeEnv(ctx, config, dockerSock) {
   }
 }
 
-/** The engines Kovo runs in a machine of its own. */
-const OWN_MACHINES = new Set([VM_ENGINE, 'wsl-kovo', KOVO_ENGINE_SOURCE])
-/** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
-const OWN_ENGINES = new Set([...OWN_MACHINES, 'kovo-rootless-docker'])
 /** Kovo's own sandbox, not a Docker the user already had. @param {{ engine: string }} runtime */
-export const isOwnEngine = runtime => OWN_ENGINES.has(runtime.engine)
+export const isOwnEngine = runtime => isKovosEngine(runtime.engine)
 
 // Share one runtime and one socket resolution across a stack operation.
 const runtimes = new WeakMap()
@@ -150,7 +150,9 @@ async function engineRuntime(ctx, config) {
   if (!pending) {
     if (isMarkedOff(ctx)) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
-    pending = runtimeFor(ctx, false).ensureRunning().then(async result => {
+    // `--dir` may name another home than the environment: the Docker of that one counts.
+    const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
+    pending = runtimeFor(ofHome, false).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.
@@ -173,7 +175,7 @@ function runtimeEnv(runtime, env) {
   if (runtime.engine === 'wsl-kovo') {
     const names = STACK_SETTINGS.filter(name => env[name] !== undefined)
     const windowsOnly = new Set([...names, 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'])
-    const forwarded = (env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
+    const forwarded = wslenvWithoutPaths(env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
     return { ...env, WSLENV: [...forwarded, ...names].join(':') }
   }
   if (!('dockerHost' in runtime) || runtime.dockerHost === null) return env
@@ -228,10 +230,40 @@ function composeProjectArgs(config) {
   return args
 }
 
-export async function runCompose(ctx, config, args, options = {}) {
+/**
+ * Run compose. Kovo's WSL distro, where it runs on Windows, sees no file of this computer ({@link giveCompose}).
+ * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
+ */
+export async function runCompose(ctx, config, args, { gives = null, ...options } = {}) {
   const runtime = await stackRuntime(ctx, config)
-  const [command, ...argv] = runtime.composeArgv(args)
+  const notGiven = runtime.engine === 'wsl-kovo' ? await giveCompose(ctx, config, args, gives) : null
+  if (notGiven !== null) {
+    const stderr = `Kovo could not copy its files into its WSL distro: ${wslFailure(notGiven)}`
+    if (String(options.stdio).startsWith('inherit')) ctx.err(`[kovo] ${stderr}`)
+    return { ...notGiven, stderr }
+  }
+  const [command, ...argv] = runtime.composeArgv(args, config.home)
   return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+}
+
+/**
+ * Give Kovo's WSL distro what compose reads from the Kovo home: the files the command names, and for Kovo's own stack those that
+ * compose looks for itself. One that is not there goes there too: compose would still read an old `.env`. What a start of a lab holds
+ * is in a folder of its own (`lab-held-files.mjs`), and is in no other one on its way either.
+ * @param {string[]} args @param {{ folder: string, files: string[] } | null} gives more files that it reads, in a folder that also has
+ *   those the command names @returns {ReturnType<typeof giveFiles>}
+ */
+async function giveCompose(ctx, { home }, args, gives) {
+  const named = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
+  const own = args[args.indexOf('--project-directory') + 1] === home ? [stackPaths(home).seccomp, stackPaths(home).env] : []
+  const nameIn = (folder, file) => relative(folder, file).replaceAll('\\', '/')
+  const files = [...new Set([...named, ...(gives?.files ?? []), ...own])].filter(file => isAbsolute(file))
+    .filter(file => !nameIn(home, file).startsWith('../') && !isAbsolute(nameIn(home, file)))
+  if (files.length === 0) return null
+  const folders = new Set(files.map(file => dirname(file)))
+  const [only] = own.length === 0 && folders.size === 1 ? folders : [home]
+  const folder = gives?.folder ?? only
+  return giveFiles(runtimeCommandContext(ctx), folder, files.map(file => nameIn(folder, file)))
 }
 
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
@@ -276,30 +308,48 @@ export async function compose(ctx, config, args, options = {}) {
   if (!['up', 'stop', 'down'].includes(args[0])) return run()
   const names = { home: await engineHome(ctx, config), project: config.project }
   const port = { names, docker: command => runStackDocker(ctx, config, command), compose: command => onFiles(command, {}) }
-  const copies = { home, project, image: config.kovoImage, say: ctx.err, onStack: port.compose,
+  const copies = { home, project, names, say: ctx.err, onStack: port.compose,
+    // The image that started the gate: a later command may not have the setting that named it.
+    image: args[0] === 'up' ? config.kovoImage : (readState(home).kovoImage ?? config.kovoImage),
     docker: (command, more) => runStackDocker(ctx, config, command, more) }
+  // Kovo may have left the machine with its gate for a Docker of the user's: nothing of the gate's may start there.
+  const ownMachine = machineOf(runtime.engine) !== null
+  if (ownMachine) await findLostGate(copies)
+  else leaveGate(home)
   if (args[0] !== 'up') {
     const cleared = await clearCopies(copies)
+    // Before the networks go: a piece of a copy would hold one.
+    const allGone = cleared === 'cleared' && (await clearLeftovers(copies))
     // Only the gate's journal, on a volume, knows the copies that are left: without it nothing could ever remove them.
     const keepVolumes = cleared === 'left' && args.includes('--volumes')
     const words = keepVolumes ? args.filter(word => word !== '--volumes') : args
-    const ended = await stopOrDown(port, words, () => onFiles(words, options))
+    const ended = await stopOrDown(port, words, () => onFiles(words, options)).finally(async () => {
+      // A gate that would not stop by itself is gone only now.
+      if (cleared === 'left' || cleared === 'not_ours') await clearLeftovers(copies)
+    })
     if (keepVolumes && ended.code === 0) {
       throw new CliError('The stack was stopped, but Kovo deleted no volumes: they hold the list of the private copies it could not remove.', {
         hint: 'Fix what stopped the removal, then run `kovo down --volumes` again.',
       })
     }
-    if (args[0] === 'down' && cleared === 'cleared' && ended.code === 0) await forgetGate(copies)
+    if (args[0] === 'down' && allGone && ended.code === 0) await forgetGate(copies)
     return ended
   }
   const turnOff = async () => {
     const down = await compose(ctx, config, ['down'])
     if (down.code !== 0) throw dockerFailure('`docker compose down`', down)
   }
-  await settleCopies(copies, { wanted: ctx.env.KOVO_LAB_COPIES === '1', ownMachine: OWN_MACHINES.has(runtime.engine), turnOff })
+  // First what is the user's or another Kovo's: the gate's settings lie on a volume with the stack's name.
   const leftAlone = await prepareUp(port)
+  const wanted = ctx.env.KOVO_LAB_COPIES === '1'
+  const on = await settleCopies(copies, { wanted, ownMachine, turnOff })
   if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
-  return { ...(await run()), leftAlone }
+  const up = await run()
+  // A home without a setup stays on the system's Docker, and the next setup is its first.
+  if (up.code === 0 && !onSystemDocker(ctx, home)) recordEngine(home, runtime)
+  // The old gate has stopped, and no new one may have started.
+  if (on && up.code !== 0) await clearLeftovers(copies)
+  return { ...up, leftAlone }
 }
 
 /**

@@ -28,6 +28,11 @@ export function formatHostTimeoutCleared(c: {
   return `[sharded-gate] HOST_TIMEOUT_CLEARED shard=${c.spec} from=${c.from} to=${c.to} files=${c.files.join(',')}`
 }
 
+/** Ends a sharded gate's part of a gate log whose single-node fallback writes the rest: `HOST_TIMEOUT_CLEARED` says
+ *  nothing about that second run of the same files. */
+export const SINGLE_NODE_GATE_LINE =
+  '[sharded-gate] SINGLE_NODE_GATE: the output of the single-node gate follows'
+
 const CLEARED_RE = /^\[sharded-gate\] HOST_TIMEOUT_CLEARED shard=\S+ from=\S+ to=\S+ files=(\S+)$/gm
 const FIRST_SECTION_RE = /^==== shard \S+ @ \S+ \(exit /m
 

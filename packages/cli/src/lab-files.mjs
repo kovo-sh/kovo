@@ -42,8 +42,11 @@ const copyDueFile = (home, project) => join(home, 'labs', `${project}.copy-due`)
  */
 function beforeLabWrites(home, project, repo) {
   rememberLabFolder(home, project, repo)
-  writeFileDurable(copyDueFile(home, project), '', 0o600)
+  markCopyDue(home, project)
 }
+
+/** The next restore makes the engine's copy. @param {string} home @param {string} project */
+export const markCopyDue = (home, project) => writeFileDurable(copyDueFile(home, project), '', 0o600)
 
 /** The engine reads what `.kovo/` holds now. @param {string} home @param {string} project */
 export const clearCopyDue = (home, project) => rmSync(copyDueFile(home, project), { force: true })
@@ -93,7 +96,7 @@ export async function writeLabFiles(ctx, input, secrets) {
     const right = join(repoDir, LAB_COMPOSE_FILE)
     return refused('compose_file', `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${right}.`)
   }
-  if (!existsSync(composePath)) return { kind: 'lab_file_missing', path: composePath }
+  if (!existsSync(composePath)) return { kind: 'lab_file_missing', path: composePath, said: '' }
   if (!statSync(composePath).isFile())
     return refused('compose_file', `${composePath} is not a file. Write the lab compose file there, then retry.`)
   const git = args => ctx.runner('git', args, {})

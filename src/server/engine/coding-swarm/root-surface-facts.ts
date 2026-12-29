@@ -9,12 +9,10 @@ import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   boardLeadRows,
   openLeadSplitOf,
-  renderOpenWork,
   unprovedServedReadsOf,
-  unprovedServedWritesOf,
   type ForbiddenShare,
   type OracleClassSplit,
-  type ProveRejectFacts,
+  type RejectSplit,
   type RootFooterFacts,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
@@ -24,6 +22,7 @@ import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
+import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { opNamesOf } from './unproved-operations.ts'
 
@@ -45,13 +44,15 @@ export interface RootHostSummary {
   readonly budgetUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
-  /** Free slots, unvisited graph directory count and unproved served count (`renderOpenWork`). */
-  readonly openWork: string
-  /** Every write answered `2xx` with no settled access prove, by name (`unprovedServedWritesOf`): a fact, never a hold. */
-  readonly unprovedServedWrites: readonly string[]
+  /** The footer's `open_work` counts (`renderOpenWorkCounts`; `null`: nothing left to try). */
+  readonly openWork: string | null
+  /** Every write answered `2xx` that no prove round was sent on, by name (`UnprovedOperations.untriedWrites`): never a hold. */
+  readonly untriedServedWrites: readonly string[]
+  /** The route directories still holding unread source files, in path order. */
+  readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
   /** Every read answered `2xx` with no settled access prove, by name (`unprovedServedReadsOf`): a fact, never a hold. */
   readonly unprovedServedReads: readonly string[]
-  /** The operations of both lists never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
+  /** The unproved operations, reads and writes, never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
   readonly singlePersonaServedOps: readonly string[]
 }
 
@@ -70,7 +71,7 @@ export interface RootSurfaceHost {
   /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
   unresolvedTransportErrorProves(): number
   /** Settled non-dry-run prove rejects by disposition (`ProveRejectTally.facts`). */
-  proveRejects(): ProveRejectFacts
+  proveRejects(): { readonly split: RejectSplit }
   /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
   forbiddenShare(): ForbiddenShare
   /** Host-attested authenticated personas' brokered sends and HTTP 401 answers (`persona_401`). */
@@ -145,9 +146,8 @@ export function rootFooterFactsOf(
 export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   const { host } = s
   const surface = host.surfaceTally()
-  const activeChildren = host.activeChildren()
   return {
-    activeChildren,
+    activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
     liveRoutes: surface.live,
     getOnlyPaths: surface.getOnlyPaths,
@@ -157,12 +157,9 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,
     secondsLeft: s.secondsLeft,
-    openWork: renderOpenWork({
-      idleSlots: Math.max(0, s.maxChildren - activeChildren),
-      codeGraph: surface.codeGraph,
-      unproved: surface.unproved,
-    }),
-    unprovedServedWrites: opNamesOf(unprovedServedWritesOf(surface.unproved)),
+    openWork: renderOpenWorkCounts(surface.openWork),
+    untriedServedWrites: opNamesOf(surface.unproved.rows.untriedWrites),
+    unreadSiblingDirs: surface.unreadSiblingDirs,
     unprovedServedReads: opNamesOf(unprovedServedReadsOf(surface.unproved)),
     singlePersonaServedOps: opNamesOf(surface.unproved.rows.singlePersona2xx),
   }

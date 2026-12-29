@@ -15,6 +15,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DeliverBatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import {
   placePreEnqueuePeers,
   runStreamedShards,
@@ -34,6 +36,9 @@ const rows = [
   { name: 'n1', host: 'h1', online: true },
   { name: 'n2', host: 'h2', online: true },
 ] as unknown as Row[]
+
+/** A shard line no other check stands in. */
+const line = joinShardLine(memoryBoard(), {}, () => {})
 
 function fakeLib(state: { gateDemand: unknown; leases: { node: string; jobKind: string }[] }) {
   const txs: Tx[] = []
@@ -59,7 +64,7 @@ function fakeLib(state: { gateDemand: unknown; leases: { node: string; jobKind: 
       verdict: 'unknown',
     }),
     withContainerReservations: (nodes: Row[]) => nodes,
-    selectShardFloorNode: (nodes: { name: string; host: string }[]) =>
+    selectCheckFloorNode: (nodes: { name: string; host: string }[]) =>
       nodes.length
         ? {
             action: 'place',
@@ -87,7 +92,7 @@ test('floor picks never emit merge-gate demand and avoid merge-gate lease holder
     gateDemand: null,
     leases: [{ node: 'n1', jobKind: 'merge-gate' }],
   })
-  const placed = await placePreEnqueuePeers(lib, rows, [], 1, () => undefined)
+  const placed = await placePreEnqueuePeers(lib, rows, [], 1, line, () => undefined)
   assert.deepEqual(
     placed.picks.map(p => [p.node, p.leaseId]),
     [['n2', 'L1']],
@@ -103,7 +108,7 @@ test('floor picks never emit merge-gate demand and avoid merge-gate lease holder
 test('a fresh merge-gate demand makes the floor pick wait: no lease, every peer left to late join', async () => {
   const { lib, txs } = fakeLib({ gateDemand: { at: 1 }, leases: [] })
   const lines: string[] = []
-  const placed = await placePreEnqueuePeers(lib, rows, [], 2, l => lines.push(l))
+  const placed = await placePreEnqueuePeers(lib, rows, [], 2, line, l => lines.push(l))
   assert.deepEqual(placed.picks, [])
   assert.equal(placed.unplaced, 2)
   assert.equal(txs.length, 1)
@@ -146,6 +151,7 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       return { done, cancel: () => undefined }
     }
     const probes: string[][] = []
+    let stoppedWaiting = 0
     const lines: string[] = []
     const shard1: StreamShard = {
       node: { node: 'n0', host: 'h0' },
@@ -167,6 +173,7 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
           return { node: { node: 'n1', host: 'h1' }, leaseId: 'L9' }
         },
         release: () => assert.fail('the joiner was attached, never released'),
+        done: () => void (stoppedWaiting += 1),
       },
       dir,
       signal: new AbortController().signal,
@@ -187,6 +194,7 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       say: l => lines.push(l),
     })
     assert.equal(out.joined, 1)
+    assert.equal(stoppedWaiting, 1, 'the check leaves the shard line once no probe will run')
     assert.deepEqual(probes[0], ['n0'], 'the probe excludes the held nodes')
     assert.match(lines.join('\n'), /PRE_ENQUEUE_LATE_JOIN shard=2@n1/)
     assert.deepEqual(out.pending, [])

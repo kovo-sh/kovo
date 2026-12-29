@@ -18,7 +18,8 @@ switch Node.js versions. Then it goes on with the setup in the same call. In the
 such as `&` in its name, that is `& "$HOME\.kovo\bin\kovo.cmd"` in PowerShell and `"%USERPROFILE%\.kovo\bin\kovo.cmd"` in cmd.
 
 A newer Kovo, or one installed from a git branch, is kept, and setup says so. `npx @kovo-sh/cli@next setup` installs the
-newest prerelease.
+newest prerelease. Only start labs for apps whose code you trust. If you installed Kovo earlier, run
+[the installer](https://github.com/kovo-sh/kovo/blob/main/docs/llms-install.md) again to get the newest version.
 
 To run Kovo on your own Docker without installing it:
 
@@ -29,7 +30,8 @@ npm i -g @kovo-sh/cli
 kovo doctor                # check Node, Docker, compose, stack files, health, and isolation
 ```
 
-This needs Node.js >= 20.11 and Docker with the Compose v2 plugin.
+This needs Node.js >= 20.11, Docker Engine 26.0 or newer, and its plugins Docker Compose 2.24.4 or newer and buildx 0.13.0 or
+newer (0.17.0 with Docker Compose 2.40.1 or newer).
 
 ## Commands
 
@@ -43,7 +45,7 @@ This needs Node.js >= 20.11 and Docker with the Compose v2 plugin.
 | `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                                    |
 | `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                                      |
 | `kovo scan --origin <url> [...]`                                                                        | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                         |
-| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                                                            |
+| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings and those seen live but not proven, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                         |
 | `kovo guide [<page>] [--json]`                                                                          | Prints the guide a coding agent follows after the install, or one of its pages. It ships with the CLI, so it needs no network and no setup.                                                                                                                                                                                                |
 | `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                                   |
 
@@ -61,6 +63,9 @@ Exit codes:
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
+
+Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and
+in `data.liveVerified` of `--json`.
 
 Before you scan, configure an AI model in Kovo Settings. Open the link from `kovo login` to do this.
 
@@ -121,6 +126,9 @@ to the scanned environment, and calls `kovo_verify_fix`. `KOVO_MCP_POLL_MS` sets
 
 `kovo up` and `kovo upgrade` never touch the Docker volumes, `.env`, or `compose.override.yml` in the Kovo
 home. If you edit one of the CLI-managed stack files, it is backed up before the CLI resyncs it.
+
+The sandbox Kovo installs on macOS and Windows shares no folders with your computer, so `compose.override.yml` cannot
+mount one there. On Windows it also cannot name other files, such as an `env_file`.
 
 ## Upgrading
 

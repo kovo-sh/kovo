@@ -39,9 +39,10 @@
  * (its serial twin is the control). A refusal of a block that sent something stands for the rest of the script, even when
  * the script caught it; one that sent nothing leaves no trace, so a corrected block may follow ({@link BlockRefusal}).
  */
-import { CROSS_USER_STORED_BROWSER, QUEUED_JOB_READS } from './prove-causal-slot-resolver.ts'
+import { CROSS_USER_STORED_BROWSER } from './prove-causal-slot-resolver.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { assertNever } from '../../../shared/run-status.ts'
+import { blockOptionProblemOf, isProveWitnessKind } from './prove-block-option-shape.ts'
 import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
 import {
   inDiffProbePhase,
@@ -68,11 +69,7 @@ import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import { CONTROL_KEYS, PROBE_KEYS } from './prove-sdk-misuse-hints.ts'
-import {
-  isProveWitnessKind,
-  PROVE_WITNESS_KINDS,
-  type ProveCallRecord,
-} from './prove-sealed-round-facts.ts'
+import type { ProveCallRecord } from './prove-sealed-round-facts.ts'
 import {
   raceMisuse,
   runMetRace,
@@ -217,30 +214,22 @@ export function divertRaceProbe(): void {
   throw raceMisuse('the host re-runs this kovo.sync probe as a burst twin and a serial twin')
 }
 
+/** The witness of options {@link blockOptionProblemOf} passed: `{ kind }`, or its bare kind string. */
 function witnessOf(raw: unknown): ProveCallRecord['witness'] {
-  if (raw === undefined) return { kind: 'none' }
-  // The bare kind string is the `{ kind }` shorthand: no witness kind carries a structured field.
-  if (typeof raw === 'string') {
-    if (!isProveWitnessKind(raw))
-      throw misuse(
-        'probe',
-        `witness '${raw}' is not a witness kind: one of ${PROVE_WITNESS_KINDS.join(', ')}`,
-      )
-    return { kind: 'declared', of: raw }
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-    throw misuse('probe', "witness must be { kind } or the bare kind string (e.g. 'secondary_fk')")
-  const keys = Object.keys(raw)
-  const kind = (raw as Record<string, unknown>)['kind']
-  if (!isProveWitnessKind(kind))
-    throw misuse('probe', `witness.kind must be one of ${PROVE_WITNESS_KINDS.join(', ')}`)
-  const extra = keys.find(k => k !== 'kind')
-  if (extra !== undefined)
-    throw misuse(
-      'probe',
-      `witness.${extra} is not a witness field (oracle params ride --args '<json>')`,
-    )
-  return { kind: 'declared', of: kind }
+  const kind = typeof raw === 'object' && raw !== null && 'kind' in raw ? raw.kind : raw
+  return isProveWitnessKind(kind) ? { kind: 'declared', of: kind } : { kind: 'none' }
+}
+
+/** The options of one block, refused before it sends anything when they are malformed. */
+function blockOptionsOf(
+  block: 'control' | 'probe',
+  raw: unknown,
+  known: readonly string[],
+): Readonly<Record<string, unknown>> {
+  const opts = primitiveOptions(raw ?? {}, block, known, BLOCKS_USAGE)
+  const problem = blockOptionProblemOf(block, opts)
+  if (problem !== null) throw misuse(block, problem)
+  return opts
 }
 
 /** The settlement params of a probe: an object, or a thunk of the setup value the host calls before the probe. */
@@ -267,15 +256,6 @@ function probeReadbacksOf(
   exchanges: () => readonly RecordedProveExchange[],
 ): ProbeReadbacks {
   const { observe, before, after } = opts
-  if (observe !== undefined && typeof observe !== 'function')
-    throw misuse('probe', 'observe must be a function (the host runs it before and after)')
-  if (observe !== undefined && (before !== undefined || after !== undefined))
-    throw misuse(
-      'probe',
-      `observe and before / after both mark the owner readbacks: pass one of them. ${QUEUED_JOB_READS}`,
-    )
-  if (after !== undefined && typeof after !== 'function')
-    throw misuse('probe', 'after was recorded before the probe thunk runs: pass after as a thunk')
   if (observe !== undefined)
     return {
       thunks: { kind: 'observe', observe: observe as ScriptCallback },
@@ -642,9 +622,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
           )
         const name = slot ?? DEFAULT_CONTROL
         const fn = thunkOf('control', rawFn)
-        const { observe } = primitiveOptions(rawOpts ?? {}, 'control', CONTROL_KEYS, BLOCKS_USAGE)
-        if (observe !== undefined && typeof observe !== 'function')
-          throw misuse('control', 'observe must be a function (the host runs it before and after)')
+        const { observe } = blockOptionsOf('control', rawOpts, CONTROL_KEYS)
         const read = observe === undefined ? null : (observe as ScriptCallback)
         // A repeated named slot adds its own exchange (`bindSlotArms`); THE control stays one arm.
         if (slot === null && p.controls.has(name))
@@ -668,14 +646,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
       inBlock('probe', 'phase', async p => {
         const fn = thunkOf('probe', raw)
         countPrimitiveCall(prove.diff, 'probe')
-        const { raw429, ...opts } = primitiveOptions(
-          rawOpts ?? {},
-          'probe',
-          PROBE_KEYS,
-          BLOCKS_USAGE,
-        )
-        if (raw429 !== undefined && typeof raw429 !== 'boolean')
-          throw misuse('probe', 'raw429 must be a boolean')
+        const { raw429, ...opts } = blockOptionsOf('probe', rawOpts, PROBE_KEYS)
         const control = p.controls.get(DEFAULT_CONTROL) ?? null
         const marked: MarkedProbe = {
           ...{ fn, opts, control, setup: markedSetupOf(p, control), registered: p.registered },

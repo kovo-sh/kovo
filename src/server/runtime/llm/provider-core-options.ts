@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import type {
   ProviderProtocol,
+  ProviderRouting,
   ProviderSettings,
   RoleAffinity,
   ThinkingLevel,
@@ -15,6 +16,7 @@ import {
   LLM_REQUEST_DEFAULT_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import type { LlmCallHold, LlmCallRates, LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import {
   resolveBillingPricing,
@@ -26,7 +28,7 @@ import { assertNever } from '../../run-status.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
-import { ProviderFailureError } from './provider-core-errors.ts'
+import { ProviderFailureError, type LlmCallOverBudgetError } from './provider-core-errors.ts'
 import type { EventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
@@ -76,7 +78,14 @@ export type CallRecorder = (call: ProviderCall) => void
 export type TelemetryCallback = (event: ProviderUsageTelemetryInput) => void
 
 export type ProviderConfig = Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'> &
-  Partial<ProviderSettings>
+  Partial<Omit<ProviderSettings, 'providerRouting'>> & {
+    /** The stored routing; `max_price` is added per call (`provider-routing.ts#cappedAt`), never stored. */
+    readonly providerRouting?:
+      | (ProviderRouting & {
+          readonly max_price?: { readonly prompt: number; readonly completion: number }
+        })
+      | null
+  }
 
 /** A reasoning adaptation and the model and wire protocol it happened on. */
 export type ReasoningAdaptationEvent = ReasoningAdaptation & {
@@ -194,6 +203,9 @@ export type ProviderOptions = {
   /** Optional observer invoked whenever `ProviderRuntimePolicy` is resolved for a candidate (including failovers). */
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
   beforeCall?: () => void
+  /** The run's money meter. Every caller that spends a run's budget passes it; only calls outside any run have none. */
+  readonly spend?: LlmSpendMeter
+  /** Observes each charge (metrics, telemetry); the run's budget is charged through `spend` alone. */
   onUsage?: UsageCallback
   /** Optional run ID for structured per-run token, cost, cache, stall, and truncation telemetry. */
   runId?: string
@@ -291,6 +303,57 @@ export function estimateCostUsd(
 }
 
 /**
+ * The dearest rates one call may be charged at, cache writes included. `listed`: the dearest upstream a router may fail over
+ * to (`null`: not known, so the profile's own prices). Money is set aside at these rates, and OpenRouter is told to go no
+ * dearer (`provider-routing.ts#cappedAt`).
+ */
+export function callCeilingRates(
+  profile: ProviderConfig,
+  listed: LlmCallRates | null,
+): LlmCallRates {
+  const pricing = resolveBillingPricing(profile)
+  return {
+    inputPerMtok: Math.max(
+      pricing.inputCostPerMtok,
+      pricing.cachedInputCostPerMtok,
+      resolveCacheWriteCostPerMtok(profile, pricing),
+      listed?.inputPerMtok ?? 0,
+    ),
+    outputPerMtok: Math.max(pricing.outputCostPerMtok, listed?.outputPerMtok ?? 0),
+  }
+}
+
+/**
+ * The most one call can cost, in USD: every request byte a token (a token is never shorter) and the whole output ceiling,
+ * reasoning included, at {@link callCeilingRates}.
+ */
+export function maxCallCostUsd(
+  profile: ProviderConfig,
+  requestBytes: number,
+  maxOutputTokens: number,
+  listed: LlmCallRates | null,
+): number {
+  const { inputPerMtok, outputPerMtok } = callCeilingRates(profile, listed)
+  return (requestBytes * inputPerMtok + maxOutputTokens * outputPerMtok) / 1_000_000
+}
+
+/** The output ceiling a request body carries; one without any may fill the model's whole window. */
+export function requestedOutputTokens(
+  payload: Readonly<Record<string, unknown>>,
+  contextWindow: number,
+): number {
+  const {
+    max_output_tokens: responses,
+    max_completion_tokens: chat,
+    max_tokens: messages,
+  } = payload
+  const asked = [responses, chat, messages].filter(
+    (n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0,
+  )
+  return asked.length > 0 ? Math.max(...asked) : contextWindow
+}
+
+/**
  * Usage of an attempt aborted / stalled before a usage frame: the outbound request bytes at the registered
  * `LLM_CHARS_PER_TOKEN` are the prompt, of which the caller's served-prefix hint (clamped to the prompt) bills as cached
  * input. Telemetry tags every such attempt `usageProvenance: 'estimated'` (never measured cache-rate math).
@@ -377,6 +440,13 @@ export interface ResolvedSessionAffinity {
 export interface ProviderAttemptState {
   /** The attempt's typed failure (HTTP status, in-stream `error` / `response.failed` frame, drop, stall). */
   failure?: ProviderFailureError
+  /** What the run set aside for this attempt, and the dearest rates it was sized at (`null` = outside any run). */
+  readonly budget: {
+    readonly hold: LlmCallHold
+    readonly listed: LlmCallRates | null
+  } | null
+  /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
+  overBudget?: LlmCallOverBudgetError
   /** The gateway's own denial: never a provider failure, so it is carried apart from `failure`. */
   egressDenied?: EgressDeniedError
   /** Proactive cooldown declared by the headers of a 2xx response. */

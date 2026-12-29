@@ -152,17 +152,8 @@ describe('review intake', () => {
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )
 
-  it('excludes every stored lead, routed or not', () => {
+  it('decides nothing on a board lead, routed or not', () => {
     for (const route of [null, '', '*', '* /api/items', 'GET api/items', 'GET /api/items/:id'])
-      assert.deepEqual(
-        intakeOf(route),
-        [
-          {
-            ...{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unwitnessed_source_only' },
-            absorbed: [],
-          },
-        ],
-        String(route),
-      )
+      assert.deepEqual(intakeOf(route), [], String(route))
   })
 })

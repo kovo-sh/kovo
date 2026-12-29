@@ -65,6 +65,7 @@ function recordingSteps(seal: () => Promise<void>) {
   })
   const steps = {
     seal,
+    settleReads: async () => void ran.push('settleReads'),
     abortLifetime: () => {
       ran.push('abortLifetime')
       lifetime.abort(new DOMException('live page closed', 'AbortError'))
@@ -82,6 +83,7 @@ function recordingSteps(seal: () => Promise<void>) {
 }
 
 const ALL_STEPS = [
+  'settleReads',
   'abortLifetime',
   'flushState',
   'closeContext',

@@ -12,6 +12,7 @@
 //     fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
+import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
@@ -20,7 +21,7 @@ import { selectedLinuxEngine } from './setup-state.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ service: string, state: string, health: string, exitCode: number | null }} ServiceState
  * @typedef {'compose_file' | 'this_computer' | 'kovo' | 'sandbox_memory' | 'build_hosts' | 'network'} LabBootFixBy
- *   `this_computer`: a program Kovo needs is missing, or an image in the user's Docker cannot be used; `build_hosts`: add the
+ *   `this_computer`: a program Kovo needs is missing or too old, or an image in the user's Docker cannot be used; `build_hosts`: add the
  *   named hosts to `.kovo/lab.json` `buildHosts`;
  *   `network`: a passing network fault, retry unchanged
  * @typedef {{ kind: 'none' } | { kind: 'broken' | 'offline' | 'rate_limit', line: string }} DownloadFault why a download from an
@@ -31,13 +32,13 @@ import { selectedLinuxEngine } from './setup-state.mjs'
 
 /**
  * Named volumes the lab project already has before `compose up` (left by an earlier boot of this repo), without those of
- * Kovo's stand-ins: no database of the lab is in one.
+ * Kovo's stand-ins and the one of the app's folder: no database of the lab is in one.
  * @param {LabEngine} engine @param {string} project @returns {Promise<LabVolumes>}
  */
 export async function existingLabVolumes(engine, project) {
   const res = await engine.docker(['volume', 'ls', '-q', '--filter', `label=${PROJECT_LABEL}=${project}`])
   if (res.code !== 0) return { kind: 'unknown', reason: lastLine(res) }
-  const names = res.stdout.split(/\s+/).filter(name => name !== '' && !name.includes(STAND_IN_VOLUME_PREFIX))
+  const names = res.stdout.split(/\s+/).filter(name => name !== '' && !name.includes(STAND_IN_VOLUME_PREFIX) && !name.endsWith(`_${APP_FOLDER_VOLUME}`))
   return { kind: 'known', names: names.sort() }
 }
 
@@ -329,8 +330,9 @@ const UNFINISHED = new Set(['Creating', 'Recreate', 'Starting'])
 
 /**
  * The services whose container Docker refused to create or start, with Docker's own error.
- * @typedef {RefusedContainer & { port: { service: string, published: string } | null }} Refusal `port`: the one in the error, when the
- *   lab file publishes it
+ * @typedef {{ kind: 'none', port: null } | (Extract<RefusedContainer, { kind: 'refused' }> & {
+ *   port: { service: string, published: string } | null, collidedIn: string | null })} Refusal `port`: the one in the error, when the
+ *   lab file publishes it; `collidedIn`: the volume that two containers were filling at once (`lab-shared-volumes.mjs`)
  * @typedef {{ kind: 'none' } | { kind: 'refused', services: string[], error: string }} RefusedContainer `services` has
  *   more than one name only when compose was busy with several and did not say which one was refused
  * @param {string} stderr of `docker compose up` as Compose printed it, which only `labCompose` has (`lab-repo-config.mjs`): with the

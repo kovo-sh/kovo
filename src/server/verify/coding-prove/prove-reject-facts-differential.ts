@@ -97,6 +97,12 @@ export interface CleanTwinFiredGapFacts {
   readonly sameRecord: boolean
 }
 
+/** A settled probe page that never called the sink binding: whether it rendered the armed nonce as live markup. */
+export interface ProbeSilenceFacts {
+  readonly kind: 'probe_silence'
+  readonly renderedMarkupCarriesNonce: boolean
+}
+
 /** A `compute_expr` round whose recorded requests carry no host expression: was one minted, was one sent. */
 export interface MathChallengeGapFacts {
   readonly kind: 'math_challenge_gap'

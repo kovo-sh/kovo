@@ -1,15 +1,18 @@
 // The folder where the stand-ins' data stays while the lab is stopped: one file per service, replaced whole, and large
 // objects (S3 files) beside it under their SHA-256, so storing one more file does not write the others again. The data
 // holds tokens and webhook secrets, so only the layer's own user may read any of it. Every write reaches the disk before
-// it takes the old file's place: a computer that loses power finds the old state or the new one.
+// it takes the old file's place: a computer that loses power finds the old state or the new one. Beside each state is a mark,
+// a file of one byte: whether changes made after that state could not be saved.
 import { createHash, randomBytes } from 'node:crypto'
-import { chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const DIR_MODE = 0o700
 const FILE_MODE = 0o600
 const TEMPORARY = '.tmp-'
 const HASH = /^[0-9a-f]{64}$/
+/** The two values of a mark. */
+const [ALL_SAVED, UNSAVED] = ['0', '1']
 
 /**
  * @typedef {{ put: (bytes: Buffer) => string }} BlobSink where a state leaves its large objects: `put` returns the name to
@@ -63,6 +66,7 @@ async function ownFolder(dir) {
 export async function openStateFiles(dir) {
   await ownFolder(dir)
   const stateFile = service => `${service}.state`
+  const markFile = service => `${service}.unsaved`
   const blobDir = service => join(dir, `${service}.blobs`)
   /** The blobs on disk, by service. @type {Map<string, Set<string>>} */
   const stored = new Map()
@@ -129,11 +133,23 @@ export async function openStateFiles(dir) {
       }
       stored.set(service, have)
     },
-    /** Remove a service's state: a restart then finds nothing instead of old data. @param {string} service */
-    async forget(service) {
-      await rm(join(dir, stateFile(service)), { force: true })
-      await syncDir(dir)
+    /** Whether the mark of `service` says that changes were not saved. It makes the file for {@link setMark}. @param {string} service */
+    async readMark(service) {
+      try {
+        return (await readFile(join(dir, markFile(service)), 'utf8')) === UNSAVED
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+        await replaceFile(dir, markFile(service), Buffer.from(ALL_SAVED))
+        return false
+      }
     },
+    /**
+     * Change the mark in place: that takes neither room for a new file nor the right to make one, and a save may just have
+     * failed for want of either.
+     * @param {string} service @param {boolean} unsaved
+     */
+    setMark: (service, unsaved) =>
+      writeFile(join(dir, markFile(service)), unsaved ? UNSAVED : ALL_SAVED, { flag: 'r+', flush: true }),
     /** What this start found, for `kovo` to read. @param {string} name @param {unknown} report */
     report: (name, report) => replaceFile(dir, name, Buffer.from(JSON.stringify(report))),
   }

@@ -5,6 +5,7 @@
 // ports) is refused before anything is built or started. Repo paths are checked twice: as text in the engine's
 // namespace, then in the host repo with every symlink followed, since the runtime follows committed symlinks.
 import { join, posix, win32 } from 'node:path'
+import { APP_FOLDER_VOLUME, fileEntryProblems, mountProblems, tmpfsProblems, volumeProblems } from './lab-mount-policy.mjs'
 import { containment } from './path-containment.mjs'
 
 /**
@@ -28,6 +29,8 @@ const UNCONFINED_SECURITY_OPTS = Object.freeze([
   'label:disable',
   'systempaths=unconfined',
 ])
+/** The only `security_opt` values: they keep or add confinement. */
+const SAFE_SECURITY_OPT = /^(?:no-new-privileges(?:[=:](?:true|false))?|seccomp[=:]builtin|apparmor[=:]docker-default)$/
 /** The kernel settings that turn IPv6 on or off: on, a container could use the link-local address of the lab's bridge. */
 const TURNS_IPV6 = /^net\.ipv6\.conf\..+\.disable_ipv6$/
 const LOOPBACK_BIND = '127.0.0.1'
@@ -288,7 +291,9 @@ export function locateLine(text, section, tokens) {
  * unreadable links fail closed.
  * @param {string} root @param {string} hostRoot @param {string} p @returns {string | null}
  */
-function repoEscape(root, hostRoot, p) {
+export function repoEscape(root, hostRoot, p) {
+  // Compose makes the paths it knows absolute. Any other one is read from a folder Kovo does not know.
+  if (!isLocalPath(p)) return 'not an absolute path, so Kovo cannot tell that it is inside the repo'
   if (!isInsideRoot(root, p)) return 'outside the repo'
   const api = pathApi(root)
   const rel = api.relative(api.resolve(root), api.resolve(p))
@@ -321,6 +326,12 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
     out.push({ service, path, problem, fix, line: locateLine(text, section, tokens) })
   }
   const escape = p => repoEscape(root, hostRoot, p)
+  /** Report what `lab-mount-policy.mjs` found at `where`. @param {string | null} service @param {string} where */
+  const settings = (service, where, problems, more = []) => {
+    const place = service === null ? where : `services.${service}.${where}`
+    for (const { path, problem, fix, tokens } of problems)
+      add(service, path === '' ? place : `${place}.${path}`, problem, fix, [...tokens, ...more])
+  }
   /** @type {string | null} why the path last passed to `escape` is not a repo path */
   let why = null
   const services =
@@ -358,6 +369,14 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
           at('security_opt'),
           `weakens confinement (${opt})`,
           `Remove \`${opt}\` from \`security_opt\`.`,
+          [String(opt), 'security_opt'],
+        )
+      } else if (!SAFE_SECURITY_OPT.test(String(opt).replaceAll(' ', ''))) {
+        add(
+          name,
+          at('security_opt'),
+          `sets the security option ${opt}, which Kovo does not know to be safe`,
+          `Remove it from \`security_opt\` (\`no-new-privileges:true\` may stay).`,
           [String(opt), 'security_opt'],
         )
       }
@@ -420,8 +439,11 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
           `Mount a path inside ${root} instead (a relative path such as ../data).`,
           [lastSegment(source), 'volumes'],
         )
+      } else {
+        settings(name, 'volumes', mountProblems(vol))
       }
     }
+    for (const entry of [svc.tmpfs ?? []].flat()) settings(name, 'tmpfs', tmpfsProblems(entry))
     for (const port of list(svc.ports)) {
       if (port?.host_ip !== LOOPBACK_BIND) {
         const published = port?.published ? String(port.published) : String(port?.target ?? '')
@@ -470,7 +492,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
           [key, 'build'],
         )
       }
-      if (isLocalPath(build.context) && (why = escape(build.context)) !== null) {
+      if ((why = contextProblem(build.context, escape)) !== null) {
         add(
           name,
           at('build.context'),
@@ -485,17 +507,18 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         : dockerfile !== '' && isLocalPath(build.context)
           ? pathApi(build.context).join(build.context, dockerfile)
           : null
-      if (dockerfilePath !== null && (why = escape(dockerfilePath)) !== null) {
+      why = dockerfile.includes('://') ? 'which is an address and not a path' : null
+      if (why !== null || (dockerfilePath !== null && (why = escape(dockerfilePath)) !== null)) {
         add(
           name,
           at('build.dockerfile'),
-          `builds with Dockerfile ${dockerfilePath}, ${why}`,
+          `builds with Dockerfile ${dockerfilePath ?? dockerfile}, ${why}`,
           `Use a Dockerfile inside ${root}, relative to the build context.`,
           ['dockerfile', 'build'],
         )
       }
       for (const [ctxName, ctxPath] of Object.entries(build.additional_contexts ?? {})) {
-        if (isLocalPath(ctxPath) && (why = escape(ctxPath)) !== null) {
+        if ((why = contextProblem(ctxPath, escape)) !== null) {
           add(
             name,
             at(`build.additional_contexts.${ctxName}`),
@@ -506,18 +529,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         }
       }
     }
-    for (const entry of list(svc.env_file)) {
-      const file = typeof entry === 'string' ? entry : entry?.path
-      if (typeof file === 'string' && (why = escape(file)) !== null) {
-        add(
-          name,
-          at('env_file'),
-          `reads env file ${file}, ${why}`,
-          `Use an env file inside ${root}.`,
-          [lastSegment(file), 'env_file'],
-        )
-      }
-    }
+    // What Compose reads itself, such as `env_file`, is judged before it does: `lab-file-reads.mjs`.
     for (const hook of LIFECYCLE_HOOKS)
       for (const { path, problem, fix, tokens } of lifecycleHookProblems(hook, svc[hook]))
         add(name, at(path), problem, fix, tokens)
@@ -564,16 +576,9 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         [key],
       )
     }
-    const device = vol?.driver_opts?.device
-    if (typeof device === 'string' && (why = escape(device)) !== null) {
-      add(
-        null,
-        `volumes.${key}`,
-        `binds host path ${device}, ${why}`,
-        `Use a device path inside ${root}, or a plain named volume.`,
-        [key],
-      )
-    }
+    settings(null, `volumes.${key}`, volumeProblems(vol, escape), [key])
+    if (key === APP_FOLDER_VOLUME)
+      add(null, `volumes.${key}`, `uses the volume name ${key}, which Kovo gives the app's folder`, 'Rename the volume.', [key])
   }
   for (const [key, net] of Object.entries(model?.networks ?? {})) {
     if (
@@ -600,6 +605,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
   }
   for (const section of ['secrets', 'configs']) {
     for (const [key, item] of Object.entries(model?.[section] ?? {})) {
+      settings(null, `${section}.${key}`, fileEntryProblems(item), [key])
       if (typeof item?.file === 'string' && (why = escape(item.file)) !== null) {
         add(
           null,
@@ -614,7 +620,6 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
   return out
 }
 
-/** Normalized local build contexts are absolute; URLs, `docker-image://` and `service:` contexts are not paths. */
 /**
  * Every name the lab network's DNS can answer for a service: its compose name (`key` null), `container_name`,
  * `hostname` (with `domainname` when set) and each network alias.
@@ -634,6 +639,17 @@ export function labDnsNames(name, svc) {
 }
 
 const isLocalPath = p => typeof p === 'string' && (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p))
+/** How a build folder that is no path starts: an image, another service of the lab, or a public address. */
+const REMOTE_CONTEXTS = ['docker-image://', 'service:', 'https://', 'http://', 'git://', 'ssh://', 'git@', 'github.com/']
+/**
+ * Why a build may not read `context`, or null when it may. Compose makes local build folders absolute.
+ * @param {unknown} context @param {(path: string) => string | null} escape
+ */
+function contextProblem(context, escape) {
+  if (typeof context !== 'string' || context === '') return null
+  if (isLocalPath(context)) return escape(context)
+  return REMOTE_CONTEXTS.some(start => context.startsWith(start)) ? null : 'a kind of build folder Kovo does not know to be safe'
+}
 const lastSegment = p => String(p).split(/[\\/]/).filter(Boolean).pop() ?? String(p)
 
 /**

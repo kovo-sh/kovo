@@ -988,6 +988,46 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
 })
 
+test('attach fork: SQLite of a sidecar forks beside the server DB, as a standing gap when the primary may dial it', async t => {
+  const shape = { env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'], user: 'node', mounts: [] }
+  const appPort = await healthServer(t)
+  const sidecar = '5'.repeat(64)
+  const conns: DbConnection[] = [
+    LIVE_PG,
+    { engine: 'sqlite', container: sidecar, file: '/state/s.db' },
+  ]
+  const unobserved = {
+    ...{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved' },
+    detail: `sqlite@${sidecar.slice(0, 12)}: /state/s.db`,
+  }
+  for (const [mode, kind, gaps] of [
+    ['bridge', 'forked', []],
+    ['app-a_backend', 'forked', [unobserved]],
+    [`container:${PRIMARY_ID}`, 'unavailable', []],
+  ] as const) {
+    const base = fakeEngine(t, { ...shape, networks: ['app-a_backend'] }, appPort)
+    const docker: typeof base.docker = async (args, signal, role) => {
+      if (args[0] !== 'inspect' || args[4] !== '{{json .}}') return base.docker(args, signal, role)
+      if (args.at(-1) === sidecar)
+        return JSON.stringify({
+          Id: sidecar,
+          Name: '/sidecar-a',
+          HostConfig: { NetworkMode: mode },
+          NetworkSettings: { Networks: mode.startsWith('container:') ? {} : { [mode]: {} } },
+        })
+      const doc = JSON.parse(await base.docker(args, signal, role))
+      return JSON.stringify({ ...doc, HostConfig: { NetworkMode: 'app-a_backend' } })
+    }
+    const h = harness(t, { ...base, docker }, conns)
+    const run = h.router.portFor('run-attach-sidecar', ORIGIN)
+    const outcome = await run.fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    assert.equal(outcome.kind, kind, JSON.stringify(outcome))
+    if (outcome.kind === 'forked') assert.deepEqual(databasesOf(outcome.fork).gaps, gaps, mode)
+    assert.equal(base.pg.clones.length, kind === 'forked' ? 1 : 0)
+    await h.router.disposeRun('run-attach-sidecar')
+  }
+})
+
 test('attach fork (SQLite staged) fails closed: truncated stream, foreign container, unrewritable env', async t => {
   const port = await healthServer(t)
   const truncated = fakeEngine(t, TMPFS_SQLITE, port, { snapshot: sqliteImage().subarray(0, 600) })

@@ -58,6 +58,7 @@ import type { RunsFacadeHost } from './runs-host.ts'
 import { VerificationLeadsRepository } from './verification-leads.ts'
 import { internalLeadCustodyOf } from '../../../lead.ts'
 import {
+  budgetGapsOf,
   buildReportCoverage, reportChainStepMetrics, reportOwaspCoverage, reportPatchProposals, runDetailExchangeColumns, runDetailFindings,
   includedReportFindings, runDetailPaging, selectReportFindings, type RetainedAccessVerification,
 } from './runs-report.ts'
@@ -112,6 +113,7 @@ export class RunsRepository extends RunsScopeRepository {
     return this.facadeHost ??= Object.freeze<RunsFacadeHost>({
       session: this.session, projects: this.projects, findings: this.findings,
       run: (...a) => this.run(...a), updateRun: (...a) => this.updateRun(...a), setStatus: (...a) => this.setStatus(...a),
+      budgetStillExceeded: (...a) => this.budgetStillExceeded(...a),
       scopePolicy: (...a) => this.scopePolicy(...a), approvedOriginsFor: (...a) => this.approvedOriginsFor(...a),
       workerList: (...a) => this.workerList(...a), updateWorker: (...a) => this.updateWorker(...a),
       makeWorker: (...a) => this.makeWorker(...a), recordInventory: (...a) => this.recordInventory(...a),
@@ -609,6 +611,7 @@ export class RunsRepository extends RunsScopeRepository {
 
     const { chainStepsCompleted, chainStepsUntested } = reportChainStepMetrics(snapshot, run, gaps)
     if (!scope.length) gaps.push('No approved hosts in this report.')
+    gaps.push(...budgetGapsOf(this.session, run.id))
 
     const threatModelEntries = snapshot.threatModel?.entries.filter(e => approvedOrigins.has(e.origin))
     const owaspCoverage = reportOwaspCoverage(snapshot, run, approvedOrigins)
@@ -640,6 +643,7 @@ export class RunsRepository extends RunsScopeRepository {
         chainStepsCompleted,
         chainStepsUntested,
         spentUsd: Number(run.spentUsd.toFixed(4)),
+        judgingUsd: Number(run.judgingUsd.toFixed(4)),
         spentTokens: run.spentTokens,
       },
       coverage,
@@ -761,7 +765,7 @@ export class RunsRepository extends RunsScopeRepository {
           if (!canResumeRun(run)) {
             throw new Error(isTerminalRunStatus(run.status) ? 'Stopped or failed runs are terminal and cannot be resumed.' : 'This run is not paused.')
           }
-          if (run.status === 'budget_paused' && (run.spentUsd >= run.budgetUsd || (run.budgetRequests > 0 && run.spentRequests >= run.budgetRequests))) {
+          if (run.status === 'budget_paused' && this.budgetStillExceeded(run)) {
             throw new Error('Raise the run budget before resuming a budget-paused run.')
           }
           this.setStatus(run, ['consent', 'review'].includes(run.phase) ? 'waiting' : 'running')

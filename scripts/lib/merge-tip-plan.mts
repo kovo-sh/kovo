@@ -44,8 +44,9 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const short = (sha: string): string => sha.slice(0, 12)
 const slug = (why: string): string => why.split('\n')[0]!.replace(/\s+/g, '_')
 
-/** The exact identity of one tip plan. */
-export type TipPlanAt = Pick<ShardedGateRequest, 'repo' | 'baseSha' | 'tipSha' | 'baseRef'>
+/** The exact identity of one tip plan; `dropped` (no part of it) cancels the pool trip its first holder starts. */
+export type TipPlanAt = Pick<ShardedGateRequest, 'repo' | 'baseSha' | 'tipSha' | 'baseRef'> &
+  Pick<PoolTipRun, 'dropped'>
 type Checkout = { ok: true; wt: string; dispose(): void } | { ok: false; reason: string }
 /** One (base, tip) planned in one pool-node trip, or why that trip gave no answer. */
 export type PoolPlans =
@@ -202,10 +203,10 @@ export function defaultTipPlanSources(planOnPool: PlanOnPool = planOnPoolTip): T
     },
     poolPlans: async at => {
       if (!SHA_RE.test(at.tipSha)) return { kind: 'failed', reason: 'plan_tip_sha_invalid' }
-      const { repo, tipSha, baseSha, baseRef } = at
+      const { repo, tipSha, baseSha, baseRef, dropped = null } = at
       const cmd = `KOVO_MERGE_BATCH_TIP=${tipSha} node ${TIP_PLANS_CLI} tip-plans`
       const label = `tip plans ${short(tipSha)}`
-      const p = await planOnPool({ repo, tipSha, baseSha, baseRef, cmd, label })
+      const p = await planOnPool({ repo, tipSha, baseSha, baseRef, cmd, label, dropped })
       if (p.kind === 'failed') return { kind: 'failed', reason: p.reason }
       process.stderr.write(`merge-batch: ${label} (gate selection) ran on pool node ${p.node}\n`)
       return poolPlansOf(p.value)

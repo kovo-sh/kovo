@@ -14,7 +14,7 @@ import {
 import { agentCommand, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { installThenSetup, needsInstall } from './self-install.mjs'
 import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
-import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
+import { cmdLabBoot, cmdLabDown, cmdLabStop } from './setup-lab-commands.mjs'
 import { cmdSetupStatus } from './setup-status.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { cmdLabAddress } from './lab-address.mjs'
@@ -40,7 +40,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  lab       Boot the selected app in its sandbox (boot | down | logs | mail | vendor | address)
+  lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
@@ -159,6 +159,9 @@ On Windows, use --restart-now or --restart-later when Kovo asks about restarting
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this
 machine instead (Kovo also falls back to it when this user cannot use KVM), or --runtime vm to switch back.
 Use --reset to clear setup progress and start the steps again.
+Kovo stays in the Docker it was set up in, whatever other Docker runs later. To move it to another one, run
+\`kovo down\`, start that Docker (or, for Kovo's own sandbox, quit the others), then \`kovo setup --reset\`, on Linux with
+--runtime native. Projects, runs and findings do not move along: they stay in the old one, and the same way leads back.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
@@ -177,6 +180,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
       boot: {
         options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
+      },
+      stop: {
+        options: { json: bool, 'app-folder': str },
+        run: (ctx, flags, _positionals, overrides) => cmdLabStop(ctx, flags, overrides.setup),
       },
       down: {
         options: { json: bool, repo: str, purge: bool },
@@ -204,6 +211,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
       [--learn-build-hosts] [--force]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
+  kovo lab stop [--app-folder <path>] [--json]
   kovo lab down [--purge] [--json] [--repo <path>]
   kovo lab logs [<service>] [--tail <n>] [--since <10m|time>] [--json] [--repo <path>]
   kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
@@ -221,6 +229,8 @@ before the lab file exists, so the app's own public URL variables can be set in 
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
+stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
+Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
 and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).
 logs: print each lab service's newest log lines (default 40), stopped services included, with every .kovo/.env value
@@ -279,7 +289,8 @@ Exits 1 if any required check fails.`,
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
 Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings. Run in the repo of a lab Kovo booted, it scans that lab's
+run to finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
+found, which can take as long again; it never spends more than its budget. Run in the repo of a lab Kovo booted, it scans that lab's
 project; the envelope lists the project's test accounts in data.personas. When the run's app is a
 local repo Kovo booted, the readable results (report.md, findings.json, findings.sarif, run.json) go to
 <repo>/.kovo/runs/<run-id>/.

@@ -1,7 +1,7 @@
 // Read-only code snapshot for the Kovo server: the repo's files (git-tracked plus untracked-but-not-ignored, so
 // `.gitignore` drops node_modules and build output; `.git` internals and the lab's `.kovo/.env` secrets never included)
 // packed as a tar stream that
-// `docker cp -a -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
+// `docker cp -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
 // POSIX ustar writer with PAX records for long or non-ASCII paths.
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -106,9 +106,23 @@ export async function listIgnored(repo, git, within) {
 /** False for a path git still lists but the work tree deleted. */
 const isRegularFile = path => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
 
+/**
+ * What `read` says, or null when what it reads is gone by now: the app is worked on while Kovo reads it.
+ * @template T @param {() => T} read @returns {T | null}
+ */
+export function unlessGone(read) {
+  try {
+    return read()
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error?.code ?? error?.cause?.code)) return null
+    throw error
+  }
+}
+
 function walk(root, rel) {
   const out = []
-  for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
+  const list = () => readdirSync(join(root, rel), { withFileTypes: true })
+  for (const entry of rel === '' ? list() : (unlessGone(list) ?? [])) {
     const child = rel ? `${rel}/${entry.name}` : entry.name
     if (entry.isDirectory() && !FOLDER_SKIP_DIRS.includes(entry.name))
       out.push(...walk(root, child))
@@ -119,7 +133,8 @@ function walk(root, rel) {
 
 /**
  * A tar archive of `files` under `prefix/`, every entry owned by `uid:gid`: directories 0755, files 0644 (0755 when
- * executable on the host). Parent directories are explicit entries so extraction never creates root-owned ones.
+ * executable on the host). Parent directories are explicit entries so extraction never creates root-owned ones. A file that is gone
+ * since it was listed, or no longer a regular one, is left out as if it had been so then.
  * @param {string} repo host path @param {string[]} files repo-relative POSIX paths
  * @param {{ prefix: string, uid: number, gid: number }} opts
  * @returns {Buffer}
@@ -135,10 +150,12 @@ export function repoTar(repo, files, { prefix, uid, gid }) {
     chunks.push(...entry(`${dir}/`, { type: '5', mode: 0o755, uid, gid, size: 0, mtime: 0 }))
   for (const file of files) {
     const path = join(repo, ...file.split('/'))
-    const st = lstatSync(path)
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    if (st?.isFile() !== true) continue
     if (st.size > MAX_TAR_ENTRY_BYTES)
       throw new Error(`${file} is too large to copy (${st.size} bytes).`)
-    const data = readInPieces(path, file, st.size)
+    const data = unlessGone(() => readInPieces(path, file, st.size))
+    if (data === null) continue
     const mode = st.mode & 0o111 ? 0o755 : 0o644
     chunks.push(
       ...entry(`${prefix}/${file}`, {

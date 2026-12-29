@@ -7,6 +7,7 @@
  * parsed strictly, compared or handed on as data, and never become a command or a path of the gate.
  */
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { LabCopyDatabase } from '../../../domain/lab-copies.ts'
 import { DRIVERS } from '../lab/db-engine/driver.ts'
 import type { ResolvedClient } from '../lab/db-engine/driver.ts'
@@ -16,11 +17,12 @@ import { readSelectMany, tableScanSpec } from '../lab/db-plant-reads.ts'
 import type { CellMode, QueryRows } from '../lab/db-plant-reads.ts'
 import { buildSchemaGraph } from '../lab/db-plant-schema-graph.ts'
 import type { DbConnection, DbPlantExecutor } from '../lab/db-plant.ts'
-import { isMissing } from './engine.ts'
+import { EngineError, isMissing } from './engine.ts'
 import type { Engine } from './engine.ts'
 import type { Original } from './original.ts'
 import { Refused } from './refusal.ts'
 import { tarFiles } from './tar-files.ts'
+import { ASK_AGAIN_MS } from './workshop.ts'
 
 export type ServerEngine = 'postgres' | 'mysql' | 'mariadb'
 
@@ -43,20 +45,34 @@ interface ServerEntry {
    */
   readonly flush: string | null
   readonly dataFolder: string
+  /**
+   * Counts the table locks that hold up whoever reads every row, and that a client holds or waits for. Postgres names
+   * every such lock; one of a transaction that was prepared has no session. MySQL and MariaDB show an app's login no
+   * more than who waits, so there it is Kovo's own question that shows up, once it is held up.
+   */
+  readonly locks: string
 }
+
+const WAITS_FOR_A_TABLE =
+  'SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE IN ' +
+  "('Waiting for table metadata lock', 'Waiting for table flush')"
 
 const SERVERS: Readonly<Record<ServerEngine, ServerEntry>> = {
   postgres: {
     ...{ prefixes: ['POSTGRES'], databaseKey: 'DB', defaultUser: 'postgres' },
     ...{ flush: 'CHECKPOINT', dataFolder: 'SHOW data_directory' },
+    // The server's own workers have no user, and give back what they lock.
+    locks:
+      'SELECT count(*) FROM pg_catalog.pg_locks AS l LEFT JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid ' +
+      "WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND (l.pid IS NULL OR a.usesysid IS NOT NULL)",
   },
   mysql: {
     ...{ prefixes: ['MYSQL'], databaseKey: 'DATABASE', defaultUser: null },
-    ...{ flush: null, dataFolder: 'SELECT @@datadir' },
+    ...{ flush: null, dataFolder: 'SELECT @@datadir', locks: WAITS_FOR_A_TABLE },
   },
   mariadb: {
     ...{ prefixes: ['MARIADB', 'MYSQL'], databaseKey: 'DATABASE', defaultUser: null },
-    ...{ flush: null, dataFolder: 'SELECT @@datadir' },
+    ...{ flush: null, dataFolder: 'SELECT @@datadir', locks: WAITS_FOR_A_TABLE },
   },
 }
 
@@ -78,6 +94,20 @@ export function serverEngineOf(env: ReadonlyMap<string, string>): ServerEngine |
   return has('MYSQL') ? 'mysql' : null
 }
 
+/** A database client that failed. What it said is not in here: it may quote rows, and the gate's log is no place for them. */
+export class ClientEnded extends Error {
+  constructor(exitCode: number) {
+    super(`a database client ended with ${exitCode}`)
+    this.name = 'ClientEnded'
+  }
+}
+
+/** `err` as a log may have it. The code that reads a client's answers quotes them in its errors, so of those only the kind stays. */
+export const withoutRows = (err: unknown): unknown =>
+  err instanceof ClientEnded || err instanceof EngineError
+    ? err
+    : new Error(`${err instanceof Error ? err.name : typeof err} while a database was read`)
+
 /** What a database answers to `ask`; any error but a refusal becomes the refusal `reason`, and its cause goes to the log. */
 export async function answering<T>(
   ask: () => Promise<T>,
@@ -90,7 +120,7 @@ export async function answering<T>(
   } catch (err) {
     signal.throwIfAborted()
     if (err instanceof Refused) throw err
-    log('database_not_answering', err)
+    log('database_not_answering', withoutRows(err))
     throw new Refused('database_not_answering', reason)
   }
 }
@@ -173,7 +203,7 @@ const executorIn = (engine: Engine, container: string): DbPlantExecutor => ({
       throw new Error('lab copy gate: a reader asked for more than a command in its container')
     const done = await engine.exec(container, { cmd: argv.slice(at + 1), env }, signal)
     if (done.exitCode === 0) return done.stdout
-    throw new Error(`a database client ended with ${done.exitCode}: ${done.stderr.trim()}`)
+    throw new ClientEnded(done.exitCode)
   },
 })
 
@@ -264,7 +294,47 @@ export async function serverRows(
   return out
 }
 
-/** One hash over every row the login sees, whatever order the server lists databases, tables, columns and rows in. */
+/**
+ * What `work` reads on a server whose app stands still. The app may have been stopped while it held a table back, and
+ * cannot give it back now: that is looked for before `work` and beside it, and refused as soon as it shows.
+ */
+export async function unlessLocked<T>(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  signal: AbortSignal,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const over = new AbortController()
+  const either = AbortSignal.any([signal, over.signal])
+  const { run } = await opened(engine, connectionIn(container, login), either)
+  const look = async (): Promise<void> => {
+    if ((await run(SERVERS[login.engine].locks)).trim() !== '0')
+      throw new Refused(
+        'data_locked',
+        'The app was in the middle of a change that locks a table, so its rows could not be read. Try again.',
+      )
+  }
+  const looking = async (): Promise<never> => {
+    for (;;) {
+      await delay(ASK_AGAIN_MS, undefined, { signal: either })
+      await look()
+    }
+  }
+  await look()
+  const steps = [work(either), looking()]
+  try {
+    return await Promise.race(steps)
+  } finally {
+    over.abort()
+    await Promise.allSettled(steps)
+  }
+}
+
+/**
+ * One hash over every row of a server, whatever order it lists databases, tables, columns and rows in. Refuses when there
+ * is a table the login may not read: it could change unseen.
+ */
 export async function serverDigest(
   engine: Engine,
   container: string,
@@ -276,7 +346,12 @@ export async function serverDigest(
   const byName = <T extends { readonly name: string }>(list: readonly T[]): T[] =>
     [...list].sort((a, b) => (a.name < b.name ? -1 : 1))
   for (const { name, tables, unreadable } of byName(databases)) {
-    hash.update(JSON.stringify([name, unreadable]))
+    if (unreadable.length > 0)
+      throw new Refused(
+        'data_not_all_visible',
+        'The database does not let the login of the lab read every table, so Kovo cannot check a copy of it.',
+      )
+    hash.update(JSON.stringify([name]))
     for (const table of byName(tables)) {
       // MySQL lists the columns of a table in another order after a restart.
       const columns = byName(table.columns.map((column, at) => ({ name: column, at })))
@@ -325,6 +400,25 @@ export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<stri
 /** What SQLite keeps beside a database while it is open: committed rows may be in no other place. */
 export const SQLITE_SIDE_FILES = ['-wal', '-journal'] as const
 
+/**
+ * Has SQLite finish what was cut off. Opened for writing once: the readers after it run side by side, and of several that open
+ * a database with a write-ahead log at once, one may find it locked; without such a log none can.
+ */
+const SETTLE = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
+
+/** The SQLite database at `file` in a reader container, settled ({@link SETTLE}). */
+async function settledSqlite(
+  engine: Engine,
+  reader: string,
+  file: string,
+  signal: AbortSignal,
+): Promise<{ readonly conn: DbConnection; readonly run: (sql: string) => Promise<string> }> {
+  const conn: DbConnection = { engine: 'sqlite', container: reader, file }
+  const { run } = await opened(engine, conn, signal)
+  await run(SETTLE, 'write')
+  return { conn, run }
+}
+
 /** Every row of the SQLite database at `file` in a reader container, for the database the lab knows as `name`. */
 export async function sqliteRows(
   engine: Engine,
@@ -333,10 +427,65 @@ export async function sqliteRows(
   name: string,
   signal: AbortSignal,
 ): Promise<LabCopyDatabase> {
-  const conn: DbConnection = { engine: 'sqlite', container: reader, file }
-  // Opened for writing once, so SQLite itself finishes what was cut off. The readers after it run side by side, and of
-  // several that open a database with a write-ahead log at once, one may find it locked; without such a log none can.
-  const settle = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
-  await (await opened(engine, conn, signal)).run(settle, 'write')
+  const { conn } = await settledSqlite(engine, reader, file, signal)
   return databaseRows(engine, conn, name, 'text', signal)
+}
+
+/**
+ * What SQLite's own check says of a database. `not_checked`: the check needs something that only the app has, such as a sort
+ * order the app registers for an index, so SQLite could not look at all of it and found nothing wrong in the rest.
+ */
+export type SqliteCheck = 'whole' | 'damaged' | 'not_checked'
+const isSqliteCheck = (said: string): said is SqliteCheck =>
+  said === 'whole' || said === 'damaged' || said === 'not_checked'
+
+/**
+ * Prints the {@link SqliteCheck} of the file named by its argument. SQLite's codes: 11 and 26 say that the file itself is
+ * broken or none of SQLite's, 1 that a statement cannot be run. Any other is a fault of the reader and ends it. Where the check
+ * of the whole file cannot be run, each table is checked for itself.
+ */
+const CHECK = `
+const { DatabaseSync } = require('node:sqlite')
+const codeOf = err => err.errcode & 255
+const saysDamaged = err => codeOf(err) === 11 || codeOf(err) === 26
+const check = (db, of) => {
+  try {
+    const rows = db.prepare('PRAGMA integrity_check' + of).all()
+    return rows.every(row => row.integrity_check === 'ok') ? 'whole' : 'damaged'
+  } catch (err) {
+    if (saysDamaged(err)) return 'damaged'
+    if (codeOf(err) === 1) return 'not_checked'
+    throw err
+  }
+}
+const checked = file => {
+  let db
+  try {
+    db = new DatabaseSync(file)
+    db.exec('${SETTLE}')
+  } catch (err) {
+    if (saysDamaged(err)) return 'damaged'
+    throw err
+  }
+  const whole = check(db, '')
+  if (whole !== 'not_checked') return whole
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()
+  const each = tables.map(({ name }) => check(db, '("' + name.replaceAll('"', '""') + '")'))
+  return each.includes('damaged') ? 'damaged' : 'not_checked'
+}
+console.log(checked(process.argv[1]))`
+
+/** What SQLite says of the database at `file` in a reader container. */
+export async function sqliteCheckOf(
+  engine: Engine,
+  reader: string,
+  file: string,
+  signal: AbortSignal,
+): Promise<SqliteCheck> {
+  const cmd = ['node', '--experimental-sqlite', '-e', CHECK, '--', file]
+  const { exitCode, stdout } = await engine.exec(reader, { cmd, env: ['NODE_OPTIONS='] }, signal)
+  if (exitCode !== 0) throw new ClientEnded(exitCode)
+  const said = stdout.trim()
+  if (isSqliteCheck(said)) return said
+  throw new Error('the check of a SQLite file gave no answer')
 }

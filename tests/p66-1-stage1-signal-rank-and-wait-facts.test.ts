@@ -132,7 +132,7 @@ function rootOver(dirs: readonly string[] = []) {
       type: 'function',
       function: { name, arguments: JSON.stringify(args) },
     })
-  const openWork = async (): Promise<string> => {
+  const openWork = async (): Promise<string | null> => {
     const out = await call('wait_for_workers', {})
     assert.equal(out.kind, 'output')
     return JSON.parse(out.kind === 'output' ? out.text : '').hostSummary.openWork
@@ -248,15 +248,20 @@ describe('a source method nobody sent on a served path', () => {
 })
 
 describe('wait_for_workers hostSummary.openWork', () => {
-  it('counts the free slots and the unproved served operations of both lists', async () => {
+  it('counts the served writes of both lists nobody tried to prove, and is null once none is left', async () => {
     const { answer, prove, launched, openWork } = rootOver(['src/a/', 'src/b/'])
-    assert.equal(await openWork(), 'idle_worker_slots=1 unproved_served_2xx=0')
-    for (const p of ['mia', 'max']) answer('GET /items', p, 200)
+    assert.equal(await openWork(), null)
+    for (const p of ['mia', 'max']) {
+      answer('GET /items', p, 200)
+      answer('POST /items', p, 201)
+    }
     answer('DELETE /items/7', 'mia', 204)
     answer('GET /denied', 'mia', 403)
-    assert.equal(await openWork(), 'idle_worker_slots=1 unproved_served_2xx=2')
+    assert.equal(await openWork(), 'untried_2xx_writes=2')
     prove('DELETE /items/7')
-    assert.match(await openWork(), / unproved_served_2xx=1$/)
+    assert.equal(await openWork(), 'untried_2xx_writes=1')
+    prove('POST /items')
+    assert.equal(await openWork(), null, 'the served read left open is no open work')
     assert.deepEqual(launched, [], 'the host starts no worker')
     assert.match(WAIT_FOR_WORKERS_PI_TOOL.description, /hostSummary is \{[^}]*\bopenWork\b/)
   })
@@ -270,10 +275,10 @@ describe('wait_for_workers hostSummary.openWork', () => {
           `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`,
       )
       const { answer, openWork } = rootOver(names.map(name => `src/${name}/`))
-      for (const name of names) answer(`GET /${name}`, 'mia', 200)
-      const line = await openWork()
+      for (const name of names) answer(`POST /${name}`, 'mia', 201)
+      const line = (await openWork()) ?? assert.fail('writes are open')
       assert.ok(!line.includes('\n') && !line.includes('src/'), line)
-      assert.ok(line.endsWith(` unproved_served_2xx=${count}`), line)
+      assert.equal(line, `untried_2xx_writes=${count}`)
       return line.replaceAll(/\d+/g, 'N')
     }
     assert.equal(await over(400), await over(40))

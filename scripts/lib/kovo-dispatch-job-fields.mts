@@ -129,7 +129,7 @@ export function choice<T extends string>(flag: string, value: unknown, choices: 
   const known = (v: unknown): v is T => (choices as readonly unknown[]).includes(v)
   if ((choices as readonly string[]) === REVIEW_MODEL_CHOICES && !known(value))
     throw new KovoDispatchUsageError(
-      `${flag} must be opus (got ${JSON.stringify(value)}): kernel reviews are Opus-only`,
+      `${flag} must be opus (got ${JSON.stringify(value)}): a job may only pin opus; the reviewer setting picks Neon`,
     )
   if (!known(value))
     throw new KovoDispatchUsageError(
@@ -287,7 +287,7 @@ export function normalizeJob(
     ...(checked.serviceTier !== undefined ? { serviceTier: checked.serviceTier } : {}),
     ...(checked.effort !== undefined ? { effort: checked.effort } : {}),
     ...(checked.reviewEffort !== undefined ? { reviewEffort: checked.reviewEffort } : {}), // R3-05 Opus reviewer effort only
-    ...(checked.reviewModel !== undefined ? { reviewModel: checked.reviewModel } : {}), // R3-05 reviewer (Opus-only)
+    ...(checked.reviewModel !== undefined ? { reviewModel: checked.reviewModel } : {}), // R3-05 reviewer pin (opus)
     ...(mergePriority !== undefined ? { mergePriority } : {}),
     ...(drum !== undefined ? { drum } : {}), // value-stream drum a high ticket feeds (merge-train-drum.mts)
     ...(priority !== undefined ? { priority } : {}),

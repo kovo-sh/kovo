@@ -32,7 +32,8 @@ import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
-import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
@@ -78,18 +79,18 @@ const CLONE_MOUNT = `type=volume,source=${CLONE.volumeName},target=/app/data`
 
 test('selectForkDbConnections selects every Postgres DB of every server, never reading the env', () => {
   const DB2_APP = pg('appdb', 'kovo-lab-db2-0011aabbcc')
-  assert.deepEqual(selectForkDbConnections([MAINT, APP, REPORTS]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [MAINT, APP, REPORTS], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [MAINT, APP, REPORTS] },
+    sql: { kind: 'sql', connections: [MAINT, APP, REPORTS], gaps: [] },
   })
   // Two servers holding the same database name: each server's own proxy routes its own name.
-  assert.deepEqual(selectForkDbConnections([APP, DB2_APP]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [APP, DB2_APP], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [APP, DB2_APP] },
+    sql: { kind: 'sql', connections: [APP, DB2_APP], gaps: [] },
   })
   const ambiguous = { kind: 'unavailable', reason: 'db_connections_ambiguous' } as const
   // A SQLite file among several (reachable without any env value).
-  assert.deepEqual(selectForkDbConnections([APP, LIVE_SQLITE]), ambiguous)
+  assert.deepEqual(selectForkDbConnections({ conns: [APP, LIVE_SQLITE], gaps: [] }), ambiguous)
 })
 
 test('rewriteForkDbEnv keeps the env verbatim for every (live_i -> fork_i) pair of every server', () => {
@@ -245,6 +246,10 @@ async function routerHarness(
     readonly template: (proxyDir: string) => LabForkTemplate
     /** The live servers answer as this MySQL-family flavor (default: PostgreSQL). */
     readonly mysql?: MysqlForkFlavor
+    /** The running containers on no network of the run. */
+    readonly others?: readonly PgForkEngineHost[]
+    /** `HostConfig.NetworkMode`, and the network it names, by container id, for an inspect of that container alone. */
+    readonly networkModes?: Readonly<Record<string, string>>
   },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kp26s-'))
@@ -265,7 +270,16 @@ async function routerHarness(
   }
   const mysql =
     opts.mysql === undefined ? null : mysqlForkEngine({ ...servers, flavor: opts.mysql })
-  const engine = mysql ?? pgForkEngine(servers)
+  const engine = mysql ?? pgForkEngine({ ...servers, others: opts.others ?? [] })
+  const inspected = (argv: readonly string[]): string | undefined => {
+    const alone = argv[0] === 'inspect' && argv[4] === '{{json .}}' && argv.length === 6
+    const NetworkMode = alone ? opts.networkModes?.[argv[5] ?? ''] : undefined
+    const answer = engine.answer(argv)
+    if (NetworkMode === undefined || answer === undefined) return answer
+    const Networks = NetworkMode.startsWith('container:') ? {} : { [NetworkMode]: {} }
+    const at = { HostConfig: { NetworkMode }, NetworkSettings: { Networks } }
+    return JSON.stringify({ ...JSON.parse(answer), ...at })
+  }
   const engineCli: DockerRunner = async args => {
     calls.push(args)
     return engine.answer(args) ?? ''
@@ -296,7 +310,7 @@ async function routerHarness(
           s0Execs.push([...argv])
           return ''
         }
-        return engine.answer(argv) ?? assert.fail(argv.join(' '))
+        return inspected(argv) ?? assert.fail(argv.join(' '))
       },
       readSession: HERMETIC_READS,
     },
@@ -463,6 +477,47 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
     )
   assert.deepEqual(h.engine.removedNetworks, [forkNet])
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
+})
+
+test('bootedLabForks forks a server DB beside SQLite private to a sidecar, records one it may dial, and refuses one it may read', async t => {
+  const container = 'sidecar-a'
+  const sidecar = idOf(container)
+  const sqlite: DbConnection = { engine: 'sqlite', container: sidecar, file: '/state/s.db' }
+  const env = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
+  const forkBeside = async (mode: string) => {
+    const h = await routerHarness(t, {
+      discovery: { kind: 'discovered', conns: [APP, sqlite] },
+      template: templateOf(env, [], { kind: 'none' }),
+      others: [{ container, aliases: [] }],
+      networkModes: { [PRIMARY.id]: 'kovo-lab-runfork-0011aabb', [sidecar]: mode },
+    })
+    const outcome = await h.router
+      .portFor('run-fork-a')
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE)
+    return { h, outcome }
+  }
+  const unobserved = {
+    ...{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved' },
+    detail: `sqlite@${sidecar.slice(0, 12)}: /state/s.db`,
+  }
+  for (const [mode, left] of [
+    ['none', []],
+    ['kovo-lab-runfork-0011aabb', [unobserved]],
+  ] as const) {
+    const { h, outcome } = await forkBeside(mode)
+    assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+    if (outcome.kind !== 'forked') return
+    const [clone] = h.engine.clones
+    assert.ok(clone && h.engine.clones.length === 1)
+    const { connections, gaps } = databasesOf(outcome.fork)
+    assert.deepEqual(connections, [{ ...APP, container: clone[clone.indexOf('--name') + 1] }])
+    assert.deepEqual(gaps, left, mode)
+    await h.router.disposeRun('run-fork-a')
+  }
+  const joined = await forkBeside(`container:${PRIMARY.id}`)
+  assert.equal(joined.outcome.kind, 'unavailable')
+  assert.deepEqual(joined.h.engine.clones, [], 'nothing is cloned')
+  await joined.h.router.disposeRun('run-fork-a')
 })
 
 test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {

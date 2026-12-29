@@ -6,7 +6,8 @@
  *   scan   a rejected attempt reads what the run recorded since the last one (`RunEvidenceHistory`) and argues every open
  *          lead the unchanged intake admits
  *          (`unified-intake.ts`), at once: one review per lead, never two at a time on one `(origin, operationKey)`. The
- *          provider's health paces them (`attorney-burst-pacer.ts`) and the operator's `--budget-usd` pays for them. A Tier 1
+ *          provider's health paces them (`attorney-burst-pacer.ts`) and the operator's `--budget-usd` pays for them: money for
+ *          every case not yet judged is kept back from the scan itself (`judging-money.ts`). A Tier 1
  *          confirmation cuts the review of its operation, queued or open, and voids an answer it already gave;
  *   close  `handOverHistory` ends the pass under way and gives the close what the scan read, so its settlement and its plan
  *          read only the rest; `drainAndFinalize` hands the pin, the reviewer and the early reviews to the one close pass
@@ -23,6 +24,7 @@
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
+import { judgingAccount } from '../engine/llm-spend-ledger.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import {
   TIER2_JUDGED_DRAIN_HOLD_MS,
@@ -51,6 +53,7 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
+import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
 import {
   reviewEvent,
   type ReviewerProviderHealth,
@@ -151,6 +154,9 @@ function abortWith(source: AbortSignal, target: AbortController): () => void {
 const probeOf = ({ choice }: SettledChoice): string | null =>
   choice.kind === 'argued' ? choice.settled.effect.probeExchangeId : null
 
+/** The first request of the conversation that judges the case. */
+const sizeOf = ({ brief }: BriefedCase): number => judgingRequestBytes(brief)
+
 /** Tier 1 proved the lead's operation, so no early review of it is wanted. */
 const isConfirmed = (
   { origin, operationKey, oracle }: StoredVerificationLead,
@@ -170,6 +176,8 @@ export function createStreamingTier2Coordinator(
   /** Every early conversation answers to it; Phase 1's own signal ends with a deadline stop the review outlives. */
   const stream = new AbortController()
   const reviews = new Map<string, StreamedReview>()
+  /** The money of the cases: kept back while they wait, theirs while they are open. */
+  const money = judgingAccount(storage, run.id)
   const detach: (() => void)[] = []
   let pin: Promise<RepoIntakePin> | null = null
   let repo: PinnedRepo | null = null
@@ -214,6 +222,7 @@ export function createStreamingTier2Coordinator(
   const readSoon = (): void => {
     unread = true
     if (stopped || repo === null || wake !== null || passing !== null) return
+    money.setOpening(true)
     wake = runtime.schedule(
       0,
       () => {
@@ -227,7 +236,8 @@ export function createStreamingTier2Coordinator(
           .then(() => passOver(pinned))
           .then(() => {
             passing = null
-            if (unread) readSoon()
+            if (unread && !stopped) readSoon()
+            else money.setOpening(false)
           })
       },
       'unref',
@@ -257,6 +267,7 @@ export function createStreamingTier2Coordinator(
     const bound = binder(input, 'shared_with_scan')
     if (bound.kind === 'unavailable') {
       stopped = true
+      money.stop()
       return null
     }
     binding = bound
@@ -307,7 +318,8 @@ export function createStreamingTier2Coordinator(
             sealed,
             signal.aborted ? { kind: 'aborted', reason: signal.reason } : { kind: 'faulted' },
           )
-        if (isLeadWaiting) readSoon()
+        if (isLeadWaiting) readSoon() // first: the main part waits for the case this one makes room for
+        money.ended(sealed.leadId)
         return answered
       })
     const review: StreamedReview = { sealed, cut, ended, state: 'open', claimed: false }
@@ -325,7 +337,6 @@ export function createStreamingTier2Coordinator(
    * have stopped the stream (`passOver` ends it there), spent the budget or confirmed an operation.
    */
   function* reviewOpenLeads(pinned: PinnedRepo): Generator<void> {
-    if (remainingUsd() <= 0) return
     const evidence = readRunEvidence(
       graph,
       run.id,
@@ -336,7 +347,7 @@ export function createStreamingTier2Coordinator(
     try {
       yield* evidence.readInSteps()
       const waiting = reconcileOpenLeads(graph, run, evidence).filter(l => !reviews.has(l.id))
-      if (waiting.length === 0) return
+      if (waiting.length === 0) return money.setWaiting(new Map())
       yield* evidence.readWitnessesInSteps(waiting)
       const routes = judgedRoutesOf(session)
       const observedDenialsOf = observedDenialsReaderOf(session, evidence, routes)
@@ -347,8 +358,15 @@ export function createStreamingTier2Coordinator(
         waiting,
         pinned.intakeHeadSha,
       )
-      const next = unreviewedOf(leads, settledChoices)
-      if (next.length === 0) return
+      const { next, busy } = unreviewedOf(leads, settledChoices)
+      /** What the case of each lead sends first; one that waits for its operation is taken to be as large as the case there. */
+      const keepFor = (cases: readonly BriefedCase[]): void => {
+        const known = [...cases, ...[...reviews.values()].map(r => r.sealed)]
+        const sizes = new Map(known.map(c => [operationIdOf(c.lead), sizeOf(c)]))
+        const behind = busy.map(l => [l.id, sizes.get(operationIdOf(l)) ?? 0] as const)
+        money.setWaiting(new Map([...behind, ...cases.map(c => [c.leadId, sizeOf(c)] as const)]))
+      }
+      if (next.length === 0) return keepFor([])
       const pass = {
         ...{ repo: pinned, settledChoices, observedDenialsOf },
         snapshotOf: (
@@ -361,13 +379,25 @@ export function createStreamingTier2Coordinator(
         secrets: session.secrets,
       }
       const draw = hostDrawOf({ kind: 'crypto' })
+      const cases: BriefedCase[] = []
       for (const lead of next) {
         yield
-        const affordableUsd = remainingUsd()
-        if (affordableUsd <= 0) return
+        cases.push(...prepare({ ...pass, leads: [lead] }, draw).briefed)
+      }
+      keepFor(cases)
+      cases.sort((a, b) => seriousnessOf(b) - seriousnessOf(a))
+      for (const sealed of cases) {
+        yield
+        const { lead } = sealed
         if (isConfirmed(lead, session.confirmedOperations.operations())) {
+          money.ended(sealed.leadId)
           // Another question about the operation may have waited for this review.
           if (isLeadWaiting) readSoon()
+          continue
+        }
+        // Short beside the scan's own calls: the end of a review, or the close, asks again.
+        if (!money.tryOpen(sealed.leadId, sizeOf(sealed))) {
+          isLeadWaiting = true
           continue
         }
         const attorney = attorneyOver(pinned)
@@ -375,48 +405,56 @@ export function createStreamingTier2Coordinator(
         pacer ??= createAttorneyBurstPacer({
           affordable: attorneyLanesOf({
             caseCount: Number.MAX_SAFE_INTEGER,
-            remainingUsd: affordableUsd,
+            remainingUsd: remainingUsd(),
           }),
           onProviderStrain: providerStrainOf(session),
           signal: stream.signal,
         })
-        for (const sealed of prepare({ ...pass, leads: [lead] }, draw).briefed)
-          open(sealed, pinned, attorney, pacer)
+        open(sealed, pinned, attorney, pacer)
       }
     } finally {
       evidence.release()
     }
   }
 
-  /** The leads to argue now: one per operation, none under review, confirmed or asked on a probe already argued. */
+  /**
+   * The leads to argue now: one per operation, none under review, confirmed or asked on a probe already argued. `busy`: those
+   * that wait for the review of their operation.
+   */
   const unreviewedOf = (
     leads: readonly StoredVerificationLead[],
     settledChoices: ReadonlyMap<StoredVerificationLead, SettledChoice>,
-  ): readonly StoredVerificationLead[] => {
+  ): {
+    readonly next: readonly StoredVerificationLead[]
+    readonly busy: readonly StoredVerificationLead[]
+  } => {
     const confirmed = session.confirmedOperations.operations()
     const known = [...reviews.values()]
-    const busy = new Set(
+    const taken = new Set(
       known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
     )
+    const busy: StoredVerificationLead[] = []
     // One batched exchange may carry several operations: the question is the probe of this one.
     const questionOf = (lead: ReviewedLead, probe: string): string =>
       JSON.stringify([operationIdOf(lead), probe])
     const argued = new Set(
       known.map(({ sealed: { lead, effect } }) => questionOf(lead, effect.probeExchangeId)),
     )
-    return leads.filter(lead => {
+    const next = leads.filter(lead => {
       const choice = settledChoices.get(lead)
       const probe = choice === undefined ? null : probeOf(choice)
       if (probe === null || argued.has(questionOf(lead, probe))) return false
       if (isConfirmed(lead, confirmed)) return false
       const operation = operationIdOf(lead)
-      if (busy.has(operation)) {
+      if (taken.has(operation)) {
         isLeadWaiting = true
+        busy.push(lead)
         return false
       }
-      busy.add(operation)
+      taken.add(operation)
       return true
     })
+    return { next, busy }
   }
 
   /** Whether every operation a sealed attempt can name has had its review: a repeat proves nothing new to it. */
@@ -433,6 +471,7 @@ export function createStreamingTier2Coordinator(
     stopped = true
     wake?.dispose()
     wake = null
+    if (passing === null) money.setOpening(false)
   }
 
   /** What the scan read, for one owner: the stream holds none of it any more. */
@@ -468,6 +507,7 @@ export function createStreamingTier2Coordinator(
 
   const release = async (): Promise<void> => {
     stopListening()
+    money.stop()
     stream.abort(new Error('Streaming Tier 2 review ended'))
     await passing // it opens nothing more, and lets go of the store
     takeHistory()
@@ -490,12 +530,23 @@ export function createStreamingTier2Coordinator(
   }
   const dispose = (): Promise<void> => (disposing ??= release())
 
+  /** Before the first call of the scan; the first pass adds what an earlier session of the run left open. */
+  const keepMoneyFromStart = (): void => {
+    try {
+      const prices = judgingPricesOf(session)
+      if (prices !== null) money.begin(prices)
+    } catch (error) {
+      fault('keep_money', error) // the reviewer itself then says why it cannot run
+    }
+  }
+
   return {
     start: () => {
       const { repoDir } = session
       if (repoDir === null || session.turnSource === 'null' || graph.backend === null) return
       if (pin !== null || stopped) return
       graph.scope.defer('streaming-tier2', dispose)
+      keepMoneyFromStart()
       detach.push(
         storage.observeKernelSnapshots(run.id, ({ outcome, opId }) => {
           if (outcome === 'rejected' && !isReviewed(opId)) readSoon()

@@ -7,9 +7,14 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { renderFrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { refutationOf } from '../src/server/verify/leads/lead-refutation.ts'
 import {
   classifyKernelRejectCode,
@@ -33,6 +38,7 @@ function surface() {
     return { origin: ORIGIN, method, path }
   }
   return {
+    ledger,
     answer: (op: string, persona: string, status: number, to: string | null = null) => {
       const id = `x${++n}`
       const by = {
@@ -48,9 +54,14 @@ function surface() {
       const out = ledger.recordExchange({ ...spelled(op), ...by, ...at, universe })
       assert.equal(out.kind, 'recorded')
     },
-    judge: (op: string, persona: string, reasonCode: string) => {
+    judge: (
+      op: string,
+      persona: string,
+      reasonCode: string,
+      over: { oracle?: string; nonceReflection?: NonceReflection } = {},
+    ) => {
       const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
-      const proof = { oracle: 'tenancy_canary', persona, verdict, reasonCode }
+      const proof = { oracle: 'tenancy_canary', persona, verdict, reasonCode, ...over }
       assert.equal(
         ledger.recordProve({
           attestedOwners: [],
@@ -216,5 +227,26 @@ describe('an absent canary', () => {
       'outstanding=authz,input_execution,header_contract',
     )
     assert.equal(outstandingAfter('public_resource'), 'outstanding=input_execution,header_contract')
+  })
+
+  it('an uninvoked browser binding settles its family only on a page rendered without the nonce', () => {
+    const outstandingAfter = (nonceReflection?: NonceReflection) => {
+      const s = surface()
+      s.answer('GET /notes/7', 'bob', 200)
+      const fact = nonceReflection === undefined ? {} : { nonceReflection }
+      s.judge('GET /notes/7', 'bob', 'binding_not_invoked', { oracle: 'xss_reflected', ...fact })
+      // A resumed run reads the same fact back out of its checkpoint.
+      const read = parseSurfaceCheckpoint(
+        JSON.parse(JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot()))),
+      )
+      assert.ok(read.kind === 'loaded', read.kind)
+      const [proof] = read.surface.operations.flatMap(o => o.proofs)
+      assert.equal(proof?.nonceReflection, nonceReflection)
+      return s.rows()[0]?.facts.find(f => f.startsWith('outstanding='))
+    }
+    const open = 'outstanding=authz,input_execution,header_contract'
+    assert.equal(outstandingAfter('absent'), 'outstanding=authz,header_contract')
+    assert.equal(outstandingAfter('live_markup'), open)
+    assert.equal(outstandingAfter(), open)
   })
 })

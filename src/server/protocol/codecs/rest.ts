@@ -63,6 +63,7 @@ import {
   type EnvelopeOutcomeSource,
   envelopeFailureOf,
   envelopeServesRecord,
+  servesRecordBesideFailure,
 } from './rest-envelope.ts'
 
 const { maxArgSlots } = PROTOCOL_DECODE_BUDGETS
@@ -320,6 +321,19 @@ export function decodeErrorEnvelope<S extends EnvelopeOutcomeSource>(
  */
 export function restEnvelopeServesRecord(json: unknown): boolean {
   return envelopeServesRecord(decodeErrorEnvelope(json, 'envelope'))
+}
+
+/**
+ * What the JSON body of a 2xx REST reply served beside the failure it decoded to (`null`: nothing it shows, which is also
+ * the reading of a failed Flight stream: its rows are no JSON body).
+ */
+export function restDataBesideFailure(
+  json: unknown,
+  outcome: CodecResponseDecode['outcome'],
+): 'served_beside_refusal' | 'partial_beside_error' | null {
+  if (restEnvelopeServesRecord(json)) return 'served_beside_refusal'
+  if (outcome !== 'error' && outcome !== 'invalid' && outcome !== 'not_found') return null
+  return servesRecordBesideFailure(json, REST_ENVELOPE_CLASSIFIERS) ? 'partial_beside_error' : null
 }
 
 /** Classify a 2xx JSON error envelope (`null` when `json` is not one), each outcome tagged with its `basis`. */

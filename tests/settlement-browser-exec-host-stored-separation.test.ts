@@ -115,6 +115,7 @@ function visit(
     navigatedUrls: [opts.url],
     entry: 'visit',
     renderedMarkupCarriesNonce: opts.fires,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: opts.persona,
     roleTag: opts.role,

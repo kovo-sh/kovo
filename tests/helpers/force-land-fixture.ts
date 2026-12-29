@@ -1,7 +1,8 @@
 /**
  * Hermetic force-land fixture: a temp repo with a bare `origin`, a queue dir naming this host the train host, a gate
  * state dir holding a red gate log for `X` and an open FLAKY ledger record of `X`. `head(name, files)` commits a
- * branch off main with a passing pre-enqueue receipt; `cli(...)` spawns the real `merge-train-queue.mjs force-land`.
+ * branch off main with a passing pre-enqueue receipt; `cli(...)` spawns the real `merge-train-queue.mjs force-land`,
+ * with KOVO_NO_OPUS_REVIEW=1: a landing's review is ledgered as skipped, never started.
  */
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -107,7 +108,10 @@ export function forceLandFixture(t: TestContext) {
     receipt(name, sha)
     return sha
   }
-  const env = { ...GIT_ENV, KOVO_STATE_DIR: queueDir, KOVO_GATE_STATE_DIR: stateDir }
+  const env = {
+    ...GIT_ENV,
+    ...{ KOVO_STATE_DIR: queueDir, KOVO_GATE_STATE_DIR: stateDir, KOVO_NO_OPUS_REVIEW: '1' },
+  }
   const cli = (branch: string) =>
     spawnSync(
       process.execPath,

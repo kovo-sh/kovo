@@ -23,6 +23,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import {
   hostForkIo,
@@ -42,6 +43,8 @@ import type {
   FreezeOutcome,
   OpaqueS0,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+import { isCloneSourceDenied } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   ContainerSupervisor,
@@ -57,6 +60,17 @@ const srcUrl = (path: string): string =>
 
 const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
   (await execFileAsync('docker', [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
+
+/** `raw`, failing as the lab's own engine runner does: with the exit status and stderr of the command. */
+const engineCli: DockerRunner = async (args, signal) => {
+  try {
+    return await raw(args, signal)
+  } catch (err) {
+    const { code, stderr } = err as { readonly code?: unknown; readonly stderr?: string }
+    if (typeof code !== 'number') throw err
+    throw new EngineArgvExitError(`docker ${args[0]}: ${stderr}`, code, (stderr ?? '').trim())
+  }
+}
 
 /** Docker contracts stay opt-in: unset, no engine is probed. Set, a missing daemon or image fails here. */
 const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
@@ -101,7 +115,11 @@ function isOneInstant(slots: readonly number[]): boolean {
 }
 
 /** An app with nothing to copy is neither read nor paused. */
-const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }
+const APP_USER = {
+  user: '1000:1000',
+  primaryUser: { kind: 'non_root', user: '1000:1000' },
+} as const
+const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), ...APP_USER, mounts: [] }
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
 
@@ -177,7 +195,7 @@ async function rig(t: TestContext): Promise<Rig> {
         assertSandboxRuleArgv(args, 'lab')
         seen.push([...args])
         await intercept(args, signal)
-        return raw(args, signal)
+        return engineCli(args, signal)
       }
       const supervisor = new ContainerSupervisor({ docker, stateDir, env: {} })
       const exec = {
@@ -314,7 +332,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       readOnly: false,
     } as const
     const input = r.input([sibling.id], {
-      app: { id: app.id, user: '1000:1000', mounts: [mount] },
+      app: { id: app.id, ...APP_USER, mounts: [mount] },
     })
     const s0 = frozen(await freezeOpaqueSiblings(io, input))
     assert.ok(pausedTogether, 'both were paused while the app mount was copied')
@@ -361,6 +379,108 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const s0 = frozen(await freezeOpaqueSiblings(io, r.input([a.id, b.id])))
     assert.equal(s0.held.volumes.length, 1)
     await dropOpaqueS0(io, r.runId, s0.held)
+  })
+
+  test('a read-only host file and directory are frozen, and mounted read-only on the clones', async t => {
+    const r = await rig(t)
+    const [entry, canary] = [join(r.stateDir, 'entry.sh'), join(r.stateDir, 'canary')]
+    writeFileSync(entry, '#!/bin/sh\necho frozen\n', { mode: 0o755 })
+    mkdirSync(join(canary, 'nested'), { recursive: true })
+    writeFileSync(join(canary, 'nested', 'seed'), 'frozen')
+    const file = ['--volume', `${entry}:/harness/entry.sh:ro`]
+    const flags = [...file, '--volume', `${canary}:/kovo-canary:ro`]
+    const [a, b] = [await r.sibling({ flags }), await r.sibling({ flags: file })]
+    const io = r.io()
+    const input = r.input([a.id, b.id])
+    await using cleanup = new AsyncDisposableStack()
+    const s0 = frozen(await freezeOpaqueSiblings(io, input))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    assert.equal(s0.held.volumes.length, 4, 'two data volumes, one shared file, one directory')
+    const mountsOf = (id: string) => s0.siblings.find(({ live }) => live.id === id)?.mounts ?? []
+    const copyAt = (id: string, target: string) => {
+      const mount = mountsOf(id).find(m => m.target === target)
+      assert.equal(mount?.readOnly, true)
+      return mount.volume
+    }
+    assert.equal(copyAt(a.id, '/harness/entry.sh'), copyAt(b.id, '/harness/entry.sh'))
+
+    // What the host writes later reaches neither S_0 nor a clone of it, but another freeze sees it.
+    writeFileSync(entry, '#!/bin/sh\necho later\n')
+    const changedFile = frozen(await freezeOpaqueSiblings(io, input))
+    await dropOpaqueS0(io, r.runId, changedFile.held)
+    writeFileSync(join(canary, 'nested', 'seed'), 'later')
+    const changedBoth = frozen(await freezeOpaqueSiblings(io, input))
+    await dropOpaqueS0(io, r.runId, changedBoth.held)
+    const digests = [s0.digest, changedFile.digest, changedBoth.digest]
+    assert.equal(new Set(digests).size, 3, 'the digest names the file and the directory')
+
+    const forkNetwork = `${r.network}-fork`
+    await raw(['network', 'create', '--internal', forkNetwork])
+    cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
+    const ledger: ForkLedger = { runId: r.runId, created: [] }
+    cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
+    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
+    const signal = AbortSignal.timeout(60_000)
+    const bounds = { readyTimeoutMs: 30_000, signal }
+    const { clones } = await startOpaqueSiblingClones(
+      hostForkIo(io),
+      { ...start, ...bounds },
+      ledger,
+    )
+    const inClone = async (id: string, script: string) => {
+      const clone = clones.find(({ live }) => live.id === id)
+      assert.ok(clone)
+      return (await raw(['exec', clone.container, 'sh', '-c', script])).trim()
+    }
+    for (const { id } of [a, b]) {
+      assert.equal(await inClone(id, '/harness/entry.sh'), 'frozen')
+      await assert.rejects(inClone(id, 'echo x >> /harness/entry.sh'), /Read-only file system/)
+    }
+    assert.equal(await inClone(a.id, 'cat /kovo-canary/nested/seed'), 'frozen')
+    for (const path of ['/kovo-canary/new', '/kovo-canary/nested/seed'])
+      await assert.rejects(inClone(a.id, `echo x > ${path}`), /Read-only file system/)
+    await cleanup.disposeAsync()
+    assert.deepEqual(await r.leftovers(), [])
+    assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
+  })
+
+  test('the tar stream a VM snapshot takes of a frozen read-only file or directory mounts the same', async t => {
+    const r = await rig(t)
+    const [entry, canary] = [join(r.stateDir, 'entry.sh'), join(r.stateDir, 'canary')]
+    writeFileSync(entry, '#!/bin/sh\necho frozen\n', { mode: 0o755 })
+    mkdirSync(canary)
+    writeFileSync(join(canary, 'seed'), 'frozen')
+    const flags = ['--volume', `${entry}:/entry.sh:ro`, '--volume', `${canary}:/kovo-canary:ro`]
+    const { id } = await r.sibling({ flags })
+    const io = r.io()
+    await using cleanup = new AsyncDisposableStack()
+    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    const reads = { '/entry.sh': '/entry.sh', '/kovo-canary': 'cat /kovo-canary/seed' }
+    const helper = ['run', '--rm', ...HARDENED, '--network', 'none', '--user', '1000:1000']
+    for (const [target, read] of Object.entries(reads)) {
+      const from = s0.siblings[0]?.mounts.find(mount => mount.target === target)
+      assert.equal(from?.readOnly, true)
+      const guest = `opaque-guest-${randomBytes(4).toString('hex')}`
+      cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', guest])))
+      const reader = volumeReaderArgv(
+        { volume: from.volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
+        { image: IMAGE, name: `${guest}-reader`, labels: [] },
+      )
+      assertSandboxRuleArgv(reader, 'lab')
+      const { stdout } = await execFileAsync('docker', reader, { encoding: 'buffer' })
+      const into = ['--interactive', '--mount', `type=volume,source=${guest},target=/tmp`]
+      const unpack = ['sh', '-c', 'tar -C /tmp --no-same-owner -xf - && cat > /dev/null']
+      const writer = execFileAsync('docker', [...helper, ...into, IMAGE, ...unpack])
+      writer.child.stdin?.end(stdout)
+      await writer
+      const mount = `type=volume,source=${guest},target=${target},volume-subpath=kovo-clone,readonly`
+      const inGuest = (script: string) =>
+        raw([...helper, '--mount', mount, IMAGE, 'sh', '-c', script])
+      assert.equal((await inGuest(read)).trim(), 'frozen')
+      const write = target === '/entry.sh' ? 'echo x >> /entry.sh' : 'echo x > /kovo-canary/seed'
+      await assert.rejects(inGuest(write), /Read-only file system/)
+    }
   })
 
   test('two runs freezing one sibling take turns: neither resumes it under the other', async t => {
@@ -504,9 +624,27 @@ await freezeOpaqueSiblings(
     const asRoot = await freezeOpaqueSiblings(r.io(), r.input([root.id]))
     await assertRefused(r, asRoot, 'sibling_runs_as_root', root.id)
 
-    const bound = await r.sibling({ flags: ['--volume', `${r.stateDir}:/etc/app-a:ro`] })
+    const bound = await r.sibling({ flags: ['--volume', `${r.stateDir}:/etc/app-a`] })
     const withBind = await freezeOpaqueSiblings(r.io(), r.input([bound.id]))
     await assertRefused(r, withBind, 'sibling_host_bind_unquiesced', bound.id)
+
+    // Read-only binds are copied, but one writable bind among them still refuses the sibling.
+    const readOnly = ['--volume', `${r.stateDir}:/canary:ro`]
+    const mixed = await r.sibling({ flags: [...readOnly, '--volume', `${r.stateDir}:/state:rw`] })
+    const withBoth = await freezeOpaqueSiblings(r.io(), r.input([mixed.id]))
+    await assertRefused(r, withBoth, 'sibling_host_bind_unquiesced', mixed.id)
+    assert.match(
+      withBoth.kind === 'refused' ? withBoth.detail : '',
+      /binds a host path at \/state,/,
+    )
+
+    // An engine socket is no file to copy, read-only or not.
+    const withSocket = join(r.stateDir, 'engine.sock')
+    writeFileSync(withSocket, '')
+    const socket = await r.sibling({ flags: ['--volume', `${withSocket}:/engine.sock:ro`] })
+    const withEngine = await freezeOpaqueSiblings(r.io(), r.input([socket.id]))
+    await assertRefused(r, withEngine, 'sibling_host_bind_unquiesced', socket.id)
+    assert.match(withEngine.kind === 'refused' ? withEngine.detail : '', /container-engine socket/)
 
     const plain = await r.sibling()
     const host = {
@@ -536,5 +674,64 @@ await freezeOpaqueSiblings(
     const outcome = await freezeOpaqueSiblings(r.io(), r.input([id]))
     await assertRefused(r, outcome, 'sibling_multi_uid', id)
     assert.match(outcome.kind === 'refused' ? outcome.detail : '', /uid 0 owns \/root-owned/)
+  })
+
+  test("a read-only volume holding another user's 0600 file is frozen and readable; a host file is not", async t => {
+    const r = await rig(t)
+    const seed = `${r.network}-init`
+    // A finished init container of another uid; the image's sticky `/tmp` seeds the volume, so that uid may write it.
+    const init = ['run', '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
+    t.after(async () => {
+      await raw(['rm', '--force', seed])
+      await raw(['volume', 'rm', '--force', seed])
+    })
+    const write = 'umask 077; mkdir /tmp/keys; printf secret > /tmp/keys/key; printf top > /tmp/top'
+    const into = ['--mount', `type=volume,source=${seed},target=/tmp`]
+    await raw([...init, ...into, IMAGE, 'sh', '-c', write])
+    const { id } = await r.sibling({
+      flags: ['--mount', `type=volume,source=${seed},target=/keys,readonly`],
+    })
+    await assert.rejects(raw(['exec', id, 'cat', '/keys/top']), /Permission denied/)
+
+    const io = r.io()
+    await using cleanup = new AsyncDisposableStack()
+    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    assert.equal(await isPaused(id), false)
+    const forkNetwork = `${r.network}-fork`
+    await raw(['network', 'create', '--internal', forkNetwork])
+    cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
+    const ledger: ForkLedger = { runId: r.runId, created: [] }
+    cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
+    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
+    const bounds = { readyTimeoutMs: 30_000, signal: AbortSignal.timeout(60_000) }
+    const started = await startOpaqueSiblingClones(hostForkIo(io), { ...start, ...bounds }, ledger)
+    const [clone] = started.clones
+    assert.ok(clone)
+    const inClone = (script: string) => raw(['exec', clone.container, 'sh', '-c', script])
+    assert.equal(await inClone('cat /keys/keys/key /keys/top'), 'secrettop')
+    assert.equal(await inClone("stat -c '%u %a' /keys/top"), '1000 600\n')
+    await assert.rejects(inClone('echo x > /keys/top'), /Read-only file system/)
+    await cleanup.disposeAsync()
+    assert.deepEqual(await r.leftovers(), [])
+
+    // This user's own 0600 host file, bound into a sibling of another uid whose data volume that uid owns.
+    assert.notEqual(process.getuid?.(), 1654)
+    const key = join(r.stateDir, 'secret-key')
+    writeFileSync(key, 'secret', { mode: 0o600 })
+    const data = `${r.network}-data`
+    const asRoot = ['run', '--rm', ...HARDENED, '--cap-add', 'CHOWN', '--user', '0:0']
+    const mount = ['--network', 'none', '--mount', `type=volume,source=${data},target=/v`]
+    const chown = 'touch /v/kept && chown 1654:1654 /v/kept /v'
+    await raw([...asRoot, ...mount, IMAGE, 'sh', '-c', chown])
+    const bound = await r.sibling({
+      ...{ user: '1654:1654', volume: data },
+      flags: ['--volume', `${key}:/etc/secret-key:ro`],
+    })
+    // Still the failure of the unprivileged `cp`: a root reader would have copied it, or failed as itself.
+    await assert.rejects(freezeOpaqueSiblings(r.io(), r.input([bound.id])), isCloneSourceDenied)
+    assert.equal(await isPaused(bound.id), false)
+    assert.deepEqual(await r.leftovers(), [])
+    assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
   })
 })

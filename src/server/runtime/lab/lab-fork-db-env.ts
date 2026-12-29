@@ -13,6 +13,7 @@ import type { ForkIsolation } from './lab-fork-cloned-server.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
+import type { ForkDbCandidates } from './lab-fork-private-sqlite.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 
 export type LabForkDbEnvRefusal = 'db_env_unrewritable' | 'sqlite_tmpfs_unshareable'
@@ -59,6 +60,14 @@ export type LabForkDbEnvRewrite =
       readonly volume: LabPrimaryVolume
       readonly liveFile: string
     }
+  /** Attach mode, SQLite on a volume of a sibling: the env stays verbatim, and the sibling's clone holds its own copy. */
+  | {
+      readonly kind: 'sibling_volume_clone'
+      readonly env: Record<string, string>
+      readonly extraEnv: Record<string, string>
+      readonly sibling: LabForkSqliteSiblingVolume
+      readonly liveFile: string
+    }
   /**
    * Server engines: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
    * answers that server's names (`lab-fork-pg-route.ts`).
@@ -83,6 +92,14 @@ export type LabForkDbEnvLaunch =
 export type LabForkSqliteVolumeClone = {
   readonly kind: 'volume_clone'
   readonly volume: LabPrimaryVolume
+}
+
+/** Attach mode: the live SQLite file is on writable volume `volumeName`, mounted at `dataDir` of the primary's sibling `container`. */
+export interface LabForkSqliteSiblingVolume {
+  readonly kind: 'sibling_volume'
+  readonly container: { readonly name: string; readonly id: string }
+  readonly volumeName: string
+  readonly dataDir: string
 }
 
 /** One live DB and what replaces it in a fork (index-aligned members of one universe tuple). */
@@ -139,7 +156,8 @@ type SqliteEnvValue =
  * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
  * DB. Server engines (every pair, both sides one engine): the env stays verbatim (`cloned_server`: the launch isolates the fork
  * on its own bridge with a clone of every live server). SQLite (exactly one pair): a
- * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
+ * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume), and one on a sibling's volume
+ * `sibling_volume_clone` (env verbatim, the sibling's clone holds it); attach mode rewrites
  * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
  * occurrence of the live file path names the fork file, and a value still naming the live file is refused.
  * Zero rewrites: refused.
@@ -148,7 +166,11 @@ export function rewriteForkDbEnv(input: {
   readonly env: Readonly<Record<string, string>>
   readonly extraEnv: Readonly<Record<string, string>>
   readonly pairs: readonly [LabForkDbPair, ...LabForkDbPair[]]
-  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged | LabForkSqliteVolumeClone
+  readonly primaryData:
+    | LabPrimaryData
+    | LabForkSqliteHostStaged
+    | LabForkSqliteVolumeClone
+    | LabForkSqliteSiblingVolume
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
   const [{ live, fork }] = input.pairs
@@ -162,9 +184,20 @@ export function rewriteForkDbEnv(input: {
         : REFUSED_UNREWRITABLE
     case 'sqlite': {
       if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
-      const { name, id } = input.primaryContainer
       const data = input.primaryData
-      const inPrimary = live.container === name || live.container === id
+      const isIn = (c: { readonly name: string; readonly id: string }): boolean =>
+        live.container === c.name || live.container === c.id
+      const inPrimary = isIn(input.primaryContainer)
+      if (data.kind === 'sibling_volume')
+        return !inPrimary && isIn(data.container) && fileUnder(live.file, data.dataDir)
+          ? {
+              kind: 'sibling_volume_clone',
+              env: { ...input.env },
+              extraEnv: { ...input.extraEnv },
+              sibling: data,
+              liveFile: live.file,
+            }
+          : { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const forkDir = posix.dirname(fork.file)
       if (data.kind === 'volume_clone')
         return inPrimary &&
@@ -241,12 +274,17 @@ export type LabForkDbSelection =
  * The live DBs a fork redirects: none when none was discovered, a single discovered DB, else every discovered DB when
  * all are server engines (each server is cloned whole, so whichever database a client names is the fork's own; no env
  * value is ever read to choose). A SQLite DB among several (a code-configured SQLite file is reachable without any
- * env value) or a repeated `(server, database)` is ambiguous.
+ * env value) or a repeated `(server, database)` is ambiguous. The adapters first leave out each SQLite file private to a
+ * sibling (`lab-fork-private-sqlite.ts`), and `gaps` names those a whole-lab read of the fork must refuse for.
  */
-export function selectForkDbConnections(conns: readonly DbConnection[]): LabForkDbSelection {
+export function selectForkDbConnections({ conns, gaps }: ForkDbCandidates): LabForkDbSelection {
   const [first, ...rest] = conns
-  if (first === undefined) return { kind: 'selected', sql: { kind: 'none' } }
-  if (rest.length === 0) return { kind: 'selected', sql: { kind: 'sql', connections: [first] } }
+  if (first === undefined)
+    return gaps.length === 0
+      ? { kind: 'selected', sql: { kind: 'none' } }
+      : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+  if (rest.length === 0)
+    return { kind: 'selected', sql: { kind: 'sql', connections: [first], gaps } }
   const keys = new Set<string>()
   for (const conn of conns) {
     if (!isClonedServerEngine(conn))
@@ -254,7 +292,7 @@ export function selectForkDbConnections(conns: readonly DbConnection[]): LabFork
     keys.add(JSON.stringify([conn.container, conn.database]))
   }
   return keys.size === conns.length
-    ? { kind: 'selected', sql: { kind: 'sql', connections: [first, ...rest] } }
+    ? { kind: 'selected', sql: { kind: 'sql', connections: [first, ...rest], gaps } }
     : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
 }
 

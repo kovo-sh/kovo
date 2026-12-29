@@ -13,9 +13,9 @@ import { normalizeContext } from '@earendil-works/pi-ai'
 import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
+import { BudgetExceededError, classifyProviderFailure, LlmCallOverBudgetError, ProviderFailureError } from '../runtime/llm/provider.ts'
 import { createTelemetryEmitter, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
-import { buildProviderModel, openProfileStream, type OpenProfileStream } from '../runtime/llm/provider-core-stream.ts'
+import { buildProviderModel, openProfileStream, type OpenProfileStream, pricesRoseSince } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
 import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
 import { createKvPrefixGuard } from './live-turn-kv-prefix.ts'
@@ -44,7 +44,7 @@ import {
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
-import type { LlmSpendLedger } from './llm-spend-ledger.ts'
+import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import {
   createServedCallOrigins, TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, toV9PiMessages, turnWireOrigin, type ServedCallOrigins,
@@ -98,6 +98,8 @@ interface CandidateAttemptOutcome {
   readonly rejection?: ProviderFailureError | null
   /** The provider answered with a stream before the attempt failed. */
   readonly streamAccepted?: boolean
+  /** The provider's prices rose past the cap of the attempt, which is sent once more at those of now. */
+  readonly hasPriceRisen?: boolean
   readonly elapsedMs: number
 }
 
@@ -124,7 +126,7 @@ async function runCandidateAttempt(
   attempt: InFlightAttempt,
   hasBackup: boolean,
   prefill: CandidatePrefill,
-  tally: LlmTurnTally, spend: LlmSpendLedger, callOrigins: ServedCallOrigins,
+  tally: LlmTurnTally, spend: LlmSpendMeter, callOrigins: ServedCallOrigins,
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -179,7 +181,7 @@ async function runCandidateAttempt(
     timeouts: {
       kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
     },
-    beforeCall: deps.assertRunLimit,
+    beforeCall: deps.assertRunLimit, spend,
     onTelemetry: tally.observe,
     onReasoningAdaptation: ({ event, model, protocol, from, ...change }) => {
       const to = 'to' in change ? change.to : 'none'
@@ -210,7 +212,6 @@ async function runCandidateAttempt(
         actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd,
         ...(u.reasoningTokens ? { reasoningTokens: u.reasoningTokens } : {}),
       }
-      spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
     },
     onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
     // Only a served attempt whose headers exhausted the burst reports here; `serveTurn` records every failed one.
@@ -257,7 +258,11 @@ async function runCandidateAttempt(
         retryable: true, hard: false, elapsedMs,
       }
     }
-    if (result.stopReason === 'error') return failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs)
+    if (opened.attempt.overBudget) throw opened.attempt.overBudget
+    if (result.stopReason === 'error') {
+      const hasPriceRisen = await pricesRoseSince(candidate, opened.attempt, options, deps.providerSeams ?? noProviderTestSeams)
+      return { ...failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs), hasPriceRisen }
+    }
     settleServedAttempt(opened, candidate.id, options)
     const servedWire = turnWireOrigin(model)
     const actions = extractActionsFromContent(result.content as ReadonlyArray<AssistantContentPart>, servedWire, (field, droppedChars) => {
@@ -269,6 +274,8 @@ async function runCandidateAttempt(
     return { ok: true, terminated: false, actions: served, elapsedMs }
   } catch (err) {
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
+    // Only this call does not fit: the turn is refused, and a smaller call of the run may still go.
+    if (err instanceof LlmCallOverBudgetError) throw err
     if (err instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return { ok: false, terminated: true, elapsedMs } }
     // `assertRunLimit` already latched why: the run refused this send, the provider never failed it.
     if (err instanceof RunLimitError) return { ok: false, terminated: true, elapsedMs }
@@ -288,8 +295,8 @@ async function runCandidateAttempt(
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */
 export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
-  const { inFlight, hardFailed, spend } = input.substrate ?? createTurnDriverSubstrate(input)
-  const deps: V9TurnDriverDeps = { ...input, ...spend.guardRunLimits(input) }
+  const { inFlight, hardFailed, spend } = input.substrate ?? createTurnDriverSubstrate(input, 'main')
+  const deps: V9TurnDriverDeps = input
   const { llmCassettePlaybackPath: playbackPath, llmCassetteRecordPath: recordPath } = readEngineRunConfig()
   if (playbackPath) throw new Error('KOVO_LLM_CASSETTE_PLAYBACK in-process playback is retired: replay cassettes over the real /v1/responses SSE wire with Synth-LLM replayCassettePolicy.')
   const cassetteOrigins = recordPath ? resolveCassetteOrigins(deps) : []
@@ -434,9 +441,14 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
             rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
           }
-          outcome = await runCandidateAttempt(
+          const send = (): Promise<CandidateAttemptOutcome> => runCandidateAttempt(
             deps, candidate, sendReq, sessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally, spend, callOrigins,
           )
+          outcome = await send()
+          if (outcome.hasPriceRisen) {
+            attempt.permitAtMs = null // a request of its own: it queues, and its guard arms, anew
+            outcome = await send()
+          }
         } finally {
           siblings.delete(attempt)
           if (siblings.size === 0 && inFlight.get(candidate.id) === siblings) inFlight.delete(candidate.id)

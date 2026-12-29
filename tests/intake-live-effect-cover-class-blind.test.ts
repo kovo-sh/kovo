@@ -82,14 +82,10 @@ function intakeKinds(post: BoardLeadPost): string[] {
   })
 }
 
-test('a board lead beside a live effect is excluded whatever question it asks; the effect is still argued', () => {
+test('a board lead beside a live effect gets no decision whatever question it asks; the effect is still argued', () => {
   for (const oracle of [
     ...['query_differential', 'xss_stored', 'intra_tenant_rbac', 'bfla'],
     ...['bola', 'cross_tenant_read', 'unspecified', null],
   ])
-    assert.deepEqual(
-      intakeKinds(postOf(oracle)),
-      ['review', 'unwitnessed_source_only'],
-      String(oracle),
-    )
+    assert.deepEqual(intakeKinds(postOf(oracle)), ['review'], String(oracle))
 })

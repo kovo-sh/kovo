@@ -5,6 +5,7 @@
  */
 import { type ProviderRouting, providerRoutingSchema } from '../../../domain.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { LlmCallRates, LlmPriceList } from '../../core/ports/llm-spend.ts'
 import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-options.ts'
 import { redactProviderText } from './provider-stream-scrub.ts'
 import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
@@ -13,7 +14,7 @@ import { providerTelemetryLabel, type ProviderUsageTelemetryInput } from './toke
 const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 
 /** `routing` when it sets at least one preference, else `null` (no routing). */
-function configuredRouting(routing: ProviderRouting | null | undefined): ProviderRouting | null {
+function configuredRouting<T extends ProviderRouting>(routing: T | null | undefined): T | null {
   if (!routing) return null
   return Object.values(routing).some(preference => preference !== undefined) ? routing : null
 }
@@ -59,13 +60,121 @@ export function withProviderRouting(
   return provider === null ? request : { ...request, provider }
 }
 
+/**
+ * `settings` for one call that may not be served dearer than `ceiling`, the rates it was set aside at (OpenRouter's
+ * `max_price`, USD per million tokens). Any other provider does not know the field: the same object.
+ */
+export function cappedAt(settings: ProviderConfig, ceiling: LlmCallRates): ProviderConfig {
+  if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return settings
+  const max_price = { prompt: ceiling.inputPerMtok, completion: ceiling.outputPerMtok }
+  return { ...settings, providerRouting: { ...settings.providerRouting, max_price } }
+}
+
+/** Listed per token. Without the dust of the product: a cap a hair below the listed price would refuse that very provider. */
+const usdPerMtok = (price: unknown): number =>
+  Number(((readFiniteNonNegativeNumber(price) ?? 0) * 1_000_000).toPrecision(12))
+
+type PriceLookup =
+  | { readonly kind: 'listed'; readonly rates: LlmCallRates }
+  | { readonly kind: 'failed'; readonly why: string }
+
+/**
+ * The dearest rates OpenRouter lists for `model` over all its upstream providers (`GET /models/<model>/endpoints`): it may
+ * fail over to any of them inside one call.
+ */
+async function lookUpDearestRates(
+  model: string,
+  apiKey: string,
+  fetchFn: WireFetch,
+): Promise<PriceLookup> {
+  try {
+    const [slug = model] = model.split(':') // a `:variant` routes over the same upstreams
+    const response = await fetchFn(`${OPENROUTER_ORIGIN}/api/v1/models/${slug}/endpoints`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return { kind: 'failed', why: `HTTP ${response.status}` }
+    }
+    const { data } = (await response.json()) as {
+      data?: { endpoints?: ReadonlyArray<{ pricing?: Record<string, unknown> }> }
+    }
+    const prices = (data?.endpoints ?? []).map(endpoint => endpoint.pricing ?? {})
+    if (prices.length === 0) return { kind: 'failed', why: 'no provider listed' }
+    const inputPerMtok = Math.max(
+      ...prices.flatMap(p => [p.prompt, p.input_cache_read, p.input_cache_write].map(usdPerMtok)),
+    )
+    const outputPerMtok = Math.max(
+      ...prices.flatMap(p => [p.completion, p.internal_reasoning].map(usdPerMtok)),
+    )
+    return { kind: 'listed', rates: { inputPerMtok, outputPerMtok } }
+  } catch (error) {
+    return { kind: 'failed', why: error instanceof Error ? error.name : typeof error }
+  }
+}
+
+type PricedProfile = Pick<ProviderConfig, 'endpoint' | 'model' | 'key'>
+
+/** Look the prices up now, once for all calls that ask meanwhile. A failure leaves a trace, and the next call asks again. */
+function askListedRates(
+  { model, key }: PricedProfile,
+  prices: LlmPriceList,
+  fetchFn: WireFetch,
+): Promise<LlmCallRates | null> {
+  const underWay = prices.asking.get(model)
+  if (underWay !== undefined) return underWay
+  const asked = lookUpDearestRates(model, key, fetchFn).then(found => {
+    prices.asking.delete(model)
+    if (found.kind === 'failed') {
+      prices.lookupFailed(model, found.why)
+      return null
+    }
+    prices.known.set(model, found.rates)
+    return found.rates
+  })
+  prices.asking.set(model, asked)
+  return asked
+}
+
+/** The dearest listed rates of an OpenRouter profile; `null` on any other origin, and while they cannot be read. */
+export async function dearestListedRates(
+  settings: PricedProfile,
+  prices: LlmPriceList,
+  fetchFn: WireFetch,
+): Promise<LlmCallRates | null> {
+  if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return null
+  return prices.known.get(settings.model) ?? askListedRates(settings, prices, fetchFn)
+}
+
+/**
+ * The listed rates after OpenRouter answered `status` to a call capped at the rates `used`: no provider may fit the cap any
+ * more. OpenRouter names no code for it (503 by its documents, 404 for a routing nobody serves), so the price list decides.
+ * `null`: the answer means something else, or the prices could not be read.
+ */
+export async function listedRatesAfterRefusal(
+  settings: PricedProfile,
+  status: number,
+  used: LlmCallRates | null,
+  prices: LlmPriceList,
+  fetchFn: WireFetch,
+): Promise<LlmCallRates | null> {
+  if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return null
+  if (status !== 404 && status !== 503) return null
+  const known = prices.known.get(settings.model) ?? null
+  // Another call may have looked since.
+  return known !== null && known !== used ? known : askListedRates(settings, prices, fetchFn)
+}
+
 /** What OpenRouter's generation record says of one served response. */
 export interface OpenRouterGenerationMeta {
   readonly upstreamProvider: string
   readonly costUsd?: number
 }
 
-type WireFetch = (url: string, init: RequestInit) => Promise<Response>
+export type WireFetch = (url: string, init: RequestInit) => Promise<Response>
 
 /**
  * The upstream provider (and actual cost) of a finished generation, from `GET /api/v1/generation?id=`. Best effort: any

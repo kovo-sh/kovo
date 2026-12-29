@@ -8,6 +8,9 @@
  *    pool IS saturated) is never parked behind a transient capacity wait (`CAPACITY_WAIT_REASONS`): it is
  *    leased on that wait decision's best node via `ledger.place(job, { force })`, so its cost stays visible to
  *    every other placer. Capability refusals (`no_eligible_node`) still fail it like any other job.
+ *  - A `cpuFloor` job (kovo-dispatch: a worker session resumed on its pinned node) never waits for CPU headroom alone:
+ *    `selectNode` places it there with reason `floor` (pool-cpu-floor.mts, POOL_CPU_FLOOR line). RAM, IO pressure, gate
+ *    reservations and priority yields still hold it.
  *  - `createWaitReporter`: a wait streak prints POOL_WAIT once, then POOL_REPROBE on re-probes 1, 2, 4, 8, ...
  *    (never silent, yet log volume grows only with log2 of the wait), and POOL_ADMIT the moment the waiting
  *    job starts. POOL_FLOOR / POOL_LIGHT lines say `admitted`: the job starts in the same tick.
@@ -35,6 +38,7 @@ import { join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
 import { PRIORITY_YIELD_REASON, admissionBoardDir } from './pool-scheduler-priority.mts'
+import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { judgedEveryNode } from './pool-offline-deadline.mts'
 import { LEDGER_ERROR_REASON, LEDGER_FAULT_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
 import {
@@ -343,6 +347,9 @@ export function createWaitReporter({ stderr, now = Date.now }) {
       if (decision.lightweight) {
         const why = `lightweight job: ${decision.waitReason} wait bypassed; lease recorded`
         line(`POOL_LIGHT ${at} headroom=${pct(decision.bestHeadroom)} admitted (${why})`)
+      } else if (decision.reason === CPU_FLOOR_REASON) {
+        const pctFree = pct(decision.effectiveFreeRatio)
+        line(`POOL_CPU_FLOOR ${at} headroom=${pctFree} admitted (only CPU short; lease recorded)`)
       } else if (decision.floor) {
         line(
           `POOL_FLOOR ${at} headroom=${pct(decision.bestHeadroom)} admitted (pool saturated; no live lease on eligible nodes)`,

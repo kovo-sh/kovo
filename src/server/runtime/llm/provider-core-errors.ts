@@ -1,7 +1,7 @@
 /**
  * Typed provider failure errors plus the HTTP/body helpers that build them (quota bodies,
  * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in
- * `provider-fetch-transport.ts`.
+ * `provider-failure-classifier.ts`.
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -110,6 +110,9 @@ export class BudgetExceededError extends Error {
     this.name = 'BudgetExceededError'
   }
 }
+
+/** What is left of the run's budget cannot pay for the most this one call may cost; a smaller call may still fit. */
+export class LlmCallOverBudgetError extends BudgetExceededError {}
 
 export class ProviderRequestMutationError extends Error {
   readonly status = 400

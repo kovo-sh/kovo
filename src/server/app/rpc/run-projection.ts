@@ -28,7 +28,10 @@ import { toClientProject } from '../../storage/store-projects-core.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
+import { liveVerifiedCountsByRun } from '../../storage/repos/reviewed-leads.ts'
 import { countReviewedLeads } from './leads.ts'
+import { findingTextOf } from './run-finding-text.ts'
+import { runLabCopies } from './run-lab-copies.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 import type { ScopeRankingDeps } from './scope-ranking.ts'
 
@@ -361,10 +364,13 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     lt,
     sql,
   })
+  const { findings, replaySpecs, retestRuns, exchangesSummary, reports } = projected
   return {
     ...projected,
+    ...findingTextOf(db, projected.run, { findings, replaySpecs, retestRuns, exchangesSummary, reports }),
     labTarget: serializeLabTarget(execution().labRunner.getTarget(data.runId)),
     localLabEnvEnabled: isLocalLabEnvEnabled(),
+    labCopies: runLabCopies(db, projected.run),
     hasModel: modelReady(db),
   }
 }
@@ -388,7 +394,12 @@ function readRunEventsPage(
 // Run workspace shell: the run switcher (every run in the workspace, newest first, with
 // project names) and true totals for lists the run detail caps (exchanges, events).
 function runShellData({ store }: ActionContext, data: { runId: string }) {
-  return store().runShellSummary(data.runId)
+  const db = store()
+  const summary = db.runShellSummary(data.runId)
+  const liveVerified = liveVerifiedCountsByRun(db.db)
+  // Beside `findings`, never in it: `kovo runs list` must not read a run with only Tier 2 findings as one without any.
+  const runs = summary.runs.map(r => ({ ...r, liveVerified: liveVerified.get(r.id) ?? 0 }))
+  return { ...summary, runs }
 }
 
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */

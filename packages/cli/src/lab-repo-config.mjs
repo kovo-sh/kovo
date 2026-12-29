@@ -31,9 +31,11 @@ import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
-import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
+import { LAB_ENV_FILE, listCommittable, listIgnored, unlessGone } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
+import { collidedVolume } from './lab-shared-volumes.mjs'
 import { printedCommand } from './user-command.mjs'
+import { readWrittenJson } from './written-json.mjs'
 
 /**
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
@@ -60,7 +62,7 @@ const GENERATED_NOTE = '# Files Kovo generates for the lab: committed even when 
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
 /** The lab file setup boots (`lab-engine.mjs` `LAB_COMPOSE_FILE`), repo-relative POSIX. */
-const LAB_FILE = '.kovo/lab.compose.yml'
+export const LAB_FILE = '.kovo/lab.compose.yml'
 
 /** The env files compose reads for the lab, repo-relative POSIX, lowest precedence first. */
 export const LAB_ENV_FILES = Object.freeze(['.env.example', '.env', LAB_ENV_FILE])
@@ -89,7 +91,8 @@ export async function prepareLabRepo(repo, git) {
     }
   }
   for (const rel of committable.files.filter(f => f !== LAB_ENV_FILE)) {
-    const bytes = readFileSync(hostPath(repo, rel))
+    const bytes = unlessGone(() => readFileSync(hostPath(repo, rel)))
+    if (bytes === null) continue
     const leaked = secrets.find(s => secretLines(s.value).every(line => bytes.includes(line)))
     if (leaked !== undefined) {
       return {
@@ -191,13 +194,15 @@ function composeSecrets(repo) {
  * raw text: what Kovo reads in it, it reads in here. The lines of a build keep their step (`hidingInBuildLine`), and with the option
  * `model` (the lab file as Compose reads it) the answer says which container Docker refused (`refused`).
  * @param {Pick<import('./lab-network.mjs').LabEngine, 'compose'>} engine
- * @param {BoundLab} lab @returns {import('./lab-egress.mjs').LabCompose}
+ * @param {BoundLab} lab @param {Pick<BoundLab, 'args' | 'env'> & { held: boolean }} call what Compose gets, when that is not the lab file
+ *   itself; `held`: it reads only files that Kovo keeps, so an env file that breaks meanwhile does not matter
+ * @returns {import('./lab-egress.mjs').LabCompose}
  */
-export function labCompose(engine, { repo, project, args, env }) {
+export function labCompose(engine, { repo, project, args, env }, call = { args, env, held: false }) {
   /** @type {(command: string[], options: import('./lab-egress.mjs').LabComposeOptions) => Promise<import('./lab-network.mjs').RunResult>} */
-  const run = (command, { model: _model, ...options }) => engine.compose([...args, ...command], { ...options, env })
+  const run = (command, { model: _model, ...options }) => engine.compose([...call.args, ...command], { ...options, env: call.env })
   return composeHiding(run, {
-    problem: () => labEnvProblem(repo)?.replace(/\.$/, '') ?? null,
+    problem: () => (call.held ? null : (labEnvProblem(repo)?.replace(/\.$/, '') ?? null)),
     secrets: () => composeSecrets(repo),
     hide: (secrets, command) => {
       const whole = labSecretScrub(secrets)
@@ -219,7 +224,8 @@ export function labCompose(engine, { repo, project, args, env }) {
 }
 
 /**
- * Which container Docker refused, read before anything is hidden: a value can be the name of a container, or a port.
+ * Which container Docker refused, read before anything is hidden: a value can be the name of a container, or a port,
+ * or a word in a path.
  * @param {import('./lab-network.mjs').RunResult | null} result @param {(text: string) => string} hidden @param {string} project
  * @param {{ services: Record<string, any> } | undefined} model @returns {import('./lab-boot-diagnostics.mjs').Refusal}
  */
@@ -228,7 +234,8 @@ function refusal(result, hidden, project, model) {
     ? { kind: /** @type {const} */ ('none') }
     : refusedContainer(result.stderr, project, model)
   if (refused.kind === 'none' || model === undefined) return { kind: 'none', port: null }
-  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error) }
+  const collidedIn = collidedVolume(project, model, refused.error)
+  return { ...refused, error: hidden(refused.error), port: refusedPort(model, refused.error), collidedIn }
 }
 
 /**
@@ -280,16 +287,10 @@ function readLabEnv(repo) {
  * @returns {LabManifest}
  */
 export function readLabManifest(repo) {
-  const file = hostPath(repo, LAB_MANIFEST)
-  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: { kind: 'unrecorded' }, notCovered: [] }
+  const read = readManifestObject(repo)
+  if (read.kind === 'invalid') return read
+  const parsed = read.value
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
-  let parsed
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
-  } catch (error) {
-    return invalid(`is not valid JSON (${String(error?.message ?? error).slice(0, 200)})`)
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid('must be a JSON object')
   const list = parsed.externalServices ?? []
   if (!Array.isArray(list)) return invalid('needs `externalServices` to be an array')
   /** @type {ExternalService[]} */
@@ -343,7 +344,7 @@ export function readManifestObject(repo) {
   const file = hostPath(repo, LAB_MANIFEST)
   if (!isFile(file)) return { kind: 'object', value: {} }
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'))
+    const value = readWrittenJson(file)
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) return { kind: 'object', value }
     return { kind: 'invalid', reason: '.kovo/lab.json must be a JSON object. Fix it, then retry.' }
   } catch (error) {
@@ -580,7 +581,7 @@ export async function committedVendorKeyWarnings(repo, git) {
   /** @type {LabWarning[]} */
   const warnings = []
   for (const file of listed.files.filter(isRepoEnvFile)) {
-    const text = readFileSync(hostPath(repo, file), 'utf8')
+    const text = unlessGone(() => readFileSync(hostPath(repo, file), 'utf8')) ?? ''
     for (const entry of dotenvEntries(text)) {
       const line = text.slice(0, entry.start).split('\n').length
       const vendor = liveVendor(entry.value)

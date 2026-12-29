@@ -23,9 +23,13 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
 import {
+  callCeilingRates,
   compactWireSessionKey,
+  maxCallCostUsd,
   providerId,
   resolveProviderTimeouts,
   type Protocol,
@@ -44,8 +48,10 @@ import {
 } from './llm-concurrency-governor.ts'
 import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import { makeFetch } from './provider-fetch-transport.ts'
+import { cappedAt, dearestListedRates, listedRatesAfterRefusal } from './provider-routing.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
+import { providerWireFetch } from './provider-wire-fetch.ts'
 
 export interface ModelCompat {
   promptCacheKeyMode: 'enabled' | 'disabled'
@@ -159,8 +165,63 @@ export interface OpenProfileStream {
 }
 
 /**
- * Open exactly one attempt on `settings`: run-limit check, one AIMD permit, one upstream request. It never retries or
- * fails over; `attempt` carries what the transport typed once the stream settles.
+ * What the wire format adds to a transcript, set aside with it: the body does not exist yet when a call queues, and a hold
+ * that must grow afterwards competes with every other call. Not a limit: the exact body decides the final hold.
+ */
+const WIRE_FRAMING_BYTES = 4_096
+
+/** What a request that carries `content` weighs before its body exists. */
+export const estimatedRequestBytes = (content: unknown): number =>
+  WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(content), 'utf8')
+
+/**
+ * Set aside the most this attempt can cost, before it queues for a permit: waiting for money holds up no sibling and is
+ * never provider time. `makeFetch` sizes the hold to the exact body.
+ */
+async function reserveAttempt(
+  settings: ProviderConfig,
+  scenario: string,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+  transcript: ProfileStreamCall['transcript'],
+): Promise<ProviderAttemptState['budget']> {
+  if (!options.spend) return null
+  const { policy } = resolveAttemptPolicy(settings, scenario, options)
+  const { totalMs } = resolveProviderTimeouts(options.timeouts, policy)
+  const wireFetch = providerWireFetch(options, testSeams, totalMs)
+  // The lookup only ever leaves for OpenRouter: offline it is not sent, and `makeFetch` then refuses the turn itself.
+  const offline = defaultRuntimeEnv().env.KOVO_OFFLINE === '1'
+  const listed = offline
+    ? null
+    : await dearestListedRates(settings, options.spend.prices, wireFetch)
+  const requestBytes = estimatedRequestBytes(transcript)
+  const maxUsd = maxCallCostUsd(settings, requestBytes, policy.maxTokens, listed)
+  return { hold: await options.spend.reserve(maxUsd, options.signal), listed }
+}
+
+/**
+ * Whether OpenRouter refused `attempt` because its prices rose past the cap of the call. They are looked up once more for
+ * it, so the same call opened again is set aside, and capped, at the prices of now. Callers send it again once.
+ */
+export async function pricesRoseSince(
+  settings: ProviderConfig,
+  { budget, failure, streamAccepted }: ProviderAttemptState,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+): Promise<boolean> {
+  const status = failure?.status ?? null
+  if (!options.spend || budget === null || status === null || streamAccepted) return false
+  const wireFetch = providerWireFetch(options, testSeams, OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS)
+  const { prices } = options.spend
+  const now = await listedRatesAfterRefusal(settings, status, budget.listed, prices, wireFetch)
+  if (now === null) return false
+  const [was, is] = [callCeilingRates(settings, budget.listed), callCeilingRates(settings, now)]
+  return is.inputPerMtok > was.inputPerMtok || is.outputPerMtok > was.outputPerMtok
+}
+
+/**
+ * Open exactly one attempt on `settings`: its money, the run-limit check, one AIMD permit, one upstream request. It never
+ * retries or fails over; `attempt` carries what the transport typed once the stream settles.
  */
 export async function openProfileStream(
   settings: ProviderConfig,
@@ -169,13 +230,21 @@ export async function openProfileStream(
   testSeams: ProviderTestSeams,
   call: ProfileStreamCall,
 ): Promise<OpenProfileStream> {
-  options.beforeCall?.()
+  const budget = await reserveAttempt(settings, scenario, options, testSeams, call.transcript)
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
-  const releasePermit = await governor.acquire(options.signal)
+  let releasePermit: () => void
+  try {
+    options.beforeCall?.()
+    releasePermit = await governor.acquire(options.signal)
+  } catch (error) {
+    budget?.hold.release()
+    throw error
+  }
   const loopDelay = startEventLoopDelayMonitor()
   const release = (): void => {
     loopDelay.stop()
     releasePermit()
+    budget?.hold.release()
   }
   try {
     options.onPermitGranted?.()
@@ -184,8 +253,11 @@ export async function openProfileStream(
       outputStarted: false,
       telemetryRecorded: false,
       loopDelay,
+      budget,
     }
-    const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt)
+    const capped =
+      budget === null ? settings : cappedAt(settings, callCeilingRates(settings, budget.listed))
+    const stream = startProtocolStream(capped, scenario, options, testSeams, call, attempt)
     return { stream, attempt, governor, release }
   } catch (error) {
     release()

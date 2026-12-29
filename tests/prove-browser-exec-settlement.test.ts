@@ -202,6 +202,7 @@ async function visit(
     entry: 'visit',
     // Loopback "DOM": the armed nonce sits in live markup only inside an unescaped inline script.
     renderedMarkupCarriesNonce: callbackCount > 0,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona,
     roleTag,
@@ -616,6 +617,7 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
         navigatedUrls: [page],
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
+        renderedMarkupTruncated: false,
         stepsCarryNonce: false,
         persona: 'bob',
         roleTag,

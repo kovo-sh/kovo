@@ -64,11 +64,11 @@ export interface DaemonDeps {
   codeFreshness: CodeFreshness
   /** Every wake: re-open the ticket a landed red-revert still owes (merge-train-red-revert.mts `settleOwedReopen`). */
   settleOwedReopen: () => boolean
-  /** Red-lock wake: one red-revert attempt (merge-train-red-revert.mts); true = the lock cleared, resume now.
+  /** Red-lock wake: one red-revert attempt, then the lock's owed proof (merge-train-red-revert.mts); true = resume now.
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
   onRedLock: (abortSignal: AbortSignal) => Promise<boolean>
   /** Red-lock wake, first: land the oldest emergency (main-red) ticket alone, waiving only the observed lock id
-   *  (merge-train-red-fix-forward.mts); a landing's owed lock proof runs before it (`reproved`);
+   *  (merge-train-red-fix-forward.mts); a proof the lock owes runs before it (`reproved`);
    *  `none` = no emergency ticket to land (the train idles on the lock). */
   onRedFixForward: (abortSignal: AbortSignal) => Promise<RedFixForwardAttempt>
   /** One merge-batch consume cycle (`runConsumeCycle` in production); its `abortSignal` is the second-signal abort. */

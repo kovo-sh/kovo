@@ -63,6 +63,8 @@ export interface RepairPromptArgs {
   readonly branch: string
   readonly reason: string
   readonly summary: string
+  /** The failed pre-queue check's warning lines (pre-enqueue-slow-tests.mts); absent = none. */
+  readonly slowTests?: readonly string[]
   readonly phaseTails: string
   readonly rebase: { readonly conflict: boolean; readonly note: string }
   readonly attempt: number
@@ -82,6 +84,7 @@ export function buildRepairPrompt({
   branch,
   reason,
   summary,
+  slowTests,
   phaseTails,
   rebase,
   attempt,
@@ -113,6 +116,15 @@ export function buildRepairPrompt({
     summary || '(no summary lines captured)',
     '```',
     '',
+    ...(slowTests?.length
+      ? [
+          'Slow test files of this branch (a warning, not the failure):',
+          '```',
+          ...slowTests,
+          '```',
+          '',
+        ]
+      : []),
     'Fix ONLY what this failure needs (formatting, wiring, ratchets, types, the failing test); keep the',
     "original stream's intent and file lease. Edit only files this branch already changes (including",
     "conflict/failure files it changes); never edit other tests' timeouts, quarantine entries or assertions.",

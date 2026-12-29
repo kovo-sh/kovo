@@ -278,7 +278,8 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
-    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
+    'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
+    'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
@@ -292,7 +293,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
     assert.equal(wire.SERVER_FN_MODULES[name], module, 'SERVER_FN_MODULES is a view of SERVER_FNS')
     assert.equal(wire.SERVER_FN_METHODS[name], method, 'SERVER_FN_METHODS is a view of SERVER_FNS')
   }
-  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'registerBrowserSessionPersona'])
+  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'listVerificationLeadsAction', 'registerBrowserSessionPersona'])
   assert.equal(rpc.resolveServerFn('__proto__'), null)
   assert.throws(() => wire.serverFnId('notAServerFn'), /Unknown Kovo server function/)
 })
@@ -378,6 +379,7 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.equal(envelope.command, 'up')
   assert.equal(envelope.status, 'ok')
   assert.equal(envelope.exitCode, 0)
+  assert.deepEqual(envelope.warnings.map((w: { code: string }) => w.code), ['chromium_sandbox_unchecked'])
   const out = envelope.data
   assert.equal(out.tag, version.DEFAULT_IMAGE_TAG)
   assert.deepEqual(out.pulled, [version.DEFAULT_KOVO_IMAGE, version.DEFAULT_WORKER_IMAGE])

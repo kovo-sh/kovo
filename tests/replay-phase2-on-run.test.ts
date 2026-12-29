@@ -288,11 +288,11 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     boardLeads: 5,
     sealedEffects: 1,
     sourceOnly: 0,
-    refusedByReason: { unwitnessed_source_only: 5 },
+    refusedByReason: {},
     tier2Confirmed: 1,
     tier3Confirmed: 0,
     argued: 1,
-    outcomes: { judged: 1, 'source_excluded.unwitnessed_source_only': 5 },
+    outcomes: { judged: 1 },
     failure: null,
   } as const
   assert.deepEqual(card, expected)
@@ -337,7 +337,7 @@ describe('the CLI process', { concurrency: true }, () => {
       boardLeads: 5,
       sealedEffects: 1,
       sourceOnly: 0,
-      refusedByReason: { unwitnessed_source_only: 5 },
+      refusedByReason: {},
       tier2Confirmed: 0,
       tier3Confirmed: 0,
       argued: 0,

@@ -1,30 +1,26 @@
 /**
- * Provider wire transport: `makeFetch` (one attempt over the egress gateway, watchdog-timed and redacted) and
- * `classifyProviderFailure`, the single classifier of what went wrong with it.
+ * Provider wire transport: `makeFetch`, one attempt over the egress gateway, watchdog-timed and redacted.
  */
-import { isLocalModelEnvEnabled } from '../../../domain.ts'
-import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
+import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
+import { chargeOfStream, neverConnected } from './provider-attempt-charge.ts'
 import {
-  BudgetExceededError,
+  LlmCallOverBudgetError,
   ProviderFailureError,
   ProviderRequestMutationError,
-  classifyUntypedProviderError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
   failureFromFrame,
-  failureFromHttpStatus,
   isQuotaResponseBody,
   KOVO_PROVIDER_FAILURE_MESSAGES as KOVO_MSG,
   notifyUsageObserver,
   parseRetryAfterMs,
   withProviderFailureContext,
-  type FailureContext,
 } from './provider-core-errors.ts'
 import {
   cacheWriteTelemetry,
@@ -34,7 +30,9 @@ import {
   estimateAbortUsage,
   estimateUsageCostUsd,
   isStallAbortReason,
+  maxCallCostUsd,
   maxRequestBytesCeiling,
+  requestedOutputTokens,
   resolveProviderEndpoint,
   resolveProviderTimeouts,
   settleAttemptUsage,
@@ -43,6 +41,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
 import { attributeOpenRouterUpstream, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
@@ -65,69 +64,13 @@ import {
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import {
   prepareOutboundPayload,
+  type OutboundWire,
   withInterleavedToolReplay,
   withoutRejectedKnob,
 } from './provider-wire-capabilities.ts'
+import { providerWireFetch } from './provider-wire-fetch.ts'
 import { peekGroupedToolReplay } from './responses-grouped-tool-replay.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
-
-/**
- * Single authoritative provider failure classifier across `makeFetch`, `providerPool`,
- * `exec-dispatch`, `exec-worker-runner`, and `approval-judge`.
- */
-export function classifyProviderFailure(
-  error: unknown,
-  opts: {
-    status?: number
-    retryAfterMs?: number
-    emitted?: boolean
-    profileId?: string
-    body?: string
-  } = {},
-): ProviderFailureError | null {
-  const emitted = Boolean(opts.emitted)
-  const profileId = opts.profileId
-  if (error instanceof ProviderFailureError) {
-    return withProviderFailureContext(error, {
-      ...(opts.emitted !== undefined ? { emitted: opts.emitted } : {}),
-      ...(profileId !== undefined ? { profileId } : {}),
-    })
-  }
-  if (
-    error &&
-    typeof error === 'object' &&
-    'providerFailure' in error &&
-    (error as { providerFailure?: unknown }).providerFailure instanceof ProviderFailureError
-  ) {
-    return withProviderFailureContext(
-      (error as { providerFailure: ProviderFailureError }).providerFailure,
-      {
-        ...(opts.emitted !== undefined ? { emitted: opts.emitted } : {}),
-        ...(profileId !== undefined ? { profileId } : {}),
-      },
-    )
-  }
-  if (
-    error instanceof BudgetExceededError ||
-    error instanceof EgressDeniedError ||
-    error instanceof ProviderRequestMutationError ||
-    error instanceof StreamFault
-  ) {
-    return null
-  }
-
-  const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  const msg = rawMessage.trim()
-  const status = opts.status
-  const retryAfterMs = opts.retryAfterMs
-  const cause = error instanceof Error ? error : undefined
-
-  const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
-  if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
-  return classifyUntypedProviderError(error, msg, ctx)
-}
-
-const LOCAL_HOSTS = ['127.0.0.1', 'localhost']
 
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage
@@ -159,7 +102,6 @@ export function makeFetch(
     idleMs: idleTimeoutMs,
     totalMs: totalTimeoutMs,
   } = resolveProviderTimeouts(options.timeouts, candidatePolicy)
-  const { fetch: seamFetch, resolveHost: seamResolveHost } = internal.testSeams
   const responseLimit = options.responseLimit ?? defaultStreamResponseLimit
   const getSecrets = (): readonly NamedSecret[] => resolveSecretSource(options.secrets)
   /** Emit one attempt's telemetry and mark the attempt recorded (no-op without a telemetry sink). */
@@ -169,17 +111,23 @@ export function makeFetch(
     attempt.telemetryRecorded = true
   }
 
-  /** The one way out of this transport: the test seam, else the egress gateway. */
-  const wireFetch = (url: string, init: RequestInit): Promise<Response> =>
-    seamFetch
-      ? seamFetch(url, init)
-      : EgressGateway.egressFetchStream(url, init, {
-          allowLocalLab: false,
-          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
-          timeoutMs: totalTimeoutMs,
-          maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
-          ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
-        })
+  const wireFetch = providerWireFetch(options, internal.testSeams, totalTimeoutMs)
+  const hold = attempt.budget?.hold
+
+  /** Size the hold to the exact body about to be sent; one the budget no longer covers is never sent. */
+  const holdExactly = (wire: OutboundWire): void => {
+    if (!attempt.budget) return
+    const outputTokens = requestedOutputTokens(wire.payload, candidatePolicy.contextWindow)
+    const { listed } = attempt.budget
+    try {
+      attempt.budget.hold.resize(
+        maxCallCostUsd(settings, Buffer.byteLength(wire.body, 'utf8'), outputTokens, listed),
+      )
+    } catch (error) {
+      if (error instanceof LlmCallOverBudgetError) attempt.overBudget = error
+      throw error
+    }
+  }
 
   /** One interleaved grouped tool replay (`GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER`); never counted as a call. */
   const noteGroupedToolReplayInterleaved = (): void =>
@@ -251,6 +199,7 @@ export function makeFetch(
     )
     const emitPreStreamAbortUsage = () => {
       const costUsd = estimateUsageCostUsd(settings, abortUsage)
+      hold?.settle({ kind: 'unknown', usd: costUsd, tokens: abortUsage.inputTokens })
       notifyUsageObserver(options.onUsage, {
         ...abortUsage,
         costUsd,
@@ -319,8 +268,12 @@ export function makeFetch(
       ])
       let handoffToStream = false
       let awaitingResponse = true
+      /** The provider answered with an error status: it charges nothing for it. */
+      let answeredError = false
 
       try {
+        holdExactly(wire)
+        hold?.sent()
         let response = await wireFetch(targetUrl, {
           method: 'POST',
           headers,
@@ -351,6 +304,7 @@ export function makeFetch(
           })
 
         if (!response.ok) {
+          answeredError = true
           clearFirstEventTimer()
           const errorBody = await readProviderErrorBody(response)
           if (errorBody.kind === 'unreadable' && totalSignal.aborted) throw errorBody.cause
@@ -406,6 +360,7 @@ export function makeFetch(
           const message = localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
           const error = JSON.stringify({ error: { message } })
+          hold?.settle({ kind: 'not_charged' })
           recordResponse?.(error)
           return new Response(error, {
             status: effectiveStatus,
@@ -500,14 +455,12 @@ export function makeFetch(
               }
             }
           }
-          if (options.onUsage || emitTelemetry) {
+          if (options.onUsage || emitTelemetry || hold) {
             const failed = stalled !== null || streamAborted || errored || sawErrorFrame
-            const { usage, reported } = settleAttemptUsage(
-              settings,
-              usageAccumulator,
-              abortUsage,
-              failed,
-            )
+            const settlement = settleAttemptUsage(settings, usageAccumulator, abortUsage, failed)
+            const { usage, reported } = settlement
+            const refusedUnserved = sawErrorFrame && !attempt.outputStarted
+            hold?.settle(chargeOfStream(settlement, { failed, refusedUnserved }))
             if (reported) notifyUsageObserver(options.onUsage, { ...usage, profileId })
             if (emitTelemetry) {
               const isStalled = stalled !== null
@@ -757,6 +710,8 @@ export function makeFetch(
         // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
         if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted))
           emitPreStreamAbortUsage()
+        const uncharged = answeredError || attempt.overBudget || neverConnected(error)
+        hold?.settle(uncharged ? { kind: 'not_charged' } : { kind: 'unknown', usd: 0, tokens: 0 })
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
           const stallErr =
             firstEventController.signal.reason instanceof ProviderFailureError

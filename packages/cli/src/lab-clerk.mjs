@@ -33,7 +33,7 @@ import { join } from 'node:path'
 import { vendor as clerkVendor } from '../assets/emulate-compat/services/clerk.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { checkedKeys, clerkKeysInFolder, findLocalClerkKeys, KEYS_FROM_KOVO, keysFromProblem } from './lab-clerk-local-keys.mjs'
-import { clerkFrontendHost, readLabSecrets } from './lab-repo-config.mjs'
+import { clerkFrontendHost, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('./lab-clerk-local-keys.mjs').ClerkKeys} ClerkKeys
@@ -75,15 +75,9 @@ const localKeysFile = (home, project) => join(clerkAppDir(home, project), 'local
 
 /** `vendors.clerk` of `.kovo/lab.json` (`settleLabVendors` checks it at every boot), or null. @param {string} repo */
 function labFileClerk(repo) {
-  const file = join(repo, '.kovo', 'lab.json')
-  if (!existsSync(file)) return null
-  let entry
-  try {
-    entry = JSON.parse(readFileSync(file, 'utf8'))?.vendors?.clerk
-  } catch {
-    return null
-  }
-  return entry !== null && typeof entry === 'object' ? entry : null
+  const manifest = readManifestObject(repo)
+  const entry = manifest.kind === 'object' ? manifest.value.vendors?.clerk : undefined
+  return entry !== undefined && entry !== null && typeof entry === 'object' ? entry : null
 }
 
 /** The Clerk features the lab file lists (`vendors.clerk.uses`). @param {string} repo @returns {string[]} */

@@ -8,21 +8,27 @@
 // On Kovo's own Colima VM, Kovo also installs the scoped AppArmor profile Chromium's sandbox needs
 // (`chromium-userns.mjs`); an engine the user runs is never changed.
 // The parts are siblings: `macos-host.mjs` (types, paths, running a command), `macos-programs.mjs` (the pinned programs),
-// `macos-engine.mjs` (finding an engine), `macos-client-repair.mjs` (a client without a program) and `macos-vm.mjs` (the VM start).
+// `macos-engine.mjs` (finding an engine), `macos-client-repair.mjs` (a client without a program), `macos-vm.mjs` (the VM start),
+// `macos-folders.mjs` (the VM shares no folders with the Mac) and `macos-vm-files.mjs` (the VM's files, when Kovo's Colima is gone).
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
+import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { repairClient } from './macos-client-repair.mjs'
-import { availableClis, cliArgv, FRESH, probeEngine, readyFor, reusedVm } from './macos-engine.mjs'
+import { availableClis, candidateEndpoints, cliArgv, FRESH, probeEngine, readyFor, reusedVm } from './macos-engine.mjs'
 import {
-  blocked, COLIMA_PROFILE, exists, firstLine, hardwareArch, kovoEnv, KOVO_ENGINE_SOURCE, log, macPaths, RESUME_COMMAND, run,
+  blocked, COLIMA_PROFILE, errText, exists, firstLine, hardwareArch, kovoEnv, KOVO_ENGINE_SOURCE, log, macPaths, RESUME_COMMAND, run,
 } from './macos-host.mjs'
+import { closeVm, foldersOfVm, NO_FOLDERS, setToShare } from './macos-folders.mjs'
 import {
   BUILDX_VERSION, CLIENT_PROGRAMS, COLIMA_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installAssets, LIMA_VERSION, PINNED_ASSETS,
   replaceBroken, verifyBinaries,
 } from './macos-programs.mjs'
+import {
+  foreignMachineNote, isKovosMachine, noteFoundMachine, removeMachineFiles, signMachine, vmIsOff,
+} from './macos-vm-files.mjs'
 import { startVm, stopVm, vmIsUp } from './macos-vm.mjs'
 
 export { macDockerSockets } from './macos-engine.mjs'
@@ -31,9 +37,11 @@ export { PINNED_ASSETS } from './macos-programs.mjs'
 
 /** Oldest macOS major with Colima's `vz` (Apple Virtualization.framework) VM type. */
 export const MIN_VZ_MACOS_MAJOR = 13
-export const COLIMA_START_ARGS = Object.freeze([
+const VM_ARGS = Object.freeze([
   'start', '--profile', COLIMA_PROFILE, '--vm-type', 'vz', '--cpu', '2', '--memory', '4', '--disk', '30',
 ])
+/** The first start of a VM. */
+export const COLIMA_START_ARGS = Object.freeze([...VM_ARGS, ...NO_FOLDERS])
 
 const COLIMA_DELETE_TIMEOUT_MS = 5 * 60_000
 
@@ -42,6 +50,7 @@ const COLIMA_DELETE_TIMEOUT_MS = 5 * 60_000
  * @typedef {import('./macos-host.mjs').CleanupResult} CleanupResult
  * @typedef {import('./macos-host.mjs').DetectResult} DetectResult
  * @typedef {import('./macos-host.mjs').InstallResult} InstallResult
+ * @typedef {import('./last-docker.mjs').LastDocker} LastDocker
  * @typedef {import('./macos-host.mjs').MacArch} MacArch
  * @typedef {import('./macos-host.mjs').MacPaths} MacPaths
  * @typedef {import('./macos-host.mjs').PinnedAsset} PinnedAsset
@@ -72,14 +81,27 @@ function oldMacosBlocked(version) {
 }
 
 /**
- * Find a working Docker engine (with compose and buildx) to reuse. Never installs or starts anything.
+ * Find a working Docker engine (with compose and buildx) for a first setup to reuse. Never installs or starts anything.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult>}
  */
-export async function detect(ctx) {
+export const detect = ctx => detectIn(ctx, NEVER_RAN)
+
+/**
+ * The runtime for a home whose Kovo already ran in one of the Dockers of this Mac: only that one counts, whatever else runs.
+ * @param {Exclude<LastDocker, { kind: 'none' }>} last
+ */
+export const stayIn = last => ({
+  detect: (/** @type {RuntimeCtx} */ ctx) => detectIn(ctx, last),
+  ensureRunning: async (/** @type {RuntimeCtx} */ ctx) => prepareVm(ctx, await ensureEngine(ctx, last)),
+  install: async (/** @type {RuntimeCtx} */ ctx) => prepareVm(ctx, await installWith(ctx, PINNED_ASSETS, last)),
+})
+
+/** @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult>} */
+async function detectIn(ctx, last) {
   const paths = macPaths(ctx)
   log(ctx, 'detect: looking for a working Docker engine')
-  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   switch (found.kind) {
     case 'ready':
       return found
@@ -93,7 +115,7 @@ export async function detect(ctx) {
             `install docker buildx v${BUILDX_VERSION} and compose ${COMPOSE_VERSION} into ${paths.plugins} (never ~/.docker).`,
       }
     case 'none':
-      return noEngine(ctx, paths)
+      return last.kind === 'users' ? usersDockerMissing() : noEngine(ctx, paths)
     default:
       throw new Error(`unknown engine probe ${JSON.stringify(found)}`)
   }
@@ -123,30 +145,28 @@ async function noEngine(ctx, paths) {
  * @returns {Promise<DetectResult>}
  */
 export async function ensureRunning(ctx) {
-  return prepareVm(ctx, await ensureEngine(ctx))
+  return prepareVm(ctx, await ensureEngine(ctx, NEVER_RAN))
 }
 
-/** @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
-async function ensureEngine(ctx) {
+/** @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult>} */
+async function ensureEngine(ctx, last) {
   const paths = macPaths(ctx)
   log(ctx, 'ensureRunning: looking for a working Docker engine')
-  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (found.kind === 'ready') return found
-  if (found.kind === 'needs_program' && found.program === 'buildx') return repairClient(ctx, paths, PINNED_ASSETS, found)
+  if (found.kind === 'needs_program' && found.program === 'buildx') return repairClient(ctx, paths, PINNED_ASSETS, found, last)
+  if (last.kind === 'users') return usersDockerMissing()
   if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   // A new start of the VM brings no program back.
-  if (found.kind === 'needs_program') return repairClient(ctx, paths, PINNED_ASSETS, found)
+  if (found.kind === 'needs_program') return repairClient(ctx, paths, PINNED_ASSETS, found, last)
   log(ctx, `ensureRunning: starting the Kovo Colima profile "${COLIMA_PROFILE}"`)
-  const started = await startVm(ctx, paths, ['start', '--profile', COLIMA_PROFILE], async () => {
-    const probed = await probeEngine(ctx, paths, await availableClis(ctx, paths))
-    return probed.kind === 'none' ? { kind: 'silent', reason: '`docker info` fails' } : probed
-  })
+  const started = await startVm(ctx, paths, ['start', '--profile', COLIMA_PROFILE], () => askEngine(ctx, paths, last))
   switch (started.kind) {
     case 'blocked':
       return started
     case 'up': {
       const { engine, restart } = started
-      const ready = engine.kind === 'ready' ? engine : await repairClient(ctx, paths, PINNED_ASSETS, engine)
+      const ready = engine.kind === 'ready' ? engine : await repairClient(ctx, paths, PINNED_ASSETS, engine, last)
       if (ready.kind === 'ready') return { ...ready, restart }
       return restart.kind === 'restarted' ? { ...ready, reason: `${restart.notice} ${ready.reason}` } : ready
     }
@@ -155,13 +175,66 @@ async function ensureEngine(ctx) {
   }
 }
 
+/** One check of Docker in the VM. @param {RuntimeCtx} ctx @param {MacPaths} paths @param {LastDocker} last */
+async function askEngine(ctx, paths, last) {
+  const probed = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
+  return probed.kind === 'none' ? { kind: /** @type {const} */ ('silent'), reason: '`docker info` fails' } : probed
+}
+
+/**
+ * The Dockers of this Mac that Kovo does not run in, and that may hold a Kovo too. It starts nothing.
+ * @param {RuntimeCtx} ctx @param {Exclude<LastDocker, { kind: 'none' }>} last @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
+ */
+export async function otherDockers(ctx, last) {
+  const paths = macPaths(ctx)
+  const clis = await availableClis(ctx, paths)
+  const others = (await candidateEndpoints(ctx, NEVER_RAN)).filter(({ host, source }) => {
+    if (source === KOVO_ENGINE_SOURCE) return last.kind === 'users'
+    // Without its address it is not known in which of the user's Kovo runs.
+    return last.kind === 'own' || (last.host !== null && last.host !== host)
+  })
+  const vmIsOff = last.kind === 'users' && !others.some(({ source }) => source === KOVO_ENGINE_SOURCE) &&
+    (await exists(ctx, paths.colimaProfileDir)) && (await isKovosMachine(ctx, paths))
+  const off = vmIsOff ? [{ own: true, engine: KOVO_ENGINE_SOURCE, seenHome: (/** @type {string} */ home) => home, docker: null }] : []
+  return [...off, ...others.map(({ host, source }) => ({
+    own: source === KOVO_ENGINE_SOURCE,
+    engine: source,
+    seenHome: (/** @type {string} */ home) => home,
+    docker: async (/** @type {string[]} */ args) => {
+      let res = { code: 127, stdout: '', stderr: 'no docker client' }
+      for (const cli of clis) {
+        const [cmd, ...base] = cliArgv(cli, host)
+        res = await run(ctx, cmd, [...base, ...args])
+        if (res.code === 0) break
+      }
+      return res
+    },
+  }))]
+}
+
+/** The folders of this Mac that Kovo's running VM sees. @param {RuntimeCtx} ctx */
+export const sharedFolders = ctx => foldersOfVm(ctx, macPaths(ctx))
+
+/** Whether Kovo's VM is one that an older Kovo set up to share folders; starts and asks nothing. @param {RuntimeCtx} ctx */
+export const setToShareFolders = ctx => setToShare(ctx, macPaths(ctx))
+
+/**
+ * Start Kovo's running VM anew so that it shares no folders with this Mac. Whether it may stop now is the caller's to know
+ * (`../sandbox-folders.mjs`).
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'up' } | Blocked>}
+ */
+export async function closeFolders(ctx) {
+  const paths = macPaths(ctx)
+  return closeVm(ctx, paths, () => askEngine(ctx, paths, OWN_DOCKER))
+}
+
 /**
  * Build `install` over an asset table (tests pass fake assets whose bytes they control; production uses the pins).
  * @param {Record<MacArch, PinnedAsset[]>} assets
  * @returns {(ctx: RuntimeCtx) => Promise<InstallResult>}
  */
 export function makeInstall(assets) {
-  return async ctx => prepareVm(ctx, await installWith(ctx, assets))
+  return async ctx => prepareVm(ctx, await installWith(ctx, assets, NEVER_RAN))
 }
 
 /** Run a command as root (passwordless sudo) in Kovo's own Colima VM. */
@@ -180,7 +253,10 @@ async function prepareVm(ctx, result) {
   const allowed = await allowChromiumUserns(ctx, paths)
   if (allowed !== null) return allowed
   const wall = await asVmRoot(ctx, paths, guestWallCommand())
-  if (wall.code === 0) return result
+  if (wall.code === 0) {
+    await signMachine(ctx, paths)
+    return result
+  }
   const why = firstLine(wall.stderr) || firstLine(wall.stdout) || 'no output'
   return blocked(paths, `Kovo could not close its Colima VM to the apps under test: exit ${wall.code}: ${why}.`)
 }
@@ -206,13 +282,16 @@ async function allowChromiumUserns(ctx, paths) {
  */
 export const install = makeInstall(PINNED_ASSETS)
 
-/** @param {RuntimeCtx} ctx @param {Record<MacArch, PinnedAsset[]>} assets @returns {Promise<InstallResult>} */
-async function installWith(ctx, assets) {
+/**
+ * @param {RuntimeCtx} ctx @param {Record<MacArch, PinnedAsset[]>} assets @param {LastDocker} last @returns {Promise<InstallResult>}
+ */
+async function installWith(ctx, assets, last) {
   const paths = macPaths(ctx)
   log(ctx, `install: start (log: ${paths.logFile})`)
-  const existing = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+  const existing = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (existing.kind === 'ready') return existing
-  if (existing.kind === 'needs_program' && existing.program === 'buildx') return repairClient(ctx, paths, assets, existing)
+  if (existing.kind === 'needs_program' && existing.program === 'buildx') return repairClient(ctx, paths, assets, existing, last)
+  if (last.kind === 'users') return usersDockerBlocked()
 
   const mac = await macosVersion(ctx)
   if (mac.kind === 'unknown') return blocked(paths, `Could not read the macOS version via \`sw_vers\` (${mac.detail}).`)
@@ -220,6 +299,11 @@ async function installWith(ctx, assets) {
   const arch = await hardwareArch(ctx)
   log(ctx, `arch: ${arch}`)
 
+  try {
+    await noteFoundMachine(ctx, paths)
+  } catch (error) {
+    return blocked(paths, `Kovo could not write into ${paths.colimaProfileDir}: ${errText(error)}`)
+  }
   const placed = await installAssets(ctx, paths, assets[arch])
   if (placed.kind === 'failed') return blocked(paths, placed.reason)
 
@@ -238,7 +322,8 @@ async function installWith(ctx, assets) {
   const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig }
   const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
-  const started = await startVm(ctx, paths, COLIMA_START_ARGS, async () => {
+  // The folders of an earlier VM go once its labs have stopped (`../sandbox-folders.mjs`): they may still read the app there.
+  const started = await startVm(ctx, paths, reuse.kind === 'reused' ? VM_ARGS : COLIMA_START_ARGS, async () => {
     const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env: kovoEnv(ctx, paths) })
     if (info.code !== 0) return { kind: 'silent', reason: firstLine(info.stderr) || `exit ${info.code}` }
     return { kind: 'answers', version: info.stdout.trim() }
@@ -254,7 +339,14 @@ async function installWith(ctx, assets) {
  * Kovo makes no login item or launch agent on macOS.
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
  */
-export const stop = ctx => stopVm(ctx, macPaths(ctx))
+export async function stop(ctx) {
+  const paths = macPaths(ctx)
+  if (await exists(ctx, paths.colima)) return stopVm(ctx, paths)
+  const vm = await vmIsOff(ctx)
+  if (vm.kind === 'off') return { kind: 'stopped' }
+  const reason = `${vm.why}, and the program that stops it is gone (${paths.colima}). Restart this computer, which ends the VM.`
+  return { kind: 'failed', reason }
+}
 
 /** Does Kovo's Colima VM run? @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
 export const vmRuns = ctx => vmIsUp(ctx, macPaths(ctx))
@@ -262,7 +354,9 @@ export const vmRuns = ctx => vmIsUp(ctx, macPaths(ctx))
 /**
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept
  * when the VM delete fails, so the delete can be retried. `purge` also deletes the VM's data disk (`--data`); without
- * it Colima keeps the disk and a reinstall reattaches the old Kovo server database.
+ * it Colima keeps the disk and a reinstall reattaches the old Kovo server database. A purge then looks for the VM's files
+ * itself, because Colima may be gone or leave some. A VM that Kovo is not known to have made only stops, when Kovo's Colima ran it,
+ * and is named.
  * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
@@ -271,7 +365,14 @@ export async function cleanup(ctx, { purge }) {
   const paths = macPaths(ctx)
   log(ctx, 'cleanup: start')
   const removed = []
-  if (await exists(ctx, paths.colima)) {
+  const command = purge ? 'kovo uninstall --purge' : 'kovo uninstall'
+  const colima = await exists(ctx, paths.colima)
+  const kovos = await isKovosMachine(ctx, paths)
+  if (colima && !kovos) {
+    const stopped = await stopVm(ctx, paths)
+    if (stopped.kind === 'failed') return blocked(paths, stopped.reason, { title: 'Retry removing Kovo', command })
+  }
+  if (colima && kovos) {
     const args = ['delete', '--profile', COLIMA_PROFILE, '-f', ...(purge ? ['--data'] : [])]
     const del = await run(ctx, paths.colima, args, {
       env: kovoEnv(ctx, paths),
@@ -279,13 +380,17 @@ export async function cleanup(ctx, { purge }) {
     })
     if (del.code !== 0) {
       const reason = `Deleting the Kovo Colima VM failed (exit ${del.code}): ${firstLine(del.stderr) || 'no output'}`
-      const command = purge ? 'kovo uninstall --purge' : 'kovo uninstall'
       return blocked(paths, reason, { title: 'Retry removing Kovo (the VM and its binaries were kept)', command })
     }
     removed.push(purge ? `colima profile ${COLIMA_PROFILE} and its data disk` : `colima profile ${COLIMA_PROFILE}`)
   }
+  if (purge && kovos) {
+    const files = await removeMachineFiles(ctx, paths, { colimaDeletedIt: colima })
+    if (files.kind === 'left') return blocked(paths, files.reason, { title: 'Retry removing Kovo and its VM', command })
+    removed.push(...files.removed)
+  }
   await ctx.fs.rm(paths.root, { recursive: true, force: true })
   removed.push(paths.root)
   log(ctx, `cleanup: removed ${removed.join(', ')}`)
-  return { kind: 'removed', removed }
+  return { kind: 'removed', removed, foreignVm: kovos ? null : await foreignMachineNote(ctx, paths) }
 }

@@ -9,9 +9,11 @@
  *  - the shard floor skips a node whose load outside the pool's slices (`pressure.poolCpuShare`) leaves no core for a
  *    shard while another node can take it, still floor-places the same load when it is pool-worker load (it yields to
  *    kovo-gates.slice), and fails open (every node placed) when every node is saturated that way;
- *  - the pre-enqueue floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) applies the same guard: with a fitting
- *    held shard, an overloaded remaining candidate is skipped (a `foreign_load` wait) and logged, never kept;
+ *  - the pre-queue check's floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) takes the node running the fewest
+ *    checks among those a further shard fits, and waits (`checks_over_capacity`) when none fits, whatever the load is;
  *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
+ *  - the last try of a sharded gate (`idleNode`) takes the least loaded node the gate runs nothing on; one it already
+ *    holds keeps its lease, which counts as no load, and a pick that waits records no gate demand;
  *  - the straggler guard (pool-headroom-straggler) skips on a known hot reading and never on a missing one.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
@@ -21,6 +23,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   createBaseCheckClassifier,
@@ -29,6 +32,8 @@ import {
 import { shardFloorStragglerCheck } from '../scripts/lib/pool-headroom-straggler.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
+import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
 import {
   defaultShardedGateDeps,
@@ -130,8 +135,10 @@ function hermeticLib(rows: Row[], leases: Lease[]): Lib {
         node?: string
       }
       if (decision.action !== 'place') return { decision, lease: null }
+      const spec = lease(decision)
+      if (!spec) return { decision, lease: null }
       const rec = {
-        ...(lease() as Lease),
+        ...(spec as Lease),
         id: `L${++seq}`,
         node: String(decision.node),
         startedAt: now - AGED_MS,
@@ -181,6 +188,55 @@ describe('concurrent sharded merge gates spread across idle gate-capable nodes',
     const rows = [node(W(3)), node(W(0)), node('kovo-worker-0-alias', { host: W(0) })]
     const picked = await place(hermeticLib(rows, []), 3)
     assert.deepEqual(picked.map(p => p.host).sort(), [W(0), W(3)])
+  })
+})
+
+describe('the idle node of a last try', () => {
+  const held = (i: number): ShardNode => ({
+    name: W(i),
+    host: W(i),
+    leaseId: `held-${i}`,
+    capacity: 8,
+  })
+  /** The gate holds nodes 0, 1 and 2 and runs something on node 0. */
+  const idle = async (rows: Row[]) => {
+    const leases = [0, 1, 2].map(i => agedGateLease(W(i), `held-${i}`))
+    const tracked: unknown[] = []
+    const lib = hermeticLib(rows, leases)
+    const spied = {
+      ...lib,
+      transactPlacement: (o: Parameters<Lib['transactPlacement']>[0]) => {
+        tracked.push(o.trackGateDemand)
+        return lib.transactPlacement(o)
+      },
+    }
+    const pick = await defaultShardedGateDeps(async () => spied).idleNode(
+      [held(0)],
+      [held(1), held(2)],
+      () => true,
+    )
+    assert.ok(!tracked.includes(true), String(tracked))
+    return { pick, leases: leases.map(l => l.id) }
+  }
+  const load = (i: number, cores: number) => node(W(i), { load1: cores, load5: cores })
+  const OWN = ['held-0', 'held-1', 'held-2']
+
+  it('takes its own idle node under its old lease when that is the least loaded', async () => {
+    const { pick, leases } = await idle([load(0, 0), load(1, 20), load(2, 2), load(3, 12)])
+    assert.deepEqual(pick, held(2))
+    assert.deepEqual(leases, OWN)
+  })
+
+  it('leases a node it does not hold when that one is less loaded, never a busy one', async () => {
+    const { pick, leases } = await idle([load(0, 0), load(1, 20), load(2, 12), load(3, 2)])
+    assert.equal(pick?.name, W(3))
+    assert.deepEqual(leases, [...OWN, pick?.leaseId])
+  })
+
+  it('still takes a loaded node (the shard floor), and none when only the busy node is left', async () => {
+    const loaded = await idle([load(0, 0), load(1, 40), saturated(W(2), 0.95)])
+    assert.equal(loaded.pick?.name, W(1))
+    assert.equal((await idle([load(0, 0)])).pick, null)
   })
 })
 
@@ -309,10 +365,10 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
     )
   })
 
-  it('pre-enqueue floor pick: a fitting held shard skips the only, overloaded candidate', async () => {
+  it('pre-enqueue floor pick: the only candidate is saturated, so nothing is placed', async () => {
     type PreLib = Awaited<ReturnType<typeof preEnqueuePoolLibs>>
     const pre = await preEnqueuePoolLibs()
-    // kovo-worker-1 holds the run's shard (fits); kovo-worker-0 is saturated by load outside the pool slices.
+    // kovo-worker-1 holds the run's shard; kovo-worker-0 is saturated.
     const rows = [saturated(W(0), 0.1), node(W(1))]
     const leases: Lease[] = []
     let seq = 0
@@ -336,20 +392,122 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
         transact(() => pre.selectNode(nodes, o.job, {}, { minHeadroom: 2 }) as { action: string }),
     } as unknown as PreLib
     const lines: string[] = []
-    const { picks, unplaced } = await placePreEnqueuePeers(lib, [], [W(1)], 4, l => lines.push(l))
+    const { picks, unplaced } = await placePreEnqueuePeers(lib, [], [W(1)], 4, ownLine(), l =>
+      lines.push(l),
+    )
     assert.deepEqual(picks, [], lines.join('\n'))
     assert.equal(unplaced, 1)
-    const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
-    assert.equal(skip.length, 1, lines.join('\n'))
-    assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=1$/)
-    assert.ok(
-      lines.some(l => l.includes('floor pick: none (foreign_load)')),
-      lines.join('\n'),
+    assert.deepEqual(lines, [
+      `CHECK_FLOOR_OVER node=${W(0)} checks=0 load_cores=32 with_shard_per_core=1.25`,
+      'pre-enqueue shard floor pick: none (checks_over_capacity)',
+    ])
+  })
+})
+
+const { createMemoryLeaseStore, transactPlacement } = (await import(
+  '../scripts/lib/pool-leases.mjs' as string
+)) as {
+  createMemoryLeaseStore: () => { readonly ledger: { readonly leases: Lease[] } }
+  transactPlacement: (o: object) => { lease: { id: string } | null }
+}
+/** A shard line no other check stands in. */
+const ownLine = (board = memoryBoard()) => joinShardLine(board, {}, () => {})
+/** A 32-core node with `cores` of measured load; its idle workers' leases leave the headroom pass nothing to give. */
+const loaded = (name: string, cores: number): Row =>
+  node(name, { load1: cores, load5: cores, pressure: { cpuBusyRatio: cores / 32 } })
+
+describe('pre-queue checks spread, then wait, instead of stacking', () => {
+  /** Floor picks only (no node passes the headroom pass) over one real in-memory lease ledger. */
+  const pool = async (rows: Row[]) => {
+    const pre = await preEnqueuePoolLibs()
+    const store = createMemoryLeaseStore()
+    const lib = {
+      ...pre,
+      probePool: async () => ({ nodes: rows }),
+      transactPlacement: (o: object) => transactPlacement({ ...o, store }),
+      pickWithLeases: () => ({
+        decision: { action: 'wait', reason: 'pool_saturated' },
+        lease: null,
+      }),
+    } as unknown as typeof pre
+    const seed = (on: string, jobKind: string, cores: number, startedAt = Date.now()) =>
+      transactPlacement({
+        store,
+        now: startedAt,
+        jobKind,
+        select: () => ({ action: 'place', node: on, local: false }),
+        lease: () => ({ jobKind, pid: process.pid, ttlMs: 60 * 60_000, cores, ramGb: 0 }),
+      })
+    const checksOn = () =>
+      rows.map(
+        r => store.ledger.leases.filter(l => l.node === r.name && l.jobKind === CHECK).length,
+      )
+    const lines: string[] = []
+    const one = (line = ownLine()) =>
+      placePreEnqueuePeers(lib, [], [], 1, line, l => lines.push(l)).then(p => p.picks[0]?.node)
+    return { lib, store, seed, checksOn, one, lines }
+  }
+  const CHECK = 'pre-enqueue-check'
+
+  it('takes the node running the fewest checks, then the least loaded one', async () => {
+    const p = await pool([loaded(W(0), 2), loaded(W(1), 12), loaded(W(2), 10)])
+    p.seed(W(0), CHECK, 8, Date.now() - AGED_MS)
+    assert.equal(await p.one(), W(2), 'worker 0 is the least loaded, but already runs a check')
+    assert.equal(await p.one(), W(1))
+  })
+
+  it('a burst picking at the same moment spreads, stops at capacity, and goes on when a check ends', async () => {
+    const p = await pool([0, 1, 2, 3].map(i => loaded(W(i), 4)))
+    // No probe moves during the burst: only the leases show the siblings.
+    const burst = await Promise.all(Array.from({ length: 12 }, () => p.one()))
+    const placed = burst.filter(n => n !== undefined).length
+    assert.deepEqual(p.checksOn(), [3, 3, 3, 3], `${placed} placed`)
+    assert.equal(
+      await p.one(),
+      undefined,
+      'a 13th shard would put every node over one task per core',
     )
-    assert.deepEqual(
-      lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')),
-      [],
+    assert.equal(p.lines.at(-1), 'pre-enqueue shard floor pick: none (checks_over_capacity)')
+    const ended = p.store.ledger.leases.findIndex(l => l.node === W(2))
+    p.store.ledger.leases.splice(ended, 1)
+    assert.equal(await p.one(), W(2))
+  })
+
+  it('a check alone in the pool gets every node, however many idle workers are leased there', async () => {
+    const p = await pool([0, 1, 2].map(i => loaded(W(i), 3)))
+    for (const i of [0, 1, 2])
+      for (let k = 0; k < 40; k++) p.seed(W(i), 'coding-worker', 0.5, Date.now() - AGED_MS)
+    const { picks, unplaced } = await placePreEnqueuePeers(p.lib, [], [], 9, ownLine(), () => {})
+    assert.deepEqual(picks.map(x => x.node).sort(), [W(0), W(1), W(2)])
+    assert.equal(unplaced, 0)
+  })
+
+  it('a node whose load the probe could not read takes no check', async () => {
+    const p = await pool([node(W(0), { load1: null, load5: null })])
+    assert.equal(await p.one(), undefined)
+  })
+
+  it('a freed node goes to the oldest waiting check; younger ones take only what it does not want', async () => {
+    const rows = [loaded(W(0), 31), loaded(W(1), 31)]
+    const p = await pool(rows)
+    const board = memoryBoard()
+    const older = ownLine(board)
+    await delay(2) // a later join time
+    const younger = ownLine(board)
+    assert.equal(await p.one(older), undefined)
+    rows[0] = loaded(W(0), 2)
+    assert.equal(
+      await p.one(younger),
+      undefined,
+      'worker 0 is free, and the older check waits for it',
     )
+    assert.match(p.lines.at(-1)!, /2 node\(s\) left to an older waiting check/)
+    rows.push(loaded(W(2), 2))
+    assert.equal(await p.one(younger), W(2), 'the older check never asked for worker 2')
+    assert.equal(await p.one(older), W(0))
+    rows[1] = loaded(W(1), 2)
+    older.leave()
+    assert.equal(await p.one(younger), W(1), 'a check that stopped waiting holds nothing back')
   })
 })
 

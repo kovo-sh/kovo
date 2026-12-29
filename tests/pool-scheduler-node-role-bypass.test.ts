@@ -18,6 +18,8 @@ import {
   preEnqueuePoolLibs,
 } from '../scripts/lib/pre-enqueue-shard-run.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
+import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import { JOB_PROFILES } from '../scripts/lib/pool-profiles.mjs'
 import { defaultShardedGateDeps } from '../scripts/lib/remote-sharded-gate.mts'
 
@@ -95,6 +97,8 @@ const transact = (select: (s: object) => { action: string }, leases: readonly Le
   const decision = select({ leases, inflightByNode, lastPlacedAt: {}, gateDemand: null })
   return { decision, lease: decision.action === 'place' ? { id: `L${++leaseSeq}` } : null }
 }
+/** A shard line no other check stands in. */
+const ownLine = () => joinShardLine(memoryBoard(), {}, () => {})
 const hermetic = (rows: Row[], headroom: 'none' | 'real', leases: readonly Lease[] = []): Lib =>
   ({
     ...real,
@@ -118,7 +122,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
   it('floor picks lease kovo-worker-3 only while it runs no merge gate or train check, else keep it as a slot', async () => {
     const place = (leases: readonly Lease[]) => {
       const lib = hermetic([node(W(1)), node(W(2)), node(W(3))], 'none', leases)
-      return placePreEnqueuePeers(lib, [], [], 5, () => {})
+      return placePreEnqueuePeers(lib, [], [], 5, ownLine(), () => {})
     }
     for (const leases of [[], [lease(W(3), CHECK)]]) {
       const idle = await place(leases)
@@ -136,7 +140,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     const place = (scanLocks: number) => {
       const slow = { ...node(W(4)), gateDisabled: true, scanLocks } as Row
       const beside = { ...node(W(1)), scanLocks } as Row // a gate node takes checks beside its scan
-      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, () => {})
+      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, ownLine(), () => {})
     }
     const busy = await place(1)
     assert.deepEqual(

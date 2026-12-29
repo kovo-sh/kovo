@@ -75,7 +75,10 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
       page: page as unknown as AuthBrowserPage,
       context: { storageState: async () => ({ cookies: [], origins: [] }) },
       isApp: (origin: string) => origin === APP,
-      activity: { quiet: async (_over: AbortSignal, _limit: number, ms = 0) => await pass(ms) },
+      activity: {
+        begin: () => undefined,
+        quiet: async (_over: AbortSignal, _limit: number, ms = 0) => await pass(ms),
+      },
     }
   }
   const startedMs = Date.now()
@@ -94,6 +97,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
     ...{ identifier: EMAIL, password: PASSWORD, typesPassword: true },
     starts: [EMAIL, PASSWORD].map(selector => ({ selector, state: 'visible' })),
     ...{ handOff: { kind: 'none' }, pressesControls: true, noForm: 'There is no form.' },
+    pageLost: new Promise<void>(() => undefined),
   }).then(
     async ({ tab, by }) => ({ by, form: (await tab.page.locator(PASSWORD).count()) > 0 }),
     (error: unknown) => error,

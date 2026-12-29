@@ -77,6 +77,8 @@ async function report(t, manifest, projectId = PROJECT) {
     mode: 0o600,
   })
   const written = await exportRunToRepo({
+    live: { kind: 'given', findings: [], sourceOnly: 0 },
+    reproductions: { kind: 'given', found: [] },
     ...{ home, cwd: path, nowMs: 0, endedAt: null, reportable: [], sarifContent: '{}' },
     ...{ repo: { kind: 'flag', repo: path }, dashboardUrl: 'http://127.0.0.1:8000' },
     runData: { run: { id: RUN, projectId }, findings: [] },

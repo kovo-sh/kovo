@@ -27,7 +27,7 @@ import { Icon } from '../icons.tsx'
 import type { Exchange } from '../model.ts'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, RW } from '../tw.ts'
-import { redactedCurlFor } from './queue-read.tsx'
+import { reproScriptFor } from './queue-read.tsx'
 import { arrow, endpointLabel, fmtTtl, fmtUtc, humanActor, statusText, uploadSchemeLabel } from './finding-proof-model.ts'
 import type { RateLimitProof, ReproTarget, UploadPolicyProof } from './finding-proof-model.ts'
 
@@ -215,10 +215,14 @@ export function AccessSequenceCard({ steps, confirmed, claimedImpact, children }
 // ---------------------------------------------------------------- Reproduce (cURL)
 
 /**
- * Collapsible inline "Reproduce (cURL)" block: redacted command from the primary cited proof exchange, or the
+ * Collapsible inline "Reproduce (cURL)" block: every step the report prints, else the primary cited proof exchange, or the
  * receipt target (labeled "receipt target, not replayed") when nothing was cited; 1-click copy.
  */
-export function ReproduceBlock({ exchangeId, fallback }: { exchangeId?: string; fallback?: ReproTarget | null }) {
+export function ReproduceBlock({ findingId, exchangeId, fallback }: {
+  findingId: string
+  exchangeId?: string
+  fallback?: ReproTarget | null
+}) {
   const { detail } = useRun()
   const model = useRunModel()
   const toast = useToast()
@@ -234,7 +238,7 @@ export function ReproduceBlock({ exchangeId, fallback }: { exchangeId?: string; 
   const build = async (): Promise<string | null> => {
     if (exchangeId) {
       try {
-        const out = await redactedCurlFor(detail.run.id, exchangeId, summary)
+        const out = await reproScriptFor(detail.run.id, findingId, exchangeId, summary)
         if (out) { setFromReceipt(false); return out }
       } catch { /* fall back to the (labeled) receipt target below */ }
     }

@@ -25,6 +25,7 @@ import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
+import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
 import { gateFailureShellArgs, parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
@@ -38,6 +39,7 @@ import {
   PLAN_SCRIPT,
   type ShardPlan,
 } from './pre-enqueue-plan-overlap.mts'
+import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
   headroomRetryPick,
   withCriticalWaitScope,
@@ -123,6 +125,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const { spawnShardProcess } = await import('./remote-sharded-gate.mts')
   const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-pre-enqueue-shards-'))
   const stopped = new AbortController()
+  const line = joinShardLine(shardLineBoard(process.env), process.env, say)
   const handles = new Set<ShardHandle>()
   const pendingLeases = new Set<string>()
   const work: Promise<unknown>[] = []
@@ -131,6 +134,13 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   let primaryPhases: PreEnqueuePhaseMs | null = null
   /** Every conclusive shard failure, in arrival order (`pre-enqueue-shard-failures.mts` merges them). */
   const failures: ShardFailure[] = []
+  /** The slow test files of every settled run, by file (a re-run replaces the run it repeats). */
+  const slow = new Map<string, SlowTest>()
+  const withSlow = (outcome: FanoutResult): FanoutResult => {
+    if (outcome.kind !== 'conclusive' || !outcome.value) return outcome
+    const { plan, result } = outcome.value
+    return conclusive({ plan, result: { ...result, ...slowTestsField([...slow.values()]) } })
+  }
   const cancel = () => {
     if (stopped.signal.aborted) return
     stopped.abort()
@@ -152,7 +162,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     const fanMs = Math.round(performance.now() - clock.fanStart)
     const phasesMs = fanoutPhases(primaryPhases, clock.planMs, fanMs)
     say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
-    return conclusive({ plan, result: { ...failure, sharded, phasesMs } })
+    return withSlow(conclusive({ plan, result: { ...failure, sharded, phasesMs } }))
   }
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
@@ -228,6 +238,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     if (stopped.signal.aborted) return cancelled()
     const output = readFileSync(log, 'utf8')
     const result = shardVerdict(status, output, node.node, files, testOnly)
+    if (result.kind === 'conclusive')
+      for (const s of result.value.slowTests ?? []) slow.set(s.file, s)
     if (!testOnly) {
       const passed = result.kind === 'conclusive' && result.value.ok ? result.value : null
       primaryTsc = passed ? passed.tsc : readChecksPassed(output)
@@ -325,7 +337,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       `PRE_ENQUEUE_PLAN_READY selected=${tests.length} plan_ms=${planMs} ` +
         `checks=${checksExited ? 'settled' : 'running'} wall_ms=${Math.round(performance.now() - fanStart)}`,
     )
-    const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, say)
+    const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, line, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     const earlyFailure = failedWith(selected, 1, clock)
     if (earlyFailure) return earlyFailure
@@ -353,7 +365,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
           slots,
           pollMs: lib.placementTunables().pollSec * 1000,
           probe: async taken => {
-            const next = (await placePreEnqueuePeers(lib, pool, taken, 1, say)).picks[0]
+            const next = (await placePreEnqueuePeers(lib, pool, taken, 1, line, say)).picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
             return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }
@@ -362,8 +374,10 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
             pendingLeases.delete(id)
             work.push(onShardLease(id, async () => undefined))
           },
+          done: line.leave,
         }
       : null
+    if (!late) line.leave()
     const stream = runStreamedShards({
       gate,
       shards,
@@ -419,7 +433,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       const fallback = await run(req.primary, remaining)
       if (fallback.kind === 'inconclusive') return fallback
       if (!fallback.value.ok)
-        return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
+        return withSlow(conclusive({ plan: selected, result: { ...fallback.value, sharded } }))
       attested.push(fallback.value.ran ?? [])
     }
     const checksResult = await checked1
@@ -441,21 +455,24 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         'no_verdict',
         `pre-enqueue fanout: selected files unaccounted ${JSON.stringify(cover)}`,
       )
-    return conclusive({
-      plan: selected,
-      result: {
-        ok: true,
-        tsc: primaryTsc,
-        ran: tests,
-        selected: tests.length,
-        deferredBuild: 0,
-        selection: 'sharded',
-        elapsedMs: 0,
-        sharded,
-        ...phases,
-      },
-    })
+    return withSlow(
+      conclusive({
+        plan: selected,
+        result: {
+          ok: true,
+          tsc: primaryTsc,
+          ran: tests,
+          selected: tests.length,
+          deferredBuild: 0,
+          selection: 'sharded',
+          elapsedMs: 0,
+          sharded,
+          ...phases,
+        },
+      }),
+    )
   } finally {
+    line.leave()
     cancel()
     await Promise.allSettled(work)
     process.removeListener('SIGTERM', cancel)

@@ -353,6 +353,8 @@ export function applyAdditiveStoreTables(
   ctx: Pick<MigrationContext, 'client' | 'tableExists' | 'ensureColumn'>,
 ): void {
   if (ctx.tableExists('runs')) {
+    ctx.ensureColumn('runs', 'reserved_usd', 'REAL NOT NULL DEFAULT 0')
+    ctx.ensureColumn('runs', 'judging_usd', 'REAL NOT NULL DEFAULT 0')
     ctx.client.exec(VERIFICATION_LEADS_DDL)
     ctx.client.exec(POLICY_CORROBORATED_ASSESSMENTS_DDL)
     for (const [column, definition] of POLICY_CORROBORATED_TIER_COLUMNS)

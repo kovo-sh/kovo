@@ -6,7 +6,7 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LOCAL_CONTAINER_HOST } from './lab-container-processes.ts'
-import type { AttachMount } from './lab-attach-fork-launch.ts'
+import type { AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { splitAppMounts } from './lab-fork-app-mounts.ts'
 import type { FrozenAppMount } from './lab-fork-app-mounts.ts'
 import { forkVolumeIo } from './lab-fork-cloned-server.ts'
@@ -20,6 +20,7 @@ import { DEFAULT_LAB_MEMORY_LIMIT, mirrorContainerQuotas } from './lab-runner-bo
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
+import type { LabDbGap } from './lab-db-anchor.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import type {
   FrozenStateDigest,
@@ -28,14 +29,19 @@ import type {
   Sha256Hex,
 } from './lab-s0-universe.ts'
 
+/** The live databases of cloned servers, beside those left out of every fork. */
+export interface LiveSqlMembers {
+  readonly live: NonEmptySqlMembers
+  readonly gaps: readonly LabDbGap[]
+}
+
 /** The SQL part of `S_0`: every live server's frozen volume, the one frozen SQLite file, or no database at all. */
 export type SqlS0 =
   | { readonly kind: 'none' }
-  | {
+  | (LiveSqlMembers & {
       readonly kind: 'cloned_server'
-      readonly live: NonEmptySqlMembers
       readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-    }
+    })
   | { readonly kind: 'sqlite'; readonly s0: FrozenSqliteS0 }
 
 /** What a run's forks are made from. */
@@ -97,6 +103,7 @@ export async function freezeOpaqueS0(
     readonly runId: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly forkUser: string
+    readonly primaryUser: PrimaryUser
     readonly mounts: readonly AttachMount[]
     readonly siblings: FreezeInput['siblings']
     readonly sentinel: LabFsSentinelMount | undefined
@@ -106,7 +113,8 @@ export async function freezeOpaqueS0(
     readonly signal: AbortSignal
   },
 ): Promise<FrozenOpaque | UnsettledFinding> {
-  const { runId, primary, forkUser: user, mounts, siblings: planned, ...rest } = input
+  const { runId, primary, forkUser: user, primaryUser, mounts, ...others } = input
+  const { siblings: planned, ...rest } = others
   const { mountCache, signal } = input
   const { shared, toCopy } = await splitAppMounts(io.live.exec, {
     ...{ runId, primary, mounts, mountCache, signal },
@@ -117,7 +125,7 @@ export async function freezeOpaqueS0(
   }
   const outcome = await freezeOpaqueSiblings(forkVolumeIo(io), {
     ...{ ...rest, runId, siblings: planned, host: LOCAL_CONTAINER_HOST },
-    app: { id: primary.id, user, mounts: toCopy },
+    app: { id: primary.id, user, primaryUser, mounts: toCopy },
   })
   if (outcome.kind === 'refused')
     return unsettled('s0_freeze_refused', `${outcome.reason}: ${outcome.detail}`)

@@ -328,6 +328,14 @@ if command -v node >/dev/null 2>&1; then
       SYSTEM_NODE=''
       SYSTEM_NODE_VERSION=''
     fi
+    # `kovo` sends its requests through a proxy with this function of Node.js (packages/cli/src/outside-request.mjs).
+    if [ -n "$SYSTEM_NODE" ] && [ -n "$NODE_SHA256" ] \
+      && [ -n "${https_proxy:-}${HTTPS_PROXY:-}${http_proxy:-}${HTTP_PROXY:-}" ] \
+      && ! "$SYSTEM_NODE" -e 'process.exit(require("http").setGlobalProxyFromEnv ? 0 : 1)' >/dev/null 2>&1; then
+      say "your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} is too old to use your proxy; using Kovo's own Node.js"
+      SYSTEM_NODE=''
+      SYSTEM_NODE_VERSION=''
+    fi
   else
     say "the node on PATH is ${found_version:-unknown}; Kovo needs ${NODE_MIN_VERSION} or newer"
   fi

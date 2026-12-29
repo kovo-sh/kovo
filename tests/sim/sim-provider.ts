@@ -153,13 +153,14 @@ const profileOf = (id: string, priority: number): ResolvedModelProfile => ({
   enabled: true,
   priority,
   contextWindow: 128_000,
-  maxTokens: 2048,
+  maxTokens: 512,
   thinkingLevel: 'off',
   roleAffinity: 'any',
-  // One reply (`DEFAULT_USAGE`: 120 in, 40 out) costs $0.02, so a run budget is a turn budget.
-  inputCostPerMtok: 100,
-  cachedInputCostPerMtok: 100,
-  outputCostPerMtok: 200,
+  // One reply (`DEFAULT_USAGE`: 40 out) costs $0.02, so a run budget is a turn budget. Only output has a price: the stub
+  // usage says nothing of the real prompt size, by which money is set aside. The most one call can cost is $0.256.
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 500,
   healthState: 'closed',
   cooldownUntil: null,
   lastError: null,

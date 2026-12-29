@@ -84,8 +84,10 @@ const answersTo = (exchange: CapturedExchange) =>
     secrets: [],
   })
 
+type FailedSignIn = Parameters<typeof describeSignInFailure>[0]
+
 /** The server's error for a form that stayed on its page after `exchange`, and what the CLI says of it. */
-async function failedSignIn(exchange: CapturedExchange) {
+async function failedSignIn(exchange: CapturedExchange, over: Partial<FailedSignIn> = {}) {
   const hidden = { first: () => hidden, count: async () => 0 }
   const page = { url: () => `${new URL(exchange.url).origin}/login`, locator: () => hidden }
   const field = { kind: 'default', selector: 'input' }
@@ -95,7 +97,10 @@ async function failedSignIn(exchange: CapturedExchange) {
     ...{ page, step: 'completion', codeTyped: false, mailed: false, cover: null },
     policy: {},
     observer: {
-      settleCustody: async () => ({ exchanges: [exchange], truncated: false, sinceTyped }),
+      settleCustody: async () => ({
+        ...{ exchanges: [exchange], truncated: false, sinceTyped },
+        ...{ beforeNetworkChange: [], sinceNetworkChange: [exchange] },
+      }),
     },
     blocks: {
       opening: () => ({ kind: 'answered', status: 200 }),
@@ -103,7 +108,7 @@ async function failedSignIn(exchange: CapturedExchange) {
       blockedRequests: () => [],
       failedWindows: () => [],
     },
-    ...{ typedSecrets: [], account: EMAIL },
+    ...{ typedSecrets: [], account: EMAIL, networkChanged: false, droppedBeforeSecret: false },
     ...{ typed: [EMAIL], responderOf: () => 'app', secretsIn: () => [] },
     // A lab with a sign-in provider: nothing may look for that way in after an unanswered request.
     providerSearch: {
@@ -112,7 +117,8 @@ async function failedSignIn(exchange: CapturedExchange) {
       openSignInPage: () => assert.fail('looked for another way in'),
     },
     ...{ emailField: field, passwordField: field, validatedLoginUrl: exchange.url },
-  } as unknown as Parameters<typeof describeSignInFailure>[0]
+    ...over,
+  } as unknown as FailedSignIn
   const error = await describeSignInFailure(failed)
   const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(error.observation)))
   const [fix, ...more] = cli.signInObservationFix(seen, ['ada'], 'project-1', { kind: 'unknown' })
@@ -219,5 +225,68 @@ describe("a 502 of the app stays the app's", () => {
       requestBody: { kind: 'text', text: BODY },
     })
     assert.equal(answer?.responder, 'app')
+  })
+})
+
+describe('an answer to the password after the page lost a request it made before to a network change', () => {
+  const PASSWORD = 'loopback-pass-1'
+  const lost = {
+    ...{ typed: [EMAIL, PASSWORD], typedSecrets: [PASSWORD] },
+    ...{ networkChanged: true, droppedBeforeSecret: true },
+    // Without a sign-in provider there is no other way in to look for.
+    providerSearch: { signIn: { vendorRoutes: { kind: 'none' }, idpOrigins: [] } },
+  } as unknown as Partial<FailedSignIn>
+  const answer = (status: number, said: unknown, body: string = BODY): CapturedExchange => ({
+    ...{ method: 'POST', url: 'http://app-a.test/login', resourceType: 'fetch', status },
+    requestHeaders: {
+      'content-type': body.startsWith('{')
+        ? 'application/json'
+        : 'application/x-www-form-urlencoded',
+    },
+    ...{ responseHeaders: {}, requestBody: { kind: 'text', text: body } },
+    responseBody: typeof said === 'string' ? said : JSON.stringify(said),
+  })
+  const RAILS = new URLSearchParams({ 'user[email]': EMAIL, 'user[password]': PASSWORD }).toString()
+
+  for (const [what, exchange] of [
+    ['403 with a code of its form token', answer(403, { error: 'invalid_csrf_token' })],
+    ['403 without a word', answer(403, '')],
+    ['419', answer(419, { message: 'CSRF token mismatch.' })],
+    ['the form once more', answer(200, '<form><input name="password" type="password"></form>')],
+    [
+      'a sentence that only mentions the password',
+      answer(400, { error: 'Send the password with a token' }),
+    ],
+  ] as const)
+    test(`${what} does not say that the password was refused`, async () => {
+      const { error } = await failedSignIn(exchange, lost)
+      assert.deepEqual(
+        [error.code, error.observation?.cause.kind],
+        ['AUTH_FAILED', 'network_changed'],
+      )
+    })
+
+  for (const [what, exchange] of [
+    ['401', answer(401, { error: 'Unauthorized' })],
+    ['a locked account', answer(403, { error: 'account_locked' })],
+    ['423', answer(423, '')],
+    [
+      'a code that names the password',
+      answer(422, { errors: [{ code: 'form_password_incorrect' }] }),
+    ],
+    ['a code that names the account', answer(400, { code: 'EMAIL_NOT_FOUND' })],
+    ['a code that names a field of a record', answer(422, { error: 'password-invalid' }, RAILS)],
+  ] as const)
+    test(`${what} says that the account was refused`, async () => {
+      const { error } = await failedSignIn(exchange, lost)
+      assert.deepEqual(
+        [error.code, error.observation?.cause.kind],
+        ['INVALID_CREDENTIALS', 'error_answer'],
+      )
+    })
+
+  test('without such a loss every answer to the password judges it, as before', async () => {
+    const { error } = await failedSignIn(answer(403, ''), { ...lost, droppedBeforeSecret: false })
+    assert.equal(error.code, 'INVALID_CREDENTIALS')
   })
 })

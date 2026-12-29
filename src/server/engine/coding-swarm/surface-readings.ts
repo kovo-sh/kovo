@@ -7,7 +7,7 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { SourceDirRow } from './board-frontier.ts'
-import type { UnvisitedCodeGraph } from './code-graph-frontier.ts'
+import type { UnreadSource, UnvisitedCodeGraph } from './code-graph-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import type { RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
@@ -29,12 +29,19 @@ export function surfaceTallyOf({
   graph,
   siblings,
   unplaced,
+  unread,
   verbsSent,
-}: SurfaceReading & { readonly verbsSent: ReadonlyMap<string, number> }): RouteLedgerTally {
+}: SurfaceReading & {
+  /** `null`: the run has no ready graph. */
+  readonly unread: UnreadSource | null
+  readonly verbsSent: ReadonlyMap<string, number>
+}): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
+  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts))
+  const unreadSiblingDirs = unread?.siblingDirs ?? []
   return {
-    unproved: unprovedTallyOf(unprovedOperationsOf(operations, mounts)),
+    unproved,
     discovered: count(o => o.sources.length > 0),
     wireSent: count(wasSent),
     unsent: count(o => !wasSent(o)),
@@ -54,6 +61,13 @@ export function surfaceTallyOf({
             unvisitedFiles: graph.files.length,
             indexedFiles: graph.indexedFiles,
           },
+    openWork: {
+      untriedWritesCount: unproved.rows.untriedWrites.length,
+      unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
+      unreadSiblingDirCount: unreadSiblingDirs.length,
+      unreadDirsCount: unread?.dirCount ?? 0,
+    },
+    unreadSiblingDirs,
   }
 }
 

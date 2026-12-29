@@ -14,8 +14,8 @@
  *   - attributeTests(): the per-test verdict above (force-land reads it beside its base re-run facts).
  *   - attributeGateFailure(): a whole failed gate log: `attributed` only when the log names >= 1 failing test file,
  *     every failed gate phase is the fast-test phase itself (`FAILED_PHASES=`, merge-gate-phases.mts), no failure
- *     line names no test file (`unnamedGateFailures`: a STALE quarantine entry, a runner-level `FAIL:`, a summary
- *     counting more failed files than the log names) and EVERY failing test is `flaky_unreachable`; merge-batch then
+ *     line names no test file (`unnamedGateFailures`: a STALE quarantine entry, a runner-level `FAIL:`, a fast run whose
+ *     summary counts more failed files than that run names) and EVERY failing test is `flaky_unreachable`; merge-batch then
  *     lands the batch (`FLAKY_UNREACHABLE` line per test).
  *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
  *     cancelled shard, a truncated run, a fast run that died without its summary, undispatched tail batches or a
@@ -169,6 +169,10 @@ export function nonTestGatePhases(log: string): string[] {
     .map(p => `${p.status} ${p.label}`)
 }
 
+/** Start of one fast run's output: a shard section's header, or a run's own start banner (always at line start). */
+const FAST_RUN_SPLIT_RE =
+  /^(?===== shard \S+ @ \S+ \(exit |Scoped fast-test run: |Discovered \d+ test files )/m
+
 /** run-fast-tests failures that name no test file: a stale quarantine entry (`  STALE <entry>`) and a runner-level
  *  verdict (`FAIL: benchmarks/results/ drift ...`, `FAIL: pool shard error(s):`, `FAIL: fast-test validation ...`). */
 const STALE_ENTRY_RE = /^ {2}STALE (.+)$/gm
@@ -176,32 +180,39 @@ const RUNNER_FAIL_RE = /^FAIL: (.+)$/gm
 
 /**
  * Failures of a gate log no named failing test file accounts for: each STALE quarantine entry and runner-level
- * `FAIL:` line, and a fast-test summary failure count above the distinct failing files the log names. Each one fails
- * the fast-test phase on its own, so a gate with any is never attributed to its failing test files. Pure.
+ * `FAIL:` line, and each fast run whose summary counts more failed files than that run names. Each one fails the
+ * fast-test phase on its own, so a gate with any is never attributed to its failing test files. Counted per run: a
+ * sharded log also holds cross-host retries, so one file can fail, and be counted, in several runs. Pure.
  */
 export function unnamedGateFailures(log: string): string[] {
   const out = [
     ...[...log.matchAll(STALE_ENTRY_RE)].map(m => `STALE ${m[1].trim()}`),
     ...[...log.matchAll(RUNNER_FAIL_RE)].map(m => `FAIL: ${m[1].trim()}`),
   ]
-  // Every file a FAIL line names, one a cross-host retry cleared included: its shard's summary counts it too.
-  const lines = log.split('\n')
-  const named = new Set(lines.flatMap(l => gateFailFile(l) ?? [])).size
-  const counted = lines.reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
-  if (counted > named)
-    out.push(`fast-test summaries count ${counted} failed file(s), ${named} named`)
+  for (const run of log.split(FAST_RUN_SPLIT_RE)) {
+    const lines = run.split('\n')
+    // Every file a FAIL line names, one a cross-host retry cleared included: this run's summary counts it too.
+    const named = new Set(lines.flatMap(l => gateFailFile(l) ?? [])).size
+    const counted = lines.reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
+    if (counted > named)
+      out.push(`fast-test summaries count ${counted} failed file(s), ${named} named`)
+  }
   return out
 }
 
-/** sharded-gate-run.mts per-shard section header: `==== shard <spec> @ <node> (exit <rc>[, cancelled])`. */
-const SHARD_SECTION_RE = /^==== shard (\S+) @ \S+ \(exit [^,)]*(, cancelled)?\)\s*$/gm
+/** Section header of a shard (sharded-gate-run.mts) or of a failed one's retry (sharded-gate-cross-host-retry.mts):
+ *  `==== shard <spec> @ <node> (exit <rc>[, cancelled | , cross-host retry of <node>])`. */
+const SHARD_SECTION_RE =
+  /^==== shard (\S+) @ \S+ \(exit [^,)]*(, cancelled|, cross-host retry of [^)\s]+)?\)\s*$/gm
 /** worker-gate.sh's final line of a run that reached its verdict (gate-timing-report.mts GATE_WALL_RE). */
 const GATE_FINAL_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
 /** run-fast-tests start banners (scoped or discovered run) and end summaries: one summary per finished run. */
 const FAST_START_RE = /^\s*(?:Scoped fast-test run: |Discovered \d+ test files )/gm
 const FAST_SUMMARY_RE = /^\s*Fast-test summary\b/gm
-/** worker-gate.sh's background-prebuild split: an early and a build-consumer fast run (two summaries). */
+/** worker-gate.sh's background-prebuild split: an early and a build-consumer fast run, each with its own summary. */
 const FAST_SPLIT_RE = /^== fast-suite split \(background prebuild\)\s*$/m
+/** How many files each of the two gets: one without a file never starts. */
+const FAST_SPLIT_FILES_RE = /^fast suites: (\d+) start now, (\d+) build consumer\(s\) wait /m
 const FAST_UNSPLIT_RE = /running the unsplit fast suites after the prebuild/
 /** `phase_summary` row of a phase that never ran to its end (prebuild killed: the build-consumer run never ran). */
 const STOPPED_ROW_RE = /^ {2}STOPPED +(?:[\d.]+|-)s {2}(.+)$/m
@@ -222,8 +233,12 @@ export function runCoverageGap(run: string, runsTests: boolean): string | null {
   if (!summaries) return 'no `Fast-test summary` line (no fast run reached its verdict)'
   if (starts > summaries)
     return `${starts} fast run(s) started, ${summaries} summarised (a run died without its verdict)`
-  if (FAST_SPLIT_RE.test(run) && !FAST_UNSPLIT_RE.test(run) && summaries < 2)
-    return `prebuild split ran 2 fast runs, ${summaries} summarised (a run died without its verdict)`
+  if (FAST_SPLIT_RE.test(run) && !FAST_UNSPLIT_RE.test(run)) {
+    const split = FAST_SPLIT_FILES_RE.exec(run)
+    const runs = split ? split.slice(1).filter(n => n !== '0').length : 2
+    if (summaries < runs)
+      return `prebuild split ran ${runs} fast runs, ${summaries} summarised (a run died without its verdict)`
+  }
   return null
 }
 
@@ -243,7 +258,8 @@ function abandonedFiles(log: string): string | null {
  * (sharded-gate-run.mts sections) needs every shard uncancelled and finished, and every planned tail batch done;
  * any other log is one worker-gate run. No log may name a planned file without a verdict: a shard that failed fast
  * abandons its queued files, and its siblings may all have finished (they are kept while a timeout is retried
- * elsewhere). Unknown shapes fail closed (no final line / no summary => a gap).
+ * elsewhere). A cross-host retry is a section of its own, so its final line never stands in for the shard above it.
+ * Unknown shapes fail closed (no final line / no summary => a gap).
  */
 function gateCoverageGap(log: string): string | null {
   const abandoned = abandonedFiles(log)
@@ -254,10 +270,12 @@ function gateCoverageGap(log: string): string | null {
   if (batches && Number(batches[1]) < Number(batches[2]))
     return `sharded gate: ${batches[1]}/${batches[2]} tail batches done`
   for (const [i, h] of heads.entries()) {
-    if (h[2]) return `shard ${h[1]} cancelled before its verdict`
+    if (h[2] === ', cancelled') return `shard ${h[1]} cancelled before its verdict`
     const section = log.slice(h.index, heads[i + 1]?.index ?? log.length)
     const work = SHARD_WORK_RE.exec(section)
-    const gap = runCoverageGap(section, !work || work[1] !== '0' || work[2] !== '-')
+    // A retry re-runs files its shard already named: it has to finish, but it covers nothing of its own.
+    const covers = !h[2] && (!work || work[1] !== '0' || work[2] !== '-')
+    const gap = runCoverageGap(section, covers)
     if (gap) return `shard ${h[1]}: ${gap}`
   }
   return null

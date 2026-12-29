@@ -94,9 +94,9 @@ describe('non-regular env paths are never SQLite candidates', () => {
       const conns = await c.connections()
       const only = { engine: 'sqlite', container: 'ctr-app', file: DB } as const
       assert.deepEqual(conns, [only])
-      assert.deepEqual(selectForkDbConnections(conns), {
+      assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), {
         kind: 'selected',
-        sql: { kind: 'sql', connections: [only] },
+        sql: { kind: 'sql', connections: [only], gaps: [] },
       })
     })
 
@@ -151,6 +151,6 @@ describe('non-regular env paths are never SQLite candidates', () => {
     c.env.push('SECOND_PATH=/data/second.sqlite', 'CONFIG_PATH=/config')
     const conns = await c.connections()
     assert.equal(conns.length, 2)
-    assert.deepEqual(selectForkDbConnections(conns), AMBIGUOUS)
+    assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), AMBIGUOUS)
   })
 })

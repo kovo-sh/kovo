@@ -495,6 +495,7 @@ export class Store {
   setApprovalPolicy(...args: Parameters<RunsRepository['setApprovalPolicy']>) { return this.runsRepo.setApprovalPolicy(...args) }
   approveSimilarEndpoint(...args: Parameters<RunsRepository['approveSimilarEndpoint']>) { return this.runsRepo.approveSimilarEndpoint(...args) }
   approveAllPending(...args: Parameters<RunsRepository['approveAllPending']>) { return this.runsRepo.approveAllPending(...args) }
+  reserveLlmSpend(...args: Parameters<RunsRepository['reserveLlmSpend']>) { return this.runsRepo.reserveLlmSpend(...args) }
   recordLlmSpend(...args: Parameters<RunsRepository['recordLlmSpend']>) { return this.runsRepo.recordLlmSpend(...args) }
   checkBudgetExceeded(...args: Parameters<RunsRepository['checkBudgetExceeded']>) { return this.runsRepo.checkBudgetExceeded(...args) }
   createRun(...args: Parameters<RunsRepository['createRun']>) { return this.runsRepo.createRun(...args) }

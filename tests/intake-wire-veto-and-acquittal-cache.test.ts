@@ -276,16 +276,14 @@ test('live close: a post is never argued, and a resumed run never re-argues an a
     argued: 1,
     outcomes: {
       'abstain.label_intentionally_open': 1,
-      'source_excluded.unwitnessed_source_only': 1,
     },
   })
   assert.deepEqual(await close(), {
     argued: 0,
     outcomes: {
       'source_excluded.already_acquitted': 1,
-      'source_excluded.unwitnessed_source_only': 1,
     },
   })
-  assert.equal(graph.trace.get('policy.review.excluded.unwitnessed_source_only'), 2)
+  assert.equal(graph.trace.get('policy.review.excluded.unwitnessed_source_only') ?? 0, 0)
   assert.equal(graph.trace.get('policy.review.excluded.already_acquitted'), 1)
 })

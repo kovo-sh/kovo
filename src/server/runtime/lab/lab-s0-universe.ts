@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { LabDbGap } from './lab-db-anchor.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
 /** Mints a {@link Sha256Hex}: lower case only, since two spellings of one digest would seal as two states. */
@@ -15,10 +16,14 @@ export type Sha256Hex = z.infer<typeof sha256HexDigest>
 /** A universe's SQL databases: at least one. */
 export type NonEmptySqlMembers = LabUniverseMembers
 
+/** SQL databases, beside every database known to be left out of them (never dropped: it refuses whole-lab reads). */
+export interface ForkSqlMembers {
+  readonly connections: NonEmptySqlMembers
+  readonly gaps: readonly LabDbGap[]
+}
+
 /** The SQL part of a fork universe; `none` is a stack without a SQL database, never an unread one. */
-export type ForkSqlState =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'sql'; readonly connections: NonEmptySqlMembers }
+export type ForkSqlState = { readonly kind: 'none' } | ({ readonly kind: 'sql' } & ForkSqlMembers)
 
 /**
  * How a fork's state was forked; `opaque_s0` and `hybrid_sql_opaque` carry opaque siblings, alone or beside SQL databases,

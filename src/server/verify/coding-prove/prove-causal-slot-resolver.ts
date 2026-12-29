@@ -19,6 +19,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { QUEUED_JOB_READS } from './prove-sdk-misuse-hints.ts'
 
 /** The wire facts the resolver reads from each recorded exchange of an arm. */
 export type CausalSlotExchange = Pick<RecordedProveExchange, 'method' | 'actorPersona'>
@@ -64,12 +65,6 @@ export function resolveCausalSlot<E extends CausalSlotExchange>(
 const FOLLOW_UP_TRIGGER =
   "kovo.control('afterRead', () => trigger()) after the control and " +
   'kovo.probe(() => configure(), { after: () => trigger() })'
-
-/** A write that only queues a job: where its create request and its polling reads go. */
-export const QUEUED_JOB_READS =
-  'Queued job: send any baseline read first (kovo.setup), return only the create POST response from kovo.control / ' +
-  'kovo.probe (capture the job id there), and run every polling read inside { observe: () => poll(jobId) }; never ' +
-  'poll inside control / probe, and never combine { observe } with { after }'
 
 /** One user plants the sink nonce, another user's page renders it: the one block order that settles. */
 export const CROSS_USER_STORED_BROWSER =

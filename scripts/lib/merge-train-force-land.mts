@@ -30,9 +30,11 @@
  * `fastForward` with the main-red.lock check, plain non-force push when the train pushes) settling the ticket `landed`
  * with its `landedSha` inside `onLanded`, the moment the landing is final (the landing record red-revert bisects: the
  * red-revert guard stays armed; a settle error is `FORCE_LAND_SETTLE_DEFERRED`, never thrown past a pushed landing),
- * then the main-landing bus. One `<gate state>/force-land.jsonl` row (branch, sha, tip, by, reason, attribution per
- * test) is appended and `merge-queue-daemon.mjs --status` reports it (`forceLandStatusLines`; a torn or malformed row
- * is reported as such, never fatal to `--status`). A ledger / bus write failing after the landing warns, exit 0: the
+ * then the main-landing bus, then the post-merge review of the landed range, by the step every batch landing takes
+ * (merge-batch-finish.mts `startLandedReview`: started, skipped or failed to start, the range has its row in the review
+ * ledger). One `<gate state>/force-land.jsonl` row (branch, sha, tip, by, reason, attribution per test) is appended and
+ * `merge-queue-daemon.mjs --status` reports it (`forceLandStatusLines`; a torn or malformed row is reported as such,
+ * never fatal to `--status`). A ledger / bus write or a review start failing after the landing warns, exit 0: the
  * landing stands. A landing the publisher refuses is a refusal too (`conflict`, `tip_infra`, `landing_<kind>`), with
  * nothing ledgered; an origin outage or a compose git fault exits 75 (retriable, merge-infra-verdict
  * `outcomeExitCode`), every other refusal 1.
@@ -61,6 +63,11 @@ import {
   testReachIn,
   unnamedGateFailures,
 } from './merge-batch-flake-attribution.mts'
+import {
+  type PostMergeReview,
+  landedReviewSettings,
+  startLandedReview,
+} from './merge-batch-finish.mts'
 import { announceMainLanding, fastForward } from './merge-batch-landing.mts'
 import { MAIN_RED_UNKNOWN, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import {
@@ -72,7 +79,6 @@ import {
 import { git } from './merge-batch-git.mts'
 import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
-import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { landingRevertedOn } from './stale-revert-guard.mts'
 import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
@@ -151,8 +157,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   if (log === null && !infra)
     return refused('no_gate_log', `failed gate log ${logPath ?? '-'} unreadable`)
   const text = log ?? ''
-  const recorded = gateLogFailedTests(logPath, []) // the parser the failure record's `failedTests` came from
-  const failing = [...new Set([...failingTestFilesFromGateLog(text), ...recorded])].sort()
+  const failing = failingTestFilesFromGateLog(text) // what the failure record's `failedTests` was read with
   const phases = nonTestGatePhases(text)
   const unnamed = unnamedGateFailures(text) // a STALE entry / runner `FAIL:` no failing test accounts for
   if (!failing.length) {
@@ -183,8 +188,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   const out: { test: string; kind: ForceLandAttributionKind }[] = []
   const rest: string[] = []
   for (const test of failing) {
-    if (branchCaused && recorded.includes(test) && !branchCaused.has(test))
-      out.push({ test, kind: 'base_red' })
+    if (branchCaused && !branchCaused.has(test)) out.push({ test, kind: 'base_red' })
     else if (baseFlaky(test)) out.push({ test, kind: 'base_flaky' })
     else rest.push(test)
   }
@@ -416,6 +420,8 @@ export interface ForceLandDeps {
   readonly push: (o: { readonly push: null; readonly repo: string }) => boolean
   /** merge-batch's `buildTip`, loaded only once every check passed (refusals never load it). */
   readonly loadBuildTip: () => Promise<BuildTip>
+  /** Starts the review of a landed range (post-merge-review.mts `startPostMergeReview`, as merge-batch does). */
+  readonly postMergeReview: PostMergeReview
 }
 
 type BuildTip = (
@@ -602,9 +608,20 @@ export async function forceLandCli(
       mainLandingPathsIn(deps.queueDir),
     ),
   )
+  const { opusReview, queueFile } = landedReviewSettings(process.env, stateDir)
+  const review = startLandedReview(
+    {
+      ...{ repo, baseSha, headSha: tip, stateDir, queueFile },
+      branches: [{ name: branch, sha: t.sha }],
+    },
+    opusReview ? null : 'opus_disabled',
+    deps.postMergeReview,
+  )
   say(
     `FORCE_LANDED branch=${branch} sha=${t.sha.slice(0, 12)} tip=${tip.slice(0, 12)} by=${by} ` +
-      `attribution=${check.attribution.map(a => `${a.test}:${a.kind}`).join(',')}${out.localLag ? ` local_lag=${out.localLag}` : ''}`,
+      `attribution=${check.attribution.map(a => `${a.test}:${a.kind}`).join(',')} ` +
+      `review=${review?.started ? 'started' : review?.error ? 'error' : `skipped:${review?.skipped}`}` +
+      `${out.localLag ? ` local_lag=${out.localLag}` : ''}`,
   )
   return 0
 }

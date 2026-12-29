@@ -323,7 +323,12 @@ test('the gate forwards plain HTTP by its Host header and refuses an unlisted Ho
 })
 
 /** A fake engine for subnet planning: `networks` are `docker network inspect` rows; records every call. */
-function planEngine({ networks = [], engineRoutes = ENGINE_ROUTES, routesFail = false } = {}) {
+function planEngine({
+  networks = [],
+  inspectFails = '',
+  engineRoutes = ENGINE_ROUTES,
+  routesFail = false,
+} = {}) {
   const calls = []
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   return {
@@ -336,7 +341,11 @@ function planEngine({ networks = [], engineRoutes = ENGINE_ROUTES, routesFail = 
         const cmd = args.join(' ')
         if (cmd === 'network ls --quiet') return ok(networks.map((_, i) => `n${i}\n`).join(''))
         if (args[0] === 'network' && args[1] === 'inspect')
-          return ok(networks.map(n => `${JSON.stringify(n)}\n`).join(''))
+          return {
+            code: inspectFails === '' ? 0 : 1,
+            stdout: networks.map(n => (n === null ? '' : `${JSON.stringify(n)}\n`)).join(''),
+            stderr: inspectFails,
+          }
         if (cmd.startsWith('image inspect ')) return ok('{"Id":"sha256:1"}\n')
         if (args.at(-1) === '/proc/net/route')
           return routesFail
@@ -472,6 +481,28 @@ test('subnet plan: fails closed when Kovo cannot read the engine host routes', a
     result.reason,
     /could not read the engine host's routes: `docker run` failed \(exit 125\): cannot join the host network/,
   )
+})
+
+test('subnet plan: a network that goes while Kovo reads the list is no failure, and any other error is one', async t => {
+  const free = (await plan(planEngine().engine, home(t))).subnets.lab.default.subnet
+  const [a, b] = free.split('.')
+  const left = network('other_default', 'other', `${a}.${b}.0.0/16`)
+  const gone = 'Error response from daemon: network n1 not found\n'
+  const result = await plan(
+    planEngine({ networks: [left, null], inspectFails: gone }).engine,
+    home(t),
+  )
+  assert.equal(result.kind, 'planned', result.reason)
+  assert.notEqual(result.subnets.lab.default.subnet, free, 'the network that is still there counts')
+
+  const alone = planEngine({ networks: [null], inspectFails: gone.replace('n1', 'n0') })
+  assert.equal((await plan(alone.engine, home(t))).kind, 'planned')
+
+  for (const inspectFails of ['Cannot connect to the Docker daemon\n', `${gone}timeout\n`]) {
+    const failed = await plan(planEngine({ networks: [left, null], inspectFails }).engine, home(t))
+    assert.equal(failed.kind, 'failed')
+    assert.match(failed.reason, /networks: .*(daemon|timeout).* retry `kovo lab boot --json`/)
+  }
 })
 
 test("subnet plan: never picks WSL's DNS-tunnel /24 (10.255.255.0/24), which no route table lists", async t => {

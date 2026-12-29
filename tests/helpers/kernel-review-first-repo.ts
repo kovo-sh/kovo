@@ -1,7 +1,8 @@
 /**
  * A hermetic kernel-lane repo for the pre-landing R3-05 review suites: `main` (manifest, two kernel files and the module one
  * of them imports) plus `agents/feat`, driven through the REAL review chain, checker, host repro gate and enqueue CLI. Only
- * the reviewer session (dispatch-worker) and the pre-review fuzzers are answered here.
+ * the reviewer session and the pre-review fuzzers are answered here; a session's final message reaches the chain through
+ * the REAL dispatch-worker summary, as in production.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
@@ -18,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { formatDispatchSummary } from '../../scripts/lib/dispatch-worker-summary.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { seedThisHostTrainRecord } from './merge-train-host-record.ts'
 
@@ -47,6 +49,22 @@ export const repro = (t: { status: number; owner: string; text: string }) =>
 
 export const verdictLine = (v: 'pass' | 'reject', findings: readonly object[] = []) =>
   `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: v, bypassCaseId: CASE_ID, summary: 'audited', findings })}`
+
+/** No author revision: the first rejection is the outcome. */
+export const NO_REPAIR = { allowKernel: false }
+/** An ordinary app's own page; the planted rule reads two equal texts as a hit. */
+export const OWN_PAGE = { status: 200, owner: 'me', text: 'same' }
+export const FOREIGN_PAGE = { status: 200, owner: 'you', text: 'x' }
+export const PLANTED_FP = oracle(`  if (t.text === 'same') return true\n`)
+export const HARMLESS = oracle(`  if (t.status === 204) return false\n`)
+export const OVER_VETO = oracle(`  if (t.text === 'x') return false\n`)
+export const finding = (classification: string, t: object, file = ORACLE) => ({
+  file,
+  line: 4,
+  summary: 'an own page confirms',
+  classification,
+  reproScript: repro(t as typeof OWN_PAGE),
+})
 
 export function kernelRepo(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-review-first-')))
@@ -129,7 +147,9 @@ export function kernelRepo(t: TestContext) {
         prompts.push(readFileSync(args[args.indexOf('--prompt-file') + 1]!, 'utf8'))
         const session = sessions[prompts.length - 1]
         assert.ok(session, `an unplanned reviewer session started:\n${say.join('\n')}`)
-        return { status: 0, stdout: session(), stderr: '' }
+        const res = { action: 'claude', exitCode: 0 }
+        const stdout = formatDispatchSummary({ res, mode: 'review', resultText: session() })
+        return { status: 0, stdout, stderr: '' }
       }
       return { status: 0, stdout: '', stderr: '' } // the pre-review fuzzers
     }

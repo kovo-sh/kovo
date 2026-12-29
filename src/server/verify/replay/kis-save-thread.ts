@@ -1,6 +1,6 @@
 /**
  * One run's Kernel-Input Snapshot saves, off the event loop (`layer: verify`). Sanitizing, encoding and replaying a
- * capsule costs time that grows with the run's exchange history, so a worker thread of the run does it
+ * capsule costs time that grows with the run's exchange history, so a worker thread the run holds does it
  * (`kis-save-worker.ts`); this thread captures the capsule, sends what the worker does not hold yet (`kis-save-delta.ts`)
  * and writes the row.
  *
@@ -11,7 +11,11 @@
  *   - Every wait takes its turn on the run's `HostRuntime` ({@link rejoin}), so when the thread happens to answer never
  *     orders the run's other work.
  *   - A worker that dies fails the save it was on (`persist_failed`); the next save starts another one from nothing.
+ *   - Loading the kernel costs a thread more than a short run's saves do, so a closing run leaves its thread, emptied of
+ *     everything it was sent, to the next one ({@link idle}). No two runs ever hold the same thread at once.
  */
+import { getCompileCacheDir } from 'node:module'
+import { dirname } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { resolveAppAsset } from '../../runtime/app-paths.ts'
@@ -45,6 +49,10 @@ export type KisSaveAsk =
       /** The bodies the store does not answer as it was handed them (`null`: absent). */
       readonly alteredBodies: readonly (readonly [sha256: string, body: string | null])[]
     }
+/** Not asked but told: the run is over, and nothing it sent outlives it. */
+export interface KisSaveForget {
+  readonly kind: 'forget'
+}
 export type KisSaveReply =
   /** `exchanges`: only the bodies the run store does not hold yet. */
   | { readonly kind: 'prepared'; readonly insert: KernelInputSnapshotInsert }
@@ -66,7 +74,7 @@ export interface KisSaveThread {
   save(request: KisSaveRequest): Promise<V11KisPersistResult | null>
   /** Every save asked for so far has settled; throws the run's first breach, on every call. */
   drain(): Promise<void>
-  /** Drain, then end the thread for good. Throws a breach no {@link drain} has thrown yet. */
+  /** Drain, then give the thread up for good. Throws a breach no {@link drain} has thrown yet. */
   close(): Promise<void>
 }
 
@@ -77,6 +85,9 @@ class KisSaveFailure extends Error {
     this.name = name
   }
 }
+
+const closedFailure = (): KisSaveFailure =>
+  new KisSaveFailure('KisSaveThreadClosed', 'the run closed its save thread')
 
 /** `err`'s name, for a structured report; a `soundness` breach is no diagnostic failure and rethrows. */
 function reportableErrorName(err: unknown): string {
@@ -105,27 +116,38 @@ async function rejoin<T>(clock: SaveClock, work: Promise<T>): Promise<T> {
   return settled.value
 }
 
-/** One live worker and what it was sent. The process stays up for it only while it owes a reply. */
+/** Who hears that a thread is gone: the run that holds it. */
+type OnGone = (err: unknown) => void
+
+/**
+ * Node's compiled-module cache, where this process runs with one: loading the kernel from it costs a third of compiling
+ * it. A thread takes the setting, whose folder holds the one Node names after its own version.
+ */
+function compileCacheEnv(): { readonly NODE_COMPILE_CACHE?: string } {
+  const dir = getCompileCacheDir()
+  return dir === undefined ? {} : { NODE_COMPILE_CACHE: dirname(dir) }
+}
+
+/** One live worker thread. The process stays up for it only while it owes a reply. */
 class SaveWorker {
-  readonly delta = new KisDeltaEncoder()
   readonly #worker = new Worker(
     resolveAppAsset('src/server/verify/replay/kis-save-worker.ts', import.meta.url),
-    // It handles recorded target bytes: no host environment, no inherited flags.
-    { execArgv: [], env: {} },
+    // It handles recorded target bytes: no host environment but where compiled modules are kept, no inherited flags.
+    { execArgv: [], env: compileCacheEnv() },
   )
   #owed: PromiseWithResolvers<KisSaveReply> | null = null
   /** Why the thread is gone: a message to it would never be answered. */
   #gone: { readonly err: unknown } | null = null
+  /** `null`: no run holds it. */
+  #holder: OnGone | null = null
 
-  readonly #clock: SaveClock
-
-  constructor(clock: SaveClock, onGone: () => void) {
-    this.#clock = clock
+  constructor() {
     const gone = (err: unknown): void => {
-      onGone()
+      idle.delete(this)
       this.#gone ??= { err }
       const owed = this.#owed
       this.#owed = null
+      this.#holder?.(err)
       owed?.reject(err)
     }
     this.#worker.unref()
@@ -144,21 +166,69 @@ class SaveWorker {
     )
   }
 
+  /** A thread an earlier run left, or a new one. */
+  static hold(onGone: OnGone): SaveWorker {
+    const [held = new SaveWorker()] = idle
+    idle.delete(held)
+    held.#holder = onGone
+    return held
+  }
+
   ask(ask: KisSaveAsk): Promise<KisSaveReply> {
     if (this.#gone !== null) return Promise.reject(this.#gone.err)
     const owed = Promise.withResolvers<KisSaveReply>()
     this.#owed = owed
     this.#worker.ref()
     this.#worker.postMessage(ask)
-    return rejoin(this.#clock, owed.promise)
+    return owed.promise
   }
 
   /**
-   * End the thread, once it owes nothing. The run does not wait for the exit: nothing it does hangs on it, and the thread
-   * takes as long as the host lets it. Node holds the process until the thread is gone.
+   * The holder is done with it: the thread stays for the next run, unless it still owes this one a reply. The run does
+   * not wait for that thread's exit: nothing it does hangs on it, and the thread takes as long as the host lets it. Node
+   * holds the process until the thread is gone.
    */
+  leave(): void {
+    this.#holder = null
+    if (this.#gone !== null) return
+    if (this.#owed !== null) {
+      void this.#worker.terminate()
+      return
+    }
+    const forget: KisSaveForget = { kind: 'forget' }
+    this.#worker.postMessage(forget)
+    idle.add(this)
+  }
+}
+
+/** The threads no run holds, modules loaded and state empty: at most as many as runs were ever open at once. */
+const idle = new Set<SaveWorker>()
+
+/** One run's hold on a thread, and what the run sent it. */
+class SaveLease {
+  readonly delta = new KisDeltaEncoder()
+  readonly #clock: SaveClock
+  readonly #worker: SaveWorker
+  /** Why the run holds the thread no longer: it is gone, or another run's by now. */
+  #over: { readonly err: unknown } | null = null
+
+  constructor(clock: SaveClock, onOver: () => void) {
+    this.#clock = clock
+    this.#worker = SaveWorker.hold(err => {
+      this.#over ??= { err }
+      onOver()
+    })
+  }
+
+  ask(ask: KisSaveAsk): Promise<KisSaveReply> {
+    if (this.#over !== null) return Promise.reject(this.#over.err)
+    return rejoin(this.#clock, this.#worker.ask(ask))
+  }
+
   end(): void {
-    void this.#worker.terminate()
+    if (this.#over !== null) return
+    this.#over = { err: closedFailure() }
+    this.#worker.leave()
   }
 }
 
@@ -223,20 +293,20 @@ const unexpected = (reply: KisSaveReply): KisSaveFailure =>
     ? new KisSaveFailure(reply.errorName, 'the KIS save thread could not process the capsule')
     : new KisSaveFailure('KisSaveProtocolError', `unexpected reply ${reply.kind}`)
 
-/** The run's save thread. Nothing is spawned before the first save. */
+/** The run's save thread. The run holds none before its first save. */
 export function createKisSaveThread(clock: SaveClock): KisSaveThread {
-  let worker: SaveWorker | null = null
+  let lease: SaveLease | null = null
   let closed = false
   let tail: Promise<void> = Promise.resolve()
   let breach: { readonly err: unknown; thrown: boolean } | null = null
 
-  const liveWorker = (): SaveWorker => {
-    if (closed) throw new KisSaveFailure('KisSaveThreadClosed', 'the run closed its save thread')
-    if (worker !== null) return worker
-    const spawned: SaveWorker = new SaveWorker(clock, () => {
-      if (worker === spawned) worker = null
+  const liveLease = (): SaveLease => {
+    if (closed) throw closedFailure()
+    if (lease !== null) return lease
+    const held: SaveLease = new SaveLease(clock, () => {
+      if (lease === held) lease = null
     })
-    return (worker = spawned)
+    return (lease = held)
   }
 
   async function saved(
@@ -245,7 +315,7 @@ export function createKisSaveThread(clock: SaveClock): KisSaveThread {
     live: KernelInputSnapshotV1,
   ): Promise<V11KisPersistResult> {
     const { probe } = live.claims
-    const thread = liveWorker()
+    const thread = liveLease()
     const { runId } = sink
     const capsule = await encodeInSlices(clock, thread.delta, live)
     const prepared = await thread.ask({ kind: 'prepare', runId, operation, capsule })
@@ -305,7 +375,7 @@ export function createKisSaveThread(clock: SaveClock): KisSaveThread {
     close: async () => {
       await tail
       closed = true
-      worker?.end()
+      lease?.end()
       if (breach === null || breach.thrown) return
       breach.thrown = true
       throw breach.err

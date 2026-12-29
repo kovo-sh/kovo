@@ -342,6 +342,8 @@ export type ReviewEnd =
   | { readonly kind: 'faulted' }
   /** The pass was aborted first; `reason` is its signal's. */
   | { readonly kind: 'aborted'; readonly reason: unknown }
+  /** The run's budget had no money left to start or to finish it. */
+  | { readonly kind: 'not_paid'; readonly error: Error }
 
 /** The hooks of one review pass. Each `run` is called once, at once, and its own value or promise is returned. */
 export interface ReviewTimeline {
@@ -402,11 +404,19 @@ interface OpenReview {
   factCheck: FactCheck | null
 }
 
+/** How a closing step ended. */
+type DisconnectEnd =
+  | { readonly kind: 'succeeded' | 'left_to_run_owner' }
+  | { readonly kind: 'threw'; readonly error: unknown }
+
 export class PostLoopReviewRecorder implements ReviewTimeline {
   private readonly trace: CloseTrace
   private readonly failureOf: (error: unknown) => ReviewFailureKind
   /** The reviews under way, by packet; a reopened one is held under both of its packets. */
   private readonly open = new Map<string, OpenReview>()
+  private beside:
+    | { readonly kind: 'held'; readonly records: (() => void)[] }
+    | { readonly kind: 'due' } = { kind: 'held', records: [] }
 
   constructor(trace: CloseTrace, failureOf: (error: unknown) => ReviewFailureKind) {
     this.trace = trace
@@ -418,20 +428,42 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
   }
 
   /** Starts the clock of one closing step; the result records how it ended. */
-  disconnecting(
-    step: DisconnectStep,
-  ): (
-    end:
-      | { readonly kind: 'succeeded' | 'left_to_run_owner' }
-      | { readonly kind: 'threw'; readonly error: unknown },
-  ) => void {
+  disconnecting(step: DisconnectStep): (end: DisconnectEnd) => void {
+    const stop = this.disconnectClock(step)
+    return end => stop(end)()
+  }
+
+  /**
+   * {@link disconnecting} for a step that runs beside the close and ends whenever the target lets it. Its clock stops then,
+   * but its record keeps the place the close gives it ({@link recordBeside}), however fast either of them was.
+   */
+  disconnectingBeside(step: DisconnectStep): (end: DisconnectEnd) => void {
+    const stop = this.disconnectClock(step)
+    return end => {
+      const record = stop(end)
+      if (this.beside.kind === 'held') this.beside.records.push(record)
+      else record()
+    }
+  }
+
+  /** The place of the steps beside the close: after the pin a review waits for them behind, else after the closed session. */
+  recordBeside(): void {
+    if (this.beside.kind === 'due') return
+    const { records } = this.beside
+    this.beside = { kind: 'due' }
+    for (const record of records) record()
+  }
+
+  /** The result stops the clock, and returns the write of the record. */
+  private disconnectClock(step: DisconnectStep): (end: DisconnectEnd) => () => void {
     const took = this.trace.timer()
     return end => {
       const times = took()
-      this.write(() => ({
-        ...{ kind: 'disconnect_step', step, ...times },
-        outcome: end.kind === 'threw' ? this.failedBy(end.error) : { kind: end.kind },
-      }))
+      return () =>
+        this.write(() => ({
+          ...{ kind: 'disconnect_step', step, ...times },
+          outcome: end.kind === 'threw' ? this.failedBy(end.error) : { kind: end.kind },
+        }))
     }
   }
 
@@ -440,6 +472,7 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
     const end = (outcomeOf: () => BodyOf<'source_pinned'>['outcome']): void => {
       const times = took()
       this.write(() => ({ kind: 'source_pinned', ...times, outcome: outcomeOf() }))
+      this.recordBeside()
     }
     return observed(run, {
       settled: pin =>
@@ -607,6 +640,8 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
         return this.failureOf(end.reason) === 'failed_timeout'
           ? { kind: 'failed_timeout' }
           : { kind: 'interrupted' }
+      case 'not_paid':
+        return { kind: 'failed_budget', error: describeError(end.error, this.trace.scrub) }
       case 'faulted': {
         const error = threw === null ? new Error('The host error was not recorded.') : threw.error
         const kind = this.failureOf(error)

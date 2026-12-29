@@ -4,6 +4,7 @@
 import { lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 
+import { findingReproductionsAction } from '../../../actions.ts'
 import { approvalPolicyMeta, capabilityTierMeta } from '../../run-state.ts'
 import { formatExchangeAsCurl } from '../../curl-parser.ts'
 import { indexFindingFixStates, normalizeFindingSeverityOverride } from '../../../findings-view.ts'
@@ -288,6 +289,23 @@ export async function redactedCurlFor(runId: string, exchangeId: string, summary
     reqHeaders: full ? redactHeaders(full.reqHeaders) : undefined,
     personaHandle: ex.personaHandle,
   })
+}
+
+/**
+ * How to repeat a finding, as the report prints it: every step as one commented script. Where the evidence lacks a step or
+ * the server gives none, the cited request alone, under the reason. Null when there is neither.
+ */
+export async function reproScriptFor(runId: string, findingId: string, exchangeId?: string, summary?: Exchange): Promise<string | null> {
+  const read = await findingReproductionsAction({ data: { runId, findingId } }).then(
+    ([found]) => found?.reproduction ?? { kind: 'incomplete' as const, why: 'Kovo has no steps on record.' },
+    (e: unknown) => {
+      const reason = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
+      return { kind: 'incomplete' as const, why: `The Kovo server gave no steps: ${reason}` }
+    },
+  )
+  if (read.kind === 'steps') return read.script
+  const one = exchangeId ? await redactedCurlFor(runId, exchangeId, summary) : null
+  return one && `# ${read.why}\n${one}`
 }
 
 /** Inline Copy-as-cURL button sourced from a finding's primary cited exchange (in-button copy→check feedback). */

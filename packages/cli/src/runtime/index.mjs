@@ -3,15 +3,20 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
+import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
-import { recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
+import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
+import { lastEngine, readStarted, startedEngine } from '../stack-started.mjs'
 import { CliError } from '../util.mjs'
+import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
-import { clearMachineOff, isMarkedOff } from './own-machine.mjs'
+import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
 import * as windows from './windows.mjs'
+import { wslenvWithoutPaths } from './windows-host.mjs'
+import { engineInUse } from './reused-docker.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
@@ -19,8 +24,10 @@ export { systemDocker } from './linux.mjs'
 /** Use the CLI's environment and runner for native runtime commands. */
 export function runtimeCommandContext(ctx) {
   return {
-    exec: (command, args, options) =>
-      ctx.runner(command, args, { ...options, env: { ...ctx.env, ...options?.env } }),
+    exec: (command, args, options) => {
+      const env = { ...ctx.env, ...options?.env }
+      return ctx.runner(command, args, { ...options, env: env.WSLENV ? { ...env, WSLENV: wslenvWithoutPaths(env.WSLENV) } : env })
+    },
     log: line => {
       if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
     },
@@ -43,7 +50,7 @@ export function runWindowsPowerShell(ctx, script, options = {}) {
 function hostFor(ctx, interactive) {
   return {
     ...runtimeCommandContext(ctx),
-    fetch: (...args) => globalThis.fetch(...args),
+    fetch: outsideFetch,
     fs,
     env: ctx.env,
     sleep: ctx.sleep,
@@ -77,17 +84,76 @@ export function runtimeFor(ctx, interactive) {
   return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
 }
 
+/**
+ * The Docker that Kovo of this home last ran in, by its record. It asks nothing and starts nothing: what happens to run on this
+ * computer says nothing about where Kovo is. On Linux it is about native Docker: the Kovo VM is a choice of its own (`--runtime`).
+ * @param {{ platform: string, homedir: string }} ctx @param {string} home
+ * @param {() => import('../setup-state.mjs').SetupState} [setup] the caller's, where it has read it; a damaged file says nothing
+ * @returns {import('./last-docker.mjs').LastDocker}
+ */
+export function lastDocker(ctx, home, setup = () => loadSetupState(home, 0)) {
+  const engine = startedEngine(home) ?? setupEngine(home, setup)
+  if (engine === null) return NEVER_RAN
+  if (ctx.platform === 'linux' && machineOf(engine) !== null) return NEVER_RAN
+  if (isKovosEngine(engine)) return OWN_DOCKER
+  const host = readStarted(home)?.host
+  // An older CLI wrote the name of the client that answered, and the user's reaches Kovo's own Docker too.
+  if (ctx.platform === 'linux' && host === undefined && existsSync(linux.linuxPaths(ctx.homedir).manifest)) return NEVER_RAN
+  return { kind: 'users', engine, host: host ?? null }
+}
+
+/**
+ * The Dockers of this computer that Kovo does not run in, and that may hold a Kovo too. It starts none of them. On Linux only the
+ * user's: Kovo's own is a folder that can be read while it is off.
+ * @param {object} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
+ * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
+ */
+export async function otherDockers(ctx, last) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux': {
+      const docker = args => host.exec('docker', args)
+      const users = last.kind === 'own' && (await engineInUse(docker, ctx.homedir)).kind === 'other'
+      return users ? [{ own: false, engine: 'docker', seenHome: home => home, docker }] : []
+    }
+    case 'darwin':
+      return macos.otherDockers({ ...host, homedir }, last)
+    case 'win32':
+      return windows.otherDockers({ ...host, homedir, arch: arch() }, last)
+    default:
+      return []
+  }
+}
+
+/** @param {string} home @param {() => import('../setup-state.mjs').SetupState} setup @returns {string | null} */
+function setupEngine(home, setup) {
+  try {
+    return lastEngine(home, setup())
+  } catch (error) {
+    // Setup says that its file is damaged; every other command works without it.
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
 /** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
 function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
+  const home = resolveHome(ctx)
+  // Read at each call: setup forgets a Docker that is gone, and goes on with the same runtime.
+  const lastOr = runtime => () => {
+    const last = lastDocker(ctx, home)
+    return last.kind === 'none' ? runtime : runtime.stayIn(last)
+  }
   switch (ctx.platform) {
     case 'linux':
-      return linuxRuntime(selectedLinuxEngine(resolveHome(ctx)), { ...host, homedir: ctx.homedir })
+      return linuxRuntime(selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
     case 'darwin':
-      return bind(macos, { ...host, homedir })
+      return ownCleanup(macos, lastOr, { ...host, homedir })
     case 'win32':
-      return bind(windows, { ...host, homedir, arch: arch() })
+      return ownCleanup(windows, lastOr, { ...host, homedir, arch: arch() })
     default:
       throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
   }
@@ -96,11 +162,11 @@ function systemRuntime(ctx, interactive) {
 /**
  * The selected Linux engine: the Kovo VM or native Docker. Cleanup removes both (whichever Kovo installed), so an
  * uninstall after switching engines leaves nothing behind.
- * @param {'vm' | 'native'} engine
+ * @param {'vm' | 'native'} engine @param {() => object} native the runtime of native Docker
  */
-function linuxRuntime(engine, host) {
+function linuxRuntime(engine, host, native) {
   const vm = createVmRuntime(VM_PORTS)
-  const selected = engine === 'vm' ? bind(vm, host) : bind(linux, host)
+  const selected = bind(engine === 'vm' ? () => vm : native, host)
   return {
     ...selected,
     ensureRunning: () => keptUp(host, selected.ensureRunning),
@@ -209,13 +275,50 @@ async function machineRuns(ctx) {
   }
 }
 
+/** @typedef {{ kind: 'mac' | 'windows', host: any }} OwnMachine a machine of Kovo's that an older Kovo let see this computer */
+
+/** @param {string | null} engine @returns {OwnMachine | null} null: an engine that this is not known of */
+function machineOfEngine(ctx, engine) {
+  const host = { ...hostFor(ctx, false), homedir: () => ctx.homedir }
+  if (ctx.platform === 'darwin' && engine === macos.KOVO_ENGINE_SOURCE) return { kind: 'mac', host }
+  if (ctx.platform === 'win32' && engine === 'wsl-kovo') return { kind: 'windows', host: { ...host, arch: arch() } }
+  return null
+}
+
+/**
+ * The folders of this computer that the machine of a running engine sees. `not_checked`: an engine that this is not known of.
+ * @param {string} engine @returns {Promise<import('./shared-folders.mjs').SharedFolders | { kind: 'not_checked' }>}
+ */
+export async function machineFolders(ctx, engine) {
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) return { kind: 'not_checked' }
+  return (machine.kind === 'mac' ? macos : windows).sharedFolders(machine.host)
+}
+
+/** Is the machine of this engine one that an older Kovo set up to share folders? It starts nothing. @param {string | null} engine */
+export async function machineSetToShare(ctx, engine) {
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) return false
+  return machine.kind === 'mac' ? macos.setToShareFolders(machine.host) : windows.setToShare(machine.host)
+}
+
+/** Start the machine {@link machineFolders} finds folders in anew, without them. @param {string} engine */
+export async function closeMachineFolders(ctx, engine) {
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${engine}.`)
+  return (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+}
+
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
 export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
 
 /** Does the stack of this home run in Kovo's machine? The same choice as `engineRuntime` (`../stack-engine.mjs`) makes. */
 function inMachine(ctx, home) {
   if (onSystemDocker(ctx, home)) return false
-  if (ctx.platform !== 'linux') return true
+  if (ctx.platform !== 'linux') {
+    const engine = startedEngine(home)
+    return engine === null || isKovosEngine(engine)
+  }
   const sandbox = recordedSandbox(resolveHome(ctx), 0)
   return sandbox.kind === 'recorded' && sandbox.engine === 'vm'
 }
@@ -226,6 +329,13 @@ function inMachine(ctx, home) {
  * @param {string} home
  */
 export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(ctx, home) && !(await machineRuns(ctx))
+
+/**
+ * Does the machine this Kovo home would run in stand still, whoever stopped it? It starts nothing. Whether the home runs in that
+ * machine at all is the caller's to know on a Mac, where the user's own Docker may have it (`../sandbox-stop.mjs`).
+ * @param {string} home
+ */
+export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
 
 /**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
@@ -286,12 +396,15 @@ export async function retireLinuxVm(ctx) {
   return stopped
 }
 
+/** The cleanup removes what Kovo installed, wherever Kovo runs. @param {typeof macos | typeof windows} runtime */
+const ownCleanup = (runtime, lastOr, host) =>
+  ({ ...bind(lastOr(runtime), host), cleanup: (/** @type {{ purge: boolean }} */ opts) => runtime.cleanup(host, opts) })
+
+/** @param {() => object} runtime the one to use now */
 function bind(runtime, host) {
   return {
-    detect: () => runtime.detect(host),
-    ensureRunning: () => runtime.ensureRunning(host),
-    install: () => runtime.install(host),
-    /** @param {{ purge: boolean }} opts */
-    cleanup: opts => runtime.cleanup(host, opts),
+    detect: async () => runtime().detect(host),
+    ensureRunning: async () => runtime().ensureRunning(host),
+    install: async () => runtime().install(host),
   }
 }

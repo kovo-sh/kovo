@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LabCopyAnswer } from '../src/domain/lab-copies.ts'
-import { listenDisposable, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   NODE,
   SOCKET,
@@ -35,8 +35,10 @@ import {
   expectKind,
   inspect,
   named,
+  pathWithWsl,
   skip,
   stateNow,
+  whileNoCheckpoint,
 } from './helpers/lab-copy-gate-rig.ts'
 
 const REPO = join(import.meta.dirname, '..')
@@ -111,13 +113,13 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     writeFileSync(join(context, 'Dockerfile'), file.join('\n'))
     await docker('build', '--quiet', '--tag', image, context)
     const env = {
-      ...{ PATH: process.env.PATH, HOME: root, KOVO_LAB_COPIES: '1', KOVO_IMAGE: image },
+      ...{ PATH: pathWithWsl(root), HOME: root, KOVO_LAB_COPIES: '1', KOVO_IMAGE: image },
       ...{ KOVO_COMPOSE_PROJECT: tag, KOVO_PORT: String(await freePort()) },
     }
     const ctx = createContext({ env, homedir: root, cwd: root, stderr: () => {} })
-    // This computer's Docker in place of the one in Kovo's own machine.
+    // This computer's Docker in place of the one in Kovo's own machine: a Mac's, since Kovo gives a WSL distro its files by `wsl`.
     ctx.stackRuntime = {
-      engine: 'wsl-kovo',
+      engine: 'Kovo Colima profile',
       dockerArgv: (args: string[]) => ['docker', ...args],
       composeArgv: (args: string[]) => ['docker', 'compose', ...args],
     }
@@ -204,25 +206,16 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     }
   }
 
-  /** A lock that keeps the gate from counting the rows, so the lab stands still for as long as `body` runs. */
-  async function whileStill(body: () => Promise<void>): Promise<void> {
-    const args = ['exec', '-i', db, 'psql', '-U', 'app', '-d', 'app']
-    const { child: psql, killGroup } = spawnDisposable({ defer: () => {} }, 'docker', args)
-    assert.ok(psql.stdin !== null && psql.stdout !== null)
-    try {
-      psql.stdin.write("BEGIN; LOCK TABLE account IN ACCESS EXCLUSIVE MODE; SELECT 'locked';\n")
-      for await (const chunk of psql.stdout) if (String(chunk).includes('locked')) break
+  /** The database cannot finish its checkpoint, so the lab stands still for as long as `body` runs. */
+  const whileStill = (body: () => Promise<void>): Promise<void> =>
+    whileNoCheckpoint(db, async () => {
       let over = false
       const freezing = ask(server, { kind: 'freeze', lab: lab.project }).catch(() => null)
       void freezing.then(() => (over = true))
       await appIs('paused', () => over)
       await body()
       await freezing
-    } finally {
-      psql.stdin.end()
-      await killGroup()
-    }
-  }
+    })
 
   const copied = async (): Promise<Extract<LabCopyAnswer, { kind: 'copied' }>> => {
     const { frozen } = expectKind(await ask(server, { kind: 'freeze', lab: lab.project }), 'frozen')
@@ -317,6 +310,22 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     assert.deepEqual([await named(copy), await copiesNow()], [[], []])
     expectKind(await ask(server, { kind: 'freeze', lab: lab.project }), 'lab_not_recorded')
     assert.deepEqual(await recordLab(engine, home, lab), { kind: 'done' })
+  })
+
+  test('a gate that gives no answer is stopped, and starts again without the lab', async () => {
+    const { copy } = await copied()
+    const started = () => inspect(gate, '{{.State.StartedAt}}')
+    const before = await started()
+    await docker('pause', gate)
+    assert.deepEqual(await takeLabOut(engine, home, lab.project), { kind: 'done' })
+    assert.equal(await stateNow(await idOf(gate)), 'running')
+    assert.notEqual(await started(), before)
+    assert.deepEqual(await named(copy), [])
+    assert.equal(await stateNow(await idOf(app)), 'running')
+    assert.deepEqual(JSON.parse(await docker('exec', gate, 'cat', '/given/labs.json')).labs, [])
+    assert.deepEqual(await recordLab(engine, home, lab), { kind: 'done' })
+    // It takes requests once it has listened again.
+    while ((await docker('logs', gate)).split('"listening"').length < 4) await delay(100)
   })
 
   test('`kovo down` lets a lab go on, removes a copy that still runs, and leaves nothing of the gate', async () => {

@@ -4,6 +4,7 @@
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { innermostCanaryObjectId } from '../../kernel/support/canary-object-custody.ts'
 import { requestPathSegments } from '../../kernel/support/object-address.ts'
@@ -102,6 +103,10 @@ function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
   return isSelected ? 'owner_object' : 'unattested'
 }
 
+/** The browser round's sealed reflection fact; a capsule of another family, or an older one, holds none. */
+const nonceReflectionOf = (s: KernelInputSnapshotV1): NonceReflection =>
+  s.causal === undefined ? 'unattested' : (s.nonceReflection ?? 'unattested')
+
 /** The reading of the reject code itself, for a rejection a kernel oracle judged. */
 function codeRefutationOf(
   s: KernelInputSnapshotV1,
@@ -109,7 +114,7 @@ function codeRefutationOf(
   code: string,
 ): RowRefutation {
   if (cls === 'refuted') {
-    const reading = refutedReadingOf(code, probeSelectionOf(s))
+    const reading = refutedReadingOf(code, probeSelectionOf(s), nonceReflectionOf(s))
     switch (reading) {
       case 'target_safe':
         return { reach: 'own_oracle', alone: true }

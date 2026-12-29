@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import yaml from 'js-yaml'
 import './no-outside-fetch.ts'
 import { fittingEngine } from './windows-command-line.ts'
 
@@ -134,6 +135,8 @@ export interface EgressFakeOptions {
   buildx?: Res
   /** The answer to `docker buildx version` (default: installed). */
   buildxVersion?: Res
+  /** The answer to `docker compose version --short` (default: a new one). */
+  composeVersion?: Res
   /** The answer to `docker buildx inspect --bootstrap <builder>` after a failed build (default: the builder is usable). */
   builderInspect?: Res
   /** The answer to `docker image inspect` of a base image (default: the engine has only what was pulled). */
@@ -194,7 +197,14 @@ function hostWallAnswer(args: string[], options: EgressFakeOptions): Res | null 
     )
   if (verb !== 'run') return null
   if (args.some(arg => arg.endsWith('-kovo-host-check'))) return ok(`${HOST_CHECK_ID}\n`)
-  if (!args.at(-1)?.startsWith('{"gate":')) return null
+  const asked = args.at(-1) ?? ''
+  // Kovo's look at a copy of the app, and its try of the volume of the app's folder: all is as it should be.
+  if (asked.startsWith('["/kovo/app"')) {
+    const files: [string, string | null][] = JSON.parse(asked).slice(1)
+    return ok(JSON.stringify(files.map(([path]) => ({ path, is: 'same', stamp: [] }))))
+  }
+  if (asked.startsWith('{"file":')) return ok()
+  if (!asked.startsWith('{"gate":')) return null
   return ok(`${JSON.stringify({ gate: true, open: options.hostAnswers?.(args[3]) ?? [] })}\n`)
 }
 
@@ -204,6 +214,7 @@ export function withEgressFakes<More extends object>(
 ): Engine & More {
   const calls = options.calls ?? []
   const pulled = new Set<string>()
+  let appVolume = '{}'
   const listening = `${JSON.stringify({ kovoEgress: 'listening', phase: 'build' })}\n`
   return fittingEngine({
     ...engine,
@@ -289,11 +300,22 @@ export function withEgressFakes<More extends object>(
         return mine(ok('true\n'))
       if (cmd === 'ps -q --no-trunc --filter label=com.docker.compose.project')
         return options.labContainers?.() ?? ok()
+      if (args[0] === 'volume' && args.at(-1)?.endsWith('_kovo-app-folder')) {
+        const given = args.flatMap((arg, i) => (args[i - 1] === '--opt' ? [arg.split('=')] : []))
+        if (args[1] === 'create') appVolume = JSON.stringify(Object.fromEntries(given))
+        return mine(ok(args[1] === 'inspect' ? `${appVolume}\n` : ''))
+      }
       const check = hostWallAnswer(args, options)
       if (check !== null) return mine(check)
       return engine.docker(args, opts)
     },
     compose: async (args: string[], opts?: { input?: Buffer }) => {
+      // The lab file as a note, which Compose only parses (`lab-file-reads.mjs`).
+      const given = opts?.input?.toString() ?? ''
+      if (args.includes('config') && given.startsWith('services: { kovo:'))
+        return ok(JSON.stringify(yaml.load(given)))
+      if (args.slice(-2).join(' ') === 'version --short')
+        return options.composeVersion ?? ok('5.8.1\n')
       if (startsBuildGate(args)) {
         options.buildGates?.push(composedGate(JSON.parse(opts?.input?.toString() ?? '{}')))
         calls.push(args)

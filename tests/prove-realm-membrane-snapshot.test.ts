@@ -25,6 +25,10 @@ import {
   buildProveSandboxGlobals,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import {
+  NO_REALM_HANDLES,
+  snapshotRealmInput,
+} from '../src/server/verify/coding-prove/prove-realm-snapshot.ts'
 import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -281,9 +285,17 @@ describe('prove realm membrane snapshot: the host normalizer never runs traps or
     const shared = { k: 'v' }
     const cyclic: Record<string, unknown> = { shared, again: shared }
     cyclic['self'] = cyclic
-    const out = normalizeProveHttpCall('alice', '/x', { json: cyclic }).req.json as typeof cyclic
+    const fail = (problem: string) => new Error(problem)
+    const out = snapshotRealmInput(cyclic, 'args', NO_REALM_HANDLES, fail) as typeof cyclic
     assert.equal(out['self'], out, 'cycles survive the snapshot')
     assert.equal(out['shared'], out['again'], 'shared references stay shared')
+    const sent = normalizeProveHttpCall('alice', '/x', { json: { shared, again: shared } }).req
+      .json as typeof cyclic
+    assert.equal(sent['shared'], sent['again'], 'a json body keeps shared references shared')
+    misuse(
+      () => normalizeProveHttpCall('alice', '/x', { json: cyclic }),
+      /"json" is not JSON-serializable \(cyclic value\)/,
+    )
   })
 
   it('byte bodies and URLSearchParams carriers snapshot unchanged', () => {

@@ -52,7 +52,6 @@ import {
   discoverSqliteFiles,
   resolveSqlitePaths,
   sqliteCandidateFiles,
-  SQLITE_FILE_EXTENSIONS,
 } from './lab-db-discovery.ts'
 import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.ts'
 import {
@@ -79,6 +78,7 @@ import {
   resolveIdentities,
 } from './lab-db-plant-identity.ts'
 import { anchorTargets, plantOwnedWaves } from './lab-db-plant-targets.ts'
+import { sqliteFilesNamedIn } from './lab-sqlite-places.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Container engine whose compose labels name the lab project (both reached through the docker-compatible CLI). */
@@ -324,46 +324,6 @@ async function composeContainers(
   return { listed: ids.size, metas, anchored, gaps: [...unread, ...gaps] }
 }
 
-/** An env value naming a SQLite file by URL scheme (`sqlite:` / `sqlite3:` / `file:`), resolved against the workdir. */
-function sqliteUrlFile(value: string, workdir: string): string | null {
-  // @syntactic-regex: rfc RFC 8089 / RFC 3986 scheme + hier-part of a SQLite file URL — not a semantic classifier.
-  const match = /^(?:sqlite3?|file):(?:\/\/)?([^?#]+)/.exec(value.trim())
-  const path = match?.[1]
-  return path === undefined || path.length === 0 ? null : posix.resolve(workdir, path)
-}
-
-/** The SQLite engine token: the scheme of a SQLite DSN, and the bare driver value apps name it by. */
-const isSqliteToken = (value: string): boolean => {
-  const token = value.trim().toLowerCase()
-  return token === 'sqlite' || token === 'sqlite3'
-}
-
-/** A bare absolute filesystem path (not a URL, not a `:`-joined path list). */
-const bareAbsolutePath = (value: string): string | null =>
-  value.startsWith('/') && value.length > 1 && !value.includes(':') && value.trim() === value
-    ? posix.normalize(value)
-    : null
-
-/**
- * SQLite files a container's env names: every SQLite / `file:` URL, plus bare absolute paths when the env declares the
- * SQLite engine (a value that is the bare engine token) or the path carries a SQLite file extension. Over-approximation
- * is safe: introspection opens each `-readonly` and only a real SQLite catalog counts.
- */
-function sqliteFiles(meta: ContainerMeta): string[] {
-  const values = [...meta.env.values()]
-  const declared = values.some(isSqliteToken)
-  const files = new Set<string>()
-  for (const value of values) {
-    const url = sqliteUrlFile(value, meta.workdir)
-    const bare = url === null ? bareAbsolutePath(value) : null
-    const ext = bare === null ? '' : posix.extname(bare).slice(1)
-    if (url !== null) files.add(url)
-    else if (bare !== null && (declared || SQLITE_FILE_EXTENSIONS.includes(ext.toLowerCase())))
-      files.add(bare)
-  }
-  return [...files].sort()
-}
-
 /**
  * Every DB connection a lab container's metadata names, plus the SQLite files found in its writable mounts / working
  * directory (env placeholder paths resolve against those); a MySQL / MariaDB server whose env names no database yields
@@ -404,7 +364,10 @@ export async function candidateConnections(
   const unsearchable = (found.kind === 'files' ? found.unsearchable : []).map(
     dir => `sqlite discovery@${at}: unsearchable ${dir}`,
   )
-  const sqlite = resolveSqlitePaths(sqliteFiles(meta), found.kind === 'files' ? found.files : [])
+  const sqlite = resolveSqlitePaths(
+    sqliteFilesNamedIn(meta.env, meta.workdir),
+    found.kind === 'files' ? found.files : [],
+  )
   for (const path of sqlite.unresolved)
     gaps.push(dbUnreachable(`sqlite@${at}: unresolved placeholder path ${path}`))
   for (const file of await sqliteCandidateFiles(meta.id, sqlite.files, exec, signal))

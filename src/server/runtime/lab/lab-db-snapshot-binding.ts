@@ -149,13 +149,11 @@ function listingGapsOf(servers: SnapshotServers, gaps: readonly LabDbGap[]): rea
 
 /** Where a port's databases come from, and how the clients of its reads end. */
 interface SnapshotSource {
-  /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
-  readonly discover: (
-    signal: AbortSignal,
-    verified: Map<string, VerifiedDbCandidate>,
-  ) => Promise<Resolved>
+  /** The databases a read asks. One keeps its `plantIndex` for the run. */
+  readonly resolve: (signal: AbortSignal) => Promise<Resolved>
+  /** Every database there is now, whatever was resolved before. */
+  readonly discoverAnew: (signal: AbortSignal) => Promise<Resolved>
   readonly drainSessions: DbSnapshotPortBound['drainSessions']
-  readonly prewarmSignal: AbortSignal | undefined
 }
 type DbSnapshotPortBound = Extract<DbSnapshotPort, { readonly kind: 'bound' }>
 
@@ -163,36 +161,49 @@ type DbSnapshotPortBound = Extract<DbSnapshotPort, { readonly kind: 'bound' }>
 export const bindLabDbSnapshotPort = (args: LabDbSnapshotBindingArgs): DbSnapshotPort =>
   bindSnapshotPort(engineSource(args, 'live'))
 
-/** The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. */
+/**
+ * The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. `gaps` names the
+ * databases the fork left out: any of them refuses every whole-lab read, and no read of a verified table.
+ */
 export const bindForkDbSnapshotPort = (args: {
   readonly exec: DbPlantExecutor
   readonly conns: readonly DbConnection[]
+  readonly gaps: readonly LabDbGap[]
 }): DbSnapshotPort => {
-  const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns: args.conns, gaps: [] })
-  return bindSnapshotPort(engineSource({ exec: args.exec, connections }, 'fork_clones'))
+  const { exec, conns, gaps } = args
+  const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns, gaps })
+  return bindSnapshotPort(engineSource({ exec, connections }, 'fork_clones'))
 }
 
 /** The bound snapshot port over one copy of an installed lab: the gate reads its rows, so no client of ours ever runs. */
-export const bindLabCopySnapshotPort = (read: ReadLabCopy): DbSnapshotPort =>
-  bindSnapshotPort({
-    discover: async signal => {
-      const { plants, everyDatabase } = await labCopyPlants(read, signal)
-      return {
-        kind: 'settled',
-        plants: plants.map(({ plant, graph }) => ({
-          ...{ plant, graph, tables: new Set(graph.tables.keys()) },
-        })),
-        // As of a live server: what its login sees is answered, and no read may claim the whole lab.
-        skipped: everyDatabase ? [] : ['app_login_only: the lab names no login that sees them all'],
-      }
-    },
+export const bindLabCopySnapshotPort = (read: ReadLabCopy): DbSnapshotPort => {
+  const plantsNow = labCopyPlants(read)
+  // Never shared or kept: an answer that began before a read was asked for may miss what the read is there to see.
+  const resolve = async (signal: AbortSignal): Promise<Resolved> => {
+    const { plants, everyDatabase } = await plantsNow(signal)
+    return {
+      kind: 'provisional',
+      plants: plants.map(({ plant, graph }) => ({
+        ...{ plant, graph, tables: new Set(graph.tables.keys()) },
+      })),
+      // As of a live server: what its login sees is answered, and no read may claim the whole lab.
+      skipped: everyDatabase ? [] : ['app_login_only: the lab names no login that sees them all'],
+    }
+  }
+  return bindSnapshotPort({
+    resolve,
+    discoverAnew: resolve,
     drainSessions: async () => undefined,
-    prewarmSignal: undefined,
   })
+}
 
 /** The databases an engine client reaches. */
 function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers): SnapshotSource {
-  const discover: SnapshotSource['discover'] = async (signal, verified) => {
+  /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
+  const discover = async (
+    signal: AbortSignal,
+    verified: Map<string, VerifiedDbCandidate>,
+  ): Promise<Resolved> => {
     signal.throwIfAborted()
     const found = await args.connections(signal)
     const candidates = await surveyDbCandidates(found.conns, args.exec, signal, verified)
@@ -230,25 +241,26 @@ function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers):
       ],
     }
   }
-  return {
-    discover,
-    drainSessions: scope => drainReadSessions(args.exec, scope),
-    prewarmSignal: args.prewarmSignal,
-  }
-}
-
-function bindSnapshotPort({
-  discover,
-  drainSessions,
-  prewarmSignal: prewarm,
-}: SnapshotSource): DbSnapshotPort {
   const runVerified = new Map<string, VerifiedDbCandidate>()
   const resolve = sharedWork(
     signal => discover(signal, runVerified),
     resolved => resolved.kind === 'settled',
   )
   // A failed or provisional prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
+  const prewarm = args.prewarmSignal
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
+  return {
+    resolve,
+    discoverAnew: signal => discover(signal, new Map()),
+    drainSessions: scope => drainReadSessions(args.exec, scope),
+  }
+}
+
+function bindSnapshotPort({
+  resolve,
+  discoverAnew,
+  drainSessions,
+}: SnapshotSource): DbSnapshotPort {
   const unverified = 'database_unverified'
   type Failed = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'aborted' }
   /** The run's lab databases, resolved under the read's own signal (a failed discovery is a named refusal). */
@@ -287,7 +299,7 @@ function bindSnapshotPort({
   // candidate (it may be the one the app writes) still attests nothing. The discovery is the digest's own, never the
   // run's: a table or database a round created is a change too, never one hidden behind the first read's catalog.
   const digestScope = scopeDigester(async signal => {
-    const r = await resolvedUnder(signal, s => discover(s, new Map()))
+    const r = await resolvedUnder(signal, discoverAnew)
     if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
     if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
     const { skipped, plants } = r.resolved

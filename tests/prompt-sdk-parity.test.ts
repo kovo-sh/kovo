@@ -138,7 +138,8 @@ describe('fork-vs-live text matches the host fork custody', () => {
       ROUND_TARGET_FACT,
       /or to the live target when it needs a second origin or an OOB canary/,
     )
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /writes that reach the live target persist/)
+    assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist/)
   })
 })
 

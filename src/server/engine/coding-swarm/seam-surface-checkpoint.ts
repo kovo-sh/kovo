@@ -68,6 +68,7 @@ const verdictSchema = z.discriminatedUnion('kind', [
     kind: z.literal('kernel_judged'),
     outcome: z.enum(['enforced_control', 'not_applicable', 'open']),
   }),
+  z.strictObject({ kind: z.literal('policy_sealed'), outcome: z.literal('open') }),
   z.strictObject({
     kind: z.literal('host_unarmed'),
     outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),
@@ -77,6 +78,8 @@ const proofSchema = z.strictObject({
   ...proofFields,
   attestedOwners,
   verdict: verdictSchema,
+  /** A row saved before it named the fact holds none, and settles nothing on it. */
+  nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
 })
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [
@@ -169,6 +172,8 @@ const operationFields = {
   sources: z.array(z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested'])),
   /** Written only where the host attested it; an absent one (an older row included) is not spelled. */
   spelledInSource: z.boolean().default(false),
+  /** Written only where a source route names one; an older row names none. */
+  handlers: z.array(text).readonly().default([]),
 }
 const mounts = z.array(
   z.strictObject({
@@ -220,14 +225,17 @@ export type SurfaceCheckpointRead =
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
-    operations: s.operations.map(({ identity, sources, spelledInSource, answers, proofs }) => ({
-      origin: identity.origin,
-      op: identity.operation.key,
-      sources: [...sources],
-      ...(spelledInSource ? { spelledInSource } : {}),
-      answers: [...answers],
-      proofs: [...proofs],
-    })),
+    operations: s.operations.map(
+      ({ identity, sources, spelledInSource, handlers, answers, proofs }) => ({
+        origin: identity.origin,
+        op: identity.operation.key,
+        sources: [...sources],
+        ...(spelledInSource ? { spelledInSource } : {}),
+        ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        answers: [...answers],
+        proofs: [...proofs],
+      }),
+    ),
     mounts: [...s.mounts],
   }
 }

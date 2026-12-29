@@ -3,18 +3,20 @@
 import { accessSync, constants, lstatSync, readFileSync, statSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
-import { runtimeCommandContext, runWindowsPowerShell } from './runtime/index.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { lastDocker, runtimeCommandContext, runWindowsPowerShell } from './runtime/index.mjs'
 import { isOurPid } from './runtime/linux-engine.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
 import { livePid, vmPaths } from './runtime/linux-vm.mjs'
-import { KOVO_ENGINE_SOURCE, macPaths } from './runtime/macos.mjs'
+import { macPaths } from './runtime/macos.mjs'
 import { DISTRO } from './runtime/windows.mjs'
 import { linuxEngine, loadSetupState } from './setup-state.mjs'
-import { startedEngine } from './stack-started.mjs'
+import { lastEngine } from './stack-started.mjs'
 import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
+ * @typedef {import('./runtime/last-docker.mjs').LastDocker} LastDocker
  * @typedef {{ kind: 'gone', what: string } | { kind: 'programs_gone' } | { kind: 'disk_left' }
  *   | { kind: 'reused_down', cause: string, fix: string } | { kind: 'kept', reason: string }} SandboxLeft
  *   `gone`: proven, `what` says so in words that start a sentence. `programs_gone`: the sandbox and its data are there, and
@@ -139,58 +141,85 @@ if (-not $docker) { $docker = 'none' }
 const answer = (result, name) =>
   (result.code === 0 && new RegExp(`^${name}=(.+?)\\s*$`, 'm').exec(result.stdout)?.[1]) || null
 
-/** What a look for a Docker that Kovo did not install found. @param {object} ctx @param {string | null} docker @returns {SandboxLeft} */
-function reusedLeft(ctx, docker) {
-  const last = 'If you removed that Docker for good, `kovo setup --reset --json` sets Kovo up from the start.'
+/**
+ * What a look for a Docker that Kovo did not install found.
+ * @param {object} ctx @param {string | null} docker @param {LastDocker} last @returns {SandboxLeft}
+ */
+function reusedLeft(ctx, docker, last) {
+  const removed = 'If you removed that Docker for good, `kovo setup --reset --json` sets Kovo up from the start.'
   /** @param {string} which @param {string} start @returns {SandboxLeft} */
   const down = (which, start) =>
-    ({ kind: 'reused_down', cause: `Kovo runs in ${which}, and it does not answer`, fix: `${start}, ${AGAIN}. ${last}` })
-  if (ctx.env.DOCKER_HOST?.trim()) return down('the Docker that DOCKER_HOST names', 'Start it')
+    ({ kind: 'reused_down', cause: `Kovo runs in ${which}, and it does not answer`, fix: `${start}, ${AGAIN}. ${removed}` })
+  const host = last.kind === 'users' ? last.host : null
+  // The record knows better than DOCKER_HOST, which may name another Docker by now. A socket is of a Docker on this computer.
+  if (host !== null && !host.startsWith('unix://')) return down(`the Docker at ${redactText(host)}`, 'Start it')
+  if (host === null && ctx.env.DOCKER_HOST?.trim()) return down('the Docker that DOCKER_HOST names', 'Start it')
   if (docker === null) return down('a Docker that was already on this computer', 'Start it')
   if (docker !== 'none') return down(`the Docker that was already on this computer (${docker})`, 'Start Docker')
   return { kind: 'gone', what: 'The Docker that Kovo used is no longer on this computer' }
 }
 
-/** @param {object} ctx @param {boolean} reused @returns {Promise<SandboxLeft>} */
-async function windowsLeft(ctx, reused) {
+/**
+ * The user's Docker that Kovo ran in is gone, and Kovo's own sandbox from before that is there. It may hold older data, so using it
+ * is the user's choice.
+ * @param {string} gone a clause that starts a sentence @param {string} sandbox what is left, as one
+ */
+const olderSandbox = (gone, sandbox) =>
+  kept(`${gone}. ${sandbox}. To set Kovo up from the start on that older data, run \`kovo setup --reset --json\`.`)
+
+/** @param {object} ctx @param {LastDocker} last @returns {Promise<SandboxLeft>} */
+async function windowsLeft(ctx, last) {
   const probe = await runWindowsPowerShell(ctx, FIND_SANDBOX_PS, { timeoutMs: PROBE_TIMEOUT_MS })
   // A new distro goes into this folder, whichever sandbox was lost: a disk in it is never written over.
   const disk = join(ctx.homedir, '.kovo', 'wsl', 'ext4.vhdx')
   const found = look(ctx.homedir, disk)
   const distro = answer(probe, 'KOVO_DISTRO')
+  const users = last.kind === 'own' ? GONE : reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'), last)
+  if (last.kind === 'users' && users.kind !== 'gone') return users
+  if (last.kind === 'users' && distro !== 'none')
+    return olderSandbox(users.what, "Kovo's own WSL distro, which it used before that, is still on this computer")
   if (distro !== 'none') {
     const what = distro === null ? 'Kovo could not check whether its WSL distro is still there' : "Kovo's WSL distro is still there, but WSL does not answer"
     return kept(`${what}, so setup installed nothing. Run setup again; if it says the same, restart Windows first.`)
   }
   if (found === 'unknown') return unreadable(disk)
   if (found === 'present') {
-    if (!reused) return DISK_LEFT
+    if (last.kind === 'own') return DISK_LEFT
     // Kovo ran somewhere else last, so this disk holds older data: using it is the user's choice.
     return kept(`Windows no longer lists Kovo's WSL distro, but its disk is still at ${disk}, so setup installed nothing over it. ` +
-      `To use it again, run \`wsl --import-in-place ${DISTRO} "${disk}"\` (needs WSL). If you do not need its data, delete that file. ` +
-      'After either one, run setup again.')
+      `To use it again, run \`wsl --import-in-place ${DISTRO} "${disk}"\` (needs WSL), then \`kovo setup --reset --json\`. ` +
+      'If you do not need its data, delete that file, then run setup again.')
   }
-  return reused ? reusedLeft(ctx, answer(probe, 'KOVO_DOCKER')) : GONE
+  return users
 }
 
-/** @param {object} ctx @returns {Promise<SandboxLeft>} the Docker on Linux or macOS that Kovo did not install */
-async function posixReusedLeft(ctx) {
+/** @param {object} ctx @param {LastDocker} last @returns {Promise<SandboxLeft>} the Docker on Linux or macOS that Kovo did not install */
+async function posixReusedLeft(ctx, last) {
   const probe = await runtimeCommandContext(ctx).exec('sh', ['-c', FIND_DOCKER_SH, 'sh', ctx.homedir], { timeoutMs: PROBE_TIMEOUT_MS })
-  return reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'))
+  return reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'), last)
 }
 
 /**
- * Kovo ran in a Docker it did not install, and that does not answer.
- * @param {object} ctx @param {SandboxLeft} own what is left of Kovo's own Docker @returns {Promise<SandboxLeft>}
+ * Kovo ran in a Docker it did not install, and that does not answer. Without a record that says so for sure (`lastDocker`), Kovo's own
+ * Docker counts while its programs are there.
+ * @param {object} ctx @param {SandboxLeft} own what is left of Kovo's own Docker @param {LastDocker} last @returns {Promise<SandboxLeft>}
  */
-async function reusedOrOwn(ctx, own) {
+async function reusedOrOwn(ctx, own, last) {
   const { manifest, dataRoot } = linuxPaths(ctx.homedir)
-  if (own.kind !== 'gone' && (own.kind !== 'programs_gone' || look(ctx.homedir, manifest) === 'present')) return own
-  const left = await posixReusedLeft(ctx)
+  const installed = own.kind !== 'gone' && (own.kind !== 'programs_gone' || look(ctx.homedir, manifest) === 'present')
+  if (installed && last.kind !== 'users') return own
+  const left = await posixReusedLeft(ctx, last)
   if (own.kind === 'gone' || left.kind !== 'gone') return left
-  // This data is from before Kovo moved to the other Docker: using it is the user's choice.
-  return kept(`${left.what}. Kovo's own Docker, which it used before that, is no longer installed, but its data is still in ${dataRoot}. ` +
-    'To set Kovo up from the start on that older data, run `kovo setup --reset --json`.')
+  return olderSandbox(left.what, `The data of Kovo's own Docker, which it used before that, is still in ${dataRoot}`)
+}
+
+/** {@link reusedOrOwn} on a Mac. @param {object} ctx @param {LastDocker} last @returns {Promise<SandboxLeft>} */
+async function macReusedLeft(ctx, last) {
+  const left = await posixReusedLeft(ctx, last)
+  const own = colimaLeft(ctx)
+  if (left.kind !== 'gone' || own.kind === 'gone') return left
+  if (own.kind === 'kept') return own
+  return olderSandbox(left.what, "Kovo's own virtual machine, which it used before that, is still on this computer")
 }
 
 /** Kovo's Colima VM: `colima start` attaches whatever is left of the profile, so only its programs are ever new. */
@@ -203,36 +232,41 @@ function colimaLeft(ctx) {
 }
 
 /**
- * The engine Kovo ran on last; null when none is recorded. Kovo may have moved since the sandbox step, e.g. to a Docker
- * Desktop installed later.
- * @param {string} home @param {SetupState} state @returns {string | null}
- */
-export const lastEngine = (home, state) =>
-  startedEngine(home) ?? (state.steps.runtime.status === 'done' ? state.steps.runtime.details.engine : null)
-
-/**
  * What is left of the sandbox that last ran Kovo.
  * @param {object} ctx @param {string} home @param {SetupState} state @returns {Promise<SandboxLeft>}
  */
 export async function sandboxLeft(ctx, home, state) {
-  const engine = lastEngine(home, state)
+  const last = lastDocker(ctx, home, () => state)
   switch (ctx.platform) {
     case 'linux': {
       if (linuxEngine(state) === 'vm') return vmLeft(ctx)
       const own = await rootlessLeft(ctx)
-      if (engine === 'kovo-rootless-docker') return own
+      if (last.kind === 'own') return own
       // The reused Docker answers: only its compose is missing, which the install adds.
       const info = await runtimeCommandContext(ctx).exec('docker', ['info'], { timeoutMs: PROBE_TIMEOUT_MS })
       if (info.code === 0) return PROGRAMS_GONE
-      return reusedOrOwn(ctx, own)
+      return reusedOrOwn(ctx, own, last)
     }
     case 'darwin':
-      return engine === KOVO_ENGINE_SOURCE ? colimaLeft(ctx) : posixReusedLeft(ctx)
+      return last.kind === 'own' ? colimaLeft(ctx) : macReusedLeft(ctx, last)
     case 'win32':
-      return windowsLeft(ctx, engine !== 'wsl-kovo')
+      return windowsLeft(ctx, last)
     default:
       throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
   }
+}
+
+/**
+ * Is the user's Docker that Kovo last ran in no longer on this computer, and what Kovo had there with it? Then an uninstall has
+ * nothing to stop. @param {object} ctx @param {string} home @returns {Promise<boolean>}
+ */
+export async function usersDockerGone(ctx, home) {
+  const state = loadSetupState(home, ctx.now())
+  const last = lastDocker(ctx, home, () => state)
+  if (last.kind !== 'users' || (ctx.platform === 'linux' && linuxEngine(state) === 'vm')) return false
+  if (ctx.platform !== 'win32') return (await posixReusedLeft(ctx, last)).kind === 'gone'
+  const probe = await runWindowsPowerShell(ctx, FIND_SANDBOX_PS, { timeoutMs: PROBE_TIMEOUT_MS })
+  return reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'), last).kind === 'gone'
 }
 
 /**

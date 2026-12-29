@@ -1,12 +1,15 @@
 // The life of Kovo's WSL distro: finding the disk of an earlier one and registering it again, provisioning, starting, and copying
 // a Windows-side repo into it. `windows.mjs` downloads and imports a new one.
 import { createHash } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
+import { copiedAmount } from '../copied-amount.mjs'
 import { folderPlace, placeRefusal } from '../folder-place.mjs'
 import { MERGE_NEXT, mergeContainer, mergeProgram } from '../lab-copy.mjs'
 import { knownAmount } from '../terminal-progress.mjs'
 import { hideDistro } from './windows-desktop.mjs'
-import { dockerdFailedMarker, ensureDistroDockerd, feedWhole, toWslPath, wslRuntime } from './windows-engine.mjs'
+import { dockerdFailedMarker, ensureDistroDockerd, wslRuntime } from './windows-engine.mjs'
+import { feedDistro, forgetGiven } from './windows-files.mjs'
+import { shareNothing } from './windows-folders.mjs'
 import {
   ASSETS, blocked, DISTRO, distroDir, distroDisk, kovoDir, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
 } from './windows-host.mjs'
@@ -42,7 +45,7 @@ export async function adoptDistro(ctx) {
 
 /** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
 async function startAdopted(ctx) {
-  // provision.sh writes this line last. Running the script again on a distro with data changes none of the data.
+  // share-nothing.sh writes this line last, as provision.sh of an older Kovo did. Running the script again on a distro with data changes none of the data.
   const provisioned = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'grep', '-q', '^appendWindowsPath', '/etc/wsl.conf'])
   if (provisioned.code !== 0) return provisionDistro(ctx, { title: 'Retry Kovo setup', command: RESUME_COMMAND })
   return startDistro(ctx)
@@ -71,6 +74,7 @@ const APK_PROGRESS = /^(\d+)\/(\d+)( \w+)?$/
 
 /** @param {RuntimeCtx} ctx @param {Remediation} fix what to do when it fails @returns {Promise<InstallResult>} */
 export async function provisionDistro(ctx, fix) {
+  forgetGiven()
   const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
   const label = 'installing Docker in the sandbox'
   tellPart(ctx, 2, label)
@@ -82,7 +86,9 @@ export async function provisionDistro(ctx, fix) {
   if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
     return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [fix])
   }
-  // Restart the distro so the wsl.conf written by provisioning takes effect.
+  const closed = await shareNothing(ctx)
+  if (closed.kind === 'failed') return blocked(`The settings of the kovo distro could not be written: ${closed.reason}`, [fix])
+  // The settings take effect with a restart: Docker starts for the first time in a distro without the drives of Windows.
   await run(ctx, 'wsl', ['--terminate', DISTRO])
   return startDistro(ctx)
 }
@@ -127,15 +133,18 @@ async function restoreExecBits(ctx, winPath, distroPath) {
   return { kind: 'restored', files: files.length }
 }
 
+/** Installed packages: the lab installs its own, for Linux. */
+const NOT_COPIED = 'node_modules'
+
 /**
- * Copy a Windows-side repo into the distro (reading C: from inside WSL is ~15x slower). Windows' bundled
- * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks. Windows files carry no
- * executable bit, so the ones git records are set again. The archive is unpacked beside the copy the engine reads and then
- * merged into it (`lab-copy.mjs`): containers may be running on that copy, and what the lab wrote there stays.
+ * Copy a Windows-side repo into the distro. Windows' bundled tar.exe packs the tree, and its output goes straight to busybox tar in the
+ * distro: the archive is written nowhere. Windows files carry no executable bit, so the ones git records are set again. The files are
+ * unpacked beside the copy the engine reads and then merged into it (`lab-copy.mjs`): containers may be running on that copy, and what
+ * the lab wrote there stays. A pack that breaks off never gets there.
  * @param {RuntimeCtx} ctx @param {string} winPath
  * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode,
  *   onAmount?: (amount: import('./windows-host.mjs').Amount | null) => void }} merge `image`: the Kovo server image, already in the
- *   distro; `onAmount` hears how much of the packed repo is unpacked there
+ *   distro; `onAmount` hears how much of what is in the files is on its way there, once it is known how much that is
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
 export async function importRepo(ctx, winPath, merge) {
@@ -160,15 +169,12 @@ export async function importRepo(ctx, winPath, merge) {
     const prep = await inDistro(step)
     if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro (${step[0]}): ${wslFailure(prep)}`)
   }
-  // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Windows' tar.exe writes an archive
-  // under ~/.kovo with Node quoting each argv entry, and busybox tar unpacks it via `--exec` (no Linux shell).
-  const archive = join(kovoDir(ctx), 'run', `repo-import-${id}.tar`)
-  await ctx.fs.mkdir(dirname(archive), { recursive: true })
+  // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Node quotes each argv entry.
+  const args = ['-cf', '-', `--exclude=${NOT_COPIED}`, '-C', trimmed, '.']
+  const pack = { kind: /** @type {const} */ ('command'), command: 'tar.exe', args }
+  const amount = copiedAmount(trimmed, NOT_COPIED, onAmount)
   try {
-    const pack = await run(ctx, 'tar.exe', ['-cf', archive, '--exclude=node_modules', '-C', trimmed, '.'])
-    if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
-    const unpack = await feedWhole(ctx, toWslPath(archive), ['tar', '-xf', '-', '-C', next], onAmount)
-    onAmount(null)
+    const unpack = await feedDistro(ctx, pack, ['tar', '-xf', '-', '-C', next], amount.onPiece).finally(amount.end)
     if (unpack.code !== 0) {
       return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
     }
@@ -180,7 +186,6 @@ export async function importRepo(ctx, winPath, merge) {
       return blocked(`Updating the copy of the app in the distro failed (code ${merged.code}): ${wslFailure(merged).slice(-400)}`)
     }
   } finally {
-    await ctx.fs.rm(archive, { recursive: true, force: true })
     const cleared = await inDistro(['rm', '-rf', next])
     if (cleared.code !== 0) ctx.log(`windows: ${next} is left over: ${wslFailure(cleared)}`)
   }

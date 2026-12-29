@@ -3,10 +3,11 @@
  * derivation, events, run activity, cascade-aware `deleteRun`, assignment/worker state, LLM spend,
  * inventory recording, and run tenant binding.
  */
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import type { LlmReservation } from '../../core/ports/llm-spend.ts'
 import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import * as tables from '../schema.ts'
 import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
@@ -277,14 +278,74 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   // --- Budget & Spend Tracking ---
 
-  recordLlmSpend(runId: string, delta: { usd?: number; tokens?: number; turns?: number }) {
+  /**
+   * Whether the budget still stops the run: a limit is reached, or the run was paused because what was left could not pay
+   * for its next model call and the USD budget was not raised since.
+   */
+  budgetStillExceeded(run: Run): boolean {
+    if (run.spentUsd >= run.budgetUsd) return true
+    if (run.budgetRequests > 0 && run.spentRequests >= run.budgetRequests) return true
+    if (run.status !== 'budget_paused') return false
+    const paused = this.session.db
+      .select({ detail: tables.events.detail })
+      .from(tables.events)
+      .where(and(eq(tables.events.runId, run.id), eq(tables.events.kind, 'run.budget_paused')))
+      .orderBy(desc(tables.events.id))
+      .limit(1)
+      .get()
+    const detail = paused?.detail as { limit?: unknown; budgetUsd?: unknown } | null | undefined
+    return detail?.limit === 'usd' && run.budgetUsd <= Number(detail.budgetUsd)
+  }
+
+  /**
+   * Set `usd` aside for one model call, in one statement: `spent + reserved` never passes the budget less `keepUsd`, the
+   * money this caller must leave for others.
+   */
+  reserveLlmSpend(runId: string, usd: number, keepUsd = 0): LlmReservation {
+    const { spentUsd, reservedUsd, budgetUsd } = tables.runs
+    const reserved = this.session.db
+      .update(tables.runs)
+      .set({ reservedUsd: sql`${reservedUsd} + ${usd}` })
+      .where(
+        and(
+          eq(tables.runs.id, runId),
+          sql`${spentUsd} + ${reservedUsd} + ${usd} + ${keepUsd} <= ${budgetUsd}`,
+        ),
+      )
+      .returning({ id: tables.runs.id })
+      .get()
+    if (reserved) return { kind: 'reserved' }
+    const run = this.run(runId)
+    return {
+      kind: 'over_budget',
+      spentUsd: run.spentUsd,
+      reservedUsd: run.reservedUsd,
+      budgetUsd: run.budgetUsd,
+    }
+  }
+
+  /** Charge the run; `releaseUsd` of what was set aside goes back in the same write. `judgingUsd` is part of `usd`. */
+  recordLlmSpend(
+    runId: string,
+    delta: {
+      usd?: number
+      judgingUsd?: number
+      tokens?: number
+      turns?: number
+      releaseUsd?: number
+    },
+  ) {
     const usd = Math.max(0, delta.usd ?? 0)
+    const judgingUsd = Math.max(0, delta.judgingUsd ?? 0)
+    const releaseUsd = Math.max(0, delta.releaseUsd ?? 0)
     const tokens = Math.max(0, Math.round(delta.tokens ?? 0))
     const turns = Math.max(0, Math.round(delta.turns ?? 0))
     return this.session.db
       .update(tables.runs)
       .set({
         spentUsd: sql`${tables.runs.spentUsd} + ${usd}`,
+        judgingUsd: sql`${tables.runs.judgingUsd} + ${judgingUsd}`,
+        reservedUsd: sql`max(0, ${tables.runs.reservedUsd} - ${releaseUsd})`,
         spentTokens: sql`${tables.runs.spentTokens} + ${tokens}`,
         turnsUsed: sql`${tables.runs.turnsUsed} + ${turns}`,
       })

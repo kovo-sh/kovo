@@ -19,10 +19,7 @@
  * script-supplied class never skips stored writer / viewer separation.
  */
 import { randomBytes } from 'node:crypto'
-import type {
-  ProofScriptInput,
-  RuntimeBrowserSubresources,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   browserExecVulnClassOf,
   buildBrowserExecCausalRequest,
@@ -87,18 +84,22 @@ import {
   liveWitnessNavigationsOf,
   recordLiveNavigations,
 } from './prove-browser-exec-live-witness.ts'
+import {
+  kernelReasonFacts,
+  probeNonceReflectionOf,
+  recordNavigationSubresources,
+} from './prove-browser-exec-reason-facts.ts'
+import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
   CLEAN_TWIN_TAG,
   executingPageOf,
-  inertControlReject,
   manualOrPrewriteTwin,
   observedLiveRecordOf,
   pageOf,
   prewriteTwinForProbe,
   prewriteTwinOfControl,
   probeHydrationUnsettledHint,
-  reflectedInertControlOf,
   samePage,
   sameWireDocument,
   silenceUnobserved,
@@ -107,56 +108,13 @@ import {
   sweptRecordOf,
   twinHydrationUnsettledHint,
   unarmedBrowserExecHint,
+  type InertControlReject,
   type Page,
   type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
 
 /** Role tag of the judged navigation, beside `CLEAN_TWIN_TAG` (the documented `kovo.http` role vocabulary). */
 const PROBE_TAG = 'probe'
-
-/**
- * Passive subresource gate facts of each recorded navigation (keyed by its frozen round record, so they live and die
- * with the round's `browserAttestations`).
- */
-const navigationSubresources = new WeakMap<BrowserAttestationRecord, RuntimeBrowserSubresources>()
-
-/**
- * Raw host facts of the probe page's subresources: the parsed document's size, every origin a subrequest was refused
- * to (a refused `<script src>` / stylesheet never ran, so a widget it initialises never rendered the sink) and the
- * pinned third-party code that did run. Empty when the port reported none.
- */
-function subresourceFacts(probe: BrowserAttestationRecord): string {
-  const facts = navigationSubresources.get(probe)
-  if (facts === undefined) return ''
-  const denied = facts.denied.map(d => `${d.origin} x ${d.count}`).join(', ')
-  const pinned = facts.pinned.map(p => `${p.href} sha256:${p.sha256}`).join(', ')
-  // Best-effort CDP initiator split of the refused requests (parser-inserted markup vs script-inserted loaders).
-  const initiators = facts.deniedInitiators
-    ? ` subresourceDeniedInitiators=[${facts.deniedInitiators
-        .map(d => `${d.origin} parser:${d.parser} script:${d.script} other:${d.other}`)
-        .join(', ')}]`
-    : ''
-  return (
-    `probeDocumentBytes=${facts.documentBytes ?? 'none'} ` +
-    `subresourceDenied=[${denied}]${initiators} subresourcePinned=[${pinned}]`
-  )
-}
-
-/**
- * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or a `binding_not_invoked`
- * page's raw reflection and subresource metrics.
- */
-function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
-  if (probe.binding.kind === 'failed')
-    return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
-  if (reason !== 'binding_not_invoked') return null
-  const facts = [
-    // Host-computed: the armed nonce reached the probe page's live markup.
-    probe.renderedMarkupCarriesNonce ? 'rawReflection=true' : '',
-    subresourceFacts(probe),
-  ].filter(Boolean)
-  return facts.length > 0 ? facts.join(' ') : null
-}
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
@@ -224,7 +182,7 @@ export function roundBrowserCustody(
       phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
     recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
       const rec = recordBrowserAttestation(state, nav)
-      if (subresources !== null) navigationSubresources.set(rec, subresources)
+      if (subresources !== null) recordNavigationSubresources(rec, subresources)
       const projected = projectBrowserTrace(traces.evidence, rec)
       switch (projected.kind) {
         case 'recorded':
@@ -346,29 +304,6 @@ export function sealBrowserExecRound(
   return sealBrowserExecNavigations(state, input, host, { probe, twin }, writerPrivilegeOf)
 }
 
-/**
- * B4 reflected inert-mint gate of a manual probe, BEFORE the kernel: a reflected-class probe (host-derived) is
- * replayed by the host with the nonce swapped for a same-length inert mint; a control that still attests (or cannot
- * run conclusively) fails closed. `null` = the gate passed or does not apply; the judge then rejects its own custody
- * gaps (unminted nonce, unattributed page, ambiguous writer) exactly as without the gate.
- */
-async function reflectedInertGate(
-  state: RoundState,
-  input: ProofScriptInput,
-  probe: BrowserAttestationRecord,
-  sweep: BrowserExecRenderSweep,
-): Promise<SealedBrowserExecRound | null> {
-  const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
-  if (mint === undefined || executingPageOf(probe) === null) return null
-  const planting = plantingWriteOf(state, probe, mint)
-  if (planting.kind === 'ambiguous') return null
-  if (judgedVulnClassOf(state, input, probe, mint, planting.write) === XSS_STORED) return null
-  const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
-  const failed = inertControlReject(await reflectedInertControlOf(probe, mint.nonce, browser))
-  if (failed === null) return null
-  return settledReject(inferPathTemplate(input, state), failed.code, failed.hint)
-}
-
 /** The judged pair of one round: its `probe` navigation and (optional) same-nonce clean twin. */
 interface JudgedNavigations {
   readonly probe: BrowserAttestationRecord
@@ -462,7 +397,9 @@ function sealBrowserExecNavigations(
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
   const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
   const twinFired = cleanTwinFiredGapOf(round)
-  return { kind: 'armed', request: arming.request, path, receipt, reasonFacts, twinFired }
+  const nonceReflection = probeNonceReflectionOf(probe)
+  const { request } = arming
+  return { kind: 'armed', request, path, receipt, reasonFacts, twinFired, nonceReflection }
 }
 
 /**
@@ -683,7 +620,7 @@ export async function sweptNavigationsOf(
  * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
  * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
- * round browser; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
+ * round browser, whose uncalled page is the clean twin of a round that tagged none; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
  */
 export async function sealBrowserExecRoundWithRenderSweep(
   state: RoundState,
@@ -699,12 +636,16 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const seal = (pair: JudgedNavigations) =>
     sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf)
   const prewrite = prewriteTwinsOf(state)
+  const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
+  const rejectedGate = ({ code, hint }: InertControlReject) =>
+    settledReject(inferPathTemplate(input, state), code, hint)
   if (probe !== null) {
-    const gated = await reflectedInertGate(state, input, probe, sweep)
-    if (gated !== null) return gated
+    const gate = await reflectedInertGate(state, input, probe, controlBrowser)
+    if (gate.kind === 'failed') return rejectedGate(gate.reject)
     const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
     const prewriteTwin = prewriteTwinForProbe(state, probe, mint, prewrite)
-    return seal({ probe, twin: manualOrPrewriteTwin(probe, twinSlot, prewriteTwin) })
+    const twin = manualOrPrewriteTwin(probe, twinSlot, prewriteTwin) ?? gate.inertTwin
+    return seal({ probe, twin })
   }
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   let selected = await liveWitnessNavigationsOf(state, {
@@ -714,21 +655,21 @@ export async function sealBrowserExecRoundWithRenderSweep(
     emitCounter,
   })
   if (selected.kind === 'reflected') {
-    const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
-    const judged = await observedLiveRecordOf(state, selected.probe, PROBE_TAG, browser)
+    const judged = await observedLiveRecordOf(state, selected.probe, PROBE_TAG, controlBrowser)
     if (judged.callbackCount > 0 || selected.executedElsewhere === null) {
       // Only an execution can confirm, so only one needs the inert control; a settled silence is the kernel's to refute.
-      const gated =
-        judged.callbackCount > 0 ? await reflectedInertGate(state, input, judged, sweep) : null
-      if (gated !== null) return gated
+      const gate =
+        judged.callbackCount > 0
+          ? await reflectedInertGate(state, input, judged, controlBrowser)
+          : null
+      if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const page =
-        selected.twin && (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, browser))
+        selected.twin &&
+        (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, controlBrowser))
       // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
       const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
-      return seal({
-        probe: judged,
-        twin: called ? page : manualOrPrewriteTwin(judged, twinSlot, page),
-      })
+      const tagged = called ? page : manualOrPrewriteTwin(judged, twinSlot, page)
+      return seal({ probe: judged, twin: tagged ?? gate?.inertTwin ?? null })
     }
     selected = selected.executedElsewhere
   }

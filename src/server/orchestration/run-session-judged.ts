@@ -37,11 +37,14 @@
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
+import { JUDGING_SHORT_OF_MONEY_EVENT } from '../core/ports/llm-spend.ts'
+import { judgingAccount } from '../engine/llm-spend-ledger.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { siblingFactIndexOf } from './judged-observed-denials.ts'
+import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -469,6 +472,7 @@ export async function startTier2JudgedPass(
     skipJudged(session, timeline, 'repo_unpinned', { sealAborted: signal.aborted, detail })
     return
   }
+  const money = judgingAccount(session.graph.storage, session.run.id)
   // `0` until a reviewer is bound: nothing can have been spent.
   let spendUsd = (): number => 0
   try {
@@ -481,6 +485,7 @@ export async function startTier2JudgedPass(
       ciExitPolicy: 0,
     })
   } finally {
+    money.stop()
     settledChoices.clear() // a pass that bound no reviewer built no brief
   }
 
@@ -490,7 +495,7 @@ export async function startTier2JudgedPass(
     const beforeBind = session.graph.storage.run(session.run.id)
     const lanes = attorneyLanesOf({
       caseCount,
-      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd,
+      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd - beforeBind.reservedUsd,
     })
     let binding: Tier2AttorneyBinding
     try {
@@ -584,6 +589,8 @@ export async function startTier2JudgedPass(
       reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Post-loop review abstained.', detail)
     }
     const { port: attorney } = binding
+    const prices = judgingPricesOf(session)
+    if (prices !== null) money.begin(prices)
     const reviewAll = async (): Promise<PassEnd> => {
       const routes = judgedRoutesOf(session)
       const settling = runTier2JudgedPass(
@@ -610,6 +617,7 @@ export async function startTier2JudgedPass(
         firstReviews,
         // No recorded body is held through the conversations.
         releaseEvidence,
+        caseFundingOf(money),
       )
       return passEndOf(await settling)
     }
@@ -625,7 +633,17 @@ export async function startTier2JudgedPass(
     session.graph.trace.count('policy.review.pollution_fork_scoped', evidence.forkScoped())
     releaseEvidence()
     wall.end()
-    if (end.kind !== 'faulted') countReview(session, end.summary)
+    if (end.kind !== 'faulted') {
+      countReview(session, end.summary)
+      const { notPaid, leads: decided } = end.summary
+      if (notPaid > 0)
+        reviewEvent(
+          session,
+          JUDGING_SHORT_OF_MONEY_EVENT,
+          `The budget could not pay to judge ${notPaid} of ${decided} possible findings. The most serious were judged first.`,
+          { notJudged: notPaid, leads: decided },
+        )
+    }
     // Read before the teardown, which empties the pool.
     const poolStats = livePoolStats.get(binding)?.() ?? null
     // Torn down before the end event: a poller reads `settled` / `failed` as "the close tail is next".

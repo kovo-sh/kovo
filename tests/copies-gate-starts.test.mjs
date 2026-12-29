@@ -98,6 +98,8 @@ function kovo(t, { engine = 'wsl-kovo', answer = () => undefined } = {}) {
   const volumes = new Set()
   const ups = []
   const runner = fittingRunner(async (command, args, { env, input }) => {
+    // Compose's files, on their way into the distro: this Docker reads them here.
+    if (command === 'wsl') return ok()
     assert.equal(command, 'docker')
     const words = args[0] === 'compose' ? args.slice(args.lastIndexOf('-f') + 2) : args
     calls.push(args[0] === 'compose' ? `compose ${words.join(' ')}` : args.join(' '))
@@ -384,7 +386,13 @@ function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
     },
     networks: { default: { name: `${project}_default` } },
   }
-  const state = { during: [], asked: [], runs: 0, upFails: false, touched: [] }
+  const state = {
+    ...{ during: [], asked: [], runs: 0, upFails: false, touched: [] },
+    // The gate: `answers`: it gives any; `gateStays`: Docker cannot stop it. `steps`: its stops and starts among those of the lab.
+    ...{ gateRuns: on, answers: true, answersAfterMs: 0, gateStays: false, writesFail: 0 },
+    steps: [],
+  }
+  let now = 0
   const idOf = name => `${name.length}${state.runs}`.padEnd(64, 'a')
   const engine = withEgressFakes({
     kovoProject: 'kovo',
@@ -393,6 +401,7 @@ function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('up')) {
         state.during.push(record.labs())
+        state.steps.push('up')
         state.runs += 1
         if (state.upFails) return no('the lab does not start')
       }
@@ -404,12 +413,26 @@ function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
       if (aboutCopies([cmd]).length > 0) state.touched.push(cmd)
       if (args[0] === 'run' && args.includes('flock')) {
         assert.ok(args.includes('kovo_lab_copies_record:/given') && args.includes('kovo:here'))
+        if (state.writesFail > 0) {
+          state.writesFail -= 1
+          return no('no space left on device')
+        }
         return record.write(args, options.input)
       }
-      if (cmd.startsWith('ps -q') && cmd.includes(`service=${GATE}`)) return ok(`${GATE_ID}\n`)
+      if (cmd.startsWith('volume ls') && cmd.includes('volume=lab_copies_record'))
+        return ok(on ? `${VOLUMES[0]}\n` : '')
+      if (cmd.startsWith('ps -q') && cmd.includes(`service=${GATE}`))
+        return ok(state.gateRuns ? `${GATE_ID}\n` : '')
+      if (args[1] === GATE_ID && (args[0] === 'stop' || args[0] === 'start')) {
+        if (state.gateStays) return no('the engine is busy')
+        state.gateRuns = args[0] === 'start'
+        state.steps.push(`${args[0]} gate`)
+        return ok()
+      }
       if (args[0] === 'exec' && args[1] === GATE_ID) {
         state.asked.push(JSON.parse(args.at(-1)))
-        return ok(JSON.stringify(gateSays))
+        now += state.answersAfterMs
+        return state.answers ? ok(JSON.stringify(gateSays)) : no('Error: socket hang up')
       }
       if (cmd.startsWith('ps --no-trunc')) {
         const names = ['web', 'db', 'kovo-egress', 'kovo-ext']
@@ -423,7 +446,6 @@ function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
       return ok()
     },
   })
-  let now = 0
   const clock = { now: () => now, sleep: async ms => void (now += ms) }
   const answers = {
     workspaceData: { projects: [] },
@@ -508,6 +530,67 @@ test('a gate that cannot remove its copies costs the lab its copies and nothing 
   const down = await lab.down()
   assert.equal(down.kind, 'failed')
   assert.ok(down.reason.includes(reason))
+})
+
+test('a boot changes no container while the gate may still work on the lab', async t => {
+  for (const start of ['boot', 'restore']) {
+    const lab = labOf(t)
+    const { state, record, project, entry } = lab
+    assert.equal((await lab.boot()).kind, 'ready')
+
+    // It answers late: that uses up none of the time the lab has to start.
+    state.answersAfterMs = 6 * 60_000
+    assert.equal((await lab[start]()).kind, 'ready')
+    state.answersAfterMs = 0
+
+    // It gives no answer: only a gate that has stopped holds nothing.
+    state.steps.length = 0
+    state.answers = false
+    const result = await lab[start]()
+    assert.deepEqual([result.kind, result.warnings], ['ready', []])
+    assert.deepEqual(state.steps.slice(0, 3), ['stop gate', 'start gate', 'up'])
+    assert.deepEqual(record.labs(), [OTHER, entry()])
+
+    // It does not even stop.
+    state.steps.length = 0
+    state.gateStays = true
+    const held = await lab[start]()
+    assert.deepEqual([held.kind, held.fixBy, state.steps], ['failed', 'kovo', []])
+    assert.match(held.hint, /a private copy of it may be under way.*the engine is busy/)
+    assert.equal((await lab.down()).kind, 'failed')
+
+    // It is gone, and the boot goes on.
+    state.gateRuns = false
+    assert.equal((await lab[start]()).kind, 'ready')
+    assert.deepEqual(mine(record.labs(), project), [entry()])
+  }
+})
+
+test('a lab that Kovo says has no private copies is out of the record, also when the record could not be written', async t => {
+  for (const start of ['boot', 'restore'])
+    for (const [writesFail, isOut] of [
+      [1, true],
+      // Also the second time: then no gate runs that could read the record.
+      [2, false],
+    ]) {
+      const lab = labOf(t)
+      const { state, record, project } = lab
+      assert.equal((await lab.boot()).kind, 'ready')
+      assert.equal(mine(record.labs(), project).length, 1)
+      state.steps.length = 0
+      state.writesFail = writesFail
+      const result = await lab[start]()
+      assert.equal(result.kind, 'ready')
+      assert.deepEqual(
+        result.warnings.map(({ code }) => code),
+        ['lab_copies_not_ready'],
+      )
+      assert.match(result.warnings[0].message, /run without private copies.*no space left/)
+      assert.match(result.warnings[0].message, /for every lab, until the next `kovo up`/)
+      assert.deepEqual(state.steps.slice(0, 2), ['stop gate', 'up'])
+      assert.equal(state.gateRuns, false)
+      assert.equal(mine(record.labs(), project).length === 0, isOut)
+    }
 })
 
 /** The gate's container as `docker inspect` shows it, once `change` had its way. */

@@ -19,8 +19,8 @@ export type OriginalMount =
       readonly target: string
       readonly readOnly: boolean
     }
-  /** A read-only file or folder of the computer. */
-  | { readonly kind: 'host_file'; readonly target: string }
+  /** A read-only file or folder of the computer; `source` is where the engine has it. */
+  | { readonly kind: 'host_file'; readonly source: string; readonly target: string }
 
 export interface Original {
   readonly part: Part
@@ -35,7 +35,7 @@ export interface Original {
   /** Every name the rest of the lab calls it by. */
   readonly aliases: readonly string[]
   readonly mounts: readonly OriginalMount[]
-  /** In-memory disks, by where they are mounted. */
+  /** In-memory disks, by where they are mounted. A copy gets each of them empty. */
   readonly inMemory: readonly string[]
 }
 
@@ -73,21 +73,22 @@ const HOST_KEPT = [
     'ReadonlyRootfs',
     'Init',
   ],
-  ...['CapDrop', 'GroupAdd', 'SecurityOpt', 'Sysctls', 'MaskedPaths', 'ReadonlyPaths', 'Runtime'],
+  ...[
+    'LogConfig',
+    'CapDrop',
+    'GroupAdd',
+    'SecurityOpt',
+    'Sysctls',
+    'MaskedPaths',
+    'ReadonlyPaths',
+    'Runtime',
+  ],
   ...['CgroupnsMode', 'IpcMode'],
 ]
 
 /** Settings the gate decides itself for a copy, or that only matter to who started the original. */
 const HOST_IGNORED = [
-  ...[
-    'Binds',
-    'Mounts',
-    'ContainerIDFile',
-    'LogConfig',
-    'NetworkMode',
-    'PortBindings',
-    'PublishAllPorts',
-  ],
+  ...['Binds', 'Mounts', 'ContainerIDFile', 'NetworkMode', 'PortBindings', 'PublishAllPorts'],
   ...[
     'RestartPolicy',
     'AutoRemove',
@@ -116,7 +117,7 @@ const isUnset = (value: unknown): boolean =>
 const pick = (from: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
   Object.fromEntries(keys.filter(key => !isUnset(from[key])).map(key => [key, from[key]]))
 
-const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
+export const named = (part: Part): string => (part === 'app' ? 'The app' : 'The database')
 
 function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string, unknown> {
   const notCopied = (what: string): Refused =>
@@ -135,8 +136,25 @@ function hostConfigOf(host: Record<string, unknown>, part: Part): Record<string,
   const dropped = asList(host.CapDrop).map(String)
   // Without raw frames an app cannot address the bridge itself, as in the lab (`closeToHost`, `lab-network.mjs`).
   const CapDrop = dropped.includes('ALL') ? dropped : [...dropped, 'NET_RAW']
-  return { ...pick(host, HOST_KEPT), CapDrop }
+  return { ...pick({ ...host, LogConfig: logConfigOf(host) }, HOST_KEPT), CapDrop }
 }
+
+/** The log drivers that keep a container's output with the engine, where it goes when the container is removed. */
+type LogThatStays = 'json-file' | 'local' | 'none'
+const LOGS_THAT_STAY: ReadonlySet<string> = new Set<LogThatStays>(['json-file', 'local', 'none'])
+
+/** The original's own log settings. One that sends its output elsewhere would be a way out for a copy: that one has no log. */
+function logConfigOf(host: Record<string, unknown>): Record<string, unknown> {
+  const config = asRecord(host.LogConfig)
+  const type = asText(config.Type)
+  return type === '' || LOGS_THAT_STAY.has(type) ? config : { Type: 'none' }
+}
+
+/** A path as the engine writes it in its list of mounts, however the lab file does. */
+const asMounted = (path: unknown): string => posix.resolve('/', asText(path))
+
+export const isUnder = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(`${folder}/`)
 
 /** An absolute path that means what it says. */
 function cleanPath(path: string): string {
@@ -166,11 +184,13 @@ function aliasesOf(settings: Record<string, unknown>): string[] {
 function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
   const asked = asList(asRecord(doc.HostConfig).Mounts).map(asRecord)
   return asList(doc.Mounts).flatMap((raw): OriginalMount[] => {
-    const { Type, Name, Destination, RW } = asRecord(raw)
+    const { Type, Name, Source, Destination, RW } = asRecord(raw)
     const target = cleanPath(asText(Destination))
     if (Type === 'tmpfs') return []
     if (Type === 'volume') {
-      const options = asRecord(asked.find(mount => mount.Target === target)?.VolumeOptions)
+      const options = asRecord(
+        asked.find(mount => asMounted(mount.Target) === target)?.VolumeOptions,
+      )
       const volume = { volume: asText(Name), subpath: asText(options.Subpath) }
       return [{ kind: 'volume', ...volume, target, readOnly: RW === false }]
     }
@@ -181,7 +201,7 @@ function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
         'data_on_host_path',
         `${named(part)} writes to a folder of the computer. Use a named volume in the lab file instead.`,
       )
-    return [{ kind: 'host_file', target }]
+    return [{ kind: 'host_file', source: asText(Source), target }]
   })
 }
 
@@ -214,8 +234,8 @@ export function originalOf(raw: unknown, part: Part): Original {
     aliases: aliasesOf(asRecord(doc.NetworkSettings)),
     mounts: mountsOf(doc, part),
     inMemory: [
-      ...Object.keys(asRecord(host.Tmpfs)),
-      ...tmpfs.map(mount => asText(asRecord(mount).Target)),
+      ...Object.keys(asRecord(host.Tmpfs)).map(asMounted),
+      ...tmpfs.map(mount => asMounted(asRecord(mount).Target)),
       '/dev',
     ],
   }

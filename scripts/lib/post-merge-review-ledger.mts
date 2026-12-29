@@ -380,20 +380,51 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
   appendFileSync(file, records.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
 }
 
+export interface LedgerRead {
+  readonly records: LedgerRecord[]
+  readonly malformed: number
+}
+
 /**
- * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
+ * Parse the ledger; a missing file is empty (no landing wrote one yet: the writers' view, readRequiredLedger is the
+ * checkers'), an unparsable line is counted (callers fail closed on it). A legacy
  * `review_error` written before `errorClass` existed is normalized to `review_failed`, a legacy
  * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC, a legacy `findings_filed` without a range
  * to the range of its review's `review_done` (the same write, just before it; none = malformed), a `review_error`
  * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary. A
  * `p0_claimed` / `p0_dispatched` owner identity is parsed here too (missing or malformed: null, PID probe only).
  */
-export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
-  if (!existsSync(file)) return { records: [], malformed: 0 }
+export function readLedger(file: string): LedgerRead {
+  return existsSync(file) ? parseLedger(readFileSync(file, 'utf8')) : { records: [], malformed: 0 }
+}
+
+/** `readRequiredLedger` found no ledger it can read; the message names the path. */
+export class UnreadableLedgerError extends Error {}
+
+/**
+ * The ledger of a caller that answers "is everything reviewed?": a missing or unreadable file throws, naming its path.
+ * Without the file nothing is known to be reviewed, so it must never read as an empty (clean) ledger.
+ */
+export function readRequiredLedger(file: string): LedgerRead {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException
+    throw new UnreadableLedgerError(
+      `post-merge review ledger ${file} ${code === 'ENOENT' ? 'does not exist' : `cannot be read (${message})`}: ` +
+        "nothing here proves a review ran. Run this on the merge train's host, or name its state with --state-dir / --ledger",
+      { cause: err },
+    )
+  }
+  return parseLedger(text)
+}
+
+function parseLedger(text: string): LedgerRead {
   const records: LedgerRecord[] = []
   const doneRange = new Map<string, { base: string; head: string }>()
   let malformed = 0
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
       const r = JSON.parse(line) as LedgerRecord

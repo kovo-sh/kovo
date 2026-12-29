@@ -90,7 +90,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
       'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
-      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write and each query ' +
+      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write, each page ' +
+      'one script picks by query (`GET /page.php?view=a/b.php`, a space as %20) and each query ' +
       'parameter the handler branches on, by bare name (`GET /items/new?source_id`, never page / sort / filter ones): ' +
       'give it one row. The host checks each file:line against /repos; ' +
       'one bad row exits 2 and registers nothing. ' +
@@ -173,8 +174,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
-      'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write has its own ' +
-      'row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
+      'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
+      'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
       'names it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
@@ -186,7 +187,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
-      "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
+      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
       '[{op, origin, access, personas, refusedElsewhere}], ' +
@@ -203,10 +204,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
       'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
-      '(wireObservedServedIdParams: the query parameters sent with the id of an object the app had already served; every ' +
+      '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
+      'an object the app had already served; every ' +
       'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
-      'kovo-board open spells it ?name=:id; ' +
-      'unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
+      'kovo-board open spells each ?name=:id, body ones too; ' +
+      'unproved_*: no access-control prove of this run settled it (confirmed, sealed for policy review, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
       'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
       'otherPersonas: answered there, never 2xx; ' +

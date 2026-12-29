@@ -5,6 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
@@ -24,9 +27,11 @@ type T = Pick<TestContext, 'after'>
 
 /** A lab with its gate, and the server's side of it, which goes first when the test ends. */
 async function lab(t: T, answer: Answer = plainAnswer, appWaitMs = 60_000) {
-  const copies = new InstalledLabCopies(appWaitMs)
+  const stateDir = mkdtempSync(join(tmpdir(), 'installed-copies-'))
+  const copies = new InstalledLabCopies(appWaitMs, stateDir)
   t.after(() => copies.disposeAll())
-  return { copies, gate: await fakeLabCopyGate(t, answer) }
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  return { copies, gate: await fakeLabCopyGate(t, answer), stateDir }
 }
 
 /** Why each run got no copy, as its report hears it. */
@@ -75,6 +80,31 @@ test('a run gets copies of the lab as it was, each on its own address, and gives
   assert.equal(gate.asked.at(-1), 'remove:lab')
 })
 
+test('what a server holds at the gate is written down for as long as it holds it', async t => {
+  const { gate, copies, stateDir } = await lab(t)
+  const files = () => readdirSync(join(stateDir, 'lab-copies'))
+  const ledgers = () => files().filter(name => name.endsWith('.json'))
+  await copies.portFor('run-a', gate.at).forkability(never)
+  await copies.portFor('run-b', gate.at).forkability(never)
+  assert.equal(ledgers().length, 1, 'one for the process')
+  await copies.disposeRun('run-a')
+  assert.equal(ledgers().length, 1)
+  await copies.disposeRun('run-b')
+  assert.deepEqual(files(), [])
+})
+
+test('a server that cannot write down what it holds takes no copies', async t => {
+  const log = serverLog(t)
+  const { gate, copies, stateDir } = await lab(t)
+  writeFileSync(join(stateDir, 'lab-copies'), 'no folder')
+  const out = await copies.portFor('run-a', gate.at).fork(never, FRESH)
+  assert.ok(out.kind === 'unavailable')
+  assert.equal(out.detail, 'Kovo could not write down that it has copies of the lab.')
+  assert.match(log(), /EEXIST|ENOTDIR/)
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [])
+})
+
 test('a prewarmed run keeps one copy ready', async t => {
   const { gate, copies } = await lab(t)
   const port = copies.portFor('run-a', gate.at)
@@ -101,6 +131,8 @@ const AT_FREEZE = {
   setting_not_copied: true,
   unsafe_name: true,
   database_not_answering: true,
+  data_not_all_visible: true,
+  data_unsafe_to_copy: true,
   pause_broken: true,
   malformed_request: true,
   engine_error: true,
@@ -109,10 +141,16 @@ const AT_COPY = {
   copy_differs: true,
   copy_did_not_start: true,
   too_little_memory: true,
+  too_little_disk: true,
+  network_not_closed: true,
   unknown_frozen: true,
   unknown_copy: true,
 } as const
-const EVERY_REFUSAL = { ...AT_FREEZE, ...AT_COPY } satisfies Record<LabCopyRefusalKind, true>
+/** Every refusal that stands for the whole run. `data_locked` is of the moment and has a test of its own. */
+const EVERY_REFUSAL = { ...AT_FREEZE, ...AT_COPY } satisfies Record<
+  Exclude<LabCopyRefusalKind, 'data_locked'>,
+  true
+>
 
 test('whatever the gate refuses at the start, the run goes on as one without copies and hears why', async t => {
   const heard = refusalsHeard(t)
@@ -133,7 +171,51 @@ test('whatever the gate refuses at the start, the run goes on as one without cop
   }
 })
 
+test('a lab whose app held a table back at the first freeze is asked again by the next proof', async t => {
+  const heard = refusalsHeard(t)
+  const { gate, copies } = await lab(t)
+  const port = copies.portFor('run-a', gate.at)
+  gate.refuse('freeze', 'data_locked')
+  const detail = 'The fake says data_locked.'
+  // Of the moment: no proof may take the live lab for it, as it would on a lab without copies.
+  assert.deepEqual(await port.fork(never, FRESH), {
+    ...{ kind: 'unavailable', reason: 'fork_volume_clone_failed', detail },
+  })
+  assert.deepEqual([heard, gate.held()], [[detail], []])
+  forked(await port.fork(never, FRESH))
+  const reading = await port.forkability(never)
+  assert.ok(reading.kind === 'attested' && reading.value.kind === 'forkable')
+  assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 2)
+})
+
+/** What the server's log hears while the test runs. */
+function serverLog(t: Pick<TestContext, 'mock'>): () => string {
+  const { mock } = t.mock.method(console, 'warn', () => {})
+  return () => mock.calls.map(({ arguments: said }) => said.map(String).join(' ')).join('\n')
+}
+
+test('an answer nobody can read is no stopped gate: the copy counts as left, and is removed at the end', async t => {
+  const log = serverLog(t)
+  const { gate, copies } = await lab(t)
+  const port = copies.portFor('run-a', gate.at)
+  for (const text of ['ann@example.com, not JSON', '{"kind":"gone"}', '']) {
+    const one = forked(await port.fork(never, FRESH))
+    gate.garble('remove', text)
+    await assert.rejects(one.dispose(), /gave an answer Kovo cannot read/)
+  }
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [])
+
+  gate.garble('freeze', 'ann@example.com, not JSON')
+  const out = await copies.portFor('run-b', gate.at).fork(never, FRESH)
+  assert.ok(out.kind === 'unavailable')
+  assert.match(out.detail ?? '', /gave an answer Kovo cannot read/)
+  assert.match(log(), /no copy of kovo-lab-app-a-0123abcd: .* Cause: Error: it is not JSON/)
+  assert.doesNotMatch(log(), /ann@/, 'an answer may hold rows of the lab')
+})
+
 test('a gate that is not there leaves a run without copies', async t => {
+  const log = serverLog(t)
   const heard = refusalsHeard(t)
   const { gate, copies } = await lab(t)
   await gate.stop()
@@ -141,6 +223,7 @@ test('a gate that is not there leaves a run without copies', async t => {
   assert.ok(out.kind === 'unavailable' && out.reason === 'run_has_no_lab')
   const away = 'The part of Kovo that makes private copies of a lab does not answer.'
   assert.deepEqual([...new Set(heard)], [away])
+  assert.match(log(), /Cause: Error: connect ECONNREFUSED/)
   await copies.disposeRun('run-a')
 })
 
@@ -256,6 +339,63 @@ test('while memory is short, a checkout waits for a copy to be given back', asyn
   other.refuse('copy', 'too_little_memory')
   const out = await alone.fork(never, FRESH)
   assert.ok(out.kind === 'unavailable', 'with no copy to wait for, it is refused')
+})
+
+/** `work`, or `still waiting` when it does not end: a test that hangs says nothing. */
+const orWaiting = <R>(work: Promise<R>): Promise<R | 'still waiting'> => {
+  const late = Promise.withResolvers<'still waiting'>()
+  const timer = setTimeout(() => late.resolve('still waiting'), 5_000)
+  return Promise.race([work, late.promise]).finally(() => clearTimeout(timer))
+}
+
+test('a copy that could not be removed is not waited for', async t => {
+  const { gate, copies } = await lab(t)
+  const port = copies.portFor('run-a', gate.at)
+  const one = forked(await port.fork(never, FRESH))
+  gate.refuse('copy', 'too_little_memory')
+  gate.refuse('remove', 'engine_error')
+  const asked = gate.hold('copy')
+  const waiting = port.fork(never, FRESH)
+  await asked.arrived
+  asked.go()
+  assert.equal(await Promise.race([waiting, new Promise(r => setTimeout(r, 50, 'waits'))]), 'waits')
+  await assert.rejects(one.dispose(), /The fake says engine_error/)
+  const out = await orWaiting(waiting)
+  assert.ok(out !== 'still waiting')
+  forked(out)
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [], 'the end of the run removes it')
+})
+
+test('a ready copy whose app went silent is found out in the time every read of a copy has', async t => {
+  const { gate, copies } = await lab(t, plainAnswer, 300)
+  let reads = 0
+  // It answers when it is compared, and never again.
+  gate.copiesAnswer((...asked) => {
+    if (reads++ === 0) plainAnswer(...asked)
+  })
+  const port = copies.portFor('run-a', gate.at)
+  await port.forkability(never)
+  gate.copiesAnswer(plainAnswer)
+  const gone = orWaiting(port.fork(never, FRESH))
+  await assert.rejects(gone, /died before its hand-over: The app of a copy did not answer/)
+  assert.equal(await bodyAt(forked(await port.fork(never, FRESH)).origin), '{"shop":"as seeded"}')
+  assert.equal(gate.asked.filter(kind => kind === 'copy').length, 2)
+})
+
+test('the time the gate works for somebody else is not the time of the app', async t => {
+  const { gate, copies } = await lab(t, plainAnswer, 300)
+  const port = copies.portFor('run-a', gate.at)
+  forked(await port.fork(never, FRESH))
+  const others = gate.hold('freeze')
+  const other = copies.portFor('run-b', gate.at).fork(never, FRESH)
+  await others.arrived
+  const mine = port.fork(never, FRESH)
+  const first = await Promise.race([mine, new Promise(r => setTimeout(r, 900, 'waits'))])
+  others.go()
+  assert.equal(first, 'waits')
+  forked(await mine)
+  forked(await other)
 })
 
 test('a run that ends while a copy is made hangs up, and nothing is left', async t => {

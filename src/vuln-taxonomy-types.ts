@@ -24,6 +24,8 @@ export interface VulnTaxonomyEntry {
   readonly reviewScope: TaxonomyReviewScope
   readonly owaspCategory: OwaspCategory
   readonly label: string
+  /** What is wrong and what it means for the app, for a reader who knows no security terms. Heads the finding in a report. */
+  readonly plainTitle: string
   readonly impact: string
   readonly remediation: string
 }

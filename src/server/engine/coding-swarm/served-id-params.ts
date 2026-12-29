@@ -1,15 +1,17 @@
 /**
- * Which query parameters of a request carried the id of an object the app had already served: read off the run's host fact
- * log by exact value, never by a parameter's name. An id is served by a JSON body's own id field, or by an `:id` segment
- * (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of an HTML page. A
- * parameter the app itself spelled in such a URL (`/doc?doc=7`) names an object once an answer shows that value as an id. The
- * open-work lists keep one operation apart per distinct set of them (`GET /items?alpha=:id` beside `GET /items?beta=:id`);
- * any other value (a page, a filter, an id nothing served yet) names no parameter. Only names ever leave this module,
- * never a value.
+ * Which query or body parameters of a request carried the id of an object the app had already served: read off the run's host
+ * fact log by exact value, never by a parameter's name. A form field is named by its key, a JSON leaf by its dotted path
+ * (`source.ref`; an array adds no step, so a list of ids is one parameter). An id is served by a JSON body's own id field,
+ * or by an `:id` segment (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of
+ * an HTML page. A parameter the app itself spelled in such a URL (`/doc?doc=7`) names an object once an answer shows that
+ * value as an id. The open-work lists keep one operation apart per distinct set of them (`GET /items?alpha=:id` beside
+ * `GET /items?beta=:id`); any other value (a page, a filter, an id nothing served yet) names no parameter. Only names ever
+ * leave this module, never a value.
  */
 import { servedObjectIdsOf } from '../../boundary/transport/run-disposable-objects.ts'
 import { sameOriginHtmlTargets } from '../../core/http/csrf-extract.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -46,6 +48,41 @@ function servedUrlsOf(fact: HostExchangeFact, url: URL, isJson: boolean): readon
   return [url, ...redirect, ...targets]
 }
 
+type Param = readonly [name: string, value: string]
+
+/**
+ * Every string and exact integer leaf of a JSON request body under its dotted path. A key that is itself a served id reads
+ * `:id` (names only ever leave this module). Unlike `scalarLeaves`, arrays are transparent and no depth is refused: a
+ * request the run already sent must always be readable.
+ */
+function jsonParamsOf(json: unknown, isServedId: (value: string) => boolean): Param[] {
+  const params: Param[] = []
+  const pending: (readonly [name: string, node: unknown])[] = [['', json]]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [name, node] = next
+    if (typeof node === 'string' || Number.isSafeInteger(node)) params.push([name, String(node)])
+    else if (Array.isArray(node)) for (const item of node) pending.push([name, item])
+    else if (typeof node === 'object' && node !== null)
+      for (const [key, value] of Object.entries(node)) {
+        const step = isServedId(key) ? ID_VALUE : key
+        pending.push([name === '' ? step : `${name}.${step}`, value])
+      }
+  }
+  return params
+}
+
+/** The parameters of a recorded request body: a declared form's fields, else a JSON body's leaves, else none. */
+function bodyParamsOf(
+  { requestHeaders, rawRequestBody }: HostExchangeFact,
+  isServedId: (value: string) => boolean,
+): readonly Param[] {
+  if (rawRequestBody === null) return []
+  if (!hasMediaType(requestHeaders, 'application/x-www-form-urlencoded'))
+    return jsonParamsOf(tryParseJson(rawRequestBody), isServedId)
+  const form = parseDecodedFormUrlEncodedPlane(rawRequestBody)
+  return form.kind === 'malformed_percent_encoding' ? [] : form.entries
+}
+
 /** Reads one exchange's parameters; the names are sorted and distinct (`[]`: none carried a served id). */
 export type ServedIdParamsOf = (exchangeId: string) => readonly string[]
 
@@ -57,7 +94,8 @@ const pairOf = (name: string, value: string): string =>
  * The reader of one run's fact log. It folds each exchange once, in host order, so a reading never changes later. A value
  * counts when an earlier answer showed it as an id, or when an earlier answer linked that very parameter and this
  * exchange's own answer shows the id: the first request to follow a link then reads like every replay of it. A value the
- * app never spelled before the request is still no served id, whatever its own answer shows. No log: a send host that
+ * app never spelled before the request is still no served id, whatever its own answer shows. A body parameter counts only by
+ * an earlier answer: a link spells no body. No log: a send host that
  * records no facts, which attests no served id. Its state lives as long as the send host that holds it.
  */
 export function servedIdParamsReader(
@@ -73,10 +111,13 @@ export function servedIdParamsReader(
     const answerIds = new Set([...servedObjectIdsOf(json), ...servedUrls.flatMap(pathIdsOf)])
     const isServed = (name: string, value: string): boolean =>
       servedIds.has(value) || (answerIds.has(value) && linkedPairs.has(pairOf(name, value)))
-    const carriers = [...(url?.searchParams ?? [])].filter(
-      ([name, value]) => isServed(name, value) && isPrintable(name),
-    )
-    paramsByExchange.set(fact.exchangeId, nameSetOf(carriers.map(([name]) => name)))
+    const isServedId = (value: string): boolean => servedIds.has(value)
+    const carriers = [
+      ...[...(url?.searchParams ?? [])].filter(([name, value]) => isServed(name, value)),
+      ...bodyParamsOf(fact, isServedId).filter(([, value]) => isServedId(value)),
+    ]
+    const names = carriers.map(([name]) => name).filter(isPrintable)
+    paramsByExchange.set(fact.exchangeId, nameSetOf(names))
     for (const id of answerIds) servedIds.add(id)
     // The request's own URL is the sender's spelling, not the app's.
     for (const served of servedUrls)

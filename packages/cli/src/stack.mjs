@@ -10,7 +10,7 @@ import {
   runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
 import {
-  SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
+  COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
@@ -19,11 +19,14 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
+import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
+import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
@@ -59,13 +62,14 @@ export { pullProxyImage, pullStackImages }
 /**
  * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
  * pins, same port and bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it
- * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses.
+ * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses. Nobody asked for
+ * this restart, so it turns private copies neither on nor off, whatever switch the command that needs it was given.
  * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
  */
 export async function enableLocalLab(ctx, home) {
   writeAtomic(stackPaths(home).localLab, renderLocalLabFile())
   try {
-    await startStack(ctx, { json: true, dir: home })
+    await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
     return { kind: 'enabled' }
   } catch (error) {
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
@@ -174,7 +178,10 @@ export async function startStack(ctx, flags) {
 
   const summary = {
     dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
-    warnings: [note, warning].filter(line => line !== null),
+    warnings: [
+      ...(note === null ? [] : [{ code: renamed === null ? 'docker_left_alone' : 'docker_name_taken', message: note }]),
+      ...(warning === null ? [] : [{ code: 'server_image_nearest', message: warning }]),
+    ],
   }
   if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
@@ -194,7 +201,7 @@ export async function startStack(ctx, flags) {
   const sandbox = await assertChromiumSandbox(ctx, config)
   if (sandbox.kind === 'unknown') {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
-    summary.warnings.push(`Chromium sandbox ${sandbox.detail}`)
+    summary.warnings.push({ code: 'chromium_sandbox_unchecked', message: `Chromium sandbox ${sandbox.detail}` })
   }
   return { config, note, summary: { ...summary, healthy: true } }
 }
@@ -210,12 +217,33 @@ async function bringLabsBack(ctx, home, overrides) {
   return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
 }
 
+/**
+ * Before the stack starts: the sandbox of an older Kovo restarts once, so that it shares no folders with this computer.
+ * @returns {Promise<{ code: string, message: string }[]>} the warnings of `kovo up`
+ */
+async function closeFolders(ctx, flags) {
+  const config = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
+  // Loaded here only: it is built on this module.
+  const scanUse = async () => (await (await import('./sandbox-use.mjs')).sandboxUse(ctx, config.home)).scans
+  const closed = await closeSandboxFolders(ctx, config, scanUse, () => {})
+  if (closed.kind === 'nothing_to_do') return []
+  if (closed.kind === 'failed') {
+    const [{ title, command }] = closed.remediation
+    const remediation = [{ code: 'sandbox_not_ready', message: title, command }]
+    throw new CliError(closed.reason, { hint: `${title}: \`${command}\``, remediation })
+  }
+  if (!flags.json) ctx.err(`[kovo] ${closed.notice}`)
+  return [{ code: 'sandbox_folders', message: closed.notice }]
+}
+
 /** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
 export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
+  const folders = await closeFolders(ctx, flags)
   let config, summary
   try {
     ({ config, summary } = await startStack(ctx, flags))
+    summary.warnings.unshift(...folders)
   } catch (error) {
     if (!(flags.json && error instanceof ServerMismatchError)) throw error
     const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))
@@ -461,13 +489,28 @@ export async function cmdStatus(ctx, flags, emit = null) {
   return health.ok ? 0 : 1
 }
 
+/**
+ * What `compose logs` is asked for; nothing means every service. The log of the lab copy gate can quote a lab's database, so it is
+ * only shown when it is asked for by name.
+ * @param {string | undefined} service the one the user named @param {boolean} hasGate @returns {Promise<string[]>}
+ */
+async function loggedServices(ctx, config, service, hasGate) {
+  if (service !== undefined) return [service]
+  if (!hasGate) return []
+  const res = await compose(ctx, config, ['config', '--services'])
+  if (res.code !== 0) throw dockerFailure('`docker compose config`', res)
+  return res.stdout.split(/\s+/).filter(name => name !== '' && name !== COPY_GATE_SERVICE)
+}
+
 /** `kovo logs`: Kovo's own containers. @param {Emit | null} [emit] with `--json`: the newest lines, secrets left out */
 export async function cmdLogs(ctx, flags, emit = null) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
-  if (flags.service !== undefined && !SERVICES.includes(flags.service)) {
-    throw new CliError(`--service must be one of: ${SERVICES.join(', ')}.`)
+  const hasGate = hasCopyGate(home)
+  const known = hasGate ? [...SERVICES, COPY_GATE_SERVICE] : SERVICES
+  if (flags.service !== undefined && !known.includes(flags.service)) {
+    throw new CliError(`--service must be one of: ${known.join(', ')}.`)
   }
   const tail = parseIntOption('tail', flags.tail, { min: 0, max: 1_000_000 })
   const args = ['logs']
@@ -480,20 +523,23 @@ export async function cmdLogs(ctx, flags, emit = null) {
   if (emit !== null) {
     if (flags.follow) throw new CliError('--follow never ends, so it cannot answer with --json.', { exitCode: 8, hint: 'kovo logs --json' })
     const shown = tail ?? LAB_BOOT_LOG_TAIL_LINES
-    const services = flags.service ? [flags.service] : []
     // Compose prints that many lines of each container, one container after another or mixed.
+    const services = await loggedServices(ctx, config, flags.service, hasGate)
     const res = await compose(ctx, config, ['logs', '--no-color', '--tail', String(shown), ...services], {
       newestLines: shown * (services.length || SERVICES.length),
     })
     if (res.code !== 0) throw dockerFailure('`docker compose logs`', res)
     // As one text: a private key spans lines.
     const lines = redactText(output(res), { max: Number.POSITIVE_INFINITY }).split(/\r?\n/).filter(line => line.trim() !== '')
-    const message = `The newest log lines of ${flags.service ?? "Kovo's containers"}, at most ${shown} each (\`--tail <n>\` for more).`
+    const without = hasGate && !flags.service
+      ? ` Without those of ${COPY_GATE_SERVICE}, which can quote a lab's database: \`${kovoCommand(['logs', '--service', COPY_GATE_SERVICE], ctx)}\`.`
+      : ''
+    const message = `The newest log lines of ${flags.service ?? "Kovo's containers"}, at most ${shown} each (\`--tail <n>\` for more).${without}`
     return emit('ok', message, { lines })
   }
   if (flags.follow) args.push('--follow')
   if (tail !== undefined) args.push('--tail', String(tail))
-  if (flags.service) args.push(flags.service)
+  args.push(...(await loggedServices(ctx, config, flags.service, hasGate)))
   const res = await compose(ctx, config, args, { stdio: 'inherit' })
   return res.code === 0 ? 0 : 1
 }
@@ -530,8 +576,8 @@ async function loginStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const explicitToken = flags.token ?? ctx.env.KOVO_TOKEN
-  // Reading the session from the container would start the machine, only to find no container.
-  if (!flags.url && explicitToken === undefined && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
+  // Reading the session or the first sign-in from the container would start the machine, only to find no container.
+  if (!flags.url && (await offSinceDown(ctx, home))) throw new CliError(offText(ctx), { hint: 'kovo up' })
   if (explicitToken !== undefined && !TOKEN_RE.test(String(explicitToken).trim())) {
     throw new CliError('The session token is malformed (expected 64 lowercase hex characters).')
   }

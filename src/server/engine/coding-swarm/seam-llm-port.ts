@@ -11,7 +11,7 @@
  *     assistant prose, the clipped thinking (durable transcript) + verbatim reasoning blocks (replayed history) and the
  *     provider-reported usage of the served request;
  *   - a request without a worker conversation (one-shot callers) is served on an auto-minted ephemeral branch;
- *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
+ *   - an unserved turn (the driver refused it: budget, a call that no longer fits, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
  *     stops with `budget` instead of reading an empty turn as "area exhausted";
  *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
  *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose);
@@ -27,7 +27,8 @@ import { rekeyTurnLlmCounters } from '../live-turn-output.ts'
 import { readTurnUsage } from '../swarm-worker.ts'
 import { readTurnStopReason } from '../turn-stop-reason.ts'
 import type { InvestigatorAction } from '../tools/index.ts'
-import { SwarmTurnRefusedError } from '../../core/budgets/turn-gate.ts'
+import { LlmCallOverBudgetError } from '../../runtime/llm/provider.ts'
+import { SwarmTurnRefusedError, TurnOverBudgetError } from '../../core/budgets/turn-gate.ts'
 import {
   encodeHistoryArguments,
   historyToolArguments,
@@ -150,6 +151,8 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
         actions = await llm.turnDriver(turnReq)
       } catch (err) {
         forwardTurnLlmCounters(err, counters)
+        if (err instanceof LlmCallOverBudgetError)
+          throw new TurnOverBudgetError(err.message, { cause: err })
         throw err
       }
       forwardTurnLlmCounters(actions, counters)

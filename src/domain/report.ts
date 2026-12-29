@@ -234,6 +234,8 @@ export interface ReportBody {
     chainStepsCompleted: number
     chainStepsUntested: number
     spentUsd: number
+    /** The share of `spentUsd` that judging the findings cost; absent on older reports. */
+    judgingUsd?: number
     spentTokens: number
   }
   coverage: {

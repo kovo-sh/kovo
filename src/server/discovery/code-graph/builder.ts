@@ -26,7 +26,12 @@ import { buildRepoSourceIndex } from '../repo-walk.ts'
 import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
 import { CallResolver, ImportPathResolver, type IndexedCall } from './resolve.ts'
-import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
+import {
+  ARGUMENT_FUNCTIONS_KEY,
+  argumentFunctionsJson,
+  CODE_GRAPH_INDEX_SQL,
+  CODE_GRAPH_SCHEMA_SQL,
+} from './schema.ts'
 import { WORKER_SHARD_CONSERVED } from './shard-contract.ts'
 import type { BuildStats, ExtractedFile, ShardItem, ShardMessage, SkippedPath } from './types.ts'
 
@@ -320,6 +325,7 @@ function writeGraphDatabase(
     insMeta.run('root', absRoot)
     insMeta.run('built_at', new Date().toISOString())
     insMeta.run('skipped', JSON.stringify(skipped))
+    insMeta.run(ARGUMENT_FUNCTIONS_KEY, argumentFunctionsJson(parsed))
     insertAll(db, parsed, counts)
     db.exec('COMMIT')
     db.exec(CODE_GRAPH_INDEX_SQL)

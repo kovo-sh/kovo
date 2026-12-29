@@ -53,7 +53,8 @@ export const PACKAGED_PG_SOCKET_DIRS: readonly string[] = ['/var/run/postgresql'
 /** Whether absolute path `outer` is `inner` or one of its ancestors. */
 const covers = (outer: string, inner: string): boolean =>
   outer === '/' || inner === outer || inner.startsWith(`${outer}/`)
-const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
+/** Whether one of two absolute paths is the other or holds it. */
+export const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
 
 /** Where a mount's data lives on the host: canonical host paths, or none this engine or driver will ever name. */
 type MountSource =
@@ -71,7 +72,7 @@ interface HostDevice {
 
 /** Inspect volume `name`; an answer that names no driver, or no mountpoint of a local volume, throws. */
 export async function inspectVolume(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   name: string,
   signal: AbortSignal,
 ): Promise<InspectedVolume> {

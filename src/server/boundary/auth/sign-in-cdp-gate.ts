@@ -17,7 +17,10 @@
  * To an outside host the lab lists, only what `sign-in-listed-hosts.ts` lets through leaves: page parts, never data.
  *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
- * nobody told (a popup's, an out-of-process frame's) counts as one that set some.
+ * nobody told once that session was asked (a popup's, an out-of-process frame's) counts as one that set some.
+ *
+ * A request that got no answer ends with the browser's own reason, which tells a change of the computer's network
+ * (`sign-in-network-change.ts`) from a refusal made here.
  *
  * A request that is given up ends in no paused answer. The page's own session tells that by loader id; for a popup or an
  * out-of-process frame Playwright's `requestfailed` does. A write of a worker that was terminated is told by nobody: a
@@ -28,10 +31,7 @@ import type {
   AuthBrowserPage,
   AuthBrowserRoute,
 } from './auth-browser-driver.ts'
-import {
-  CREDENTIAL_PROVENANCE_BUDGET,
-  SIGN_IN_STEP_BUDGET,
-} from '../../core/budgets/run-safety-budgets-auth.ts'
+import { CREDENTIAL_PROVENANCE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
@@ -45,6 +45,7 @@ import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-log
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import type { ListedHostGate } from './sign-in-listed-hosts.ts'
+import { requestKey } from './sign-in-page-activity.ts'
 import {
   deliveredValues,
   readSignInRequest,
@@ -112,13 +113,6 @@ export type SignInCdpGate =
 
 type PlaywrightRequest = ReturnType<AuthBrowserRoute['request']>
 
-/** What Playwright and CDP both tell of a request. */
-function requestKey(method: string, url: string): string {
-  const at = URL.parse(url)
-  if (at !== null) at.hash = ''
-  return `${canonicalMethod(method)} ${at?.href ?? url}`
-}
-
 /** The requests of the whole context, popups and out-of-process frames included, that have not ended yet. */
 class LiveRequests {
   readonly #byKey = new Map<string, Set<PlaywrightRequest>>()
@@ -150,24 +144,25 @@ function bodyOf({ request }: PausedHop): SignInRequestBody {
   return { kind: 'bytes', bytes: Buffer.concat(told.map(bytes => Buffer.from(bytes, 'base64'))) }
 }
 
-/** The `Set-Cookie` side channel of the sign-in page: per loader id, whether each hop's answer set a cookie. */
+/** The `Set-Cookie` side channel of the sign-in page: per loader id, whether each hop's answer set a cookie. It goes with its browser. */
 class AnswerCookies {
-  readonly #hops = new Map<
-    string,
-    { told: boolean[]; read: number; wake: PromiseWithResolvers<void> }
-  >()
+  readonly #hops = new Map<string, { readonly told: boolean[]; read: number }>()
+  #session: Pick<PlaywrightCdpSession, 'send'> | null = null
 
-  announce(networkId: string): void {
-    if (!this.#hops.has(networkId))
-      this.#hops.set(networkId, { told: [], read: 0, wake: Promise.withResolvers<void>() })
+  /** Call before the page goes anywhere. */
+  follow(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): void {
+    this.#session = session
+    session.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) =>
+      this.#of(requestId).told.push(
+        Object.keys(headers).some(name => name.toLowerCase() === 'set-cookie'),
+      ),
+    )
   }
 
-  tell(networkId: string, setsCookie: boolean): void {
-    const hops = this.#hops.get(networkId)
-    if (hops === undefined) return
-    hops.told.push(setsCookie)
-    hops.wake.resolve()
-    hops.wake = Promise.withResolvers<void>()
+  #of(networkId: string) {
+    const hops = this.#hops.get(networkId) ?? { told: [], read: 0 }
+    this.#hops.set(networkId, hops)
+    return hops
   }
 
   forget(networkId: string): void {
@@ -176,24 +171,23 @@ class AnswerCookies {
 
   /** The next hop's index: called once per answer, whether or not anybody asks about its cookies. */
   answered(networkId: string | undefined): number {
-    const hops = networkId === undefined ? undefined : this.#hops.get(networkId)
-    return hops === undefined ? 0 : hops.read++
+    return networkId === undefined ? 0 : this.#of(networkId).read++
   }
 
-  /** Whether that answer set a cookie; true when the browser does not tell in time. */
-  async setsCookie(networkId: string | undefined, hop: number): Promise<boolean> {
-    const hops = networkId === undefined ? undefined : this.#hops.get(networkId)
-    if (hops === undefined) return true
-    const deadline = Promise.withResolvers<void>()
-    let late = false
-    const timer = setTimeout(() => {
-      late = true
-      deadline.resolve()
-    }, SIGN_IN_STEP_BUDGET.quietSettleMs)
-    while (hops.told.length <= hop && !late)
-      await Promise.race([hops.wake.promise, deadline.promise])
-    clearTimeout(timer)
-    return hops.told[hop] ?? true
+  /**
+   * Whether that answer set a cookie; true when the browser does not tell. It tells of an answer before the gate gets it, but
+   * a busy machine may bring that word later. So the browser's network process is asked something, on the same session: what it
+   * told before comes before what it says to that. The page itself is not asked, for its script may stand still until it has
+   * this very answer.
+   */
+  async setsCookie(networkId: string | undefined, hop: number, { href }: URL): Promise<boolean> {
+    if (networkId === undefined) return true
+    const { told } = this.#of(networkId)
+    if (told.length <= hop)
+      await this.#session
+        ?.send('Network.getCookies', { urls: [href] })
+        .catch(reportCustodyFailure('response_body'))
+    return told[hop] ?? true
   }
 }
 
@@ -233,7 +227,7 @@ export async function attachSignInCdpGate(
     await answering.catch(() => lose(requestId))
   }
   // `Aborted` leaves the page as it is; any other failure of its own form submit replaces it with an error page.
-  const fail = (requestId: string, errorReason: 'Aborted' | 'BlockedByClient' | 'Failed') =>
+  const fail = (requestId: string, errorReason: 'Aborted' | 'BlockedByClient') =>
     reply(requestId, session.send('Fetch.failRequest', { requestId, errorReason }))
 
   const refusedWrite = (
@@ -346,7 +340,8 @@ export async function attachSignInCdpGate(
     if (wanted === 'nothing') return { kind: 'not_inspected' }
     // An identity provider's cookies are not the app's.
     const setsCookie =
-      request.destination === 'exact' && (await cookies.setsCookie(hop.networkId, index))
+      request.destination === 'exact' &&
+      (await cookies.setsCookie(hop.networkId, index, request.url))
     if (wanted === 'cookies') return { kind: 'read', setsCookie, values: [] }
     // A script is handed the body of what it fetched; a redirect has none, and a document is a page of its own.
     const scripted = hop.resourceType === 'XHR' || hop.resourceType === 'Fetch'
@@ -364,7 +359,8 @@ export async function attachSignInCdpGate(
     listedHosts.ended(requestId)
     if (status === undefined) {
       lose(requestId)
-      return await fail(requestId, 'Failed')
+      // Nothing is sent again by this: the request ends with the reason it failed for.
+      return await reply(requestId, session.send('Fetch.continueResponse', { requestId }))
     }
     const index = cookies.answered(networkId)
     const request = sent.get(requestId)
@@ -426,13 +422,7 @@ export async function attachSignInCdpGate(
   const attachPage = async (page: AuthBrowserPage): Promise<void> => {
     const own: Pick<PlaywrightCdpSession, 'send' | 'on'> = await newPageSession(page)
     await listedHosts.attachPage(own)
-    own.on('Network.requestWillBeSent', ({ requestId }) => cookies.announce(requestId))
-    own.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) =>
-      cookies.tell(
-        requestId,
-        Object.keys(headers).some(name => name.toLowerCase() === 'set-cookie'),
-      ),
-    )
+    cookies.follow(own)
     own.on('Network.loadingFinished', ({ requestId }) => cookies.forget(requestId))
     own.on('Network.loadingFailed', ({ requestId }) => {
       cookies.forget(requestId)

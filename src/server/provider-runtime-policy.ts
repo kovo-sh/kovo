@@ -7,6 +7,7 @@ import {
 } from '../domain.ts'
 import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
+import type { LlmSpendMeter } from './core/ports/llm-spend.ts'
 import {
   PROVIDER_FAILOVER_WINDOW_BOUNDS,
   type ProviderFailoverTier,
@@ -168,6 +169,7 @@ export interface ProviderOptionsForInput {
   onProfileFailure?: ProviderOptions['onProfileFailure']
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
   beforeCall?: () => void
+  spend?: LlmSpendMeter
   record?: CallRecorder
   maxCalls?: number
   maxTransportRetries?: number
@@ -616,6 +618,7 @@ export function providerOptionsFor(
     ...(overrides.maxRequestBytes !== undefined ? { maxRequestBytes: overrides.maxRequestBytes } : {}),
     ...(overrides.responseLimit !== undefined ? { responseLimit: overrides.responseLimit } : {}),
     ...(overrides.beforeCall ? { beforeCall: overrides.beforeCall } : {}),
+    ...(overrides.spend ? { spend: overrides.spend } : {}),
     ...(overrides.onUsage ? { onUsage: overrides.onUsage } : {}),
     ...(overrides.onTelemetry ? { onTelemetry: overrides.onTelemetry } : {}),
     ...(overrides.onReasoningAdaptation ? { onReasoningAdaptation: overrides.onReasoningAdaptation } : {}),

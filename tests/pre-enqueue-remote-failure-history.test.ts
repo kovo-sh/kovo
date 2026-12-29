@@ -53,7 +53,8 @@ const BUDGET_MS = String(NEAR.length * 1000)
 const RUNNER = `#!/usr/bin/env bash
 node -e '
 const files = require("node:fs").readFileSync(".kovo/pre-enqueue-tests.txt", "utf8").split("\\n").filter(Boolean)
-console.log(JSON.stringify({ ok: true, files: files.map(file => ({ file, ok: true })), failedFiles: [], staleEntries: [], ledgerDrift: [] }))
+const ms = file => file.includes("near-1.") ? 27501 : 27500
+console.log(JSON.stringify({ ok: true, files: files.map(file => ({ file, ok: true, ms: ms(file), limitMs: 55000, loadPerCore: 0.5 })), failedFiles: [], staleEntries: [], ledgerDrift: [] }))
 '
 `
 
@@ -229,6 +230,9 @@ describe('recorded gate failures sent to a pool node', () => {
     const result = parseTreeResult(line?.slice(RESULT_MARKER.length) ?? '')
     assert.ok(result?.ok, r.stdout)
     assertPromoted(result.ran ?? [], result.selection)
+    // Its receipt names the files over half of the limit the runner reported, whoever changed them.
+    const over = { file: 'tests/near-1.test.ts', ms: 27501, limitMs: 55000, loadPerCore: 0.5 }
+    assert.deepEqual(result.slowTests, [over])
   })
 
   test('a malformed or unsafe argument is a usage error on every node path, never an empty history', () => {

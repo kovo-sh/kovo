@@ -142,6 +142,8 @@ export type SignInCause =
   | { readonly kind: 'app_not_running'; readonly app: LabAppNotRunning }
   /** An opening of the sign-in page, the first or a later one, gave no page. */
   | { readonly kind: 'page_unanswered'; readonly pageLoad: Exclude<SignInPageLoad, 'finished'> }
+  /** The browser dropped a request of the sign-in because the network of the computer changed: trying again helps. */
+  | { readonly kind: 'network_changed' }
   /** The browser closed before Kovo could read the page. */
   | { readonly kind: 'page_unreadable' }
   /** Kovo's own policy kept the credentials from an address. */

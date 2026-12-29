@@ -159,20 +159,24 @@ export function clearRedLockById(lockFile: string, token: string): boolean {
 
 /**
  * Stamp `body` (`key=value` lines; any `lockId=` line in it is dropped) as main-red.lock under `mode`, appending
- * `lockId=` — a fresh id on create / a different writer's replace, the old lock's id on a same-source rewrite.
+ * `lockId=` — a fresh id on create / a different writer's replace, the old lock's id on a same-source rewrite. A
+ * function builds the body from the text of the lock it rewrites ('' when it creates one), re-judged with that lock.
  */
 export function stampRedLock(
   lockFile: string,
-  body: string,
+  body: string | ((heldText: string) => string),
   mode: RedLockStampMode,
 ): RedLockStampResult {
-  const clean = body.replace(LOCK_ID_LINE_RE, '')
-  const head = clean === '' || clean.endsWith('\n') ? clean : `${clean}\n`
-  const source = SOURCE_RE.exec(head)?.[1] ?? ''
   const fresh = `rl-${randomBytes(12).toString('hex')}`
   mkdirSync(dirname(lockFile), { recursive: true })
   for (;;) {
     const cur = readRedLock(lockFile)
+    const clean = (typeof body === 'string' ? body : body(cur?.text ?? '')).replace(
+      LOCK_ID_LINE_RE,
+      '',
+    )
+    const head = clean === '' || clean.endsWith('\n') ? clean : `${clean}\n`
+    const source = SOURCE_RE.exec(head)?.[1] ?? ''
     const sameWriter = cur !== null && writerOf(cur.source) === writerOf(source)
     if (cur && mode === 'create') return { outcome: 'kept', lock: cur }
     if (cur && mode === 'refresh-own' && !sameWriter) return { outcome: 'kept', lock: cur }
@@ -188,6 +192,21 @@ export function stampRedLock(
     if (replaceLockIf(lockFile, unchanged, text))
       return { outcome: sameWriter ? 'rewritten' : 'replaced', lockId }
   }
+}
+
+/**
+ * Rewrite exactly `lock` (inode + text, while `owns` still accepts it) with `body`, its id kept; false: another lock, or
+ * one without a stamped id (a new text would change its token), which stays as it is.
+ */
+export function rewriteRedLock(
+  lockFile: string,
+  lock: RedLock,
+  owns: (cur: RedLock) => boolean,
+  body: string,
+): boolean {
+  if (lock.identity.kind !== 'stamped') return false
+  const same = (cur: RedLock) => owns(cur) && cur.ino === lock.ino && cur.text === lock.text
+  return replaceLockIf(lockFile, judged(lockFile, same), `${body}lockId=${lock.identity.lockId}\n`)
 }
 
 /**

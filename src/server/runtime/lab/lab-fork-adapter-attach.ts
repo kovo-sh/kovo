@@ -5,12 +5,14 @@
  *
  *   - Template: one `inspect` of the container publishing the origin's port (`lab-attach-fork-template.ts`). A root
  *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled. A stack
+ *   - Databases: the stack's live databases, each server expanded to its siblings, without a SQLite file private to a
+ *     sibling (`lab-fork-private-sqlite.ts`); a discovery gap is unsettled. A stack
  *     no database is found in forks without one, but is never refused for good over its own mounts or networks: no label
  *     lists an attached stack whole, so a database may have been missed.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
- *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one of
- *     another container stays `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
+ *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one on a
+ *     volume of a sibling is cloned with that sibling (`lab-fork-sibling-sqlite.ts`), and any other container's stays
+ *     `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
  *   - Container: ONLY the fork's own `--internal` bridge, never the stack's network; no live alias, no compose label, no
  *     published port. The run's attach proxy (`lab-fork-ingress-proxy.ts`) carries its ingress.
  *   - A run is attached to one origin while its universe lives; another one is refused.
@@ -21,7 +23,7 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { installedLabOf } from '../../core/ports/universe-dial.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { attachPrimaryData, buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
+import { buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
@@ -48,9 +50,11 @@ import { InstalledLabCopies, LAB_COPY_GATE_ENV } from './lab-fork-adapter-instal
 import type { InstalledLab } from './lab-fork-adapter-installed.ts'
 import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
 import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
+import { withoutPrivateSiblingSqlite } from './lab-fork-private-sqlite.ts'
+import { attachSqliteData } from './lab-fork-sibling-sqlite.ts'
+import type { AttachSqliteData } from './lab-fork-sibling-sqlite.ts'
 import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
-import type { LabPrimaryData } from './lab-runner-base.ts'
 import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import {
   ambiguousDbFinding,
@@ -147,7 +151,7 @@ export interface AttachLabForkDeps extends LabForkCoordinatorDeps {
 interface AttachFacts {
   readonly template: AttachForkTemplate
   readonly network: string
-  readonly primaryData: LabPrimaryData
+  readonly primaryData: AttachSqliteData
   /**
    * The path every fork of the run is health-probed on: the one the lab health check saw the origin answer on, or its
    * root when no check recorded one. Read once, so a later eviction of the process-wide boot facts changes nothing.
@@ -173,7 +177,7 @@ export class AttachLabForks {
 
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
-    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs)
+    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs, deps.supervisor.stateDir)
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {
@@ -285,9 +289,11 @@ export class AttachLabForks {
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const primary =
       read.kind === 'template' ? read.template.primaryContainer : read.primaryContainer
-    const selected = selectForkDbConnections(discovery.conns)
+    const candidates = { primary, conns: discovery.conns, signal }
+    const live = await withoutPrivateSiblingSqlite(exec, candidates)
+    const selected = selectForkDbConnections(live)
     if (selected.kind === 'unavailable') {
-      const holders = discovery.conns.map(conn => conn.container)
+      const holders = live.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
     const { sql } = selected
@@ -312,13 +318,15 @@ export class AttachLabForks {
     if (joined.kind === 'ambiguous')
       return standing('attach_network_ambiguous', 'the primary joins several networks of its stack')
     const conns = sql.kind === 'none' ? [] : sql.connections
-    if (conns.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
-      return standing('sqlite_root_owned', 'its SQLite file is root-owned')
     const network = joined.name
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const [conn] = conns
-    const primaryData: LabPrimaryData =
-      conn === undefined ? { kind: 'none' } : attachPrimaryData(template, conn)
+    const primaryData: AttachSqliteData =
+      conn === undefined ? { kind: 'none' } : await attachSqliteData(exec, template, conn, signal)
+    // A sibling's file is the sibling's user's, whoever the primary runs as: the freeze reads and judges that one.
+    const rootOwned = template.user.kind === 'root' && primaryData.kind !== 'sibling_volume'
+    if (rootOwned && conn?.engine === 'sqlite')
+      return standing('sqlite_root_owned', 'its SQLite file is root-owned')
     const healthPath = originBootFactsOf(origin)?.healthPath ?? '/'
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     return {
@@ -338,6 +346,7 @@ export class AttachLabForks {
       env: template.env,
       extraEnv: {},
       forkUser,
+      primaryUser: template.user,
       mounts: template.mounts,
       networkName: network,
       otherNetworks: template.networks.filter(n => n !== network),
@@ -386,8 +395,7 @@ export class AttachLabForks {
         },
       })
       if (rewrite.kind === 'refused') return rewrite
-      if (rewrite.kind === 'cloned_server' || rewrite.kind === 'exact_volume_clone')
-        return UNREWRITABLE
+      if (rewrite.kind !== 'rewritten' && rewrite.kind !== 'exact_file_mount') return UNREWRITABLE
       // The staged file at the exact live path, or its dir at `/kovo-sqlite-fork` with the env rewritten to it.
       const exact = rewrite.kind === 'exact_file_mount' ? rewrite.targetFile : null
       const staging: ForkDbStaging = {
@@ -414,6 +422,8 @@ export class AttachLabForks {
     switch (rewrite.kind) {
       case 'exact_volume_clone':
         return { kind: 'launch', staging: { kind: 'in_place', rewrite } }
+      case 'sibling_volume_clone':
+        return { kind: 'launch', staging: { kind: 'in_sibling', rewrite } }
       case 'refused':
         return rewrite
       // A server is cloned whole, never staged, and an unstaged file has nothing to mount: refuse them all the same.

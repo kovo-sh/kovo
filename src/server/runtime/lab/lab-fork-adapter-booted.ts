@@ -4,7 +4,7 @@
  * `no-new-privileges`, `--read-only`) under a fresh name with no live service alias, on its own bridge.
  *
  *   - Databases: the run's own lab databases (`kovo_lab` scope, `dev.kovo.run` label), behind the run's `kovo-db-tap`
- *     fronts; a lab without one forks its app, its mounts and its other services alone. A run whose template is away
+ *     fronts, without a SQLite file private to a sibling (`lab-fork-private-sqlite.ts`); a lab without one forks its app, its mounts and its other services alone. A run whose template is away
  *     (startup, a patch swap) lists no container.
  *   - Data: a SQLite file on the primary's data volume forks into a clone of that volume; any other SQLite placement is
  *     `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
@@ -28,6 +28,7 @@ import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
+import { withoutPrivateSiblingSqlite } from './lab-fork-private-sqlite.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
@@ -150,9 +151,10 @@ async function attestBootedLab(
   const template = templateFor(runId)
   if (template === undefined) return retargeting(runId)
   const { primaryContainer: primary, runArgs } = template
-  const selected = selectForkDbConnections(discovery.conns)
+  const live = await withoutPrivateSiblingSqlite(exec, { primary, conns: discovery.conns, signal })
+  const selected = selectForkDbConnections(live)
   if (selected.kind === 'unavailable') {
-    const holders = discovery.conns.map(conn => conn.container)
+    const holders = live.conns.map(conn => conn.container)
     return ambiguousDbFinding(exec, { runId, primary, holders, signal })
   }
   const { sql } = selected
@@ -181,6 +183,7 @@ function bootedTarget(
     env: runArgs.env,
     extraEnv: runArgs.extraEnv,
     forkUser: runArgs.user,
+    primaryUser: { kind: 'non_root', user: runArgs.user },
     mounts: booted.mounts,
     networkName: runArgs.networkName,
     otherNetworks: [], // a booted lab's primary joins its run bridge only
@@ -215,6 +218,7 @@ function bootedDbPlan(
     // A booted lab primary is never host-staged, and a server is cloned whole: refuse them all the same.
     case 'rewritten':
     case 'exact_file_mount':
+    case 'sibling_volume_clone':
     case 'cloned_server':
       return { kind: 'refused', reason: 'db_env_unrewritable' }
     default:

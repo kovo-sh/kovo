@@ -30,15 +30,25 @@
  * landing record is inconsistent (a landing merges in another landed ticket's head, a head two tickets claim), the
  * bisect isolates a ticketless direct commit (`direct_commit_culprit`: probed like any landing, never reverted),
  * the red sha is not red / the bound is not green now, the current head is no longer red (`head_healed`: CI healed
- * main after the lock, logged as `RED_REVERT_SKIPPED`; the lock is cleared once all it names passes there), any probe is ambiguous / inconclusive (the break cannot be isolated to
- * ONE landing), the culprit touches the kernel lane (`src/server/kernel/**` or a kernel-manifest
- * file: a revert is a kernel diff that needs independent review), the revert conflicts, the revert branch already
- * exists, or the gate does not land it (a transient gate verdict, merge lock busy / base moved, is re-run within the
+ * main after the lock, logged as `RED_REVERT_SKIPPED`), any probe is ambiguous / inconclusive (the break cannot be
+ * isolated to ONE landing), the culprit touches the kernel lane (`src/server/kernel/**` or a kernel-manifest file: a
+ * revert is a kernel diff that needs independent review), the revert conflicts, the revert branch already exists, or the gate does not land it (a transient gate verdict, merge lock busy / base moved, is re-run within the
  * merge-lock wait budget first: `land_deadline` when it never settles; merge-train-terminal-state.mts). A gate child that
  * left no verdict row is settled by reading the base (merge-train-red-revert-landing.mts): a revert that reached it is
- * REVERTED, an unreadable base is `landing_unknown`. Never force-pushes, never reverts more than the one culprit.
+ * REVERTED, an unreadable base is `landing_unknown`. Never force-pushes, never reverts more than one culprit per
+ * red set.
  *
- * Each lock (lock id + source + red sha + failing tests) is attempted once: the outcome is persisted in
+ * Two independent reds can each fail the other's revert gate. A gate that ends MAIN_RED only on reds this attempt was not
+ * meant to cure (merge-batch stamps them on the same lock) is no verdict on the revert: `revertCulprits` finds the one
+ * culprit of those too, stacks its revert on the first, and gates the branch as a whole. Nothing lands until one gate
+ * passes on all of it; any other failure is the attempt's one FAIL_CLOSED. The ledger remembers every red set one
+ * lock id searched on a main head, so a set is not searched there twice under that id, whichever one it names by then.
+ *
+ * None of these ends the lock's story: whatever an attempt decided, and on every later wake, a lock that is still there is
+ * proven on the current head when it owes that (merge-train-red-revert-landing.mts `proveOwedRedLock`: once per head) and
+ * cleared once all it names passes there.
+ *
+ * Each lock (lock id + source + red sha + failing tests, never its held ones) is attempted once: the outcome is persisted in
  * `<gate state>/red-revert.json` and reported by `merge-queue-daemon.mjs --status` (`RED_REVERT_*` line). An attempt
  * the daemon's stop signal killed (QA f25ef5ceb: operator stop / consumer shutdown SIGTERMs probes and the gate) has
  * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted. So is an
@@ -50,7 +60,7 @@ import { createHash } from 'node:crypto'
 import { loadState } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
-import { clearProvenRedLock, deferRedLockProof } from './main-red-lock-proof.mts'
+import { clearProvenRedLock } from './main-red-lock-proof.mts'
 import {
   BASE_CONFIRM_RUNS,
   MAIN_RED_LOCK_SOURCE,
@@ -70,6 +80,7 @@ import {
   type ClearProvenLock,
   type LandingRow,
   landRevertBranch,
+  proveOwedRedLock,
   rowFault,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
@@ -81,9 +92,10 @@ import {
   type RedRevertRecord,
   type RevertedTicket,
   failedRecord,
-  inInfraBackoff,
   readRedRevertRecord,
-  recordState,
+  redSetOf,
+  searchDue,
+  settledOn,
   revertOfTrailer,
   writeRedRevertRecord,
 } from './merge-train-red-revert-record.mts'
@@ -104,7 +116,12 @@ interface QueueTicket {
 }
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
 const { parseRedLock } = (await import(sibling('./merge-train-queue.mjs'))) as {
-  parseRedLock(text: string): { source?: string; sha?: string; failedTests: string[] }
+  parseRedLock(text: string): {
+    source?: string
+    sha?: string
+    failedTests: string[]
+    failedJobs: string[]
+  }
 }
 const { withQueue } = (await import(sibling('./merge-train-queue-store.mts'))) as {
   withQueue<T>(file: string, mutate: (q: { entries: QueueTicket[] }) => T): T
@@ -121,6 +138,9 @@ export const REVERTED_RED_STATUS = 'REVERTED_RED'
 const REVERTIBLE_SOURCES: readonly string[] = [MAIN_RED_LOCK_SOURCE, ...CI_LOCK_SOURCES]
 const TEST_FILE_RE = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/
 const SHA_RE = /^[0-9a-f]{40}$/
+/** The test files a lock's red set names: only what is red on its `sha=`, a held test may pass there. */
+const redTestsOf = (failed: readonly string[]): string[] =>
+  [...new Set(failed.filter(t => TEST_FILE_RE.test(t) && !t.split('/').includes('..')))].sort()
 
 export interface RedRevertDeps {
   readonly repo: string
@@ -140,7 +160,7 @@ export interface RedRevertDeps {
    * runs off the daemon's event loop (signals, watch wakes and timers stay live for the whole gate).
    */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
-  /** The clear of a landing whose gate child left no verdict, or of a healed head (else merge-batch's own step clears). */
+  /** Prove the lock on a head and clear it (`proveOwedRedLock`; a reported landing's own proof is merge-batch's). */
   readonly clearProvenLock: ClearProvenLock
   /** Budget for re-running a transient gate verdict (merge-train-terminal-state.mts): the merge-lock wait budget. */
   readonly landingWait: TransientWait
@@ -468,23 +488,23 @@ function reopenTicket(
  */
 export function settleOwedReopen(d: ReopenIo & Pick<RedRevertDeps, 'stateDir'>): boolean {
   const rec = readRedRevertRecord(d.stateDir)
-  if (rec?.outcome !== 'REVERTED' || rec.ticket.kind !== 'owed') return true
-  const ticket = reopenTicket(d, rec.ticket, rec.landedSha)
-  if (ticket.kind === 'owed') return false
-  writeRedRevertRecord(d.stateDir, { ...rec, ticket })
-  return true
+  if (rec?.outcome !== 'REVERTED') return true
+  const owes = (t: RevertedTicket) => t.kind === 'owed'
+  if (![rec, ...rec.joined].some(r => owes(r.ticket))) return true
+  const settle = (t: RevertedTicket) => (t.kind === 'owed' ? reopenTicket(d, t, rec.landedSha) : t)
+  const joined = rec.joined.map(j => ({ ...j, ticket: settle(j.ticket) }))
+  const next = { ...rec, ticket: settle(rec.ticket), joined }
+  writeRedRevertRecord(d.stateDir, next)
+  return ![next, ...joined].some(r => owes(r.ticket))
 }
 
 /**
  * The lock's red sha is history: a lock can outlive a CI heal. Re-probe the failing tests on the head the revert would
  * be built on (the bisect already confirmed `red` itself in this attempt). Green -> RED_REVERT_SKIPPED + head_healed
- * (no revert onto a green main): whatever healed it left the lock, and this attempt is the lock's last, so the lock is
- * cleared here once everything it names passes on that head (`clearProvenLock`; no verdict: the proof stays owed).
- * Ambiguous / inconclusive -> fail closed.
+ * (no revert onto a green main; the lock owes its proof there). Ambiguous / inconclusive -> fail closed.
  */
 async function requireHeadStillRed(
   d: RedRevertDeps,
-  lockToken: string,
   head: string,
   red: string,
   files: readonly string[],
@@ -494,36 +514,46 @@ async function requireHeadStillRed(
   const p = await probe(d, head, files)
   if (p.kind === 'green') {
     d.log(`RED_REVERT_SKIPPED reason=head_healed head=${head}`)
-    const cleared = await d.clearProvenLock(cur => cur.token === lockToken, head)
     throw new FailClosed(
       'head_healed',
-      `${d.base} head ${short(head)} passes ${files.join(',')} (red at ${short(red)}): no revert, lock_cleared=${cleared}`,
+      `${d.base} head ${short(head)} passes ${files.join(',')} (red at ${short(red)}): no revert`,
       culprit,
     )
   }
   checkProbe(p, 'red', 'ambiguous', head) // ambiguous / inconclusive: fail closed
 }
 
+/** `<base>`'s head for the ledger ('' when git cannot say: then only the lock's own content bounds the search). */
+function baseHeadOf(d: RedRevertDeps): string {
+  try {
+    return resolveSha(d.repo, `refs/heads/${d.base}`) ?? ''
+  } catch (err) {
+    d.log(`RED_REVERT_HEAD_UNREAD ${(err as Error).message}`)
+    return ''
+  }
+}
+
 type Reverted = Extract<RedRevertRecord, { readonly outcome: 'REVERTED' }>
 
-async function revertCulprit(
+interface BuiltRevert {
+  readonly culprit: string
+  readonly tests: readonly string[]
+  readonly branch: string
+  readonly sha: string
+  readonly ticket: QueueTicket
+  readonly why: string
+}
+
+/** Find the one culprit of `want.tests` and build its revert on `under` (null: the first one, on the current head). */
+async function buildCulpritRevert(
   d: RedRevertDeps,
-  base: RecordBase,
-  lockToken: string,
-): Promise<Reverted> {
-  if (!REVERTIBLE_SOURCES.includes(base.source))
-    throw new FailClosed(
-      'unsupported_source',
-      `source=${base.source || '(none)'} (revertible: ${REVERTIBLE_SOURCES.join('|')})`,
-    )
-  if (!base.tests.length)
-    throw new FailClosed('no_failing_tests', 'lock names no failing test files')
-  const red = SHA_RE.test(base.redSha) ? resolveSha(d.repo, base.redSha) : null
-  if (!red) throw new FailClosed('unknown_red_sha', `sha=${base.redSha || '(none)'}`)
-  const green = d.greenBound()
-  if (!green || !resolveSha(d.repo, green))
-    throw new FailClosed('no_green_bound', `last green=${green ?? '(none)'}`)
-  const landing = await bisectCulprit(d, green, red, base.tests)
+  source: string,
+  green: string,
+  want: { readonly red: string; readonly tests: readonly string[] },
+  under: BuiltRevert | null,
+): Promise<BuiltRevert> {
+  const { red, tests } = want
+  const landing = await bisectCulprit(d, green, red, tests)
   const culprit = landing.post
   if (landing.kind === 'direct') {
     const subject = mustGit(d.repo, ['log', '-1', '--format=%s', culprit])
@@ -538,14 +568,19 @@ async function revertCulprit(
       `ticket=${landing.ticket.branch}`,
   )
   const head = mustGit(d.repo, ['rev-parse', '--verify', `refs/heads/${d.base}^{commit}`])
-  await requireHeadStillRed(d, lockToken, head, red, base.tests, culprit)
+  await requireHeadStillRed(d, head, red, tests, culprit)
   const changed = changedPathsOf(mustGit(d.repo, changedPathsArgv(landing.pre, culprit)))
   const kernel = kernelFiles(d, [culprit, head], changed)
   if (kernel.length)
     throw new FailClosed('kernel_culprit', `kernel-lane files: ${kernel.join(',')}`, culprit)
-  const why = `main-red.lock ${base.source}@${short(red)}; failing tests ${base.tests.join(',')}`
-  const rev = buildRevert(d, landing, head, why)
-  d.log(`RED_REVERT_LANDING branch=${rev.branch} sha=${short(rev.sha)} culprit=${short(culprit)}`)
+  const why = `main-red.lock ${source}@${short(red)}; failing tests ${tests.join(',')}`
+  const { branch, sha } = buildRevert(d, landing, under?.sha ?? head, why)
+  d.log(`RED_REVERT_LANDING branch=${branch} sha=${short(sha)} culprit=${short(culprit)}`)
+  return { culprit, tests, branch, sha, ticket: landing.ticket, why }
+}
+
+/** Gate and land `rev` (a stacked one carries the reverts under it). */
+async function landBuilt(d: RedRevertDeps, lockToken: string, rev: BuiltRevert) {
   // An unlanded revert branch an infra retry will rebuild is dropped (only at our sha), never a revert_branch_exists.
   const dropRevert = () =>
     mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
@@ -556,26 +591,108 @@ async function revertCulprit(
     if (err instanceof FailClosed) throw err
     // The gate child never gave a verdict (merge-batch spawn_error): a fault, retried after the backoff.
     dropRevert()
-    throw new FailClosed('fault', (err as Error).message, culprit)
+    throw new FailClosed('fault', (err as Error).message, rev.culprit)
   }
   if (landed.kind === 'failed') {
     if (landed.reason === 'land_deadline') dropRevert()
-    throw new FailClosed(landed.reason, landed.detail, culprit)
+    throw new FailClosed(landed.reason, landed.detail, rev.culprit)
   }
-  const { landedSha } = landed
-  const reason =
-    `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${rev.sha} on ${d.base} (${why}); ` +
-    `re-land with new commits that re-apply it (git revert ${rev.sha}) plus the fix`
-  const { branch, sha } = landing.ticket
-  const ticket = reopenTicket(d, { kind: 'owed', branch, sha, reason }, landedSha)
+  return landed
+}
+
+/**
+ * The reds a revert gate that ended MAIN_RED ran into, as merge-batch just stamped them on our lock: tests only, none that
+ * `reverts` was meant to cure. Null: anything else, which is a verdict on the revert.
+ */
+function redsOfOthers(
+  d: RedRevertDeps,
+  lockToken: string,
+  reverts: readonly BuiltRevert[],
+): { readonly red: string; readonly tests: readonly string[] } | null {
+  const onDisk = readRedLock(d.lockFile)
+  if (onDisk?.token !== lockToken) return null
+  const { sha = '', failedTests, failedJobs } = parseRedLock(onDisk.text)
+  const tests = redTestsOf(failedTests)
+  const cured = reverts.flatMap(r => r.tests)
+  return failedJobs.length || !tests.length || tests.some(t => cured.includes(t))
+    ? null
+    : { red: sha, tests }
+}
+
+/**
+ * Revert the lock's culprit. When its gate fails only on reds other landings broke (MAIN_RED), neither revert can pass a
+ * gate alone: the culprit of those is searched the same way and its revert stacked on this one, and that branch is gated
+ * again as a whole. Nothing lands before one gate passes on all of it. Each round takes tests no earlier round took and
+ * another culprit, and never a red set already settled on this head (`base.settled`), so it ends.
+ */
+async function revertCulprits(
+  d: RedRevertDeps,
+  base: RecordBase,
+  lockToken: string,
+  searched: string[],
+): Promise<Reverted> {
+  if (!REVERTIBLE_SOURCES.includes(base.source))
+    throw new FailClosed(
+      'unsupported_source',
+      `source=${base.source || '(none)'} (revertible: ${REVERTIBLE_SOURCES.join('|')})`,
+    )
+  if (!base.tests.length)
+    throw new FailClosed('no_failing_tests', 'lock names no failing test files')
+  const red = SHA_RE.test(base.redSha) ? resolveSha(d.repo, base.redSha) : null
+  if (!red) throw new FailClosed('unknown_red_sha', `sha=${base.redSha || '(none)'}`)
+  const green = d.greenBound()
+  if (!green || !resolveSha(d.repo, green))
+    throw new FailClosed('no_green_bound', `last green=${green ?? '(none)'}`)
+  const reverts: BuiltRevert[] = []
+  let want: ReturnType<typeof redsOfOthers> = { red, tests: base.tests }
+  for (;;) {
+    const rev = await buildCulpritRevert(d, base.source, green, want, reverts.at(-1) ?? null)
+    reverts.push(rev)
+    const landed = await landBuilt(d, lockToken, rev)
+    if (landed.kind === 'landed') return revertedRecord(d, base, reverts, landed.landedSha)
+    want = redsOfOthers(d, lockToken, reverts)
+    if (!want || base.settled.includes(redSetOf(want.tests)) || d.landingWait.signal.aborted)
+      throw new FailClosed('land_failed', landed.detail, rev.culprit)
+    searched.push(redSetOf(want.tests))
+    d.log(`RED_REVERT_JOINS branch=${rev.branch} other_reds=${want.tests.join(',')}`)
+  }
+}
+
+/** The landed branch's record: its last revert, the ones under it as `joined`, every culprit's ticket re-opened. */
+function revertedRecord(
+  d: RedRevertDeps,
+  base: RecordBase,
+  reverts: readonly BuiltRevert[],
+  landedSha: string,
+): Reverted {
+  const settle = ({ culprit, sha: revertSha, why, ticket: { branch, sha } }: BuiltRevert) => {
+    const reason =
+      `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${revertSha} on ${d.base} (${why}); ` +
+      `re-land with new commits that re-apply it (git revert ${revertSha}) plus the fix`
+    const ticket = reopenTicket(d, { kind: 'owed', branch, sha, reason }, landedSha)
+    return { culprit, revertSha, ticket }
+  }
+  const last = reverts.at(-1) as BuiltRevert
+  const joined = reverts.slice(0, -1).map(settle)
   return {
     ...base,
     outcome: 'REVERTED',
-    culprit,
-    revertBranch: rev.branch,
-    revertSha: rev.sha,
+    ...settle(last),
+    revertBranch: last.branch,
     landedSha,
-    ticket,
+    joined,
+  }
+}
+
+/**
+ * The red-revert lane of one red-lock wake: the lock's one revert attempt when it still has it (its record; null: none),
+ * then the proof the lock owes if it is still there, whatever the attempt ended as (a throw included).
+ */
+export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecord | null> {
+  try {
+    return await revertOnce(d)
+  } finally {
+    await proveOwedRedLock(d, 'judged')
   }
 }
 
@@ -583,44 +700,46 @@ async function revertCulprit(
  * One red-revert attempt for the current `main-red.lock` (null: no lock, already attempted, or the consumer flock
  * is busy). Holds the consumer flock for the whole bisect + landing so no train cycle races it.
  */
-export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecord | null> {
+async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
   const onDisk = readRedLock(d.lockFile)
   if (!onDisk) return null
   const lock = parseRedLock(onDisk.text)
   const source = lock.source ?? ''
   const redSha = lock.sha ?? ''
-  const tests = [
-    ...new Set(lock.failedTests.filter(t => TEST_FILE_RE.test(t) && !t.split('/').includes('..'))),
-  ].sort()
+  const tests = redTestsOf(lock.failedTests)
   const lockKey = createHash('sha256')
     .update(`${onDisk.token}\n${source}\n${redSha}\n${tests.join(',')}`)
     .digest('hex')
     .slice(0, 16)
   if (!settleOwedReopen(d)) return null // its queue is not writable: neither would this attempt's be
   const prev = readRedRevertRecord(d.stateDir)
-  if (prev?.lockKey === lockKey && recordState(prev).kind !== 'transient') return null
-  if (inInfraBackoff(prev, lockKey, d.now())) return null // infra retry not due yet (re-checked every wake)
+  const head = baseHeadOf(d)
+  const lockId = onDisk.token
+  if (!searchDue(prev, { lockKey, lockId, head, tests }, d.now())) return null
   const flock = d.acquireLock()
   if (!flock) {
     d.log('RED_REVERT_DEFERRED consumer flock busy; retried on the next wake')
     return null
   }
+  const searched = [redSetOf(tests)] // grows with what the attempt's own gates turn up
   const base: RecordBase = {
     schema: RED_REVERT_RECORD_SCHEMA,
     lockKey,
+    lockId,
     source,
     redSha,
     tests,
     at: d.now(),
+    ...{ head, searched, settled: settledOn(prev, { lockId, head }) },
   }
   d.log(
     `RED_REVERT_START lock=${source || '-'}@${short(redSha) || '-'} tests=${tests.join(',') || '-'}`,
   )
   let rec: RedRevertRecord
   try {
-    rec = await revertCulprit(d, base, onDisk.token)
+    rec = await revertCulprits(d, base, lockId, searched)
     d.log(
-      `RED_REVERT_REVERTED culprit=${short(rec.culprit)} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
+      `RED_REVERT_REVERTED culprit=${[...rec.joined, rec].map(r => short(r.culprit)).join('+')} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
     )
   } catch (err) {
     // Only a FailClosed is a verdict; any other throw is a fault (no verdict on the lock).
@@ -633,7 +752,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
         ? '(stop signal: retried on the next wake)'
         : rec.outcome === 'INFRA_RETRY'
           ? `attempt=${rec.attempt} (infra fault: retried at ${rec.retryAt})`
-          : '(no revert; the train idles while the lock stays)'
+          : '(no revert; the lock stays until all it names passes on the current head)'
     d.log(`RED_REVERT_${rec.outcome} reason=${fc.reason} detail=${fc.detail} ${then}`)
   } finally {
     flock.release()
@@ -668,8 +787,8 @@ async function placedBaseRerun(
 }
 
 /**
- * Production `clearProvenLock` of both red lanes. A stopping daemon keeps the lock and owes the proof (minutes of test
- * re-runs) to the next consumer's red-lock wake.
+ * Production `clearProvenLock` of both red lanes. A stopping daemon keeps the lock, which still owes the proof (minutes
+ * of test re-runs) at the next consumer's red-lock wake.
  */
 export function provenLockClear(
   opts: { readonly repo: string; readonly remoteGate: TrainRemoteGate },
@@ -683,7 +802,7 @@ export function provenLockClear(
   return async (owns, sha) => {
     const { lockFile, log: say } = io
     if (io.abortSignal.aborted) {
-      deferRedLockProof({ lockFile, say, now }, sha, owns, 'stopped before its proof')
+      say(`RED_LOCK_KEPT sha=${sha.slice(0, 12)} reason=stopped before its proof`)
       return false
     }
     const rerunOnBase = await placedBaseRerun(opts, io)

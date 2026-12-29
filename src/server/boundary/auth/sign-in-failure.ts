@@ -6,15 +6,20 @@ import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import type { SettledExchanges } from './observed-custody-manifest.ts'
 import {
+  appWords,
   hiddenValues,
   hideValues,
+  NOTHING_TYPED,
   signInErrorResponses,
   typedSecretAnswer,
   unansweredSignInMessage,
 } from './login-observation.ts'
+import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
+import { loginInterstitialOf } from './session-liveness.ts'
 import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
   blockedRequestMessage,
@@ -32,6 +37,7 @@ import {
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
 import { coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
   mayHideControls,
@@ -69,6 +75,10 @@ interface FailedSignIn {
   readonly codeTyped: boolean
   /** The account's mail came. */
   readonly mailed: boolean
+  /** The browser dropped a request of it because the network of the computer changed. */
+  readonly networkChanged: boolean
+  /** One that the page made before it sent the password: the form may have lacked something for it. */
+  readonly droppedBeforeSecret: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
   readonly secretsIn: (exchanges: readonly CapturedExchange[]) => readonly string[]
@@ -204,6 +214,12 @@ export function describeCause(
       return { code: 'AUTH_FAILED', message: labAppNotRunningMessage(cause.app) }
     case 'page_unanswered':
       return { code: 'AUTH_FAILED', message: beside.unansweredPage ?? inFull(own) }
+    // What the sign-in itself says may blame the account or Kovo; only the browser's own error does neither.
+    case 'network_changed': {
+      const said = networkChangedMessage(loginUrl)
+      const message = stop.kind === 'browser_error' ? `${said} ${own}` : said
+      return { code: 'AUTH_FAILED', message }
+    }
     case 'rate_limited':
       return {
         code: 'RATE_LIMITED',
@@ -274,10 +290,65 @@ const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
 
+/** The name of the field a value was typed into, without the record it is in (`user[password]`, `/user/password`). */
+const fieldName = ([slot]: ReturnType<typeof requestBodySlots>[number]): string =>
+  slot.kind === 'form_field'
+    ? slot.name.slice(slot.name.lastIndexOf('[') + 1).replace(']', '')
+    : slot.pointer.slice(slot.pointer.lastIndexOf('/') + 1)
+
+/**
+ * Whether an answer says by itself that it is about the password or the account: HTTP's own status for refused credentials, a
+ * locked account, or an error code with the name of the field one of them was typed into (`form_password_incorrect`). A
+ * refused form (`403`, `419`, the form once more) is none of these.
+ */
+function namesAccount(exchange: CapturedExchange, { typed }: FailedSignIn): boolean {
+  const { status = 0, responseBody = '' } = exchange
+  if (status === 401 || loginInterstitialOf(status, responseBody) === 'lockout') return true
+  const fields = requestBodySlots(exchange)
+    .filter(([, value]) => value !== '' && typed.includes(value))
+    .map(slot => fieldName(slot).toLowerCase())
+  // Whole words of an identifier: a sentence may name the password and still be about something else.
+  const words = appWords(responseBody, NOTHING_TYPED)
+    .codes.filter(code => !code.includes(' '))
+    .flatMap(code => code.toLowerCase().replaceAll('-', '_').split('_'))
+  return fields.some(field => words.includes(field))
+}
+
+/**
+ * Whether the app judged the typed secret and refused it, whatever the change of the network cost. The form of a sign-in that
+ * stayed on its page was refused by any answer since the last drop. Before it, the page may have stayed for want of what was
+ * dropped, so there only an error status refuses, and only as the last answer to the secret. An answer after a drop that cost
+ * the page a request it made before the secret may have refused the form for what that would have brought.
+ */
+async function refusedSecret(
+  { exchanges, beforeNetworkChange, sinceNetworkChange }: SettledExchanges,
+  failed: FailedSignIn,
+): Promise<boolean> {
+  const { account, typedSecrets, responderOf, droppedBeforeSecret } = failed
+  const toSecret = async (exchange: CapturedExchange): Promise<boolean> => {
+    // A failure of the server itself judges nothing.
+    if ((exchange.status ?? 0) >= 500) return false
+    const { kind } = await typedSecretAnswer({
+      ...{ exchanges: [exchange], sinceTyped: { exchanges: [exchange], whole: true } },
+      ...{ account, secrets: typedSecrets, responderOf },
+    })
+    return kind === 'secret_answered'
+  }
+  const judges = (exchange: CapturedExchange): boolean =>
+    !droppedBeforeSecret || beforeNetworkChange.includes(exchange) || namesAccount(exchange, failed)
+  for (const exchange of sinceNetworkChange)
+    if (judges(exchange) && (await toSecret(exchange))) return true
+  for (const exchange of exchanges.toReversed())
+    if (!sinceNetworkChange.includes(exchange) && (await toSecret(exchange)))
+      return (exchange.status ?? 0) >= 400 && judges(exchange)
+  return false
+}
+
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl, cover, codeTyped, mailed } = failed
+  const { networkChanged } = failed
   const opening = blocks.opening()
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
   const navigation =
@@ -287,7 +358,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
         ? blocks.unresolvedNavigation()
         : null
   const notRunning = labAppNotRunning(navigation, policy)
-  const { exchanges, sinceTyped } = await observer.settleCustody()
+  const settled = await observer.settleCustody()
+  const { exchanges, sinceTyped } = settled
   const secrets = failed.secretsIn(exchanges)
   const { everywhere } = hiddenValues(secrets, typed)
   const seen = await observeSignInPage(
@@ -301,11 +373,20 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     },
     everywhere,
   )
+  const stop = stopOf(failed.error, everywhere)
   const known: SignInFacts = {
-    ...{ step, stop: stopOf(failed.error, everywhere), notRunning, opening, codeTyped, mailed },
+    ...{ step, stop, notRunning, opening, codeTyped, mailed },
     ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
     errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
     blockedRequests: blocks.blockedRequests(everywhere),
+    networkChanged,
+    // A code works once: the lost request may have used it up, so its refusal may follow from the change.
+    refusedDespiteChange:
+      networkChanged &&
+      !codeTyped &&
+      stop.kind === 'told' &&
+      stop.code === 'INVALID_CREDENTIALS' &&
+      (await refusedSecret(settled, failed)),
     limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
     secret: await typedSecretAnswer({
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },

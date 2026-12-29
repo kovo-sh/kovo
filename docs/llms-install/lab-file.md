@@ -222,13 +222,17 @@ On every `kovo lab boot`, Kovo:
 
 ## What Kovo refuses in a lab file
 
-Kovo checks the file before it starts anything, and refuses:
+Kovo checks the file before it starts anything. It stops a lab that still runs when it refuses its file (the data stays). It refuses:
 
 - `privileged`, `cap_add`, `devices`, and `network_mode`, `pid` or `ipc` set to `host`;
 - any mount of the Docker socket (`docker.sock`);
 - `sysctls` that turn IPv6 on (`net.ipv6.conf.….disable_ipv6: 0`): lab networks have no IPv6;
 - bind mounts, build contexts and env files outside the repo;
+- any other file outside the repo that Compose would read for the lab file (`include`, `extends`, `label_file`), also through a link.
+  When the app is one folder of a git repository, such a file or an env file may be anywhere in that repository;
 - `external` volumes or networks (the lab gets its own);
+- a volume that is not a plain one, a folder of the app or `tmpfs` (another `driver`, type or option), and a `security_opt` other than
+  `no-new-privileges:true`;
 - network settings that Kovo makes itself: a `driver` other than `bridge`, any `driver_opts` (such as a bridge name or
   `enable_icc`), `enable_ipv6`, and a fixed `ipv4_address` for a service. Several networks and aliases are fine;
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
@@ -272,6 +276,10 @@ init of its own that must be process 1 (s6-overlay, systemd), which would not st
 `kovo lab down --json` stops the lab and removes its containers, network and volumes. It also stops a boot that is still
 running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothing failed), and the one after boots again.
 
+Kovo runs one lab at a time of two whose app folders lie one inside the other; two apps side by side in one repository can run together,
+and so can one lab for the whole repository. `kovo lab stop --app-folder <path> --json` stops a lab and keeps its data until
+`kovo lab boot` starts it again.
+
 `kovo lab boot` and `kovo lab down` act on `--repo <path>` when given; else on the git repo holding the current
 directory when it has a `.kovo/` lab; else on the app `kovo setup` selected. `data.labRepo` names the repo used
 (`source` is `flag`, `cwd` or `setup_app`), and every `kovo lab …` `remediation[].command` already carries `--repo`
@@ -285,8 +293,8 @@ On `validate`, `message` names the line of the lab file to change.
 
 - `data.fixBy` `compose_file`: fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing service,
   failed migration, an app listening on `127.0.0.1` instead of `0.0.0.0`) and run `kovo lab boot --json` again.
-- `data.fixBy` `this_computer`: a program Kovo needs, such as `git`, is missing on this computer, or an image in the
-  user's Docker cannot be used; the lab file is not wrong. Ask the user to do what `message` says, then boot again.
+- `data.fixBy` `this_computer`: a program Kovo needs, such as `git`, is missing on this computer, or the user's
+  Docker is too old or has an image that cannot be used; the lab file is not wrong. Ask the user to do what `message` says, then boot again.
 - `data.fixBy` `kovo`: the problem is in Kovo itself: run the `remediation[].command`, or show the user `message`.
   When the app does not answer, `message` says which address the lab name resolves to inside Kovo and which address
   the app's container has. If they match, the app is not listening on that port. If they differ, it is a Kovo

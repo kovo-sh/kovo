@@ -3,6 +3,7 @@
  *
  * Split from `patch-workflow.ts` (Council 15).
  */
+import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import { providerOptionsFor } from '../provider-runtime-policy.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
@@ -10,11 +11,7 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
-import {
-  providerPool,
-  type TelemetryCallback,
-  type UsageCallback,
-} from '../runtime/llm/provider.ts'
+import { providerPool, type TelemetryCallback } from '../runtime/llm/provider.ts'
 import type { PatchLlmCall } from './patch-workflow-types.ts'
 
 /**
@@ -41,7 +38,7 @@ export function makeFreshProviderCall(
     runId?: string
     signal?: AbortSignal
     secrets?: readonly NamedSecret[]
-    onUsage?: UsageCallback
+    spend: LlmSpendMeter | undefined
     onTelemetry?: TelemetryCallback
   },
 ): PatchLlmCall {
@@ -54,7 +51,7 @@ export function makeFreshProviderCall(
       providerOptionsFor(options.runId, 'reasoning', 'patch-author', {
         signal: options.signal,
         secrets: options.secrets,
-        onUsage: options.onUsage,
+        spend: options.spend,
         onTelemetry: options.onTelemetry,
         maxCalls: 2,
         thinkingLevel: primary?.thinkingLevel === 'off' ? 'off' : 'high',

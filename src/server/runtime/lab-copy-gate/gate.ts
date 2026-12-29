@@ -7,6 +7,7 @@
  * earlier one left paused, removes all that one made, and knows no frozen data and no copy.
  */
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { isCopyId, isFrozenId, readLabCopyRequest } from '../../../domain/lab-copies.ts'
 import type {
   CopyId,
@@ -23,7 +24,7 @@ import { freeze } from './freeze.ts'
 import type { Frozen } from './freeze.ts'
 import { Journal } from './journal.ts'
 import type { Made } from './journal.ts'
-import { recordedLab } from './lab-record.ts'
+import { containersOf, recordedLab, recordedLabs } from './lab-record.ts'
 import { Refused } from './refusal.ts'
 import { Workshop } from './workshop.ts'
 import type { Log } from './workshop.ts'
@@ -51,33 +52,68 @@ export class LabCopyGate {
   readonly #frozen = new Map<string, Frozen>()
   /** Each copy with the frozen data it was started from. */
   readonly #copies = new Map<string, { readonly copy: Copy; readonly from: FrozenId }>()
+  readonly #stopping = new AbortController()
   #turn: Promise<unknown> = Promise.resolve()
 
   constructor(setup: GateSetup) {
     this.#setup = setup
     this.#journal = new Journal(setup.stateDir)
     const engine = new Engine(setup.socketPath)
-    this.#shop = new Workshop(engine, this.#journal, setup.helperImage, setup.log)
+    const { helperImage, log, reachNetwork: gate } = setup
+    const { signal: stopping } = this.#stopping
+    this.#shop = new Workshop(engine, this.#journal, { gate, helperImage, log, stopping })
   }
 
-  /** Puts right what an earlier gate left. The lab comes first; the gate takes no request before this is done. */
-  async recover(): Promise<void> {
-    await this.#shop.resume(this.#journal.paused)
-    await this.#shop.remove(() => true)
+  /**
+   * Puts right what an earlier gate left. The labs come first, whatever state the journal is in. Rejects when something
+   * could not be removed; the gate can take requests all the same.
+   */
+  recover(): Promise<void> {
+    const work = this.#turn.then(async () => {
+      await this.#shop.resume(this.#leftPaused())
+      await this.#shop.removeEverything()
+    })
+    this.#turn = work.catch(() => {})
+    return work
   }
 
-  /** The answer to one request body. Requests take turns; `signal` fires when nobody waits for this one any more. */
-  answer(body: string, signal: AbortSignal): Promise<LabCopyAnswer> {
+  /** What an earlier gate may have left paused. Without a journal to say so, it may be any lab a gate could have frozen. */
+  #leftPaused(): readonly string[] {
+    if (this.#journal.whole) return this.#journal.paused
+    const labs = recordedLabs(this.#setup.recordFile)
+    const event = labs === null ? 'no_journal_and_no_record' : 'no_journal'
+    this.#setup.log(event, new Error('there is no journal, or it is damaged'))
+    const left = (labs ?? []).flatMap(containersOf)
+    // Written down before the first of them goes on: this gate may be killed too.
+    this.#journal.pausing(left)
+    return left
+  }
+
+  /** Ends the request that is worked on. Settles once its lab goes on and what it made is removed, in that order. */
+  async stop(): Promise<void> {
+    this.#stopping.abort(new Error('the gate is stopping'))
+    await this.#turn
+  }
+
+  /**
+   * The answer to one request body. Requests take turns: `begins` is called when this one has its turn, and `signal` fires
+   * when nobody waits for it any more.
+   */
+  answer(body: string, signal: AbortSignal, begins: () => void): Promise<LabCopyAnswer> {
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(read)
-    const mine = this.#turn.then(() => this.#answered(read.request, signal))
+    const either = AbortSignal.any([signal, this.#stopping.signal])
+    const mine = this.#turn.then(() => {
+      if (!either.aborted) begins()
+      return this.#answered(read.request, either)
+    })
     this.#turn = mine
     return mine
   }
 
-  /** Settles once no request is being worked on. */
-  async idle(): Promise<void> {
-    await this.#turn
+  /** Whether `frozen` is of the containers its lab has now. The same name may be another app's by now. */
+  #isOfToday({ recorded }: Frozen): boolean {
+    return isDeepStrictEqual(recordedLab(this.#setup.recordFile, recorded.lab), recorded)
   }
 
   async #answered(request: LabCopyRequest, signal: AbortSignal): Promise<LabCopyAnswer> {
@@ -102,7 +138,7 @@ export class LabCopyGate {
         const id = newId(isFrozenId)
         const lab = recordedLab(recordFile, request.lab)
         return this.#making(id, signal, async () => {
-          const { frozen, answer } = await freeze(this.#shop, lab, id, signal)
+          const { frozen, answer } = await freeze(this.#shop, lab, id, this.#setup, signal)
           return { answer, keep: () => this.#frozen.set(id, frozen) }
         })
       }
@@ -111,7 +147,8 @@ export class LabCopyGate {
         const frozen = this.#frozen.get(request.frozen)
         if (frozen === undefined)
           throw new Refused('unknown_frozen', 'The gate holds no frozen data under this id.')
-        recordedLab(recordFile, frozen.owner.lab)
+        if (!this.#isOfToday(frozen))
+          throw new Refused('unknown_frozen', 'The lab was started anew since its data was frozen.')
         return this.#making(id, signal, async () => {
           const { copy, answer } = await startCopy(this.#shop, this.#setup, frozen, id, signal)
           return { answer, keep: () => this.#copies.set(id, { copy, from: request.frozen }) }
@@ -119,9 +156,11 @@ export class LabCopyGate {
       }
       case 'read': {
         const known = this.#copies.get(request.copy)
-        if (known === undefined)
+        const from = this.#frozen.get(known?.from ?? '')
+        if (known === undefined || from === undefined)
           throw new Refused('unknown_copy', 'The gate runs no copy under this id.')
-        recordedLab(recordFile, known.copy.owner.lab)
+        if (!this.#isOfToday(from))
+          throw new Refused('unknown_copy', 'The lab was started anew since this copy was made.')
         return readCopy(this.#shop, known.copy, signal)
       }
       case 'remove':

@@ -1,0 +1,95 @@
+// The sandbox shares no folders with the computer. A new one never does (`runtime/macos-folders.mjs`, `runtime/windows-folders.mjs`),
+// and on Windows it starts no program of the computer either; this brings the sandbox of an
+// older Kovo there, at the next start of Kovo (setup's start job, `kovo up`). That takes one restart of its machine, so it waits
+// while something runs in it that a restart would interrupt. The labs stop first and come back with a copy of their app, as after
+// `kovo down`: their containers read the app in the shared folder until then.
+import { redactText } from './fix-prompt.mjs'
+import { LAB_COPY_LABEL } from './lab-copy-leftovers.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { PROJECT_LABEL } from './lab-network.mjs'
+import { labProjectOf } from './lab-scope.mjs'
+import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
+import { closeMachineFolders, machineFolders } from './runtime/index.mjs'
+import { machineHere } from './runtime/own-machine.mjs'
+import { usersOwnInMachine } from './sandbox-stop.mjs'
+import { stackRuntime } from './stack-engine.mjs'
+import { isKovoLabelled } from './stack-owner.mjs'
+import { assertNever } from './util.mjs'
+
+/**
+ * @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig
+ * @typedef {{ kind: 'nothing_to_do' } | { kind: 'restarted' | 'left_open', notice: string }
+ *   | { kind: 'failed', reason: string, remediation: { title: string, command: string }[] }} FoldersClosed
+ *   `notice`: one sentence for the user
+ */
+
+/** @param {import('./runtime/linux.mjs').ScanUse} scans @returns {string | null} a clause; null when no scan is in the way */
+function scanInTheWay(scans) {
+  switch (scans.kind) {
+    case 'none':
+      return null
+    case 'unfinished':
+      return `${scans.ids.length === 1 ? 'a scan has' : 'scans have'} not finished (${scans.ids.join(', ')})`
+    case 'unknown':
+      return `Kovo could not check whether a scan is running (${redactText(scans.reason).replace(/\.$/, '')})`
+    default:
+      return assertNever(scans, 'scan use')
+  }
+}
+
+/** Kovo's stack, which runs meanwhile, its scan workers and its labs. @param {StackConfig} config */
+const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs').RunningContainer} */ container) =>
+  container.labels[PROJECT_LABEL] === project || labProjectOf(container) !== undefined || isKovoLabelled(container.labels) ||
+  LAB_COPY_LABEL in container.labels
+
+/** Stop the labs, which come back at the next step. @returns {Promise<string | null>} why one still runs, as a clause */
+async function stopLabs(ctx, config) {
+  const labs = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, true)
+  if (labs.kind === 'failed') return `Docker in it did not list the labs (${redactText(labs.reason)})`
+  const failed = labs.labs.flatMap(({ name, stop }) => (stop.kind === 'failed' ? [`${name} (${redactText(stop.reason)})`] : []))
+  return failed.length > 0 ? `Kovo could not stop the lab of ${failed.join(', ')}` : null
+}
+
+/**
+ * Restart Kovo's own machine without the folders an older Kovo shared with it, unless that would interrupt something. The labs that
+ * ran are marked for the caller's own next step, which brings back what `kovo down` stopped.
+ * @param {object} ctx whose engine runs @param {StackConfig} config
+ * @param {() => Promise<import('./runtime/linux.mjs').ScanUse>} scanUse @param {() => void} onRestart called before anything stops
+ * @returns {Promise<FoldersClosed>}
+ */
+export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
+  // Elsewhere there is nothing to look at, and asking for the engine would already open the dashboard's port.
+  if (ctx.platform !== 'darwin' && ctx.platform !== 'win32') return { kind: 'nothing_to_do' }
+  const { engine } = await stackRuntime(ctx, config)
+  const before = await machineFolders(ctx, engine)
+  if (before.kind === 'none' || before.kind === 'not_checked') return { kind: 'nothing_to_do' }
+  const machine = machineHere(ctx)
+  /** @param {string} why @param {string} [next] @returns {FoldersClosed} */
+  const leftOpen = (why, next = '') =>
+    ({ kind: 'left_open', notice: `${capital(machine)} still shares folders with this computer, because ${why}${next}.` })
+  if (before.kind === 'unknown') {
+    const notice = `Kovo could not tell whether ${machine} shares folders with this computer: ${redactText(before.reason)}.`
+    return { kind: 'left_open', notice }
+  }
+  const once = '; when that is over, `kovo up` restarts it without them'
+  const busy = runningLabJobs(config.home, ctx.now()).length > 0
+    ? 'a lab is being started in it'
+    : scanInTheWay(await scanUse()) ?? (await usersOwnInMachine(ctx, config, isKovos(config)))
+  if (busy !== null) return leftOpen(busy, once)
+  onRestart()
+  const labRuns = await stopLabs(ctx, config)
+  if (labRuns !== null) return leftOpen(labRuns, once)
+  const closed = await closeMachineFolders(ctx, engine)
+  if (closed.kind === 'blocked') return { kind: 'failed', reason: redactText(closed.reason), remediation: closed.remediation }
+  // Docker starts a lab with a `restart:` policy again by itself, before it has its copy of the app.
+  const again = await stopLabs(ctx, config)
+  if (again !== null) return { kind: 'failed', reason: `Kovo restarted ${machine}, but ${again}.`, remediation: RETRY }
+  const after = await machineFolders(ctx, engine)
+  if (after.kind !== 'none') return leftOpen('a restart without them did not help')
+  const its = machine.replace(/^Kovo's/, 'its')
+  const notice = `Kovo restarted ${its} once, so that it shares no folders with this computer any more; all data was kept.`
+  return { kind: 'restarted', notice }
+}
+
+const RETRY = [{ title: 'Try again', command: 'kovo setup --json' }]
+const capital = (/** @type {string} */ text) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`

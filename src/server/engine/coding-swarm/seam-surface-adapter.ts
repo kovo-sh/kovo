@@ -216,6 +216,11 @@ export class RunSurfaceAdapter {
       this.counter('route_ledger.source_routes_spelled')
   }
 
+  /** Record the verified `path:line` a taken route is anchored at. */
+  recordSourceHandler(row: NamedRoute, at: string): void {
+    this.ledger.recordSourceHandler(spellingOf(row, this.target), at)
+  }
+
   /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */
   recordRouteFile(file: string, filesIn: (dir: string) => readonly string[]): void {
     try {
@@ -379,9 +384,11 @@ export class RunSurfaceAdapter {
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
     const snapshot = this.ledger.snapshot()
+    const anchored = this.ledger.anchoredFiles()
     return surfaceTallyOf({
       snapshot,
-      graph: this.codeGraph.unvisited(this.ledger.anchoredFiles()),
+      graph: this.codeGraph.unvisited(anchored),
+      unread: this.codeGraph.unread(anchored, snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,

@@ -27,11 +27,10 @@
 //            the base image from the layout and never asks a registry; the layouts are removed after the builds
 //
 // The layout paths are relative to the Kovo home, the working directory of every lab compose command (`stack-engine.mjs`
-// `runCompose`), so they name the same files where the compose client runs (the host, or the `kovo` WSL distro
-// through `/mnt`).
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+// `runCompose`), so they name the same files where the compose client runs (the host, or the `kovo` WSL distro, where the layouts are
+// made: `lab-client-files.mjs`).
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
-import { extractPlainTar } from './extract-tgz.mjs'
 import { pullWithRetry } from './image-pull-retry.mjs'
 import { dockerfileBaseImages } from './lab-dockerfile-images.mjs'
 import { DIGEST, DOCKER_HUB, imageKey, parseImageRef } from './lab-image-ref.mjs'
@@ -46,6 +45,7 @@ export { imageKey, registryRef } from './lab-image-ref.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-repo-config.mjs').LabSecret} LabSecret
  * @typedef {import('./lab-dockerfile-images.mjs').UsedArg} UsedArg
+ * @typedef {import('./lab-client-files.mjs').ClientFiles} ClientFiles
  * @typedef {{ key: string, ref: string, platform?: string }} BaseImageUse `ref`: what Kovo pulls; `key`: the named build
  *   context BuildKit looks up for it (the image's short name without `:latest`, or the lab's own context name);
  *   `platform`: the one its `FROM --platform` names, absent when it names none
@@ -253,12 +253,13 @@ async function cannotRun(engine, platform) {
 
 /**
  * Export an image for the sealed build: the first of `platforms` that works (null: the engine's choice), else the first
- * failure. @param {LabEngine} engine @param {string} archive @param {string} ref @param {[string | null, ...(string | null)[]]} platforms
+ * failure. @param {LabEngine} engine @param {ClientFiles} files @param {string} layout @param {string} ref
+ * @param {[string | null, ...(string | null)[]]} platforms
  */
-async function saveImage(engine, archive, ref, [platform, ...others]) {
-  const saved = await engine.docker(['save', ...platformArgs(platform), '-o', archive, ref])
+async function saveImage(engine, files, layout, ref, [platform, ...others]) {
+  const saved = await files.save(engine, layout, [...platformArgs(platform), ref])
   if (saved.code === 0 || others.length === 0) return saved
-  const other = await saveImage(engine, archive, ref, /** @type {[string | null]} */ (others))
+  const other = await saveImage(engine, files, layout, ref, /** @type {[string | null]} */ (others))
   return other.code === 0 ? other : saved
 }
 
@@ -295,20 +296,20 @@ const unusable = (ref, why, asked) =>
  * Export every planned image as an OCI layout for the sealed build, pulling through the engine (its normal network) only
  * the ones it does not have, or that an earlier pull of Kovo's got for another platform. On failure the partial layouts
  * are removed.
- * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
- *   where `home`: the Kovo home (the lab compose working directory)
+ * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }>,
+ *   files: ClientFiles }} where `home`: the Kovo home (the lab compose working directory)
  * @param {(missing: string[]) => void} onRead called with the images to pull, once Kovo knows what the engine has
  * @param {(ref: string) => void} onRetry called when the download of an image failed and is tried again
  * @returns {Promise<BaseImageStage>}
  */
-export async function stageBaseImages(engine, { home, project, plan }, onRead = () => {}, onRetry = () => {}) {
+export async function stageBaseImages(engine, { home, project, plan, files }, onRead = () => {}, onRetry = () => {}) {
   const dir = join(home, LAB_IMAGES_DIR, project)
-  rmSync(dir, { recursive: true, force: true })
+  await files.clear(dir)
   if (plan.refs.length === 0) return { kind: 'staged', dir, override: null }
   mkdirSync(dir, { recursive: true })
   /** @param {string} reason @param {string[]} logTail @param {'compose_file' | 'this_computer' | 'kovo'} fixBy */
-  const fail = (reason, logTail, fixBy = 'this_computer') => {
-    rmSync(dir, { recursive: true, force: true })
+  const fail = async (reason, logTail, fixBy = 'this_computer') => {
+    await files.clear(dir)
     return { kind: /** @type {const} */ ('failed'), fixBy, reason, logTail }
   }
   // One build context stands for every FROM line of an image, so a build cannot have the image for two platforms.
@@ -420,12 +421,12 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
         platform = pulled.now.kind === 'present' ? pulled.now.platform : null
       }
     }
-    const archive = join(dir, `${i}.tar`)
+    const layout = join(dir, String(i))
     // Docker's containerd image store exports a multi-platform image that is there for another processor type only when
     // that platform is named. A Docker before 28 cannot name one, and has only the image that was pulled.
     const isAsked = asked !== undefined && (fresh || (platform !== null && covers(platform, asked)))
     let saved = await saveImage(
-      engine, archive, ref,
+      engine, files, layout, ref,
       asked === undefined ? [null, ...(platform === null ? [] : [platform])] : [asked, ...(isAsked ? [null] : [])],
     )
     // The engine has only another platform of it. The user's own image stays; Kovo's own is pulled for this one.
@@ -434,17 +435,14 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
       const pulled = await pull(ref, asked)
       if (pulled.kind === 'failed') return pullFailed(ref, asked, pulled.res)
       fresh = true
-      saved = await saveImage(engine, archive, ref, [asked, null])
+      saved = await saveImage(engine, files, layout, ref, [asked, null])
     }
     if (saved.code !== 0) {
       const tail = boundedLogTail(output(saved))
       if (!fresh) return fail(unusable(ref, lastLine(saved), asked), tail)
       return fail(`Kovo could not export the base image ${ref} for its sealed build: ${tail.at(-1) ?? `exit ${saved.code}`}`, tail)
     }
-    const layout = join(dir, String(i))
-    mkdirSync(layout)
-    const digest = await unpackLayout(archive, layout)
-    rmSync(archive, { force: true })
+    const digest = await readLayout(files, layout)
     if (digest.kind === 'failed') {
       const pulledBad = `Kovo could not read the exported base image ${ref}: ${digest.reason}`
       return fail(fresh ? pulledBad : unusable(ref, digest.reason, asked), [])
@@ -466,13 +464,12 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
 
 /**
  * Unpack `docker save` output into an OCI layout and name its one image manifest.
- * @param {string} archive @param {string} layout
+ * @param {ClientFiles} files @param {string} layout
  * @returns {Promise<{ kind: 'unpacked', digest: string } | { kind: 'failed', reason: string }>}
  */
-async function unpackLayout(archive, layout) {
+async function readLayout(files, layout) {
   try {
-    await extractPlainTar(archive, layout)
-    const index = JSON.parse(readFileSync(join(layout, 'index.json'), 'utf8'))
+    const index = JSON.parse(await files.index(layout))
     const listed = Array.isArray(index?.manifests) ? index.manifests : []
     const manifests = listed.filter(m => m?.annotations?.[ABOUT_MANIFEST] === undefined)
     const digest = manifests.length === 1 ? manifests[0]?.digest : undefined

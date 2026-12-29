@@ -168,13 +168,15 @@ test('a current copy is left untouched, so a boot poll never rewrites files a bu
 
 test('labSource writes the build context before handing out the repo path, and blocks when it cannot', async t => {
   const ctx = { platform: 'darwin', env: {} }
+  // The user's own Docker, which reads the repo itself.
+  const runtime = { ensureRunning: async () => ({ kind: 'ready', engine: 'Docker Desktop' }) }
   const { repo, context } = repoFixture(t, { seed: true })
-  assert.deepEqual(await windows.labSource(ctx, {}, {}, repo), { kind: 'host', path: repo })
+  assert.deepEqual(await windows.labSource(ctx, {}, runtime, repo), { kind: 'host', path: repo })
   assert.ok(existsSync(join(context, 'kovo-compat', 'layer.mjs')))
 
   const blocked = repoFixture(t, { seed: true })
   writeFileSync(blocked.context, 'not a folder\n')
-  const source = await windows.labSource(ctx, {}, {}, blocked.repo)
+  const source = await windows.labSource(ctx, {}, runtime, blocked.repo)
   assert.equal(source.kind, 'blocked')
   assert.match(source.reason, /^Kovo could not write its Emulate build files to /)
   assert.deepEqual(source.remediation, [

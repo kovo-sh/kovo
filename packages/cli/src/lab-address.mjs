@@ -21,7 +21,7 @@ import { labCompose } from './lab-repo-config.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { isPlainName, sharedNameOf, sharedNameReason } from './lab-shared-names.mjs'
 import { normalizeOrigin } from './live-target.mjs'
-import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
+import { offAnswer, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -271,6 +271,10 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     if (record === null || record.restore === null || record.origin === '')
       return emit('error', 'Kovo has booted no lab for this app, so it has no project to add an address to.', {}, boot)
     const { restore, projectId } = record
+    const conn = resolveConnection(ctx, { home })
+    // The engine would start Kovo's machine, only to find no server.
+    const off = await offAnswer(ctx, conn)
+    if (off !== null) throw new CliError(off.message, { hint: off.hint })
     const engine = deps.labEngine(ctx, home)
     // Before the lab file, which the same engine reads: an engine that is down is no fault of that file.
     const kovo = await kovoContainer(engine)
@@ -296,7 +300,6 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
         return emit('error', message, {}, [remediation("Read the lab's logs", 'kovo lab logs --json')])
       }
     }
-    const conn = resolveConnection(ctx, { home })
     const rpc = (name, data) => rpcCall(ctx, conn, name, data)
     const detail = await rpc('projectData', { projectId })
     const marked = (detail?.assets ?? []).filter(a => a?.thirdParty).map(a => String(a.origin))

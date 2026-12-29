@@ -28,16 +28,18 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
+import {
+  type ContainerMount,
+  type ContainerPlaces,
+  type ContainerRamMounts,
+  PRUNED_TREES,
+  SQLITE_FILE_EXTENSIONS,
+  sqliteRootsOf,
+} from './lab-sqlite-places.ts'
 import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-/** One container mount (`inspect .Mounts`): its in-container destination and whether the container may write it. */
-export interface ContainerMount {
-  readonly destination: string
-  readonly writable: boolean
-}
 
 /** `inspect {{json .Mounts}}` (null / absent: the engine rendered no mounts). Throws on any other shape. */
 export function parseMounts(raw: unknown): ContainerMount[] {
@@ -51,14 +53,6 @@ export function parseMounts(raw: unknown): ContainerMount[] {
   })
 }
 
-/** The RAM-backed filesystems of a container that `.Mounts` never lists. */
-export interface ContainerRamMounts {
-  /** In-container targets of `HostConfig.Tmpfs` (`--tmpfs`). */
-  readonly tmpfs: readonly string[]
-  /** Whether the engine mounted `/dev/shm`: every IPC mode but `none` does. */
-  readonly shm: 'mounted' | 'absent'
-}
-
 /** `inspect` `.HostConfig.Tmpfs` (null / absent: none) and `.HostConfig.IpcMode`. Throws on any other `Tmpfs` shape. */
 export function parseRamMounts(tmpfs: unknown, ipcMode: unknown): ContainerRamMounts {
   const shm = ipcMode === 'none' ? 'absent' : 'mounted'
@@ -67,34 +61,6 @@ export function parseRamMounts(tmpfs: unknown, ipcMode: unknown): ContainerRamMo
     throw new Error('container engine: .HostConfig.Tmpfs is not an object')
   return { tmpfs: Object.keys(tmpfs), shm }
 }
-
-const SHM_DIR = '/dev/shm'
-
-/** File extensions a SQLite database file carries (`sqlite` / `sqlite3` engine tokens, plus the common `db`). */
-export const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlite3']
-
-/**
- * Directory names under which package managers install third-party packages (npm `node_modules`, Python
- * `site-packages` / `dist-packages`, Bundler `vendor/bundle`): files there ship with a dependency, never runtime data.
- */
-const DEPENDENCY_TREE_NAMES: readonly string[] = [
-  'node_modules',
-  'site-packages',
-  'dist-packages',
-  '.git',
-]
-/**
- * Pruned paths: Bundler's dependency tree, plus the virtual kernel filesystems and the OS image directories, matched
- * exactly (a root below one, e.g. a workdir `/usr/src/app`, is still walked; only the directory itself is pruned).
- */
-const DEPENDENCY_TREE_PATHS: readonly string[] = [
-  '*/vendor/bundle',
-  '/proc',
-  '/sys',
-  '/dev',
-  '/usr',
-  '/lib',
-]
 
 /**
  * `find` tail batching every regular file of >= 16 bytes into a handful of `head -c 16 -v` runs: each file's
@@ -121,44 +87,33 @@ export type SqliteDiscovery =
   | { readonly kind: 'failed'; readonly detail: string }
 
 /**
- * SQLite files under the container's writable mounts, its tmpfs targets and its working directory (unless `/`), plus
- * `/dev/shm` beside any of them (every container has one, so alone it is no sign of state), listed by ONE
+ * SQLite files under the folders the container keeps state in (`sqliteRootsOf`), listed by ONE
  * `exec <ctr> find <roots> -xdev ( <pruned trees> ) -prune -o -type f ( -name *.db -o ... ) -print -o <header dump>`
  * (no shell, roots are absolute normalized paths): every SQLite-extension file, plus every other regular file whose
  * first 16 bytes are the SQLite 3 header (`headerListedFiles`).
  */
 export async function discoverSqliteFiles(
-  meta: {
-    readonly id: string
-    readonly workdir: string
-    readonly mounts: readonly ContainerMount[]
-    readonly ram: ContainerRamMounts
-  },
+  meta: ContainerPlaces & { readonly id: string },
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<SqliteDiscovery> {
-  const roots = new Set<string>()
-  for (const m of meta.mounts)
-    if (m.writable && m.destination.startsWith('/')) roots.add(posix.normalize(m.destination))
-  for (const target of meta.ram.tmpfs) if (target.startsWith('/')) roots.add(posix.resolve(target))
-  if (meta.workdir !== '/') roots.add(posix.normalize(meta.workdir))
-  roots.delete('/')
-  if (roots.size === 0) return { kind: 'no_roots' }
-  if (meta.ram.shm === 'mounted') roots.add(SHM_DIR)
+  const sortedRoots = sqliteRootsOf(meta)
+  if (sortedRoots.length === 0) return { kind: 'no_roots' }
   const names = SQLITE_FILE_EXTENSIONS.flatMap((ext, i) => [
     ...(i === 0 ? [] : ['-o']),
     '-name',
     `*.${ext}`,
   ])
-  const pruned = [
-    ...DEPENDENCY_TREE_NAMES.map(name => ['-name', name]),
-    ...DEPENDENCY_TREE_PATHS.map(path => ['-path', path]),
-  ].flatMap((test, i) => [...(i === 0 ? [] : ['-o']), ...test])
+  const pruned = PRUNED_TREES.flatMap(({ test, pattern }, i) => [
+    ...(i === 0 ? [] : ['-o']),
+    test,
+    pattern,
+  ])
   const find = (unsearchable: readonly string[], tail: readonly string[]): string[] => [
     'exec',
     meta.id,
     'find',
-    ...[...roots].sort(),
+    ...sortedRoots,
     '-xdev',
     '(',
     ...pruned,
@@ -168,7 +123,6 @@ export async function discoverSqliteFiles(
     ...(unsearchable.length === 0 ? [] : ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-o']),
     ...tail,
   ]
-  const sortedRoots = [...roots].sort()
   const parse = (out: string): string[] => headerListedFiles(out, sortedRoots)
   const discoverWithTail = async (dump: readonly string[]): Promise<SqliteDiscovery> => {
     const listFiles = ['-type', 'f', '(', ...names, ')', '-print', '-o', ...dump]

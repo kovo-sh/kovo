@@ -110,7 +110,8 @@ type F = ReturnType<typeof fixture>
 const ticketOf = (f: F, branch: string) => readQueue(f.file).entries.find(e => e.branch === branch)
 
 async function fixForward(f: F) {
-  const body = `source=merge_batch_main_red\nsha=${'c'.repeat(40)}\nfailed_tests=tests/x.test.ts\n`
+  const red = f.git('rev-parse', 'main') // the lock's stamp is its verdict on main's current head
+  const body = `source=merge_batch_main_red\nsha=${red}\nfailed_tests=tests/x.test.ts\n`
   assert.equal(stampRedLock(f.lockFile, body, 'create').outcome, 'created')
   const token = readRedLock(f.lockFile)!.token
   enqueueBranch(

@@ -69,43 +69,54 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
     )
   }
 
-  checkBudgetExceeded(runId: string): boolean {
+  /**
+   * Whether a limit of the run is reached. The run pauses at it, except that a live session at its USD budget only learns
+   * of it (`usd: 'session_ends'`): its main part ends, and what it found is still judged.
+   */
+  checkBudgetExceeded(runId: string, usd: 'pause' | 'session_ends' = 'pause'): boolean {
     const run = this.run(runId)
     const usdExceeded = run.spentUsd >= run.budgetUsd
     const reqExceeded = run.budgetRequests > 0 && run.spentRequests >= run.budgetRequests
     if (!usdExceeded && !reqExceeded) return false
-    if (run.status === 'running') {
-      this.session.transaction(
-        () => {
-          const current = this.run(runId)
-          if (current.status !== 'running') return
-          this.setStatus(current, 'budget_paused')
-          const reason = usdExceeded
-            ? `USD spend budget reached ($${current.spentUsd.toFixed(2)} / $${current.budgetUsd.toFixed(2)}).`
-            : `Broker request budget reached (${current.spentRequests} / ${current.budgetRequests}).`
-          this.session.event(
-            runId,
-            'run.budget_paused',
-            `${reason} Raise the budget and click Resume to continue.`,
-            {
-              spentUsd: current.spentUsd,
-              budgetUsd: current.budgetUsd,
-              spentRequests: current.spentRequests,
-              budgetRequests: current.budgetRequests,
-            },
-          )
-          this.session.message(
-            runId,
-            current.coordinatorId,
-            'kovo',
-            `Run paused: ${reason} A partial report has been saved. Raise the budget to resume.`,
-          )
-          this.writeReport(this.run(runId), true)
-        },
-        { behavior: 'immediate' },
-      )
-    }
+    if (!usdExceeded || usd === 'pause') this.pauseAtBudget(runId, usdExceeded ? 'usd' : 'requests')
     return true
+  }
+
+  private pauseAtBudget(runId: string, limit: 'usd' | 'requests'): void {
+    if (this.run(runId).status !== 'running') return
+    this.session.transaction(
+      () => {
+        const current = this.run(runId)
+        if (current.status !== 'running') return
+        this.setStatus(current, 'budget_paused')
+        const { spentUsd, reservedUsd, budgetUsd } = current
+        const reason =
+          limit === 'usd'
+            ? `USD spend budget reached ($${spentUsd.toFixed(2)} / $${budgetUsd.toFixed(2)}).`
+            : `Broker request budget reached (${current.spentRequests} / ${current.budgetRequests}).`
+        this.session.event(
+          runId,
+          'run.budget_paused',
+          `${reason} Raise the budget and click Resume to continue.`,
+          {
+            limit,
+            spentUsd,
+            reservedUsd,
+            budgetUsd,
+            spentRequests: current.spentRequests,
+            budgetRequests: current.budgetRequests,
+          },
+        )
+        this.session.message(
+          runId,
+          current.coordinatorId,
+          'kovo',
+          `Run paused: ${reason} A partial report has been saved. Raise the budget to resume.`,
+        )
+        this.writeReport(this.run(runId), true)
+      },
+      { behavior: 'immediate' },
+    )
   }
 
   makeWorker(

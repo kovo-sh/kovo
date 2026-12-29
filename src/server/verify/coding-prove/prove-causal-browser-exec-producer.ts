@@ -26,6 +26,7 @@ import type {
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -40,7 +41,12 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { projectKernelExchange } from './prove-prior-run-grants.ts'
-import { type CleanTwinFiredGapFacts, withRejectFacts } from './prove-reject-facts-types.ts'
+import {
+  type CleanTwinFiredGapFacts,
+  type ProbeSilenceFacts,
+  withRejectFacts,
+} from './prove-reject-facts-types.ts'
+import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
 import type {
   BrowserAttestationRecord,
   RoundExecutionResult,
@@ -353,26 +359,39 @@ export type SealedBrowserExecRound =
       readonly reasonFacts: (reason: string) => string | null
       /** The clean twin that fired ({@link cleanTwinFiredGapOf}); `null`: it stayed silent. */
       readonly twinFired: CleanTwinFiredGapFacts | null
+      /** Whether the settled probe page rendered the nonce as live markup: what an uninvoked binding says of the sink. */
+      readonly nonceReflection: NonceReflection
     }
+
+/** The typed fact beside a `binding_not_invoked` reject (`null`: another verdict, or the host never read the markup). */
+function probeSilenceOf(
+  result: RoundExecutionResult,
+  reflection: NonceReflection,
+): ProbeSilenceFacts | null {
+  return result.confirmed ||
+    result.reasonCode !== BINDING_NOT_INVOKED ||
+    reflection === 'unattested'
+    ? null
+    : { kind: 'probe_silence', renderedMarkupCarriesNonce: reflection === 'live_markup' }
+}
 
 /** Settle a sealed round (pure): its pre-kernel result, or the kernel's evaluation of its request relayed verbatim. */
 export function settleSealedBrowserExec(
   sealed: SealedBrowserExecRound,
-  evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult,
+  evaluate: (
+    request: BrowserExecCausalRequest,
+    nonceReflection: NonceReflection,
+  ) => CausalProofFacadeResult,
 ): RoundExecutionResult {
   switch (sealed.kind) {
     case 'settled':
       return sealed.result
-    case 'armed':
-      return withRejectFacts(
-        relayBrowserExecCausal(
-          evaluate(sealed.request),
-          sealed.path,
-          sealed.receipt,
-          sealed.reasonFacts,
-        ),
-        sealed.twinFired,
-      )
+    case 'armed': {
+      const { path, receipt, reasonFacts, nonceReflection } = sealed
+      const verdict = evaluate(sealed.request, nonceReflection)
+      const result = relayBrowserExecCausal(verdict, path, receipt, reasonFacts)
+      return withRejectFacts(result, sealed.twinFired ?? probeSilenceOf(result, nonceReflection))
+    }
     default:
       return assertNever(sealed)
   }

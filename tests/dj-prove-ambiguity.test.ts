@@ -33,6 +33,7 @@ import {
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { blockOptionProblemOf } from '../src/server/verify/coding-prove/prove-block-option-shape.ts'
 import { createKovoPhaseBlocks } from '../src/server/verify/coding-prove/prove-fork-blocks.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -54,6 +55,10 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { PROBE_KEYS } from '../src/server/verify/coding-prove/prove-sdk-misuse-hints.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -677,15 +682,85 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     for (const [witness, why] of [
       [{ kind: 'handle_squat', handle: 'x' }, /witness\.handle is not a witness field/],
       [{ kind: 'no_such_family' }, /witness\.kind must be one of/],
+      [['handle_squat'], /witness must be \{ kind \}/],
+      [null, /witness must be \{ kind \}/],
     ] as const)
       await assert.rejects(
         probe(() => 'x1', { witness }),
+        misuse(why),
+      )
+    for (const [arms, why] of [
+      [{ observe: 'x1' }, /observe must be a function/],
+      [{ observe: () => 'x1', after: () => 'x2' }, /observe and before \/ after both mark/],
+      [{ before: ['x1'] }, /before must be a function, or the user\.fetch response/],
+      [{ after: { exchangeId: 'x1' } }, /pass after as a thunk/],
+      [{ handle: 'x' }, /unknown option "handle"/],
+    ] as const)
+      await assert.rejects(
+        probe(() => 'x1', arms),
         misuse(why),
       )
     // An exchange id is no probe, with or without a valid witness.
     await assert.rejects(probe('x1', { witness: 'handle_squat' }), misuse(/expected a function/))
     await assert.rejects(probe(undefined), misuse(/kovo\.probe: expected a function/))
     assert.deepEqual(recorded, [])
+  })
+
+  it('the misplaced-field hint names the typed options and an example the checker accepts', () => {
+    const hint = blockOptionProblemOf('probe', { witness: { kind: 'handle_squat', handle: 'x' } })
+    assert.ok(hint !== null)
+    assert.doesNotMatch(hint, /--args/)
+    assert.ok(hint.includes(PROBE_KEYS.join(', ')), hint)
+    assert.match(hint, /params: \{ <name>: <value> \}/)
+    const accepted = "{ witness: { kind: 'handle_squat' }, params: { handle: 'x' } }"
+    assert.deepEqual(optionErrorsOf('probe', accepted), [])
+  })
+
+  const READ = "() => kovo.users.anon.fetch('/x')"
+  const optionErrorsOf = (block: 'control' | 'probe', opts: string, before = '') =>
+    checkProofTypeScript(
+      `${before}await kovo.${block}(${READ}, ${opts})`,
+      ...(['body', UNBOUND_PERSONAS, proveTypeSurface()] as const),
+    ).hardErrors.map(e => e.message)
+
+  it('refuses a malformed witness or arm written inline before any round starts', () => {
+    for (const [block, opts, why] of [
+      [
+        'probe',
+        "{ witness: { kind: 'handle_squat', handle: kovo.args.h } }",
+        /witness\.handle is not/,
+      ],
+      ['probe', '{ witness: { kind: kovo.args.k, params: {} } }', /witness\.params is not/],
+      ['probe', "{ witness: { type: 'secondary_fk' } }", /witness\.type is not/],
+      ['probe', "{ witness: 'tenant_leak' }", /is not a witness kind/],
+      ['probe', "{ witness: ['secondary_fk'] }", /witness must be \{ kind \}/],
+      ['probe', '{ witness: {} }', /witness\.kind must be one of/],
+      ['probe', `{ observe: ${READ}, after: ${READ} }`, /both mark the owner readbacks/],
+      ['probe', "{ observe: 'GET /x' }", /observe must be a function/],
+      ['probe', `{ before: [${READ}] }`, /before must be a function/],
+      ['probe', "{ raw429: 'yes' }", /raw429 must be a boolean/],
+      ['control', '{ observe: null }', /observe must be a function/],
+    ] as const) {
+      const errors = optionErrorsOf(block, opts)
+      assert.equal(errors.length, 1, `${opts}: ${JSON.stringify(errors)}`)
+      assert.match(errors[0]!, why)
+    }
+  })
+
+  it('never refuses a well-formed shape, or one only the round can read', () => {
+    for (const [opts, before] of [
+      ["{ witness: 'secondary_fk' }", ''],
+      ["{ witness: { kind: 'secondary_fk' }, params: { fkLeafPath: '/x' }, raw429: true }", ''],
+      [`{ before: ${READ}, async after() { return (${READ})() } }`, ''],
+      ['{ witness: undefined, observe: undefined }', ''],
+      ['{ witness, observe }', `const witness = 'secondary_fk', observe = ${READ}\n`],
+      ['{ witness: { kind } }', "let kind = 'secondary_fk'\n"],
+      ['{ ...base }', "const base = { witness: 'secondary_fk' as const }\n"],
+      ['{ before: sent }', "const sent = await kovo.users.anon.fetch('/x')\n"],
+    ] as const)
+      assert.deepEqual(optionErrorsOf('probe', opts, before), [], opts)
+    const caught = `try { await kovo.probe(${READ}, { witness: 42 }) } catch {}\n`
+    assert.deepEqual(optionErrorsOf('probe', '{}', caught), [], 'a caught refusal fails no round')
   })
 })
 

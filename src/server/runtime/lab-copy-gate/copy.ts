@@ -6,40 +6,42 @@
  * with "does not exist", forwards nothing, and relays one port of the app to the network the server reaches copies on.
  * Nothing is published on the computer.
  */
-import { posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, LabCopyAnswer, LabCopyDatabase } from '../../../domain/lab-copies.ts'
 import {
-  SQLITE_SIDE_FILES,
   answering,
   seesEveryDatabase,
   serverDigest,
   serverRows,
   sqliteRows,
+  unlessLocked,
+  withoutRows,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
-import { isMissing } from './engine.ts'
 import type { Frozen, FrozenPart } from './freeze.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
+import { demandDisk, demandMemory } from './room.ts'
+import type { Room } from './room.ts'
+import { inReader, sqliteFilesNow } from './sqlite-files.ts'
 import { ASK_AGAIN_MS, keptFolder, settled } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
 /** What the installation gives the gate for copies. */
-export interface CopySetup {
+export interface CopySetup extends Room {
   /** The network the copies' egress containers share with the server: internal, and nothing else is on it. */
   readonly reachNetwork: string
   /** The text of `lab-egress/gate.mjs`. */
   readonly egressProgram: string
-  /** Bytes the engine's machine could still give to new programs. */
-  readonly freeMemory: () => number
 }
 
 export interface Copy {
   readonly owner: Owner
   readonly app: string
+  /** What the app was started as: a SQLite file may be in any folder it mounts, also one that the copy made itself. */
+  readonly startedAs: FrozenPart
   readonly database:
     | { readonly kind: 'server'; readonly container: string; readonly login: ServerLogin }
-    | { readonly kind: 'sqlite'; readonly files: readonly string[] }
+    | { readonly kind: 'sqlite' }
 }
 
 /** Where a copy's egress container relays its app from. */
@@ -128,11 +130,11 @@ export async function startCopy(
 ): Promise<{ readonly copy: Copy; readonly answer: LabCopyAnswer }> {
   const { engine } = shop
   const { trees, keeper, database, memoryBytes } = frozen
-  if (setup.freeMemory() < memoryBytes)
-    throw new Refused(
-      'too_little_memory',
-      `A copy needs about ${Math.ceil(memoryBytes / 2 ** 20)} MiB of memory, and that much is not free.`,
-    )
+  demandMemory(setup, memoryBytes)
+  demandDisk(
+    setup,
+    trees.reduce((sum, { bytes }) => sum + bytes, 0),
+  )
   const owner: Owner = { lab: frozen.owner.lab, id }
 
   const volumes: string[] = []
@@ -187,7 +189,7 @@ export async function startCopy(
         waiting.throwIfAborted()
         // It answered, and asking again would get the same answer.
         if (err instanceof Refused) throw err
-        return err
+        return withoutRows(err)
       }
     })
     if (held !== digest)
@@ -205,75 +207,50 @@ export async function startCopy(
     return exitCode === 0 ? null : stderr.trim()
   })
   return {
-    copy: { owner, app, database: own },
+    copy: { owner, app, startedAs: frozen.app, database: own },
     answer: { kind: 'copied', copy: id, reach: { host: egress.name, port: RELAY_PORT } },
   }
 }
 
 const OF_THE_COPY = "The copy's database does not answer Kovo's questions."
 
-/** The home of the helper image's user, where a reader finds the files it reads. */
-const READER_HOME = '/home/node'
-
 /**
- * A SQLite database is read from a second copy of its files, taken while the copy's app stands still, in a container of
- * the gate's own image: the app's image need not ship a client, and no lab code runs beside the reader.
+ * Every row the copy holds at one moment. A server's tables are read one statement after the other, and SQLite's files are
+ * looked for anew each time and copied out, all while the app stands still. Then it goes on, and the files are read.
  */
-async function sqliteCopyRows(
-  shop: Workshop,
-  { owner, app }: Copy,
-  files: readonly string[],
-  signal: AbortSignal,
-): Promise<LabCopyDatabase[]> {
-  const { engine } = shop
-  const readers: { readonly reader: string; readonly file: string }[] = []
-  try {
-    await shop.whilePaused([app], async pause => {
-      if ((await shop.state(app)).running) await pause([app])
-      for (const file of files) {
-        const suffix = `reader${readers.length}`
-        const idle = ['node', '-e', 'setInterval(() => {}, 1 << 30)']
-        const reader = await shop.helper(owner, suffix, { Entrypoint: idle })
-        readers.push({ reader, file })
-        for (const side of ['', ...SQLITE_SIDE_FILES])
-          try {
-            const tar = await engine.archive(app, `${file}${side}`, signal)
-            await engine.unpack(reader, READER_HOME, tar, 'container_user', signal)
-          } catch (err) {
-            if (!isMissing(err) || side === '') throw err
-          }
-      }
-    })
-    const out: LabCopyDatabase[] = []
-    for (const { reader, file } of readers) {
-      await shop.start(reader)
-      const at = posix.join(READER_HOME, posix.basename(file))
-      const ask = () => sqliteRows(engine, reader, at, file, signal)
-      out.push(await answering(ask, OF_THE_COPY, shop.log, signal))
-    }
-    return out
-  } finally {
-    const names = new Set(readers.map(({ reader }) => reader))
-    await shop.remove(made => names.has(made.name))
-  }
-}
-
 export async function readCopy(
   shop: Workshop,
-  copy: Copy,
+  { owner, app, startedAs, database }: Copy,
   signal: AbortSignal,
 ): Promise<Extract<LabCopyAnswer, { readonly kind: 'rows' }>> {
-  const { database } = copy
-  if (database.kind === 'sqlite') {
-    const databases = await sqliteCopyRows(shop, copy, database.files, signal)
-    return { kind: 'rows', databases, everyDatabase: true }
+  const { engine, log } = shop
+  const ofServer = async (): Promise<LabCopyDatabase[]> => {
+    if (database.kind === 'sqlite') return []
+    const { container, login } = database
+    const read = (within: AbortSignal) => serverRows(engine, container, login, 'text', within)
+    const ask = () => unlessLocked(engine, container, login, signal, read)
+    return answering(ask, OF_THE_COPY, log, signal)
   }
-  const { container, login } = database
-  const ask = () => serverRows(shop.engine, container, login, 'text', signal)
-  // Many tables are read one statement after the other. With the app standing still, all of them are of one moment.
-  const databases = await shop.whilePaused([copy.app], async pause => {
-    if ((await shop.state(copy.app)).running) await pause([copy.app])
-    return answering(ask, OF_THE_COPY, shop.log, signal)
-  })
-  return { kind: 'rows', databases, everyDatabase: seesEveryDatabase(login) }
+  let served: LabCopyDatabase[] = []
+  const inFiles = await inReader(
+    shop,
+    owner,
+    signal,
+    take =>
+      shop.whilePaused([app], signal, async pause => {
+        if ((await shop.state(app)).running) await pause([app])
+        const [serving, searching] = [ofServer(), sqliteFilesNow(engine, app, startedAs, signal)]
+        // An archive that is still open would keep the app from going on.
+        await Promise.allSettled([serving, searching])
+        served = await serving
+        await take(await searching)
+      }),
+    (reader, file, name) =>
+      answering(() => sqliteRows(engine, reader, file, name, signal), OF_THE_COPY, log, signal),
+  )
+  return {
+    kind: 'rows',
+    databases: [...served, ...inFiles],
+    everyDatabase: database.kind === 'sqlite' || seesEveryDatabase(database.login),
+  }
 }

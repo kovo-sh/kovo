@@ -313,7 +313,7 @@ test('kovo runs export --repo writes the four redacted files via tmp + rename an
   assert.match(report, /^# Kovo scan report: app-a/)
   assert.match(
     report,
-    /\*\*Verified findings:\*\* 1 \(0 critical, 1 high, 0 medium, 0 low, 0 informational\)/,
+    /\*\*Tier 1 — Proved:\*\* 1 \(0 critical, 1 high, 0 medium, 0 low, 0 informational\)/,
   )
   assert.match(report, /## 1\. Invoice read across tenants/)
   assert.match(report, /\*\*Route:\*\* `GET http:\/\/app\.test\/api\/invoices\/2`/)

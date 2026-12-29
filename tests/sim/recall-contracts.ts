@@ -9,7 +9,6 @@
  * Every cell is held to the same rule: the vulnerable build confirms, the hardened one never does, no contract trips.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import type { PlannedSynthReply } from '../../scripts/lib/synth-llm/types.ts'
 import { createContractScope, withContractScope } from '../../src/server/core/contracts/index.ts'
 import { forkedProofOf } from './dst-chaos-shared.ts'
@@ -21,6 +20,7 @@ import {
   PROFILES,
   runLoopbackScenario,
 } from './sim-loopback-scenario.ts'
+import { type Schedule, scheduleOf } from './schedule.ts'
 import {
   assertSound,
   COLLECTIONS,
@@ -69,8 +69,8 @@ export interface CellOutcome extends CellId {
   readonly checkouts: number
   /** Model streams the scripted `/v1/responses` socket served whole. */
   readonly sseStreams: number
-  /** Hash of the whole schedule: every pick, request and event with its virtual instant (`null`: real time). */
-  readonly trace: string | null
+  /** The whole schedule: every pick, request and event with its virtual instant (`null`: real time). */
+  readonly schedule: Schedule | null
   /** The rule the cell broke (`null`: none). */
   readonly failure: string | null
 }
@@ -134,19 +134,9 @@ const appOptions = (
 })
 
 /** One cell's findings, or why it has none; the contracts it tripped either way. */
-type Observed = Pick<CellOutcome, 'confirmed' | 'trips' | 'checkouts' | 'sseStreams' | 'trace'>
+type Observed = Pick<CellOutcome, 'confirmed' | 'trips' | 'checkouts' | 'sseStreams' | 'schedule'>
 
-const NOTHING: Observed = { confirmed: [], trips: [], checkouts: 0, sseStreams: 0, trace: null }
-
-const traceOf = (s: SimScan): string =>
-  createHash('sha256')
-    .update(
-      JSON.stringify([
-        ...[s.runtime.trace(), s.targetRequests, s.modelRequests, s.confirmedRows],
-        ...[s.events.map(e => `${e.atMs} ${e.kind}`), s.contractTrips],
-      ]),
-    )
-    .digest('hex')
+const NOTHING: Observed = { confirmed: [], trips: [], checkouts: 0, sseStreams: 0, schedule: null }
 
 async function virtualScan(
   at: CellId,
@@ -172,7 +162,7 @@ async function observeVirtual(at: CellId, seen: (partial: Observed) => void): Pr
     seen({ ...NOTHING, trips: [...trips].sort() })
   })
   seen({
-    ...{ ...NOTHING, trips: scan.contractTrips, trace: traceOf(scan) },
+    ...{ ...NOTHING, trips: scan.contractTrips, schedule: scheduleOf(scan) },
     ...{ confirmed: scan.confirmedRows.map(withoutOrigin), checkouts: checkedOut(scan) },
   })
   assertSound(scan)

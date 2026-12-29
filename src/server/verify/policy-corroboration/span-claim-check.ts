@@ -28,7 +28,7 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
-import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
+import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
@@ -135,8 +135,8 @@ export type SpanClaimFinding =
   /** No report could be read. The check alone is asked again, never the reviewer. */
   | { readonly kind: 'decode_failed'; readonly detail: string }
 
-/** How one check call ended: the model's settled report, or the pass wall before it. */
-export type SpanClaimCheckEnd = SpanClaimFinding | ReviewWallEnd
+/** How one check call ended: the model's settled report, or a limit of the pass before it. */
+export type SpanClaimCheckEnd = SpanClaimFinding | ReviewLimitEnd
 
 /** How one check ended for its review: also the host error that kept it from reporting. */
 export type SpanClaimOutcome = SpanClaimCheckEnd | HostReviewFault

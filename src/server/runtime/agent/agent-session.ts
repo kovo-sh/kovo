@@ -9,6 +9,7 @@ import type { RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { isProfileHealthy, resolveProfilePoolForRole } from "../llm/model-settings.ts"
 import type { ResolvedModelProfile } from "../llm/model-settings.ts"
 import { defaultExplicitProviderTimeouts, defaultFirstEventTimeoutMs, defaultIdleTimeoutMs, providerPool } from "../llm/provider.ts"
+import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { CallRecorder, ProviderOptions, SecretSource, UsageCallback } from "../llm/provider.ts"
 import { redact } from "../../redact.ts"
 import type { NamedSecret } from "../../redact.ts"
@@ -49,6 +50,8 @@ export interface AgentTurnJob {
   secrets?: SecretSource
   record?: CallRecorder
   beforeCall?: () => void
+  /** The money meter of the run this turn belongs to. */
+  spend: LlmSpendMeter
   onUsage?: UsageCallback
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: ProviderOptions['onProfileFailure']
@@ -147,6 +150,7 @@ export async function agentTurn(job: AgentTurnJob): Promise<string> {
     thinkingLevel,
     roleAffinity: role,
     beforeCall: job.beforeCall,
+    spend: job.spend,
     onUsage: job.onUsage,
     onProfileSuccess: job.onProfileSuccess,
     onProfileFailure: job.onProfileFailure,

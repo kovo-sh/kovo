@@ -15,7 +15,8 @@ import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import { type LoopbackModel, openLoopbackModel } from './sim-loopback-edge.ts'
 import { inProcessModel, modelClockOf, type SimModel } from './sim-provider.ts'
 import { createSimRuntime } from './sim-runtime.ts'
-import { assertSound, type SimScan, simulateScan } from './sim-scan.ts'
+import { assertSameSchedule, scheduleOf } from './schedule.ts'
+import { assertSound, simulateScan } from './sim-scan.ts'
 
 /** Stall-free fault families, by the lead profile's `n`-th request. */
 const FAMILIES: readonly (readonly [string, (n: number) => FaultPlan | undefined])[] = [
@@ -28,14 +29,6 @@ const FAMILIES: readonly (readonly [string, (n: number) => FaultPlan | undefined
   ['truncated stream', n => (n === 3 ? { sse: { kind: 'incomplete_truncated' } } : undefined)],
 ]
 const SEEDS = Number(process.env['KOVO_G2_SEEDS'] ?? FAMILIES.length)
-
-const scheduleOf = (s: SimScan) => ({
-  trace: s.runtime.trace(),
-  target: s.targetRequests,
-  model: s.modelRequests,
-  events: s.events.map(e => `${e.atMs} ${e.kind}`),
-  confirmed: s.confirmedRows,
-})
 
 /** One scan whose model is a real `127.0.0.1` listener on the scan's own clock. */
 async function socketScan(seed: number, fault: (n: number) => FaultPlan | undefined) {
@@ -55,7 +48,8 @@ describe('G2: the real-socket model on the virtual clock', () => {
     test(`seed ${seed} (${family}): settles with no foreign async, twice alike`, async () => {
       const first = await socketScan(seed, fault)
       assert.ok(first.confirmedRows.length > 0, 'the scan proved something')
-      assert.deepEqual(scheduleOf(await socketScan(seed, fault)), scheduleOf(first))
+      const again = await socketScan(seed, fault)
+      assertSameSchedule(`seed ${seed}`, scheduleOf(first), scheduleOf(again))
     })
   }
 

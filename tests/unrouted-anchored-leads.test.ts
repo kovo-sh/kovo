@@ -130,7 +130,7 @@ async function harness(t: TestContext) {
 }
 
 describe('an unrouted anchored lead', () => {
-  it('posts open, reaches Root and the workers, and the intake excludes it', async t => {
+  it('posts open, reaches Root and the workers, and the intake decides nothing on it', async t => {
     const h = await harness(t)
     assert.equal(
       h.ok('w1', ...LEAD),
@@ -141,7 +141,8 @@ describe('an unrouted anchored lead', () => {
     assert.deepEqual([openLeadCount, opened.map(l => l.route)], [1, [null]])
     assert.match(h.ok('w2', 'leads', '--open'), /^\[open\] #1 lead \(w1\) .*at src\/notes\.ts:3: /)
     assert.match(h.ok('w2', 'claim', '1'), /save\(body\)[^]*\n#1 names no route yet: .*attach 1 /)
-    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it('still needs a real line, and one of --route and --at', async t => {
@@ -181,7 +182,8 @@ describe('kovo-board attach', () => {
       [stored?.route, stored?.routePath, stored?.oracle],
       [ROUTE, '/api/notes/{id}', 'stored_xss'],
     )
-    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it("carries the holder's claim and its wire cursor, so the round it sent rules the lead out", async t => {
@@ -204,7 +206,8 @@ describe('kovo-board attach', () => {
     assert.deepEqual(h.states(), ['routed', 'acquitted'])
     // The acquittal is board-local: the post stays stored.
     assert.equal(h.events[0]?.['scope'], 'board_local')
-    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 
   it("another worker's attach leaves the claim with its holder, who is told the new number", async t => {
@@ -278,6 +281,7 @@ describe('kovo-board acquit of an unrouted lead', () => {
     )
     assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
     assert.equal(h.events[0]?.['route'], null)
-    assert.deepEqual(h.intake(), ['unwitnessed_source_only'])
+    assert.equal(h.stored().length, 1)
+    assert.deepEqual(h.intake(), [])
   })
 })

@@ -25,7 +25,7 @@ import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
-import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
+import { readEnvelope } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -79,7 +79,7 @@ describe('@kernel leak7 P1 / P2 c60-1dcbcc04cf: partial data beside a failure en
     { error: 'x', results: { ok: false, items: [{ id: 1 }] } },
   ])
     test(`P1: ${JSON.stringify(body)} served data beside its failure`, () => {
-      assert.equal(failureServesPartialData(body), true)
+      assert.equal(readEnvelope(body) === 'partial_data', true)
     })
   // P0 ada830ccc2: `extensions` / `details` members and a wrapped failure item carrying a scalar beside its failure are
   // partial data (tests/protocol-state-arms-view-envelope-member.test.ts); only all-failure / empty wrapped batches refuse.
@@ -88,10 +88,10 @@ describe('@kernel leak7 P1 / P2 c60-1dcbcc04cf: partial data beside a failure en
     { ok: false, results: [] },
   ])
     test(`P2: ${JSON.stringify(body)} is a whole refusal (no served data)`, () => {
-      assert.equal(failureServesPartialData(body), false)
+      assert.equal(readEnvelope(body) === 'partial_data', false)
     })
   test('no structured failure: never partial data', () => {
-    assert.equal(failureServesPartialData({ results: [null] }), false)
+    assert.equal(readEnvelope({ results: [null] }) === 'partial_data', false)
   })
 })
 

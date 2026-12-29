@@ -26,6 +26,7 @@ import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 const NOT_ATTESTED: ArmedVisitFacts = {
   hydration: QUIESCED_HYDRATION,
   renderedMarkupCarriesNonce: false,
+  renderedMarkupTruncated: false,
   callback: null,
   callbackCount: 0,
   callbacks: [],

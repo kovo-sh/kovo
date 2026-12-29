@@ -1,6 +1,7 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
+import type { NonceReflection } from './nonce-reflection.ts'
 import type { ObligationOutcome } from '../ports/kovo-scan-runtime.ts'
 import type {
   OperationIdentity,
@@ -37,8 +38,8 @@ export interface SurfaceSighting {
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
   /**
-   * The query parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
-   * only; `[]`: none, or no tapped hop shows the query).
+   * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
+   * only; `[]`: none, or no tapped hop shows the request).
    */
   readonly wireObservedServedIdParams: readonly string[]
   /**
@@ -58,7 +59,8 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
 
 /**
  * How one prove round ended on its operation. `confirmed` carries the host receipt that proves it. `kernel_judged`: a kernel
- * ruled on the claim without confirming it (`open`: it left the claim open). `host_unarmed`: no kernel judged it, because
+ * ruled on the claim without confirming it (`open`: it left the claim open). `policy_sealed`: the wire left the policy open
+ * and the host sealed the round's live effect for the policy review, which decides it. `host_unarmed`: no kernel judged it, because
  * the host could not arm or attest the round, it failed transiently, or a prerequisite was missing, so the operation stays
  * as unproved as it was.
  */
@@ -68,6 +70,7 @@ export type ProofSettlementState =
       readonly kind: 'kernel_judged'
       readonly outcome: 'enforced_control' | 'not_applicable' | 'open'
     }
+  | { readonly kind: 'policy_sealed'; readonly outcome: 'open' }
   | {
       readonly kind: 'host_unarmed'
       readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'
@@ -91,6 +94,8 @@ export interface SurfaceProve extends OperationSpelling {
   readonly wireObservedServedIdParams: readonly string[]
   readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
+  /** A browser round's host fact beside its code; left out, it is `unattested`, which settles nothing. */
+  readonly nonceReflection?: NonceReflection | undefined
 }
 
 /**
@@ -139,6 +144,8 @@ export interface SurfaceOperationRecord {
   readonly sources: readonly SurfaceDiscoverySource[]
   /** The host read the operation's words in the source file a registration anchored it at (never the worker's word). */
   readonly spelledInSource: boolean
+  /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
+  readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */

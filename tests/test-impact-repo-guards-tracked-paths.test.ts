@@ -130,3 +130,19 @@ test('pre-enqueue matched-guard floor: a stray root "-c" selects every tracked-l
   )
   assert.ok(viaEdge.tests.includes('tests/runs-script.test.ts'), viaEdge.why)
 })
+
+test('a helper that may return nothing is analysed: its caller is no failed, never cached guard', t => {
+  const root = tempDir(t, 'kovo-guards-bare-return-')
+  write(root, 'src/a.ts', 'export const a = 1\n')
+  write(
+    root,
+    'tests/bare-return.test.ts',
+    T(
+      "import { readFileSync } from 'node:fs'\nfunction pick(on: boolean) {\n  if (!on) return\n  return 'src/a.ts'\n}\n" +
+        'const read = (path?: string) => path && readFileSync(path)\nread(pick(true))',
+    ),
+  )
+  const { cache, entries, tests } = scanOf(t, root)
+  assert.equal(cache.failed, 0, JSON.stringify(entries))
+  assert.deepEqual(tests, [])
+})

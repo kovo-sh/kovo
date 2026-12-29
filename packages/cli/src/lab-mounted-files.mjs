@@ -8,6 +8,7 @@ import { join, posix, relative, sep, win32 } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { filesHash, NOT_THE_APP } from './lab-app-files.mjs'
 import { lastLine } from './lab-network.mjs'
+import { unlessGone } from './lab-repo-copy.mjs'
 import { pathWithin } from './path-containment.mjs'
 
 /**
@@ -40,7 +41,7 @@ function mountedPaths(service, model, root) {
  */
 function filesBelow(path, repo, files) {
   const at = join(repo, ...path.split('/'))
-  const real = existsSync(at) ? realpathSync(at) : at
+  const real = existsSync(at) ? (unlessGone(() => realpathSync(at)) ?? at) : at
   const root = realpathSync(repo)
   // A link can lead to a place whose files count where they lie.
   const inApp = pathWithin(root, real, process.platform)

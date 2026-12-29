@@ -31,8 +31,21 @@ import type { LabCopyAnswer, LabCopyDatabase } from '../../src/domain/lab-copies
 import { makeClosedNetwork } from '../../src/server/runtime/lab-copy-gate/closed-network.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
+import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
+
+/**
+ * A `PATH` with a `wsl` that runs its command on this computer, for the tests that put this computer's Docker in place of the
+ * one in Kovo's WSL distro: `kovo` hands that distro its files through `wsl`.
+ */
+export function pathWithWsl(folder: string): string {
+  const programs = join(folder, 'programs')
+  mkdirSync(programs)
+  const script = '#!/bin/sh\nwhile [ "$1" != --exec ]; do shift; done\nshift\nexec "$@"\n'
+  writeFileSync(join(programs, 'wsl'), script, { mode: 0o755 })
+  return `${programs}:${process.env.PATH ?? ''}`
+}
 
 /** False where a missing daemon or image must fail; else why the suite is left out. */
 export const skip =
@@ -194,7 +207,7 @@ export class Rig {
       egressFile: '/egress.mjs',
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
-    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name)))
+    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, {})))
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
       this.container('gate', [
@@ -252,6 +265,26 @@ export class Rig {
     assert.deepEqual(failures, [])
   }
 
+  /** A gate of the same code in this process, with a state and a record of its own. */
+  gateHere(
+    name: string,
+    record: string,
+    freeMemory: () => number,
+    freeDisk = (): number => Infinity,
+  ): (request: unknown) => Promise<LabCopyAnswer> {
+    const dir = join(this.root, name)
+    mkdirSync(dir)
+    const recordFile = join(dir, 'labs.json')
+    writeFileSync(recordFile, record)
+    const gate = new LabCopyGate({
+      ...{ socketPath: SOCKET, recordFile, stateDir: dir, helperImage: NODE },
+      ...{ reachNetwork: this.reachNetwork, egressProgram: readFileSync(EGRESS_PROGRAM, 'utf8') },
+      ...{ freeMemory, freeDisk, log: () => {} },
+    })
+    const never = new AbortController().signal
+    return request => gate.answer(JSON.stringify(request), never, () => {})
+  }
+
   /** Starts a container of this run and answers its full id. */
   container(name: string, args: readonly string[]): Promise<string> {
     return docker('run', '--detach', '--name', `${this.tag}-${name}`, '--pull=never', ...args)
@@ -307,7 +340,7 @@ export class Rig {
     names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
   ): Promise<Lab> {
     const network = `${this.tag}-${name}`
-    await makeClosedNetwork(engine, network)
+    await makeClosedNetwork(engine, network, {})
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([
@@ -393,12 +426,40 @@ export class Rig {
 }
 
 /** An app's own answer, from inside its container. */
-export async function live(lab: Lab, method = 'GET'): Promise<Record<string, unknown>> {
-  const js = `fetch('http://127.0.0.1:3000/', { method: process.argv[1] }).then(r => r.text()).then(t => process.stdout.write(t))`
-  return JSON.parse(await docker('exec', lab.app, 'node', '-e', js, method)) as Record<
+export async function live(lab: Lab, method = 'GET', path = '/'): Promise<Record<string, unknown>> {
+  const js = `fetch('http://127.0.0.1:3000' + process.argv[2], { method: process.argv[1] }).then(r => r.text()).then(t => process.stdout.write(t))`
+  return JSON.parse(await docker('exec', lab.app, 'node', '-e', js, method, path)) as Record<
     string,
     unknown
   >
+}
+
+/**
+ * Runs `body` while the Postgres in `db` cannot finish a checkpoint, so a freeze that began meanwhile keeps its lab still
+ * for as long. A table lock would do no longer: the gate refuses a lab that holds one.
+ */
+export async function whileNoCheckpoint<T>(db: string, body: () => Promise<T>): Promise<T> {
+  const sql = "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'"
+  const pid = await docker('exec', db, 'psql', '-U', 'app', '-d', 'app', '-Atc', sql)
+  const signal = (name: string): Promise<string> =>
+    docker('exec', '--user', 'postgres', db, 'kill', `-${name}`, pid)
+  await signal('STOP')
+  try {
+    return await body()
+  } finally {
+    await signal('CONT')
+  }
+}
+
+/** A freeze of a lab whose app holds a table lock is refused at once, the lab goes on, and without the lock it works. */
+export async function refusesWhileLocked(t: TestContext, rig: Rig, lab: Lab): Promise<void> {
+  assert.deepEqual(await live(lab, 'GET', '/lock'), { locked: true })
+  const from = performance.now()
+  expectKind(await rig.ask({ kind: 'freeze', lab: lab.name }), 'data_locked')
+  t.diagnostic(`${lab.name}: refused in ${Math.round(performance.now() - from)} ms`)
+  for (const id of lab.containers) assert.equal(await stateNow(id), 'running')
+  assert.deepEqual(rig.journal(lab.name, lab.containers), { paused: [], made: [] })
+  assert.deepEqual(await live(lab, 'GET', '/unlock'), { locked: false })
 }
 
 /** Everything of the engine whose name holds `part`. */
@@ -438,13 +499,23 @@ export interface Round {
   /** What the gate calls the database, and the port it listens on, if any. */
   readonly database: string
   readonly port: number | null
-  /** Looks at the first copy: its containers' names start with `own`, and `rows` is what the gate read of it. */
-  readonly also?: (own: string, rows: readonly LabCopyDatabase[]) => Promise<void>
+  /** The folders its app keeps in memory. */
+  readonly startsEmpty?: readonly string[]
+  /** The SQLite files in its app's container that are no data of the app. */
+  readonly leftOut?: readonly string[]
+  /** The SQLite databases of its app that SQLite cannot check. */
+  readonly notChecked?: readonly string[]
+  /** Looks at the first copy: its containers' names start with `own`, `rows` is what the gate read of it, `read` asks again. */
+  readonly also?: (
+    own: string,
+    rows: readonly LabCopyDatabase[],
+    read: () => Promise<readonly LabCopyDatabase[]>,
+  ) => Promise<void>
 }
 
 /** Freeze, two copies, spend in one of them, read both, look for a way out, remove; then the lab goes too. */
 export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promise<void> {
-  const { lab, uid, database, port, also } = round
+  const { lab, uid, database, port, startsEmpty = [], leftOut = [], notChecked = [], also } = round
   const containers = [lab.app, ...(lab.db === null ? [] : [lab.db])]
   const state = (): Promise<string[]> =>
     Promise.all(containers.map(id => inspect(id, '{{json .State.StartedAt}} {{.State.Status}}')))
@@ -454,6 +525,9 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   let from = performance.now()
   const frozen = expectKind(await rig.ask({ kind: 'freeze', lab: lab.name }), 'frozen')
   const freezeMs = performance.now() - from
+  assert.deepEqual(frozen.startsEmpty, startsEmpty)
+  assert.deepEqual(frozen.leftOut, leftOut)
+  assert.deepEqual(frozen.notChecked, notChecked)
   assert.deepEqual(await state(), before, 'the lab runs on, and nothing restarted it')
   // The lab moves on after the freeze; no copy may see it.
   assert.deepEqual(await live(lab, 'POST'), { uid, balance: '90' })
@@ -480,7 +554,9 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   assert.deepEqual(await live(lab), { uid, balance: '90' }, 'the lab never sees a copy')
 
   const own = `kovo-copy-${one.copy}`
-  await also?.(own, rows)
+  await also?.(own, rows, async () => {
+    return expectKind(await rig.ask({ kind: 'read', copy: one.copy }), 'rows').databases
+  })
 
   // No way out: not the internet, the computer, the live lab, the server, the gate or the other copy.
   const address = (id: string, net: string): Promise<string> =>

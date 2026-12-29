@@ -8,21 +8,30 @@
  *      "progress unreadable" path), never `none`; a missing branch is still `none`.
  *   3. kernel-review-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
  *      worktree behind (shared temp-worktree helper); the finding stays P0 verified with the base unavailable.
- *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
+ *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`, through job-done's `preEnqueueCheckJob`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
  *      verdict), never throws; a timing-only fast-test receipt (CPU-budget overrun) stays a refusal that only the dispatch
  *      flake recheck may defer (one owner: touched-test guard + saturated isolated retry), a mixed one refuses.
  *      Both remote paths (sharded fanout, unsharded tree) carry the train's recorded gate failures by test name.
+ *      A slow test file the branch changes gets one warning line beside the result, and nothing else changes.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
-import { runPlacedPreEnqueueCheck } from '../scripts/lib/pre-enqueue-check.mts'
+import { preEnqueueCheckJob } from '../scripts/lib/pre-enqueue-check.mts'
 import {
   type FlakeRerunResult,
   preEnqueueFlakeRecheck,
@@ -209,7 +218,9 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
   )
 })
 
-/** The placed pre-enqueue check of a one-file branch whose pool node's tree check answers `remote()`. */
+const OWN_TEST = 'tests/infra-git-faults-fixture.test.ts'
+
+/** The placed pre-enqueue check of a branch with one doc and one new test file (`OWN_TEST`) whose pool node's tree check answers `remote()`. */
 function placedCheck(
   t: TestContext,
   remote: () => SpawnSyncReturns<string>,
@@ -253,7 +264,8 @@ function placedCheck(
   }
   plumb(['read-tree', 'main'])
   const blob = plumb(['hash-object', '-w', '--stdin'], 'infra git faults fixture\n')
-  plumb(['update-index', '--add', '--cacheinfo', `100644,${blob},docs/infra-git-faults-fixture.md`])
+  for (const file of ['docs/infra-git-faults-fixture.md', OWN_TEST])
+    plumb(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`])
   const tree = plumb(['write-tree'])
   const env = {
     ...plainGitEnv,
@@ -313,13 +325,29 @@ function placedCheck(
     return reply('{}\n')
   }
   const said: string[] = []
-  const result = runPlacedPreEnqueueCheck(
-    { repoRoot: repo, branch: 'agents/s1', sha: null, skip: false },
-    { stream: 's1', postJobPool: null, say: l => said.push(l) },
-    { env: runEnv, spawnSync: spawn },
+  const gitPort = (cwd: string, args: string[]) => {
+    const r = spawnSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      env: plainGitEnv,
+      maxBuffer: 32 << 20,
+    })
+    return { code: r.status ?? 1, stdout: r.stdout.trim(), stderr: r.stderr.trim() }
+  }
+  const result = preEnqueueCheckJob(
+    { stream: 's1', branch: 'agents/s1' },
+    {
+      repoRoot: repo,
+      git: gitPort,
+      say: l => said.push(l),
+      env: runEnv,
+      spawnSync: spawn,
+      sha: tipR.stdout.trim(),
+    },
   )
   assert.equal(remoteCalls.length, 1, said.join('\n'))
-  return { result, fanouts, remote: remoteCalls[0]! }
+  const rows = join(state, 'pre-enqueue-verdicts')
+  const ledgered = readdirSync(rows).map(f => readFileSync(join(rows, f), 'utf8'))
+  return { result, fanouts, remote: remoteCalls[0]!, said, ledgered }
 }
 
 const reply = (stdout: string, status = 0, stderr = '') =>
@@ -360,6 +388,33 @@ test('runPlacedPreEnqueueCheck: the fanout request and the tree command carry th
   // An opted-out check selects no impacted suites: nothing to promote, nothing sent.
   const optedOut = placedCheck(t, () => reply(''), {}, { observations, filed: [] })
   assert.ok(!optedOut.remote.includes('--gate-failures'), optedOut.remote)
+})
+
+test('a slow test file the branch adds: one warning line under the result, and no other difference', t => {
+  const receipt = (slowTests: object) => {
+    const stats = { elapsedMs: 9, selected: 2, deferredBuild: 0, selection: 'scoped' }
+    const ok = { ok: true, tsc: 'ok', ran: [OWN_TEST, QUIRK], ...stats, ...slowTests }
+    return reply('', 0, `PRE_ENQUEUE_RESULT ${JSON.stringify(ok)}\n`)
+  }
+  const slow = (file: string, ms: number) => ({ file, ms, limitMs: 55_000, loadPerCore: 0.4167 })
+  const with_ = placedCheck(t, () =>
+    // Slow files another branch owns, and one at exactly half of its limit, get no line.
+    receipt({ slowTests: [slow(OWN_TEST, 31_449), slow(QUIRK, 50_000)] }),
+  )
+  const without = placedCheck(t, () => receipt({ slowTests: [slow(OWN_TEST, 27_500)] }))
+  const warnings = (said: readonly string[]) => said.filter(l => l.includes('SLOW_TEST'))
+  assert.deepEqual(warnings(with_.said), [
+    `[kovo-dispatch] PRE_ENQUEUE_SLOW_TEST job=s1 file=${OWN_TEST} took=31.4s limit=55s load_per_core=0.42 ` +
+      '(warning only: over half of its wall limit; a load above 1 slows any test, else make it faster or split it)',
+  ])
+  assert.match(with_.said.at(-2) ?? '', /PRE_ENQUEUE_CHECK job=s1 ok=1 /)
+  assert.deepEqual(warnings(without.said), [])
+  const { slowTests, elapsedMs: _a, phasesMs: _p, testedMain: _m, ...rest } = with_.result
+  assert.deepEqual(slowTests, [slow(OWN_TEST, 31_449)])
+  const { elapsedMs: _b, phasesMs: _q, testedMain: _n, ...same } = without.result
+  assert.deepEqual(rest, same, 'the verdict itself is the same')
+  assert.equal(with_.ledgered.length, 1)
+  assert.doesNotMatch(with_.ledgered[0]!, /slow/i, 'the train reads no word of it')
 })
 
 /**

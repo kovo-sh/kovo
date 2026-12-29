@@ -21,7 +21,7 @@ import {
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import {
   type KernelReviewJob,
-  runPlacedSession,
+  runReviewerSession,
   type SessionDeps,
 } from './kovo-dispatch-kernel-review-session.mts'
 import {
@@ -117,7 +117,7 @@ export function postReviewGuard(
       base,
       failure,
     }
-    const rev = runPlacedSession(
+    const session = runReviewerSession(
       job,
       buildReviewerFixupPrompt(brief),
       'kovo-kernel-fixup-',
@@ -126,6 +126,9 @@ export function postReviewGuard(
         reviewer,
       },
     )
+    // No stand-in here: another model's commit would not attest as this reviewer's.
+    if (session.kind === 'unavailable') return `${session.cause}: ${session.detail}`
+    const rev = session.result
     return rev.status === 0
       ? headMoved(passDeps.attestedHead)
       : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`

@@ -23,11 +23,10 @@ import {
 } from '../support/typed-outcome.ts'
 import {
   envelopeReadingAdmits,
-  failureServesPartialData,
-  isStructuredFailure,
   multipartFields,
   okReading,
   readEnvelope,
+  witnessedBodyAdmits,
   type EnvelopeReading,
   type FormFields,
   type OkReading,
@@ -41,8 +40,6 @@ import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 export { asJson, canonicalJson }
 // c60-7ae2b573b2: the family's one typed 2xx reading (`whole_ok` / per-item `multi_status` / `not_ok`).
 export { okReading, type OkReading }
-// c60-ebbb1d7765: the family's one structured-failure reading (a batch array carries one when any item does).
-export { failureServesPartialData, isStructuredFailure }
 
 /** Host-recorded CSRF token state presented on a mutating request (never parsed from headers here). */
 export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
@@ -312,13 +309,6 @@ export function armsDistinct(arms: readonly ProtocolExchange[]): boolean {
 }
 
 /**
- * Accepted write/read: a whole `2xx` (never a per-item `207 Multi-Status`) and no structured failure envelope.
- * @deprecated c60-94843e8634 Hop 2: no declared polarity (read as credit and as veto); ask {@link accepted}.
- */
-export const isAccepted = (ex: ProtocolExchange): boolean =>
-  okReading(ex.status) === 'whole_ok' && !isStructuredFailure(ex.responseJson)
-
-/**
  * c60-94843e8634 (Leak 8): THE polarity-typed acceptance reading over the status and envelope readings. `credit`
  * ("accepted as a whole") needs a whole `2xx` whose envelope reads `clean`; `veto` ("may have been accepted") holds
  * on any per-item `207` / `208` and on a whole `2xx` whose envelope is no exact data-free refusal.
@@ -328,6 +318,10 @@ export function accepted(ex: ProtocolExchange, polarity: OutcomePolarity): boole
   if (!statusReadingAdmits(status, polarity)) return false
   return status === 'multi_status' || envelopeReadingAdmits(readEnvelope(ex.responseJson), polarity)
 }
+
+/** Credit for a whole `2xx` whose effect the caller witnesses apart from this body ({@link witnessedBodyAdmits}). */
+export const witnessedAccepted = (ex: ProtocolExchange): boolean =>
+  okReading(ex.status) === 'whole_ok' && witnessedBodyAdmits(ex.responseJson)
 
 /** c60-94843e8634: an envelope with one reading (no partial data, no second reading). */
 const oneReading = (r: EnvelopeReading): boolean => r === 'clean' || r === 'whole_failure'

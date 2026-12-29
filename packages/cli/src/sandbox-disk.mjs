@@ -3,6 +3,7 @@
 // looks: it starts no sandbox.
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { lastDocker } from './runtime/index.mjs'
 import { engineEnv } from './runtime/linux-engine.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
@@ -51,9 +52,10 @@ export async function sandboxOnDisk(ctx, home) {
   try {
     const { kovoImage, workerImage } = resolveStackConfig(ctx, home, {}, { forUp: true })
     const wanted = [{ ref: kovoImage, bytes: SERVER_IMAGE_BYTES }, { ref: workerImage, bytes: WORKER_IMAGE_BYTES }]
-    // Setup prefers a Docker that answers to Kovo's own sandbox, except on Linux once the VM is chosen.
+    // Setup prefers a Docker that answers to Kovo's own sandbox, except where Kovo ran in that, and on Linux once the VM is chosen.
     const vm = ctx.platform === 'linux' && selectedLinuxEngine(home) === 'vm'
-    return (vm ? null : await answeringDocker(ctx, wanted)) ?? (await ownSandbox(ctx, home, ownData(ctx, vm), wanted))
+    const users = vm || lastDocker(ctx, home).kind === 'own' ? null : await answeringDocker(ctx, wanted)
+    return users ?? (await ownSandbox(ctx, home, ownData(ctx, vm), wanted))
   } catch (error) {
     return { kind: 'unknown', reason: String(error?.message ?? error), folder: null }
   }

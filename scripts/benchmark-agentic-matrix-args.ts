@@ -34,6 +34,8 @@ export type MatrixMode = (typeof MATRIX_KNOWN_MODES)[number]
 export type MatrixVerifier = (typeof MATRIX_KNOWN_VERIFIERS)[number]
 
 export interface MatrixArgs {
+  /** Identifies this invocation: its ledger rows and the docker labels of its workers. */
+  runId: string
   apps: MatrixApp[]
   seeds: number[]
   modes: MatrixMode[]
@@ -81,10 +83,36 @@ function fail(message: string): never {
   throw new Error(message)
 }
 
-function takeValue(argv: readonly string[], index: number, flag: string): string {
-  const value = argv[index + 1]
-  if (value === undefined || value.startsWith('--')) fail(`${flag} requires a value`)
-  return value
+/** What each flag takes: `none` refuses a value, `required` refuses to be bare, `optional` accepts both. */
+const MATRIX_FLAG_VALUES = {
+  apps: 'required',
+  seeds: 'required',
+  modes: 'required',
+  'budget-usd': 'required',
+  'max-duration-ms': 'required',
+  concurrency: 'required',
+  'out-dir': 'required',
+  'data-dir': 'required',
+  'no-llm': 'none',
+  verifier: 'required',
+  'keep-data-dirs': 'none',
+  smoke: 'none',
+  'timeout-ms': 'required',
+  'min-free-gb': 'required',
+  'max-workers': 'required',
+  'no-model-gate': 'none',
+  'max-inflight-streams': 'required',
+  'held-out': 'none',
+  certify: 'none',
+  'allow-burned-dev': 'none',
+  ledger: 'optional',
+  'no-ledger': 'none',
+  'exposed-seeds': 'required',
+  help: 'none',
+} as const satisfies Record<string, 'none' | 'required' | 'optional'>
+
+function isMatrixFlag(key: string): key is keyof typeof MATRIX_FLAG_VALUES {
+  return Object.hasOwn(MATRIX_FLAG_VALUES, key)
 }
 
 function parsePositiveInt(raw: string, flag: string, max = 1_000_000_000): number {
@@ -124,41 +152,18 @@ export function parseMatrixArgs(
     if (!arg.startsWith('--')) fail(`unexpected argument '${arg}'`)
     const key = arg.slice(2)
     if (!key) fail('empty flag')
-    if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--')) {
-      flags[key] = argv[i + 1]!
+    if (!isMatrixFlag(key)) fail(`unknown flag --${key}`)
+    const takes = MATRIX_FLAG_VALUES[key]
+    const value = argv[i + 1]
+    if (value !== undefined && !value.startsWith('--')) {
+      if (takes === 'none') fail(`--${key} takes no value`)
+      flags[key] = value
       i += 1
     } else {
+      if (takes === 'required') fail(`--${key} requires a value`)
       flags[key] = true
     }
   }
-
-  const known = new Set([
-    'apps',
-    'seeds',
-    'modes',
-    'budget-usd',
-    'max-duration-ms',
-    'concurrency',
-    'out-dir',
-    'data-dir',
-    'no-llm',
-    'verifier',
-    'keep-data-dirs',
-    'smoke',
-    'timeout-ms',
-    'min-free-gb',
-    'max-workers',
-    'no-model-gate',
-    'max-inflight-streams',
-    'held-out',
-    'certify',
-    'allow-burned-dev',
-    'ledger',
-    'no-ledger',
-    'exposed-seeds',
-    'help',
-  ])
-  for (const key of Object.keys(flags)) if (!known.has(key)) fail(`unknown flag --${key}`)
 
   const smoke = flags.smoke === true
   const help = flags.help === true
@@ -180,8 +185,6 @@ export function parseMatrixArgs(
     typeof flags[key] === 'string' ? (flags[key] as string) : undefined
   const boolFlag = (key: string): boolean => flags[key] === true
 
-  if (flags['apps'] === true) fail('--apps requires a value')
-  if (flags['exposed-seeds'] === true) fail('--exposed-seeds requires a path')
   const exposedSeedsPath = stringFlag('exposed-seeds')
   const appsRaw = stringFlag('apps')
   const apps =
@@ -339,6 +342,7 @@ export function parseMatrixArgs(
   }
 
   return {
+    runId: `agentic-matrix-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`,
     apps,
     seeds,
     modes,

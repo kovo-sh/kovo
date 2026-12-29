@@ -5,16 +5,18 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
+import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
 import { assertModelCredit, scanCreditBelowCap } from './model-credit.mjs'
 import {
   BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
 } from './live-target.mjs'
+import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
-import { resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
+import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
@@ -173,9 +175,12 @@ export function connect(ctx, flags) {
 
 /**
  * Compact, stable summary of `runData` (no raw HTTP exchanges or evidence bodies). Counts follow the
- * server finding projection: report-excluded and operator-suppressed rows never count.
+ * server finding projection: report-excluded and operator-suppressed rows never count. `live`: the findings seen live and
+ * judged, which stand beside the verified ones and never among them.
+ * @param {any} data @param {import('./live-verified.mjs').LiveVerifiedRead} live
+ * @param {{ id: string, severity: string, status: string }[]} [reportable]
  */
-export function summarizeRun(data, reportable) {
+export function summarizeRun(data, live, reportable) {
   const run = data?.run ?? {}
   const findings = (Array.isArray(data?.findings) ? data.findings : []).filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
   const byId = new Map(findings.map(f => [f?.id, f]))
@@ -198,19 +203,26 @@ export function summarizeRun(data, reportable) {
     capabilityTier: run.capabilityTier,
     budgetUsd: run.budgetUsd,
     spentUsd: run.spentUsd ?? run.costUsd,
+    judgingUsd: run.judgingUsd ?? null,
     totals: data?.projection?.totals,
     findings: {
       total: findings.length,
       verified: verified.length,
       bySeverity: severityBreakdown(verified),
       byStatus: findings.reduce((acc, f) => ({ ...acc, [f.status]: (acc[f.status] ?? 0) + 1 }), {}),
+      liveVerified: liveVerifiedCount(live),
     },
     verifiedFindings: verified
       .sort((a, b) => severityRank(b.severity) - severityRank(a.severity))
-      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: f.title, origin: f.origin, cwe: f.cwe ?? null })),
+      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: shownTitle(f.title), origin: f.origin, cwe: f.cwe ?? null })),
+    liveVerified: liveVerifiedSummary(live),
+    sourceOnly: sourceOnlySummary(live),
     reports: (Array.isArray(data?.reports) ? data.reports : []).map(r => ({ id: r.id, version: r.version })),
   }
 }
+
+/** A title without secrets; the server stores it as the scan wrote it. @param {string | undefined} title */
+const shownTitle = title => (title === undefined ? title : redactText(title, { max: Number.POSITIVE_INFINITY }))
 
 function printSummary(ctx, s) {
   ctx.out(`Run       : ${s.id}`)
@@ -223,6 +235,12 @@ function printSummary(ctx, s) {
     ctx.out('')
     ctx.out(table(s.verifiedFindings.map(f => [f.severity.toUpperCase(), f.status, f.origin ?? '', f.title ?? '']), ['SEVERITY', 'STATUS', 'ORIGIN', 'TITLE']))
   }
+  const live = s.liveVerified
+  if (live.count === 0) return
+  ctx.out('')
+  ctx.out(`${live.level}: ${live.count ?? 'this Kovo server did not say how many'}. ${live.meaning}`)
+  if (live.kind === 'given') ctx.out(table(live.findings.map(f => [f.endpoint, f.title]), ['ROUTE', 'TITLE']))
+  else ctx.out(`Kovo could not read the list: ${live.reason}`)
 }
 
 function writeOutput(ctx, path, content) {
@@ -252,7 +270,8 @@ async function listRuns(ctx, flags, emit) {
   if (emit) {
     const listed = runs.map(r => ({
       id: r.id, projectId: r.projectId, projectName: r.projectName, status: r.status, phase: r.phase, findings: r.findings,
-      createdAt: r.createdAt, goal: r.goal,
+      // Null: this server does not say.
+      liveVerified: r.liveVerified ?? null, createdAt: r.createdAt, goal: r.goal,
     }))
     const message = listed.length
       ? `${listed.length} run(s), newest first.`
@@ -263,16 +282,20 @@ async function listRuns(ctx, flags, emit) {
     ctx.out('No runs yet. Start one with `kovo scan --origin <url>`.')
     return 0
   }
-  ctx.out(table(runs.map(r => [r.id, r.status, r.phase, r.findings ?? '', r.projectName ?? '', r.createdAt ? new Date(r.createdAt).toISOString() : '']),
-    ['RUN', 'STATUS', 'PHASE', 'FINDINGS', 'PROJECT', 'CREATED']))
+  const row = r => [r.id, r.status, r.phase, r.findings ?? '', r.liveVerified ?? '', r.projectName ?? '',
+    r.createdAt ? new Date(r.createdAt).toISOString() : '']
+  ctx.out(table(runs.map(row),
+    ['RUN', 'STATUS', 'PHASE', 'FINDINGS', LIVE_VERIFIED.toUpperCase(), 'PROJECT', 'CREATED']))
   return 0
 }
 
 export function cmdRunsInspect(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'runs inspect', async emit => {
     const runId = requireRunId(positionals[0])
-    const data = await rpcCall(ctx, connect(ctx, flags), 'runData', { runId })
-    const summary = summarizeRun(data)
+    const conn = connect(ctx, flags)
+    const data = await rpcCall(ctx, conn, 'runData', { runId })
+    const live = await readLiveVerified(ctx, conn, runId, data)
+    const summary = summarizeRun(data, live)
     const hold = runHold(data)
     const next = nextCommands(runId, summary.status, hold)
     const question = holdQuestion(runId, hold)
@@ -281,7 +304,9 @@ export function cmdRunsInspect(ctx, flags, positionals) {
       ? ` Kovo approved ${autoApproved.length} request(s) itself (data.autoApproved, with decidedBy and risk); ` +
         'list them for the user so they can review them.'
       : ''
+    const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
     const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
+      + (seenLive ? ` ${seenLive}` : '')
     if (emit) {
       const payload = { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next }
       return emit('ok', message, payload, next)
@@ -299,7 +324,8 @@ export function cmdRunsInspect(ctx, flags, positionals) {
 
 async function exportReport(ctx, conn, runId, format, data) {
   if (format === 'json') {
-    const summary = summarizeRun(data ?? await rpcCall(ctx, conn, 'runData', { runId }))
+    const run = data ?? await rpcCall(ctx, conn, 'runData', { runId })
+    const summary = summarizeRun(run, await readLiveVerified(ctx, conn, runId, run))
     return { filename: `kovo-run-${runId.slice(0, 8)}.json`, content: `${JSON.stringify(summary, null, 2)}\n` }
   }
   if (format === 'sarif') {
@@ -321,8 +347,9 @@ async function exportReport(ctx, conn, runId, format, data) {
  * reported as `failed` so a scan still returns its gate exit code.
  * @returns {Promise<import('./run-export.mjs').RunExportResult | { kind: 'failed', reason: string }>}
  */
-async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
+async function exportToRepo(ctx, flags, conn, data, live, sarifContent, endedAt) {
   try {
+    const reproductions = await findingReproductions(ctx, conn, { runId: data?.run?.id })
     return await exportRunToRepo({
       home: resolveHome(ctx, flags.dir),
       cwd: ctx.cwd,
@@ -333,6 +360,8 @@ async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
       repo: flags.repo === undefined ? { kind: 'auto' } : { kind: 'flag', repo: flags.repo },
       endedAt,
       dashboardUrl: `${conn.origin}/runs/${data?.run?.id}`,
+      reproductions,
+      live,
     })
   } catch (error) {
     return { kind: 'failed', reason: redactText(error?.message ?? error) }
@@ -355,7 +384,8 @@ export function cmdRunsExport(ctx, flags, positionals) {
     const conn = connect(ctx, flags)
     const data = await rpcCall(ctx, conn, 'runData', { runId })
     const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
-    const result = await exportToRepo(ctx, flags, conn, data, sarif.content, null)
+    const live = await readLiveVerified(ctx, conn, runId, data)
+    const result = await exportToRepo(ctx, flags, conn, data, live, sarif.content, null)
     if (!emit) {
       if (result.kind === 'failed') {
         throw new CliError(`Export of run ${runId} failed: ${result.reason}`, { hint: kovoCommand(['runs', 'export', runId]) })
@@ -632,14 +662,16 @@ async function scan(ctx, flags, emit) {
     }
   }
   const reportable = sarifReportableFindings(sarif.content)
-  const summary = summarizeRun(data, reportable)
+  const seenLive = await readLiveVerified(ctx, conn, runId, data)
+  const summary = summarizeRun(data, seenLive, reportable)
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
-  const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
+  const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
   if (emit) {
     const url = `${conn.origin}/runs/${runId}`
     const data = { ...summary, runId, budget, target: targetSummary, personas, failOn, url, reports: written, export: exported }
-    return emit(SCAN_STATUS[exitCode], `${scanResultMessage(summary, exitCode, failOn, routes, exported)}${personaHint(personas)}`, data)
+    const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
+    return emit(SCAN_STATUS[exitCode], `${message}${personaHint(personas)}`, data)
   } else {
     printSummary(ctx, summary)
     if (routes) ctx.out(`Routes    : ${routes}`)
@@ -701,12 +733,15 @@ function routeSentence(surface) {
 }
 
 /** One line for the agent: the gate result, what the scan reached and where the readable report is. */
-function scanResultMessage(summary, exitCode, failOn, routes, exported) {
+function scanResultMessage(summary, exitCode, failOn, live, routes, exported) {
+  const seenLive = liveVerifiedSentence(live, 'data.liveVerified.findings')
+  // "No verified findings" would read as nothing found where the other level holds some.
+  const passed = `no ${seenLive ? `${LEVEL_NAMES.tier_1_proved} findings` : 'verified findings'} at or above ${failOn}`
   const result = exitCode === 0
-    ? `Run ${summary.id} passed: no verified findings at or above ${failOn}.`
+    ? `Run ${summary.id} passed: ${passed}.`
     : exitCode === 2
       ? `Run ${summary.id} found ${summary.findings.verified} verified finding(s); at least one is at or above ${failOn}.`
       : `Run ${summary.id} did not complete (status ${summary.status}).`
-  const reached = routes ? `${result} ${routes}` : result
+  const reached = [result, seenLive, routes].filter(Boolean).join(' ')
   return exported.kind === 'written' ? `${reached} Give the user the report path: ${exported.report}` : reached
 }

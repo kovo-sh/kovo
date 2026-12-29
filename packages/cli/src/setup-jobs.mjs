@@ -9,31 +9,35 @@
 // `setup-job-report.mjs` says what a job reports.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
+import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, JOB_STARTING, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
 } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
+import { markCopyDue } from './lab-files.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
+import { outerFirst } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
+import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { labJobName } from './setup-job-poll.mjs'
-import { localConnection } from './setup-recovery.mjs'
+import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { labSource } from './setup-windows.mjs'
@@ -129,7 +133,7 @@ export async function loadImages(local, home, tell) {
   /** @param {string} archive @param {(bytes: number) => void} onRead */
   const read = (archive, onRead) =>
     wsl
-      ? windows.feedFile(runtimeCommandContext(local), windows.toWslPath(archive), ['docker', 'load'], onRead)
+      ? windows.feedDistro(runtimeCommandContext(local), { kind: 'file', path: archive }, ['docker', 'load'], amountOf(onRead))
       : docker(['load', '-i', archive])
   return loadPrefetchedImages({
     home,
@@ -141,6 +145,12 @@ export async function loadImages(local, home, tell) {
     onProgress: ({ index, total, mb, unpacking, amount }) =>
       tell(`${unpacking ? 'unpacking' : 'loading'} Kovo image ${index} of ${total} (${mb} MB)`, amount),
   })
+}
+
+/** Adds up the pieces of an archive. @param {(bytes: number) => void} onRead @returns {(piece: Buffer) => void} */
+function amountOf(onRead) {
+  let bytes = 0
+  return piece => onRead((bytes += piece.length))
 }
 
 /** @typedef {import('./image-prefetch.mjs').ImageDownload} ImageDownload */
@@ -155,7 +165,7 @@ export async function imageDownloads(local, home) {
   /** @type {Map<string, import('./image-prefetch.mjs').ImageLayer[]>} */
   const layers = new Map()
   const missing = await missingImages(docker, [config.kovoImage, config.workerImage], async image => {
-    const size = await imageDownloadSize(fetch, image)
+    const size = await imageDownloadSize(outsideFetch, image)
     if (size !== null) layers.set(image, size.layers)
     return size === null ? null : size.mb
   })
@@ -307,7 +317,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @returns {Promise<string[]>} the app folders whose lab is starting
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const repos = labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip)
+  const repos = outerFirst(labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip))
   for (const repo of repos) {
     // From before the lab was stopped.
     dropOutdatedReady(home, labJobName(repo), ctx.now())
@@ -349,6 +359,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }
       /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
       const read = []
+      let last = JOB_STARTING
+      const onStage = progress => onProgress((last = progress))
       const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
@@ -366,17 +378,22 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         engine: deps.labEngine(ctx, home),
         rpc: serverRpc(ctx, home, deps),
         home,
-        enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
-        onProgress,
+        enableLocalLab: () => {
+          onProgress({ label: 'restarting Kovo to switch on local labs', step: last.step, total: last.total })
+          return enableLocalLabAnswering(ctx, home, deps)
+        },
+        onProgress: onStage,
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
-        fetch: (url, init) => fetch(url, init),
+        fetch: outsideFetch,
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
       return withShutdownWarning(ctx, home, task.repo, deps, booted)
     }
     case 'lab_restore': {
+      // A Mac's lab may have been booted while the sandbox still read the app folder itself.
+      if (ctx.platform === 'darwin') markCopyDue(home, labProjectName(task.repo))
       const restored = await deps.labRestore(ctx, {
         repo: task.repo,
         labSource: () => copyForEngine(ctx, deps, task.repo, onProgress),
@@ -384,7 +401,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         rpc: serverRpc(ctx, home, deps),
         home,
         onProgress,
-        fetch: (url, init) => fetch(url, init),
+        fetch: outsideFetch,
       })
       return withShutdownWarning(ctx, home, task.repo, deps, await withHostPorts(ctx, home, task.repo, deps, restored))
     }
@@ -415,6 +432,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      const where = { engine: runtime.engine, host: runtime.dockerHost }
+      const closed = await closeSandboxFolders(local, resolveStackConfig(local, home, {}, { forUp: true }),
+        async () => (await deps.sandboxUse(local, home)).scans,
+        () => onProgress({ label: 'restarting the sandbox once, without shared folders', step: 1, total: 3 }))
+      if (closed.kind === 'failed') return { kind: 'error', reason: closed.reason, fixes: normalizeRemediation(closed.remediation) }
+      const closedNote = 'notice' in closed ? closed.notice : null
       // The engine runs; an unchanged stack whose server answers needs no image load or `docker compose up`.
       const fingerprint = stackFingerprint(local, home)
       const unchanged =
@@ -423,7 +446,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         (await deps.checkHealth(local, localConnection(local, home))).ok
       let starting = local
       if (!unchanged) {
-        recordStartedStack(home, null)
+        recordStartedStack(home, { fingerprint: null, ...where })
         onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
         /** @type {Tell} */
         const bringing = (label, amount) => onProgress(withAmount({ label, step: 2, total: 3 }, amount))
@@ -440,8 +463,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
-      recordStartedStack(home, { fingerprint: stackFingerprint(local, home), engine: runtime.engine })
-      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), note]) ?? null }
+      recordStartedStack(home, { fingerprint: stackFingerprint(local, home), ...where })
+      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), closedNote, note]) ?? null }
     }
     default:
       return assertNever(task, 'job task')

@@ -161,7 +161,7 @@ describe('(a) a mount pair a lab fork answered', () => {
   })
 })
 
-describe('(b) wait_for_workers names the unproved served writes', () => {
+describe('(b) wait_for_workers names the served writes nobody tried to prove', () => {
   function rootOver(adapter: RunSurfaceAdapter) {
     const counters: string[] = []
     const host: RootOrchestrationHost = {
@@ -209,12 +209,12 @@ describe('(b) wait_for_workers names the unproved served writes', () => {
     const named = async (): Promise<string[]> => {
       const out = await call('wait_for_workers', {})
       assert.ok(out.kind === 'output')
-      return JSON.parse(out.text).hostSummary.unprovedServedWrites
+      return JSON.parse(out.text).hostSummary.untriedServedWrites
     }
     return { call, named, counters }
   }
 
-  it('during the run, until each is judged, with no finish_scan and no hold', async () => {
+  it('during the run, until each is tried, with no finish_scan and no hold', async () => {
     const { adapter, answer, judge } = surface()
     const { call, named, counters } = rootOver(adapter)
     assert.deepEqual(await named(), [])

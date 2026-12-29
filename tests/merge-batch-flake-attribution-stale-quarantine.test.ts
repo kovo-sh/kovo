@@ -12,9 +12,12 @@ import { join } from 'node:path'
 import {
   type FlakeAttributionIo,
   attributeGateFailure,
+  mayLandRedGate,
+  runCoverageGap,
   unnamedGateFailures,
 } from '../scripts/lib/merge-batch-flake-attribution.mts'
 import { checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
+import { gateLogFailedTests } from '../scripts/lib/pre-enqueue-refail.mts'
 import { X, forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const CASE = 'settles the async queue'
@@ -76,6 +79,95 @@ test('a planned file that never reached a verdict keeps the blame: the failed ru
     /1 planned test file\(s\) never reached a verdict/,
   )
   assert.equal(attributeGateFailure(log('pass'), M, io).kind, 'attributed', 'positive control')
+})
+
+const shard = (spec: string, note: string, run: string) =>
+  `\n==== shard ${spec} @ kovo-worker-1 (exit ${note})\n[sharded-gate] shard ${spec}: head=2 batches=- deliver_ms=-\n${run}\n`
+const retry = (spec: string, rc: number, run: string) =>
+  `\n==== shard ${spec} @ kovo-worker-2 (exit ${rc}, cross-host retry of kovo-worker-1)\n` +
+  `[sharded-gate] GATE_CROSS_HOST_RETRY shard=${spec} from=kovo-worker-1 to=kovo-worker-2 exit=${rc}\n${run}\n`
+const RED = gate(`${summary(1)}${FAIL_LINES}`)
+const GREEN = `${START}${summary(0)}\nworker-gate: PASS (9s)\n`
+const HEAD = `[sharded-gate] FAIL: shard 1/2 @ kovo-worker-1 exited 1; siblings cancelled\n  FAIL ${X} (1 unlisted / 3 cases, 12ms) — boom\n`
+
+test('a file that fails on both hosts of a sharded gate is one named failure, not an unnamed one', t => {
+  const log = `${HEAD}${shard('1/2', '1', RED)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, RED)}`
+  assert.deepEqual(unnamedGateFailures(log), [])
+  const landed = { kind: 'attributed', tests: [{ test: X, cases: [CASE] }] }
+  assert.deepEqual(attributeGateFailure(log, M, io), landed)
+
+  // The gate went on after another shard's timeout was cleared on a second host: two more runs in the log.
+  const SLOW = 'tests/slow.test.ts'
+  const timedOut = gate(
+    `${summary(1)}\n  FAIL ${SLOW} (1 unlisted / 3 cases, 60025ms) — <timeout> — TIMEOUT (>55s)\n`,
+  )
+  const cleared = `[sharded-gate] HOST_TIMEOUT_CLEARED shard=2/2 from=kovo-worker-1 to=kovo-worker-2 files=${SLOW}\n`
+  const long =
+    `${HEAD}${cleared}${shard('2/2', '1', timedOut)}${shard('1/2', '1', RED)}${shard('3/3', '0', GREEN)}` +
+    `${retry('2/2', 0, GREEN)}${retry('1/2', 1, RED)}`
+  assert.deepEqual(unnamedGateFailures(long), [])
+  assert.deepEqual(attributeGateFailure(long, M, io), landed)
+
+  const s = forceLandFixture(t)
+  const sha = s.head('agents/tool', { 'scripts/tool.mts': 'export const a = 2\n' })
+  const ticket = {
+    ...{ branch: 'agents/tool', sha, state: 'failed', status: 'GATE_FAILED', logPath: s.redLog },
+    failure: { logPath: s.redLog, failedTests: [X] },
+  }
+  const env = { repo: s.repo, queueDir: s.queueDir, stateDir: s.stateDir, tickets: [ticket] }
+  const mayLand = (body: string) => {
+    writeFileSync(s.redLog, body)
+    return mayLandRedGate(s.redLog, { stateDir: s.stateDir, isKernelTest: () => false })
+  }
+  assert.ok(mayLand(long))
+  assert.ok(mayLand(log))
+  // Force-land and the re-enqueue refail check read the same failing tests: the cleared timeout is none of them.
+  for (const body of [log, long]) {
+    writeFileSync(s.redLog, body)
+    const failedTests = gateLogFailedTests(s.redLog, []) // what the train records at the failure
+    const failure = { ...ticket.failure, failedTests }
+    const c = checkForceLand({ ...env, tickets: [{ ...ticket, failure }] }, 'agents/tool')
+    const eligible = [{ test: X, kind: 'flaky_unreachable' }]
+    assert.deepEqual(c.kind === 'eligible' && c.attribution, eligible, JSON.stringify(c))
+    assert.deepEqual(failedTests, [X])
+  }
+  assert.deepEqual(gateLogFailedTests(s.redLog, [X]), [], "main's own red tests are left out")
+})
+
+test('a shard with only build consumers prints the prebuild split and finishes in one fast run', () => {
+  // Real order (2026-12-22 gate log, shard 1/5's retry): the split, how many files each run gets, one run per group.
+  const split = (now: number, late: number, runs: number) =>
+    `== fast-suite split (background prebuild)\n` +
+    `fast suites: ${now} start now, ${late} build consumer(s) wait for the background prebuild\n` +
+    `${`${START}${summary(0)}`.repeat(runs)}\nworker-gate: PASS (9s)\n`
+  assert.equal(runCoverageGap(split(0, 1, 1), true), null)
+  assert.equal(runCoverageGap(split(2, 1, 2), true), null)
+  assert.match(String(runCoverageGap(split(2, 1, 1), true)), /ran 2 fast runs, 1 summarised/)
+  const noCount = split(0, 1, 1).replace(/^fast suites: .*\n/m, '')
+  assert.match(String(runCoverageGap(noCount, true)), /ran 2 fast runs, 1 summarised/)
+})
+
+test('a failed file one run counts and does not name keeps the blame, whatever the other runs name', () => {
+  const short = gate(`${summary(2)}${FAIL_LINES}`)
+  const other = gate(`${summary(1)}${FAIL_LINES.replaceAll(X, 'tests/other.test.ts')}`)
+  const twoRuns = gate(`${summary(1)}${START}${summary(1)}${FAIL_LINES}`)
+  const logs = [
+    `${HEAD}${shard('1/2', '1', short)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, RED)}`,
+    `${HEAD}${shard('1/2', '1', RED)}${shard('2/2', '0', GREEN)}${retry('1/2', 1, short)}`,
+    `${HEAD}${shard('1/2', '1', short)}${shard('2/2', '1', other)}`,
+    twoRuns,
+  ]
+  for (const log of logs) {
+    assert.match(unnamedGateFailures(log).join(), /^fast-test summaries count \d failed file/)
+    assert.equal(attributeGateFailure(log, M, io).kind, 'keep')
+  }
+})
+
+test("a cut-off shard keeps the blame: its retry's final line is not the shard's", () => {
+  const cut = RED.replace(/\nworker-gate: FAIL \(42s\)\n/, '')
+  const log = `${HEAD}${shard('2/2', '0', GREEN)}${shard('1/2', '1', cut)}${retry('1/2', 1, RED)}`
+  const v = attributeGateFailure(log, M, io)
+  assert.match(v.kind === 'keep' ? v.reason : '', /shard 1\/2: no final `worker-gate/)
 })
 
 test('force-land refuses a flaky-unreachable failure beside a stale quarantine entry', t => {

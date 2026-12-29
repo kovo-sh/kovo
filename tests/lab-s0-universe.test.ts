@@ -66,9 +66,12 @@ test('a SQL state without a connection does not type-check', () => {
   const sql: ForkSqlState = {
     kind: 'sql',
     connections: [{ engine: 'sqlite', container: 'app', file: '/data/app.db' }],
+    gaps: [],
   }
+  // @ts-expect-error the databases left out are always stated
+  const gapless: ForkSqlState = { kind: 'sql', connections: sql.connections }
   // @ts-expect-error an empty connection list is `none`
-  const empty: ForkSqlState = { kind: 'sql', connections: [] }
+  const empty: ForkSqlState = { kind: 'sql', connections: [], gaps: [] }
   // @ts-expect-error an unminted string is no digest
   const unminted: FrozenStateDigest = { kind: 'sql_only', sqlDigest: 'a'.repeat(64) }
   const backends = {
@@ -79,8 +82,8 @@ test('a SQL state without a connection does not type-check', () => {
     gate_copy: true,
   } satisfies Record<LabForkBackend, true>
   assert.deepEqual(
-    [none.kind, sql.kind, empty.kind, unminted.kind],
-    ['none', 'sql', 'sql', 'sql_only'],
+    [none.kind, sql.kind, gapless.kind, empty.kind, unminted.kind],
+    ['none', 'sql', 'sql', 'sql', 'sql_only'],
   )
   assert.equal(Object.keys(backends).length, 5)
 })

@@ -6,12 +6,14 @@
 // server left behind (a scan worker, a fork of a lab) does not count: its server has stopped, and nothing uses it any more.
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { lastLine } from './lab-network.mjs'
-import { stopMachine } from './runtime/index.mjs'
+import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { endWslKeeper, machineStandsStill, offSinceDown, stopMachine } from './runtime/index.mjs'
 import { machineHere, machineOf, markMachineOff } from './runtime/own-machine.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
-import { runStackDocker, stackRuntime } from './stack-engine.mjs'
+import { loadSetupState } from './setup-state.mjs'
+import { resolveStackConfig, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
+import { lastEngine } from './stack-started.mjs'
 
 /**
  * @typedef {{ kind: 'no_machine' } | { kind: 'stopped', machine: string } | { kind: 'left_on', machine: string, why: string }
@@ -21,32 +23,97 @@ import { isKovoLabelled } from './stack-owner.mjs'
 /** Tab: a name of a container cannot hold one. Docker prints the labels as `key=value,key=value`. */
 const RUNNING_FORMAT = '{{.Names}}\t{{.Labels}}'
 
+/** @typedef {{ name: string, labels: Record<string, string> }} RunningContainer */
+
+/** The containers of a listing in {@link RUNNING_FORMAT}. @param {string} listed @returns {RunningContainer[]} */
+const runningIn = listed =>
+  listed.split(/\r?\n/).filter(line => line !== '').map(line => {
+    const [name, labels = ''] = line.split('\t')
+    const pairs = labels.split(',').map(label => [label.split('=')[0], label.slice(label.indexOf('=') + 1)])
+    return { name, labels: Object.fromEntries(pairs) }
+  })
+
 /**
- * What still runs in Kovo's Docker and is not Kovo's: the names of the containers.
- * @param {string} listed @returns {string[]}
+ * Why Kovo's machine has to stay on for something in it that is not Kovo's, as a clause; null when nothing is.
+ * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
+ * @param {(container: RunningContainer) => boolean} isKovos @returns {Promise<string | null>}
  */
-const notKovos = listed =>
-  listed.split(/\r?\n/).filter(line => line !== '').map(line => line.split('\t'))
-    .filter(([, labels = '']) => !isKovoLabelled(Object.fromEntries(labels.split(',').map(label => [label.split('=')[0], '']))))
-    .map(([name]) => name)
+export async function usersOwnInMachine(ctx, config, isKovos) {
+  const listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
+  if (listed.code !== 0) return `Docker in it did not say what still runs (${redactText(lastLine(listed))})`
+  const others = runningIn(listed.stdout).filter(container => !isKovos(container)).map(({ name }) => name)
+  return others.length > 0 ? `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` : null
+}
 
 /**
  * Stop the machine of Kovo's own Docker, once Kovo and its labs have stopped.
  * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config @returns {Promise<MachineStop>}
  */
 export async function stopOwnMachine(ctx, config) {
+  const stop = await stopIdleMachine(ctx, config)
+  if (stop.kind === 'stopped') markMachineOff(ctx)
+  return stop
+}
+
+/** {@link stopOwnMachine} without the note that the user stopped it. @type {typeof stopOwnMachine} */
+async function stopIdleMachine(ctx, config) {
   const machine = machineOf((await stackRuntime(ctx, config)).engine)
   if (machine === null) return { kind: 'no_machine' }
   if (runningJobs(config.home, ctx.now()).length > 0 || activeSetupRun(config.home) !== null)
     return { kind: 'left_on', machine, why: 'another Kovo command works in it, such as `kovo setup`' }
-  const listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
-  if (listed.code !== 0) return { kind: 'left_on', machine, why: `Docker in it did not say what still runs (${redactText(lastLine(listed))})` }
-  const others = notKovos(listed.stdout)
-  if (others.length > 0) return { kind: 'left_on', machine, why: `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` }
+  const why = await usersOwnInMachine(ctx, config, ({ labels }) => isKovoLabelled(labels))
+  if (why !== null) return { kind: 'left_on', machine, why }
   const stopped = await stopMachine(ctx)
   if (stopped.kind === 'failed') return { kind: 'failed', machine, reason: redactText(stopped.reason).replace(/\.$/, '') }
-  markMachineOff(ctx)
   return { kind: 'stopped', machine }
+}
+
+/**
+ * Is the machine this Kovo home runs in off, and why? Null when it runs, or the home runs in none. It starts nothing.
+ * @param {object} ctx @param {string} home @returns {Promise<'down' | 'other' | null>} `down`: `kovo down` stopped it; `other`:
+ *   nothing has started it, for example since a restart of the computer
+ */
+export async function machineOff(ctx, home) {
+  if (await offSinceDown(ctx, home)) return 'down'
+  const engine = lastEngine(home, loadSetupState(home, ctx.now()))
+  return engine !== null && machineOf(engine) !== null && (await machineStandsStill(ctx, home)) ? 'other' : null
+}
+
+/** @param {'down' | 'other'} off @param {{ platform: string }} ctx */
+export const machineOffText = (off, ctx) =>
+  (off === 'down' ? offText(ctx) : `${capital(machineHere(ctx))} is off, and Kovo and its labs with it.`)
+
+/**
+ * Do `work`, which may have to start Kovo's machine, and stop the machine again when it was off before.
+ * @template T @param {object} ctx @param {string} home @param {() => Promise<T>} work
+ * @returns {Promise<{ result: T, machine: MachineStop | null }>} `machine`: how that stop went; null when there was none to make
+ */
+export async function leavingMachineAsFound(ctx, home, work) {
+  const off = await machineOff(ctx, home)
+  let result
+  try {
+    result = await work()
+  } catch (error) {
+    // Why the work failed is what the user has to know.
+    await stopAgain(ctx, home, off).catch(() => null)
+    throw error
+  }
+  return { result, machine: await stopAgain(ctx, home, off) }
+}
+
+/** @param {object} ctx @param {string} home @param {'down' | 'other' | null} was @returns {Promise<MachineStop | null>} */
+async function stopAgain(ctx, home, was) {
+  if (was === null || (await machineOff(ctx, home)) !== null) return null
+  const config = resolveStackConfig(ctx, home)
+  if (was === 'down') {
+    // After `kovo down` no container of the stack is left, so one that runs was started by the user meanwhile.
+    const stack = await runStackDocker(ctx, config, ['ps', '-q', '--filter', `label=${PROJECT_LABEL}=${config.project}`])
+    if (stack.code === 0 && stack.stdout.trim() !== '') return null
+    return stopOwnMachine(ctx, config)
+  }
+  const stop = await stopIdleMachine(ctx, config)
+  if (stop.kind === 'stopped') await endWslKeeper(ctx)
+  return stop
 }
 
 /** Windows ends the virtual machine that all WSL distros share only a minute after the last one stopped (`vmIdleTimeout`). */

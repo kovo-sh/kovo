@@ -2,6 +2,7 @@
  * Agentic matrix cells: the app x seed x mode plan, artifact paths, per-cell environment, child CLI, gate-routed data
  * dirs and the child process itself (split from `benchmark-agentic-matrix.ts`, which re-exports the public symbols).
  */
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { HELDOUT_SEED_FLOOR } from './bench-ledger.ts'
 import type { MatrixApp, MatrixArgs, MatrixMode } from './benchmark-agentic-matrix-args.ts'
@@ -62,16 +63,26 @@ function childEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Per-cell environment: a stable docker cell label, a cell-private data dir and a unique run
- * label. Cells never share a data dir or a run label.
+ * Docker label of one cell's workers in one matrix invocation. The reaper force-removes every container that
+ * carries it, so it names the run too: concurrent matrices of the same cell must not share it. The run digest
+ * comes first because `cellLabel` truncates the end.
+ */
+export function cellRunLabel(runId: string, cell: Pick<MatrixCell, 'label'>): string {
+  const run = createHash('sha256').update(runId).digest('hex').slice(0, 12)
+  return cellLabel(`${run}-${cell.label}`)
+}
+
+/**
+ * Per-cell environment: a docker cell label and run label unique to this run and cell, and a
+ * cell-private data dir. Cells never share a data dir or a run label.
  */
 export function cellEnv(
   cell: MatrixCell,
-  args: Pick<MatrixArgs, 'dataDir' | 'outDir' | 'modelGate' | 'dataDirOverrides'> &
+  args: Pick<MatrixArgs, 'runId' | 'dataDir' | 'outDir' | 'modelGate' | 'dataDirOverrides'> &
     Partial<Pick<MatrixArgs, 'noLlm' | 'credentialsDirOverride'>>,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const id = cellLabel(cell.label)
+  const id = cellRunLabel(args.runId, cell)
   const env = childEnv(base)
   env.KOVO_CELL_ID = id
   env.KOVO_RUN_LABEL = id

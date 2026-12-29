@@ -7,13 +7,14 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 // @ts-expect-error untyped zero-dependency CLI module
 import { labAlias, labProjectName } from '../packages/cli/src/lab-engine.mjs'
+import type { LabCopyDatabase } from '../src/domain/lab-copies.ts'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
 import { forkLoginEgress } from '../src/server/boundary/auth/persona-auth.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
@@ -185,6 +186,14 @@ test('a runner serves an installed lab without one command to its engine', async
   assert.deepEqual(gate.held(), [])
 })
 
+/** Runs what the gate would run in its reader container: `node` with a script of its own. */
+class Here extends Engine {
+  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
+    const [, ...args] = cmd
+    return { exitCode: 0, ...(await promisify(execFile)(process.execPath, args)) }
+  }
+}
+
 test('the rows of a copy tell its readers what a client in its container would', async t => {
   const dir = scratch(t)
   const file = join(dir, 'app.db')
@@ -202,12 +211,6 @@ test('the rows of a copy tell its readers what a client in its container would',
   db.close()
   // The gate reads another file of the same rows, as its reader container does.
   copyFileSync(file, join(dir, 'copy.db'))
-  class Here extends Engine {
-    override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
-      const [, ...args] = cmd
-      return { exitCode: 0, ...(await promisify(execFile)(process.execPath, args)) }
-    }
-  }
   const read = await sqliteRows(new Here('/none'), 'reader', join(dir, 'copy.db'), file, never)
   const rows = async (everyDatabase: boolean) => ({
     ...{ databases: JSON.parse(JSON.stringify([read])), everyDatabase },
@@ -219,6 +222,7 @@ test('the rows of a copy tell its readers what a client in its container would',
       readSession: HERMETIC_READS,
     },
     conns: [{ engine: 'sqlite', container: 'app', file }],
+    gaps: [],
   })
   assert.ok(copy.kind === 'bound' && client.kind === 'bound')
 
@@ -263,6 +267,47 @@ test('the rows of a copy tell its readers what a client in its container would',
   assert.deepEqual(captured, ofCopy[1])
   // The gate sends no digest form of a cell, so no digest is claimed.
   assert.equal((await copy.digestScope(never)).kind, 'unattested')
+})
+
+test('a reader of a copy follows the databases that come and go, and none takes the place of another', async t => {
+  const dir = scratch(t)
+  const held = async (name: string, ids: readonly string[]): Promise<LabCopyDatabase> => {
+    const file = join(dir, basename(name))
+    const db = new DatabaseSync(file)
+    db.exec('CREATE TABLE note (id TEXT PRIMARY KEY)')
+    for (const id of ids) db.prepare('INSERT INTO note VALUES (?)').run(id)
+    db.close()
+    return sqliteRows(new Here('/none'), 'reader', file, name, never)
+  }
+  const app = await held('/data/app.db', ['a'])
+  const one = await held('/data/tenant-1.db', ['b'])
+  const two = await held('/data/tenant-2.db', ['c', 'd'])
+  let now = [app, one]
+  let asked = 0
+  const copy = bindLabCopySnapshotPort(async () => {
+    asked += 1
+    return { databases: now, everyDatabase: true }
+  })
+  assert.ok(copy.kind === 'bound')
+  const rows = async (): Promise<unknown> => {
+    const read = await copy.captureScope(never)
+    assert.ok(read.kind === 'complete', JSON.stringify(read))
+    return [...read.byPlant].map(([at, { capture }]) => {
+      assert.ok(capture.kind === 'complete')
+      return [at, capture.rows.map(row => row.pk)]
+    })
+  }
+  const [first, second, third] = [
+    [0, ['a']],
+    [1, ['b']],
+    [2, ['c', 'd']],
+  ]
+  assert.deepEqual(await rows(), [first, second])
+  now = [two, app, one]
+  assert.deepEqual(await rows(), [first, second, third])
+  now = [app, two]
+  assert.deepEqual(await rows(), [first, third])
+  assert.equal(asked, 3, 'each read is one answer of the gate, of one moment')
 })
 
 test('the report says in plain words why a scan got no copy, once for each reason', async t => {

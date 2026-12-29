@@ -19,21 +19,17 @@ import { DRIVERS } from './db-engine/driver.ts'
 import { decodeStreamQuery, textOf } from './db-engine/stream.ts'
 import { sqlRunner } from './db-plant-read-session.ts'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import {
-  type ContainerMount,
-  type ContainerRamMounts,
-  parseMounts,
-  parseRamMounts,
-} from './lab-db-discovery.ts'
+import { parseMounts, parseRamMounts } from './lab-db-discovery.ts'
 import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
+import type { ContainerMount, ContainerRamMounts } from './lab-sqlite-places.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
  * A fact of the lab's configuration, the same on every discovery: a `_FILE` secret the host refused to read, a DSN
  * alias answered by several outside containers, a DSN that may dial an outside container in a way the host does not
  * read, a server listed only by an app login that sees its own databases, a database name its client would read as a
- * connection string, a reached catalog with no table, or a container that names no DB engine at all (env contract,
- * SQLite file).
+ * connection string, a reached catalog with no table, a container that names no DB engine at all (env contract,
+ * SQLite file), or a SQLite file of a sibling the fork's app may dial, whose rows no read of the fork covers.
  */
 export type StandingLabDbGapReason =
   | 'secret_file_refused'
@@ -43,6 +39,7 @@ export type StandingLabDbGapReason =
   | 'database_name_refused'
   | 'no_tables'
   | 'no_engine_env'
+  | 'sibling_private_sqlite_unobserved'
 
 /** A read that failed this time: the outside containers' endpoints, or a candidate DB (its container, catalog, files). */
 export type TransientLabDbGapReason = 'neighbours_unread' | 'db_unreachable'

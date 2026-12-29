@@ -156,10 +156,9 @@ const fullFacts: RootFooterFacts = {
   surface: {
     unproved: {
       sourceRoutes: 4,
-      crossPersonaReads: 2,
-      crossPersonaWrites: 1,
       deleteBesideCollection403: 1,
       rows: {
+        untriedWrites: [],
         partlyJudged: [],
         open: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({
@@ -241,6 +240,16 @@ const fullFacts: RootFooterFacts = {
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
+    openWork: {
+      untriedWritesCount: 1,
+      unreadSiblingsTotal: 3,
+      unreadSiblingDirCount: 2,
+      unreadDirsCount: 1,
+    },
+    unreadSiblingDirs: [
+      { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts' },
+      { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts' },
+    ],
   },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
@@ -276,8 +285,10 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway and the coverage file pointer.
-    const pointer = 'route_coverage=/kovo-shared/route-coverage.json'
+    // Spend moved (left only) and nothing else: the delta is the runway, the open work and the coverage file pointer.
+    const pointer =
+      'open_work(untried_2xx_writes=1 unread_siblings=3 in 2 dirs unread_dirs=1) ' +
+      'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(

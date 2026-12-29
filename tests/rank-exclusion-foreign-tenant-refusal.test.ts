@@ -90,7 +90,7 @@ async function decided(t: TestContext, round: Round) {
     if (who === undefined) return [401, { error: 'unauthenticated' }]
     return route(who, method, url.pathname, json['label'])
   })
-  const kis = loopbackKisCapture(origin, round.roster)
+  const kis = loopbackKisCapture(t, origin, round.roster)
   const { host } = loopbackProveHost(t, origin, round.roster, { kernelSnapshots: kis.port })
   const out = await kis.prove(host, { oracle: 'intra_tenant_rbac', script: scriptOf(round) })
   assert.equal(out.confirmed, false, out.hint ?? out.reasonCode ?? 'confirmed')

@@ -31,6 +31,7 @@ import {
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
 import type { Run, Store } from '../store.ts'
+import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../core/ports/llm-spend.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   createHostFactLog,
@@ -86,6 +87,8 @@ import {
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
+import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
@@ -326,6 +329,8 @@ export function buildV9LiveSeam(
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+    if (result?.usdBudgetReached && metrics.terminationReason === 'completed')
+      metrics.terminationReason = 'budget_exhausted'
     const failedError = failure?.error,
       turns = result?.turnsExecuted ?? 0,
       reason = metrics.terminationReason
@@ -336,6 +341,15 @@ export function buildV9LiveSeam(
     const markComplete =
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
+    // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
+    const { status, budgetUsd, spentUsd, reservedUsd } = host.storage.run(run.id)
+    const isPaused = status === 'budget_paused'
+    if (markComplete && reason === 'budget_exhausted' && !isPaused)
+      onEvent(
+        MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+        `The main part of the scan stopped at the budget ($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent). The rest is kept to judge what it found.`,
+        { spentUsd, reservedUsd, budgetUsd },
+      )
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     session.labSensors.admit(factLog) // W0-C: the run's signed lab sensor envelope (telemetry only)
@@ -356,11 +370,7 @@ export function buildV9LiveSeam(
       workerOutcome: outcome,
       turnsUsed: turns,
       partialReport: Boolean(failedError) || reason !== 'completed',
-      runStatus: !markComplete
-        ? 'failed'
-        : reason === 'budget_exhausted'
-          ? 'budget_paused'
-          : 'complete',
+      runStatus: !markComplete ? 'failed' : isPaused ? 'budget_paused' : 'complete',
       threatModel: result
         ? {
             confirmedOrigins: new Set(
@@ -446,6 +456,10 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
+      mountedRepos: phase0MountedRepos(
+        projectReposDir(host.storage.directory, run.projectId),
+        undefined,
+      ),
     },
     principals,
     signal: host.signal,

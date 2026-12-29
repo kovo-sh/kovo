@@ -38,9 +38,10 @@ export interface SqliteS0 {
   readonly file: string
 }
 
-/** Where a run's forks copy `S_0` from. */
+/** Where a run's forks copy `S_0` from (`sibling_volume`: the frozen sibling's own copy, `lab-fork-sibling-sqlite.ts`). */
 export type SqliteS0Copy =
   | { readonly kind: 'volume'; readonly liveVolume: string; readonly volume: string }
+  | { readonly kind: 'sibling_volume'; readonly liveVolume: string; readonly volume: string }
   | { readonly kind: 'host_file'; readonly hostFile: string }
 
 export interface FrozenSqliteS0 extends SqliteS0 {
@@ -90,7 +91,7 @@ export class SqliteS0Store {
     input: {
       readonly runId: string
       readonly s0: SqliteS0
-      readonly staging: ForkDbStaging
+      readonly staging: Exclude<ForkDbStaging, { readonly kind: 'in_sibling' }>
       readonly primaryId: string
       readonly imageName: string
       /** The image whose `node` digests a volume. */

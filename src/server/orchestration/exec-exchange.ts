@@ -1,3 +1,4 @@
+import { runSpendMeter } from '../engine/llm-spend-ledger.ts'
 import type { SecretMatch } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess } from '../runtime/llm/model-settings.ts'
 import type { ProviderFailureCallbackMeta } from '../runtime/llm/provider-core-options.ts'
@@ -40,8 +41,7 @@ export interface ExchangeSecretPromotionInput {
 export function llmRunHooks(storage: Store, runId: string) {
   return {
     runId,
-    onUsage: (u: { costUsd: number; inputTokens: number; outputTokens: number }) =>
-      storage.recordLlmSpend(runId, { usd: u.costUsd, tokens: u.inputTokens + u.outputTokens }),
+    spend: runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 }),
     onProfileSuccess: (id: string) => recordProfileSuccess(id, storage),
     onProfileFailure: (id: string, err: string | Error, hard: boolean, meta?: ProviderFailureCallbackMeta) =>
       recordProfileFailure(id, err, hard, storage, meta),

@@ -19,6 +19,7 @@ import { cannotScan } from './container-limits.mjs'
 import {
   initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime,
 } from './setup-state.mjs'
+import { recordStartedStack } from './stack-fingerprint.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -89,6 +90,8 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     // Whatever this call found at work: an earlier try can have ended the jobs and got no further.
     await deps.stopSandbox(ctx, home, previous)
     rmSync(sessionPath(home), { force: true })
+    // It names a Docker of the sandbox the user has just left.
+    recordStartedStack(home, null)
   }
   saveSetupState(home, chosen)
   if (pendingFallback(state) && engine === 'vm')

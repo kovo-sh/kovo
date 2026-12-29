@@ -13,6 +13,12 @@
  * its gate gave no verdict or threw, a red gate that merge-batch cannot land, a moved base, a discarded candidate, the end
  * of the batch run. A passing gate's checks are awaited, and so are those of a red gate whose every failing test is an
  * open-FLAKY one (`mayLandRedGate`): merge-batch may still land that tip as FLAKY_UNREACHABLE, on these very checks.
+ *
+ * Nor does a gate outlive its tip (`gateEnd`): once a parity lane has failed on the tip (a Docker landing suite, Layer 1),
+ * no gate verdict lets it land, so the gate beside the checks is cancelled the way a dropped candidate's is. The gate
+ * then ends `refused`: it names no verdict, and the landing settles the tip on the failed lane, exactly as it would have
+ * after a passing gate. A lane without a verdict cancels nothing. Nor does the kernel review's verdict, which the
+ * signal waits for: the landing reads it before the lanes.
  */
 import { reviewLandingTip, type TrainKernelReview } from './merge-train-kernel-review.mts'
 import { gateResultOutcome, type MergeOutcome } from './merge-infra-verdict.mts'
@@ -84,6 +90,30 @@ export function startChecks(
   return { settled, stop }
 }
 
+/** Did a parity lane fail on the tip (never one that gave no verdict)? The tip cannot land then. */
+const laneFailed = (c: TipChecks | null): boolean => c !== null && !c.lc.ok && c.lc.fault === 'lane'
+
+/** What ends the gate of one tip: `dropped` (the train has no use for it; null: never), or its failed landing lane. */
+export function gateEnd(dropped: AbortSignal | null): {
+  /** The gate's `GateRequest.dropped`. */
+  readonly signal: AbortSignal
+  /** Watch the checks started beside the gate; returns them. */
+  readonly beside: (checks: StartedChecks) => StartedChecks
+  /** The gate ended without a verdict of its own because a lane had failed on its tip. */
+  readonly refused: (outcome: MergeOutcome) => boolean
+} {
+  const lane = new AbortController()
+  return {
+    signal: dropped ? AbortSignal.any([dropped, lane.signal]) : lane.signal,
+    beside: checks => {
+      void checks.settled.then(c => laneFailed(c) && lane.abort())
+      return checks
+    },
+    refused: ({ kind }) =>
+      kind === 'infra_fault' && lane.signal.aborted && dropped?.aborted !== true,
+  }
+}
+
 const untimed: TimeCheck = (_phase, run) => run()
 
 /**
@@ -122,7 +152,8 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
  * A speculative / stacked candidate gate whose tip checks start beside it: once the gate child runs (`onStarted`,
  * so their blocking spawns never delay its placement), never for a gate that never started. The settled result
  * carries them (`checks`). They are stopped when the gate ends without a tip that may land, and when the train drops
- * the candidate (`dropped`), its gate still running or not.
+ * the candidate (`dropped`), its gate still running or not. A lane that fails on the tip ends the gate (`refused`): the
+ * tip gives its nodes back at once and is settled on that failure if it becomes the head.
  */
 export function withSpecChecks(
   gate: Gate,
@@ -133,19 +164,23 @@ export function withSpecChecks(
   return async req => {
     const { baseSha, tipSha, branches, dropped } = req
     const started: { checks?: StartedChecks } = {}
+    const end = gateEnd(dropped ?? null)
     const onStarted = () => {
       if (dropped?.aborted) return
-      started.checks ??= startChecks(
-        { baseSha, tipSha },
-        stop => run(baseSha, tipSha, branches, untimed, stop),
-        log,
+      started.checks ??= end.beside(
+        startChecks(
+          { baseSha, tipSha },
+          stop => run(baseSha, tipSha, branches, untimed, stop),
+          log,
+        ),
       )
     }
     dropped?.addEventListener('abort', () => void started.checks?.stop(), { once: true })
     try {
-      const r = await gate({ ...req, onStarted })
-      if (!mayLand(gateResultOutcome({ ...r }), r.logPath, mayLandRed)) await started.checks?.stop()
-      return { ...r, ...started }
+      const r = await gate({ ...req, onStarted, dropped: end.signal })
+      const outcome = gateResultOutcome({ ...r })
+      if (!mayLand(outcome, r.logPath, mayLandRed)) await started.checks?.stop() // settled ones keep their verdict
+      return { ...r, ...started, refused: end.refused(outcome) }
     } catch (err) {
       await started.checks?.stop()
       throw err

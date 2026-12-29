@@ -55,7 +55,10 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
       recorded exchange. A cross-scope write or delete beside such a scoped read is covered: the state change is enough,
-      whatever the response body shows. But a filter on an unrelated entity never proves inconsistency; or
+      whatever the response body shows. But a filter on an unrelated entity never proves inconsistency. A sibling read
+      restricts an actor class only when production code enforces that scope unconditionally for that class: an optional or
+      default filter that the same actor can clear or widen to view unfiltered records is not an authorization restriction.
+      A scope the actor cannot lift stays a restriction, whatever optional filters the same read also offers; or
   (c) for a write only: another write of the same entity refuses this actor class, and this handler lets the same actor
       perform the same action, or change at least as much of the record, without that check (e.g. an update requires an
       admin while the delete of the whole record checks nothing). Intended design, never a violation: a dedicated route

@@ -4,7 +4,10 @@
 // messages ONLY; every diagnostic goes to stderr. Tools are thin wrappers over Kovo's real
 // production Web-RPC server functions (see rpc.mjs) and every tool result is secret-redacted.
 import { createInterface } from 'node:readline'
-import { getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
+import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
+import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified } from './live-verified.mjs'
+import { reproductionOf } from './report-steps.mjs'
+import { findingReproductions, getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
 import { readState } from './stack.mjs'
 import {
   SEVERITY_RANK,
@@ -43,7 +46,9 @@ const findingIdProp = { type: 'string', description: 'Kovo finding id (from kovo
 export const TOOLS = Object.freeze([
   {
     name: 'kovo_list_findings',
-    description: 'List security findings Kovo verified against your app. Defaults to confirmed findings from the given run, the latest run of the given project, or the most recent run in the workspace.',
+    description: 'List security findings Kovo verified against your app, and apart from them '
+      + `those of ${LIVE_VERIFIED} (seen on the running app and judged, not proven). `
+      + 'Defaults to confirmed findings from the given run, the latest run of the given project, or the most recent run in the workspace.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -102,7 +107,13 @@ export const TOOLS = Object.freeze([
 ])
 
 /** A tool-level failure reported as `{ isError: true }` content (the model sees it; the session continues). */
-class ToolError extends Error {}
+class ToolError extends Error {
+  /** @param {string} message @param {string} [hint] what to do about it */
+  constructor(message, hint) {
+    super(message)
+    this.hint = hint
+  }
+}
 
 function rpcError(id, code, message, data) {
   return { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data !== undefined ? { data } : {}) } }
@@ -176,26 +187,95 @@ async function resolveRunId(ctx, conn, { runId, projectId }) {
   return latest
 }
 
-/** Load `{ runId, data, finding }`; without `runId`, search the most recent runs. */
-async function loadFinding(ctx, conn, findingId, runId) {
+/**
+ * A list of findings that Kovo could not read: what it holds is unknown, so nobody may call it empty.
+ * @typedef {{ runId: string, level: string, reason: string, hint: string | null }} UnreadList
+ */
+
+/** The run's own findings, proved ones and leads, or why they are not known. @returns {{ rows: any[] } | { unread: UnreadList }} */
+function runFindings(data, runId) {
+  if (Array.isArray(data?.findings)) return { rows: data.findings.filter(Boolean) }
+  return { unread: { runId, level: LEVEL_NAMES.tier_1_proved, reason: 'The server gave no list.', hint: null } }
+}
+
+/** What to do about lists that were not read. @param {any} conn @param {UnreadList[]} unread */
+function unreadAdvice(conn, unread) {
+  const runs = [...new Set(unread.map(list => `${conn.origin}/runs/${list.runId}`))]
+  const hints = [...new Set(unread.flatMap(list => list.hint ?? []))]
+  return [`Try again, or look in the dashboard: ${runs.join(' , ')}`, ...hints].join('\n')
+}
+
+/** @param {UnreadList[]} unread */
+function unreadReasons(unread) {
+  const levels = [...new Set(unread.map(list => list.level))].join(' and ')
+  const reasons = [...new Set(unread.map(list => list.reason))].join(' ')
+  return `Kovo could not read the list of ${levels} findings: ${reasons}`
+}
+
+/**
+ * The finding with this id in one run. `absent` only when both lists were read.
+ * @returns {Promise<{ kind: 'finding', runId: string, data: any, finding: any }
+ *   | { kind: 'live_verified', runId: string, detail: import('./live-verified.mjs').LiveVerifiedFinding }
+ *   | { kind: 'absent' } | { kind: 'unread', unread: UnreadList[] }>}
+ */
+async function findingInRun(ctx, conn, findingId, runId) {
+  const data = await getRunData(ctx, conn, runId)
+  const own = runFindings(data, runId)
+  const finding = 'rows' in own ? own.rows.find(f => f.id === findingId) : undefined
+  if (finding) return { kind: 'finding', runId, data, finding }
+  const unread = 'unread' in own ? [own.unread] : []
+  // The run's own count spares the question where there is none.
+  if (data?.reviewedLeads?.judged !== 0) {
+    const live = await readLiveVerified(ctx, conn, runId, data)
+    if (live.kind === 'given') {
+      const detail = live.findings.find(f => f.id === findingId)
+      if (detail) return { kind: 'live_verified', runId, detail }
+    } else {
+      unread.push({ runId, level: LIVE_VERIFIED, reason: live.reason, hint: live.hint })
+    }
+  }
+  return unread.length === 0 ? { kind: 'absent' } : { kind: 'unread', unread }
+}
+
+/** The error for a finding that no list held: "not found" only when every list was read. @param {UnreadList[]} unread */
+function noFindingError(conn, findingId, where, unread, advice = '') {
+  if (unread.length === 0) return new ToolError(`Finding ${findingId} was not found in ${where}${advice}.`)
+  const runs = new Set(unread.map(list => list.runId)).size
+  return new ToolError(
+    `Kovo cannot say whether finding ${findingId} is in ${where}; it may well exist. In ${runs} run(s), ${unreadReasons(unread)}`,
+    unreadAdvice(conn, unread),
+  )
+}
+
+/** A finding of either level; without `runId`, search the most recent runs. */
+async function loadAnyFinding(ctx, conn, findingId, runId) {
   if (runId) {
-    const data = await getRunData(ctx, conn, runId)
-    const finding = (data?.findings ?? []).find(f => f?.id === findingId)
-    if (!finding) throw new ToolError(`Finding ${findingId} was not found in run ${runId}.`)
-    return { runId, data, finding }
+    const found = await findingInRun(ctx, conn, findingId, runId)
+    if (found.kind === 'finding' || found.kind === 'live_verified') return found
+    throw noFindingError(conn, findingId, `run ${runId}`, found.kind === 'unread' ? found.unread : [])
   }
   const ws = await listWorkspace(ctx, conn)
   // Default run selection keys on `confirmedCount` (runs with confirmed findings first); `findings`
-  // also counts unverified leads, so it only orders the fallback pass and never implies confirmation.
+  // also counts unverified leads, so it only orders the next pass and never implies confirmation. A run with neither can
+  // still hold findings seen live and judged, which no count here tells.
   const recent = ws.recentRuns.slice(0, FIND_RUN_SEARCH_LIMIT).filter(run => run?.id)
-  const confirmedRuns = recent.filter(run => Number(run.confirmedCount ?? 0) > 0)
-  const leadRuns = recent.filter(run => !(Number(run.confirmedCount ?? 0) > 0) && Number(run.findings ?? 1) > 0)
-  for (const run of [...confirmedRuns, ...leadRuns]) {
-    const data = await getRunData(ctx, conn, run.id)
-    const finding = (data?.findings ?? []).find(f => f?.id === findingId)
-    if (finding) return { runId: run.id, data, finding }
+  const order = run => (Number(run.confirmedCount ?? 0) > 0 ? 0 : Number(run.findings ?? 1) > 0 ? 1 : 2)
+  /** @type {UnreadList[]} */
+  const unread = []
+  for (const run of recent.toSorted((a, b) => order(a) - order(b))) {
+    const found = await findingInRun(ctx, conn, findingId, run.id)
+    if (found.kind === 'finding' || found.kind === 'live_verified') return found
+    if (found.kind === 'unread') unread.push(...found.unread)
   }
-  throw new ToolError(`Finding ${findingId} was not found in the ${FIND_RUN_SEARCH_LIMIT} most recent runs; pass runId.`)
+  throw noFindingError(conn, findingId, `the ${FIND_RUN_SEARCH_LIMIT} most recent runs`, unread, '; pass runId')
+}
+
+/** Load `{ runId, data, finding }` for a tool that replays or triages: only a finding with a replay or a triage status. */
+async function loadFinding(ctx, conn, findingId, runId) {
+  const found = await loadAnyFinding(ctx, conn, findingId, runId)
+  if (found.kind === 'finding') return found
+  throw new ToolError(`Finding ${findingId} is of ${LIVE_VERIFIED}: Kovo has no replay of it and no triage status for it. `
+    + 'Repeat the steps kovo_get_finding gives, or scan the origin again after deploying the fix.')
 }
 
 // --- Tools ----------------------------------------------------------------------------------------
@@ -207,33 +287,52 @@ async function toolListFindings(ctx, conn, raw) {
   const limit = optInt(a.limit, 'limit', 1, 500, 50)
   const runId = await resolveRunId(ctx, conn, { runId: optUuid(a.runId, 'runId'), projectId: optUuid(a.projectId, 'projectId') })
   const data = await getRunData(ctx, conn, runId)
-  const all = Array.isArray(data?.findings) ? data.findings.filter(Boolean) : []
+  const own = runFindings(data, runId)
+  if ('unread' in own) throw new ToolError(`Run ${runId}: ${unreadReasons([own.unread])}`, unreadAdvice(conn, [own.unread]))
   const threshold = minSeverity ? SEVERITY_RANK[minSeverity] : -1
   const rank = f => SEVERITY_RANK[findingProjection(f).effectiveSeverity]
-  const matching = all
+  const matching = own.rows
     // Server projection (`runData`): report-excluded rows never list; default mode is the report/SARIF headline set.
     .filter(f => (status === 'all' ? isListedFinding(f) : isReportableFinding(f)))
     .filter(f => rank(f) >= threshold)
     .sort((x, y) => rank(y) - rank(x))
   const findings = matching.slice(0, limit).map(f => summarizeFinding(f, data, runId))
   const run = data?.run ?? {}
+  const live = await readLiveVerified(ctx, conn, runId, data)
   const result = {
     run: { id: runId, project: data?.project?.name ?? null, status: run.status ?? null, phase: run.phase ?? null },
     filters: { status, severity: minSeverity ?? null, limit },
     total: matching.length,
     returned: findings.length,
     findings,
+    liveVerified: liveVerifiedSummary(live),
   }
   const header = `Run ${runId}${result.run.project ? ` (${redactText(result.run.project, { max: 120 })})` : ''} · ${run.status ?? 'unknown'}: ${matching.length} ${status === 'all' ? '' : 'confirmed '}finding(s)${minSeverity ? ` at ${minSeverity}+` : ''}${matching.length > findings.length ? `, showing ${findings.length}` : ''}.`
   const lines = findings.map(f => `- [${f.severity.toUpperCase()}] ${f.title} — ${f.endpoint ?? f.origin ?? ''} (id ${f.id}, triage ${f.triageStatus}${f.cwe ? `, ${f.cwe}` : ''})`)
-  const next = findings.length ? '\nUse kovo_get_finding with a finding id for proof, a redacted cURL repro, and a fix brief.' : ''
-  return textResult(`${header}\n${lines.join('\n')}${next}\n\n${jsonBlock(result)}`, result)
+  const seenLive = (live.kind === 'given' ? live.findings : [])
+    .map(f => `- [${LIVE_VERIFIED}, not proven] ${f.title} — ${f.endpoint} (id ${f.id})`)
+  const unread = live.kind === 'given' ? [] : [{ runId, level: LIVE_VERIFIED, reason: live.reason, hint: live.hint }]
+  const whyUnread = unread.length === 0 ? '' : `${unreadReasons(unread)}\n${unreadAdvice(conn, unread)}`
+  const more = liveVerifiedCount(live) === 0
+    ? ''
+    : `\n\n${liveVerifiedSentence(live, 'liveVerified.findings')}\n${seenLive.join('\n')}${whyUnread}`
+  const next = findings.length + seenLive.length
+    ? '\nUse kovo_get_finding with a finding id for proof, a redacted cURL repro, and a fix brief.'
+    : ''
+  return textResult(`${header}\n${lines.join('\n')}${more}${next}\n\n${jsonBlock(result)}`, result)
+}
+
+async function provedDetail(ctx, conn, { runId, data, finding }) {
+  const steps = await findingReproductions(ctx, conn, { runId, findingId: finding.id })
+  return findingDetail(finding, data, runId, reproductionOf(steps, finding.id))
 }
 
 async function toolGetFinding(ctx, conn, raw) {
   const a = args(raw, ['findingId', 'runId'])
-  const { runId, data, finding } = await loadFinding(ctx, conn, reqFindingId(a.findingId), optUuid(a.runId, 'runId'))
-  const detail = findingDetail(finding, data, runId)
+  const found = await loadAnyFinding(ctx, conn, reqFindingId(a.findingId), optUuid(a.runId, 'runId'))
+  const detail = found.kind === 'live_verified'
+    ? { ...found.detail, meaning: LIVE_VERIFIED_MEANS }
+    : await provedDetail(ctx, conn, found)
   const fixPrompt = formatFixPrompt(detail)
   return {
     content: [
@@ -347,7 +446,7 @@ export function createMcpServer({ ctx, conn, log = () => {} }) {
       return { result: await handler(ctx, conn, params.arguments) }
     } catch (error) {
       if (error instanceof ToolError || error instanceof CliError) {
-        const hint = error instanceof CliError && error.hint ? `\nHint: ${error.hint}` : ''
+        const hint = error.hint ? `\nHint: ${error.hint}` : ''
         return { result: textResult(`${redactText(error.message, { max: 1_000 })}${hint}`, undefined, true) }
       }
       log(`kovo mcp: ${params.name} failed: ${redactText(error?.stack ?? error?.message ?? error, { max: 2_000 })}`)
@@ -365,7 +464,8 @@ export function createMcpServer({ ctx, conn, log = () => {} }) {
             protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : DEFAULT_PROTOCOL_VERSION,
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'kovo', version: CLI_VERSION },
-            instructions: 'Kovo security findings for your app: list verified findings, fetch a fix brief with a redacted reproduction, verify a fix by server-side replay, and update triage.',
+            instructions: 'Kovo security findings for your app: list verified findings and those seen live but not proven, '
+              + 'fetch a fix brief with a redacted reproduction, verify a fix by server-side replay, and update triage.',
           },
         }
       }

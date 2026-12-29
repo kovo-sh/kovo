@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,18 +15,20 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import {
   hostReviewCommit,
   kernelReviewMemoHit,
   reviewerHeadMoveProblem,
 } from '../scripts/lib/kovo-dispatch-kernel-review-guards.mts'
+import type { KernelReviewer } from '../scripts/lib/kernel-review-spillover-fallback.mts'
 import { runReviewPass } from '../scripts/lib/kovo-dispatch-kernel-review-pass.mts'
 import {
   AUTHOR_SESSION_PIN,
   runAuthorRevision,
   runPlacedSession,
+  runReviewerSession,
 } from '../scripts/lib/kovo-dispatch-kernel-review-session.mts'
 
 const BRANCH = 'agents/feat'
@@ -82,13 +85,14 @@ function chain(t: TestContext, sessions: Session[] = []) {
     return { status: session.status ?? 0, stdout: session.stdout ?? '', stderr: '' }
   }) as unknown as typeof spawnSync
   const lines: string[] = []
+  const reviewer: KernelReviewer = REVIEWER
   const deps = {
     repoRoot: repo,
     env,
     say: (line: string) => void lines.push(line),
     spawnSync: spawn,
     opts: { cwd: repo, env, encoding: 'utf8', maxBuffer: 64 << 20 } as const,
-    reviewer: REVIEWER,
+    reviewer,
     attestedHead: head,
     reviewedSession: null,
     memoPass: { pass: 'full' } as const,
@@ -237,4 +241,121 @@ test('pass: the host baseline commit never stands in for the review commit a fre
   assert.equal(failure?.detail, 'fresh reviewer made no new review commit')
   assert.equal(c.git('rev-parse', 'HEAD~1'), before)
   assert.equal(c.git('show', '--format=', '--name-only', 'HEAD'), baseline)
+})
+
+const NEON = { ...REVIEWER, kind: 'neon', model: 'gemini-4-neon-high', node: 'w1' } as const
+/** `chain` on a pool whose AgY nodes are `agy`: `picks` answers each scheduler pick, `remote` the Neon session. */
+function neonChain(
+  t: TestContext,
+  agy: readonly object[],
+  picks: readonly object[],
+  remote: { status: number; stdout: string } = { status: 0, stdout: '' },
+  sessions: Session[] = [],
+) {
+  const c = chain(t, sessions)
+  delete c.env.KOVO_POOL_OFF
+  const state = c.env.KOVO_STATE_DIR!
+  mkdirSync(state, { recursive: true })
+  const events = join(state, 'pool-events.jsonl')
+  c.env.KOVO_POOL_EVENTS_PATH = events
+  const pool = { nodes: [{ name: 'local', disabled: true }, 'w1', 'w2'] }
+  writeFileSync(join(state, 'compute-pool.json'), JSON.stringify(pool))
+  const up = { online: true, agyVersion: '1', signedIn: true, geminiRemainingPct: 50 }
+  const nodes = agy.map(n => ({ ...up, updatedAt: '2026-01-01T00:00:00Z', ...n }))
+  writeFileSync(join(state, 'agy-nodes.json'), JSON.stringify({ nodes }))
+  // The pool serves only clones of this repo: lend the fixture repo its objects.
+  const objects = spawnSync('git', ['rev-parse', '--git-path', 'objects'], { encoding: 'utf8' })
+  const lent = resolve(objects.stdout.trim())
+  writeFileSync(join(c.repo, '.git/objects/info/alternates'), `${lent}\n`)
+  const asked: string[][] = []
+  const workers = c.deps.spawnSync
+  c.deps.spawnSync = ((cmd: string, args: string[], opts: object) => {
+    if (!args[0]?.endsWith('pool-scheduler.mjs')) return workers(cmd, args, opts as never)
+    const named = args.filter((_, i) => args[i - 1] === '--node-name')
+    if (args[1] === 'pick' && named.length) {
+      const d = picks[asked.length]
+      assert.ok(d, 'an unplanned pick')
+      asked.push(named)
+      appendFileSync(events, `${JSON.stringify({ type: 'release' })}\n`) // room may be free: wakes the wait
+      return { status: 0, stdout: JSON.stringify(d), stderr: '' }
+    }
+    if (args[1] === 'pick')
+      return { status: 0, stdout: '{"action":"place","node":"w9","leaseId":"L9"}', stderr: '' }
+    if (args[1] !== 'remote-exec') return { status: 0, stdout: '{}', stderr: '' }
+    const neon = args[args.indexOf('--cmd') + 1]!.includes('dispatch-agy.mts')
+    c.ran.push({ argv: args, prompt: neon ? 'neon' : 'opus' })
+    const out = neon ? remote : { status: 1, stdout: 'opus says no' }
+    const frame = `KOVO_POST_JOB_STDOUT_B64 ${Buffer.from(out.stdout).toString('base64')}\n`
+    return { status: out.status, stdout: '{}', stderr: frame }
+  }) as unknown as typeof spawnSync
+  c.deps.reviewer = NEON
+  const pass = () =>
+    runReviewPass(
+      c.job,
+      m => `brief for ${m}`,
+      c.deps,
+      () => null,
+      [],
+      null,
+      { pass: 'full' },
+    )
+  return { ...c, asked, pass, log: () => c.lines.join('\n') }
+}
+const FULL = { action: 'wait', reason: 'pool_saturated' }
+const W1 = { action: 'place', node: 'w1', leaseId: 'L1' }
+
+test('pass: a full pool delays the Neon review, which then runs on the node that has room', t => {
+  const reject = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'reject', bypassCaseId: 'fp-case', summary: 'no' })}`
+  const agy = [
+    { node: 'w1' },
+    { node: 'w2', geminiRemainingPct: 90 },
+    { node: 'w3', signedIn: false },
+  ]
+  const c = neonChain(t, agy, [FULL, FULL, W1], { status: 0, stdout: reject })
+  assert.match(c.pass()?.rejection ?? '', /^KERNEL_REVIEW_REJECT/)
+  assert.deepEqual(c.asked, [
+    ['w2', 'w1'],
+    ['w2', 'w1'],
+    ['w2', 'w1'],
+  ])
+  assert.deepEqual(
+    c.ran.map(r => r.prompt),
+    ['neon'],
+  )
+  assert.equal(c.deps.reviewer.model, NEON.model)
+  assert.doesNotMatch(c.log(), /KERNEL_REVIEW_SPILLOVER_FALLBACK/)
+})
+
+test('pass: Opus stands in for Neon only for a named reason, and is named as the reviewer', t => {
+  const agy = [{ node: 'w1' }]
+  const cases = [
+    {
+      reason: 'no_qualified_node',
+      agy: [{ node: 'w1', signedIn: false }],
+      picks: [],
+      ran: ['opus'],
+    },
+    { reason: 'wait_spent', agy, picks: [FULL], ran: ['opus'], wait: '0' },
+    { reason: 'session_exit_1', agy, picks: [W1], ran: ['neon', 'opus'] },
+  ]
+  for (const { reason, agy: nodes, picks, ran, wait } of cases) {
+    const c = neonChain(t, nodes, picks, { status: 1, stdout: 'signed out' })
+    if (wait) c.env.KOVO_POST_JOB_REMOTE_WAIT_MAX_MS = wait
+    assert.match(c.pass()?.detail ?? '', /^reviewer exit=1: opus says no/)
+    assert.deepEqual(
+      c.ran.map(r => r.prompt),
+      ran,
+    )
+    assert.equal(c.deps.reviewer.model, MODEL)
+    assert.match(c.log(), new RegExp(`KERNEL_REVIEW_SPILLOVER_FALLBACK .*reason=${reason} `))
+    assert.match(c.log(), new RegExp(`MODEL_SELECTED model=${MODEL} reason=${reason} `))
+  }
+})
+
+test('session: a Neon fix-up without a node fails as unavailable, never as another model', t => {
+  const c = neonChain(t, [], [])
+  const at = { reviewer: NEON }
+  const got = runReviewerSession(c.job, 'fix', 'kovo-x-', c.deps, at)
+  assert.equal(got.kind === 'unavailable' && got.cause, 'no_qualified_node')
+  assert.equal(c.ran.length, 0)
 })

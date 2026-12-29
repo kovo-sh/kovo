@@ -139,6 +139,9 @@ when it takes longer than the call: check `kovo status --json` until `next.kind`
 could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,
 and never re-run the installer just to resume.
 
+When `data.live.kind` is `lab_stopped`, nothing is broken: the lab was stopped with `kovo lab stop`. Ask the user before you
+start it again with `kovo lab boot --json`.
+
 ## Step 4: choose the app and boot the lab
 
 When setup reaches the `app` step, it stops with `needs_human` and asks which app to test. Find it with the user:
@@ -201,6 +204,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 1. Tell the user: "Kovo is installed and your app is running in its lab."
 2. Tell the user the scan's spend cap in plain words:
    "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
+   Say how long it takes, too: "The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take
+   as long again." More hosts, more source repos or a budget above $25 add a little.
    Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
    with `--budget`). `data.budget` in the scan envelope reports it. A user who starts a later scan in the dashboard
    can pick the matching `$10`, `$25` or `$50` budget chip. If an envelope's `warnings[]` holds
@@ -215,7 +220,9 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact, and the
-   `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names. If there are findings, offer to fix them together:
+   `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names.
+   Tell the user about the findings in `data.liveVerified` too, also when nothing else was found: Kovo saw them on the running app
+   and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
 6. Last, mention the dashboard once, as optional: "To browse the full evidence, ask me for a dashboard link." Never
    push it or make it the finish line.

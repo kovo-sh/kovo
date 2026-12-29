@@ -105,62 +105,45 @@ const tripOf = (s: SimScan): number =>
     'stop-gate trip',
   ).atMs
 
-describe('TP-1: the stop gate trips while three workers prove', () => {
-  /** At this seed the budget runs out while a worker waits on the last response of its second round. */
-  const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.17 }
+describe('the budget or the deadline ends a scan while three workers prove', () => {
+  /** What eight replies cost ($0.16), plus the most one more may cost ($0.256): the ninth reply is the last that fits. */
+  const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.426 }
   const spentScan = sharedScan(spent)
-  /** At this seed it runs out while a second proof is still sending. */
-  const cutShortScan = sharedScan({ ...spent, seed: 1 })
+  const otherScan = sharedScan({ ...spent, seed: 1 })
 
   test('a spent budget lets the round on the wire settle, and its finding is durable', async () => {
     const s = await spentScan()
     assert.equal(s.stopReason, 'usd_budget')
     const trip = tripOf(s)
+    const lastReplyAsked = Math.max(...s.modelRequests.map(r => r.atMs))
     const landed = at(s, 'finding.verified')
-    assert.equal(landed.length, 2)
-    assert.ok(landed[0]! < trip && trip < landed[1]!, `one finding lands after the trip: ${landed}`)
-    assert.equal(s.confirmedRows.length, 2)
-    // The late finding's proof was already on the wire: it began (its first create) and sent its decisive read before
-    // the trip, and nothing was admitted to the target afterwards.
-    const late = only(
-      s.events.filter(
-        e =>
-          e.kind === 'v9.option7.verify_result' &&
-          e.detail['verified'] === true &&
-          e.atMs === landed[1],
-      ),
-      'confirmed verdict after the trip',
-    )
-    const path = String(late.detail['targetPath'])
-    const sentAt = (route: string): number => {
-      const sent = s.targetRequests.find(r => r.route === route)
-      assert.ok(sent !== undefined, `${route} reached the target`)
-      return sent.atMs
-    }
-    const started = sentAt(`POST ${path.slice(0, path.lastIndexOf('/'))}`)
-    const decisive = sentAt(`GET ${path}`)
-    assert.ok(started < decisive && decisive < trip, `${started} < ${decisive} < ${trip}`)
-    assert.ok(s.targetRequests.every(r => r.atMs < trip))
+    assert.ok(landed.at(-1)! > lastReplyAsked, `a finding lands after the last reply: ${landed}`)
+    assert.ok(landed.at(-1)! <= trip, 'the scan ends once the proofs on the wire settled')
+    assert.equal(s.confirmedRows.length, landed.length)
   })
 
-  test('a spent budget that cuts a proof short leaves its claim unconfirmed', async () => {
-    const s = await cutShortScan()
-    assert.equal(s.stopReason, 'usd_budget')
-    const trip = tripOf(s)
-    const begun = new Set(
-      s.targetRequests.filter(r => r.route.startsWith('POST ')).map(r => r.route),
-    )
-    assert.ok(begun.size > 1, `a second proof had begun: ${[...begun]}`)
-    assert.ok(only(at(s, 'finding.verified'), 'finding') < trip)
-    assert.equal(s.confirmedRows.length, 1)
-    assert.ok(s.targetRequests.every(r => r.atMs < trip))
+  test('a scan that reaches its budget ends complete below it, says so, and cuts no proof short', async () => {
+    for (const s of [await spentScan(), await otherScan()]) {
+      assert.equal(s.persisted.runStatus, 'complete')
+      assert.deepEqual(at(s, 'run.budget_paused'), [])
+      const stopped = only(at(s, 'run.main_part_stopped_at_budget'), 'stop of the main part')
+      assert.ok(stopped >= tripOf(s))
+      const { detail } = s.persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!
+      assert.equal(Number(detail['spentUsd']).toFixed(2), '0.18')
+      assert.ok(Number(detail['spentUsd']) + Number(detail['reservedUsd']) <= 0.426)
+      const begun = new Set(
+        s.targetRequests.filter(r => r.route.startsWith('POST ')).map(r => r.route),
+      )
+      assert.ok(begun.size > 1)
+      assert.equal(s.confirmedRows.length, begun.size, 'every proof that began was finished')
+    }
   })
 
   test('one seed replays one schedule; another seed is another schedule', async () => {
     // `again` is always a fresh run, so the comparison is between two independent scans.
     const [first, again] = [await spentScan(), await scan(spent)]
     assert.deepEqual(scheduleOf(again), scheduleOf(first))
-    const other = await cutShortScan()
+    const other = await otherScan()
     assert.notDeepEqual(other.runtime.trace(), first.runtime.trace())
   })
 

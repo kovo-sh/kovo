@@ -93,6 +93,36 @@ test('a failed closing step is recorded with its error while the rest go on', as
   assert.equal(last.leads[0]?.result.kind, 'no_violation', 'the review still ran')
 })
 
+test('the closed forks are recorded between the pin and the plan, however long either took', async t => {
+  const orderWhen = async (forks: 'end_at_once' | 'end_after_the_pin') => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    const pinned = Promise.withResolvers<void>()
+    const stop = s.storage.onRunEvent(s.runId, ({ message }) => {
+      if (message.endsWith('source pinned')) setImmediate(pinned.resolve)
+    })
+    const session: Session = Object.create(s.open(), {
+      releaseForks: {
+        value: () => (forks === 'end_at_once' ? Promise.resolve() : pinned.promise),
+      },
+    })
+    await close(
+      s,
+      scripted(async () => ACQUITS),
+      { session },
+    )
+    stop()
+    const { events } = await served(s)
+    const bodies = events.map(e => e.detail['body'] as { kind: string; step?: string } | undefined)
+    return bodies
+      .map(body => body?.step ?? body?.kind)
+      .filter(name => ['source_pinned', 'release_forks', 'leads_planned'].includes(name ?? ''))
+  }
+  const order = ['source_pinned', 'release_forks', 'leads_planned']
+  assert.deepEqual(await orderWhen('end_at_once'), order)
+  assert.deepEqual(await orderWhen('end_after_the_pin'), order)
+})
+
 test('a review skipped as a whole says why, and nothing after it reads as run', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
@@ -189,7 +219,7 @@ test('a host failure is told apart by its typed error, and the time limit by the
   assert.ok(last.leads[0]!.durationMs! > 0)
 })
 
-test('no lead disappears: the argued lead keeps its result, every skipped post its reason', async t => {
+test('the argued lead keeps its result across closes; board posts stay on the board and get no review row', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
   board(s, 1, REVOKE, 'No role check.')
@@ -206,13 +236,9 @@ test('no lead disappears: the argued lead keeps its result, every skipped post i
   const results = new Map(last.leads.map(row => [row.leadId, row.result]))
   const [first] = argued
   assert.equal(argued.length, 1)
-  assert.deepEqual([...results.keys()].sort(), [first!, ...posts].sort())
+  assert.equal(posts.length, 3, 'every post stays stored')
+  assert.deepEqual([...results.keys()], [first!])
   assert.equal(results.get(first!)?.kind, 'no_violation')
-  const skipped = { kind: 'skipped', reason: 'unwitnessed_source_only', detail: null }
-  assert.deepEqual(
-    posts.map(id => results.get(id)),
-    [skipped, skipped, skipped],
-  )
 
   // The next close of the run has its own rows, and skips what this one acquitted.
   await close(s, scripted(argue))

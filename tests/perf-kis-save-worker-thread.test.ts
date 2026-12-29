@@ -1,10 +1,10 @@
 /**
  * A run's Kernel-Input Snapshots are made on its save thread (`kis-save-thread.ts`): the same rows as a synchronous save,
- * in the order asked for, each recorded exchange sent once, and the event loop left free. Real worker threads throughout.
+ * in the order asked for, each recorded exchange sent once, and the event loop left free. A run leaves its thread, empty,
+ * to the next one. Real worker threads throughout.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
@@ -41,6 +41,15 @@ import { mixedCapsuleOf, priorFactOf, proofCapsuleOf } from './helpers/kis-prior
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+
+/** Every save thread this file started, in order; `live` ones have not exited. */
+const started: Worker[] = []
+const live = new Set<Worker>()
+process.on('worker', w => {
+  started.push(w)
+  live.add(w)
+  w.on('exit', () => void live.delete(w))
+})
 
 const NEVER_GAINS = 'verify.kis.rejected_never_flips_confirmed_on_sanitize'
 
@@ -232,33 +241,75 @@ test('bodies of a row the store refused are sent again', async () => {
 })
 
 test('a thread that dies fails the save it was on, and the next save starts from nothing', async () => {
-  const workers: Worker[] = []
-  const onWorker = (w: Worker): void => void workers.push(w)
-  process.on('worker', onWorker)
-  try {
-    const saves = createKisSaveThread(liveHostRuntime)
-    const live = captureOver(0, historyOf(12, 24))
-    const first = memoryRun()
-    assert.ok((await saveOn(saves, live, first.sink))?.saved)
-    // Gone between the prepared row and its read-back.
-    const dying = memoryRun(() => void workers[0]!.terminate())
-    const lost = await saveOn(saves, live, dying.sink)
-    assert.ok(lost !== null && !lost.saved)
-    assert.deepEqual([lost.reason, lost.errorName], ['persist_failed', 'KisSaveThreadExited'])
-    const after = memoryRun()
-    assert.ok((await saveOn(saves, live, after.sink))?.saved)
-    assert.equal(workers.length, 2)
-    assert.deepEqual(
-      after.inserts,
-      first.inserts,
-      'the new thread was sent, and sends back, it all',
-    )
-    const ended = once(workers[1]!, 'exit')
-    await saves.close()
-    await ended
-  } finally {
-    process.off('worker', onWorker)
+  const saves = createKisSaveThread(liveHostRuntime)
+  const capsule = captureOver(0, historyOf(12, 24))
+  const first = memoryRun()
+  assert.ok((await saveOn(saves, capsule, first.sink))?.saved)
+  const before = started.length
+  // Gone between the prepared row and its read-back.
+  const dying = memoryRun(() => {
+    for (const w of live) void w.terminate()
+  })
+  const lost = await saveOn(saves, capsule, dying.sink)
+  assert.ok(lost !== null && !lost.saved)
+  assert.deepEqual([lost.reason, lost.errorName], ['persist_failed', 'KisSaveThreadExited'])
+  const after = memoryRun()
+  assert.ok((await saveOn(saves, capsule, after.sink))?.saved)
+  assert.equal(started.length, before + 1)
+  assert.deepEqual(after.inserts, first.inserts, 'the new thread was sent, and sends back, it all')
+  await saves.close()
+})
+
+describe('the thread a closed run leaves', () => {
+  const capsule = captureOver(0, historyOf(12, 24))
+  const savedOnce = async (saves: KisSaveThread) => {
+    const run = memoryRun()
+    assert.ok((await saveOn(saves, capsule, run.sink))?.saved)
+    return run.inserts
   }
+
+  test('serves the next run, which finds nothing of the last one on it', async () => {
+    const first = createKisSaveThread(liveHostRuntime)
+    const rows = await savedOnce(first)
+    assert.ok(rows[0]!.exchanges.length > 0)
+    const [again] = await savedOnce(first)
+    assert.deepEqual(again!.exchanges, [], 'within a run, a stored body is not sent back')
+    await first.close()
+    const before = started.length
+    for (let run = 0; run < 3; run++) {
+      const next = createKisSaveThread(liveHostRuntime)
+      // The same run id and bodies: only a thread that forgot them sends them all back.
+      assert.deepEqual(await savedOnce(next), rows)
+      await next.close()
+    }
+    assert.equal(started.length, before, 'no run started a thread')
+  })
+
+  test('is never shared: runs open at once hold one each, and later ones reuse them all', async () => {
+    const openAtOnce = async () => {
+      const runs = [0, 1, 2].map(() => createKisSaveThread(liveHostRuntime))
+      const rows = await Promise.all(runs.map(savedOnce))
+      assert.deepEqual(rows[1], rows[0])
+      assert.deepEqual(rows[2], rows[0])
+      for (const run of runs) await run.close()
+      return rows[0]
+    }
+    const first = await openAtOnce()
+    assert.ok(live.size >= 3)
+    const before = started.length
+    assert.deepEqual(await openAtOnce(), first)
+    assert.equal(started.length, before, 'no run started a thread')
+  })
+
+  test('that died idle is replaced', async () => {
+    const saves = createKisSaveThread(liveHostRuntime)
+    const rows = await savedOnce(saves)
+    await saves.close()
+    await Promise.all([...live].map(w => w.terminate()))
+    const next = createKisSaveThread(liveHostRuntime)
+    assert.deepEqual(await savedOnce(next), rows)
+    await next.close()
+  })
 })
 
 describe('a live rejection whose saved copy confirms', () => {

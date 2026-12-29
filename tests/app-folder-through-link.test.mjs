@@ -107,6 +107,8 @@ test('test accounts, scans and results from the other path belong to the project
     JSON.stringify({ ...h.state(), app: { kind: 'folder', path: h.home } }),
   )
   const written = await exportRunToRepo({
+    live: { kind: 'given', findings: [], sourceOnly: 0 },
+    reproductions: { kind: 'given', found: [] },
     ...{ home: h.home, cwd: h.linked, nowMs: Date.now(), endedAt: null, reportable: [] },
     ...{ sarifContent: '{}', repo: { kind: 'auto' }, dashboardUrl: 'http://127.0.0.1:8000' },
     runData: { run: { id: PROJECT, projectId: PROJECT }, findings: [] },
