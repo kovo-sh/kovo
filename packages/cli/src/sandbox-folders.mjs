@@ -57,6 +57,8 @@ async function stopLabs(ctx, config) {
  * @returns {Promise<FoldersClosed>}
  */
 export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
+  // Elsewhere there is nothing to look at, and asking for the engine would already open the dashboard's port.
+  if (ctx.platform !== 'darwin') return { kind: 'nothing_to_do' }
   const { engine } = await stackRuntime(ctx, config)
   const before = await machineFolders(ctx, engine)
   if (before.kind === 'none' || before.kind === 'not_checked') return { kind: 'nothing_to_do' }
@@ -64,8 +66,10 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   /** @param {string} why @param {string} [next] @returns {FoldersClosed} */
   const leftOpen = (why, next = '') =>
     ({ kind: 'left_open', notice: `${capital(machine)} still shares folders with this computer, because ${why}${next}.` })
-  if (before.kind === 'unknown')
-    return { kind: 'left_open', notice: `Kovo could not tell whether ${machine} shares folders with this computer: ${redactText(before.reason)}.` }
+  if (before.kind === 'unknown') {
+    const notice = `Kovo could not tell whether ${machine} shares folders with this computer: ${redactText(before.reason)}.`
+    return { kind: 'left_open', notice }
+  }
   const once = '; when that is over, `kovo up` restarts it without them'
   const busy = runningLabJobs(config.home, ctx.now()).length > 0
     ? 'a lab is being started in it'
@@ -82,7 +86,8 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   const after = await machineFolders(ctx, engine)
   if (after.kind !== 'none') return leftOpen('a restart without them did not help')
   const its = machine.replace(/^Kovo's/, 'its')
-  return { kind: 'restarted', notice: `Kovo restarted ${its} once, so that it shares no folders with this computer any more; all data was kept.` }
+  const notice = `Kovo restarted ${its} once, so that it shares no folders with this computer any more; all data was kept.`
+  return { kind: 'restarted', notice }
 }
 
 const RETRY = [{ title: 'Try again', command: 'kovo setup --json' }]

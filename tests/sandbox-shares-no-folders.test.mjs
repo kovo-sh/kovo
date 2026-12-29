@@ -156,8 +156,7 @@ function mac(t, { vm = 'on', older = true } = {}) {
     platform: 'darwin',
     sleep: async () => {},
     request: async url => {
-      if (world.runs === null)
-        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      if (world.runs === null) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
       if (url.endsWith('/health'))
         return { status: 200, headers: {}, text: JSON.stringify({ status: 'ok' }) }
       const result = { projects: [], recentRuns: world.runs }
@@ -192,7 +191,8 @@ function mac(t, { vm = 'on', older = true } = {}) {
   return { homedir, home, repo, LAB, p, config, world, host, ctx, cli }
 }
 
-const RESTARTED = /Kovo restarted its virtual machine once, so that it shares no folders with this computer/
+const RESTARTED =
+  /Kovo restarted its virtual machine once, so that it shares no folders with this computer/
 const foldersRow = ({ envelope }) => envelope.data.checks.find(row => row.id === 'sandbox-folders')
 
 // ---- A new install ----
@@ -202,7 +202,11 @@ test('a new sandbox shares no folders, from its first start and at every later o
   const install = () =>
     makeInstall({ arm64: [], x86_64: [] })({
       ...{ fs: fsp, homedir: () => pc.homedir, env: {}, log: () => {}, interactive: false },
-      ...{ exec: pc.ctx.runner, sleep: pc.ctx.sleep, fetch: async () => assert.fail('no download') },
+      ...{
+        exec: pc.ctx.runner,
+        sleep: pc.ctx.sleep,
+        fetch: async () => assert.fail('no download'),
+      },
       interruptedScans: async () => assert.fail('nothing is stopped'),
       serverReachesDocker: async () => assert.fail('nothing is stopped'),
     })
@@ -312,7 +316,10 @@ test("setup's start does the same and brings the lab back, which gets a copy of 
   const deps = {
     ...jobDeps,
     labRestore: async (_ctx, input) => {
-      assert.ok(existsSync(join(pc.home, 'labs', `${pc.LAB}.copy-due`)), 'the restore makes the copy')
+      assert.ok(
+        existsSync(join(pc.home, 'labs', `${pc.LAB}.copy-due`)),
+        'the restore makes the copy',
+      )
       got.push(await input.labSource())
       return restored
     },
@@ -338,7 +345,10 @@ test('a Kovo that runs well is started again by setup only while its sandbox is 
       spawnJob: () => async () => process.pid,
     }
     const state = JSON.parse(readFileSync(join(pc.home, 'setup-state.json'), 'utf8'))
-    await reviveStack(local, pc.home, state, deps, 0, step => steps.push(step), { onRunning: 'report', keep: () => true })
+    await reviveStack(local, pc.home, state, deps, 0, step => steps.push(step), {
+      onRunning: 'report',
+      keep: () => true,
+    })
     assert.deepEqual(steps, older ? ['start'] : [], `older: ${older}`)
   }
 })
@@ -346,13 +356,27 @@ test('a Kovo that runs well is started again by setup only while its sandbox is 
 // ---- Something still runs in it ----
 
 for (const [what, use, why] of [
-  ['a scan', pc => (pc.world.runs = [{ id: 'run-7', status: 'running' }]), /a scan has not finished \(run-7\)/],
-  ["a program of the user's", pc => pc.world.containers.set('my-db', null), /not Kovo's runs in it: my-db/],
+  [
+    'a scan',
+    pc => (pc.world.runs = [{ id: 'run-7', status: 'running' }]),
+    /a scan has not finished \(run-7\)/,
+  ],
+  [
+    "a program of the user's",
+    pc => pc.world.containers.set('my-db', null),
+    /not Kovo's runs in it: my-db/,
+  ],
   [
     'the start of a lab',
     pc =>
       publishJob(pc.home, 'lab-other', {
-        ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now(), kind: 'running' },
+        ...{
+          schema: JOB_SCHEMA,
+          pid: process.pid,
+          identity: null,
+          startedAt: Date.now(),
+          kind: 'running',
+        },
         task: { kind: 'lab_restore', repo: pc.repo },
         progress: { label: 'x', step: 1, total: null },
       }),

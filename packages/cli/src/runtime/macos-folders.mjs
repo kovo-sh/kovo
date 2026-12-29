@@ -31,7 +31,8 @@ const inVm = (ctx, paths, command) =>
 export async function foldersOfVm(ctx, paths) {
   const listed = await inVm(ctx, paths, ['cat', '/proc/mounts'])
   if (listed.code !== 0) return { kind: 'unknown', reason: firstLine(listed.stderr) || `exit ${listed.code}` }
-  const folders = listed.stdout.split('\n').map(line => line.split(' ')).filter(([source, , type]) => SHARES.has(type) && source !== ROSETTA)
+  const folders = listed.stdout.split('\n').map(line => line.split(' '))
+    .filter(([source, , type]) => SHARES.has(type) && source !== ROSETTA)
     .map(([, target]) => target.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(Number.parseInt(octal, 8))))
   return folders.length === 0 ? { kind: 'none' } : { kind: 'shared', folders }
 }

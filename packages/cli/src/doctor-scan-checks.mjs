@@ -123,7 +123,8 @@ export async function scanWorkerCheck(ctx, home, flags, pin, health) {
  * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
  */
 export async function foldersCheck(ctx, config) {
-  const row = (required, status, detail, hint) => [check('sandbox-folders', 'The sandbox shares no folders', required, status, detail, hint)]
+  const row = (required, status, detail, hint) =>
+    [check('sandbox-folders', 'The sandbox shares no folders', required, status, detail, hint)]
   let folders
   try {
     folders = await machineFolders(ctx, (await stackRuntime(ctx, config)).engine)

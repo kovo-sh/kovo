@@ -229,7 +229,8 @@ async function closeFolders(ctx, flags) {
   if (closed.kind === 'nothing_to_do') return []
   if (closed.kind === 'failed') {
     const [{ title, command }] = closed.remediation
-    throw new CliError(closed.reason, { hint: `${title}: \`${command}\``, remediation: [{ code: 'sandbox_not_ready', message: title, command }] })
+    const remediation = [{ code: 'sandbox_not_ready', message: title, command }]
+    throw new CliError(closed.reason, { hint: `${title}: \`${command}\``, remediation })
   }
   if (!flags.json) ctx.err(`[kovo] ${closed.notice}`)
   return [{ code: 'sandbox_folders', message: closed.notice }]
