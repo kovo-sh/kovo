@@ -15,7 +15,7 @@
 import { asCommand, writeFile } from './lab-wall.mjs'
 import { logBackground } from './linux-engine.mjs'
 import { run, systemPath } from './linux-host.mjs'
-import { guestLabsScript, launchScript, takeOffScript } from './linux-lab-shutdown.mjs'
+import { guestLabsScript, launchScript, TAKE_OFF_TALK, takeOffScript } from './linux-lab-shutdown.mjs'
 import { VM_SCOPE } from './linux-vm-session.mjs'
 import { GUEST_USER, ssh, sshOptions } from './linux-vm-ssh.mjs'
 import { readStopTimes, stopLine } from './stop-wait.mjs'
@@ -113,15 +113,15 @@ export const guestLabsCommand = () =>
   ].join('\n'))
 
 /**
- * The guest's list of the containers that it still has to start. `takeOff` goes over one connection for as long as it waits. Its script
- * is the connection's own shell, not one more below it, so it finds out when the connection has ended.
+ * The guest's list of the containers that it still has to start. `takeOff` goes over one connection for as long as it waits. ssh can
+ * outlive Kovo, and its connection with it, but not the pipe from Kovo to ssh: the script in the guest reads the end of that.
  * @param {Pick<import('./linux-vm.mjs').VmCtx, 'exec'>} ctx @param {import('./linux-vm-disk.mjs').VmPaths} p @param {number} sshPort
  */
 export const guestStartList = (ctx, p, sshPort) => ({
   read: () => ssh(ctx, p, sshPort, [`cat ${LABS_TO_START} 2>/dev/null || true`]),
   /** @param {string[]} ids */
   takeOff: async ids => {
-    const done = await ssh(ctx, p, sshPort, [takeOffScript(LABS_TO_START, ids)], NO_TIMEOUT)
+    const done = await ssh(ctx, p, sshPort, [takeOffScript(LABS_TO_START, ids)], NO_TIMEOUT, TAKE_OFF_TALK)
     if (done.code !== SSH_FAILED) return done
     return { ...done, stderr: `Kovo lost the connection to its VM${done.stderr.trim() === '' ? '' : `: ${done.stderr.trim()}`}` }
   },

@@ -200,11 +200,15 @@ export async function testPersonaAuth(
   }
 }
 
-/** The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. */
+/**
+ * The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. A check that an
+ * answer ended by not coming in time decided nothing about the session, so nothing of it is remembered.
+ */
 function stillUndecided(
   { outcome, session }: PersonaAuthTestResult,
-  { key, undecidedBefore }: PendingCheck,
+  { key, undecidedBefore, unanswered }: PendingCheck,
 ): string | null {
+  if (unanswered !== null) return null
   const undecided =
     (outcome === 'inconclusive' && session !== null) ||
     (outcome === 'rate_limited' && session === 'reused' && undecidedBefore)

@@ -44,42 +44,55 @@ const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$a
 /**
  * Whoever changes the list, or starts a container on it, has the turn: file 8. A start takes it for one container at a time, so what
  * is off the list when somebody else has the turn does not start any more, and what has started runs.
+ * The kernel gives a free lock to whoever asks first, also before one that has waited for long. So all wait in a queue, file 7: the
+ * first in it waits for the turn, and a start that has just given the turn back comes after the stop that waited meanwhile.
  */
-const TURN = 'exec 8>"$again.turn"'
+const TURN = `exec 7>"$again.queue" 8>"$again.turn"
+turn() { flock 7; flock 8; flock -u 7; }`
 /**
- * The container that a start launches while it has the turn, after the time when that began ({@link launchScript}). It counts only
- * while somebody has the turn, so the next one that gets it removes what a start that was killed left.
+ * The container that a start launches, after the time when that began ({@link launchScript}). The start and its \`docker\` have the lock
+ * of this file, file 6, as long as the launch goes on: without that lock it is what a start that was killed left.
  */
 const LAUNCHING = '"$again.starting"'
+
+/** What the script of {@link takeOffScript} says once it has the turn, and what it has to hear before it changes the list. */
+const [HAS_TURN, GO_ON] = ['turn', 'go']
+/** How Kovo runs {@link takeOffScript}, here or over ssh: the options of its runner. */
+export const TAKE_OFF_TALK = Object.freeze({ reply: (/** @type {string} */ line) => (line === HAS_TURN ? GO_ON : null) })
 
 /**
  * A script that takes containers off the list of those to start: they were stopped on purpose. Once it has ended well, none of them
  * is starting, and none starts later. A start under way goes on with the others.
  * It waits as long as a start has the turn, because a limit would leave a container that comes back later. The kernel gives the turn
- * back for a start that has gone. The script asks for it once and not again and again: a start that launches one container after the
- * other gives it back only for a moment. When Kovo has ended meanwhile, over ssh its connection, the list stays as it is.
+ * back for a start that has gone.
+ * Kovo can end meanwhile, and then nobody stops the lab: so the list changes only when Kovo answers the script ({@link TAKE_OFF_TALK})
+ * once that has the turn. The end of the pipe from Kovo, which every way for Kovo to end closes, leaves the list as it is.
  * @param {string} labsToStart @param {string[]} ids
  */
 export const takeOffScript = (labsToStart, ids) => `again=${shQuote(labsToStart)}
 ${SAVE}
 ${TURN}
-flock 8
-kill -0 "$PPID" 2>/dev/null || exit 1
+turn
+echo ${HAS_TURN}
+read -r said && [ "$said" = ${GO_ON} ] || { echo 'Kovo did not answer' >&2; exit 1; }
 rm -f ${LAUNCHING}
 [ -e "$again" ] || exit 0
 grep -vxF ${ids.map(id => `-e ${shQuote(id)}`).join(' ')} "$again" | save || exit
 [ -s "$again" ] || rm -f "$again"
 `
 
-/** A script that says the time and which container is being launched since when, for {@link readLaunch}. @param {string} labsToStart */
+/**
+ * A script that says the time and, while a launch goes on, which container it is and since when, for {@link readLaunch}.
+ * @param {string} labsToStart
+ */
 export const launchScript = labsToStart => `again=${shQuote(labsToStart)}
 date +%s
-cat ${LAUNCHING} 2>/dev/null || :
+(flock -n -s 6 || cat <&6) 2>/dev/null 6<${LAUNCHING} || :
 `
 
 /**
  * What {@link launchScript} said. @param {string} stdout @param {number} now by the clock of this computer
- * @returns {{ id: string, since: number } | null} null: it names none, as the script of an older Kovo
+ * @returns {{ id: string, since: number } | null} null: no launch goes on
  */
 export function readLaunch(stdout, now) {
   const said = /^(\d+)\n(\d+) (\S+)\n$/.exec(stdout)
@@ -93,7 +106,8 @@ export function readLaunch(stdout, now) {
  * `resume`, which goes on with a start that was cut off, leaves it alone.
  * A lab that is stopped on purpose leaves the list first ({@link takeOffScript}), also while a start runs: so that looks at the list
  * again before each container.
- * A stop does not wait for a start that still runs, only for the one container that is starting. No start begins during a stop.
+ * A stop does not wait for a start that still runs, only for the one container that is starting ({@link TURN}). No start begins
+ * during a stop.
  * The first `docker` has no time limit: nothing here tells a Docker that never answers from a slow one, and a busy computer that
  * shuts down is slow. A limit would then take the orderly stop from a database, and gain nothing: the engine that hangs does not
  * end by itself either. Kovo says so while it waits, with the command that ends both (`stop-wait.mjs`).
@@ -118,18 +132,21 @@ case $1 in
     [ "$1" = start ] || [ ! -e "$times.tried" ] || exit 0
     rm -f "$times" "$times.new" "$times.tried"
     for id in $(cat "$again" 2>/dev/null); do
-      flock 8
+      turn
       # A stop has begun.
       [ ! -e "$times.new" ] || exit 0
       # Not when its lab was stopped meanwhile.
       if grep -qxF "$id" "$again" 2>/dev/null; then
-        echo "$(date +%s) $id" >${LAUNCHING}
+        exec 6>${LAUNCHING}
+        flock 6
+        echo "$(date +%s) $id" >&6
         if "$docker" start "$id" || gone "$id"; then grep -vxF "$id" "$again" | save; fi
       fi
       rm -f ${LAUNCHING}
+      exec 6>&-
       flock -u 8
     done
-    flock 8
+    turn
     if [ -s "$again" ]; then : >"$times.tried"; else rm -f "$again"; fi
     ;;
   stop)
@@ -145,7 +162,7 @@ case $1 in
     { date +%s; [ -z "$all" ] || "$docker" inspect --format '${STOP_TIME_FORMAT}' $all; } >"$times.new"
     mv "$times.new" "$times"
     # What the last start did not get to counts as running.
-    flock 8
+    turn
     rm -f ${LAUNCHING}
     left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086

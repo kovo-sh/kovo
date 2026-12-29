@@ -95,6 +95,8 @@ const STDIO = { inherit: 'inherit', 'inherit-stdout': ['inherit', 'inherit', 'pi
  * stderr. What does not stream is captured and returned, and `onLine` gets each line of it as it is printed.
  * The capture keeps the start of a very long output; with `newestLines` it keeps that many lines from the end of each stream,
  * for a log. If even those are too long for one text, the command counts as failed.
+ * With `reply` stdin stays open until the command ends, or until Kovo does: it gets each line of stdout, and what it returns goes to
+ * stdin as a line (null: nothing).
  * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
@@ -125,7 +127,13 @@ export function defaultRunner(command, args, options = {}) {
       // A child may exit or close stdin before reading all its input (EPIPE): its exit code and stderr say why.
       child.stdin.on('error', () => {})
       if (options.input !== undefined) child.stdin.end(options.input)
-      else child.stdin.end()
+      else if (options.reply === undefined) child.stdin.end()
+      else {
+        createInterface({ input: child.stdout }).on('line', line => {
+          const said = options.reply(line)
+          if (said !== null) child.stdin.write(`${said}\n`)
+        })
+      }
     }
     child.on('error', err => {
       clearTimeout(timer)
