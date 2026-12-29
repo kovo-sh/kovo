@@ -202,6 +202,16 @@ interface PlacedText {
 // @syntactic-regex: lexer WHATWG HTML §13.1.2.3 — one attribute value
 const ATTRIBUTE_VALUE = /=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g
 
+/**
+ * The words of an attribute value that are no setting (`initial-scale=1`): a page's description shows a reader its record
+ * (`Invoice-1, total USD44`). Empty for a single word, which may be a name, a path or a hash.
+ */
+function proseOf(value: string): string {
+  // @syntactic-regex: lexer WHATWG Infra §4.6 — a run of ASCII whitespace
+  const words = value.trim().split(/\s+/)
+  return words.length > 1 ? words.filter(w => !w.includes('=')).join(' ') : ''
+}
+
 /** The text between the tags and every attribute value. Markup that is no well-formed tag stays text. */
 function pageTexts(page: string): readonly PlacedText[] {
   // @syntactic-regex: lexer WHATWG HTML §13.1.2 — the end of the head, or the start of the body
@@ -214,8 +224,11 @@ function pageTexts(page: string): readonly PlacedText[] {
     // @syntactic-regex: lexer WHATWG HTML §13.1.2 — one well-formed start or end tag
     /<\/?[a-z][a-z0-9:-]*((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi,
     (_, inner: string, at: number) => {
-      for (const [, double, single, bare] of inner.matchAll(ATTRIBUTE_VALUE))
-        attributes[at < headEnd ? 'head' : 'attribute'].add(double ?? single ?? bare ?? '')
+      for (const [, double, single, bare] of inner.matchAll(ATTRIBUTE_VALUE)) {
+        const value = double ?? single ?? bare ?? ''
+        attributes[at < headEnd ? 'head' : 'attribute'].add(value)
+        if (at < headEnd) attributes.attribute.add(proseOf(value))
+      }
       return ' '
     },
   )

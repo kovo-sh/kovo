@@ -206,3 +206,24 @@ test('FP: a short value the page shows, however laid out, keeps the public veto'
   assert.equal(overlaps(reply('application/json', '{"items":[{"no":1}]}'), { note: '1' }), true)
   assert.equal(overlaps(html('<i data-ref="id=1"></i>'), { note: '1' }), true)
 })
+
+test('FP: prose in a head attribute shows a short value joined to a word; a setting or one name does not', () => {
+  const prose = '<meta property="og:description" content="Invoice-1, total USD44.00 for 3seats">'
+  for (const note of ['1', 4400, 3])
+    assert.equal(overlaps(pageOf(prose, ''), { note }), true, `${note}`)
+  const settings =
+    '<meta http-equiv="content-type" content="text/html; charset=utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+  for (const note of ['1', 8])
+    assert.equal(overlaps(pageOf(settings, ''), { note }), false, `${note}`)
+})
+
+test('review pin: the head description keeps the veto; the same page without it still confirms', () => {
+  const shown = corpus.find(c => c.id === 'r305-qa-5804-review-head-prose-record-shown-fp')!
+  assert.deepEqual(replayCase(shown), REJECTED)
+  const twin = structuredClone(shown) as CorpusCase & { exchanges: { id: string; body: string }[] }
+  const page = twin.exchanges.find(x => x.id === 'anon_public')!
+  page.body = page.body!.replace(/<meta property[^>]*>/, '')
+  const v = replayCase(twin)
+  assert.equal(v.confirmed, true, v.reason)
+})
