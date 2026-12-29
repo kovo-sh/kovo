@@ -4,11 +4,13 @@
  *   (a) Round 1 on an attested clean fork of `S_0`, template clone or container boot, is the verdict: no Round 2, no cold
  *       boot, and every reader of the receipt reads its one round;
  *   (b) a shared live target still needs both rounds, and a Round 2 that fails rejects;
- *   (c) a predicted id on a template clone still needs Round 2: `prove-fork-entropy-custody.test.ts` holds its 0-FP twin;
+ *   (c) a predicted id on a template clone still needs Round 2, where a read of a known id confirms in
+ *       Round 1: `prove-fork-entropy-custody.test.ts` holds its 0-FP twin;
  *   (d) an armed lab run stocks forks for fresh state alone.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
@@ -21,10 +23,14 @@ import type {
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
+  crossScript,
   ONE_WORKSPACE,
   proveOnForks,
   readScript,
+  TWO_WORKSPACES,
+  USERS,
   useAuthzLoopbackHost,
 } from './helpers/authz-core-loopback.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -94,8 +100,8 @@ describe('(a) the readers of a one-round receipt', () => {
   })
 })
 
-/** `app-a` on one live target: ids in sequence, served to whoever knows them, for the first `reads` foreign reads. */
-async function liveApp(t: TestContext, reads: number): Promise<string> {
+/** One copy of `app-a`: ids in sequence, served to whoever knows them, for the first `reads` foreign reads. */
+async function sequentialApp(t: TestContext, reads: number): Promise<string> {
   const items = new Map<string, { name: string; owner: string }>()
   let served = 0
   const { origin } = await listenDisposable(t, (req, res) => {
@@ -104,8 +110,9 @@ async function liveApp(t: TestContext, reads: number): Promise<string> {
     req.on('end', () => {
       const answer = (status: number, body: unknown): void =>
         void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-      const who = String(req.headers['x-session'] ?? '')
-      if (who !== 'tok-a' && who !== 'tok-b') return answer(401, { error: 'unauthorized' })
+      const who =
+        USERS.get(req.headers.authorization ?? '') ?? String(req.headers['x-session'] ?? '')
+      if (!['tok-a', 'tok-b', 'olga', 'mia'].includes(who)) return answer(401, { error: 'unauthorized' })
       if (req.method === 'POST') {
         const { name = '' } = JSON.parse(Buffer.concat(chunks).toString() || '{}')
         const id = String(773_000_001 + items.size)
@@ -132,7 +139,7 @@ await kovo.probe(() => a.fetch('/fixture-a/items/' + p), { witness: 'handle_squa
 describe('(b) a shared live target needs both rounds', () => {
   const prove = async (t: TestContext, reads: number) => {
     const rt = await createSeamScanRuntime({
-      target: await liveApp(t, reads),
+      target: await sequentialApp(t, reads),
       personas: {
         member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
         owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
@@ -162,9 +169,41 @@ describe('(b) a shared live target needs both rounds', () => {
   })
 })
 
+describe('(c) on template clones only a predicted id asks for Round 2', () => {
+  const clones = { universe: 'clones', guard: 'raw_path', tenants: TWO_WORKSPACES } as const
+
+  it('tenancy_handle_squat is decided by Round 2, on an independent boot', async t => {
+    const oracle = 'tenancy_handle_squat'
+    assert.equal(resolveOracleRoute(oracle)?.spec.predictsTargetIds, true)
+    const { out, counters, why } = await proveOnForks({
+      ...{ ...clones, oracle, mode: 'sequential_prediction' },
+      script: SEQUENTIAL.replace("'member_a'", "'mia'").replace("'owner_b'", "'olga'"),
+      serve: async () => ({ origin: await sequentialApp(t, Infinity), close: async () => {} }),
+    })
+    assert.equal(out.confirmed, true, why)
+    assert.equal(out.round, 2, why)
+    assert.ok(out.receipt?.round1 && out.receipt.round2, why)
+    assert.equal(counters[`${FORK}r1_snapshot_clone`], 1, why)
+    assert.equal(counters[`${FORK}r2_independent_boot`], 1, why)
+  })
+
+  it('cross_tenant_read is decided by Round 1, with no independent boot', async () => {
+    const oracle = 'cross_tenant_read'
+    assert.equal(resolveOracleRoute(oracle)?.spec.predictsTargetIds, undefined)
+    const script = crossScript(true)
+    const { out, counters, why } = await proveOnForks({ ...clones, oracle, script })
+    assert.equal(out.confirmed, true, why)
+    assert.equal(out.round, 1, why)
+    assert.equal(out.receipt?.round2, null, why)
+    assert.equal(counters[`${FORK}r1_snapshot_clone`], 1, why)
+    assert.equal(counters[`${FORK}r2_independent_boot`], undefined, why)
+  })
+})
+
 describe('(d) the stock of an armed run on a host that clones', () => {
   it('holds clones only; an independent boot is launched when a round asks for one', async t => {
     const booted: ForkEntropyGrade[] = []
+    const graded: ForkNeed[] = []
     const pool = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), label: 'lab fork', now: () => performance.now() },
       ...{ originOf: () => 'http://127.0.0.1:3000', primaryIdOf: () => undefined },
@@ -172,8 +211,10 @@ describe('(d) the stock of an armed run on a host that clones', () => {
       exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template-a' }),
-      gradeOf: (_run, _started, _key, need) =>
-        need.kind === 'fresh_state' ? 'template_clone' : 'independent_boot',
+      gradeOf: (_run, _started, _key, need) => {
+        graded.push(need)
+        return need.kind === 'fresh_state' ? 'template_clone' : 'independent_boot'
+      },
       sizing: testForkSizing(),
       launch: async (_run, _started, _key, grade) => {
         const forkId = `f${booted.push(grade)}`
@@ -194,8 +235,12 @@ describe('(d) the stock of an armed run on a host that clones', () => {
     assert.equal((await pool.fork('run-a', signal, FRESH_STATE)).kind, 'forked')
     assert.ok(booted.length > 0)
     assert.deepEqual(new Set(booted), new Set(['template_clone']))
-    const why = 'host_bound_sensor_or_fs_sentinel'
-    await pool.fork('run-a', signal, { kind: 'independent_boot', why })
+    assert.ok(graded.length > 0)
+    assert.ok(
+      graded.every(need => need.kind === 'fresh_state'),
+      'no Round 2 is stocked',
+    )
+    await pool.fork('run-a', signal, { kind: 'independent_boot', why: 'round_two' })
     assert.equal(booted.filter(grade => grade === 'independent_boot').length, 1)
   })
 })
