@@ -88,7 +88,7 @@ node scripts/kovo-dispatch.mjs --stream "bh-proof-<slug>-<short-sha>" --prompt-f
    Proof-verdict: {"verdict":"CONFIRMED|REFUTED|INCONCLUSIVE","kind":"over-veto|recall-drop","test":"<path>","failingAssertion":"<one line>","confirmsAtParent":true|false|null,"cleanTwinRejects":true|false,"notes":"<<=3 lines>"}
    ```
 
-   `CONFIRMED` needs the TP arm to fail on HEAD and the clean twin to reject on HEAD; `REFUTED` if the true positive is not a real flaw or its evidence is not wire-attested.
+   `CONFIRMED` needs the TP arm to fail on HEAD and the clean twin to reject on HEAD; `REFUTED` if the true positive is not a real flaw or its evidence is not wire-attested. For a kernel row, `CONFIRMED` also needs `confirmsAtParent: true`, or a recorded live-app or benchmark miss, given as `"recordedMiss": "<run id and case>"`.
 
 Lease: new test files under `tests/` only; no production code edits.
 
