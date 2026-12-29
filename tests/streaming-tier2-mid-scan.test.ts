@@ -128,6 +128,8 @@ async function streaming(
     close: async () => void (torndown += 1),
   }))
   t.after(() => stream.dispose())
+  // The close takes over what this stream read, as in production.
+  Object.defineProperty(session, 'tier2Stream', { value: stream })
   stream.start()
   const close = async () => {
     closing = true

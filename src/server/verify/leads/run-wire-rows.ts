@@ -416,12 +416,11 @@ type PriorRunGrants =
 /**
  * The writes recorded before a raw capsule's probe, on a universe whose state the probe may have read, that name,
  * target or return the probe's actor or an id it names (`probeReachOf`): the run-wide siblings a sealed round carries as
- * `claims.priorRunGrants`. Bodies are read one exchange at a time and only the touching ones are kept. Each
+ * `claims.priorRunGrants`. `readRecorded` reads one exchange whole (`hydrateWireFact`), and may hold what it read. Each
  * carries its record position as `seq`, so a case timeline shows it before the capsule's own unsequenced reads.
  */
 function priorRunGrantsOf(
-  store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
-  runId: string,
+  readRecorded: (exchangeId: string) => KisFact | null,
   rows: readonly RunWireSummary[],
   capsule: KernelInputSnapshotV1,
 ): PriorRunGrants {
@@ -434,7 +433,7 @@ function priorRunGrantsOf(
   for (const r of rows) {
     if (r.wireSeq >= at.wireSeq || cited.has(r.id) || r.isReadOperation) continue
     if (!statusMayHaveLanded(r.status) || !mayShareState(r.forkId, at.forkId)) continue
-    const fact = hydrateWireFact(store, runId, r.id)
+    const fact = readRecorded(r.id)
     if (fact === null) return { kind: 'unreadable' }
     if (reach.actor(fact) || reach.object(fact))
       facts.push({ ...withRowUniverse(fact, () => r.forkId), seq: r.wireSeq })
@@ -448,8 +447,8 @@ function priorRunGrantsOf(
  * whether the run itself polluted the reads (`statePollutionOf`).
  */
 export function recordedReadsCapsuleOf(
-  store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
-  runId: string,
+  /** One exchange as it was recorded; `null`: it cannot be read. */
+  readRecorded: (exchangeId: string) => KisFact | null,
   rows: readonly RunWireSummary[],
   [probe, ...controls]: readonly [KisFact, ...KisFact[]],
 ): KernelInputSnapshotV1 {
@@ -463,7 +462,7 @@ export function recordedReadsCapsuleOf(
       controls: controls.map(f => f.exchangeId),
     },
   }
-  const grants = priorRunGrantsOf(store, runId, rows, bare)
+  const grants = priorRunGrantsOf(readRecorded, rows, bare)
   // An earlier write that cannot be read may hide a grant.
   if (grants.kind === 'unreadable') return { ...bare, reasonCode: RUN_CAPSULE_UNREADABLE }
   if (grants.facts.length === 0) return bare

@@ -20,13 +20,16 @@
  * A capsule and an answered exchange never change once recorded, so what was read of them holds for every later reading of
  * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`: the decoded
  * capsules and exchanges with their bodies, one object per distinct fact (`shared-facts.ts`). Each reading takes in only
- * what the run recorded since, and the bodies live until the review stops listening and drops the history. Any other
- * reading starts from an empty one, which `release` drops too, so no body outlives it.
+ * what the run recorded since. The close takes the history over (`StreamingTier2Coordinator.handOverHistory`), reads the
+ * rest into it and drops it with its evidence. Any other reading starts from an empty one, which `release` drops too, so
+ * no body outlives it.
  */
-import type { StoredWitnessRef } from '../../lead.ts'
+import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../lead.ts'
+import { drained } from '../core/async/sliced-steps.ts'
 import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { KisExchangeReader } from '../store.ts'
+import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import {
   createWireLeadAccumulator,
   type ConfirmedOperationLedger,
@@ -87,6 +90,12 @@ export interface RunEvidence {
    * tables are listed in the first step: what the run records later is left to the next reading.
    */
   readonly readInSteps: () => Generator<void>
+  /** Reads `sealed` alone, one new capsule per step: all a close needs before it knows whether it reviews anything. */
+  readonly readSealedInSteps: () => Generator<void>
+  /** Reads `wire` alone, one new row per step: what a review reads besides the capsules of its leads. */
+  readonly readWireInSteps: () => Generator<void>
+  /** Reads back every witness of `leads` (`snapshotOf`), one capsule per step. */
+  readonly readWitnessesInSteps: (leads: readonly StoredVerificationLead[]) => Generator<void>
   readonly sealed: () => SealedSelection
   readonly wire: () => readonly RunWireSummary[]
   readonly authority: RunAuthority
@@ -153,11 +162,8 @@ function keptInSteps<T>(read: () => Generator<void, T>): {
   return {
     get: () => {
       if (held !== null) return held.value
-      const reading = read()
-      let step = reading.next()
-      while (step.done !== true) step = reading.next()
-      held = { value: step.value }
-      return step.value
+      held = { value: drained(read()) }
+      return held.value
     },
     *steps() {
       if (held === null) held = { value: yield* read() }
@@ -307,14 +313,21 @@ export function readRunEvidence(
   const exchanges = kept(() => new Map<string, KisFact | null>())
   const snapshots = kept(() => new Map<string, KernelInputSnapshotV1 | null>())
 
+  /** The exchange as it was recorded, hydrated once per history; `null`: unreadable. */
+  const recordedExchange = (id: string): KisFact | null => {
+    const { exchanges: read } = past.get()
+    const recorded = read.get(id) ?? hydrateWireFact(storage, runId, id)
+    if (recorded !== null) read.set(id, recorded)
+    return recorded
+  }
+
   const readExchange = (id: string): KisFact | null =>
     readOnce(exchanges.get(), id, () => {
       if (!universes.get().has(id)) return null
-      const { exchanges: read, facts } = past.get()
-      const recorded = read.get(id) ?? hydrateWireFact(storage, runId, id)
-      if (recorded === null) return null
-      read.set(id, recorded)
-      return facts.attest([recorded], rowUniverseOf)[0] ?? null
+      const recorded = recordedExchange(id)
+      return recorded === null
+        ? null
+        : (past.get().facts.attest([recorded], rowUniverseOf)[0] ?? null)
     })
 
   /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
@@ -323,7 +336,7 @@ export function readRunEvidence(
       rows: wire.get(),
       readExchange,
       isFlipped: facts => flips.get()(facts).kind === 'flipped',
-      readAlone: read => recordedReadsCapsuleOf(storage, runId, wire.get(), [read]),
+      readAlone: read => recordedReadsCapsuleOf(recordedExchange, wire.get(), [read]),
     })
 
   function sealedSnapshotOf(kisSnapshotId: string): KernelInputSnapshotV1 | null {
@@ -342,8 +355,28 @@ export function readRunEvidence(
     yield* sealed.steps()
   }
 
+  function* readSealedInSteps(): Generator<void> {
+    capsules.get()
+    yield* sealed.steps()
+  }
+
+  const snapshotOf: RunEvidence['snapshotOf'] = ({ kisSnapshotId }) =>
+    readOnce(snapshots.get(), kisSnapshotId, () => {
+      const snapshot = sealedSnapshotOf(kisSnapshotId)
+      return snapshot === null ? null : ranked(snapshot)
+    })
+
+  function* readWitnessesInSteps(leads: readonly StoredVerificationLead[]): Generator<void> {
+    for (const lead of leads)
+      for (const ref of [ownWitnessRefOf(lead), ...(alternateWitnessRefsOf(lead) ?? [])]) {
+        if (ref === null) continue
+        snapshotOf(ref)
+        yield
+      }
+  }
+
   return {
-    readInSteps,
+    ...{ readInSteps, readSealedInSteps, readWireInSteps: wire.steps, readWitnessesInSteps },
     sealed: sealed.get,
     wire: wire.get,
     authority: {
@@ -353,11 +386,7 @@ export function readRunEvidence(
       windowGrants: { kind: 'pollute' },
     },
     readExchange,
-    snapshotOf: ({ kisSnapshotId }) =>
-      readOnce(snapshots.get(), kisSnapshotId, () => {
-        const snapshot = sealedSnapshotOf(kisSnapshotId)
-        return snapshot === null ? null : ranked(snapshot)
-      }),
+    snapshotOf,
     forkScoped: () => forkScoped.size,
     release: () => {
       reader?.dispose()

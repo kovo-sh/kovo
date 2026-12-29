@@ -39,7 +39,6 @@ import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-li
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
-import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { siblingFactIndexOf } from './judged-observed-denials.ts'
@@ -404,6 +403,8 @@ export const reviewChoicesOf = (
   },
   open: readonly StoredVerificationLead[],
   intakeHeadSha: string,
+  /** What earlier closes acquitted; a caller settling many groups reads it once. */
+  acquitted: ReadonlySet<string> = acquittedKeysOf(session),
 ): ReturnType<typeof oneReviewPerProbeExchange> =>
   oneReviewPerProbeExchange(
     {
@@ -412,40 +413,10 @@ export const reviewChoicesOf = (
       effects: sealedEffectsOf(session),
       authority: evidence.authority,
       source: { routes },
-      isAcquitted: acquittedReviewIn(intakeHeadSha, acquittedKeysOf(session)),
+      isAcquitted: acquittedReviewIn(intakeHeadSha, acquitted),
     },
     open,
   )
-
-/**
- * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
- * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
- * at `intakeHeadSha` covers none. A single lead reads nothing.
- */
-function distinctReviewsOf(
-  session: Tier2JudgedSession,
-  evidence: RunEvidence,
-  open: readonly StoredVerificationLead[],
-  intakeHeadSha: string,
-): Pick<Tier2JudgedPlan, 'leads' | 'settledChoices'> {
-  if (open.length < 2) return { leads: open, settledChoices: new Map() }
-  const routes = judgedRoutesOf(session)
-  const { leads, duplicates, settledChoices } = reviewChoicesOf(
-    session,
-    { evidence, routes, observedDenialsOf: observedDenialsReaderOf(session, evidence, routes) },
-    open,
-    intakeHeadSha,
-  )
-  session.graph.trace.count('policy.review.duplicate_probe_exchange', duplicates.length)
-  for (const { lead, reviewedAs, probeExchangeId } of duplicates)
-    reviewEvent(
-      session,
-      TIER2_JUDGED_EVENT.leadDeduplicated,
-      'Another review argues the probe exchange of this lead.',
-      { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
-    )
-  return { leads, settledChoices }
-}
 
 /**
  * What there is to review: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
@@ -467,25 +438,6 @@ export function openLeadsToReview(
     return null
   }
   return open
-}
-
-/**
- * What the pass argues of `open`, planned once the intake is pinned: an acquittal holds for one commit, and the leads it
- * leaves to argue decide the dedup and the wall. An unpinned intake argues none, so nothing is folded.
- */
-export function planTier2JudgedPass(
-  session: Tier2JudgedSession,
-  { leadSet, evidence, timeline }: ReviewedRun,
-  open: readonly StoredVerificationLead[],
-  intake: RepoIntakePin,
-): Tier2JudgedPlan {
-  const { leads, settledChoices } =
-    intake.kind === 'pinned'
-      ? distinctReviewsOf(session, evidence, open, intake.repo.intakeHeadSha)
-      : { leads: open, settledChoices: new Map() }
-  const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
-  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
-  return { leadSet, leads, settledChoices, evidence, timeline, boardLeads, maxWallMs }
 }
 
 /** What the run left besides its leads, read at pass time. */
@@ -656,9 +608,9 @@ export async function startTier2JudgedPass(
           signal,
         },
         firstReviews,
+        // No recorded body is held through the conversations.
+        releaseEvidence,
       )
-      // The pass built every brief before it returned: no recorded body is held through the conversations.
-      releaseEvidence()
       return passEndOf(await settling)
     }
     const releaseEvidence = (): void => {
