@@ -15,7 +15,7 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 /**
  * A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0.
  * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot;
- * `files`: the repo's other files, by path.
+ * `files`: the repo's other files, by path. A download takes `state.pullMs`; the app answers `state.startsIn` ms after `compose up`.
  */
 export async function booted(
   t,
@@ -44,11 +44,13 @@ export async function booted(
     services: { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } },
     networks: { default: { name: `${labProjectName(repo)}_default` } },
   }
-  const state = { tamper: a => a, asked: 0, verbs: [], calls: [], steps: [] }
-  const engine = withEgressFakes({
+  const state = { tamper: a => a, asked: 0, verbs: [], calls: [], steps: [], pulled: [], pullMs: 0, startsIn: 0, upAt: 0 }
+  let now = 0
+  const own = {
     kovoProject: 'kovo',
     compose: async args => {
       state.verbs.push(...['up', 'down'].filter(verb => args.includes(verb)))
+      if (args.includes('up')) state.upAt = now
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('ps'))
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
@@ -75,12 +77,20 @@ export async function booted(
       }
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
-      if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
+      if (args[0] === 'exec' && args[2] === 'node')
+        return now - state.upAt >= state.startsIn
+          ? ok('200\n')
+          : { code: 1, stdout: '', stderr: 'ECONNREFUSED' }
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()
     },
-  })
-  let now = 0
+  }
+  const pull = image => {
+    state.pulled.push(image)
+    now += state.pullMs
+    return ok()
+  }
+  const engine = withEgressFakes(own, { pull })
   const clock = { now: () => now, sleep: async ms => void (now += ms) }
   const home = join(base, 'home')
   const bootSteps = []
@@ -106,7 +116,7 @@ export async function booted(
   )
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
   const restore = (tamper = a => a) => {
-    Object.assign(state, { tamper, asked: 0, verbs: [], calls: [], steps: [] })
+    Object.assign(state, { tamper, asked: 0, verbs: [], calls: [], steps: [], pulled: [] })
     return labRestore(clock, {
       repo,
       labSource,

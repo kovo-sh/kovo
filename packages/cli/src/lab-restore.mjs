@@ -28,14 +28,14 @@ import {
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
-import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
-import { getGateImage } from './lab-own-images.mjs'
+import { getOwnImage } from './lab-own-images.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
   labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
@@ -43,7 +43,9 @@ import {
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
-import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
+import {
+  mintLabSupabase, pullRecordedSupabaseImages, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME,
+} from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
@@ -310,21 +312,33 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return fail('start', seeded.fixBy, [], seeded.reason)
   const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
-  const onDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
+  let downloaded = false
+  const onDownload = (label, amount) => {
+    downloaded = true
+    input.onProgress(withAmount({ ...starting, label }, amount))
+  }
   const pulled = await pullServiceImages(engine, toDownload, {
     home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
     onDownload,
   })
   if (pulled.kind === 'failed')
     return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)
-  // `compose up` would download the gate's image itself, without a word.
-  const gate = await getGateImage(engine, onDownload)
-  if (gate.kind === 'failed') return fail('start', gate.fixBy, [], gate.reason)
+  // `compose up` would download what Kovo adds to the lab itself, without a word. An older Kovo may have recorded another gate image
+  // than the one today's checks run on.
+  for (const image of new Set([GATE_IMAGE, readOverride(override).services[EGRESS_SERVICE]?.image ?? GATE_IMAGE])) {
+    const gate = await getOwnImage(engine, image, "Kovo's network helper", onDownload)
+    if (gate.kind === 'failed') return fail('start', gate.fixBy, [], gate.reason)
+  }
+  if (supabase.kind === 'on') {
+    const ready = await pullRecordedSupabaseImages(engine, override, onDownload)
+    if (ready.kind === 'failed')
+      return fail('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
+  }
   // The time the lab has to start, as in a boot: a long download uses up none of it.
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
-  if (toDownload.length > 0 || gate.kind === 'downloaded') input.onProgress(starting)
+  if (downloaded) input.onProgress(starting)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))

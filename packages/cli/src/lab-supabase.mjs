@@ -33,7 +33,7 @@ import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims
 import { authCallback, GATEWAY_PORT, PASSWORD_SIGN_IN_HOOKS } from './lab-supabase-config.mjs'
 import { templatesService, TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
 import {
-  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, STORAGE, VAR,
+  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, SERVICES, STORAGE, VAR,
 } from './lab-supabase-names.mjs'
 import {
   APP_DIR, BOOTSTRAP_SCRIPT, BUCKETS_SCRIPT, MIGRATE_SCRIPT, REPO_DIR, ROLES_SCRIPT, SEED_SCRIPT,
@@ -228,7 +228,25 @@ export function withSupabaseCallback(signIn, supabase) {
  */
 export async function pullSupabaseImages(engine, supabase, onDownload) {
   const { auth, storage, rest, kong } = SUPABASE_IMAGES
-  const images = [dbImage(supabase), auth, storage, rest, kong]
+  return pullImages(engine, [dbImage(supabase), auth, storage, rest, kong], onDownload)
+}
+
+/**
+ * {@link pullSupabaseImages} for a restart, which runs the versions its boot recorded: an updated Kovo may pin others.
+ * @param {LabEngine} engine @param {string} override the lab record's @param {import('./lab-own-images.mjs').OnDownload} onDownload
+ * @returns {Promise<SupabasePull>}
+ */
+export async function pullRecordedSupabaseImages(engine, override, onDownload) {
+  const { services } = readOverride(override)
+  const images = SERVICES.map(({ name }) => services[name]?.image).filter(image => image !== undefined && image !== GATE_IMAGE)
+  return pullImages(engine, [...new Set(images)], onDownload)
+}
+
+/**
+ * @param {LabEngine} engine @param {string[]} images @param {import('./lab-own-images.mjs').OnDownload} onDownload
+ * @returns {Promise<SupabasePull>}
+ */
+async function pullImages(engine, images, onDownload) {
   const downloads = await missingImages(args => engine.docker(args), images, supabaseDownloadMb)
   for (const [index, { image }] of downloads.entries()) {
     const what = 'the Supabase images'
