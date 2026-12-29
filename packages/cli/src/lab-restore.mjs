@@ -34,7 +34,7 @@ import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
-import { askComposeVersion, stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion } from './lab-engine.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
@@ -58,7 +58,8 @@ import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
-import { beginStart } from './lab-stop.mjs'
+import { setStandingAside } from './lab-state.mjs'
+import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
@@ -245,7 +246,7 @@ async function restoreAndReport(ctx, input) {
   const refused = hint => ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, ...NOTHING_BUILT })
   const labFile = readLabRecord(input.home, labProjectName(input.repo))?.restore?.composeFile ?? LAB_FILE
   const outside = await labFilesOutside(resolve(input.repo), labFile)
-  if (outside !== null) return refused(outside + (await stopRefusedLab(input.engine, labProjectName(input.repo))))
+  if (outside !== null) return refused(outside + (await stopRefusedLab(ctx, input.engine, input.home, labProjectName(input.repo))))
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
@@ -289,7 +290,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
   /** Kovo refuses the lab for what it could see or do, so what an earlier start left running stops too. @param {any} result */
-  const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(engine, project)) })
+  const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(ctx, engine, input.home, project)) })
   const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint, ...NOTHING_BUILT })
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
@@ -411,6 +412,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (downloaded) input.onProgress(starting)
   // From here on containers change: until the lab is ready again nobody copies it.
+  const standsAgain = setStandingAside(input.home, project)
   const uncopied = await takeLabOut(engine, input.home, project)
   if (uncopied.kind === 'held') return fail('start', 'kovo', [], uncopied.reason)
   const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile)
@@ -522,6 +524,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const refilled = started.refilled ? [moved !== null ? REFILLED_BY_MOVE : mounted.remade ? REFILLED_BY_MOUNTS : REFILLED] : []
   const { origin, projectId } = record
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service: spec.service, origin })
+  standsAgain()
   const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings, ...noCopies]
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,

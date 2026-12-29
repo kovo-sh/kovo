@@ -16,6 +16,7 @@ import {
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { forgetStanding } from './lab-state.mjs'
 import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { labBootedAt, loadSetupState } from './setup-state.mjs'
@@ -130,6 +131,23 @@ export const restLab = async (ctx, engine, home, project, job) =>
   held(engine, home, project, await restUnlocked(ctx, engine, home, project, job))
 
 /**
+ * {@link restLab} for a lab that Kovo refuses to start: what an earlier start left running is that lab too.
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project
+ * @returns {Promise<string>} what to add to the reason, '' when nothing ran
+ */
+export async function stopRefusedLab(ctx, engine, home, project) {
+  // When Docker does not say, the stop does.
+  const containers = await labContainers(engine, project).catch(() => null)
+  if (containers?.length === 0) return ''
+  const ran = containers === null || containers.some(({ state }) => !['created', 'exited', 'dead'].includes(state.Status))
+  const stop = await restLab(ctx, engine, home, project, 'ours')
+  if (stop.kind === 'failed')
+    return ` Kovo could not stop the lab that an earlier start left (${stop.reason}): run \`kovo lab down --json\`, which also deletes ` +
+      'its data.'
+  return stop.kind === 'stopped' && ran ? ' Kovo stopped the lab, which was still running; its data stays.' : ''
+}
+
+/**
  * {@link restLab}, but somebody can still start the containers without Kovo.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {'end' | 'ours'} job
  * @returns {Promise<LabStop>}
@@ -193,15 +211,24 @@ export async function startOnlyThroughKovo(engine, home, project) {
 }
 
 /**
+ * After a stop that ended halfway, part of the lab may run on, without its restart policies: it does not stand as its last start left it.
+ * @param {string} home @param {string} project @param {LabStop} stop @returns {LabStop}
+ */
+function noHalfStop(home, project, stop) {
+  if (stop.kind === 'failed') forgetStanding(home, project)
+  return stop
+}
+
+/**
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {LabStop} stop @returns {Promise<LabStop>}
  */
 async function held(engine, home, project, stop) {
-  if (stop.kind === 'failed') return stop
+  if (stop.kind === 'failed') return noHalfStop(home, project, stop)
   try {
     await startOnlyThroughKovo(engine, home, project)
     return stop
   } catch (error) {
-    return { kind: 'failed', reason: String(error?.message ?? error) }
+    return noHalfStop(home, project, { kind: 'failed', reason: String(error?.message ?? error) })
   }
 }
 
@@ -310,7 +337,7 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
   for (const project of found.projects.filter(isOurs)) {
     const repo = labFolder(ctx, home, project)
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
-    labs.push({ project, repo, stop: await restUnlocked(ctx, engine, home, project, 'end') })
+    labs.push({ project, repo, stop: noHalfStop(home, project, await restUnlocked(ctx, engine, home, project, 'end')) })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }

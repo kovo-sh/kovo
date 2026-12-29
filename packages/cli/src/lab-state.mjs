@@ -27,6 +27,20 @@ export const standingFile = (home, project) => join(home, 'labs', `${project}.st
  */
 export const forgetStanding = (home, project) => rmSync(standingFile(home, project), { force: true })
 
+/**
+ * {@link forgetStanding} for a restore, which starts the lab as its last boot did: once it ends ready, that boot's answer holds again.
+ * After one that failed, or was killed, the lab may run in part. @param {string} home @param {string} project
+ * @returns {() => void} call it when the restore ended ready
+ */
+export function setStandingAside(home, project) {
+  const file = standingFile(home, project)
+  const answer = existsSync(file) ? readFileSync(file, 'utf8') : null
+  forgetStanding(home, project)
+  return () => {
+    if (answer !== null) writeFileDurable(file, answer, 0o600)
+  }
+}
+
 const labFilePath = (home, repo) => join(home, 'labs', `${labProjectName(repo)}.lab-file`)
 
 /** Somebody asks for a boot with this lab file. @param {string} home @param {string} repo @param {string} composeFile */

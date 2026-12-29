@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../../packages/cli/src/lab-restore.mjs'
+import { KOVO_STARTS_IT } from '../../packages/cli/src/lab-stop.mjs'
 import { withEgressFakes } from './lab-egress-engine.ts'
 
 const NEVER = '0001-01-01T00:00:00Z'
@@ -75,6 +76,15 @@ export async function standInLab(t, { edit = () => {}, report = null } = {}) {
       if (cmd.startsWith('ps -aq')) return ok(`${SHORT_ID}\n`)
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.endsWith('service=emulate') ? `${SHORT_ID}\n` : 'kovo1\n')
+      if (cmd.startsWith('container inspect'))
+        return ok(
+          JSON.stringify({
+            ...{ id: SHORT_ID, policy: { Name: 'no' }, state: { Status: 'running' } },
+            networks: state.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
+          }),
+        )
+      if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
+        state.isHeld = args[1] === 'connect'
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.State.FinishedAt') || cmd.includes('.State.OOMKilled'))
         return ok(`${FULL_ID} emulate false 0 ${state.stoppedAt}\n`)

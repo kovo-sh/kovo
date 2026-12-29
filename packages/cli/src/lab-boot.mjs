@@ -79,7 +79,7 @@ import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { askComposeVersion, LAB_BOOT_WAIT_MS, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion, LAB_BOOT_WAIT_MS, labAlias, labProjectName } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
@@ -112,7 +112,7 @@ import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
-import { beginStart } from './lab-stop.mjs'
+import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { forgetStanding, saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
@@ -235,7 +235,8 @@ async function bootAndReport(ctx, input) {
 async function bootLab(ctx, input, secrets, egress) {
   const { engine } = input
   /** Kovo refuses the lab for what it could see or do, so what an earlier start left running stops too. @param {LabBootFailure} result */
-  const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(engine, labProjectName(repo))) })
+  const refuse = async result =>
+    ({ ...result, hint: result.hint + (await stopRefusedLab(ctx, engine, input.home, labProjectName(repo))) })
   const repo = resolve(ctx.cwd, input.repo)
   const outside = await labFilesOutside(repo, input.composeFile)
   if (outside !== null) {
