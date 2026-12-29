@@ -106,6 +106,7 @@ const proofSlot = (p: SurfaceProof): string =>
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
     p.reasonCode,
+    p.nonceReflection ?? 'unattested',
   ])
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */

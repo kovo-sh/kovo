@@ -526,7 +526,13 @@ export function sealCrossSiteMessageDelivery(
     case 'unarmed':
       return { kind: 'settled', result: rejectedSettlement(path, built.reason, '') }
     case 'armed':
-      return { ...built, path, reasonFacts: () => null, twinFired: null }
+      return {
+        ...built,
+        path,
+        reasonFacts: () => null,
+        twinFired: null,
+        nonceReflection: 'unattested',
+      }
     default:
       return assertNever(built)
   }

@@ -1,7 +1,8 @@
 /**
  * A hermetic kernel-lane repo for the pre-landing R3-05 review suites: `main` (manifest, two kernel files and the module one
  * of them imports) plus `agents/feat`, driven through the REAL review chain, checker, host repro gate and enqueue CLI. Only
- * the reviewer session (dispatch-worker) and the pre-review fuzzers are answered here.
+ * the reviewer session and the pre-review fuzzers are answered here; a session's final message reaches the chain through
+ * the REAL dispatch-worker summary, as in production.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
@@ -18,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { formatDispatchSummary } from '../../scripts/lib/dispatch-worker-summary.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { seedThisHostTrainRecord } from './merge-train-host-record.ts'
 
@@ -129,7 +131,9 @@ export function kernelRepo(t: TestContext) {
         prompts.push(readFileSync(args[args.indexOf('--prompt-file') + 1]!, 'utf8'))
         const session = sessions[prompts.length - 1]
         assert.ok(session, `an unplanned reviewer session started:\n${say.join('\n')}`)
-        return { status: 0, stdout: session(), stderr: '' }
+        const res = { action: 'claude', exitCode: 0 }
+        const stdout = formatDispatchSummary({ res, mode: 'review', resultText: session() })
+        return { status: 0, stdout, stderr: '' }
       }
       return { status: 0, stdout: '', stderr: '' } // the pre-review fuzzers
     }

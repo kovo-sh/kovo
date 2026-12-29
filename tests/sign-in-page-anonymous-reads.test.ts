@@ -70,7 +70,7 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
     }
     say('request', request)
     const id = `hop-${++hops}`
-    own.emit('Network.requestWillBeSent', { requestId: id })
+    own.emit('Network.requestWillBeSent', { requestId: id, request: { url, method: 'POST' } })
     const pause = (answer: object) => {
       const { promise, resolve: told } = Promise.withResolvers<boolean>()
       paused.set(id, told)

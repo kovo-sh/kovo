@@ -44,7 +44,9 @@ export async function copyRepo(ctx, engine, id, repoDir, projectId) {
     uid: Number(uid.stdout.trim()),
     gid: Number(gid.stdout.trim()),
   })
-  const res = await engine.docker(['cp', '-a', '-', `${id}:${dest}/${REPO_OWNER_DIR}`], {
+  // Without `-a`: the tar names the owner already, and for `-a` an older Docker (seen on 26.1.5) looks the container's user up in
+  // the user list of the computer it runs on, and fails when it is not there.
+  const res = await engine.docker(['cp', '-', `${id}:${dest}/${REPO_OWNER_DIR}`], {
     input: tar,
   })
   if (res.code !== 0)

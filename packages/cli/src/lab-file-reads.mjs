@@ -188,7 +188,11 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
       if (then === null) continue
       const next = { path, trail: [...trail, file] }
       if (then === 'extends') files.push({ ...next, base: dirname(path), env })
-      else files.push({ ...next, base: then.base, env: [...then.own.given.map(name => resolve(then.own.from, name)).filter(isFile), ...env] })
+      else {
+        const own = then.own.given.map(name => resolve(then.own.from, name)).filter(isFile)
+        // Its paths start from `project_directory`; those of its services start from its own folder in an older Compose (2.26.1).
+        for (const start of [then.base, dirname(path)]) files.push({ ...next, base: start, env: [...own, ...env] })
+      }
     }
   }
   const all = [...reads].sort()

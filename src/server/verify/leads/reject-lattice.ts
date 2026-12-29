@@ -27,6 +27,7 @@
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { SandboxEnvironmentCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
 import type {
@@ -317,13 +318,18 @@ export type ProbeSelection = 'owner_object' | 'unattested'
 /** An absent canary shows the target safe only on the object that holds it; anywhere else the probe was mistargeted. */
 const CANARY_ABSENT_FROM_PROBE = 'canary_absent_from_probe_data'
 
+/** An uninvoked binding shows the target safe only on a page the host saw render without the nonce. */
+export const BINDING_NOT_INVOKED = 'binding_not_invoked'
+
 /** What a `refuted` code says beyond its own attempt. A code no `refuted` table holds only ever speaks for itself. */
 export function refutedReadingOf(
   code: string,
   selection: ProbeSelection = 'unattested',
+  reflection: NonceReflection = 'unattested',
 ): RefutedReading {
   const c = bareKernelRejectCode(code.trim().toLowerCase())
   if (c === CANARY_ABSENT_FROM_PROBE && selection === 'owner_object') return 'target_safe'
+  if (c === BINDING_NOT_INVOKED && reflection === 'absent') return 'target_safe'
   return own(REFUTED_KERNEL_REJECT_CODES, c) ? REFUTED_KERNEL_REJECT_CODES[c]! : 'attempt_defect'
 }
 

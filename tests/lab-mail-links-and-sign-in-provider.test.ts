@@ -28,6 +28,8 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { labIdpCli, labRepo } from './helpers/lab-idp-lab.ts'
+import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 const cli = (rel: string): Promise<any> =>
   import(pathToFileURL(resolve(import.meta.dirname, '..', 'packages', 'cli', 'src', rel)).href)
@@ -152,7 +154,8 @@ function buttonTab(targets: readonly string[], clicked: string[]): SignInTab {
     on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
   } as unknown as AuthBrowserPage
   const context = { storageState: async () => ({ cookies: [], origins: [] }) }
-  return { page, context, isApp: origin => origin === APP }
+  const activity = new SignInPageActivity(liveHostRuntime)
+  return { page, context, activity, isApp: origin => origin === APP }
 }
 
 const reach = async ({ open }: ReturnType<typeof buttonPage>, signIn: PersonaSignIn) =>

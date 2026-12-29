@@ -2,6 +2,7 @@
 // (engine, compose and buildx all answer). It only asks: nothing here installs, starts or changes an engine.
 import { join } from 'node:path'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
+import { checkBuildx, checkCompose } from './docker-tools.mjs'
 import { COLIMA_PROFILE, exists, firstLine, KOVO_ENGINE_SOURCE, log, macPaths, run } from './macos-host.mjs'
 import { NOT_RESTARTED } from './sick-vm.mjs'
 
@@ -97,8 +98,9 @@ const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code 
 /**
  * The first endpoint where `docker info` and `docker compose version` succeed through one of `clis`; it is ready when
  * `docker buildx version` also runs through one of them. A lower-priority endpoint never replaces the user's engine
- * because its client lacks buildx: Kovo repairs the client instead ({@link repairClient}). It does the same for Kovo's own
- * VM when docker or compose does not run: that says nothing about the VM. An engine of the user's without compose is passed over.
+ * because its client lacks buildx, or has a compose or buildx too old for a lab: Kovo repairs the client instead
+ * ({@link repairClient}). It does the same for Kovo's own VM when docker or compose does not run: that says nothing about the VM.
+ * An engine of the user's without compose is passed over.
  * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @returns {Promise<EngineProbe>}
  */
 export async function probeEngine(ctx, paths, clis) {
@@ -132,6 +134,13 @@ export async function probeEngine(ctx, paths, clis) {
         needs('buildx', buildx)
         continue
       }
+      // The repair of buildx puts Kovo's compose beside it.
+      const old = [checkCompose(composeVersion.stdout), checkBuildx(buildx.stdout, composeVersion.stdout)].find(c => c.kind === 'too_old')
+      if (old?.kind === 'too_old') {
+        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but the ${cli.kind} CLI is too old for a lab: ${old.reason}`)
+        needs('buildx', { stdout: old.reason, stderr: '', code: 0 })
+        continue
+      }
       log(ctx, `using ${endpoint.source} (${endpoint.host}) via ${cli.kind} CLI, engine ${info.stdout.trim()}, ` +
         `compose ${composeVersion.stdout.trim()}, ${firstLine(buildx.stdout)}`)
       const reuse = endpoint.source === KOVO_ENGINE_SOURCE ? reusedVm(paths, 'is already running') : FRESH
@@ -158,7 +167,7 @@ export function reusedVm(paths, state) {
     notice:
       `Reusing the Kovo sandbox VM from an earlier install (Colima profile "${COLIMA_PROFILE}" ${state}, VM files in ` +
       `${paths.colimaProfileDir}). Its Docker data, including any earlier Kovo projects and settings, is kept. For a ` +
-      'clean start, run `kovo uninstall --purge`, then install again.',
+      'clean start, run `kovo uninstall --purge`, which deletes the VM or says how you can, then install again.',
   }
 }
 

@@ -525,6 +525,26 @@ test('every spelling of a file is judged, and what is not a file of the app is r
   assert.equal((await judged(at, 'include: [\n')).kind, 'unread')
 })
 
+test('a file that an included file names is judged from both folders that a Compose may start from', async t => {
+  const at = folders(t)
+  at.write('inc.yml', web('env_file: ../beside/marker.env'))
+  at.write('.kovo/deep/beside/marker.env', '')
+  at.write('.kovo/deep/er/a', '')
+  const include = folder => `include: [{ path: ../inc.yml, project_directory: ${folder} }]\n`
+  assert.equal(
+    (await judged(at, include('deep/er'))).kind,
+    'refused',
+    'from its own folder it is beside the app',
+  )
+  at.write('inc.yml', web('env_file: beside/marker.env'))
+  assert.equal((await judged(at, include('deep'))).kind, 'judged')
+  assert.equal(
+    (await judged(at, include('../..'))).kind,
+    'refused',
+    'from the project folder it is beside the app',
+  )
+})
+
 test('a YAML text becomes one note for each of its documents', () => {
   const notes = text => {
     const { services, ...rest } = yaml.load(asNotes(text))

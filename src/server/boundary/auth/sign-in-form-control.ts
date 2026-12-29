@@ -21,14 +21,9 @@ import {
 } from './provider-control.ts'
 import { clearPath, coverMessage, type ClickCover } from './sign-in-cover.ts'
 import { firstReached, type StepWait } from './sign-in-fields.ts'
-import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
-interface FormTab extends SignInTab {
-  readonly activity: Pick<SignInPageActivity, 'quiet'>
-}
-
-export interface FormSearch<Tab extends FormTab> extends ProviderSearch<Tab> {
+export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
   readonly identifier: string
   readonly password: string
   /** Whether the account types a password; one that signs in by mail needs a field for its address. */
@@ -113,7 +108,7 @@ async function controlsOf(page: AuthBrowserPage, selector: string): Promise<Page
 }
 
 /** The sign-in form the page shows, or null. One that asks for a new password (HTML autofill token) makes an account. */
-async function shownForm<Tab extends FormTab>(
+async function shownForm<Tab extends SignInTab>(
   { page, isApp }: Tab,
   { identifier, password, typesPassword }: FormSearch<Tab>,
 ): Promise<{ readonly asks: FoundForm['asks']; readonly key: string } | null> {
@@ -180,7 +175,7 @@ function searchFailure(
 
 type SearchEnd = 'all_tried' | 'out_of_time' | 'signed_in'
 
-async function openForm<Tab extends FormTab>(
+async function openForm<Tab extends SignInTab>(
   first: Tab,
   search: FormSearch<Tab>,
   groups: readonly string[],
@@ -311,7 +306,7 @@ async function openForm<Tab extends FormTab>(
  * or a new one in which Kovo pressed the control that opens the form. A page that shows no control at all keeps its whole
  * time, and comes back as it is when nothing appeared.
  */
-export async function reachSignInForm<Tab extends FormTab>(
+export async function reachSignInForm<Tab extends SignInTab>(
   first: Tab,
   search: FormSearch<Tab>,
 ): Promise<ReachedForm<Tab>> {
@@ -334,13 +329,14 @@ export async function reachSignInForm<Tab extends FormTab>(
   const groups = [[...buttons, 'a:not([href])', 'a[href="#"]'], links].map(
     group => `:is(${group.join(', ')}) >> visible=true`,
   )
+  const over = new AbortController()
   const idle = async (): Promise<void> => {
     const control = await firstReached(page, groups.map(visible), timeoutMs)
     if (control === null) return void (await started)
-    const never = new AbortController().signal
-    await activity.quiet(never, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
+    await activity.quiet(over.signal, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
   }
   await Promise.race([started, idle()])
+  over.abort()
   for (const { selector } of starts) if (await isShown(page, selector)) return itself
   const shown = await Promise.all(groups.map(group => isShown(page, group)))
   if (!shown.includes(true)) return itself

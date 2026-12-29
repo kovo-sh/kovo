@@ -45,6 +45,7 @@ import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-log
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import type { ListedHostGate } from './sign-in-listed-hosts.ts'
+import { requestKey } from './sign-in-page-activity.ts'
 import {
   deliveredValues,
   readSignInRequest,
@@ -111,13 +112,6 @@ export type SignInCdpGate =
     }
 
 type PlaywrightRequest = ReturnType<AuthBrowserRoute['request']>
-
-/** What Playwright and CDP both tell of a request. */
-function requestKey(method: string, url: string): string {
-  const at = URL.parse(url)
-  if (at !== null) at.hash = ''
-  return `${canonicalMethod(method)} ${at?.href ?? url}`
-}
 
 /** The requests of the whole context, popups and out-of-process frames included, that have not ended yet. */
 class LiveRequests {

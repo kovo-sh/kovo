@@ -280,7 +280,7 @@ async function prepareHop(
   if (carriesFactorLabel(secretPlane.custody, carriers))
     throw httpMisuse('a recorded stepUpFactor label is no code; send the kovo.mint handle itself')
   const headers = asRawCallerHeaders(rawHeaders)
-  const raw = { url: rawReq.url, headers, wireBody, body: rawBody }
+  const raw = { method, url: rawReq.url, headers, wireBody, body: rawBody }
   const factors = factorHandlesOf(secretPlane.custody)
   const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, factors, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).

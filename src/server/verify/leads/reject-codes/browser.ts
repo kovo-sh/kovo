@@ -88,7 +88,9 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
   },
   host: HOST,
   refuted: {
-    binding_not_invoked: 'target_safe',
+    // The code alone never says whether the page rendered the input: `refutedReadingOf` reads it `target_safe` on that
+    // host fact only (a nonce in live markup that did not run leaves the sink open to another input).
+    binding_not_invoked: 'attempt_defect',
     witness_not_isolated_binding: 'attempt_defect',
     witness_out_of_navigation: 'attempt_defect',
     sink_nonce_weak: 'attempt_defect',

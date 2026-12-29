@@ -228,16 +228,20 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
  * Whether a verdict settles its own claim: the kernel confirmed it, or its reject code is a refutation in the
  * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A defect of
  * the attempt or its script, an open policy, an unarmed host and a missing or unregistered code leave the claim owed, and
- * so does a canary absence: the ledger holds no fact that the probe selected the owner's object.
+ * so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
+ * binding settles only beside the host fact that its page rendered without the nonce.
  */
-function isSettling({ verdict, reasonCode }: SurfaceProof): boolean {
+function isSettling({ verdict, reasonCode, nonceReflection }: SurfaceProof): boolean {
   switch (verdict.kind) {
     case 'confirmed':
       return true
     case 'host_unarmed':
       return false
     case 'kernel_judged':
-      return reasonCode !== null && refutedReadingOf(reasonCode) !== 'attempt_defect'
+      return (
+        reasonCode !== null &&
+        refutedReadingOf(reasonCode, 'unattested', nonceReflection) !== 'attempt_defect'
+      )
     default:
       return assertNever(verdict, 'ProofSettlementState')
   }

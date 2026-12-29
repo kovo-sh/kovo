@@ -39,7 +39,7 @@ import {
 } from './flake-ledger-sink.mts'
 
 /** The run's flake-ledger sink, for run-fast-tests.sh's `ledger` dep (its .mjs helper may be absent). */
-export { flakeLedgerSink } from './flake-ledger-sink.mts'
+export { flakeLedgerSink, poolNodeOf } from './flake-ledger-sink.mts'
 import { loadPerCore, OVERLOAD_LOAD_PER_CORE } from './merge-gate-load-placement.mts'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
@@ -69,6 +69,8 @@ export interface FileRunResult {
 /** Host contention sampled when the pass is planned. */
 export interface HostLoad {
   readonly host: string
+  /** The host's pool node (flake-ledger-sink `poolNodeOf`). */
+  readonly node: string
   readonly loadavg1m: number
   readonly cores: number
   /** Longest host test-slot wait of this run (0 when no spawn ever waited). */
@@ -212,7 +214,7 @@ export async function retryContendedTimeouts<R extends FileRunResult>(
       const lpc = plan.loadPerCore.toFixed(2)
       for (const r of plan.candidates)
         deps.write(
-          `CONTENDED_RETRY_CROSS_HOST file=${r.file} host=${deps.load.host} load_per_core=${lpc} ` +
+          `CONTENDED_RETRY_CROSS_HOST file=${r.file} host=${deps.load.host} node=${deps.load.node} load_per_core=${lpc} ` +
             `overload_per_core=${OVERLOAD_LOAD_PER_CORE} (no same-node retry; a sharded gate re-runs it on another node)`,
         )
       const files = plan.candidates.map(r => r.file)
@@ -222,7 +224,7 @@ export async function retryContendedTimeouts<R extends FileRunResult>(
       const lpc = plan.loadPerCore.toFixed(2)
       for (const r of plan.candidates)
         deps.write(
-          `CONTENDED_RETRY_OVERLOADED_RERUN file=${r.file} host=${deps.load.host} load_per_core=${lpc} ` +
+          `CONTENDED_RETRY_OVERLOADED_RERUN file=${r.file} host=${deps.load.host} node=${deps.load.node} load_per_core=${lpc} ` +
             `overload_per_core=${OVERLOAD_LOAD_PER_CORE} (no cross-host runner; re-running once on this node at concurrency=1)`,
         )
       break

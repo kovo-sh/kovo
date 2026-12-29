@@ -1,0 +1,55 @@
+// The oldest Docker Compose and buildx a lab works with. On a Docker the user already had, Kovo runs the user's own programs, and
+// an older one refuses, or silently ignores, what Kovo asks for. (The oldest engine: `MIN_DOCKER_API_VERSION`.) Tried with the
+// released programs on Docker Engine 26.1.5, down to these versions.
+import { compareVersions } from '../version.mjs'
+
+/** @typedef {{ kind: 'fits' } | { kind: 'too_old', reason: string }} ToolCheck `reason`: whole sentences, without the fix */
+
+/** The first with the `!override` tag. An older one ignores it without a word: an app keeps its own name server beside Kovo's gate. */
+export const MIN_COMPOSE = '2.24.4'
+/** The first with `buildx create --buildkitd-config`, which gives build steps the gate as their name server. */
+export const MIN_BUILDX = '0.13.0'
+/** From this Compose on, `compose build` runs `buildx bake`, and needs a newer buildx for it. */
+export const BAKING_COMPOSE = '2.40.1'
+export const MIN_BUILDX_TO_BAKE = '0.17.0'
+
+/** @type {ToolCheck} */
+const FITS = Object.freeze({ kind: 'fits' })
+
+/**
+ * The version a program printed. Null for one without a number (somebody's own build): nothing says that it is too old.
+ * @param {string} said @returns {string | null}
+ */
+const versionIn = said => /\d+\.\d+\.\d+/.exec(said)?.[0] ?? null
+
+/** @param {string} said what `docker compose version --short` printed @returns {ToolCheck} */
+export function checkCompose(said) {
+  const compose = versionIn(said)
+  if (compose === null || compareVersions(compose, MIN_COMPOSE) >= 0) return FITS
+  return { kind: 'too_old', reason: `This Docker has Docker Compose ${compose}, and Kovo needs ${MIN_COMPOSE} or newer.` }
+}
+
+/**
+ * @param {string} said what `docker buildx version` printed
+ * @param {string} composeSaid what `docker compose version --short` printed @returns {ToolCheck}
+ */
+export function checkBuildx(said, composeSaid) {
+  const buildx = versionIn(said)
+  if (buildx === null) return FITS
+  const found = `This Docker has buildx ${buildx}`
+  if (compareVersions(buildx, MIN_BUILDX) < 0)
+    return { kind: 'too_old', reason: `${found}, and Kovo needs ${MIN_BUILDX} or newer to build lab images.` }
+  const compose = versionIn(composeSaid)
+  if (compose === null || compareVersions(compose, BAKING_COMPOSE) < 0 || compareVersions(buildx, MIN_BUILDX_TO_BAKE) >= 0) return FITS
+  const why = `but Docker Compose ${compose} builds images only with buildx ${MIN_BUILDX_TO_BAKE} or newer`
+  return { kind: 'too_old', reason: `${found}, ${why}. An older Compose (from ${MIN_COMPOSE} on) also works with this buildx.` }
+}
+
+/**
+ * What the user does about a program that is too old. On macOS setup installs Kovo's own two for any engine's client.
+ * @param {'Compose' | 'buildx'} plugin @param {string} platform `process.platform`
+ */
+export const updateDockerTool = (plugin, platform) =>
+  platform === 'darwin'
+    ? `Run \`kovo setup --json\`: Kovo then uses its own ${plugin} and leaves yours as it is.`
+    : `Update ${plugin}, or use Kovo's own Docker: \`kovo setup --runtime vm --json\`.`

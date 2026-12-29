@@ -349,6 +349,7 @@ test('the runner announces a batch it gave up on (STARVED) before it fails', asy
     env: {},
     write: l => void lines.push(l),
     waitMs: 1,
+    hostSlots: () => null,
   })
   await assert.rejects(source.next(), /no batch 1 within 1ms/)
   assert.match(lines.at(-1) ?? '', /^\[gate-batch\] STARVED g-1 1 t=\d+$/)

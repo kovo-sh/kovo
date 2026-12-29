@@ -2,7 +2,8 @@
 // container starts. Both have to mean the same place in the app:
 //
 //   model    after the check Compose gets the checked model, not the lab file again (`holdLabModel`). It describes the same
-//            containers: Compose makes none anew for it
+//            containers, so Compose makes none anew for it. An older one (2.26.1) does so once where a service has an `env_file` or
+//            `profiles`, which it counts as settings of the container
 //   mounts   a path below a folder that the lab itself writes to is mounted as a path below a volume. The volume is the app's folder
 //            (`o: bind`), and Docker keeps the path inside it at every start and restart: it follows links that stay in the volume and
 //            does not start the container otherwise (https://github.com/moby/moby/pull/45687, since Docker 26.0, the oldest one Kovo

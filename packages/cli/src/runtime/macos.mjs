@@ -18,13 +18,15 @@ import { guestWallCommand } from './lab-wall.mjs'
 import { repairClient } from './macos-client-repair.mjs'
 import { availableClis, cliArgv, FRESH, probeEngine, readyFor, reusedVm } from './macos-engine.mjs'
 import {
-  blocked, COLIMA_PROFILE, exists, firstLine, hardwareArch, kovoEnv, KOVO_ENGINE_SOURCE, log, macPaths, RESUME_COMMAND, run,
+  blocked, COLIMA_PROFILE, errText, exists, firstLine, hardwareArch, kovoEnv, KOVO_ENGINE_SOURCE, log, macPaths, RESUME_COMMAND, run,
 } from './macos-host.mjs'
 import {
   BUILDX_VERSION, CLIENT_PROGRAMS, COLIMA_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installAssets, LIMA_VERSION, PINNED_ASSETS,
   replaceBroken, verifyBinaries,
 } from './macos-programs.mjs'
-import { removeMachineFiles, vmIsOff } from './macos-vm-files.mjs'
+import {
+  foreignMachineNote, isKovosMachine, noteFoundMachine, removeMachineFiles, signMachine, vmIsOff,
+} from './macos-vm-files.mjs'
 import { startVm, stopVm, vmIsUp } from './macos-vm.mjs'
 
 export { macDockerSockets } from './macos-engine.mjs'
@@ -182,7 +184,10 @@ async function prepareVm(ctx, result) {
   const allowed = await allowChromiumUserns(ctx, paths)
   if (allowed !== null) return allowed
   const wall = await asVmRoot(ctx, paths, guestWallCommand())
-  if (wall.code === 0) return result
+  if (wall.code === 0) {
+    await signMachine(ctx, paths)
+    return result
+  }
   const why = firstLine(wall.stderr) || firstLine(wall.stdout) || 'no output'
   return blocked(paths, `Kovo could not close its Colima VM to the apps under test: exit ${wall.code}: ${why}.`)
 }
@@ -222,6 +227,11 @@ async function installWith(ctx, assets) {
   const arch = await hardwareArch(ctx)
   log(ctx, `arch: ${arch}`)
 
+  try {
+    await noteFoundMachine(ctx, paths)
+  } catch (error) {
+    return blocked(paths, `Kovo could not write into ${paths.colimaProfileDir}: ${errText(error)}`)
+  }
   const placed = await installAssets(ctx, paths, assets[arch])
   if (placed.kind === 'failed') return blocked(paths, placed.reason)
 
@@ -272,7 +282,8 @@ export const vmRuns = ctx => vmIsUp(ctx, macPaths(ctx))
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept
  * when the VM delete fails, so the delete can be retried. `purge` also deletes the VM's data disk (`--data`); without
  * it Colima keeps the disk and a reinstall reattaches the old Kovo server database. A purge then looks for the VM's files
- * itself, because Colima may be gone or leave some.
+ * itself, because Colima may be gone or leave some. A VM that Kovo is not known to have made only stops, when Kovo's Colima ran it,
+ * and is named.
  * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
@@ -283,7 +294,12 @@ export async function cleanup(ctx, { purge }) {
   const removed = []
   const command = purge ? 'kovo uninstall --purge' : 'kovo uninstall'
   const colima = await exists(ctx, paths.colima)
-  if (colima) {
+  const kovos = await isKovosMachine(ctx, paths)
+  if (colima && !kovos) {
+    const stopped = await stopVm(ctx, paths)
+    if (stopped.kind === 'failed') return blocked(paths, stopped.reason, { title: 'Retry removing Kovo', command })
+  }
+  if (colima && kovos) {
     const args = ['delete', '--profile', COLIMA_PROFILE, '-f', ...(purge ? ['--data'] : [])]
     const del = await run(ctx, paths.colima, args, {
       env: kovoEnv(ctx, paths),
@@ -295,7 +311,7 @@ export async function cleanup(ctx, { purge }) {
     }
     removed.push(purge ? `colima profile ${COLIMA_PROFILE} and its data disk` : `colima profile ${COLIMA_PROFILE}`)
   }
-  if (purge) {
+  if (purge && kovos) {
     const files = await removeMachineFiles(ctx, paths, { colimaDeletedIt: colima })
     if (files.kind === 'left') return blocked(paths, files.reason, { title: 'Retry removing Kovo and its VM', command })
     removed.push(...files.removed)
@@ -303,5 +319,5 @@ export async function cleanup(ctx, { purge }) {
   await ctx.fs.rm(paths.root, { recursive: true, force: true })
   removed.push(paths.root)
   log(ctx, `cleanup: removed ${removed.join(', ')}`)
-  return { kind: 'removed', removed }
+  return { kind: 'removed', removed, foreignVm: kovos ? null : await foreignMachineNote(ctx, paths) }
 }

@@ -26,14 +26,14 @@ export const judgeBrowserExec = (
 ): RoundExecutionResult =>
   settleSealedBrowserExec(
     sealed,
-    request =>
+    (request, nonceReflection) =>
       judgeKernelWithKis(port, {
         family: 'browser_exec',
         evaluate: () => port.kernel.evaluateCausalProof(request),
         veto: () => null,
         capture: ({ verdict }) => ({
           kind: 'codec',
-          seal: snapshots => snapshots.onCausalProofEvaluated(request, verdict),
+          seal: snapshots => snapshots.onCausalProofEvaluated(request, verdict, nonceReflection),
         }),
       }).verdict,
   )

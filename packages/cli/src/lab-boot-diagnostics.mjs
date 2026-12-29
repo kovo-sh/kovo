@@ -21,7 +21,7 @@ import { selectedLinuxEngine } from './setup-state.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ service: string, state: string, health: string, exitCode: number | null }} ServiceState
  * @typedef {'compose_file' | 'this_computer' | 'kovo' | 'sandbox_memory' | 'build_hosts' | 'network'} LabBootFixBy
- *   `this_computer`: a program Kovo needs is missing, or an image in the user's Docker cannot be used; `build_hosts`: add the
+ *   `this_computer`: a program Kovo needs is missing or too old, or an image in the user's Docker cannot be used; `build_hosts`: add the
  *   named hosts to `.kovo/lab.json` `buildHosts`;
  *   `network`: a passing network fault, retry unchanged
  * @typedef {{ kind: 'none' } | { kind: 'broken' | 'offline' | 'rate_limit', line: string }} DownloadFault why a download from an

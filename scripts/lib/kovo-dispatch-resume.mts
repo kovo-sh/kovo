@@ -19,7 +19,8 @@
  *                     `node_unreachable` (typed reason). Only a record THIS dispatcher armed for the same branch is
  *                     resumable (pid + startedAt + branch: a stale ledger of an earlier / merged dispatch never is).
  *                     `resumed` pins the repair to the session's node (local, or `--pool remote` restricted to node N)
- *                     and delivers the structured failure brief as the session's next turn; every other outcome, and a
+ *                     and delivers the structured failure brief as the session's next turn (a remote one is a `cpuFloor`
+ *                     job: it never waits for the node's CPU headroom alone); every other outcome, and a
  *                     pinned remote run the node refuses (placement refusal, POOL_UNAVAILABLE), logs
  *                     REPAIR_RESUME_FALLBACK and THEN dispatches a fresh repair worker on any node (never silently).
  *   Terminal cleanup  When the dispatcher finishes, every ledgered stream settles once: its session transcript is
@@ -193,7 +194,7 @@ interface PlanJob {
   autoMerge: unknown
   baseSha: string
   local: { worktree: string }
-  runBatchJob: { cmd: string }
+  runBatchJob: { cmd: string; cpuFloor?: true }
   workerSession?: WorkerSession | null
 }
 interface BatchJob {
@@ -447,7 +448,9 @@ export function createWorkerSessionTracker(deps: {
           },
           env,
         )
-        j.runBatchJob = { ...j.runBatchJob, cmd: `${sessionLine(session)}\n${j.runBatchJob.cmd}` }
+        const cmd = `${sessionLine(session)}\n${j.runBatchJob.cmd}`
+        const cpuFloor = keep?.kind === 'remote' ? { cpuFloor: true as const } : {}
+        j.runBatchJob = { ...j.runBatchJob, ...cpuFloor, cmd }
       }
     },
     observe(bj) {

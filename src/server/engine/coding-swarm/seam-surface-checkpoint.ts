@@ -77,6 +77,8 @@ const proofSchema = z.strictObject({
   ...proofFields,
   attestedOwners,
   verdict: verdictSchema,
+  /** A row saved before it named the fact holds none, and settles nothing on it. */
+  nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
 })
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [

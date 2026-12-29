@@ -2,7 +2,7 @@
  * `scripts/proof-gt-distill.mts` real-process contract over compact synthetic Proof-GT cassettes (tmp dir only, zero
  * host-path dependency). `--export-repros`: kernel-rejected targets export with their same-app/same-oracle clean-twin
  * decoys into deterministic off-git repro bundles + manifest that `proof-gt-replay.mts` replays, at 0.0% clean-twin FP
- * (exit 1 on any confirming decoy); an in-repo output, a foreign output dir and a missing archive fail closed. Distill
+ * (exit 1 on any confirming decoy, or when no decoy was replayed); an in-repo output, a foreign output dir and a missing archive fail closed. Distill
  * mode: a confirmation no clean twin credits is never promoted.
  */
 import assert from 'node:assert/strict'
@@ -73,6 +73,26 @@ const FP_DECOY = cassette('alpha-twin-002', {
   isDecoy: true,
   fp: OWNER_FP,
 })
+/** A decoy of an oracle with no offline hydrator: it loads, but the kernel gives no verdict. */
+const UNREPLAYABLE_DECOY = {
+  ...DECOY,
+  caseId: 'alpha-twin-003',
+  findingId: 'TWIN-003',
+  snapshot: {
+    schemaVersion: 1,
+    oracle: 'compute_expr',
+    opId: null,
+    outcome: 'rejected',
+    reasonCode: null,
+    failedStage: null,
+    facts: [],
+    personas: [],
+    claims: { probe: 'p', anonControls: [], controls: [], transcript: null },
+    canaries: [],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'recorded' },
+  },
+}
 
 const jsonl = (rows: readonly object[]): string =>
   `${rows.map(r => JSON.stringify(r)).join('\n')}\n`
@@ -213,6 +233,43 @@ describe('proof-gt-distill.mts', { concurrency: true }, () => {
     const rep = JSON.parse(d.stdout)
     assert.equal(rep.cleanTwinFp, 1)
     assert.equal(rep.cleanTwinFpPct, '50.0%')
+  })
+
+  for (const c of [
+    { name: 'no decoys recorded', rows: [REJECTED], decoys: 0 },
+    { name: 'every decoy unreplayable', rows: [REJECTED, UNREPLAYABLE_DECOY], decoys: 1 },
+  ])
+    test(`clean-twin FP is unverified, never OK (0.0%), and exits 1: ${c.name}`, async t => {
+      const dir = scratch(t)
+      const src = archive(dir, c.rows)
+      const [text, json] = await Promise.all([
+        run(t, exportTo(src, join(dir, 'text'))),
+        run(t, [...exportTo(src, join(dir, 'json')), '--format', 'json']),
+      ])
+      assert.equal(text.status, 1, text.stderr)
+      assert.ok(!text.stdout.includes('0.0%'), text.stdout)
+      assert.ok(text.stdout.includes(`clean-twin FP: UNVERIFIED (0 of ${c.decoys} decoys replayed`))
+      assert.equal(json.status, 1, json.stderr)
+      const rep = JSON.parse(json.stdout)
+      assert.equal(rep.decoys, c.decoys)
+      assert.equal(rep.decoysReplayed, 0)
+      assert.equal(rep.decoysUnreplayable, c.decoys)
+      assert.equal(rep.cleanTwinFpPct, null)
+      assert.equal(rep.cleanTwinGate, 'unverified')
+      assert.equal(rep.repros, 1, 'the repro is still exported')
+    })
+
+  test('clean-twin FP rate counts replayed decoys only', async t => {
+    const dir = scratch(t)
+    const ok = archive(dir, [REJECTED, DECOY, UNREPLAYABLE_DECOY])
+    const okRun = await run(t, exportTo(ok, join(dir, 'ok')))
+    assert.equal(okRun.status, 0, okRun.stderr)
+    assert.match(okRun.stdout, / decoys=2 decoysUnreplayable=1 cleanTwinFp=0 \(0\.0%\) /)
+    assert.match(okRun.stdout, /clean-twin FP: OK \(0\.0%\)/)
+    const bad = archive(dir, [REJECTED, FP_DECOY, UNREPLAYABLE_DECOY])
+    const badRun = await run(t, exportTo(bad, join(dir, 'bad')))
+    assert.equal(badRun.status, 1, badRun.stderr)
+    assert.match(badRun.stdout, /clean-twin FP: FAIL \(100\.0%\)/)
   })
 
   test('twin gate: only a confirmation credited by a rejecting clean twin is distilled as active', async t => {

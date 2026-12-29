@@ -57,6 +57,8 @@ type VmCloneFailed = {
   readonly templateId: string
   readonly reason: string
 }
+/** The `precondition` of an event that says why the run got no private copy of its lab. */
+export const LAB_COPY_PRECONDITION = 'a private copy of the lab'
 type LabCopiesRefused = { readonly runId: string; readonly reason: string }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
@@ -98,7 +100,7 @@ export function recordRunForkLaunches(
       'coverage.precondition_unmet',
       `Kovo could not make a private copy of the lab: ${sentence}`,
       () => ({
-        precondition: 'a private copy of the lab',
+        precondition: LAB_COPY_PRECONDITION,
         classes: ['proofs of races and of changes only the database shows'],
       }),
     )

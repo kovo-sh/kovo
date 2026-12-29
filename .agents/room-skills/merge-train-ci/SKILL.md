@@ -90,7 +90,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
   - **Report:** one update card listing the combined branches.
 - **Diagnosis rule:** confirm the lock holder's process tree and gate stage before naming a cause — the post-merge
   review runs detached and is **not** a lock holder.
-- **Async review outage:** a `REVIEWER_AUTH_OUTAGE` line (state in `<gate state>/post-merge-review-health.json`, also
+- **Async review outage:** a `REVIEWER_AUTH_OUTAGE` line (state in `<gate state>/post-merge-review-health.rule.json`, also
   in the P0 log) means reviewer auth is failing for every async review: restore reviewer login first; only one probe
   review runs until a verdict prints `REVIEWER_AUTH_RECOVERED` and drains the backlog.
 

@@ -17,6 +17,14 @@ export interface Owner {
   readonly id: FrozenId | CopyId
 }
 
+/**
+ * On everything the gate makes, with the lab as its value: `kovo down` finds by it what a gate left that lost its journal
+ * (`LAB_COPY_LABEL` in `packages/cli/src/lab-copy-leftovers.mjs`, which the server image does not have).
+ */
+const labelsOf = ({ lab }: Owner): Readonly<Record<string, string>> => ({
+  'sh.kovo.lab-copy': lab,
+})
+
 export type Log = (event: string, err: unknown) => void
 
 /** How long the gate waits before it asks the engine the same thing again. No number of tries ends a wait. */
@@ -60,27 +68,30 @@ export class Workshop {
 
   async volume(owner: Owner, suffix: string): Promise<string> {
     const Name = this.#claim('volume', owner, suffix)
-    await this.engine.post(['volumes', 'create'], { Name })
+    await this.engine.post(['volumes', 'create'], { Name, Labels: labelsOf(owner) })
     return Name
   }
 
   async closedNetwork(owner: Owner): Promise<string> {
     const Name = this.#claim('network', owner, 'net')
-    await makeClosedNetwork(this.engine, Name)
+    await makeClosedNetwork(this.engine, Name, labelsOf(owner))
     return Name
   }
 
   /** The files of a paused container as an image. */
   async imageOf(owner: Owner, suffix: string, container: string): Promise<string> {
     const repo = this.#claim('image', owner, suffix)
-    await this.engine.post(['commit'], {}, { container, repo, tag: 'latest', pause: '0' })
+    // The engine adds the rest of the container's own settings to these.
+    const Labels = labelsOf(owner)
+    await this.engine.post(['commit'], { Labels }, { container, repo, tag: 'latest', pause: '0' })
     return repo
   }
 
   /** A container that is made, not started. */
   async container(owner: Owner, suffix: string, body: Record<string, unknown>): Promise<string> {
     const name = this.#claim('container', owner, suffix)
-    await this.engine.post(['containers', 'create'], body, { name })
+    const Labels = { ...(body.Labels as Record<string, string> | undefined), ...labelsOf(owner) }
+    await this.engine.post(['containers', 'create'], { ...body, Labels }, { name })
     return name
   }
 

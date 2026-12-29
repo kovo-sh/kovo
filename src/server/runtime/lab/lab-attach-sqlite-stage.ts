@@ -17,7 +17,7 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import type { LabForkDbPair } from './lab-fork-db-env.ts'
-import type { LabPrimaryData } from './lab-runner-base.ts'
+import type { AttachSqliteData } from './lab-fork-sibling-sqlite.ts'
 
 /** Where a host-staged SQLite fork snapshot is mounted inside the fork container. */
 export const ATTACH_SQLITE_FORK_MOUNT = '/kovo-sqlite-fork'
@@ -113,11 +113,11 @@ export type AttachDbPlacement =
 
 /**
  * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
- * file is the primary's own; a foreign SQLite container (or any other engine) stays in place, so its env rewrite still
- * refuses `sqlite_tmpfs_unshareable`.
+ * file is the primary's own; one of another container (or any other engine) stays in place: on a volume of a sibling it is
+ * cloned with that sibling (`lab-fork-sibling-sqlite.ts`), else its env rewrite refuses `sqlite_tmpfs_unshareable`.
  */
 export function attachDbPlacement(
-  started: { readonly template: AttachForkTemplate; readonly primaryData: LabPrimaryData },
+  started: { readonly template: AttachForkTemplate; readonly primaryData: AttachSqliteData },
   pairs: readonly [LabForkDbPair, ...LabForkDbPair[]],
   stateDir: string,
   forkId: string,

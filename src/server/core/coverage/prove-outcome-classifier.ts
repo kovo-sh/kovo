@@ -25,6 +25,7 @@ import {
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { NonceReflection } from './nonce-reflection.ts'
 import type { ProofSettlementState } from './surface-ledger-types.ts'
 
 /** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
@@ -335,6 +336,25 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
     ? { kind: 'counted', count }
     : { kind: 'malformed' }
+}
+
+/**
+ * The `probe_silence` fact of a browser round whose binding nobody called; a missing or malformed one is `unattested`. It
+ * never changes the outcome (`open`): only whether the shared reject lattice may read the code as a safe target.
+ */
+export function nonceReflectionOf(outcome: ProveOutcomeEvidence): NonceReflection {
+  const witness: unknown = outcome.rejectionFacts?.witness
+  if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return 'unattested'
+  const fact = witness.fact as { kind?: unknown; renderedMarkupCarriesNonce?: unknown } | null
+  if (fact?.kind !== 'probe_silence') return 'unattested'
+  switch (fact.renderedMarkupCarriesNonce) {
+    case true:
+      return 'live_markup'
+    case false:
+      return 'absent'
+    default:
+      return 'unattested'
+  }
 }
 
 /**

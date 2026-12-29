@@ -135,6 +135,8 @@ export interface EgressFakeOptions {
   buildx?: Res
   /** The answer to `docker buildx version` (default: installed). */
   buildxVersion?: Res
+  /** The answer to `docker compose version --short` (default: a new one). */
+  composeVersion?: Res
   /** The answer to `docker buildx inspect --bootstrap <builder>` after a failed build (default: the builder is usable). */
   builderInspect?: Res
   /** The answer to `docker image inspect` of a base image (default: the engine has only what was pulled). */
@@ -312,6 +314,8 @@ export function withEgressFakes<More extends object>(
       const given = opts?.input?.toString() ?? ''
       if (args.includes('config') && given.startsWith('services: { kovo:'))
         return ok(JSON.stringify(yaml.load(given)))
+      if (args.slice(-2).join(' ') === 'version --short')
+        return options.composeVersion ?? ok('5.8.1\n')
       if (startsBuildGate(args)) {
         options.buildGates?.push(composedGate(JSON.parse(opts?.input?.toString() ?? '{}')))
         calls.push(args)

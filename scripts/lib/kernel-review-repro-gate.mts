@@ -18,7 +18,8 @@
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
  *     repro path for the author.
  * `lost_real_catch` is the mirror image (its script replays a real violation): HEAD refutes and base confirms -> P0
- * verified; HEAD still confirms -> a note; base refutes or fails too -> `pre_existing_monotone` (the base never had it).
+ * verified; HEAD still confirms -> a note; base refutes too -> `pre_existing_monotone` (the base never had it); base fails,
+ * faults or cannot be checked out -> stays P0 verified (fail closed).
  */
 import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -228,8 +229,9 @@ export async function gateRepros(
     if (bt.kind === 'unavailable') return verified(`base unavailable (${bt.detail})`)
     runs++
     const atBase = await runRepro(run, reproPath, bt.root, env)
-    const caused = lostCatch ? atBase.kind === 'confirmed' : atBase.kind !== 'confirmed'
-    if (!caused) {
+    // HEAD answered `confirmed` or `refuted`. Only the same answer at base proves the change did not cause it: a base
+    // run that failed or faulted answered nothing, so it never downgrades the P0 (either direction).
+    if (atBase.kind === head.kind) {
       return reclassify(f, 'pre_existing_monotone', {
         kind: 'repro_pre_existing',
         reproPath,
