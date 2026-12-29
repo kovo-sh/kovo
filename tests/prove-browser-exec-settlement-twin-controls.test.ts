@@ -466,10 +466,7 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
   it('a control page nothing called the binding on is the clean twin: the kernel confirms', async () => {
     const { state, model } = untwinnedRound('guarded')
     // Without the host control the round has no clean render at all.
-    assert.equal(
-      settleSync(state, 'xss_reflected').reasonCode,
-      'browser_exec_clean_twin_missing',
-    )
+    assert.equal(settleSync(state, 'xss_reflected').reasonCode, 'browser_exec_clean_twin_missing')
     const { sweep, visits, counters } = browserOf(model)
     const out = await settleAsync(state, 'xss_reflected', sweep)
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
@@ -511,7 +508,11 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
   it('a tagged control keeps the slot, fired or silent', async () => {
     const { state, model } = untwinnedRound('guarded')
     const nonce = state.browserExecNonces[0]!.nonce
-    const firing: PageModel = { stored: new Map([['/search', payload(nonce)]]), search: 'reflects', sticky: null }
+    const firing: PageModel = {
+      stored: new Map([['/search', payload(nonce)]]),
+      search: 'reflects',
+      sticky: null,
+    }
     const href = `${ORIGIN}/search`
     const at = Date.now()
     recordBrowserAttestation(state, {

@@ -281,7 +281,11 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     assert.match(String(out.hint), /^[^\n]*rawReflection=true/)
-    assert.equal(nonceReflectionOf(out), 'live_markup', 'the typed fact reaches the coverage ledger')
+    assert.equal(
+      nonceReflectionOf(out),
+      'live_markup',
+      'the typed fact reaches the coverage ledger',
+    )
   })
 
   it('the same payload escaped into a text node stays binding_not_invoked (no live markup)', async () => {

@@ -6,7 +6,11 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import { judgedVulnClassOf, plantingWriteOf, XSS_STORED } from './prove-browser-exec-judged-class.ts'
+import {
+  judgedVulnClassOf,
+  plantingWriteOf,
+  XSS_STORED,
+} from './prove-browser-exec-judged-class.ts'
 import {
   CLEAN_TWIN_TAG,
   executingPageOf,

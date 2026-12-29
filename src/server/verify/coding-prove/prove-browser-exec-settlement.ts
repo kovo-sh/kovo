@@ -84,7 +84,10 @@ import {
   liveWitnessNavigationsOf,
   recordLiveNavigations,
 } from './prove-browser-exec-live-witness.ts'
-import { kernelReasonFacts, recordNavigationSubresources } from './prove-browser-exec-reason-facts.ts'
+import {
+  kernelReasonFacts,
+  recordNavigationSubresources,
+} from './prove-browser-exec-reason-facts.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
