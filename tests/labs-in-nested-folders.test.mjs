@@ -665,5 +665,8 @@ for (const policy of ['always', 'unless-stopped'])
     rmSync(lab.repo, { recursive: true })
     renameSync(`${lab.repo}-before`, lab.repo)
     isReady(await lab.restore())
-    assert.deepEqual([lab.isRunning(), lab.container().HostConfig.RestartPolicy.Name], [true, policy])
+    assert.deepEqual(
+      [lab.isRunning(), lab.container().HostConfig.RestartPolicy.Name],
+      [true, policy],
+    )
   })

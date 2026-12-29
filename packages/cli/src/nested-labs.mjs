@@ -3,8 +3,8 @@
 // repository are apart, and one lab for the whole repository is one lab.
 //
 //   a start     looks first (`startApart`) and starts nothing while such a lab runs, or is started by Docker or by Kovo's start list
-//   one rests   its containers start only through Kovo while the other one runs, whoever stopped it (`startOnlyThroughKovo`): the other
-//               one may change its folder, and Kovo looks at the folder before each start
+//   one rests   its containers start only through Kovo, which looks at its folder before each start, whoever stopped it
+//               (`startOnlyThroughKovo`)
 //   two run     an older Kovo could start both: the next setup, boot or restore stops the inner one, or the later one of one folder
 //   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone
 //
