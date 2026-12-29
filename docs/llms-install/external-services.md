@@ -695,7 +695,8 @@ publishes are served by `kovo-egress`.
 `data.blockedHosts` (`[{ "host", "count", "phases": ["build" | "runtime"], "via" }]`, one entry per host, `via`
 listing how it was refused: `proxy` (a proxy request), `dns` (a name lookup), `tls` or `http` (a direct connection))
 without failing the boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop
-it; after a failed one, that one may be why, with the hosts ordered by their latest attempt first.
+it; after a failed one, which of them may be why: those that the failed build or a failed container asked for (`by` names the
+services that asked while the lab ran), latest attempt first.
 `data.credentialChecks` lists each made-up credential Kovo sent the fakes (`service`, `tried`, `result`). Point the app at a
 fake, or list the host in `.kovo/lab.json` if the app really needs it.
 

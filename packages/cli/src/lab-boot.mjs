@@ -57,11 +57,12 @@ import {
   groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
+  withAskers,
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
-import { planBaseImages } from './lab-base-images.mjs'
+import { planLabBaseImages } from './lab-base-images.mjs'
 import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildLab } from './lab-boot-build.mjs'
 import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
@@ -79,14 +80,11 @@ import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
-  boundedLogTail,
   consentedKovoContainer,
   diagnoseReach,
   joinNetwork,
   lastLine,
-  LAB_BOOT_LOG_TAIL_LINES,
   LAB_PROBE_ATTEMPT_TIMEOUT_MS,
-  output,
   probeOrigin,
 } from './lab-network.mjs'
 import { readLabRecord, writeLabRecord } from './lab-record.mjs'
@@ -107,6 +105,7 @@ import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
+import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -187,9 +186,12 @@ export async function labBoot(ctx, input) {
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
-  const { attempts, warnings } = mergeEgressReports(egress.reports)
+  const { attempts, askers, warnings } = mergeEgressReports(egress.reports)
   const { registries, credentialChecks } = egress
-  const blockedHosts = groupBlockedHosts(attempts, result.kind)
+  const grouped = groupBlockedHosts(attempts, result.kind)
+  const blockedHosts = result.kind === 'failed' && askers.length > 0 && egress.runtime !== null
+    ? withAskers(grouped, askers, await serviceStates(egress.runtime.lab))
+    : grouped
   const egressed = { blockedHosts, baseImageRegistries: registries, credentialChecks, buildHosts }
   const reported =
     result.kind === 'ready'
@@ -267,7 +269,8 @@ async function bootLab(ctx, input, secrets, egress) {
     return { kind: 'needs_human', reason, candidates, buildHosts: { kind: 'not_built' } }
   }
   if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
-  const baseImages = planBaseImages(model, { root: labRoot, hostRoot: repoDir, secrets: [...prepared.secrets, ...secrets.clerk] })
+  const notShown = [...prepared.secrets, ...secrets.clerk]
+  const baseImages = await planLabBaseImages(engine, model, { root: labRoot, hostRoot: repoDir, secrets: notShown })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)
@@ -328,7 +331,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
-  const boot = { project, before: await containerStops(engine, project) }
+  const before = await containerStops(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
@@ -351,8 +354,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
-  const stopped = await stopForNewStart(lab, override, again, boot.before, sayWaiting)
+  const stopped = await stopForNewStart(lab, override, again, before, sayWaiting)
   if (stopped.kind === 'failed') return failed('start', 'kovo', [], stopped.reason)
+  // After that stop: what the old containers said last is not of this start.
+  const boot = { project, before, since: await engineTime(engine) }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
@@ -401,8 +406,11 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('waiting for the app to answer')
-  const logTail = async service =>
-    boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', service])))
+  const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
+  /** An app that `up` was content with can end just after, refused by a database that is not there yet. */
+  const readyTooEarly = async services => calledReadyTooEarly(engine, {
+    model: full.model, shown, retry: 'then retry', states: await serviceStates(lab), services,
+  })
   const settled = targets.length === 1 ? null : await settleEntry(ctx, engine, kovo.id, project, targets, deadline)
   if (settled?.kind === 'ambiguous')
     return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates, buildHosts: { kind: 'not_built' } }
@@ -416,7 +424,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const failedList = services.map(name => ({ name, healthy: false, logTail: tails.get(name) }))
     const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, failedList, oom.hint)
-    return failed('health', 'compose_file', failedList, hint)
+    const early = await readyTooEarly(failedList)
+    return failed('health', 'compose_file', failedList, early.kind === 'refused' ? early.hint : hint)
   }
   const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
   if (chosen && settled !== null) saveLabEntry(input.home, project, { service, port })
@@ -440,6 +449,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
     const oom = await outOfMemory(service, [tail.join('\n')], boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
+    const early = await readyTooEarly([{ name: service, logTail: tail }])
+    if (early.kind === 'refused') return failed('health', 'compose_file', [{ name: service, healthy: false, logTail: tail }], early.hint)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
 
