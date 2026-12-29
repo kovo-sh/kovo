@@ -11,6 +11,7 @@ export type BrowserCustodyOp =
   | 'capture_sink'
   | 'cookie_mirror'
   | 'event_sink'
+  | 'frame_listen'
   | 'handle_close'
   | 'host_resolve'
   | 'lease_close'

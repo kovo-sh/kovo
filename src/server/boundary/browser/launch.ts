@@ -59,7 +59,20 @@ export interface ChromiumLaunchArgOptions {
    * every other name fails closed to `~NOTFOUND` while allowing the host loopback proxy (`127.0.0.1`).
    */
   pinnedHosts?: ReadonlyMap<string, readonly string[]> | undefined
+  /**
+   * `per_site`: {@link SITE_ISOLATION_FLAG}. Chromium's headless shell shares one process between sites by default. The
+   * pooled scan browser keeps that default: its Mode 1 witnesses read the page's own DevTools session alone, which tells
+   * nothing of a frame in another process.
+   */
+  processes?: 'per_site' | 'chromium_default' | undefined
 }
+
+/**
+ * One process per site. In a shared process, a page that opens a window while a frame of another site starts to load
+ * leaves that frame loading for good (`tests/sign-in-window-frame-loads.test.ts`). A frame of another site is then a
+ * DevTools target of its own: whoever reads a page's session must follow its frames too (`sign-in-listed-hosts.ts`).
+ */
+const SITE_ISOLATION_FLAG = '--site-per-process'
 
 const CHROMIUM_SANDBOX_FAILURE_RE =
   /no usable sandbox|suid sandbox|setuid sandbox|chromium sandboxing failed|crbug\.com\/(?:638180|357670)|failed to move to new namespace|clone_newuser|unprivileged_userns|running as root without --no-sandbox/i
@@ -113,6 +126,9 @@ export function buildChromiumLaunchArgs(options: ChromiumLaunchArgOptions = {}):
     // Playwright detaches from a SharedWorker, so no route would see what one sends, cookies included.
     '--disable-shared-workers',
   ]
+  if (options.processes === 'per_site') {
+    args.push(SITE_ISOLATION_FLAG)
+  }
   if (insecureNoSandbox) {
     args.push('--no-sandbox')
   }
@@ -134,6 +150,7 @@ export function buildPlaywrightChromiumLaunchOptions(
     args: buildChromiumLaunchArgs({
       insecureNoSandbox,
       pinnedHosts: options.pinnedHosts,
+      processes: options.processes,
     }),
   }
 }
@@ -158,20 +175,19 @@ function isSha256Base64(value: string): boolean {
  * Mode 2 cross-site launch: the authoritative hardened options plus `--ignore-certificate-errors-spki-list` pinned to
  * the per-launch ephemeral CA of the host's virtual cross-site origin (`cross-site-proxy.ts`). Every other host keeps
  * full certificate verification (contexts stay `ignoreHTTPSErrors: false`). A plain-HTTP virtual origin (`pin: null`)
- * adds no TLS override. Mode 2 always runs with `--site-per-process` so a cross-site iframe is a real OOPIF.
+ * adds no TLS override. Mode 2 always runs with one process per site so a cross-site iframe is a real OOPIF.
  */
 export function buildCrossSitePlaywrightChromiumLaunchOptions(
   pin: { readonly kind: 'cross_site_ca_spki'; readonly spkiSha256Base64: string } | null,
-  options: ChromiumLaunchArgOptions = {},
+  options: Omit<ChromiumLaunchArgOptions, 'processes'> = {},
 ): PlaywrightChromiumLaunchOptions {
-  const base = buildPlaywrightChromiumLaunchOptions(options)
+  // Full site isolation: every cross-site frame is its own out-of-process target (headless shell defaults it off).
+  const base = buildPlaywrightChromiumLaunchOptions({ ...options, processes: 'per_site' })
   if (pin !== null && !isSha256Base64(pin.spkiSha256Base64))
     throw new Error('cross_site_spki_pin_invalid: expected one base64 SHA-256 SPKI hash')
-  // Full site isolation: every cross-site frame is its own out-of-process target (headless shell defaults it off).
-  const args = [...base.args, '--site-per-process']
   const launch: PlaywrightChromiumLaunchOptions = {
     ...base,
-    args: pin === null ? args : [...args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
+    args: pin === null ? base.args : [...base.args, `${SPKI_ALLOWLIST_FLAG}=${pin.spkiSha256Base64}`],
   }
   pinnedLaunches.add(launch)
   return launch

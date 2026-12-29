@@ -11,13 +11,14 @@
  * - Without cookies: the jar's cookies for the host are deleted right before each request. One request per site is under way
  *   at a time, so that none can take a cookie another one's answer has just set.
  *
- * Whatever the browser does not tell in time (a popup's request, an out-of-process frame's) is refused.
+ * A frame of another site has a process of its own, and its session tells what the page's does not (`sign-in-frame-targets.ts`).
+ * Whatever the browser does not tell in time (a popup's request) is refused.
  */
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { registrableDomain } from '../../public-suffix.ts'
-import type { PlaywrightCdpSession } from '../browser/launch.ts'
+import { followFrameTargets, type SignInTarget } from './sign-in-frame-targets.ts'
 
 /** Whether a CDP `Network.ResourceType` is one a page is made of. */
 function isPagePart(resourceType: string): boolean {
@@ -58,7 +59,8 @@ interface RequestStart {
 
 interface LoadedFile {
   readonly networkId: string
-  whole: boolean
+  /** The session that told its end, which holds its text; null until then. */
+  whole: SignInTarget | null
 }
 
 const withoutFragment = (raw: string): string => {
@@ -104,7 +106,7 @@ function namesAddress(text: string, file: string, address: string): boolean {
 export class ListedHostGate {
   readonly #origins: ReadonlySet<string>
   readonly #timeoutMs: number
-  #session: Pick<PlaywrightCdpSession, 'send'> | null = null
+  #session: SignInTarget | null = null
   /** By loader id. */
   readonly #started = new Map<string, RequestStart>()
   /** By address, the page's own files and what they loaded; the last one of an address stands. */
@@ -123,10 +125,14 @@ export class ListedHostGate {
     return this.#origins.has(url.origin)
   }
 
-  /** Call before the page's `Network` domain is enabled. */
-  attachPage(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): void {
+  /** Call before the page's `Network` domain is enabled, and before it goes anywhere. */
+  async attachPage(session: SignInTarget): Promise<void> {
     if (this.#origins.size === 0) return
     this.#session = session
+    await this.#listen(session)
+  }
+
+  async #listen(session: SignInTarget): Promise<void> {
     session.on('Network.requestWillBeSent', ({ requestId, request, initiator }) => {
       if (!this.#started.has(requestId))
         this.#started.set(requestId, {
@@ -134,12 +140,17 @@ export class ListedHostGate {
           scripted: initiator.stack !== undefined,
           namedIn: initiator.url === undefined ? null : withoutFragment(initiator.url),
         })
-      this.#files.set(withoutFragment(request.url), { networkId: requestId, whole: false })
+      this.#files.set(withoutFragment(request.url), { networkId: requestId, whole: null })
       this.#wake()
     })
     session.on('Network.loadingFinished', ({ requestId }) => {
-      for (const file of this.#files.values()) if (file.networkId === requestId) file.whole = true
+      for (const file of this.#files.values())
+        if (file.networkId === requestId) file.whole = session
       this.#wake()
+    })
+    await followFrameTargets(session, async frame => {
+      await this.#listen(frame)
+      await frame.send('Network.enable')
     })
   }
 
@@ -159,7 +170,7 @@ export class ListedHostGate {
     const start = this.#started.get(networkId)
     if (start === undefined) return UNTOLD
     if (start.scripted) return BY_SCRIPT
-    if (!(await this.#isNamed(session, start))) return UNNAMED
+    if (!(await this.#isNamed(start))) return UNNAMED
     if (!(await this.#takeTurn(requestId, url))) return NO_TURN
     const { cookies } = await session.send('Network.getCookies', { urls: [url.href] })
     for (const { name, domain, path, partitionKey } of cookies)
@@ -176,14 +187,13 @@ export class ListedHostGate {
     this.#underWay.delete(requestId)
   }
 
-  async #isNamed(
-    session: Pick<PlaywrightCdpSession, 'send'>,
-    { namedIn, address }: RequestStart,
-  ): Promise<boolean> {
+  async #isNamed({ namedIn, address }: RequestStart): Promise<boolean> {
     if (namedIn === null) return false
     const file = this.#files.get(namedIn)
-    if (file === undefined || !(await this.#until(() => file.whole, this.#timeoutMs))) return false
-    const { body, base64Encoded } = await session.send('Network.getResponseBody', {
+    if (file === undefined) return false
+    if (!(await this.#until(() => file.whole !== null, this.#timeoutMs))) return false
+    if (file.whole === null) return false
+    const { body, base64Encoded } = await file.whole.send('Network.getResponseBody', {
       requestId: file.networkId,
     })
     const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body

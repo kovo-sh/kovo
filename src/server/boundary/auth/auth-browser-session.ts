@@ -208,7 +208,9 @@ export function browserSessionPorts(p: {
         labVendorUpstreams: new Map(),
         onDenied: undefined,
       }),
-    launch: pins => launch(buildPlaywrightChromiumLaunchOptions({ pinnedHosts: pins })),
+    // The app's page may open a window while a frame of another site loads, here as in a scripted sign-in.
+    launch: pins =>
+      launch(buildPlaywrightChromiumLaunchOptions({ pinnedHosts: pins, processes: 'per_site' })),
     guard: async context => {
       await installBrowserContextEgressGuards(context, {
         blockedReason: `Blocked by Kovo browser session ${interactive ? 'policy' : 'scope'}.`,
