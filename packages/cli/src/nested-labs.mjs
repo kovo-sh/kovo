@@ -285,8 +285,8 @@ export async function mayRunHere(ctx, engine, home, repo) {
 
 /** Why Kovo does not start the lab of a path that leads elsewhere now. @param {string} repo @param {import('./lab-folders.mjs').LedElsewhere} led */
 export const elsewhereText = (repo, { then, now }) =>
-  `Kovo does not start the lab of ${repo}: that path leads to ${now} now, and led ` +
-  `${then === null ? 'to another folder' : `to ${then}`} when the lab was last started. The data and the results of this lab belong to ` +
+  `Kovo does not start the lab of ${repo}: that path leads to ${now} now, and led to ` +
+  `${then} when the lab was last started. The data and the results of this lab belong to ` +
   'the app it was started with. Put the folder back, or name the other folder itself.'
 
 /** The command that names the other folder; none when nothing is there. @param {Pick<Ctx, 'platform'>} ctx @param {string} now */

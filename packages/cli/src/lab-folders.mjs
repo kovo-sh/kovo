@@ -15,7 +15,7 @@
 //                              its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord } from './lab-record.mjs'
@@ -150,12 +150,11 @@ function leadsTo(path) {
 /** @param {string} a @param {string} b both with every link followed */
 const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b, a, process.platform)
 
-/** @typedef {{ then: string | null, now: string }} LedElsewhere real paths; `then` is null when an older Kovo did not write it down */
+/** @typedef {{ then: string, now: string }} LedElsewhere real paths */
 
 /**
  * Where the path of the lab leads now, when that is not where it led at the last start; else null. A folder that was made anew at the
- * same real path is none of these ({@link hasOtherFolder}). Without the real path of the last start, a path counts that is itself a link
- * to another folder now.
+ * same real path is none of these ({@link hasOtherFolder}). Null too when the last start did not write its real path down.
  * @param {string} home @param {string} project @param {string} repo @returns {LedElsewhere | null}
  */
 export function ledElsewhere(home, project, repo) {
@@ -164,9 +163,7 @@ export function ledElsewhere(home, project, repo) {
   const now = leadsTo(repo)
   if (now === null) return null
   const then = JSON.parse(readFileSync(path, 'utf8')).real ?? null
-  if (then !== null) return isSamePath(then, now) ? null : { then, now }
-  const isLink = lstatSync(repo, { throwIfNoEntry: false })?.isSymbolicLink() === true
-  return isLink && hasOtherFolder(home, project, repo) ? { then, now } : null
+  return then === null || isSamePath(then, now) ? null : { then, now }
 }
 
 /**

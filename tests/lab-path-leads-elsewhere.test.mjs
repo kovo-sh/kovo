@@ -264,29 +264,54 @@ test('a link that leads nowhere is named too, without a command for that place',
   assert.deepEqual(refused.envelope.remediation, [])
 })
 
-test('a start that did not write down the real path: only a folder that is itself a link now counts', async t => {
-  const pc = await finished(t)
+test('a start that did not write down the real path refuses nothing, and the next start writes it down', async t => {
+  // The app was always named through a link.
+  const pc = await finished(t, {
+    prepare: top => {
+      mkdirSync(join(top, 'code'))
+      mkdirSync(join(top, 'clone'))
+      symlinkSync(join(top, 'clone'), join(top, 'code/shop'))
+    },
+  })
+  const [clone, other] = [join(pc.top, 'clone'), join(pc.top, 'other')]
   const started = join(pc.home, 'labs', `${pc.project}.started-in`)
-  const forget = () => {
+  const forget = (from, instead) => {
     const { real, ...mark } = JSON.parse(readFileSync(started, 'utf8'))
-    assert.equal(real, pc.shop)
-    writeFileSync(started, JSON.stringify(mark))
+    assert.equal(real, from)
+    writeFileSync(started, JSON.stringify({ ...mark, ...instead }))
   }
-  forget()
-  const other = join(pc.top, 'other')
+  const starts = async (to, ...more) => {
+    const answer = await boot(pc, ...more)
+    assert.equal(answer.envelope.status, 'ok', answer.stdout)
+    assert.deepEqual(pc.starts.splice(0), [['boot', pc.shop]])
+    assert.equal(JSON.parse(readFileSync(started, 'utf8')).real, to)
+  }
+  // The folder is made anew at the same target, as by a fresh clone. The link never changed.
+  for (const [at, [instead, ...more]] of [[{}], [{}, '--force'], [{ real: null }]].entries()) {
+    forget(clone, instead)
+    renameSync(clone, `${clone}-before-${at}`)
+    writeLab(clone)
+    await starts(clone, ...more)
+  }
+  // Nothing says whether the link led to another folder before.
+  forget(clone, {})
   writeLab(other)
-  renameSync(pc.shop, `${pc.shop}-before`)
+  unlinkSync(pc.shop)
   symlinkSync(other, pc.shop)
-  const refused = await boot(pc)
-  saysElsewhere(pc, refused, 'lab_boot_failed', { from: null, to: other })
-  assert.match(refused.data.message, /and led to another folder when the lab was last started/)
+  await starts(other)
 
-  // The link is above the folder: nothing says whether it was there.
+  // The lab has started: from here on, Kovo knows where the path led.
+  unlinkSync(pc.shop)
+  symlinkSync(clone, pc.shop)
+  saysElsewhere(pc, await boot(pc), 'lab_boot_failed', { from: other, to: clone })
+
+  // The same with a link above the folder.
+  forget(other, {})
   unlinkSync(pc.shop)
   renameSync(dirname(pc.shop), join(pc.top, 'disk'))
   symlinkSync(join(pc.top, 'disk'), dirname(pc.shop))
   writeLab(pc.shop)
-  assert.equal((await boot(pc)).envelope.status, 'ok')
+  await starts(join(pc.top, 'disk/shop'))
   // Without any record of a start there is nothing to compare.
   rmSync(started)
   assert.equal(ledElsewhere(pc.home, pc.project, pc.shop), null)
