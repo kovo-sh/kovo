@@ -213,7 +213,7 @@ describe('a round without kovo.sync runs its blocks on one fork', () => {
   const WRITES = ['alice', 'alice', 'bob', 'bob'].map(user => `${user} PUT /fixture-a/settings`)
 
   for (const [twin, rounds, verdict] of [
-    ['vulnerable', 2, [true, 'kernel_confirmed']],
+    ['vulnerable', 1, [true, 'kernel_confirmed']],
     ['clean', 1, [false, 'effect_policy_open']],
   ] as const)
     it(`authorization round (${twin} twin): ${verdict[1]}`, async t => {

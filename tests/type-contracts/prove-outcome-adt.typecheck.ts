@@ -20,7 +20,7 @@ export const okCode: RegisteredRejectCode = code
 export const rawCode: RegisteredRejectCode = rawString
 export const widened: string = code
 
-// --- confirmed: only with its host-minted 2-round receipt id ---
+// --- confirmed: only with its host-minted receipt id ---
 export const okConfirmed: RegisteredProofScriptOutcome = {
   kind: 'confirmed',
   oracle: 'tenancy_canary',
@@ -36,8 +36,14 @@ export const receiptless: RegisteredProofScriptOutcome = {
 export const roundOneConfirmed: RegisteredProofScriptOutcome = {
   kind: 'confirmed',
   oracle: 'tenancy_canary',
-  // @ts-expect-error a confirmation settles only after Round 2
   round: 1,
+  receiptId: 'run:1',
+}
+export const roundThreeConfirmed: RegisteredProofScriptOutcome = {
+  kind: 'confirmed',
+  oracle: 'tenancy_canary',
+  // @ts-expect-error a proof has at most two rounds
+  round: 3,
   receiptId: 'run:1',
 }
 

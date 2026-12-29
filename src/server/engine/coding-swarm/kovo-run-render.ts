@@ -23,6 +23,7 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
+import { confirmingRound } from './seam-receipt-identity.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReplayState, ReplayView } from './run-replay-store.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -560,9 +561,9 @@ export function renderProveRun(
   }
 }
 
-/** The Round-2 mode a confirmed receipt recorded (`null`: none; a rejection carries no receipt). */
+/** The mode the confirming round's receipt recorded (`null`: none; a rejection carries no receipt). */
 function receiptModeOf(out: ProofScriptOutcome): string | null {
-  const mode = (out.receipt?.['round2'] as { mode?: unknown } | null | undefined)?.mode
+  const mode = confirmingRound(out)?.['mode']
   return typeof mode === 'string' ? mode : null
 }
 

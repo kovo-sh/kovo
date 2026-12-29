@@ -412,7 +412,7 @@ describe('a kvm_snapshot host', () => {
     const kvm = kvmHost(t, 'restore')
     const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
     assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
-    for (const need of [FRESH_STATE, ROUND_TWO] as const) {
+    for (const need of [FRESH_STATE, FRESH_STATE] as const) {
       const out = await lab.port.fork(signal(), need)
       const fork = out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
       assert.equal(fork.entropy.kind, 'independent_boot')
@@ -433,8 +433,9 @@ describe('a cold_docker_only host', () => {
     assert.equal(count('explore_reused'), 0, 'reported, and zero')
     const out = await prove()
     assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.round, 1, 'an attested container boot decides alone')
     assert.equal(count('r1_snapshot_clone'), undefined)
-    assert.equal(count('r2_independent_boot'), 1)
+    assert.equal(count('r2_independent_boot'), undefined)
     assert.equal(cold.calls.vm, 0, 'no VM was started, or tried')
     assert.deepEqual(why, [{ by: 1, runId: RUN, detail: 'kvm_absent: /dev/kvm' }])
     await lab.router.disposeRun(RUN)

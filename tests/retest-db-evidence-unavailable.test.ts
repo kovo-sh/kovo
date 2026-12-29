@@ -249,8 +249,8 @@ describe('a DB-confirmed finding retested with no lab DB', () => {
     const { out, dump, artifact } = await proveOn(t, { patched: false }, HIDDEN_WRITE, {
       personas: PERSONAS,
     })
-    for (const round of ['round1', 'round2'])
-      assert.equal((out.receipt?.[round] as { plane?: string }).plane, 'db_row_diff', dump)
+    assert.equal((out.receipt?.round1 as { plane?: string }).plane, 'db_row_diff', dump)
+    assert.equal(out.receipt?.round2, null, dump)
     assert.deepEqual(artifact.confirmingLabPlanes, ['db_snapshots'])
     const open = await retest(t, artifact, PERSONAS)
     assert.deepEqual(
@@ -340,11 +340,10 @@ test('the AuthZ lane names the DB plane of a confirmed row-diff claim, and none 
   const read = await proveOn(t, { patched: false }, SERVED_READ, { personas: PAIR, kernel })
   const write = await proveOn(t, { patched: false }, REFUSED_WRITE, { personas: PERSONAS, kernel })
   assert.ok(claims.includes('canary_disclosure') && claims.includes('db_row_diff'), String(claims))
-  for (const round of ['round1', 'round2']) {
-    const [wire, db] = [read, write].map(p => p.out.receipt?.[round] as Record<string, unknown>)
-    assert.deepEqual([wire?.oracle, wire?.plane], ['authz_effect', undefined], read.dump)
-    assert.deepEqual([db?.oracle, db?.plane], ['authz_effect', 'db_row_diff'], write.dump)
-  }
+  const [wire, db] = [read, write].map(p => p.out.receipt?.round1 as Record<string, unknown>)
+  assert.deepEqual([wire?.oracle, wire?.plane], ['authz_effect', undefined], read.dump)
+  assert.deepEqual([db?.oracle, db?.plane], ['authz_effect', 'db_row_diff'], write.dump)
+  for (const { out, dump } of [read, write]) assert.equal(out.receipt?.round2, null, dump)
   assert.deepEqual(write.artifact.confirmingLabPlanes, ['db_snapshots'])
 })
 

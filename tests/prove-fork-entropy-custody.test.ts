@@ -303,7 +303,8 @@ describe('a round that needs a host-bound sensor', () => {
     const script = `${MINT}\n${SEQUENTIAL}`
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.deepEqual(needs, [HOST_BOUND, ROUND_TWO])
+    assert.equal(out.round, 1, 'an attested independent boot decides alone')
+    assert.deepEqual(needs, [HOST_BOUND])
     assert.equal(count('independent_boot_replay'), 0)
   })
 
@@ -311,7 +312,8 @@ describe('a round that needs a host-bound sensor', () => {
     const script = replaced(SEQUENTIAL, COMMIT, `${MINT}\n${COMMIT}`)
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.deepEqual(needs, [FRESH, HOST_BOUND, ROUND_TWO])
+    assert.equal(out.round, 1, 'an attested independent boot decides alone')
+    assert.deepEqual(needs, [FRESH, HOST_BOUND])
     assert.equal(count('independent_boot_replay'), 1)
     assert.equal(count('clone_lineage_diverged'), 0)
   })

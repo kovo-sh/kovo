@@ -688,7 +688,8 @@ const preflightAndErrors = (): readonly string[] =>
 const verdictAndSettlement = (): readonly string[] =>
   prose(
     'The script never confirms. After the script ends the host settles each round from the recorded wire (controls,',
-    'replays, the pure confirmation kernel); a confirmation needs both rounds to settle independently.',
+    'replays, the pure confirmation kernel). Round 1 can confirm alone on its own fresh target copy; otherwise both',
+    'rounds must settle independently.',
     '',
     'Order per round: script -> host settlement -> host replays -> `afterEach` cleanups (LIFO). The blocks fill',
     'the settlement slots (`probe`, `control`, or one named by `kovo.control`); `--dry-run` lists the roles needed.',
