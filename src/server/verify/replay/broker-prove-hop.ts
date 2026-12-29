@@ -58,6 +58,7 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
+import { recordFactResponseBinary } from '../fact-response-custody.ts'
 
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
@@ -261,6 +262,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
   })
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).
   recordFactCredentialCustody(fact, credentialCustodySnapshotOf(res))
+  if (res.rawResponseBodyBase64 !== undefined) recordFactResponseBinary(fact)
   const scriptView: RuntimeHttpResponse = {
     status: res.status,
     headers: { ...view.headers, ...mark, [EXCHANGE_ID_HEADER]: hop.exchangeId },

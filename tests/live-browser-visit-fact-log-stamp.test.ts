@@ -11,6 +11,7 @@ import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transpo
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 
 const ORIGIN = 'http://app.local'
@@ -130,4 +131,21 @@ test('a hop with an absent or clipped request-body projection is never a host fa
   )
   assert.equal(factLog.getExchange(anon)?.actor, null)
   assert.equal(recorder.dropped, 2)
+})
+
+test('a binary visit is stamped as binary custody; a text one is not', () => {
+  const factLog = new HostFactLog()
+  let n = 0
+  const recorder = createBrowserVisitRecorder({
+    grant,
+    count: () => undefined,
+    factLog,
+    persist: () => `ex_${(n += 1)}`,
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
+  })
+  const bytes = Buffer.from([0x1f, 0x8b, 0x08, 0xff]).toString('base64')
+  const binary = recorder.record(tapped(visit('owner', 200, { rawResponseBodyBase64: bytes })), null)
+  const text = recorder.record(tapped(visit('owner', 200)), null)
+  const stamped = [binary, text].map(id => isFactResponseBinary(factLog.getExchange(id)!))
+  assert.deepEqual(stamped, [true, false])
 })

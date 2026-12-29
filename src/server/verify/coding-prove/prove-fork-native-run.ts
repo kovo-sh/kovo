@@ -8,16 +8,29 @@
  * a request carrying one is unreadable. So is any other text the log masked (`?[redacted]`, an `apikey` header): the value
  * under the mask may be the one that travelled, and a foreign answer with a masked value keeps its hop. A value also
  * travels inside a longer one (`v1.<link>`, a base64 pair), so the comparison runs both ways: a sent value inside an
- * answer, and an answered token inside a request. No token shape excuses a hop: a letters-only code reads like a word, so
- * any answered run inside a value the request presents keeps it, and shape only decides whether a mere name in the
- * request (a JSON or query key) may be one. A live-target hop, a hop no dispatch attests and an unreadable request
+ * answer, and an answered token inside a request. No token shape excuses a value: a letters-only code reads like a word, so
+ * any answered run inside a value the request presents keeps its hop. A JSON key is the app's schema, and `true`, `false`
+ * and `null` are its grammar: a key counts only when its shape is no word's, a literal never. An answer the host did not
+ * read whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too. A live-target hop, a hop no dispatch attests and an unreadable request
  * set nothing aside, so the kernel's own run vetoes keep judging them.
  */
 import { REDACTION_SENTINEL_RE } from '../../boundary/custody/derived.ts'
 import { isOpaqueDerivedTokenValue } from '../../boundary/custody/derived-needle-gate.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import {
+  orderedJsonReading,
+  parseWireJsonText,
+  type WireJsonNode,
+} from '../../core/json/wire-json.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import {
+  assessEnvelopeCompleteness,
+  contentBody,
+  frameResponseWireBody,
+} from '../../kernel/evidence-view/wire-completeness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import {
   canaryByteForms,
@@ -29,6 +42,7 @@ import { extractRequestAddressSurface } from '../../kernel/support/object-addres
 import { foldRequestHeaders, type AddressSlot } from '../../kernel/support/object-address-planes.ts'
 import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
 import { onForeignFork } from '../../kernel/support/tenancy-foreign-fork.ts'
+import { isFactResponseBinary } from '../fact-response-custody.ts'
 import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 import { universeStampOf } from './prove-prior-run-grants.ts'
 
@@ -69,7 +83,7 @@ function carriesScriptCredential(f: Fact, attestedAuthHeaders: readonly string[]
 
 /** What one readable request sent, host-supplied credentials aside. */
 export interface Sent {
-  /** Every whole slot value. */
+  /** Every whole slot value; a JSON `true`, `false`, `null`, `{}` or `[]` is grammar, never a value. */
   readonly values: ReadonlySet<string>
   /** Every raw plane as sent, the headers no address slot reads (a request id) included. */
   readonly raw: string
@@ -82,7 +96,7 @@ export interface Sent {
 /** What one slot presents. A name over no value of its own (`?<code>`, `{"<code>":true}`) is itself presented. */
 function presentedIn({ carrier, exact, valueType }: AddressSlot): readonly string[] {
   if (exact !== '' && valueType !== 'json_literal') return [exact]
-  if (carrier.plane === 'body_json') return [exact, carrier.slotPath]
+  if (carrier.plane === 'body_json') return [carrier.slotPath]
   return carrier.plane === 'query' || carrier.plane === 'form' ? [carrier.foldedKey] : [exact]
 }
 
@@ -98,7 +112,9 @@ export function sentBy(f: Fact): Sent | null {
     body: f.rawRequestBody,
   })
   if (surface.kind === 'undecidable') return null
-  const values = new Set(surface.slots.map(s => s.exact).filter(v => v !== ''))
+  const values = new Set(
+    surface.slots.flatMap(s => (s.exact === '' || s.valueType === 'json_literal' ? [] : [s.exact])),
+  )
   if (surface.slots.some(s => s.carrier.plane !== 'header' && hidesValue(s.exact))) return null
   const raw = [...surface.rawPlanes, ...Object.values(f.requestHeaders ?? {})].join('\n')
   // No address slot reads these headers; the client stack's own say nothing the hop that answered did not send too.
@@ -115,6 +131,34 @@ const handsCredential = (f: Fact): boolean =>
   Object.keys(f.responseHeaders ?? {}).some(h =>
     ['set-cookie', ...CREDENTIAL_HEADERS].includes(h.trim().toLowerCase()),
   )
+
+/** Whether the host's own framing reads `f`'s answer as cut: a length it disagrees with, an interim status, a blind `304`. */
+function framedAsCut(f: Fact, status: number): boolean {
+  const frame = {
+    ...{ method: f.method.toUpperCase(), status, target: f.pathAndQuery },
+    requestHeaders: f.requestHeaders === null ? null : Object.entries(f.requestHeaders),
+    responseHeaders: Object.entries(f.responseHeaders),
+  }
+  const framed = frameResponseWireBody(f.rawResponseBody, undefined, frame, false)
+  return assessEnvelopeCompleteness(contentBody(framed)).kind === 'truncated'
+}
+
+/** `f`'s recorded answer may miss a value the target sent: masked, cut, binary, lossy or ambiguous. */
+export function losesValue(f: Fact): boolean {
+  const body = f.rawResponseBody ?? ''
+  return (
+    f.status === null ||
+    hidesValue(answered(f)) ||
+    carriesBrokerCutMark(f.responseHeaders) ||
+    framedAsCut(f, f.status) ||
+    isFactResponseBinary(f) ||
+    decodeRecordedBody(body).kind !== 'text' ||
+    body.includes('\ufffd') ||
+    parseWireJsonText(body).kind === 'duplicate_key'
+  )
+}
+/** No reading of `f`'s answer shows all it handed over: it hands out a credential, or the host lost part of it. */
+const isUnreadableAnswer = (f: Fact): boolean => handsCredential(f) || losesValue(f)
 
 /** A shorter opaque run sits inside unrelated names and ids by chance; the tenancy relay scan's token floor. */
 const MIN_TOKEN_CHARS = 6
@@ -134,36 +178,73 @@ interface AnsweredToken {
 interface Answer {
   readonly f: Fact
   readonly own: Sent | null
-  readonly text: string
+  readonly valueText: string
   /** What the hop answered and did not send. */
   readonly tokens: readonly AnsweredToken[]
 }
 
-/** The runs of `text`: letters and digits, and whole codes grouped by `-`, `.`, `_` or `~`. */
+/** What an answered text says, its JSON grammar aside. */
+interface AnswerSurface {
+  /** Every string and number it holds, one a line; a text that is no JSON, whole. */
+  readonly valueText: string
+  /** The JSON object keys no word's shape explains: an id or a code used as one. */
+  readonly opaqueKeys: readonly string[]
+}
+
+const isOpaqueToken = (t: string): boolean =>
+  t.length >= MIN_TOKEN_CHARS && isOpaqueDerivedTokenValue(t)
+
+function surfaceOf(text: string): AnswerSurface {
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique') return { valueText: text, opaqueKeys: [] }
+  // A numeral a double loses counts as its wire text and as the double a client reads it as.
+  const values: string[] = [...wire.exactNumerals.values()]
+  const opaqueKeys: string[] = []
+  const open: WireJsonNode[] = [orderedJsonReading(wire)]
+  for (const node of open) {
+    if (typeof node === 'string' || typeof node === 'number') values.push(String(node))
+    else if (node === null || typeof node === 'boolean') continue
+    else if ('members' in node)
+      for (const [key, value] of node.members) {
+        if (isOpaqueToken(key)) opaqueKeys.push(key)
+        open.push(value)
+      }
+    else for (const item of node) open.push(item)
+  }
+  return { valueText: values.join('\n'), opaqueKeys }
+}
+
+/**
+ * The runs of `text`: letters and digits, and whole codes grouped by `-`, `.`, `_` or `~`. A backslash is read both as an
+ * escape of raw text and, doubled, as itself, which is what it is in a decoded value.
+ */
 function runsOf(text: string): ReadonlySet<string> {
-  return new Set([
-    // @syntactic-regex: lexer RFC 4648 §4 letters and digits, RFC 8259 §7 escapes — token boundaries only
-    ...text.split(/(?:\\u[0-9A-Fa-f]{4}|\\.|[^A-Za-z0-9])+/),
-    // @syntactic-regex: lexer RFC 3986 §2.3 unreserved characters, RFC 8259 §7 escapes — token boundaries only
-    ...text.split(/(?:\\u[0-9A-Fa-f]{4}|\\.|[^A-Za-z0-9._~-])+/),
-  ])
+  return new Set(
+    [text, text.replaceAll('\\', '\\\\')].flatMap(t => [
+      // @syntactic-regex: lexer RFC 4648 §4 letters and digits, RFC 8259 §7 escapes — token boundaries only
+      ...t.split(/(?:\\u[0-9A-Fa-f]{4}|\\.|[^A-Za-z0-9])+/),
+      // @syntactic-regex: lexer RFC 3986 §2.3 unreserved characters, RFC 8259 §7 escapes — token boundaries only
+      ...t.split(/(?:\\u[0-9A-Fa-f]{4}|\\.|[^A-Za-z0-9._~-])+/),
+    ]),
+  )
 }
 
 /** A 20th / 21st century year stands in every `Date`: enumerable, so presenting it proves no handover (as in the kernel). */
 const isYear = (t: string): boolean =>
   t.length === 4 && (t.startsWith('19') || t.startsWith('20')) && Number.isInteger(Number(t))
 
-/** Each run of `text` that `known` (a byte view) does not hold: an opaque one in any form, any other as a run of its own. */
-export function newTokens(text: string, known: string): readonly AnsweredToken[] {
-  const knownRuns = new Set([HOST_DRAW_NAME, ...runsOf(known)])
-  return [...runsOf(text)]
-    .filter(t => t.length >= MIN_RUN_CHARS && !isYear(t) && !knownRuns.has(t.toLowerCase()))
-    .map(t => ({
-      forms: canaryByteForms(t),
-      opaque: t.length >= MIN_TOKEN_CHARS && isOpaqueDerivedTokenValue(t),
-    }))
-    .filter(({ forms, opaque }) => !opaque || !forms.some(form => known.includes(form)))
+/** The tokens of a surface that `known` (a byte view) holds in no form: the very test {@link composedAround} makes. */
+function tokensOf({ valueText, opaqueKeys }: AnswerSurface, known: string): AnsweredToken[] {
+  const keyRuns = opaqueKeys.flatMap(key => [key, ...runsOf(key)]).filter(isOpaqueToken)
+  return [...new Set([...runsOf(valueText), ...keyRuns])]
+    .filter(t => t.length >= MIN_RUN_CHARS && !isYear(t) && t.toLowerCase() !== HOST_DRAW_NAME)
+    .map(t => ({ forms: canaryByteForms(t), opaque: isOpaqueToken(t) }))
+    .filter(({ forms }) => !forms.some(form => known.includes(form)))
 }
+
+/** What `text` says that `known` (a byte view) does not hold. */
+export const newTokens = (text: string, known: string): readonly AnsweredToken[] =>
+  tokensOf(surfaceOf(text), known)
 
 /** `sent` holds one of `tokens`, alone or inside a longer value. */
 export const composedAround = (
@@ -176,18 +257,20 @@ export const composedAround = (
 
 function answerOf(f: Fact): Answer {
   const own = sentBy(f)
-  const text = answered(f)
-  return { f, own, text, tokens: newTokens(text, own?.view ?? '') }
+  const body = surfaceOf(f.rawResponseBody ?? '')
+  const valueText = [body.valueText, ...Object.values(f.responseHeaders)].join('\n')
+  const tokens = tokensOf({ ...body, valueText }, own?.view ?? '')
+  return { f, own, valueText, tokens }
 }
 
 /** `sent` repeats a value of the answer: whole or cut out of it, or composed around one of its tokens. */
-const repeats = (sent: Sent, { own, text, tokens }: Answer): boolean =>
-  [...sent.values].some(v => !own?.values.has(v) && carriesCanaryBytes(text, v)) ||
+const repeats = (sent: Sent, { own, valueText, tokens }: Answer): boolean =>
+  [...sent.values].some(v => !own?.values.has(v) && carriesCanaryBytes(valueText, v)) ||
   composedAround(sent, tokens)
 
 /** The foreign hops whose answer may have reached the round. */
 function reaching(foreign: readonly Fact[], round: readonly Fact[]): ReadonlySet<Fact> {
-  const kept = new Set<Fact>(foreign.filter(f => handsCredential(f) || hidesValue(answered(f))))
+  const kept = new Set<Fact>(foreign.filter(isUnreadableAnswer))
   const answers = foreign.filter(f => !kept.has(f)).map(answerOf)
   // A `Set` iterates members added while it is walked, so a relay through several foreign hops is followed whole.
   const sources = new Set<Fact>([...round, ...kept])
