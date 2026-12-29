@@ -9,9 +9,10 @@
  * never printed, stored, or hashed into the manifest.
  *
  * Firewall (fail-closed, one predicate `isHeldOutRepo`): a repo is held out when it is not in the manifest,
- * sits in a `held_out_*` cohort, or is the clean twin of a held-out repo (a vulnerable / clean-twin pair is
- * split as ONE unit: the twin inherits its member's held-out status and `wasHeldOut` provenance; twins of
- * twins are refused). `graduated_eval` repos and any repo with `wasHeldOut` provenance stay held out (sealed),
+ * sits in a `held_out_*` cohort, or is the clean twin of a held-out repo (a vulnerable member and all its clean
+ * twins are split as ONE unit: the twin inherits its member's held-out status and `wasHeldOut` provenance, and
+ * one sealed twin holds out the member and every sibling twin; twins of twins are refused). `graduated_eval`
+ * repos and any repo with `wasHeldOut` provenance stay held out (sealed),
  * and so do their twins. Run labels resolve through `resolveLabelCohort`: an unmatched or ambiguous label is
  * held out. Offline code-review audits (gap-analysis / fix-diff authoring) refuse every held-out repo; a
  * held-out repo can only be promoted to
@@ -229,16 +230,17 @@ export function pinCohort(manifest, rawSlug, cohort) {
 /**
  * THE authoritative held-out predicate (fail-closed): unknown repos, sealed repos (`held_out_*`, ever held out
  * via `wasHeldOut`, or `graduated_eval`), clean twins whose vulnerable member is sealed, unknown, or itself a
- * twin, and vulnerable members with a sealed twin (a pair is ONE unit) are all held out.
+ * twin, and every repo in a group (a vulnerable member plus all its clean twins, ONE unit) with a sealed twin
+ * are all held out.
  */
 export function isHeldOutRepo(manifest, rawSlug) {
   const slug = normalizeSlug(rawSlug)
   const entry = repoEntry(manifest, slug)
   if (!entry || isSealed(entry)) return true
-  if (!('cleanTwinOf' in entry))
-    return Object.values(manifest.repos).some(t => t.cleanTwinOf === slug && isSealed(t))
-  const member = repoEntry(manifest, entry.cleanTwinOf)
-  return !member || 'cleanTwinOf' in member || isSealed(member)
+  const memberSlug = 'cleanTwinOf' in entry ? entry.cleanTwinOf : slug
+  const member = repoEntry(manifest, memberSlug)
+  if (!member || 'cleanTwinOf' in member || isSealed(member)) return true
+  return Object.values(manifest.repos).some(t => t.cleanTwinOf === memberSlug && isSealed(t))
 }
 
 /** Known exclusions for admission checks that also handle targets outside the OSS corpus. */
