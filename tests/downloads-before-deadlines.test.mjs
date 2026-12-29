@@ -31,7 +31,10 @@ const TIMED_OUT = failed('dial tcp 192.0.2.1:443: i/o timeout')
  * {@link DOWNLOAD_MS}; `broken`: how many of its downloads end in a broken connection first; `gateIn` and `appIn`: how long the build
  * gate and the app take to start; `consentMs`: how long Kovo takes to turn local labs on, null when they are on.
  */
-async function boot(t, { build = false, slow = '', broken = 0, gateIn = 0, appIn = 0, consentMs = null }) {
+async function boot(
+  t,
+  { build = false, slow = '', broken = 0, gateIn = 0, appIn = 0, consentMs = null },
+) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-deadlines-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'app-a')
@@ -53,16 +56,20 @@ async function boot(t, { build = false, slow = '', broken = 0, gateIn = 0, appIn
     compose: async args => {
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('up')) state.upAt = state.now
-      if (args.includes('ps')) return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (args.includes('ps'))
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return ok()
     },
     docker: async args => {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
-      if (cmd.includes('.Config.Env')) return ok(state.consented ? '["KOVO_ALLOW_LOCAL_LAB=1"]\n' : '[]\n')
+      if (cmd.includes('.Config.Env'))
+        return ok(state.consented ? '["KOVO_ALLOW_LOCAL_LAB=1"]\n' : '[]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node')
-        return state.now - state.upAt - (consentMs ?? 0) >= appIn ? ok('200\n') : failed('ECONNREFUSED')
+        return state.now - state.upAt - (consentMs ?? 0) >= appIn
+          ? ok('200\n')
+          : failed('ECONNREFUSED')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()
     },
@@ -88,7 +95,8 @@ async function boot(t, { build = false, slow = '', broken = 0, gateIn = 0, appIn
         here.add(image)
         return ok()
       }
-      if (args[0] === 'logs' && args[1].endsWith('-build') && state.now - state.gateAt < gateIn) return ok()
+      if (args[0] === 'logs' && args[1].endsWith('-build') && state.now - state.gateAt < gateIn)
+        return ok()
       return fakes.docker(args, options)
     },
   }
@@ -154,7 +162,12 @@ test('images that Kovo downloads to turn local labs on use up none of the time o
 
 test('a restart downloads the Supabase images that are gone before the time of the app starts', async t => {
   const gone = new Set()
-  const { restore, state, repo, home } = await booted(t, MANIFEST, undefined, image => !gone.has(image))
+  const { restore, state, repo, home } = await booted(
+    t,
+    MANIFEST,
+    undefined,
+    image => !gone.has(image),
+  )
   // Booted by an older Kovo, which pinned another version: that one is what the restart runs.
   const project = labProjectName(repo)
   const record = readLabRecord(home, project)
@@ -183,14 +196,42 @@ test('a server that comes back after a long download has all its time to answer'
       startedAt = now
       return { kind: 'enabled' }
     },
-    checkHealth: async () => (now - startedAt >= 60_000 ? { ok: true, status: 200 } : { ok: false, error: 'ECONNREFUSED' }),
+    checkHealth: async () =>
+      now - startedAt >= 60_000 ? { ok: true, status: 200 } : { ok: false, error: 'ECONNREFUSED' },
     labBoot: async (_ctx, input) => {
       enabled = await input.enableLocalLab()
-      return { kind: 'failed', stage: 'start', fixBy: 'kovo', services: [], hint: 'stopped here', fixes: [] }
+      return {
+        kind: 'failed',
+        stage: 'start',
+        fixBy: 'kovo',
+        services: [],
+        hint: 'stopped here',
+        fixes: [],
+      }
     },
   }
-  const ctx = { platform: 'linux', env: {}, homedir: h.home, now: () => now, sleep: async ms => void (now += ms) }
-  const task = { kind: 'lab_boot', repo: h.repo, composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: null }
-  await runJobTask(ctx, h.home, 'lab-app-a', { ...task, learnBuildHosts: false, force: false }, deps, 0)
+  const ctx = {
+    platform: 'linux',
+    env: {},
+    homedir: h.home,
+    now: () => now,
+    sleep: async ms => void (now += ms),
+  }
+  const task = {
+    kind: 'lab_boot',
+    repo: h.repo,
+    composeFile: LAB_COMPOSE_FILE,
+    service: null,
+    port: null,
+    projectId: null,
+  }
+  await runJobTask(
+    ctx,
+    h.home,
+    'lab-app-a',
+    { ...task, learnBuildHosts: false, force: false },
+    deps,
+    0,
+  )
   assert.deepEqual(enabled, { kind: 'enabled' })
 })

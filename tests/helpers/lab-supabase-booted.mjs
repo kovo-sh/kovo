@@ -44,7 +44,17 @@ export async function booted(
     services: { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } },
     networks: { default: { name: `${labProjectName(repo)}_default` } },
   }
-  const state = { tamper: a => a, asked: 0, verbs: [], calls: [], steps: [], pulled: [], pullMs: 0, startsIn: 0, upAt: 0 }
+  const state = {
+    tamper: a => a,
+    asked: 0,
+    verbs: [],
+    calls: [],
+    steps: [],
+    pulled: [],
+    pullMs: 0,
+    startsIn: 0,
+    upAt: 0,
+  }
   let now = 0
   const own = {
     kovoProject: 'kovo',
