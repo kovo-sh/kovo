@@ -1,6 +1,6 @@
 /**
  * An app that is slow is not a broken one: each answer of a sign-in check has 20 seconds, and the check as a whole has no limit.
- * The first answer that does not come in time ends it, and the message names that request. `kovo persona test` says meanwhile how
+ * The first answer that does not come in time ends it, and the message names that request; nothing of that check is remembered. `kovo persona test` says meanwhile how
  * far the check is, and `--json` stays one envelope.
  * Loopback apps on a fake clock that moves only while the event loop turns: nothing waits for real.
  */
@@ -67,8 +67,9 @@ function startFakeClock(t: TestContext) {
 async function slowApp(t: TestContext, needs: (n: number) => number | null) {
   const asked: number[] = []
   let signIns = 0
+  let sessionLives = true
   const isAccount = ({ headers: { authorization, cookie } }: IncomingMessage) =>
-    authorization === `Bearer ${TOKEN}` || cookie === 'sid=Kp3xV9rTq2LmZ8wB'
+    authorization === `Bearer ${TOKEN}` || (sessionLives && cookie === 'sid=Kp3xV9rTq2LmZ8wB')
   const { origin } = await listenDisposable(t, async (req, res) => {
     for await (const _chunk of req);
     asked.push(Date.now())
@@ -88,7 +89,10 @@ async function slowApp(t: TestContext, needs: (n: number) => number | null) {
   })
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {
-      signedIn: async () => void (signIns += 1),
+      signedIn: async () => {
+        signIns += 1
+        sessionLives = true
+      },
       cookies: [{ name: 'sid', value: 'Kp3xV9rTq2LmZ8wB' }],
     }),
     timeoutMs: 2_000,
@@ -105,7 +109,9 @@ async function slowApp(t: TestContext, needs: (n: number) => number | null) {
     }).id
   const check = (personaId: string) =>
     testPersonaAuth(storage, broker, { projectId, personaId, path: '/api/me' }, manager)
-  return { origin, asked, add, check, signIns: () => signIns }
+  /** The app restarts: it knows no session from before. */
+  const restart = () => void (sessionLives = false)
+  return { origin, asked, add, check, restart, signIns: () => signIns }
 }
 
 test('an app that needs 5 seconds for each of 15 answers: the account counts', async t => {
@@ -158,6 +164,27 @@ test('an app that stops answering a session Kovo holds is not signed in to once 
   startFakeClock(t)
   await assert.rejects(app.check(id), /did not answer GET \S+\/api\/me as the account within 20 s/)
   assert.equal(app.signIns(), before)
+})
+
+test('a check that ran out of time remembers nothing: the next one signs in again when the session is gone', async t => {
+  let stuckFrom = Infinity
+  const app = await slowApp(t, n => (n >= stuckFrom ? null : 10))
+  const id = app.add('login')
+  assert.equal((await app.check(id)).outcome, 'ok')
+  startFakeClock(t)
+  // The account gets its answer, and the comparison does not.
+  stuckFrom = app.asked.length + 2
+  const slow = await app.check(id)
+  assert.deepEqual([slow.outcome, slow.session], ['inconclusive', 'reused'], slow.authHint)
+  assert.notEqual(slow.unanswered, null)
+
+  stuckFrom = Infinity
+  app.restart()
+  const before = app.signIns()
+  const next = await app.check(id)
+  assert.doesNotMatch(next.authHint, /nothing changed since the last sign-in/)
+  assert.deepEqual([next.outcome, next.session], ['ok', 'signed_in'], next.authHint)
+  assert.ok(app.signIns() > before)
 })
 
 /** `kovo persona test ada --json` against a server that ends the check once Kovo has asked `steps` times how far it is. */

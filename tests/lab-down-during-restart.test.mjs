@@ -3,8 +3,17 @@
 // The same for a change of app, `kovo lab down` and an uninstall, and for Kovo's own VM: there the guest's scripts run in a temp
 // folder, and ssh is a shell.
 // A container that Docker takes long to launch: Kovo waits without a limit, on a clock that runs a thousand times too fast.
+// Every step waits for the one before it, by the locks of the scripts and never by a time, so a busy computer changes nothing.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -19,9 +28,9 @@ import { guestLabsCommand } from '../packages/cli/src/runtime/linux-vm-shutdown.
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { stopLeftLabs } from '../packages/cli/src/setup-app.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const onLinux = { skip: process.platform === 'linux' ? false : 'the script runs on Linux only' }
 const LAB = 'kovo-lab-shop-1a2b'
@@ -29,8 +38,16 @@ const LAB = 'kovo-lab-shop-1a2b'
 /** An engine that has just started, with the lab's containers a, b and c to start again. `others`: more of them, by their lab. */
 function engine(t, { lab = LAB, others = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-down-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const p = linuxPaths(dir, {})
+  let list = p.labsToStart
+  /** The end of the start under way, also one that nobody here has started: it has this lock until then. */
+  const startEnds = () => exec('flock', [`${list}.lock`, 'true'])
+  t.after(async () => {
+    // A test that failed half-way leaves a start that waits for this, and that writes here until it ends.
+    for (const name of readdirSync(dir)) if (name.startsWith('slow-')) rmSync(join(dir, name))
+    await startEnds()
+    rmSync(dir, { recursive: true, force: true })
+  })
   for (const folder of [p.bin, p.run]) mkdirSync(folder, { recursive: true })
   writeFileSync(join(dir, 'docker.cjs'), FAKE_DOCKER, { mode: 0o755 })
   const docker = `#!/bin/sh
@@ -60,16 +77,13 @@ exec '${dir}/docker.cjs' "$@"
     byHand: true,
   }))
   writeFileSync(file, JSON.stringify(all))
-  const list = `${Object.keys(labOf).join('\n')}\n`
-  writeFileSync(p.labsToStart, list)
+  const listed = `${Object.keys(labOf).join('\n')}\n`
+  writeFileSync(p.labsToStart, listed)
   const env = { PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: dir, FAKE_DOCKER: dir }
-  const exec = async (cmd, args) => {
-    const { status, stdout, stderr } = await spawnAsync(t, cmd, args, {
-      cwd: dir,
-      env,
-      signal: t.signal,
-    })
-    return { code: status ?? 1, stdout, stderr }
+  /** The runner of Kovo itself: the scripts of a stop talk with it. */
+  const exec = (cmd, args, options) => defaultRunner(cmd, args, { ...options, cwd: dir, env })
+  const until = async isSo => {
+    while (!(await isSo())) await delay(10, undefined, { signal: t.signal })
   }
   const mark = name => join(dir, name)
   const port = {
@@ -80,18 +94,21 @@ exec '${dir}/docker.cjs' "$@"
   const ctx = { now: () => Date.now(), sleep: ms => delay(ms), log: () => {} }
   const containers = () => JSON.parse(readFileSync(file, 'utf8'))
   return {
-    ...{ dir, p, port, ctx, exec, env, list, containers, home: join(dir, '.kovo') },
+    ...{ dir, p, port, ctx, exec, env, listed, containers, home: join(dir, '.kovo') },
+    ...{ until, startEnds },
+    /** The list is another file, as in the VM. */
+    listIs: file => (list = file),
     save: rows => writeFileSync(file, JSON.stringify(rows)),
-    toStart: () =>
-      existsSync(p.labsToStart) ? readFileSync(p.labsToStart, 'utf8').trim().split('\n') : [],
+    toStart: () => (existsSync(list) ? readFileSync(list, 'utf8').trim().split('\n') : []),
     set: name => writeFileSync(mark(name), ''),
     clear: name => rmSync(mark(name)),
     script: verb => exec(p.labsScript, [verb]),
     down: () => stopRunningLabs(ctx, port, join(dir, '.kovo'), true),
-    async waits() {
-      for (let i = 0; i < 500 && !existsSync(mark('waits')); i++) await delay(10)
-      assert.ok(existsSync(mark('waits')))
-    },
+    /** Docker launches a slow container. */
+    waits: () => until(() => existsSync(mark('waits'))),
+    /** While it does: a stop is in the queue, and so has the turn next. */
+    stopQueues: () =>
+      until(async () => (await exec('flock', ['-n', `${list}.queue`, 'true'])).code !== 0),
     running: () =>
       containers()
         .filter(c => c.running)
@@ -134,7 +151,7 @@ test(
     const start = pc.script('start')
     await pc.waits()
     const down = pc.down()
-    await delay(300)
+    await pc.stopQueues()
     pc.clear('slow-b')
     assert.equal((await down).labs[0]?.stop.kind, 'stopped')
     await start
@@ -148,7 +165,7 @@ async function duringStart(pc, stop) {
   const start = pc.script('start')
   await pc.waits()
   const stopping = stop()
-  await delay(300)
+  await pc.stopQueues()
   pc.clear('slow-b')
   const answer = await stopping
   assert.deepEqual(pc.running(), [], 'it runs no more when Kovo says so')
@@ -237,7 +254,7 @@ test(
     await pc.waits()
     const stop = stopLab(pc.ctx, pc.port, pc.home, LAB)
     pc.set('slow-x')
-    await delay(300)
+    await pc.stopQueues()
     pc.clear('slow-a')
     assert.deepEqual(await stop, { kind: 'stopped' })
     assert.deepEqual(pc.toStart(), ['x', 'y'])
@@ -299,7 +316,8 @@ function vmEngine(t, clock = {}) {
   const guest = join(pc.dir, 'guest')
   mkdirSync(guest)
   const labsToStart = join(guest, 'labs-to-start')
-  writeFileSync(labsToStart, pc.list)
+  writeFileSync(labsToStart, pc.listed)
+  pc.listIs(labsToStart)
   for (const openrc of ['rc-update', 'rc-service'])
     writeFileSync(join(pc.p.bin, openrc), '#!/bin/sh\n', { mode: 0o755 })
   const inGuest = text =>
@@ -320,24 +338,22 @@ function vmEngine(t, clock = {}) {
   writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
   /** `drops`: the connection of a take-off breaks once it is made. */
   const world = { answers: true, drops: false, pid: child.pid }
-  const inside = command => {
+  const inside = (command, options) => {
     const script = /^echo (\S+) \| base64 -d \| sh$/.exec(command)?.[1]
     const text = inGuest(script === undefined ? command : Buffer.from(script, 'base64').toString())
-    return pc.exec('/usr/bin/env', [`PATH=${pc.p.bin}:/usr/bin:/bin`, 'sh', '-c', text])
+    return pc.exec('/usr/bin/env', [`PATH=${pc.p.bin}:/usr/bin:/bin`, 'sh', '-c', text], options)
   }
-  const runner = async (cmd, args) => {
-    if (cmd !== 'ssh') return pc.exec(cmd, args)
+  const runner = async (cmd, args, options) => {
+    if (cmd !== 'ssh') return pc.exec(cmd, args, options)
     if (world.drops && args.at(-1).includes('flock'))
       return { code: 255, stdout: '', stderr: 'client_loop: send disconnect: Broken pipe\n' }
     return world.answers
-      ? inside(args.at(-1))
+      ? inside(args.at(-1), options)
       : { code: 255, stdout: '', stderr: 'Connection refused\n' }
   }
   const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...clock } }
   return {
-    ...{ ...pc, port, world },
-    toStart: () =>
-      existsSync(labsToStart) ? readFileSync(labsToStart, 'utf8').trim().split('\n') : [],
+    ...{ ...pc, port, world, guest },
     down: () => stopRunningLabs(pc.ctx, port, pc.home, true),
     connect: () => inside(guestLabsCommand()),
     script: verb =>
@@ -354,7 +370,7 @@ test(
     assert.equal((await pc.connect()).code, 0)
     await pc.waits()
     const down = pc.down()
-    await delay(300)
+    await pc.stopQueues()
     pc.clear('slow-b')
     assert.equal((await down).labs[0]?.stop.kind, 'stopped')
     assert.deepEqual([pc.running(), pc.toStart()], [[], []])
@@ -372,8 +388,8 @@ test(
     const pc = vmEngine(t)
     pc.set('broken-b')
     await pc.connect()
-    for (let i = 0; i < 500 && pc.toStart().length > 1; i++) await delay(10)
-    assert.deepEqual(pc.toStart(), ['b'])
+    await pc.until(() => pc.toStart().join() === 'b')
+    await pc.startEnds()
     assert.equal((await pc.down()).labs[0]?.stop.kind, 'stopped')
     pc.clear('broken-b')
     await pc.script('stop')
@@ -395,7 +411,8 @@ test(
 )
 
 const MINUTE = 60_000
-const NOON = new Date(2026, 11, 28, 12, 0).getTime()
+// Half a minute past, so the seconds since a launch began leave the minute as it is.
+const NOON = new Date(2026, 11, 28, 12, 0, 30).getTime()
 
 /** A clock on which each wait of Kovo takes twenty times as long; `at(minutes)` runs `then` once that much time has gone. */
 function fastClock() {
@@ -405,7 +422,7 @@ function fastClock() {
     now += 20 * ms
     for (const one of due.splice(0)) {
       if (now - NOON < one.minutes * MINUTE) due.push(one)
-      else one.then()
+      else await one.then()
     }
   }
   const at = (minutes, then) => due.push({ minutes, then })
@@ -431,14 +448,14 @@ async function launching(t) {
     if (cmd === 'systemctl') return { code: 0, stdout: 'active\n', stderr: '' }
     if (args.join(' ').includes('flock'))
       assert.ok(!options?.timeoutMs, 'the wait for the turn has no limit')
-    return pc.exec(cmd, args)
+    return pc.exec(cmd, args, options)
   }
   const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...time.clock } }
   pc.set('slow-b')
   const start = startForTest(t, pc.p.labsScript, ['start'], { cwd: pc.dir, env: pc.env })
   const ended = new Promise(resolve => start.child.once('close', resolve))
   await pc.waits()
-  return { pc, time, start, ended, stop: () => stopLab(pc.ctx, port, pc.home, LAB) }
+  return { pc, port, time, start, ended, stop: () => stopLab(pc.ctx, port, pc.home, LAB) }
 }
 
 test(
@@ -446,7 +463,10 @@ test(
   onLinux,
   async t => {
     const { pc, time, ended, stop } = await launching(t)
-    time.at(10, () => pc.clear('slow-b'))
+    time.at(10, async () => {
+      await pc.stopQueues()
+      pc.clear('slow-b')
+    })
     assert.deepEqual(await stop(), { kind: 'stopped' })
     assert.ok(time.minutes() >= 10)
     assert.deepEqual(time.said, [LAUNCH, slowLine(FORCE), DONE])
@@ -482,17 +502,51 @@ test('what a start that has gone left does not make the next stop wait', onLinux
   process.kill(-start.child.pid, 'SIGKILL')
   await ended
   assert.deepEqual(await stop(), { kind: 'stopped' })
-  assert.deepEqual([time.said.filter(line => line.includes('longer')), pc.toStart()], [[], []])
+  assert.deepEqual([time.said, pc.toStart()], [[], []])
 })
 
 test(
-  'a wait that is interrupted changes nothing: the lab stays on the list, also when the launch then ends',
+  'what a start that has gone left is never told as a launch that takes long, however long the turn takes to come',
   onLinux,
   async t => {
-    const { pc, ended } = await launching(t)
-    const source = name =>
-      JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
-    const script = `const { takeOffStartList } = await import(${source('lab-start-list')})
+    const { pc, time, start, ended, stop } = await launching(t)
+    process.kill(-start.child.pid, 'SIGKILL')
+    await ended
+    // Another stop has the turn meanwhile.
+    pc.set('held')
+    const turn = `${pc.p.labsToStart}.turn`
+    const wait = `: >${pc.dir}/has-turn; while [ -e ${pc.dir}/held ]; do sleep 0.02; done`
+    const other = pc.exec('flock', [turn, 'sh', '-c', wait])
+    await pc.until(() => existsSync(join(pc.dir, 'has-turn')))
+    time.at(10, () => pc.clear('held'))
+    assert.deepEqual(await stop(), { kind: 'stopped' })
+    await other
+    assert.ok(time.minutes() >= 10)
+    assert.deepEqual([time.said, pc.toStart()], [[], []])
+  },
+)
+
+/** ssh as a program of its own, which lives on when Kovo is killed: its guest is the temp folder. */
+const sshTo = guest => `#!/bin/sh
+for command; do :; done
+sh -c "$(echo "$command" | sed 's#/var/lib/kovo#${guest}#g')"
+`
+
+for (const where of ["Kovo's Docker", "Kovo's VM"])
+  test(
+    `a stop in ${where} whose Kovo is killed while it waits changes nothing: the lab stays on the list, and starts`,
+    onLinux,
+    async t => {
+      const pc = where === "Kovo's VM" ? vmEngine(t) : engine(t)
+      pc.set('slow-b')
+      const starting = pc.guest === undefined ? pc.script('start') : pc.connect()
+      await pc.waits()
+      const programs = join(pc.dir, 'programs')
+      mkdirSync(programs)
+      writeFileSync(join(programs, 'ssh'), sshTo(pc.guest), { mode: 0o755 })
+      const source = name =>
+        JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
+      const script = `const { takeOffStartList } = await import(${source('lab-start-list')})
 const { createContext } = await import(${source('util')})
 const { spawnSync } = await import('node:child_process')
 const [dir, docker, lab] = process.argv.slice(1)
@@ -501,23 +555,24 @@ const engine = { docker: async args => {
   return { code: status, stdout, stderr }
 }, sandbox: createContext({ homedir: dir }) }
 await takeOffStartList(engine, lab)`
-    const args = ['--input-type=module', '-e', script, pc.dir, pc.p.docker, LAB]
-    const kovo = startForTest(t, process.execPath, args, {
-      cwd: pc.dir,
-      env: { ...pc.env, PATH: pc.env.PATH },
-    })
-    for (let i = 0; i < 1_000 && !kovo.output().includes('waiting for'); i++) await delay(10)
-    assert.match(kovo.output(), /waiting for Kovo's Docker to start the container/)
-    // Only Kovo itself: the shell that waits for the turn outlives it.
-    const gone = new Promise(resolve => kovo.child.once('exit', resolve))
-    kovo.child.kill('SIGKILL')
-    await gone
-    assert.deepEqual(pc.toStart(), ['b', 'c'])
-    pc.clear('slow-b')
-    await ended
-    assert.deepEqual(pc.running(), ['a', 'b', 'c'])
-  },
-)
+      const args = ['--input-type=module', '-e', script, pc.dir, pc.p.docker, LAB]
+      const kovo = startForTest(t, process.execPath, args, {
+        cwd: pc.dir,
+        env: { ...pc.env, PATH: `${programs}:${pc.env.PATH}` },
+      })
+      await pc.until(() => kovo.output().includes('waiting for'))
+      assert.match(kovo.output(), /waiting for Kovo's Docker to start the container/)
+      // Only Kovo itself: the shell that waits for the turn outlives it, and so does ssh.
+      const gone = new Promise(resolve => kovo.child.once('exit', resolve))
+      kovo.child.kill('SIGKILL')
+      await gone
+      assert.deepEqual(pc.toStart(), ['b', 'c'])
+      pc.clear('slow-b')
+      await starting
+      await pc.startEnds()
+      assert.deepEqual(pc.running(), ['a', 'b', 'c'])
+    },
+  )
 
 test(
   'in the VM: a slow launch is waited for, and a guest that is silent meanwhile is named',
@@ -530,7 +585,10 @@ test(
     await pc.waits()
     time.at(5, () => (pc.world.answers = false))
     time.at(8, () => (pc.world.answers = true))
-    time.at(10, () => pc.clear('slow-b'))
+    time.at(10, async () => {
+      await pc.stopQueues()
+      pc.clear('slow-b')
+    })
     assert.equal((await pc.down()).labs[0]?.stop.kind, 'stopped')
     const slow = slowLine(`kill -KILL ${pc.world.pid}`)
     const silent = slow.replace(
@@ -560,5 +618,6 @@ test(
     })
     assert.deepEqual([time.said, pc.toStart()], [[], ['b', 'c']])
     pc.clear('slow-b')
+    await pc.startEnds()
   },
 )

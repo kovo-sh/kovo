@@ -2,9 +2,11 @@
 
 /** The docker program: containers in a JSON file, and every stop in a log. `compose stop` stops a project's services in turn. */
 export const FAKE_DOCKER = `#!${process.execPath}
-const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')
+const { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const [file, log] = [process.env.FAKE_DOCKER + '/containers.json', process.env.FAKE_DOCKER + '/log']
 if (!existsSync(file)) { console.error('Cannot connect to the Docker daemon'); process.exit(1) }
+// Another docker program can read it at any moment, and never finds half a file.
+const save = list => { writeFileSync(file + '.' + process.pid, JSON.stringify(list)); renameSync(file + '.' + process.pid, file) }
 const args = process.argv.slice(2)
 const all = JSON.parse(readFileSync(file, 'utf8'))
 const project = (args.find(a => a.startsWith('label=')) ?? '').split('=')[2]
@@ -23,9 +25,9 @@ if (args[0] === 'ps') {
   // Another lab's stop runs at the same time.
   const now = JSON.parse(readFileSync(file, 'utf8'))
   for (const c of now) if (c.project === args[2]) Object.assign(c, { running: false, byHand: true })
-  writeFileSync(file, JSON.stringify(now))
+  save(now)
 } else if (args[0] === 'start') {
   for (const c of all) if (args.includes(c.id)) Object.assign(c, { running: true, byHand: false })
-  writeFileSync(file, JSON.stringify(all))
+  save(all)
 } else throw new Error('unexpected docker ' + args.join(' '))
 `

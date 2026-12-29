@@ -30,7 +30,7 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
- * @typedef {{ env?: Record<string, string | undefined>, timeoutMs?: number }} ExecOptions
+ * @typedef {{ env?: Record<string, string | undefined>, timeoutMs?: number, reply?: (line: string) => string | null }} ExecOptions
  * @typedef {{
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
  *   readlink(path: string): Promise<string>,

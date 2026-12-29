@@ -423,7 +423,7 @@ function cutsOf(value) {
 /** Compose on Kovo's own stack, with `envText` in its `.env`; `seen` is all that a user or an agent gets to see. */
 function ownStack(t) {
   const pc = computer(t)
-  const state = { stderr: '', seen: '' }
+  const state = { stdout: '', stderr: '', seen: '' }
   const ctx = {
     ...pc.ctx,
     err: line => (state.seen += `${line}\n`),
@@ -435,15 +435,16 @@ function ownStack(t) {
       if (command !== 'compose') return pc.ctx.runner(command, args, options)
       for (const line of state.stderr.split('\n')) options.onLine?.(line)
       if (options.stdio === 'inherit') state.seen += state.stderr
-      return { code: 1, stdout: '', stderr: state.stderr }
+      return { code: 1, stdout: state.stdout, stderr: state.stderr }
     },
   }
+  const run = (args, options) => compose(ctx, resolveStackConfig(ctx, pc.home), args, options)
   const ask = async (args, options) => {
     state.seen = ''
-    const { stderr } = await compose(ctx, resolveStackConfig(ctx, pc.home), args, options)
+    const { stderr } = await run(args, options)
     return state.seen + stderr
   }
-  return { pc, state, ask, env: text => writeFileSync(join(pc.home, '.env'), text) }
+  return { pc, state, run, ask, env: text => writeFileSync(join(pc.home, '.env'), text) }
 }
 
 test("no made-up value in Kovo's own .env shows a part of itself, wherever Compose cuts it", async t => {
@@ -459,6 +460,7 @@ test("no made-up value in Kovo's own .env shows a part of itself, wherever Compo
           [['ps']],
           [['ps'], { stdio: 'inherit' }],
           [['logs'], { stdio: 'inherit' }],
+          [['exec', '-T', 'kovo', 'cat', '/data/bootstrap']],
         ]) {
           asked++
           if (/zq/i.test(await ask(args, options)))
@@ -468,6 +470,24 @@ test("no made-up value in Kovo's own .env shows a part of itself, wherever Compo
   }
   assert.ok(asked > 783, `only ${asked} were asked`)
   assert.deepEqual([...shown], [])
+})
+
+test('an error of Compose from exec is told like any other, and what the program printed on stdout stays readable', async t => {
+  const { state, run, env } = ownStack(t)
+  env(`APP_PASSWORD=sandbox-${PARTS[0]}\n`)
+  state.stdout = `kovo-sandbox-probe: launch_failed ${PARTS[0]} sandbox-${PARTS[0]}`
+  state.stderr = `invalid IP address: ${PARTS[0]}`
+  const inContainer = await run(['exec', '-T', 'kovo', 'node'])
+  assertHidden('the error', inContainer.stderr)
+  assert.match(inContainer.stderr, /something else where an IP address belongs/)
+  // Whole values only: the word `sandbox` of the value is one of the program's own.
+  assert.match(
+    inContainer.stdout,
+    /^kovo-sandbox-probe: launch_failed \S+ \[APP_PASSWORD from .*\]$/,
+  )
+  // With a terminal in the container both streams are one.
+  state.stdout = state.stderr
+  assertHidden('one stream of both', await run(['exec', 'kovo', 'node']))
 })
 
 for (const args of [['up'], ['down'], ['status', '--url', 'http://127.0.0.1:8000'], ['logs']])
