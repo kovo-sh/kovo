@@ -2,26 +2,22 @@
 // broke. The images Kovo's own helper containers run on come first, through `getOwnImage`: `docker run` and `docker buildx create`
 // would download a missing one on the way, without a word, and a time-out would look like a failure of what the container was for.
 import { downloadAmount, downloadLabel, pullFollower } from './image-prefetch.mjs'
+import { pullWithRetry } from './image-pull-retry.mjs'
 import { engineImage } from './lab-base-images.mjs'
 import { downloadFault } from './lab-boot-diagnostics.mjs'
 import { DOCKER_HUB, parseImageRef } from './lab-image-ref.mjs'
 import { lastLine, output } from './lab-network.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
-import { RETRY_PAUSES_MS } from './stack-release.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./image-prefetch.mjs').ImageDownload} ImageDownload
  * @typedef {(label: string, amount: import('./terminal-progress.mjs').Amount | null) => void} OnDownload
- * @typedef {'lab_file' | 'kovo'} NamedBy who chose the image. A mistyped registry looks like a computer without network, so only for
- *   an image Kovo itself names is "no such host" worth another try
+ * @typedef {import('./image-pull-retry.mjs').NamedBy} NamedBy
  * @typedef {{ fixBy: 'network' | 'this_computer', reason: string }} OwnDownloadFailure
  * @typedef {{ kind: 'here' } | { kind: 'downloaded' } | ({ kind: 'failed' } & OwnDownloadFailure)} OwnImage `here`: the engine had it
  */
-
-/** @type {Record<NamedBy, string[]>} */
-const WORTH_ANOTHER_TRY = { lab_file: ['broken'], kovo: ['broken', 'offline'] }
 
 /**
  * `docker pull` of `downloads[index]`.
@@ -41,13 +37,11 @@ export async function pullImage(engine, { what, downloads, index, platform, name
     say(downloadLabel(what, downloads, index, parts), downloadAmount(downloads, index, parts))
   show(undefined)
   const args = ['pull', ...(platform === null ? [] : ['--platform', platform]), downloads[index].image]
-  for (let attempt = 0; ; attempt += 1) {
-    const res = await engine.docker(args, { onLine: line => show(follow(line)) })
-    if (res.code === 0 || attempt === RETRY_PAUSES_MS.length) return res
-    if (!WORTH_ANOTHER_TRY[namedBy].includes(downloadFault(output(res)).kind)) return res
-    say(`${downloadLabel(what, downloads, index)}: the connection failed, trying again`, null)
-    await engine.sandbox.sleep(RETRY_PAUSES_MS[attempt])
-  }
+  return pullWithRetry(() => engine.docker(args, { onLine: line => show(follow(line)) }), {
+    namedBy,
+    sleep: ms => engine.sandbox.sleep(ms),
+    onRetry: () => say(`${downloadLabel(what, downloads, index)}: the connection failed, trying again`, null),
+  })
 }
 
 /**

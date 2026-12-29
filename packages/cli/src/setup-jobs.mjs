@@ -188,7 +188,8 @@ function tellDownloads(ctx, downloads, onDownload, onDone) {
       told = news
     }
     const result = await ctx.runner(command, args, { ...options, onLine })
-    if (index === downloads.length - 1) onDone()
+    // One that failed may be tried again.
+    if (result.code === 0 && index === downloads.length - 1) onDone()
     return result
   }
   return { ...ctx, runner }
