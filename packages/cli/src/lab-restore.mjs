@@ -33,7 +33,7 @@ import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
-import { stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion, stopRefusedLab } from './lab-engine.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
@@ -301,7 +301,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}. ${REBOOT}.`)
   }
-  const compose = await checkLabCompose(engine, ctx.platform)
+  const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))

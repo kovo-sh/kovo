@@ -252,7 +252,10 @@ test('a boot passes the keys as compose process env only: never argv, output or 
         : assert.fail(`no docker call: ${args.join(' ')}`),
     compose: async (args, options) => {
       if (args[0] === 'version') {
-        assert.ok(!JSON.stringify([args, options]).includes(APP.sk), 'the version check gets no key')
+        assert.ok(
+          !JSON.stringify([args, options]).includes(APP.sk),
+          'the version check gets no key',
+        )
         return { code: 0, stdout: '5.8.1\n', stderr: '' }
       }
       compose.push({ args, env: options?.env })

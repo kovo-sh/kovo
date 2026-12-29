@@ -78,7 +78,7 @@ import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { LAB_BOOT_WAIT_MS, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
+import { askComposeVersion, LAB_BOOT_WAIT_MS, labAlias, labProjectName, stopRefusedLab } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
@@ -255,7 +255,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
-  const compose = await checkLabCompose(engine, ctx.platform)
+  const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return failed('validate', 'this_computer', [], compose.hint)
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
   const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })

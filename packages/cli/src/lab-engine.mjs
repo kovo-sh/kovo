@@ -122,6 +122,15 @@ export async function stopInOrder(engine, project) {
 }
 
 /**
+ * Ask Compose for its version. It gets no file and no key of the lab, and no `.env` of the folder it runs in: when this fails, it is
+ * never the lab file's fault, and its words hold no secret.
+ * @param {Pick<LabEngine, 'compose'>} engine
+ */
+export function askComposeVersion(engine) {
+  return engine.compose(['version', '--short'], { env: { COMPOSE_DISABLE_ENV_FILE: '1' } })
+}
+
+/**
  * Stop the containers of a lab that Kovo refuses: what an earlier start left running is that lab too. They stay, with their data and
  * their logs. A container that Docker always starts again would come back with the computer, also after a stop, so from here on
  * Docker leaves it stopped then.

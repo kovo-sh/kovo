@@ -90,14 +90,12 @@ function getCompose(platform) {
 }
 
 /**
- * Whether the Docker of this computer has a Compose that a lab works with. No file of the lab is read for it, and no `.env` of the
- * folder it runs in, so what fails here is never the lab file's fault. Without the plug-in Docker takes `compose` for no command
- * and complains about the first option after it, so its words alone would mislead.
- * @param {Pick<import('../lab-network.mjs').LabEngine, 'compose'>} engine @param {KovoPlatform} platform
- * @returns {Promise<LabComposeCheck>}
+ * Whether the Docker of this computer has a Compose that a lab works with. Without the plug-in Docker takes `compose` for no
+ * command and complains about the first option after it, so its words alone would mislead.
+ * @param {import('../lab-network.mjs').RunResult} asked the answer to `askComposeVersion` (`lab-engine.mjs`)
+ * @param {KovoPlatform} platform @returns {LabComposeCheck}
  */
-export async function checkLabCompose(engine, platform) {
-  const asked = await engine.compose(['version', '--short'], { env: { COMPOSE_DISABLE_ENV_FILE: '1' } })
+export function checkLabCompose(asked, platform) {
   const retry = 'Then retry `kovo lab boot --json`.'
   if (asked.code !== 0) {
     const [said = `exit ${asked.code}`] = `${asked.stderr}\n${asked.stdout}`.split('\n').map(line => line.trim()).filter(Boolean)

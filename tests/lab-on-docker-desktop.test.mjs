@@ -63,10 +63,14 @@ function computer(
     mkdirSync(folder, { recursive: true })
   writeFileSync(join(bin, 'docker'), DOCKER, { mode: 0o755 })
   if (hasPlugin) writeFileSync(join(plugins, 'docker-compose.exe'), '')
-  writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: app-a\n    privileged: true\n')
+  writeFileSync(
+    join(repo, LAB_COMPOSE_FILE),
+    'services:\n  web:\n    image: app-a\n    privileged: true\n',
+  )
   const ctx = {
     ...{ cwd: repo, homedir: root, platform, now: () => 0, sleep: async () => {}, err: () => {} },
-    runner: (command, args, options) => defaultRunner(command === 'docker' ? join(bin, 'docker') : command, args, options),
+    runner: (command, args, options) =>
+      defaultRunner(command === 'docker' ? join(bin, 'docker') : command, args, options),
     env: {
       ...{ PATH: bin, [names[0]]: programs, [names[1]]: join(root, 'ProgramData') },
       ...{ APP_SECRET: 'hunter2', COMPOSE_PROFILES: 'all', DOCKER_DEFAULT_PLATFORM: 'linux/386' },
@@ -90,28 +94,38 @@ function computer(
   return { ctx, engine, repo, home, input, boot }
 }
 
-test('a lab command on Docker Desktop finds compose, however the shell writes the names', standIn, async t => {
-  for (const names of [
-    ['ProgramFiles', 'ProgramData'],
-    ['PROGRAMFILES', 'PROGRAMDATA'],
-    ['programfiles', 'programdata'],
-  ]) {
-    const { boot, engine } = computer(t, { names })
-    const said = await engine.compose(['-p', 'kovo-lab-a', 'version', '--short'])
-    assert.deepEqual([said.code, said.stdout], [0, '5.8.1\n'], said.stderr)
-    // Compose has read the lab file: the boot now stops at what that file says.
-    const result = await boot()
-    assert.deepEqual([result.kind, result.stage, result.fixBy], ['failed', 'validate', 'compose_file'])
-    assert.match(result.hint, /privileged/)
-  }
-})
+test(
+  'a lab command on Docker Desktop finds compose, however the shell writes the names',
+  standIn,
+  async t => {
+    for (const names of [
+      ['ProgramFiles', 'ProgramData'],
+      ['PROGRAMFILES', 'PROGRAMDATA'],
+      ['programfiles', 'programdata'],
+    ]) {
+      const { boot, engine } = computer(t, { names })
+      const said = await engine.compose(['-p', 'kovo-lab-a', 'version', '--short'])
+      assert.deepEqual([said.code, said.stdout], [0, '5.8.1\n'], said.stderr)
+      // Compose has read the lab file: the boot now stops at what that file says.
+      const result = await boot()
+      assert.deepEqual(
+        [result.kind, result.stage, result.fixBy],
+        ['failed', 'validate', 'compose_file'],
+      )
+      assert.match(result.hint, /privileged/)
+    }
+  },
+)
 
 test('compose still gets nothing else of the shell', standIn, async t => {
   const { ctx, engine } = computer(t)
   const { APP_SECRET: _1, COMPOSE_PROFILES: _2, DOCKER_DEFAULT_PLATFORM: _3, ...needed } = ctx.env
   assert.deepEqual(labHostEnv(ctx.env), needed)
   // Close to the two names, and not read by docker, compose or buildx.
-  assert.deepEqual(labHostEnv({ 'ProgramFiles(x86)': 'a', ProgramW6432: 'b', ALLUSERSPROFILE: 'c' }), {})
+  assert.deepEqual(
+    labHostEnv({ 'ProgramFiles(x86)': 'a', ProgramW6432: 'b', ALLUSERSPROFILE: 'c' }),
+    {},
+  )
   const said = await engine.compose(['version'], { env: { GIVEN: 'by Kovo' } })
   assert.equal(said.code, 0, said.stderr)
   const got = JSON.parse(readFileSync(join(ctx.env.PATH, 'compose-env.json'), 'utf8'))
@@ -142,7 +156,11 @@ const GET = {
 
 /** @param {any} result */
 function blamesTheComputer(result, platform) {
-  assert.deepEqual([result.kind, result.stage, result.fixBy], ['failed', 'validate', 'this_computer'], result.hint)
+  assert.deepEqual(
+    [result.kind, result.stage, result.fixBy],
+    ['failed', 'validate', 'this_computer'],
+    result.hint,
+  )
   assert.match(result.hint, /finds no Docker Compose that runs.*not a mistake in the lab file/)
   assert.match(result.hint, GET[platform])
   assert.match(result.hint, /Then retry `kovo lab boot --json`\.$/)
@@ -154,18 +172,27 @@ for (const platform of Object.keys(GET)) {
     blamesTheComputer(await computer(t, { hasPlugin: false, platform }).boot(), platform)
   })
 
-  test(`without the compose plug-in a restart on ${platform} says how to get it`, standIn, async t => {
-    const { ctx, input, repo, home } = computer(t, { hasPlugin: false, platform })
-    const project = labProjectName(repo)
-    const file = join(repo, LAB_COMPOSE_FILE)
-    writeLabRecord(home, project, {
-      ...{ projectId: 'p1', origin: 'http://app-a-web:3000', hostPorts: [] },
-      restore: {
-        ...{ args: ['-p', project, '-f', file], override: '{"services":{}}', service: 'web', alias: 'app-a-web' },
-        ...{ network: `${project}_default`, root: repo, composeFile: LAB_COMPOSE_FILE },
-      },
-    })
-    const refuse = async () => assert.fail('not reached')
-    blamesTheComputer(await labRestore(ctx, { ...input, rpc: refuse, fetch: refuse }), platform)
-  })
+  test(
+    `without the compose plug-in a restart on ${platform} says how to get it`,
+    standIn,
+    async t => {
+      const { ctx, input, repo, home } = computer(t, { hasPlugin: false, platform })
+      const project = labProjectName(repo)
+      const file = join(repo, LAB_COMPOSE_FILE)
+      writeLabRecord(home, project, {
+        ...{ projectId: 'p1', origin: 'http://app-a-web:3000', hostPorts: [] },
+        restore: {
+          ...{
+            args: ['-p', project, '-f', file],
+            override: '{"services":{}}',
+            service: 'web',
+            alias: 'app-a-web',
+          },
+          ...{ network: `${project}_default`, root: repo, composeFile: LAB_COMPOSE_FILE },
+        },
+      })
+      const refuse = async () => assert.fail('not reached')
+      blamesTheComputer(await labRestore(ctx, { ...input, rpc: refuse, fetch: refuse }), platform)
+    },
+  )
 }
