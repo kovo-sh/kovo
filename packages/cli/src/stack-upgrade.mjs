@@ -18,7 +18,7 @@ import {
 } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { assertNever, CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
-import { DEFAULT_IMAGE_TAG } from './version.mjs'
+import { DEFAULT_IMAGE_TAG, installSource } from './version.mjs'
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
@@ -86,13 +86,19 @@ function newerKovo(ctx, flags) {
     ({ message: `To get a newer Kovo, if there is one, run \`${command}\`${then}`, command })
   // The commands that upgrade have to find the same Kovo home again.
   const dir = flags.dir ? kovoCommand(['--dir', flags.dir], ctx).slice('kovo'.length) : ''
+  const upgradeHere = `, then \`kovo upgrade${dir}\`, which moves the server to it.`
   switch (way.kind) {
     case 'installer':
-      return run(way.command, ', then `kovo setup --json`, which moves the server to it.')
+      if (!dir) return run(way.command, ', then `kovo setup --json`, which moves the server to it.')
+      // `kovo setup` has no --dir. An install from git comes back with a pin of its own, and `kovo upgrade` moves no such server.
+      return (ctx.installSource ?? installSource)().kind === 'installed'
+        ? run(way.command, `, then, when no scan runs, \`kovo up${dir}\`, which moves the server to it.`)
+        : run(way.command, upgradeHere)
     case 'npx_setup':
+      if (dir) return run(way.command, upgradeHere)
       return run(way.command, '. Its setup moves the server too; if it stops before the end, `kovo setup --json` goes on with it.')
     case 'npm_global':
-      return run(way.command, `, then \`kovo upgrade${dir}\`, which moves the server to it.`)
+      return run(way.command, upgradeHere)
     case 'npx_run':
       return run(`${way.command}${dir}`, ', which moves the server to it.')
     default:
