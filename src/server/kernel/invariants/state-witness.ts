@@ -718,7 +718,8 @@ export function isZeroDeltaPostMutationReadback(
 /**
  * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
  * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
- * fingerprint instead; any other body is its one `readbackStateFingerprint` (none when it has none).
+ * fingerprint instead, beside the exact text of any unread body captured whole (a callback-wrapped document): two
+ * byte-identical answers serve one state, whatever it says. Any other body is its one `readbackStateFingerprint`.
  */
 function readingStateFps(e: HydratableEntry): string[] {
   const { json, body } = e.step
@@ -726,10 +727,14 @@ function readingStateFps(e: HydratableEntry): string[] {
   if (fp !== null) return [fp]
   if (typeof body !== 'string' || readBodyJson(e.step).kind !== 'unread') return []
   const wj = parseWireJsonText(body.trim())
+  const whole = !carriesBrokerCutMark(e.step.responseHeaders) && responseDigestText(e) !== null
   return [
-    ...(json !== undefined ? [json] : []),
-    ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
-  ].flatMap(v => readbackStateFingerprint({ json: v }) ?? [])
+    ...(whole ? [`raw:${body}`] : []),
+    ...[
+      ...(json !== undefined ? [json] : []),
+      ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+    ].flatMap(v => readbackStateFingerprint({ json: v }) ?? []),
+  ]
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
@@ -1453,10 +1458,10 @@ const nestedPaths = (a: HydratableEntry, b: HydratableEntry): boolean => {
   return x.slice(0, y.length).every((seg, i) => seg === y[i])
 }
 /**
- * The baselines contradict the answer of an earlier write `m`: on the terminal's resource it sent a `[key, value]` pair of
- * the credited delta, yet no baseline serves it. Whatever its status said (a `200` or `303` may acknowledge a queued job),
- * its effect may still land and explain the readback, unless a later settled write of that key replaced it before every
- * baseline. A request that cannot be read may have sent the pair (fail closed).
+ * The baselines contradict the answer of an earlier write `m`: on the terminal's resource it may have sent the value of a
+ * credited delta pair in any encoding (`requestSends`: a form, text or patch document too), yet no baseline serves it.
+ * Whatever its status said (a `200` or `303` may acknowledge a queued job), its effect may still land and explain the
+ * readback, unless a later settled write of that key replaced it before every baseline.
  */
 function leavesDeltaOutstanding(
   m: HydratableEntry,
@@ -1467,15 +1472,11 @@ function leavesDeltaOutstanding(
   before: HostBefore,
 ): boolean {
   if (!nestedPaths(m, termEx)) return false
-  const sent = requestArgs(m)
-  if (sent === null) return true
-  const delta = writtenFirstSeen(rb, termEx, baselines).map(kv => {
+  const replaced = (kv: string): boolean => {
     const pair = parseWireJsonText(kv)
-    return pair.kind === 'unique' && Array.isArray(pair.value) ? pair.value.map(String) : null
-  })
-  if (delta.includes(null)) return true
-  const replaced = (key: string, value: string): boolean =>
-    [...entriesById.values()].some(
+    if (pair.kind !== 'unique' || !Array.isArray(pair.value)) return false
+    const [key, value] = pair.value.map(String)
+    return [...entriesById.values()].some(
       n =>
         n.exchangeId !== termEx.exchangeId &&
         !isReadMethod(n.step.method) &&
@@ -1486,7 +1487,8 @@ function leavesDeltaOutstanding(
         baselines.every(b => before(n, b)) &&
         (requestArgs(n) ?? []).some(([k, v]) => k === key && v !== value),
     )
-  return sent.some(([k, v]) => delta.some(d => d?.[0] === k && d[1] === v) && !replaced(k, v))
+  }
+  return writtenFirstSeen(rb, termEx, baselines).some(kv => requestSends(m, kv) && !replaced(kv))
 }
 /**
  * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) settled before every baseline
@@ -1526,9 +1528,28 @@ function preWriteDelta(
   }
   return { delta: routeBaselineDelta(rb, termEx, entriesById, fp), baselines }
 }
+/** A dotted-decimal IPv4 address (RFC 3986 `IPv4address`: four octets, no leading zero). */
+const isIpv4 = (text: string): boolean => {
+  const octets = text.split('.')
+  return octets.length === 4 && octets.every(o => String(Number(o)) === o && Number(o) <= 255)
+}
 /**
- * S1-RK1 binding (pre-baseline absence): the scalar `[key, value]` pairs the readback serves that the committed write's
- * own request wrote and no pre-write baseline served (an unread request, readback or baseline binds nothing).
+ * The committed write as its object binding reads it: a request header the readback does not send and whose every listed
+ * value is an IPv4 literal (`x-forwarded-for: 127.0.0.1`) names the client, never the object. Any other header stays.
+ */
+function withoutClientAddress<T extends HydratableEntry>(termEx: T, rb: HydratableEntry): T {
+  const { requestHeaders } = termEx.step
+  if (!requestHeaders) return termEx
+  const sent = new Set(Object.keys(rb.step.requestHeaders ?? {}).map(k => k.trim().toLowerCase()))
+  const kept = Object.entries(requestHeaders).filter(
+    ([k, v]) => sent.has(k.trim().toLowerCase()) || !v.split(',').every(a => isIpv4(a.trim())),
+  )
+  return { ...termEx, step: { ...termEx.step, requestHeaders: Object.fromEntries(kept) } }
+}
+/**
+ * S1-RK1 pre-baseline absence, beside the object binding (`isReadbackBoundToTerminal`): the scalar `[key, value]` pairs
+ * the readback serves that the committed write's own request wrote and no pre-write baseline served (an unread request,
+ * readback or baseline binds nothing).
  */
 function writtenFirstSeen(
   rb: HydratableEntry,
@@ -1716,12 +1737,10 @@ function selectReadback<T extends HydratableEntry>(
     // Credit polarity only: the zero-delta veto above already read this candidate, whatever its state effect.
     if (!mayServeReadback(e) && !isPostBodyRead(e, termEx, entriesById, before)) continue
     if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
-    if (
-      pre !== null
-        ? writtenFirstSeen(e, termEx, pre.baselines).length === 0
-        : !isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)
-    )
-      continue
+    // A pair the write sent names no object: an app that ignores the foreign selector stores it on the caller's own.
+    if (pre !== null && writtenFirstSeen(e, termEx, pre.baselines).length === 0) continue
+    const write = pre === null ? termEx : withoutClientAddress(termEx, e)
+    if (!isReadbackBoundToTerminal(e, write, entriesById, isCrossTenantCls, before)) continue
     if (isRefusedMutationReadbackUnattributed(e, termEx, entriesById)) continue
     if (!isStubEntry(e)) return { postMutRb: e, rejectedZeroDelta: false }
   }
