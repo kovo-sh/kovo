@@ -192,12 +192,12 @@ function withDateOf(
   baselineEx: RecordedRoundExchange,
 ): RecordedRoundExchange {
   const date = headerCI(baselineEx.rawRequestHeaders, 'date')
-  if (!date) return src
-  const headers = Object.entries(src.rawRequestHeaders).map(([k, v]) => [
-    k,
-    k.trim().toLowerCase() === 'date' ? date : v,
-  ])
-  return { ...src, rawRequestHeaders: asRawCallerHeaders(Object.fromEntries(headers)) }
+  const name = Object.keys(src.rawRequestHeaders).find(k => k.trim().toLowerCase() === 'date')
+  if (!date || name === undefined) return src
+  return {
+    ...src,
+    rawRequestHeaders: asRawCallerHeaders({ ...src.rawRequestHeaders, [name]: date }),
+  }
 }
 
 /**
