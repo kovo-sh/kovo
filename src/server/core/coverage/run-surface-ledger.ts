@@ -231,7 +231,14 @@ export class RunSurfaceLedger {
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
   restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
-    for (const { identity, sources, spelledInSource, handlers, answers, proofs } of prior.operations) {
+    for (const {
+      identity,
+      sources,
+      spelledInSource,
+      handlers,
+      answers,
+      proofs,
+    } of prior.operations) {
       const entry = this.entryOf(identity)
       for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) entry.sources.add(s)

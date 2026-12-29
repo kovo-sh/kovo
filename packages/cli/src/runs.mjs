@@ -14,7 +14,7 @@ import { planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
-import { resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
+import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
@@ -323,6 +323,7 @@ async function exportReport(ctx, conn, runId, format, data) {
  */
 async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
   try {
+    const reproductions = await findingReproductions(ctx, conn, { runId: data?.run?.id })
     return await exportRunToRepo({
       home: resolveHome(ctx, flags.dir),
       cwd: ctx.cwd,
@@ -333,6 +334,7 @@ async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
       repo: flags.repo === undefined ? { kind: 'auto' } : { kind: 'flag', repo: flags.repo },
       endedAt,
       dashboardUrl: `${conn.origin}/runs/${data?.run?.id}`,
+      reproductions,
     })
   } catch (error) {
     return { kind: 'failed', reason: redactText(error?.message ?? error) }

@@ -3,10 +3,10 @@
 //
 // Playwright only (auto-discovered as a tests/ui Chromium suite). Seeded isolated server with three findings on
 // one origin that ALSO carries an uncited `GET /` exchange (the old fallback this suite proves is gone):
-//   - `f-replayed`: cited exchange + replay spec (3 attempts, oracle rule, retired compiledPredicate key) + two patch
+//   - `F_REPLAYED`: cited exchange + replay spec (3 attempts, oracle rule, retired compiledPredicate key) + two patch
 //     proposals (a draft that breaks legitimate callers, an approved one);
-//   - `f-receipt`: no cited exchange, receipt target only → cURL labeled "receipt target, not replayed";
-//   - `f-static`:  no exchange, no replay → "Copy as cURL" disabled, "Not replayed" provenance.
+//   - `F_RECEIPT`: no cited exchange, receipt target only → cURL labeled "receipt target, not replayed";
+//   - `F_STATIC`:  no exchange, no replay → "Copy as cURL" disabled, "Not replayed" provenance.
 // Every non-GET request is intercepted and fulfilled with a mock (CONTRACT.md §7); payloads are asserted.
 // `KOVO_UI_SHOTS_DIR=<dir>` captures `fpt-*.png` at 1280×720 and 1440×900 in light and dark.
 import assert from 'node:assert/strict'
@@ -24,6 +24,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, Page, Request } from '@playwright/test'
 import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { waitClip } from './_gates.ts'
 import { settle } from '../helpers/ui-settle.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
 
@@ -57,7 +58,12 @@ const APPROVED_DIFF = [
   '+  requireRole(req.user, "admin")',
   '+  const rows = await db.orders.forTenant(req.user.tenantId)',
 ].join('\n')
-const APPROVED_FILE = 'kovo-f-replayed-p-approved.patch'
+/** Finding ids are UUIDs, as a scan makes them: the server functions refuse anything else. */
+const F_REPLAYED = 'f1d1f2d2-0000-4000-8000-000000000001'
+const F_RECEIPT = 'f1d1f2d2-0000-4000-8000-000000000002'
+const F_STATIC = 'f1d1f2d2-0000-4000-8000-000000000003'
+/** The file name keeps the first 24 characters of an id. */
+const APPROVED_FILE = `kovo-${F_REPLAYED.slice(0, 24)}-p-approved.patch`
 
 // ---------------------------------------------------------------------------
 // Playwright harness
@@ -265,7 +271,7 @@ function seedRun(dataDir: string, runId: string): void {
     )
     const defs = [
       {
-        id: 'f-replayed',
+        id: F_REPLAYED,
         title: 'Cross-tenant order read on GET /api/orders/42',
         status: 'confirmed',
         tier: 'runtime_confirmed',
@@ -293,7 +299,7 @@ function seedRun(dataDir: string, runId: string): void {
         attempts: 3,
       },
       {
-        id: 'f-receipt',
+        id: F_RECEIPT,
         title: 'Unscoped order export on POST /api/export',
         status: 'confirmed',
         tier: 'runtime_confirmed',
@@ -319,7 +325,7 @@ function seedRun(dataDir: string, runId: string): void {
         attempts: 1,
       },
       {
-        id: 'f-static',
+        id: F_STATIC,
         title: 'Order lookup lacks a tenant guard in source',
         status: 'needs_review',
         tier: 'static_verified',
@@ -382,7 +388,7 @@ function seedRun(dataDir: string, runId: string): void {
 
     const insP = db.prepare(
       `INSERT INTO patch_proposals (id, run_id, finding_id, repo, status, caller_compatibility, diff, code_locations, review_notes, dynamic_retest_verdict, created_at, updated_at)
-       VALUES (?, ?, 'f-replayed', 'acme/shop', ?, ?, ?, '[]', '', ?, ?, ?)`,
+       VALUES (?, ?, '${F_REPLAYED}', 'acme/shop', ?, ?, ?, '[]', '', ?, ?, ?)`,
     )
     insP.run(
       'p-risky',
@@ -618,18 +624,6 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
    * Polls the clipboard until it starts with `prefix` and returns that exact value. (An async `waitForFunction`
    * predicate resolves on its truthy Promise immediately, so it cannot be used to wait for a clipboard write.)
    */
-  const waitClip = async (page: Page, prefix: string): Promise<string> => {
-    let last = ''
-    for (let i = 0; i < 100; i += 1) {
-      last = await page.evaluate(() => navigator.clipboard.readText())
-      if (last.startsWith(prefix)) return last
-      await delay(50)
-    }
-    throw new Error(
-      `clipboard never started with ${JSON.stringify(prefix)}; last value: ${JSON.stringify(last.slice(0, 200))}`,
-    )
-  }
-
   /** Flex items are blockified, so `innerText` splits them across lines; compare whitespace-normalized text. */
   const flatText = async (page: Page) =>
     ((await inspector(page).getByTestId('proof-provenance').textContent()) ?? '')
@@ -648,7 +642,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
             t.skip(skip ?? 'not seeded')
             return
           }
-          const { page, ctx } = await open(combo, 'f-replayed')
+          const { page, ctx } = await open(combo, F_REPLAYED)
           try {
             const aside = inspector(page)
             const promptBtn = await aside.getByTestId('copy-primary').boundingBox()
@@ -700,7 +694,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
             await ctx.close()
           }
 
-          const s = await open(combo, 'f-static')
+          const s = await open(combo, F_STATIC)
           try {
             await s.page.getByTestId('copy-menu').click()
             await inspector(s.page).locator('[data-slot="copy-menu"]').waitFor({ state: 'visible' })
@@ -726,7 +720,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx, posts } = await open(COMBOS[2]!, 'f-replayed')
+      const { page, ctx, posts } = await open(COMBOS[2]!, F_REPLAYED)
       try {
         const risky = inspector(page).locator('[data-slot="patch-proposal"][data-status="draft"]')
         await risky.scrollIntoViewIfNeeded()
@@ -804,7 +798,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx, posts } = await open(COMBOS[2]!, 'f-replayed', { clipboard: true })
+      const { page, ctx, posts } = await open(COMBOS[2]!, F_REPLAYED, { clipboard: true })
       try {
         const approved = inspector(page).locator(
           '[data-slot="patch-proposal"][data-status="approved"]',
@@ -852,7 +846,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx } = await open(COMBOS[0]!, 'f-static', { clipboard: true })
+      const { page, ctx } = await open(COMBOS[0]!, F_STATIC, { clipboard: true })
       try {
         const aside = inspector(page)
         const prov = aside.getByTestId('proof-provenance')
@@ -896,7 +890,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx } = await open(COMBOS[0]!, 'f-receipt', { clipboard: true })
+      const { page, ctx } = await open(COMBOS[0]!, F_RECEIPT, { clipboard: true })
       try {
         const aside = inspector(page)
         await aside.getByTestId('copy-menu').click()
@@ -931,7 +925,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
       }
 
       // A finding WITH a cited exchange copies that exchange (redacted), not the receipt or landing page.
-      const r = await open(COMBOS[0]!, 'f-replayed', { clipboard: true })
+      const r = await open(COMBOS[0]!, F_REPLAYED, { clipboard: true })
       try {
         await r.page.evaluate(() => navigator.clipboard.writeText(''))
         await r.page.getByTestId('copy-menu').click()
@@ -940,7 +934,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         )
         assert.equal((await curlItem.innerText()).trim(), 'Copy as cURL')
         await curlItem.click()
-        const curl = await waitClip(r.page, 'curl')
+        const curl = await waitClip(r.page, '# Step 1.')
         assert.ok(
           curl.includes(`${ORIGIN}/api/orders/42`) && !curl.includes('fpt-session-cookie-value'),
           curl,
@@ -959,7 +953,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx } = await open(COMBOS[0]!, 'f-replayed', { noClipboard: true })
+      const { page, ctx } = await open(COMBOS[0]!, F_REPLAYED, { noClipboard: true })
       try {
         assert.equal(await page.evaluate(() => typeof navigator.clipboard), 'undefined')
         const promptBtn = inspector(page).getByTestId('copy-primary')
@@ -992,7 +986,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx } = await open(COMBOS[2]!, 'f-replayed')
+      const { page, ctx } = await open(COMBOS[2]!, F_REPLAYED)
       try {
         const card = inspector(page).locator('[data-slot="verdict-card"]')
         const prov = card.getByTestId('proof-provenance')
@@ -1016,7 +1010,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
         await ctx.close()
       }
 
-      const r = await open(COMBOS[2]!, 'f-receipt')
+      const r = await open(COMBOS[2]!, F_RECEIPT)
       try {
         const txt = await flatText(r.page)
         assert.match(txt, /^Replayed from clean session · 1 attempt · oracle role_restriction$/)

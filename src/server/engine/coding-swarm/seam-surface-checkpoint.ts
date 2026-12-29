@@ -222,15 +222,17 @@ export type SurfaceCheckpointRead =
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
-    operations: s.operations.map(({ identity, sources, spelledInSource, handlers, answers, proofs }) => ({
-      origin: identity.origin,
-      op: identity.operation.key,
-      sources: [...sources],
-      ...(spelledInSource ? { spelledInSource } : {}),
-      ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
-      answers: [...answers],
-      proofs: [...proofs],
-    })),
+    operations: s.operations.map(
+      ({ identity, sources, spelledInSource, handlers, answers, proofs }) => ({
+        origin: identity.origin,
+        op: identity.operation.key,
+        sources: [...sources],
+        ...(spelledInSource ? { spelledInSource } : {}),
+        ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        answers: [...answers],
+        proofs: [...proofs],
+      }),
+    ),
     mounts: [...s.mounts],
   }
 }
