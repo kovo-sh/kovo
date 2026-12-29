@@ -4,7 +4,6 @@
 import { labDnsNames } from './lab-compose-policy.mjs'
 import { boundedLogTail, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
 import { serviceRuns } from './lab-oneshot.mjs'
-import { guideAddress } from './version.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -133,7 +132,7 @@ export async function calledReadyTooEarly(engine, { model, shown, retry, states,
         `check passes before ${target} takes connections from other containers: on an empty volume, database images first run a ` +
         `server for their own setup that only the container itself reaches. In ${shown}, let the \`healthcheck\` of ${target} ask ` +
         'over the network address, not `localhost` or a socket: `-h 127.0.0.1` for MySQL, MariaDB and Postgres; "The app\'s ' +
-        `database" in ${guideAddress('lab-file')} has an example for each. Starting the same file again may work, but the next empty ` +
+        `database" in \`kovo guide lab-file\` has an example for each. Starting the same file again may work, but the next empty ` +
         `database fails the same way. If the log of ${name} ends with another error, fix that one too, ${retry}.`
       return { kind: 'refused', hint }
     }

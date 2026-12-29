@@ -13,7 +13,6 @@ import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
-import { guideAddress } from './version.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -26,7 +25,7 @@ function checkFirst(persona) {
   return persona.authKind === 'login' ? `--login-url is the absolute URL of the sign-in page and ${verify}` : verify
 }
 
-const tokenAccounts = () => `"Token accounts for an API that ignores cookies" in ${guideAddress('test-accounts')}`
+const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in `kovo guide test-accounts`'
 
 /**
  * What the checked page refused after Kovo signed in: the `session` (401), or this
@@ -269,7 +268,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
         ...nameOther(handles, signedInPage),
-        ...(token ? [{ text: `If the API takes only a token in a header, see ${tokenAccounts()}`, command: null }] : []),
+        ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
       ],
       facts: null,
     }) }
@@ -334,7 +333,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
         + 'The sign-in itself worked, so the sign-in page and the secret are not the problem.',
       fixes: [
-        { text: `If the app's code reads a token there, add a token account: ${tokenAccounts()}`, command: null },
+        { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
         ...nameOther(handles, 'Otherwise test a page the browser session opens'),
       ],
       facts: null,

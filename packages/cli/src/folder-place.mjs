@@ -2,7 +2,7 @@
 // distro; an app inside another WSL distro, or on the network, is refused when it is chosen, before setup installs anything.
 import { win32 } from 'node:path'
 import { printedCommand } from './user-command.mjs'
-import { guideAddress } from './version.mjs'
+import { docsAddress } from './version.mjs'
 
 /** `\\wsl.localhost\<distro>\…`, and `\\wsl$\<distro>\…` before Windows 11. Git Bash leaves one backslash of the two. */
 const WSL_SHARE = /^\\+(?:wsl\.localhost|wsl\$)\\([^\\]+)(.*)$/i
@@ -57,7 +57,7 @@ export function placeRefusal(place) {
       return {
         kind: 'refused',
         reason: `This app is inside ${place.distro} (WSL), at ${place.path}, so Kovo has to be installed in ${place.distro}, not in Windows.`,
-        hint: `Open ${place.distro} with \`${open}\` and follow the Linux part of ${guideAddress()} there.`,
+        hint: `Open ${place.distro} with \`${open}\` and follow the Linux part of ${docsAddress('llms-install')} there.`,
       }
     }
     case 'network':

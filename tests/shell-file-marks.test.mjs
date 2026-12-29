@@ -78,7 +78,7 @@ async function script(t, home, shell = '/bin/bash') {
   const vars = [
     `say() { printf '%s\\n' "$*" >&2; }`,
     'NODE_OS=linux SYSTEM_NODE=node SYSTEM_NODE_VERSION=24.0.0 INSTALL_LABEL=x REF= REINSTALL_REF=v0.0.7 GITHUB_REPO=x',
-    'KOVO_DIR="$HOME/.kovo"; BIN_DIR="$KOVO_DIR/bin"; STAGE="$KOVO_DIR/stage"; mkdir -p "$STAGE"',
+    'KOVO_DIR="$HOME/.kovo"; BIN_DIR="$KOVO_DIR/bin"; CLI_DIR="$KOVO_DIR/cli"; STAGE="$KOVO_DIR/stage"; mkdir -p "$STAGE"',
   ]
   const options = { cwd: home, env: envOf(home, shell), signal: t.signal }
   const res = await spawnAsync(

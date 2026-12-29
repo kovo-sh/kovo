@@ -183,7 +183,7 @@ test('the shared action builds both images locally, pushes nothing and runs both
 /** A repository of its own with what the script reads, as the working tree has it. */
 function packageCopy(t: TestContext): string {
   const root = tempDir(t)
-  const paths = ['packages/cli', 'docker', 'docker-compose.yml', 'LICENSE']
+  const paths = ['packages/cli', 'docs/llms-install', 'docker', 'docker-compose.yml', 'LICENSE']
   const files = git(ROOT, 'ls-files', '-z', ...paths)
     .split('\0')
     .filter(Boolean)
@@ -220,7 +220,10 @@ test('the CLI rehearsal passes on this package, installs its tarball, and fails 
   const root = packageCopy(t)
   const good = verifyCli(root)
   assert.equal(good.code, 0, good.text)
-  assert.match(good.text, /Installed @kovo-sh\/cli@99\.0\.1-rc\.0 from its tarball/)
+  assert.match(
+    good.text,
+    /Installed @kovo-sh\/cli@99\.0\.1-rc\.0 from its tarball; --version, --help and guide work/,
+  )
   assert.equal(readFileSync(good.output, 'utf8'), 'version_no_v=99.0.1-rc.0\ndist_tag=next\n')
 
   rmSync(good.output)

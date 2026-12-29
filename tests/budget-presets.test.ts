@@ -104,7 +104,7 @@ test('kovo scan: --budget with --budget-usd, or an unknown preset, is a usage er
 })
 
 test('the install guide tells the user the cap before the first scan and how to change it', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.ok(
     guide.includes(
       '"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."',

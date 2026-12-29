@@ -38,6 +38,7 @@ import { addToPath, windowsLauncher } from '../packages/cli/src/install-layout.m
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { compareReleaseTags } from '../packages/cli/src/stack-release.mjs'
 import { fullPathKovo } from '../packages/cli/src/user-command.mjs'
+import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -92,10 +93,20 @@ const server = createServer((req, res) => {
   )
 })
 
+/** The words of the setup in `home`, changed: an answer with them comes from that Kovo, not from the one npx runs. */
+const KEPT_SAYS = 'Choose one restart option, says the kept Kovo.'
+function markSetup(home) {
+  const file = join(home, '.kovo', 'cli', 'src', 'setup.mjs')
+  const text = readFileSync(file, 'utf8')
+  assert.ok(text.includes('Choose one restart option.'))
+  writeFileSync(file, text.replaceAll('Choose one restart option.', KEPT_SAYS))
+}
+
 /** `npm pack` of this checkout's CLI, stamped with `version` like the release workflow does. */
 async function pack(version) {
   const from = join(dir, `src-${version}`)
   cpSync(CLI_PKG, from, { recursive: true })
+  addGuide(from)
   const file = join(from, 'package.json')
   writeFileSync(
     file,
@@ -152,10 +163,10 @@ function envelope(res) {
   return answer
 }
 /** A `setup --json` through npx that the installed Kovo refused for its options. */
-async function refusedSetup(t, home, version, extra) {
+async function refusedSetup(t, home, version, extra, says = 'Choose one restart option.') {
   const answer = envelope(await npx(t, home, version, ['setup', '--json', ...REFUSED], extra))
   assert.equal(answer.exitCode, 8)
-  assert.equal(answer.data.message, 'Choose one restart option.')
+  assert.equal(answer.data.message, says)
   return answer
 }
 
@@ -283,7 +294,11 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     const home = newHome()
     const { data, warnings } = await refusedSetup(t, home, RELEASE)
     assert.deepEqual(data.cli, { kind: 'installed', version: RELEASE, command: FULL })
-    assert.match(data.guide, /\/v0\.0\.7\/docs\/llms-install\.md$/)
+    // This call is the end of the install: it says how to read the guide in this terminal.
+    assert.equal(data.guide.command, `${FULL} guide`)
+    assert.match(data.guide.when, /go on without opening it again/)
+    const guide = await kovo(t, home, ['guide'])
+    assert.ok(guide.stdout.endsWith(readFileSync(join(GUIDE_SOURCE, 'guide.md'), 'utf8')))
     assert.equal(warnings[0].code, 'npx_setup')
     assert.match(warnings[0].message, /^Kovo 0\.0\.7 is now installed in ~\/\.kovo/)
     assert.ok(warnings[0].message.includes(`run every \`kovo\` command here as \`${FULL}\``))
@@ -359,8 +374,10 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     assert.match(updated.warnings[0].message, /went from 0\.0\.7 to 0\.0\.9\./)
     assert.equal(installedVersion(home), NEWER)
 
+    markSetup(home)
     const before = snapshot(home)
-    const kept = await refusedSetup(t, home, RELEASE)
+    // Its words show that the kept Kovo did the setup.
+    const kept = await refusedSetup(t, home, RELEASE, {}, KEPT_SAYS)
     assert.deepEqual(kept.data.cli, {
       kind: 'kept_newer',
       version: NEWER,
@@ -368,7 +385,6 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
       command: FULL,
     })
     assert.match(kept.warnings[0].message, /0\.0\.9 is already installed .* newer than the 0\.0\.7/)
-    assert.match(kept.data.guide, /\/v0\.0\.9\//, 'the kept Kovo did the setup')
     assert.deepEqual(snapshot(home), before)
     for (const [file, text] of Object.entries(data)) {
       assert.equal(readFileSync(join(home, '.kovo', file), 'utf8'), text)
@@ -383,10 +399,11 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
       join(home, '.kovo', 'cli', 'install.json'),
       JSON.stringify({ ref: 'some-branch', commit: COMMIT, server }),
     )
+    markSetup(home)
     const before = snapshot(home)
-    const { data, warnings } = await refusedSetup(t, home, NEWER)
+    // Its words show that the kept Kovo did the setup.
+    const { data, warnings } = await refusedSetup(t, home, NEWER, {}, KEPT_SAYS)
     assert.equal(data.cli.kind, 'kept_git')
-    assert.match(data.guide, new RegExp(`/${COMMIT}/`), 'the kept Kovo did the setup')
     assert.match(
       warnings[0].message,
       /installed from git \(some-branch @ a1a1a1a1a1a1\), so it was kept/,

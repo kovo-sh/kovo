@@ -5,12 +5,10 @@ import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { remediation, withJsonFlag } from './setup-recovery.mjs'
 import { slimSetupData } from './setup-slim.mjs'
-import { guideAddress, installSource } from './version.mjs'
 
 /**
- * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record), and
- * names the guide of the installed version (`data.guide`): the one the agent started from can be newer. Each of their answers says
- * where the OpenRouter key stands (`data.modelKey`), errors included.
+ * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
+ * Each of their answers says where the OpenRouter key stands (`data.modelKey`), errors included.
  */
 const SETUP_COMMANDS = Object.freeze(['setup', 'status'])
 
@@ -64,17 +62,13 @@ function emitOnboarding(
 /** Run onboarding command handlers through the same error and JSON envelope policy. */
 export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
-  /** @type {{ guide?: string }} */
-  let install = {}
   const emit = (status, message, data = {}, ...rest) => {
     const { message: said, ...key } = SETUP_COMMANDS.includes(command)
       ? withModelKey(ctx, resolveHome(ctx, flags.dir), message, flags.json ? 'agent' : 'person')
       : { message }
-    return emitOnboarding(ctx, flags, command, started, status, said, { ...data, ...key, ...install }, ...rest)
+    return emitOnboarding(ctx, flags, command, started, status, said, { ...data, ...key }, ...rest)
   }
   try {
-    // A damaged install record throws here: that error is then the answer, and it names no guide.
-    if (SETUP_COMMANDS.includes(command)) install = { guide: guideAddress(null, installSource(ctx.installDir)) }
     return await run(emit)
   } catch (error) {
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'

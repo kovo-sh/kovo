@@ -9,7 +9,6 @@ import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
-import { guideAddress } from './version.mjs'
 
 /**
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
@@ -199,7 +198,7 @@ export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'lab_file_missing'
-        ? [remediation(`Read ${guideAddress('lab-file')}, write the lab file, then boot the lab`, LAB_BOOT)]
+        ? [remediation('Write the lab file as `kovo guide lab-file` says (read that page once), then boot the lab', LAB_BOOT)]
         : result.kind === 'cancelled'
           ? [remediation('Boot the lab again', LAB_BOOT)]
         : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]

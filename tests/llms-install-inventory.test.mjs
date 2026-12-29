@@ -1,4 +1,5 @@
-// The install guide is a short core (`docs/llms-install.md`) plus reference pages (`docs/llms-install/*.md`), and
+// The install guide is a start page on the web (`docs/llms-install.md`, until Kovo is installed), the core that ships with the
+// CLI (`docs/llms-install/guide.md`, `kovo guide`) and its reference pages (`docs/llms-install/*.md`), and
 // CLI messages carry the situational steps. `docs/llms-install/INVENTORY.md` lists every instruction of the former
 // single-page guide with exactly one home; this test checks each pinned phrase is in that home.
 import assert from 'node:assert/strict'
@@ -10,27 +11,28 @@ const ROOT = join(import.meta.dirname, '..')
 const DOCS = join(ROOT, 'docs')
 const REF_DIR = join(DOCS, 'llms-install')
 const CLI_SRC = join(ROOT, 'packages', 'cli', 'src')
-const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/'
-const CORE_FILE = join(DOCS, 'llms-install.md')
+const START_FILE = join(DOCS, 'llms-install.md')
+const CORE_FILE = join(REF_DIR, 'guide.md')
 const ITEM = /^- ([A-Z0-9]+-\d+) \[([^\]]+)\] (.+)$/
 const PIN = /«([^»]+)»/g
 
 const squash = text => text.replace(/\s+/g, ' ')
+const start = readFileSync(START_FILE, 'utf8')
 const core = readFileSync(CORE_FILE, 'utf8')
 const refPages = readdirSync(REF_DIR)
-  .filter(name => name.endsWith('.md') && name !== 'INVENTORY.md')
+  .filter(name => name.endsWith('.md') && name !== 'INVENTORY.md' && name !== 'guide.md')
   .map(name => name.slice(0, -'.md'.length))
   .sort()
 
 /**
- * @typedef {{ kind: 'core' } | { kind: 'ref', page: string } | { kind: 'cli', file: string }
+ * @typedef {{ kind: 'start' } | { kind: 'core' } | { kind: 'ref', page: string } | { kind: 'cli', file: string }
  *   | { kind: 'dropped', reason: string }} Home
  * @typedef {{ id: string, home: Home, text: string, pins: string[] }} Item
  */
 
 /** @param {string} raw @returns {Home} */
 function parseHome(raw) {
-  if (raw === 'core') return { kind: 'core' }
+  if (raw === 'start' || raw === 'core') return { kind: raw }
   const colon = raw.indexOf(':')
   const kind = raw.slice(0, colon)
   const rest = raw.slice(colon + 1)
@@ -61,8 +63,10 @@ function inventory() {
 /** @param {Home} home @returns {{ label: string, text: string }} */
 function homeText(home) {
   switch (home.kind) {
+    case 'start':
+      return { label: 'docs/llms-install.md', text: start }
     case 'core':
-      return { label: 'docs/llms-install.md', text: core }
+      return { label: 'docs/llms-install/guide.md', text: core }
     case 'ref':
       return {
         label: `docs/llms-install/${home.page}.md`,
@@ -109,6 +113,7 @@ test('the inventory parses: unique ids, known homes, and only dropped items with
         )
         assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
         break
+      case 'start':
       case 'core':
         assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
         break
@@ -118,7 +123,7 @@ test('the inventory parses: unique ids, known homes, and only dropped items with
   }
 })
 
-test('every core, reference and CLI item is present in its home', () => {
+test('every start, core, reference and CLI item is present in its home', () => {
   const missing = []
   for (const item of inventory()) {
     if (item.home.kind === 'dropped') continue
@@ -134,36 +139,40 @@ test('every reference page is a home for some item, and each links back to the c
   for (const page of refPages) {
     assert.ok(homes.has(page), `docs/llms-install/${page}.md holds no inventory item`)
     const text = readFileSync(join(REF_DIR, `${page}.md`), 'utf8')
-    assert.ok(
-      text.includes(`${RAW}llms-install.md`),
-      `${page}.md links the core guide by its raw URL`,
-    )
+    assert.ok(text.includes('`kovo guide`'), `${page}.md names the core guide by its command`)
   }
 })
 
-test('the core is only the steps and links every reference page by its absolute raw GitHub URL on main', () => {
+test('the start page is only the install: its commands, what to do when it fails, and the way to the guide', () => {
+  assert.deepEqual(start.match(/^## .*/gm), [
+    '## Run the installer',
+    '## If the installer fails',
+    '## Then run `kovo guide` and go on there',
+  ])
+  assert.deepEqual(start.match(/^```\w+/gm), ['```sh', '```powershell'])
+})
+
+test('the core is only the steps and names every reference page by its command', () => {
   // Structure, not size: the core's sections are the ground rules and the steps, and its only code is the commands
   // to run. Lab-file, seed and vendor examples (yaml, json) live on the reference pages.
   assert.deepEqual(core.match(/^## .*/gm), [
-    '## Source',
     '## Ground rules',
-    '## Step 1: run the installer',
+    '## How to call `kovo`',
     '## Step 2: run `kovo setup --json` until it says `ok`',
     '## Step 3: after a restart, or in a new session',
     '## Step 4: choose the app and boot the lab',
     '## Step 5: done, with the first scan in the chat',
     '## Uninstall',
   ])
-  assert.deepEqual([...new Set(core.match(/^```\w+/gm))].sort(), ['```powershell', '```sh'])
+  assert.deepEqual([...new Set(core.match(/^```\w+/gm))], ['```sh'])
   for (const page of refPages)
-    assert.ok(core.includes(`${RAW}llms-install/${page}.md`), `core links ${page}.md`)
-  // Every link to a reference page is absolute: an agent fetches it on its own.
-  assert.doesNotMatch(core, /\]\((?!https:)[^)]*llms-install\//)
+    assert.ok(core.includes(`\`kovo guide ${page}\``), `core names ${page}`)
+  // No address of a page: an agent would open the one of another version, or the same one twice.
+  assert.doesNotMatch(core, /llms-install/)
 })
 
 test('the core keeps every required step and command', () => {
   for (const heading of [
-    '## Step 1: run the installer',
     '## Step 2: run `kovo setup --json` until it says `ok`',
     '## Step 3: after a restart, or in a new session',
     '## Step 4: choose the app and boot the lab',

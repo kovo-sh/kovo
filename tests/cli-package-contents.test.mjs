@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { guideFiles } from './helpers/cli-guide.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CHECK = join(ROOT, 'scripts', 'cli-package-contents.mts')
@@ -44,10 +45,12 @@ function check(...args) {
   }
 }
 
-/** A repository of its own that holds the package as this commit has it. */
+/** A repository of its own that holds the package as this commit has it, with the guide's pages put in as the release does. */
 function copyOfThePackage(t) {
   const root = tempDir(t)
-  for (const path of git(ROOT, 'ls-files', '-z', 'packages/cli').split('\0').filter(Boolean)) {
+  for (const path of git(ROOT, 'ls-files', '-z', 'packages/cli', 'docs/llms-install')
+    .split('\0')
+    .filter(Boolean)) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     cpSync(join(ROOT, path), join(root, path))
   }
@@ -56,7 +59,9 @@ function copyOfThePackage(t) {
     git(root, '-c', 'user.name=t', '-c', 'user.email=t@t.local', 'commit', '-qm', 'package')
   }
   git(root, 'init', '-q')
+  writeFileSync(join(root, '.gitignore'), readFileSync(join(ROOT, '.gitignore')))
   commit()
+  assert.deepEqual(check('--root', root, '--write-guide').problems, [])
   const put = path => {
     const file = join(root, 'packages/cli', path)
     mkdirSync(dirname(file), { recursive: true })
@@ -83,11 +88,16 @@ const STRAYS = {
   'a file of another kind': ['src/cli.ts', 'src/notes.md', 'bin/setup.sh', 'src/data.json'],
 }
 
-test('the package of this commit can be published', () => {
-  const { code, stdout, problems } = check()
+test('the package of this commit can be published', t => {
+  const { code, stdout, problems } = check('--root', copyOfThePackage(t).root)
   assert.deepEqual(problems, [])
   assert.equal(code, 0)
   assert.match(stdout, /^@kovo-sh\/cli: \d+ files, each one in the commit and in its place\n$/)
+  // In this checkout itself nothing else is wrong than that the release has not put the guide there yet.
+  assert.deepEqual(
+    check().problems.filter(line => !line.includes(' guide/')),
+    [],
+  )
 })
 
 test('a file that does not belong is named by its place and kind, also when it is in the commit', t => {
@@ -118,7 +128,7 @@ test('a place outside bin, src and assets does not ship, even when package.json 
   assert.equal(problems.length, 1, problems.join('\n'))
   assert.match(
     problems[0],
-    /: docs\/plan\.mjs would ship: only bin\/, src\/, assets\/ and package\.json/,
+    /: docs\/plan\.mjs would ship: only bin\/, src\/, assets\/, guide\/ and package\.json/,
   )
 })
 
@@ -154,6 +164,30 @@ test('a file of the commit that npm would leave out is named', t => {
   ])
 })
 
+test('a page of the guide that is missing, changed or not in docs/ stops the publish', t => {
+  const { root } = copyOfThePackage(t)
+  const guide = join(root, 'packages/cli/guide')
+  assert.deepEqual(readdirSync(guide).toSorted(), guideFiles().toSorted())
+  rmSync(join(guide, 'lab-file.md'))
+  writeFileSync(join(guide, 'guide.md'), 'an older text\n')
+  writeFileSync(join(guide, 'INVENTORY.md'), 'not for agents\n')
+  const wrong = check('--root', root)
+  assert.equal(wrong.code, 1)
+  assert.deepEqual(wrong.problems.toSorted(), [
+    '::error::@kovo-sh/cli: guide/INVENTORY.md would ship, but docs/llms-install/ has no such page',
+    '::error::@kovo-sh/cli: guide/guide.md differs from docs/llms-install/guide.md',
+    '::error::@kovo-sh/cli: guide/lab-file.md is missing in the package',
+  ])
+  // A release that never made the copy names every page.
+  rmSync(guide, { recursive: true })
+  assert.deepEqual(
+    check('--root', root).problems.toSorted(),
+    guideFiles()
+      .map(name => `::error::@kovo-sh/cli: guide/${name} is missing in the package`)
+      .toSorted(),
+  )
+})
+
 test('a package that npm or git cannot read is not called right', t => {
   const { code, stdout, problems } = check('--root', tempDir(t))
   assert.equal(code, 1)
@@ -168,6 +202,10 @@ test('the release runs this check on the stamped package, right before it publis
     /^ {8}run: node scripts\/cli-package-contents\.mts$/m.test(step),
   )
   assert.ok(at > 0)
+  // The step before it made the copy of the guide, in this same checkout.
+  const verify = readFileSync(join(ROOT, 'scripts/release-cli-verify.sh'), 'utf8')
+  assert.match(verify, /^node scripts\/cli-package-contents\.mts --write-guide$/m)
+  assert.ok(steps.slice(0, at).some(step => step.includes('bash scripts/release-cli-verify.sh')))
   assert.match(steps[at - 1], /npm version "\$VERSION_NO_V"/)
   assert.match(steps[at + 1], /npm publish --provenance --access public/)
 })

@@ -1,7 +1,6 @@
 # Troubleshooting and details (Kovo install guide reference)
 
-Read the section you need when the core guide sends you here, or when an envelope surprises you. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md.
+Read only the section you need, when a step of `kovo guide` names it or when an envelope surprises you.
 
 ## The installer
 
@@ -13,18 +12,7 @@ CLI into `~/.kovo/cli` and a `kovo` command on PATH:
   the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
 - With `KOVO_INSTALL_REF` set, it downloads that git ref's source from GitHub instead.
 
-If the installer says "This computer cannot run the Node.js that Kovo downloads", the lines above it are the system's
-own error. Ask the user to install Node.js 20.11.0 or newer and npm with the system's package manager, then run the
-installer again: it uses them. If a system update later removes that Node.js, `kovo` uses the `node` on PATH.
-
-If "curl: not found" is all the first command prints, nothing was installed, even though it ends with exit code 0. Use
-`wget -qO-` in place of `curl -fsSL`.
-
-If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
-If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
-config hides a release this new, and Kovo does not override it.
-
-**What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
+If a system update later removes the Node.js that Kovo found, `kovo` uses the `node` on PATH.
 
 ## Which server image runs
 
@@ -322,10 +310,8 @@ repo.
 
 ## Uninstall details
 
-`kovo uninstall --json` removes the `kovo` command; it stops the labs, and keeps them, their data and Kovo's data.
-`kovo uninstall --purge --json` also removes the labs, all that data and Kovo's managed sandbox (on Linux, the Kovo VM
-and its disk; on macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
-`--purge`, the next install reuses the old sandbox and its data.
+On Linux, the managed sandbox that `kovo uninstall --purge --json` removes is the Kovo VM and its disk. An existing Docker
+installation is kept. Without `--purge`, the next install reuses the old sandbox and its data.
 
 When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,
 and then checks that Docker lists none of them any more. If something is left, or Docker does not answer, the answer is an

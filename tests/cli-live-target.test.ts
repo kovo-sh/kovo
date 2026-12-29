@@ -503,7 +503,7 @@ test('kovo runs list --json is an envelope, also when there are no runs', async 
 test('live defaults mirror the registered server budget and the guide teaches the ladder', () => {
   assert.equal(liveTarget.LIVE_DEFAULT_MAX_RPS, defaultMaxRpsPerOrigin)
   assert.equal(liveTarget.LIVE_DEFAULT_BUDGET_PRESET, 'quick')
-  const core = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const core = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.ok(
     core.includes('Before you pass `--app-url`, read'),
     'the core sends the agent to the live-app page',

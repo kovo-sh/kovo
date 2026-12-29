@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { runDoctor } from './doctor.mjs'
+import { cmdGuide } from './guide.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
@@ -57,6 +58,7 @@ Scanning (Web-RPC against the running server):
   target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
+  guide     Print the guide for setup, lab and first scan, or one of its pages
   mcp       Serve Kovo findings to Claude Code, Cursor, Windsurf, … as an MCP server (stdio)
 
 Options:
@@ -68,6 +70,15 @@ Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPD
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
 const COMMANDS = {
+  guide: {
+    options: { json: bool },
+    run: (ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
+    positionals: 1,
+    help: `Usage: kovo guide [<page>] [--json]
+
+Print the guide that a coding agent follows after the install, or one of the pages it names (kovo guide lab-file). Both come
+with this Kovo: no network and no setup are needed. The first line says where the file is.`,
+  },
   up: {
     options: { ...DIR, port: str, bind: str, tag: str, pull: bool, 'no-wait': bool, timeout: str, json: bool },
     run: cmdUp,
@@ -548,15 +559,17 @@ export async function runCli(argv, overrides = {}) {
       return await subSpec.run(ctx, normalizeFlags(values), positionals, overrides)
     }
 
-    const { values } = parse(rest, spec.options, false)
+    const maxPositionals = spec.positionals ?? 0
+    const { values, positionals } = parse(rest, spec.options, maxPositionals > 0)
     if (values.help) {
       help(spec.help)
       return 0
     }
-    // One shape for every command: (ctx, flags, overrides, argv); entries that need a seam read it from overrides, and one that
+    if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
+    // One shape for every command: (ctx, flags, overrides, argv, positionals); entries that need a seam read it from overrides, and one that
     // hands its call on needs the options as they were typed.
     running = true
-    return await spec.run(ctx, normalizeFlags(values), overrides, rest)
+    return await spec.run(ctx, normalizeFlags(values), overrides, rest, positionals)
   } catch (error) {
     if (json) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
