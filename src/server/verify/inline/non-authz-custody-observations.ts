@@ -3,10 +3,12 @@
  *
  *   serial_twin_race  per-twin fresh-state custody + numeric conserved-state readbacks read from HOST-recorded
  *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers) and all
- *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted).
+ *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted) as one
+ *                     reader (`readbackReaderKey`).
  *
  * Nothing here decides a verdict: missing or malformed host evidence stays absent so the kernel rejects fail-closed.
  */
+import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
@@ -137,20 +139,43 @@ function readbackWindowQuiescent(
 }
 
 /**
- * Every bracketing readback of both fresh twins targets one resource: a twin's before and after readbacks name the
+ * Who one recorded readback was sent as: host-attributed persona and tenant plus every request header (lowercased
+ * names, exact values, sorted). Only the shared volatile-transport names (trace ids, framing) are left out, because the
+ * client stack rewrites them on every send. `null` when the exchange has no recorded request.
+ */
+function readbackReaderKey(transcript: RaceTranscript, readId: string): string | null {
+  const req = transcript.get(readId)?.request
+  if (!req) return null
+  const headers = Object.entries(req.headers)
+    .map(([name, value]) => [name.trim().toLowerCase(), value] as const)
+    .filter(([name]) => !isVolatileTransportHeader(name))
+    .toSorted(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
+  return JSON.stringify({
+    personaHandle: req.personaHandle ?? null,
+    actorTenant: req.actorTenant ?? null,
+    headers,
+  })
+}
+
+/**
+ * Every bracketing readback of both fresh twins targets one resource as one reader (`/wallet` read by another persona,
+ * or under another tenant header, is another object's state): a twin's before and after readbacks name the
  * same object, and both twins read the same resource modulo their own fresh-state token. An unbound readback (another
- * object, the other twin's object, incomplete custody) forwards no state, so the kernel rejects fail-closed.
+ * object, the other twin's object, another reader, incomplete custody) forwards no state, so the kernel rejects fail-closed.
  */
 function readbacksBound(
   transcript: RaceTranscript,
   custody: Extract<RaceStateCustody, { kind: 'fresh_twins' }>,
 ): boolean {
-  const ids = [custody.parallel, custody.serial].flatMap(twin =>
-    [twin.beforeReadId, twin.afterReadId].map(id =>
-      raceReadbackTargetIdentity(transcript, id, twin.freshStateToken),
-    ),
+  const reads = [custody.parallel, custody.serial].flatMap(twin =>
+    [twin.beforeReadId, twin.afterReadId].map(id => ({
+      target: raceReadbackTargetIdentity(transcript, id, twin.freshStateToken),
+      reader: readbackReaderKey(transcript, id),
+    })),
   )
-  return ids[0] !== null && ids.every(id => id === ids[0])
+  const [first] = reads
+  if (!first || first.target === null || first.reader === null) return false
+  return reads.every(r => r.target === first.target && r.reader === first.reader)
 }
 
 /** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */
