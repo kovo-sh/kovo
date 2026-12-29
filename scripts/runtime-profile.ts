@@ -13,7 +13,7 @@
  *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
  */
 import { existsSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
@@ -88,6 +88,9 @@ export function buildHermeticTestEnv(
   // child must never append to the operator's merge-train ledgers (dispatch-rejections.jsonl, main-red.lock).
   Object.assign(env, suiteStateEnv(join(resolvedTmp, 's')))
   env.KOVO_CACHE_DIR = join(resolvedTmp, 'c')
+  // The runner's own cache dir, by name only: nothing reads it unless a suite opts in (tests/test-impact-precision-routing).
+  const home = env.HOME?.trim() || homedir()
+  env.KOVO_HOST_CACHE_DIR = resolve(baseEnv.KOVO_CACHE_DIR?.trim() || join(home, '.cache', 'kovo'))
   env.XDG_DATA_HOME = join(resolvedTmp, 'xdg-d')
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')

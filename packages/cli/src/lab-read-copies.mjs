@@ -3,10 +3,8 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, win32 } from 'node:path'
+import { heldFolder } from './lab-held-files.mjs'
 import { canonicalPath, containment, pathWithin } from './path-containment.mjs'
-
-/** What a start keeps of a lab in `<kovoHome>/labs` starts with this, and goes with its end. @param {string} project */
-export const heldName = project => `${project}.checked-`
 
 /**
  * Where an open file is; null when it is not (or no longer) at `path`. Linux says it of the open file itself.
@@ -54,12 +52,12 @@ export function readOpened(border, path) {
 }
 
 /**
- * A new folder for copies, as the app's repository has the files.
+ * A new folder for copies in the one of this start, which goes with its end. It has the files as the app's repository has them.
  * @param {{ home: string, project: string, repo: string, border: string, root: string }} lab `root`: the app's folder as the engine sees it
  */
 export function copyFolder({ home, project, repo, border, root }) {
-  const name = `${heldName(project)}${randomUUID()}`
-  const folder = join(home, 'labs', name)
+  const name = `read-${randomUUID()}`
+  const folder = join(heldFolder(home, project), name)
   const app = relative(realpathSync.native(border), realpathSync.native(repo))
   const at = (/** @type {string} */ path) => join(folder, app, relative(repo, path))
   const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
@@ -78,7 +76,7 @@ export function copyFolder({ home, project, repo, border, root }) {
   return {
     at,
     inApp,
-    files,
+    gives: { folder, files },
     /** Whether the folder can have a file: a path that only a link keeps in the repository has no place in it. @param {string} path */
     has: path => pathWithin(folder, resolve(at(path)), process.platform),
     /** @param {string} path @param {Buffer} bytes */

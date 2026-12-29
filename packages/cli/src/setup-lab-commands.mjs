@@ -5,6 +5,7 @@ import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
@@ -156,8 +157,11 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
-    const { result, machine } = await leavingMachineAsFound(ctx, home, () =>
-      deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep'))
+    const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
+      const down = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
+      await dropEndedStarts(ctx, home, project)
+      return down
+    })
     const offAgain = machine?.kind === 'stopped' ? ` ${machine.machine} was off before, and is off again.` : ''
     const left = machine === null || machine.kind === 'stopped' ? null : machineStopText(machine, ctx)
     const warnings = left === null ? [] : [{ code: 'machine_left_on', message: left }]

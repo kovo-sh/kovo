@@ -29,6 +29,7 @@ import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
@@ -215,10 +216,12 @@ export function loopbackPortOpen(port) {
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
+  const project = labProjectName(input.repo)
+  await dropEndedStarts(ctx, input.home, project)
   try {
     return await restoreAndReport(ctx, input)
   } finally {
-    await dropLabModel(ctx, input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, project)
   }
 }
 

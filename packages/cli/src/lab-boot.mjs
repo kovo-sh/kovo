@@ -66,6 +66,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
 import { dropLabModel, holdLabModel, mountAppPaths, refusedMount } from './lab-app-mounts.mjs'
 import { planLabBaseImages } from './lab-base-images.mjs'
+import { dropEndedStarts } from './lab-held-files.mjs'
 import { labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { buildLab } from './lab-boot-build.mjs'
 import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
@@ -182,10 +183,12 @@ export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
+  const project = labProjectName(input.repo)
+  await dropEndedStarts(ctx, input.home, project)
   try {
     return await bootAndReport(ctx, input)
   } finally {
-    await dropLabModel(ctx, input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, project)
   }
 }
 

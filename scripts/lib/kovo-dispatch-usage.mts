@@ -266,7 +266,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
                          src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars, names every
                          flagged job id, logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
-  --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
+  --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort of an Opus reviewer (Neon always runs high; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
   --review-model ${REVIEW_MODEL_CHOICES.join('|')}  pin the R3-05 reviewer of a job to claude-opus-5-6 (default: KERNEL_REVIEWER_SETTING,
                          now ${DEFAULT_REVIEW_MODEL}). auto/neon are rejected (exit 2): the setting, never a job, picks Neon.

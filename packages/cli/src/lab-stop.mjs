@@ -6,6 +6,7 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import { labsToBringBack, markKeptByUninstall, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
+import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
@@ -22,10 +23,6 @@ import { labBootedAt, loadSetupState } from './setup-state.mjs'
  * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
  */
 
-const JOB_PREFIX = 'lab-'
-/** The background job that boots or restores this lab (`labJobName` in `setup-job-poll.mjs`). @param {string} project */
-const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length)}`
-
 /**
  * Stop one lab: first a boot or restore under way, and what a start of Kovo's Docker still has to start of it, which would start
  * containers again. Then its containers, a service before those it depends on. A shutdown of the computer stops it the same way
@@ -34,7 +31,7 @@ const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length
  */
 export async function stopLab(ctx, engine, home, project) {
   const { docker } = engine
-  const job = jobOf(project)
+  const job = labJobOf(project)
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
   const ended = await endJob(home, job, port)
   if (ended.kind === 'outlived')
@@ -64,7 +61,7 @@ export async function stopLab(ctx, engine, home, project) {
 }
 
 /** The background jobs that boot or restore a lab now. @param {string} home @param {number} now */
-export const runningLabJobs = (home, now) => runningJobs(home, now).filter(name => name.startsWith(JOB_PREFIX))
+export const runningLabJobs = (home, now) => runningJobs(home, now).filter(name => name.startsWith(LAB_JOB_PREFIX))
 
 /** @type {Record<'running' | 'all', string[][]>} `all`: also a stopped lab, and one of which only the data is left */
 const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
@@ -76,7 +73,7 @@ const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
  */
 async function findLabs(ctx, engine, home, which) {
   const jobs = runningLabJobs(home, ctx.now())
-  const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(JOB_PREFIX.length)}`))
+  const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(LAB_JOB_PREFIX.length)}`))
   for (const list of LISTINGS[which]) {
     for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
       const listed = await engine.docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
@@ -122,6 +119,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
     const stop = await stopLab(ctx, engine, home, project)
     labs.push({ name: repo ?? project, stop, returns: labsToBringBack(home).some(lab => lab.project === project) })
   }
+  await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }
 }
 
@@ -140,5 +138,6 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
     labs.push({ project, repo, stop: await stopLab(ctx, engine, home, project) })
   }
+  await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }
 }

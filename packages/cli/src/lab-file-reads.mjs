@@ -382,7 +382,7 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
       (yaml, own) => {
         const files = envArgs([...own, ...envFiles].map(copies.at))
         const call = ['-p', project, '--project-directory', dirname(copies.at(composePath)), '-f', '-', ...files]
-        return compose(call)(['config', '--format', 'json'], { input: Buffer.from(yaml), gives: copies.files })
+        return compose(call)(['config', '--format', 'json'], { input: Buffer.from(yaml), gives: copies.gives })
       },
       lab,
       (path, bytes) => {
@@ -397,7 +397,7 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
     const other = Object.keys({ ...texts, ...judged.files.texts }).find(path => texts[path] !== judged.files.texts[path])
     if (other !== undefined) return changed(relative(repo, other).split(sep).join('/'))
     const call = args.map((arg, i) => (['-f', '--env-file'].includes(args[i - 1] ?? '') ? copies.at(onHost(arg)) : arg))
-    const read = await compose(call)(['config', '--format', 'json'], { gives: copies.files })
+    const read = await compose(call)(['config', '--format', 'json'], { gives: copies.gives })
     if (read.code !== 0) return changed(composeFile)
     const normalized = { ...read, stdout: JSON.stringify(copies.inApp(JSON.parse(read.stdout))) }
     return { kind: /** @type {const} */ ('read'), normalized, envTexts: textsOf(judged.opened) }

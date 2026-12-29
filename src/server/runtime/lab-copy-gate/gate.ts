@@ -95,12 +95,18 @@ export class LabCopyGate {
     await this.#turn
   }
 
-  /** The answer to one request body. Requests take turns; `signal` fires when nobody waits for this one any more. */
-  answer(body: string, signal: AbortSignal): Promise<LabCopyAnswer> {
+  /**
+   * The answer to one request body. Requests take turns: `begins` is called when this one has its turn, and `signal` fires
+   * when nobody waits for it any more.
+   */
+  answer(body: string, signal: AbortSignal, begins: () => void): Promise<LabCopyAnswer> {
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(read)
     const either = AbortSignal.any([signal, this.#stopping.signal])
-    const mine = this.#turn.then(() => this.#answered(read.request, either))
+    const mine = this.#turn.then(() => {
+      if (!either.aborted) begins()
+      return this.#answered(read.request, either)
+    })
     this.#turn = mine
     return mine
   }

@@ -7,14 +7,18 @@ import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import {
+  appWords,
   hiddenValues,
   hideValues,
+  NOTHING_TYPED,
   signInErrorResponses,
   typedSecretAnswer,
   unansweredSignInMessage,
 } from './login-observation.ts'
+import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
+import { loginInterstitialOf } from './session-liveness.ts'
 import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
   blockedRequestMessage,
@@ -72,6 +76,8 @@ interface FailedSignIn {
   readonly mailed: boolean
   /** The browser dropped a request of it because the network of the computer changed. */
   readonly networkChanged: boolean
+  /** One that the page made before it sent the password: the form may have lacked something for it. */
+  readonly droppedBeforeSecret: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
   readonly secretsIn: (exchanges: readonly CapturedExchange[]) => readonly string[]
@@ -283,12 +289,43 @@ const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
 
-/** Whether one of `exchanges` is an answer to the typed secret, and no failure of the server itself. */
-async function answeredSecret(
+/** The name of the field a value was typed into, without the record it is in (`user[password]`, `/user/password`). */
+const fieldName = ([slot]: ReturnType<typeof requestBodySlots>[number]): string =>
+  slot.kind === 'form_field'
+    ? slot.name.slice(slot.name.lastIndexOf('[') + 1).replace(']', '')
+    : slot.pointer.slice(slot.pointer.lastIndexOf('/') + 1)
+
+/**
+ * Whether an answer says by itself that it is about the password or the account: HTTP's own status for refused credentials, a
+ * locked account, or an error code with the name of the field one of them was typed into (`form_password_incorrect`). A
+ * refused form (`403`, `419`, the form once more) is none of these.
+ */
+function namesAccount(exchange: CapturedExchange, { typed }: FailedSignIn): boolean {
+  const { status = 0, responseBody = '' } = exchange
+  if (status === 401 || loginInterstitialOf(status, responseBody) === 'lockout') return true
+  const fields = requestBodySlots(exchange)
+    .filter(([, value]) => value !== '' && typed.includes(value))
+    .map(slot => fieldName(slot).toLowerCase())
+  // Whole words of an identifier: a sentence may name the password and still be about something else.
+  const words = appWords(responseBody, NOTHING_TYPED)
+    .codes.filter(code => !code.includes(' '))
+    .flatMap(code => code.toLowerCase().replaceAll('-', '_').split('_'))
+  return fields.some(field => words.includes(field))
+}
+
+/**
+ * Whether one of `exchanges` is the app's judgement of the typed secret, and no failure of the server itself. When the network
+ * change cost the page a request it made before, the app may have refused the form for what that would have brought.
+ */
+async function judgedSecret(
   exchanges: readonly CapturedExchange[],
-  { account, typedSecrets, responderOf }: FailedSignIn,
+  failed: FailedSignIn,
 ): Promise<boolean> {
-  const judged = exchanges.filter(({ status = 0 }) => status < 500)
+  const { account, typedSecrets, responderOf, droppedBeforeSecret } = failed
+  const judged = exchanges.filter(
+    exchange =>
+      (exchange.status ?? 0) < 500 && (!droppedBeforeSecret || namesAccount(exchange, failed)),
+  )
   const { kind } = await typedSecretAnswer({
     ...{ exchanges: judged, sinceTyped: { exchanges: judged, whole: true } },
     ...{ account, secrets: typedSecrets, responderOf },
@@ -337,7 +374,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       !codeTyped &&
       stop.kind === 'told' &&
       stop.code === 'INVALID_CREDENTIALS' &&
-      (await answeredSecret(sinceNetworkChange, failed)),
+      (await judgedSecret(sinceNetworkChange, failed)),
     limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
     secret: await typedSecretAnswer({
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },

@@ -59,8 +59,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `force`: `--force`,
  *   start every service of the lab again; `fetch` reaches Clerk when the lab runs Clerk in test mode with no keys of the user's
  *   (`lab-clerk.mjs`), and asks registries how large an image is
- * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
- *   runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
+ * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, env: Record<string, string | undefined>,
+ *   now: () => number, sleep: (ms: number) => Promise<void>, runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
  */
 
 /**

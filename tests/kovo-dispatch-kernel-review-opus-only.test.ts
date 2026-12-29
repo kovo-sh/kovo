@@ -6,23 +6,26 @@ const { REVIEW_MODEL_CHOICES, selectKernelReviewer } = (await import(
   new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href
 )) as {
   REVIEW_MODEL_CHOICES: readonly string[]
-  selectKernelReviewer: (o?: string) => { kind: string; model: string; node: unknown }
+  selectKernelReviewer: (
+    o: string | undefined,
+    nodes: () => readonly unknown[],
+  ) => { kind: string; model: string; node: unknown }
 }
 
-test('the kernel reviewer setting is Opus and no job can pin Neon', () => {
+test('without a Neon node the reviewer is Opus, and a job can pin Opus but never Neon', () => {
   assert.deepEqual([...REVIEW_MODEL_CHOICES], ['opus'])
   for (const override of [undefined, 'opus']) {
-    const r = selectKernelReviewer(override)
+    const r = selectKernelReviewer(override, () => [])
     assert.equal(r.kind, 'opus')
     assert.equal(r.model, 'claude-opus-5-6')
     assert.equal(r.node, null)
   }
-  assert.throws(() => selectKernelReviewer('neon'), /Opus-only/)
-  assert.throws(() => selectKernelReviewer('auto'), /Opus-only/)
+  for (const other of ['neon', 'auto'])
+    assert.throws(() => selectKernelReviewer(other, () => []), /may only pin opus/)
 })
 
 for (const model of ['neon', 'auto']) {
-  test(`kovo-dispatch --review-model ${model} exits 2 with an Opus-only message`, () => {
+  test(`kovo-dispatch --review-model ${model} exits 2: a job may only pin opus`, () => {
     const r = spawnSync(
       process.execPath,
       ['scripts/kovo-dispatch.mjs', '--review-model', model, '--dry-run', 'x'],
@@ -32,6 +35,6 @@ for (const model of ['neon', 'auto']) {
       },
     )
     assert.equal(r.status, 2, r.stderr)
-    assert.match(r.stderr, /kernel reviews are Opus-only/)
+    assert.match(r.stderr, /a job may only pin opus/)
   })
 }
