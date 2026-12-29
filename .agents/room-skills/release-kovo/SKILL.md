@@ -59,6 +59,7 @@ Constants:
      [ "$KR_RC" -eq 0 ] || echo "BLOCKED: open kernel post-review(s) at ${TARGET_SHA}"
      node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
      ```
+     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to the last command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. Never add it for a release from `main`: any open P0 blocks that, and the script does not refuse the flag.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
@@ -80,7 +81,7 @@ git push origin release/vX.Y
 
 Land the fix on `main` first, then cherry-pick it. The branch name is `release/v…` with no further slash. Its tip becomes `TARGET_SHA` once `Verify Kovo` is green on it, and every other Stage 1 check still applies. Start `release.yml` from `main` as usual, with `publish_latest=false` when a newer version is already out.
 
-**Pick only commits whose post-merge reviews on `main` are finished, with no open P0.** A picked copy has a new SHA, so the review checks cannot match it to a finding or pending review on the original. For a kernel fix, pick its review commit too and keep it even when it comes out empty: it carries the `Reviewed-by:` trailer, and without it the kernel check above fails, as it would later in CI.
+**Always pick with `-x`:** the review checks follow it back to the original commit, so an open P0 or pending review there blocks the release too. For a kernel fix, pick its review commit too and keep it even when it comes out empty: it carries the `Reviewed-by:` trailer, and without it the kernel check above fails, as it would later in CI.
 
 ## Stage 2 — Trigger `.github/workflows/release.yml`
 
