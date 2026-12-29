@@ -1,12 +1,16 @@
 // Windows-only parts of `kovo setup`: the restart hand-off (key + app front-loaded without blocking, images prefetched
 // in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface
 // (its toasts), and copying the lab repo to where the sandbox reads it.
+import { mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { chatOf, wayBack } from './agent-chat.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
+import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
@@ -88,27 +92,115 @@ export function toastText(message) {
  */
 const BACK_TO_AGENT = 'Go back to your coding agent to continue.'
 const READY_TITLE = 'Kovo is ready'
-const READY_BODY = Object.freeze({
-  person_with_agent: BACK_TO_AGENT,
-  person: PERSON_NEXT,
-})
+
+/** Where the window (`resume.ps1`) reads the way back to the chat, and where it moves that once it has opened the chat. */
+const wayBackFile = home => join(home, 'run', 'back-to-chat.json')
+const openedFile = home => join(home, 'run', 'back-to-chat-opened.json')
+
+/** Where `path` really leads, or null when nothing (that this user can read) is there. */
+export function realPath(path) {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
 
 /**
- * The resume window's final word: once setup is complete, a toast with the next step (back to the coding agent when
- * one drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a lab file to write), a toast that
- * sends the user there, like the window's own last line (`resume.ps1`); on any other stop (needs_human, error, env_missing,
- * lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No toast opens a sign-in page:
- * the click would come before the explanation.
+ * The record of a restart that Windows still has to do, with the chat whose agent runs this call: the window offers the way back
+ * to it afterwards. A call without an agent keeps the chat of the one before.
+ * @param {SetupSurface['kind']} surface @param {import('./setup-state.mjs').SetupRestart} restart
+ * @returns {import('./setup-state.mjs').SetupRestart}
+ */
+export const withChat = (ctx, surface, restart) =>
+  surface === 'agent' ? { ...restart, chat: chatOf(ctx.env, ctx.cwd, ctx.now()) } : restart
+
+/**
+ * An agent calls after the restart: the user is back in a chat, so none is left to offer.
+ * @param {string} home @param {SetupSurface['kind']} surface @param {import('./setup-state.mjs').SetupState} state
+ * @returns {import('./setup-state.mjs').SetupState} `state` itself when nothing changes
+ */
+export function chatIsBack(home, surface, state) {
+  if (surface !== 'agent' || state.restart?.chat === undefined) return state
+  const { chat: _, ...restart } = state.restart
+  const next = { ...state, restart }
+  saveSetupState(home, next)
+  for (const file of [wayBackFile(home), openedFile(home)]) rmSync(file, { force: true })
+  return next
+}
+
+/** Whether the window has opened the chat of `since` before. */
+function wasOpened(home, since) {
+  try {
+    return JSON.parse(readPrivateFile(openedFile(home))).since === since
+  } catch (error) {
+    if (error.code === 'ENOENT') return false
+    // Unreadable: opening the chat a second time would be worse than not offering it.
+    return true
+  }
+}
+
+/** The setup state for the window's last words, which must not hide why setup stopped when the file is damaged. */
+function stateForWindow(home, nowMs) {
+  try {
+    return loadSetupState(home, nowMs)
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
+ * Leave the way back to the chat for the window, which offers it once this command ends.
+ * @param {string} home @param {boolean} running whether Kovo runs
+ * @returns {import('./agent-chat.mjs').WayBack | null} null: no agent asked for the restart, or Windows has not restarted yet, so
+ *   the chat can still be open
+ */
+function leaveWayBack(ctx, deps, home, running) {
+  const state = stateForWindow(home, ctx.now())
+  const chat = state?.restart?.chat
+  if (chat === undefined || state.restartPending) return null
+  const path = Object.keys(ctx.env).find(name => name.toUpperCase() === 'PATH')
+  const way = wayBack(chat, {
+    appFolder: state.app === null || state.app.kind === 'url' ? null : state.app.path,
+    profile: ctx.homedir,
+    path: path === undefined ? '' : ctx.env[path],
+    running,
+    realPath: deps.realPath,
+  })
+  const left = wasOpened(home, chat.since) ? { ...way, steps: [] } : way
+  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
+  writePrivateFile(wayBackFile(home), `${JSON.stringify(left)}\n`)
+  return left
+}
+
+/** What the notification says of the way back, with the link a click on it opens when the chat needs just that. */
+function backToast(way) {
+  if (way === null) return { body: BACK_TO_AGENT, link: undefined }
+  if (way.steps.length === 0) return { body: `${way.tell}.`, link: undefined }
+  const [{ start }] = way.steps
+  return way.steps.length === 1 && start.kind === 'link'
+    ? { body: 'Click here, or press Enter in the Kovo setup window, to go back to your chat.', link: start.link }
+    : { body: 'Press Enter in the Kovo setup window to go back to your chat.', link: undefined }
+}
+
+/**
+ * The resume window's final word, and the way back to the chat ({@link leaveWayBack}): once setup is complete, a toast with the
+ * next step (back to the chat when an agent drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a
+ * lab file to write), a toast that sends the user there, like the window's own last line (`resume.ps1`); on any other stop
+ * (needs_human, error, env_missing, lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No
+ * toast opens a sign-in page: the click would come before the explanation.
  * @param {{ status: string, message: string, data: Record<string, any> }} stop
  * @param {string} home the Kovo home (its setup state says who drives setup)
  */
 export async function notifyStopped(ctx, deps, stop, home) {
-  if (stop.status === 'lab_file_needed' || (stop.status === 'ok' && stop.data?.complete !== true))
-    return deps.notify(ctx, 'Kovo is running', BACK_TO_AGENT)
+  const running = stop.status === 'lab_file_needed' || stop.status === 'ok'
+  const { body, link } = backToast(leaveWayBack(ctx, deps, home, running))
+  if (running && stop.data?.complete !== true) return deps.notify(ctx, 'Kovo is running', body, link)
   if (stop.status === 'ok') {
     const reader = readyReader('resume_window', loadSetupState(home, ctx.now()))
     if (reader === 'agent') throw new CliError('The resume window is never read by an agent.')
-    return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
+    return reader === 'person' ? deps.notify(ctx, READY_TITLE, PERSON_NEXT) : deps.notify(ctx, READY_TITLE, body, link)
   }
   const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
   return deps.notify(ctx, title, toastText(stop.message))

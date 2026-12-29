@@ -98,8 +98,8 @@ case not listed here.
   `kovo status --json` until it is no longer running, then continue with `kovo setup --json`.
 - **Restart now or later.** "Your computer needs a restart to finish setup. Save your work in other apps first: if you
   choose Restart now, Windows restarts at once. Restart now, or later; Kovo will pick up where it left off." Always
-  include the part about saving, also when you offer the two choices as buttons. If they restart later, resume after
-  the restart (step 3).
+  include the part about saving, also when you offer the two choices as buttons. Tell them too: "After the restart, the
+  Kovo setup window says how to get back to this chat." If they restart later, resume after the restart (step 3).
 - **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
   computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
 - **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh`, and it must run once with admin
@@ -128,8 +128,12 @@ click, and maybe a restart prompt. On other Linux computers without KVM access, 
 
 ## Step 3: after a restart, or in a new session
 
+A message like "Kovo is running. Continue the Kovo setup." or "continue the Kovo setup" means this step: after Windows
+restarted, Kovo's own window went on with setup and sent the user back to you.
+
 Always check progress first with `kovo status --json`. Its `data.guide` names this guide for an agent that has not read it;
 you have. Then run its `next.command` (usually `kovo setup --json`; if `next.kind` is `running`, wait a few seconds and check again).
+When `data.complete` is `true`, run `kovo setup --json` all the same: it answers within seconds, and step 5 goes on from there.
 When `data.live.kind` is `down` or `lab_down`, that one setup call restarts Kovo and then the lab, in the background
 when it takes longer than the call: check `kovo status --json` until `next.kind` is no longer `running`. If something
 could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,

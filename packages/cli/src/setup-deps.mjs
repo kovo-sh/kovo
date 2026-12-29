@@ -28,6 +28,7 @@ import { runtimeChoiceDeps } from './setup-runtime.mjs'
 import { ask, bootId } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
+import { realPath } from './setup-windows.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { pullStackImages } from './stack.mjs'
 import { CliError } from './util.mjs'
@@ -148,6 +149,7 @@ export const setupDeps = {
   probeRunningApp,
   registerRunningApp,
   startImagePrefetch,
-  notify: (ctx, title, body) => windows.notify(runtimeCommandContext(ctx), title, body),
+  notify: (ctx, title, body, link) => windows.notify(runtimeCommandContext(ctx), title, body, link),
+  realPath,
   unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
 }
