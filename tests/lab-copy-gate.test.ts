@@ -241,6 +241,25 @@ test('a block another network took meanwhile is no failure, and any other error 
   assert.equal(calls, 1)
 })
 
+test('a block of a network the engine is still making, and does not list yet, is not asked for again', async t => {
+  // All but two blocks of the pool are listed, so a second draw of the refused one would show.
+  const most = freeBlocks([networkOn('10.220.0.0/27')])
+  const asked: string[] = []
+  const engine = await fakeEngine(t, (call, response, request) => {
+    if (call === 'GET networks') return response.end(JSON.stringify([networkOn(...most)]))
+    let body = ''
+    request.on('data', chunk => (body += String(chunk)))
+    request.on('end', () => {
+      asked.push((JSON.parse(body) as ReturnType<typeof networkOn>).IPAM.Config[0]!.Subnet)
+      const message = 'invalid pool request: Pool overlaps with other one on this address space'
+      response.writeHead(asked.length === 1 ? 403 : 201)
+      response.end(JSON.stringify(asked.length === 1 ? { message } : {}))
+    })
+  })
+  await makeClosedNetwork(engine, 'one', {})
+  assert.deepEqual(asked.sort(), ['10.220.0.0/28', '10.220.0.16/28'])
+})
+
 test('a network that is not as closed as the gate asked for is refused', async t => {
   let net: object = CLOSED
   const engine = await fakeEngine(t, (_call, response) => response.end(JSON.stringify(net)))
