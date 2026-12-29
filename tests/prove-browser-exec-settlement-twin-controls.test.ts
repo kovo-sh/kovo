@@ -463,7 +463,7 @@ function untwinnedRound(search: PageModel['search'], entry: 'visit' | 'session' 
 describe('B4 inert control as the clean twin of a round that tagged none', () => {
   const TWIN = 'coding_prove.browser_exec.inert_twin.'
 
-  it('a control page nothing called the binding on is the clean twin: the kernel confirms', async () => {
+  it('TP twin: a control page nothing called the binding on is the clean twin, and the kernel confirms', async () => {
     const { state, model } = untwinnedRound('guarded')
     // Without the host control the round has no clean render at all.
     assert.equal(settleSync(state, 'xss_reflected').reasonCode, 'browser_exec_clean_twin_missing')

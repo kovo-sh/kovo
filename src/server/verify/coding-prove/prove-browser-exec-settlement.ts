@@ -640,7 +640,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
     settledReject(inferPathTemplate(input, state), code, hint)
   if (probe !== null) {
     const gate = await reflectedInertGate(state, input, probe, controlBrowser)
-    if (gate.kind === 'rejected') return rejectedGate(gate.reject)
+    if (gate.kind === 'failed') return rejectedGate(gate.reject)
     const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
     const prewriteTwin = prewriteTwinForProbe(state, probe, mint, prewrite)
     const twin = manualOrPrewriteTwin(probe, twinSlot, prewriteTwin) ?? gate.inertTwin
@@ -661,7 +661,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
         judged.callbackCount > 0
           ? await reflectedInertGate(state, input, judged, controlBrowser)
           : null
-      if (gate?.kind === 'rejected') return rejectedGate(gate.reject)
+      if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const page =
         selected.twin &&
         (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, controlBrowser))

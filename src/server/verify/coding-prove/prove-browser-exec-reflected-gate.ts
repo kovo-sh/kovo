@@ -25,7 +25,7 @@ import type { BrowserAttestationRecord, RoundState } from './prove-round-state.t
 
 /** `passed` also when the gate does not apply (`inertTwin: null`): the judge then rejects its own custody gaps. */
 export type ReflectedInertGate =
-  | { readonly kind: 'rejected'; readonly reject: InertControlReject }
+  | { readonly kind: 'failed'; readonly reject: InertControlReject }
   | { readonly kind: 'passed'; readonly inertTwin: BrowserAttestationRecord | null }
 
 const PASSED_WITHOUT_TWIN: ReflectedInertGate = { kind: 'passed', inertTwin: null }
@@ -74,5 +74,5 @@ export async function reflectedInertGate(
   const reject = inertControlReject(control)
   return reject === null
     ? { kind: 'passed', inertTwin: inertTwinOf(state, control, browser) }
-    : { kind: 'rejected', reject }
+    : { kind: 'failed', reject }
 }
