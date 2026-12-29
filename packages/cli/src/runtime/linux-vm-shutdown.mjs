@@ -15,7 +15,7 @@
 import { asCommand, writeFile } from './lab-wall.mjs'
 import { logBackground } from './linux-engine.mjs'
 import { run, systemPath } from './linux-host.mjs'
-import { guestLabsScript } from './linux-lab-shutdown.mjs'
+import { guestLabsScript, START_TURN_MS, takeOffScript } from './linux-lab-shutdown.mjs'
 import { VM_SCOPE } from './linux-vm-session.mjs'
 import { GUEST_USER, ssh, sshOptions } from './linux-vm-ssh.mjs'
 import { readStopTimes, stopLine } from './stop-wait.mjs'
@@ -70,6 +70,7 @@ export async function powerOffFirst(ctx, p, pid, sshPort) {
 const LABS_SCRIPT = '/usr/local/sbin/kovo-labs'
 const LABS_SERVICE = 'kovo-labs'
 const LABS_DIR = '/var/lib/kovo'
+const LABS_TO_START = `${LABS_DIR}/labs-to-start`
 /** There while the guest stops its labs, and gone after a power cut: OpenRC has a tmpfs on /run. */
 const STOPPING = '/run/kovo-labs-stopping'
 
@@ -100,12 +101,22 @@ export const guestLabsCommand = () =>
   asCommand([
     'set -eu',
     `mkdir -p /usr/local/sbin ${LABS_DIR}`,
-    ...writeFile(LABS_SCRIPT, '0755', guestLabsScript(`${LABS_DIR}/labs-to-start`, STOPPING)),
+    ...writeFile(LABS_SCRIPT, '0755', guestLabsScript(LABS_TO_START, STOPPING)),
     ...writeFile(`/etc/init.d/${LABS_SERVICE}`, '0755', OPENRC_SERVICE),
     `rc-update add ${LABS_SERVICE} default >/dev/null`,
     `rc-service --ifstopped ${LABS_SERVICE} start`,
     `setsid ${LABS_SCRIPT} resume </dev/null >${LABS_DIR}/start.log 2>&1 &`,
   ].join('\n'))
+
+/**
+ * The guest's list of the containers that it still has to start.
+ * @param {Pick<import('./linux-vm.mjs').VmCtx, 'exec'>} ctx @param {import('./linux-vm-disk.mjs').VmPaths} p @param {number} sshPort
+ */
+export const guestStartList = (ctx, p, sshPort) => ({
+  read: () => ssh(ctx, p, sshPort, [`cat ${LABS_TO_START} 2>/dev/null || true`]),
+  /** @param {string[]} ids */
+  takeOff: ids => ssh(ctx, p, sshPort, [asCommand(takeOffScript(LABS_TO_START, ids))], START_TURN_MS),
+})
 
 /**
  * Does the guest stop its labs right now?

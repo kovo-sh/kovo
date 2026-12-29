@@ -20,7 +20,7 @@ import {
   volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labEngine } from './lab-engine.mjs'
+import { labEngine, sandboxOf } from './lab-engine.mjs'
 import { lastLine } from './lab-network.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
@@ -157,7 +157,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       const state = await readEngine(run)
       const left = leaveToOther(state)
       if (left !== null) return left
-      const labs = { kovoProject: config.project, docker: run, compose: (args, options) => run(['compose', ...args], options) }
+      const compose = (args, options) => run(['compose', ...args], options)
+      const labs = { kovoProject: config.project, docker: run, compose, sandbox: sandboxOf(ctx) }
       await addTarget({ docker: run, labs, command, down: null }, state)
       return { kind: 'done', detail: 'Checked the Docker on this computer for an earlier Kovo.' }
     } catch (error) {

@@ -83,8 +83,8 @@ export function sshOptions(p, sshPort) {
   ]
 }
 
-export function ssh(ctx, p, sshPort, remote) {
-  return ctx.exec('ssh', [...sshOptions(p, sshPort), `${GUEST_USER}@127.0.0.1`, ...remote], { timeoutMs: SSH_TIMEOUT_MS })
+export function ssh(ctx, p, sshPort, remote, timeoutMs = SSH_TIMEOUT_MS) {
+  return ctx.exec('ssh', [...sshOptions(p, sshPort), `${GUEST_USER}@127.0.0.1`, ...remote], { timeoutMs })
 }
 
 /** @param {import('./linux-vm.mjs').ExecResult} r */

@@ -42,7 +42,10 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
  *   kovoProject: string,
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,
  *   compose: (args: string[], options?: RunOptions) => Promise<RunResult>,
- * }} LabEngine the user's sandbox engine (`kovoProject` is the Kovo stack's compose project)
+ *   sandbox: { homedir: string, runner: (cmd: string, args: string[], options?: RunOptions & { env?: NodeJS.ProcessEnv }) =>
+ *     Promise<RunResult>, env: NodeJS.ProcessEnv },
+ * }} LabEngine the user's sandbox engine (`kovoProject` is the Kovo stack's compose project). `sandbox`: the home folder with the
+ *   files of Kovo's own engine, and how to run a command there
  * @typedef {{ text: string, command: string }} KovoFix a command that resolves a failure of Kovo's own server
  * @typedef {() => Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string, fixes: KovoFix[] }>} EnableLocalLab
  * @typedef {{ kind: 'found', id: string } | { kind: 'failed', reason: string, fixes: KovoFix[] }} KovoLookup

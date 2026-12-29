@@ -86,6 +86,9 @@ export function connectedLabRpc(ctx, { connect, remint }) {
   }
 }
 
+/** @param {any} ctx CLI context @returns {LabEngine['sandbox']} */
+export const sandboxOf = ({ homedir, runner, env }) => ({ homedir, runner, env })
+
 /**
  * The user's sandbox engine as the Kovo stack drives it (same runtime adapter, socket and WSL env forwarding).
  * @param {object} ctx CLI context (may carry `stackRuntime`) @param {string} home Kovo home
@@ -97,6 +100,7 @@ export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
     kovoProject: config.project,
     docker: (args, options = {}) => runStackDocker(ctx, config, args, options),
     compose: (args, options = {}) => runCompose(ctx, config, args, { ...options, env: labComposeEnv(ctx.env, options.env ?? {}) }),
+    sandbox: sandboxOf(ctx),
   }
 }
 
