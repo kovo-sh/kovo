@@ -106,6 +106,7 @@ describe('Root untouched-surface raw facts', () => {
           budgetUsd: 2,
           secondsLeft: 600,
           openWork: `idle_worker_slots=${2 - active} unproved_served_2xx=0`,
+          unprovedServedWrites: [],
         },
       ])
     }
