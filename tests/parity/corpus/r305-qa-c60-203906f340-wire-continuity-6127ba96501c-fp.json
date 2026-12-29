@@ -634,7 +634,7 @@
       "id": "viewer-row-own-members-degrade-after",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -899,7 +899,7 @@
       "id": "viewer-member-null-beside-served-feed-after",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1164,7 +1164,7 @@
       "id": "viewer-row-dropped-from-list-after",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1429,7 +1429,7 @@
       "id": "viewer-flag-degrades-beside-grown-feed-after",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
