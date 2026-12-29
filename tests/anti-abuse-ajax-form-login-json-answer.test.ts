@@ -73,12 +73,12 @@ const hiddenGuess = (input: Input): Input => {
 }
 
 describe('AJAX form login: urlencoded guesses answered 200 JSON (@kernel)', () => {
-  test('TP: a page form that submits to its own page and takes the guessed password confirms', () => {
+  test('TP twin: a page form that submits to its own page and takes the guessed password confirms', () => {
     for (const attributes of ['', ' action=""', ' action="#"', ' action="/sign-in?next=%2Fapp"'])
       confirms(ajaxLogin(signInPage(PASSWORD, attributes)))
   })
 
-  test('TP: a form that natively submits to the login route, or an unsent hidden field, confirms', () => {
+  test('TP twin: a form that natively submits to the login route, or an unsent hidden field, confirms', () => {
     confirms(ajaxLogin(aflLoginPageRead()))
     confirms(ajaxLogin(signInPage(PASSWORD + STAGE)))
   })
