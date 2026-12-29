@@ -47,15 +47,16 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
   and dispatches one `fix-p0-<id>` fix-forward worker (`POST_MERGE_P0_OWNED` on confirmed start; any failure releases the
   claim, ledgers `p0_dispatch_error`, and logs `POST_MERGE_P0_UNOWNED` to `<state>/merge-logs/post-merge-p0.log`).
   `merge-queue-daemon.mjs --status` reports every open P0's age, owner stream, claim state, and `last_error`. Landing a
-  fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); Merge Ops
-  steps in on `POST_MERGE_P0_UNOWNED` or any P0 approaching `60 min` open age.
+  fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); The consumer
+  retries unowned, dead and stalled claims with backoff (`P0_RETRY id=… next_in=…`). Merge Ops steps in when a P0
+  shows `next_in=never` or approaches `60 min` open age.
 
 ## 2. Operate loop (every tick)
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
    vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix: leave it, `@perf-velocity-ops` shortens it, and one real failure brings the fix worker back); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
-   `POST_MERGE_P0` → §1 auto-ownership (triage only `POST_MERGE_P0_UNOWNED`, dead claims, age breaches). A paused P0
+   `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never` or age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
    decision card. The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
@@ -77,7 +78,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
   4. claims held by an exited consumer.
 - **Act-first rule:** Merge Ops executes existing in-lease levers in the **same turn** and reports afterwards. This includes in-lease bug-fix code for a recurring failure class: dispatch the fix with no card, then report it with a launch card. Only open a `<pino-action>` card for other new code or governance decisions.
 - **Lever order:**
-  1. **Red `main`:** one fix-forward via `node scripts/merge-batch.mjs <branch> --clear-red-lock --push`.
+  1. **Red `main`:** read the `RED_REVERT_*` and `RED_FIX_FORWARD` lines of `merge-queue-daemon.mjs --status` first: the consumer reverts the one landing that broke `main`, and lands a queued emergency fix by itself. If the revert failed closed, enqueue one fix: `node scripts/lib/merge-train-queue.mjs enqueue --priority critical --critical-reason main-red --branch <branch>`. Use `node scripts/merge-batch.mjs <branch> --clear-red-lock --push` by hand only when no consumer is live. A lock reported as `lock_not_waivable` is lifted only by the operator.
   2. **Critical lane & merge-train fixes:** `merge-queue-daemon.mjs --fast-lane b1,b2 --push` (lands in order under the consumer flock `merge-queue.lock`; a busy flock is waited out for up to one gate wall-clock budget (`MERGE_GATE_HANG_BUDGETS.remoteGateWallMs`), then `FAST_LANE_FAIL lock_busy` — then enqueue critical: `node scripts/lib/merge-train-queue.mjs enqueue --priority critical --critical-reason merge-infra|main-red|p0 --skip-check --branch <branch>` for already-gated tickets; without a reason or red main, a non-tooling branch is capped to `high`, even for an open P0).
   3. **Host overload from merge work:** if load or D-state count spikes, trace the source with `systemd-cgtop` / the process tree before blaming merge gates; renice local pre-enqueue checks (`renice 15` + `ionice -c3`) and kill runaway test children by `pid` (never by pattern).
   4. **Oversized consumer batch:** stop by `pid`, killing only its own process session and sparing the detached
@@ -105,7 +106,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 ## 5. Ownership & leases
 
 Merge Ops owns (standing lease, single writer at a time via its own streams): `scripts/merge-batch.mjs`,
-`scripts/merge-queue-daemon.mjs`, `scripts/merge-stream.sh`, `scripts/lib/merge-train-*`, `scripts/lib/merge-queue-*`, `scripts/lib/merge-batch-*`, `scripts/lib/merge-status.mts`, `scripts/lib/merge-infra-*`,
+`scripts/merge-queue-daemon.mjs`, `scripts/merge-train-liveness.mts`, `scripts/merge-stream.sh`, `scripts/lib/merge-train-*`, `scripts/lib/merge-queue-*`, `scripts/lib/merge-batch-*`, `scripts/lib/merge-status.mts`, `scripts/lib/merge-infra-*`,
 `scripts/lib/pre-enqueue-*`, `scripts/worker-gate.sh`, `scripts/lib/test-impact.ts`, `scripts/lib/post-merge-review*`, `scripts/lib/post-merge-p0-*`,
 `scripts/lib/kovo-dispatch-{auto-repair,gate-repair,repair-brief,repair-claim,merge-failure}.mts`, merge-train tests. Everything else, including every other `kovo-dispatch` file → `@coordinator`. `~/foundry` →
 `@foundry-warm-farm-ops`; hygiene/reaping → `@qa-bug-hunt-hygiene-ops`.

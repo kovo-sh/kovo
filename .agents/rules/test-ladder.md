@@ -13,7 +13,7 @@ description: 'Canonical 4-rung verification ladder, 5-hop funnel check, product-
 ## Product-first inner loop
 
 1. **Product-only recall work:** freeze harness-only recall work; land detection and verification in `src/server/` and score through real `Execution`.
-2. **Product metrics:** report `agentic` recall on dev and held-out/clean twins (`0.0%` Tier 1 FP). `--no-llm` runs are retired and fail closed (`NO_LLM_RETIRED`). Keep contract-test parity for `sdlOperations`, `policyLeads`, static route enrichment, and other shared capabilities.
+2. **Product metrics:** report `agentic` recall on dev and held-out/clean twins (`0.0%` Tier 1 FP). `--no-llm` runs are retired and fail closed (`NO_LLM_RETIRED`). Keep contract-test parity for `sdlOperations`, static route enrichment, and other shared capabilities.
 3. **One merged-tree gate:** workers prove branches with one `bash scripts/worker-self-check.sh --fix` run (includes typecheck and impacted tests), plus `bash scripts/sim-gate.sh` (only for sim, chaos, kernel, transport or coding-prove diffs) — never loop full `scripts/worker-gate.sh` inside workers. `scripts/merge-stream.sh <branch>` runs `scripts/worker-gate.sh` once on the merged tree.
 
 ## Canonical 4-rung verification ladder (never skip a rung)
@@ -34,7 +34,7 @@ A live run is never the first test; never test on a higher rung what a lower run
      4. Promote only after the single cases flip green at `0%` FP: first the 15-minute `--preset nasty` run, then a 30-minute warm-farm pulse.
 4. **Rung 4 (multi-engine / multi-app bake-off & clean-room KVM):** only after Rungs 1–3 are green. Reserve clean-room KVM (`~/foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, async on pool) for milestone and release certification — never re-run a gauntlet or VM to debug a fix.
 
-**No internal mocks in `tests/`:** never mock Kovo's own seams (any import resolving into `src/` or `worker/`; guard `scripts/static-invariants/no-internal-mocks.mts`). Fakes are allowed only at the 3 outer process edges: external LLM APIs, `127.0.0.1` loopback HTTP targets or the Docker exec boundary, and clocks or fault injection. Delete redundant mock-only tests, or replace them with fast (~50 ms) unmocked loopback tests.
+**No internal mocks in `tests/`:** never mock Kovo's own seams (any import resolving into `src/` or `worker/`; guard `scripts/static-invariants/no-internal-mocks.mts`). Fakes are allowed only at the 3 outer process edges: external LLM APIs, `127.0.0.1` loopback HTTP targets or the Docker exec boundary, and clocks or fault injection. Replace mock-only tests with fast (~50 ms) unmocked loopback tests of the same behavior; delete one only under [`test-assertion-integrity.md`](test-assertion-integrity.md) item 4.
 
 ## 5-hop funnel check & shared runtime spine
 

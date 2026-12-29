@@ -37,20 +37,6 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
     "model": "opus",
     "mode": "research",
     "out": "lens-<lens>.out.md"
-  },
-  {
-    "stream": "bh-hotspot-<slug>-<short-sha>",
-    "promptFile": "hotspot-<slug>.md",
-    "model": "opus",
-    "mode": "research",
-    "out": "hotspot-<slug>.out.md"
-  },
-  {
-    "stream": "bh-sibling-<short-sha>",
-    "promptFile": "sibling-sweep.md",
-    "model": "opus",
-    "mode": "research",
-    "out": "sibling-sweep.out.md"
   }
 ]
 ```

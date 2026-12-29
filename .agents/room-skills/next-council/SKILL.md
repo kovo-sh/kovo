@@ -82,8 +82,7 @@ node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<can
   <evidence><trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote>
   BL check (Neon High <short-id>): cut …; kept …</evidence>
   <option key="a" title="Execute C<N> blueprint all at once" recommended>Execute C<N> <title> all at once (Wave 0 disjoint DAG → cutover → Exit Gate C<N> + autonomous $0 falsifiers & active-objective Flash verification)</option>
-  <option key="b" title="Execute C<N> + seat runner-up council">Execute C<N> + auto-seat runner-up #2 <topic> in parallel (disjoint leases, within slot guards)</option>
-  <option key="c" title="Snooze <topic> for 24h">Snooze <topic> for 24h</option>
+  <option key="b" title="Snooze <topic> for 24h">Snooze <topic> for 24h</option>
 </pino-action>
 ```
 
@@ -107,8 +106,7 @@ A snoozed topic is excluded from the slate (and cannot fire its trigger alone) u
 ## Anti-spam, track overlap & lease hygiene
 
 - At most one open `NEXT-COUNCIL-<N>` card set (core + sign-off); a new set `supersedes` the old tags.
-- Never re-pitch or re-seat a snoozed topic before `snoozeUntilIso`; never emit a card on `YIELD` or
-  `REFRESH_DATA_FIRST`.
+- Never re-pitch or re-seat a snoozed topic before `snoozeUntilIso`.
 - Council deliberation is read-only ([`council-plan`](../council-plan/SKILL.md)), so it always overlaps active Wave-0/Wave-1 coding safely.
   `leaseStatus` governs the _implementation_ that follows: `SAFE_TO_CODE_NOW` (no active coding
   council), `SAFE_TO_PLAN_NOW` (a coding council is active but the topic does not collide; dispatch on soft leases per parallelism-and-merging.md item 2), `WAIT_FOR_CUTOVER` (topic matches an active `Plan C<N>` title, or an `ARCH_DEBT_TRIPWIRE` refactor while a coding council runs — deliberate now, code after its cutover).
