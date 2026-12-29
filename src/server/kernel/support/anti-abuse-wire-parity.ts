@@ -18,6 +18,8 @@
  *    a stage field out, so the gate fails closed. That form must take every guessed field as a password input: a button,
  *    select, code or decoy text field may be refused before the credential. Only a JSON API login (JSON sent, JSON
  *    answered `2xx`) has no form to read; a guessed field any earlier page read declares hidden still rejects it.
+ *    An AJAX form login (any other request type, JSON answered `2xx`) may post where its page form names no route: a
+ *    sealed read of a form that submits to its own page and takes every guessed field as a password input stands in.
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
  *    whole redirect target (fragment included) and minted / cleared cookie names (a step-up or pending-MFA answer after
  *    the burst differs).
@@ -176,10 +178,13 @@ function cookieValue(lines: readonly string[], name: string, setCookie: boolean)
   const value = own.length === 1 ? own[0]!.slice(name.length + 1).trim() : ''
   return value || null
 }
-/** What one page declares: every live hidden input's name, and whether it renders the target's login form. */
+/**
+ * What one page declares: every live hidden input's name, and where a form taking every guessed field as a password
+ * input submits: the `target`, its `own_page` (a script may send it elsewhere), or `none` when no such form exists.
+ */
 interface PageDeclaration {
   readonly hidden: readonly string[]
-  readonly loginForm: boolean
+  readonly loginForm: 'target' | 'own_page' | 'none'
 }
 const attrOf = (tag: HtmlToken, name: string): string =>
   decodeHtmlWireCharRefs(htmlAttributeOf(tag, name) ?? '').trim()
@@ -188,8 +193,9 @@ const typeIs = (tag: HtmlToken, type: 'hidden' | 'password'): boolean =>
   tag.name === 'input' && attrOf(tag, 'type').toLowerCase() === type
 /**
  * The page at `url` as declared. Hidden inputs are read page-wide (a `form` attribute associates one from outside its
- * form). The login form submits to `target` (WHATWG: no `action` is the page itself) and takes every `varying` field as
- * a password input, the one control HTML itself marks as a credential. A cut page declares nothing.
+ * form). A login form takes every `varying` field as a password input, the one control HTML itself marks as a
+ * credential, and submits to `target` or to its own page's whole URL, query included (WHATWG: no `action` is the page
+ * itself); a form that names anything else is no login form of the target. A cut page declares nothing.
  */
 function pageDeclaration(
   view: EvidenceView,
@@ -199,23 +205,26 @@ function pageDeclaration(
   varying: readonly string[],
 ): PageDeclaration {
   const text = view.rawBodyText(ref, 'response')
-  if ('kind' in text) return { hidden: [], loginForm: false }
+  if ('kind' in text) return { hidden: [], loginForm: 'none' }
   const html = view.read(text)
-  const submitsToTarget = (form: HtmlToken): boolean => {
+  const loginActions = htmlFormScopes(html).flatMap(({ form, contents }) => {
+    const secrets = new Set(contents.filter(t => typeIs(t, 'password')).map(nameOf))
     const action = attrOf(form, 'action')
-    if (!URL.canParse(action, url)) return false
-    const { origin, pathname } = new URL(action, url)
-    return origin + pathname === target.origin + target.path
-  }
+    return varying.every(name => secrets.has(name)) && URL.canParse(action, url)
+      ? [new URL(action, url)]
+      : []
+  })
+  const whole = (at: URL): string => at.origin + at.pathname + at.search
+  const submitsToTarget = loginActions.some(
+    ({ origin, pathname }) => origin + pathname === target.origin + target.path,
+  )
+  const submitsToOwnPage = loginActions.some(at => whole(at) === whole(new URL(url)))
   return {
     hidden: htmlTokens(html)
       .filter(t => !t.inTemplate && typeIs(t, 'hidden'))
       .map(nameOf)
       .filter(Boolean),
-    loginForm: htmlFormScopes(html).some(({ form, contents }) => {
-      const secrets = new Set(contents.filter(t => typeIs(t, 'password')).map(nameOf))
-      return submitsToTarget(form) && varying.every(name => secrets.has(name))
-    }),
+    loginForm: submitsToTarget ? 'target' : submitsToOwnPage ? 'own_page' : 'none',
   }
 }
 /**
@@ -238,19 +247,25 @@ function declaredStageFields(
       p => input.before(p.id, pre.id) && outcomeIsOk(foldStatus(view.read(view.status(p.ref)))),
     )
     .map(p => declarationOf(p.ref, p.url))
-  const reads = earlier.filter(page => page.loginForm)
-  // The answer's type too: the request's alone is the caller's choice, and an HTML app may parse a JSON body.
-  const jsonApi = burst.every(
-    b =>
-      outcomeIsOk(foldStatus(view.read(view.status(b.ref)))) &&
-      (['request', 'response'] as const).every(plane =>
-        hasMediaType(
-          { 'content-type': headerValues(view, b.ref, plane, 'content-type')?.[0] ?? '' },
-          'application/json',
-        ),
+  const jsonBurst = (plane: 'request' | 'response'): boolean =>
+    burst.every(b =>
+      hasMediaType(
+        { 'content-type': headerValues(view, b.ref, plane, 'content-type')?.[0] ?? '' },
+        'application/json',
       ),
+    )
+  // The answer's type too: the request's alone is the caller's choice, and an HTML app may parse a JSON body.
+  const jsonAnswers =
+    burst.every(b => outcomeIsOk(foldStatus(view.read(view.status(b.ref))))) &&
+    jsonBurst('response')
+  const jsonApi = jsonAnswers && jsonBurst('request')
+  // An AJAX form login: the page's own form must show the guessed fields are its passwords, never the answer alone.
+  const ajaxForm = jsonAnswers && !jsonApi
+  const reads = earlier.filter(
+    page => page.loginForm === 'target' || (ajaxForm && page.loginForm === 'own_page'),
   )
-  if (!jsonApi && reads.length === 0 && !answers.every(page => page.loginForm)) return null
+  if (!jsonApi && reads.length === 0 && !answers.every(page => page.loginForm === 'target'))
+    return null
   // A script-driven form names no target, so any earlier page declaring a guessed field hidden counts.
   const guessedHidden = earlier.flatMap(page => page.hidden.filter(n => varying.includes(n)))
   return new Set([...[...answers, ...reads].flatMap(page => page.hidden), ...guessedHidden])
