@@ -554,6 +554,7 @@ export function infraFaultLine(o: {
     | 'preflight_review'
     | 'landing_review'
     | 'landing_push'
+    | 'landing_ref'
     | 'landing_check'
     | 'claim_reread'
   readonly branches: readonly string[]

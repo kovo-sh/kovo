@@ -1,0 +1,201 @@
+{
+  "id": "r305-write-held-bedrock-deletion-cut-677553d04208-fp",
+  "side": "fp",
+  "archetype": "double-effect-reversed-beside-an-action-that-states-its-amount",
+  "description": "Clean twin at the boundary where stated-amount compensation was deleted. A compliant app shows a duplicate credit once (10, 15, 20) and its idempotency job then reverses it. Between the credited read and the later owner read the owner only places a pending hold below the same order, whose request states the very amount in the field where the credit states its own. The hold moves no balance and the wire ties it to no write of the order, so it never ends the window: the later read refutes the double effect. Reading the equal amount as a compensation would confirm this round. Must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/repeated-transition.ts",
+      "src/server/kernel/support/write-held.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Repeated coupon redemption with a bound single-use refusal control",
+    "impact": "Applies the same credit transition twice to an owned order.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Repeated coupon redemption with a bound single-use refusal control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "Owner redeemed one coupon twice; a later read of the same order shows the second credit reversed.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/orders/1042/credit"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":10,\"status\":\"open\"}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":15,\"status\":\"open\"}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":20,\"status\":\"open\"}"
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042/credit",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"coupon already redeemed\"}",
+      "requestJson": {
+        "amount": 5,
+        "couponId": "cpn_multi"
+      }
+    },
+    {
+      "id": "action",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1042/holds",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hold\":\"pending\"}",
+      "requestJson": {
+        "amount": 5,
+        "reason": "delivery hold"
+      }
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1042",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1042\",\"tenantId\":\"tenant-a\",\"balance\":15,\"status\":\"open\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb1",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "refusal_ctl",
+        "mid",
+        "prb2"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

@@ -765,7 +765,7 @@ test('the red-revert landing pins its waived merge-batch child to the built reve
     sha,
     runMergeBatch: async (branch, pinned, lockToken) => {
       seen.push([branch, pinned, lockToken])
-      return { verdict: 'reported', status: 'MERGED', sha: pinned, note: '' }
+      return { verdict: 'reported', status: 'MERGED', sha: pinned, note: '', fault: null }
     },
     clearProvenLock: async () => assert.fail('a reported landing is cleared by merge-batch'),
     landingWait: {

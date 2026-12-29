@@ -108,7 +108,7 @@ function rig(t: TestContext) {
       const tip = git('rev-parse', `refs/heads/${branch}`)
       git('update-ref', 'refs/heads/main', tip, red)
       gate.onLanded()
-      return { verdict: 'reported', status: 'MERGED', sha: tip, note: '' }
+      return { verdict: 'reported', status: 'MERGED', sha: tip, note: '', fault: null }
     },
     clearProvenLock: async () => assert.fail('no rowless landing here'),
     landingWait: {

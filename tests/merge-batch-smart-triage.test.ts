@@ -7,11 +7,11 @@
  * a malformed reply, a timeout / spawn error, or no culprit takes today's path on the original batch.
  * Hermetic: real temp git repos + real runMergeBatch; injected fake model + fake gate; the default reviewer model is
  * exercised for real through its `KOVO_OPUS_REVIEW_CMD` bash stub. No network, no real LLM.
- * runMergeBatch drives git via spawnSync, which blocks its process: each end-to-end case runs in a child process of its
- * own (this file again, `KOVO_TEST_TRIAGE_CASE` naming the case), so the cases run side by side. A worker
- * thread per case measured slower than running them one by one.
+ * runMergeBatch drives git via spawnSync, which blocks its process: the end-to-end cases run in a few child processes
+ * side by side (this file again, `KOVO_TEST_TRIAGE_BATCH` naming the batch), one after another inside each, so a batch
+ * pays the merge-batch import once. A worker thread per case measured slower than running them one by one.
  */
-import { describe, test } from 'node:test'
+import { type TestContext, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { setImmediate } from 'node:timers/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inspect } from 'node:util'
 import {
   type TriageModel,
   type TriageReply,
@@ -40,51 +41,85 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MERGE_BATCH = pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href
 
-const CASE_ENV = 'KOVO_TEST_TRIAGE_CASE'
-/** The one end-to-end case this process runs; undefined in the process that registers the tests. */
-const CHILD_CASE = process.env[CASE_ENV]
-/** The last line a child prints, only once its case and cleanups are through: exit 0 alone is no pass. */
-const CASE_PASSED = 'triage-case: passed\n'
-/** A case child registers no tests: it only runs its case. */
+const BATCH_ENV = 'KOVO_TEST_TRIAGE_BATCH'
+/** Child processes the end-to-end cases are dealt to in turn. */
+const BATCHES = 4
+/** The batch of end-to-end cases this process runs; undefined in the process that registers the tests. */
+const CHILD_BATCH = process.env[BATCH_ENV]
+/** Starts the line a child prints once a case and its cleanups are through: exit 0 alone is no pass. */
+const CASE_RECORD = 'triage-case: '
+type CaseRecord = { name: string; error: string | null }
+/** A batch child registers no tests: it only runs its cases. */
 const suite: (name: string, fn: () => void) => void =
-  CHILD_CASE === undefined ? (name, fn) => void describe(name, fn) : () => {}
+  CHILD_BATCH === undefined ? (name, fn) => void describe(name, fn) : () => {}
 
 interface CaseContext {
   after(cleanup: () => void): void
 }
-const childCases = new Map<string, (t: CaseContext) => Promise<void>>()
+type CaseFn = (t: CaseContext) => Promise<void>
+/** Every end-to-end case in registration order, the same in parent and child: case `i` is in batch `i % BATCHES`. */
+const cases = new Map<string, CaseFn>()
 
-/** Register an end-to-end case as a test that runs `fn` in its own process and fails with the error printed there. */
-function e2e(name: string, fn: (t: CaseContext) => Promise<void>): void {
-  if (CHILD_CASE !== undefined) {
-    assert.ok(!childCases.has(name), `duplicate case: ${name}`)
-    childCases.set(name, fn)
-    return
-  }
+type BatchResult = { records: CaseRecord[]; output: string }
+const batches = new Map<number, Promise<BatchResult>>()
+
+/** The one run of `batch`, started (and torn down) by whichever of its tests asks first. */
+function batchResult(t: TestContext, batch: number): Promise<BatchResult> {
+  const started = batches.get(batch)
+  if (started) return started
+  const result = spawnAsync(t, process.execPath, [fileURLToPath(import.meta.url)], {
+    cwd: process.cwd(),
+    // `--test-isolation=none` sets no NODE_TEST_CONTEXT: without it the child would not count as a test run.
+    env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', [BATCH_ENV]: String(batch) },
+    signal: t.signal,
+  }).then(r => ({
+    records: r.stdout
+      .split('\n')
+      .filter(l => l.startsWith(CASE_RECORD))
+      .map(l => JSON.parse(l.slice(CASE_RECORD.length)) as CaseRecord),
+    output: `status=${r.status} signal=${r.signal}\n${r.stdout}${r.stderr}`,
+  }))
+  batches.set(batch, result)
+  return result
+}
+
+/** Register an end-to-end case as a test that runs `fn` in its batch's process and fails with the error it threw there. */
+function e2e(name: string, fn: CaseFn): void {
+  assert.ok(!cases.has(name), `duplicate case: ${name}`)
+  const batch = cases.size % BATCHES
+  cases.set(name, fn)
+  if (CHILD_BATCH !== undefined) return
   test(name, async t => {
-    const r = await spawnAsync(t, process.execPath, [fileURLToPath(import.meta.url)], {
-      cwd: process.cwd(),
-      // `--test-isolation=none` sets no NODE_TEST_CONTEXT: without it the child would not count as a test run.
-      env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', [CASE_ENV]: name },
-      signal: t.signal,
-    })
-    const output = `${r.stdout}${r.stderr}`
-    assert.equal(r.status, 0, `the case failed in its process:\n${output}`)
-    assert.ok(r.stdout.endsWith(CASE_PASSED), `the process ended before its case did:\n${output}`)
+    const { records, output } = await batchResult(t, batch)
+    const record = records.find(r => r.name === name)
+    assert.ok(record, `the process ended before its case did:\n${output}`)
+    assert.equal(record.error, null, `the case failed in its process:\n${record.error}\n${output}`)
   })
 }
 
-/** Case child: run the named case and its cleanups, then report the pass. */
-async function runChildCase(name: string): Promise<void> {
-  const fn = childCases.get(name)
-  assert.ok(fn, `no such case: ${name}`)
+/** Run one case and its cleanups; the error it failed with, if any. */
+async function caseError(fn: CaseFn): Promise<string | null> {
   const cleanups: Array<() => void> = []
   try {
-    await fn({ after: cleanup => void cleanups.push(cleanup) })
-  } finally {
-    for (const cleanup of cleanups) cleanup()
+    try {
+      await fn({ after: cleanup => void cleanups.push(cleanup) })
+    } finally {
+      for (const cleanup of cleanups) cleanup()
+    }
+    return null
+  } catch (error) {
+    return inspect(error)
   }
-  process.stdout.write(CASE_PASSED)
+}
+
+/** Batch child: run the batch's cases one by one and report each; a failed case never stops the next one. */
+async function runChildBatch(batch: number): Promise<void> {
+  const mine = [...cases].filter((_, i) => i % BATCHES === batch)
+  assert.ok(mine.length > 0, `no such batch: ${batch}`)
+  for (const [name, fn] of mine) {
+    const record: CaseRecord = { name, error: await caseError(fn) }
+    process.stdout.write(`\n${CASE_RECORD}${JSON.stringify(record)}\n`)
+  }
 }
 
 const GIT_ENV = {
@@ -162,9 +197,9 @@ const reply = (members: Array<[string, string]>) =>
     })),
   })
 
-/** The stderr `fn` writes. The patch stays in this case's own process: no other case writes there. */
+/** The stderr `fn` writes. The patch stays in the batch's process, which runs one case at a time: no other case writes there. */
 async function withStderr<T>(fn: () => Promise<T>): Promise<{ value: T; stderr: string }> {
-  assert.ok(CHILD_CASE !== undefined, 'stderr is only captured in a case process')
+  assert.ok(CHILD_BATCH !== undefined, 'stderr is only captured in a batch process')
   const lines: string[] = []
   const realWrite = process.stderr.write
   process.stderr.write = ((chunk: string | Uint8Array) => {
@@ -544,7 +579,7 @@ const endToEndCases = () => {
     )
   })
 }
-if (CHILD_CASE === undefined)
+if (CHILD_BATCH === undefined)
   describe(
     'merge-batch smart triage (runMergeBatch, fake model + fake gate)',
     { concurrency: true },
@@ -552,7 +587,7 @@ if (CHILD_CASE === undefined)
   )
 else {
   endToEndCases()
-  await runChildCase(CHILD_CASE)
+  await runChildBatch(Number(CHILD_BATCH))
 }
 
 suite('runSmartTriage (pure orchestration)', () => {

@@ -330,13 +330,12 @@ export function createLandGroup(
       state.base = ff.current || revParse(repo, opts.base)
       return solve(res.group, externalRetries - 1, regateOf(res, 'ff_base_moved'))
     }
-    for (const b of res.group)
-      set(
-        b.name,
-        ff.status,
-        b.sha,
-        (ff.status === 'BASE_MOVED' ? '' : ff.reason) || `${opts.base} moved during gate`,
-      )
+    if (ff.status === 'FF_FAILED') {
+      // The gate passed; this host's repo refused the ref update (ref lock busy, stamp or worktree): no member's fault.
+      fault(tickets, 'landing_ref', 'setup', ff.reason, { status: 'FF_FAILED' })
+      return
+    }
+    for (const b of res.group) set(b.name, ff.status, b.sha, `${opts.base} moved during gate`)
   }
   return land
 }

@@ -6,6 +6,8 @@
  *     verdict (merge lock busy, base moved) is re-run within the merge-lock wait budget (QA 5f6f7f95e), and a red lock
  *     blocking it is another writer's (this attempt's own lock id is waived): fail closed, never wait behind it.
  *   - A verdict row merge-batch reported (`verdict: 'reported'`) is trusted: MERGED is landed, anything else is not.
+ *     A row that is no verdict on the revert (`rowFault`: origin down at the push, ref lock busy) fails as `fault`,
+ *     which the caller retries after its backoff.
  *   - QA bug hunt 55351bc6b: a child that left no verdict row (`verdict: 'unreported'`: killed after it pushed, OOM,
  *     crashed, `INVALID_SUMMARY rc=143`) says nothing about the base, so the base is read instead. The revert commit
  *     is a fresh commit only this attempt built, so it being an ancestor of a base ref proves the landing. Refs read:
@@ -21,10 +23,12 @@ import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { type RedLock, readRedLock } from './main-red-lock-ownership.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
+import { readLandingPushIncident } from './merge-batch-push-incident.mts'
 import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import {
   type MergeOutcomeState,
   type SettledMerge,
@@ -40,6 +44,8 @@ export interface LandingRow {
   readonly status: string
   readonly sha: string
   readonly note: string
+  /** Why the row is no verdict on the revert (an infra fault, `rowFault`); null: it is one. */
+  readonly fault: string | null
 }
 
 /** Whether the lock `owns` accepts was cleared: only once everything it names passes on the landed `sha`. */
@@ -49,7 +55,8 @@ export type RevertLanding =
   | { readonly kind: 'landed'; readonly landedSha: string }
   | {
       readonly kind: 'failed'
-      readonly reason: 'land_failed' | 'land_deadline' | 'landing_unknown'
+      /** `fault`: infrastructure refused the landing, so the lock's revert is rebuilt and retried. */
+      readonly reason: 'land_failed' | 'land_deadline' | 'landing_unknown' | 'fault'
       readonly detail: string
     }
 
@@ -107,6 +114,23 @@ export async function runWaivingMergeBatch(
   if (row) return { kind: 'reported', row }
   const status = parsed.ok ? 'UNRESOLVED' : `INVALID_SUMMARY rc=${r.code} ${parsed.reason}`
   return { kind: 'unreported', status }
+}
+
+/**
+ * The infra fault behind merge-batch's row for the revert, or null when the row judges the revert itself. An
+ * `infra_fault` row says so. `FF_FAILED` means the gate passed and only the publish was refused: a verdict when origin's
+ * push protection refused this branch's content (merge-batch's typed push incident), else a fault of the host or of
+ * origin, whatever kind the row carries (a busy ref lock or a long outage is a `violation` there so that a ticket spends
+ * an attempt; a revert has no attempts, and `main` stays red until it lands).
+ */
+export function rowFault(row: MergeBatchRow, stateDir: string): string | null {
+  const raw = row as { readonly outcome?: unknown; readonly fault?: unknown }
+  if (raw.outcome === 'infra_fault') return String(raw.fault ?? 'setup')
+  if (row.status !== MERGE_STATUS.FF_FAILED) return null
+  const push = readLandingPushIncident(stateDir)
+  return push?.reason === 'push_protection' && push.branches.includes(row.branch)
+    ? null
+    : (push?.reason ?? 'ref_update')
 }
 
 export type BaseObservation =
@@ -175,12 +199,14 @@ function revertLandingState(row: LandingRow): MergeOutcomeState {
 function notLanded(s: SettledMerge<LandingRow>, gate: string): RevertLanding {
   const note = s.outcome.note ? ` (${s.outcome.note})` : ''
   switch (s.kind) {
-    case 'terminal':
+    case 'terminal': {
+      const { fault, status } = s.outcome
       return {
         kind: 'failed',
-        reason: 'land_failed',
-        detail: `${gate}: ${s.outcome.status}${note}`,
+        reason: fault === null ? 'land_failed' : 'fault',
+        detail: `${gate}: ${status}${fault === null ? '' : ` fault=${fault}`}${note}`,
       }
+    }
     case 'deadline': {
       const why = `still ${s.state.status} (${s.state.cause}) at the landing deadline`
       return { kind: 'failed', reason: 'land_deadline', detail: `${gate}: ${why}${note}` }
@@ -220,6 +246,7 @@ export async function landRevertBranch(io: {
             status: 'RED_LOCK_CHANGED',
             sha: '',
             note: 'the validated main-red.lock was cleared or replaced',
+            fault: null,
           }
         : io.runMergeBatch(branch, sha, lockToken),
     revertLandingState,
