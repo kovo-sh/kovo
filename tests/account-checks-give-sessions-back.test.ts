@@ -89,14 +89,21 @@ async function site(t: TestContext, fates: readonly Fate[]) {
       'set-cookie': `visit=${visit}; Path=/; HttpOnly`,
     })
     const token = `<meta name="csrf-token" content="token-for-${visit}-0123456789">`
-    res.end(`<html><head>${token}</head><body>${signedIn ? `user ${account}` : 'Sign in'}</body></html>`)
+    res.end(
+      `<html><head>${token}</head><body>${signedIn ? `user ${account}` : 'Sign in'}</body></html>`,
+    )
   })
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Many accounts', seeds: [origin], environment: 'local-lab' },
+    ...{
+      requestId: randomUUID(),
+      name: 'Many accounts',
+      seeds: [origin],
+      environment: 'local-lab',
+    },
   })
   const ids = fates.map(
     (_, i) =>
@@ -175,7 +182,9 @@ const LIMITED_RUN = 'run-many-accounts'
 /** A scan's broker, and an app that gives everyone who asks for `/visit` a cookie. */
 function scan(t: TestContext, accounts: number) {
   const handles = Array.from({ length: accounts }, (_, i) => `account-${i}`)
-  const personas = handles.map(h => [h, labPersona(h, 'bearer', `tok_${h}_Kp3xV9rTq2LmZ8wB`)] as const)
+  const personas = handles.map(
+    h => [h, labPersona(h, 'bearer', `tok_${h}_Kp3xV9rTq2LmZ8wB`)] as const,
+  )
   const grant: Grant = {
     ...{ origin: LAB_ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 10_000 },
     ...{ canRead: o => o === LAB_ORIGIN, audit: () => {}, personas: new Map(personas) },
@@ -186,7 +195,10 @@ function scan(t: TestContext, accounts: number) {
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({
       status: 200,
-      headers: { 'content-type': 'application/json', 'set-cookie': [`visit=v${(visits += 1)}00000`] },
+      headers: {
+        'content-type': 'application/json',
+        'set-cookie': [`visit=v${(visits += 1)}00000`],
+      },
       body: '{}',
     }),
   })
@@ -209,7 +221,10 @@ function scan(t: TestContext, accounts: number) {
 function assertPlainLimit(refusal: unknown, helps: RegExp) {
   assert.ok(refusal instanceof BrokerDenied, String(refusal))
   assert.equal(refusal.reasonCode, 'jar_budget_exhausted')
-  assert.match(refusal.message, /already holds 12 sessions for this work, the most it keeps at once/)
+  assert.match(
+    refusal.message,
+    /already holds 12 sessions for this work, the most it keeps at once/,
+  )
   assert.match(refusal.message, helps)
   assert.doesNotMatch(refusal.message, /password|sign-in address|secret|\bjar|custody|fail/i)
 }
@@ -256,7 +271,10 @@ test('a check that meets the limit says so, and says nothing of the account', as
     })
   }
   for (const who of [/^account-0$/, /:made-up$/])
-    await assert.rejects(app.check(0, limitedFor(who)), /^Error: SESSION_LIMIT: Kovo already holds 12/)
+    await assert.rejects(
+      app.check(0, limitedFor(who)),
+      /^Error: SESSION_LIMIT: Kovo already holds 12/,
+    )
   assert.deepEqual(app.lastCheck(0), good, 'the last good check still counts')
   assert.equal(app.held(), 0)
 })
@@ -277,7 +295,9 @@ test('kovo persona test at the limit: what happened and what helps, no advice ab
       const name = names.get(new URL(req.url!, 'http://x').pathname.split('/').at(-1)!)
       const answer =
         name === 'testPersonaAuthAction'
-          ? { error: { message: 'SESSION_LIMIT: Kovo already holds 12 sessions. Try again later.' } }
+          ? {
+              error: { message: 'SESSION_LIMIT: Kovo already holds 12 sessions. Try again later.' },
+            }
           : { result: { personas: [ada] } }
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(wire.encodePayload(answer).t))
@@ -295,7 +315,10 @@ test('kovo persona test at the limit: what happened and what helps, no advice ab
   const flags = { dir: home, url, token: 'a'.repeat(64), project, json: true }
   assert.equal(await cmdPersonaTest(ctx, flags, ['ada']), 1, stdout)
   const env = JSON.parse(stdout)
-  assert.match(env.data.message, /ada was not checked: Kovo already holds 12 sessions\. Try again later\./)
+  assert.match(
+    env.data.message,
+    /ada was not checked: Kovo already holds 12 sessions\. Try again later\./,
+  )
   assert.doesNotMatch(stdout, /SESSION_LIMIT|password|secret|credential|login-url|persona remove/)
   assert.match(env.remediation[0].command, /^kovo persona test ada /)
 })

@@ -21,6 +21,7 @@ import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { MAX_JARS_PER_ASSIGNMENT } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isBrokerDenied } from './broker-denial.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { csrfMapsOf } from './broker-jar-csrf.ts'
 import type { ResolvedJarKey, SessionJar } from './broker-jar.ts'
@@ -51,7 +52,7 @@ export const JAR_BUDGET_EXHAUSTED = 'jar_budget_exhausted'
 
 /** Whether `err` is Kovo's own limit on sessions: it says nothing about the account or the app. */
 export const isJarBudgetExhausted = (err: unknown): err is BrokerDenied =>
-  err instanceof BrokerDenied && err.reasonCode === JAR_BUDGET_EXHAUSTED
+  isBrokerDenied(err) && err.reasonCode === JAR_BUDGET_EXHAUSTED
 
 /** The jar one dispatch binds. */
 export type JarPolicy =
@@ -121,20 +122,18 @@ export function admitSessionJar(assignmentJars: readonly SessionJar[]): JarAdmis
 
 export type JarAdmissionPhase = 'dispatch' | 'late_custody' | 'baseline_gap_fill'
 
-/** What became of the exchange that met the limit. */
-const REFUSED_AT = {
-  dispatch: 'so it did not send this request',
-  late_custody: 'so it dropped the session that the answer to this request started',
-} as const
-
 export function jarBudgetExhausted(
   jar: SessionJar,
   admission: Extract<JarAdmission, { kind: 'exhausted' }>,
-  phase: keyof typeof REFUSED_AT,
+  phase: Exclude<JarAdmissionPhase, 'baseline_gap_fill'>,
 ): BrokerDenied {
+  const lost =
+    phase === 'dispatch'
+      ? 'so it did not send this request'
+      : 'so it dropped the session that the answer to this request started'
   return new BrokerDenied(
     `Kovo already holds ${admission.ceiling} sessions for this work, the most it keeps at once, ` +
-      `${REFUSED_AT[phase]}. The sessions it holds go on. ` +
+      `${lost}. The sessions it holds go on. ` +
       (jar.csrfWorkers === null
         ? 'Let what is still running finish, which gives its sessions back, then try again, or use fewer accounts at once.'
         : 'A scan keeps one for each account it uses until it ends: use fewer accounts in one scan.'),
