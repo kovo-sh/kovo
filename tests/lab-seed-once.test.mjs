@@ -125,6 +125,10 @@ function computer(t, services) {
         if (it.volumesFail || it.fails('volume ls')) return fail('volumes broke')
         return ok([...it.volumes.keys()].join('\n'))
       }
+      if (cmd.startsWith('volume inspect ')) {
+        const made = args.slice(2).map(Name => ({ Name, Driver: 'local', Options: null }))
+        return ok(JSON.stringify(made))
+      }
       if (cmd.startsWith('rm -f id-')) {
         if (it.fails('rm')) return fail('rm broke')
         it.rows.delete(args[2].slice('id-'.length))

@@ -60,6 +60,7 @@ import {
   withAskers,
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
+import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
 import { planLabBaseImages } from './lab-base-images.mjs'
@@ -241,6 +242,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
+  const keptVolumes = await judgeKeptVolumes(engine, { project, model, root: labRoot, hostRoot: repoDir })
+  if (keptVolumes.kind === 'refused') return failed('validate', 'kovo', [], keptVolumes.reason, keptVolumes.fixes)
   const seedProblem = onceSeedProblem(project, model, supabase)
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy

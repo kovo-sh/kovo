@@ -229,6 +229,8 @@ Kovo checks the file before it starts anything, and refuses:
 - `sysctls` that turn IPv6 on (`net.ipv6.conf.….disable_ipv6: 0`): lab networks have no IPv6;
 - bind mounts, build contexts and env files outside the repo;
 - `external` volumes or networks (the lab gets its own);
+- a volume that is not a plain one, a folder of the app or `tmpfs` (another `driver`, type or option), and a `security_opt` other than
+  `no-new-privileges:true`;
 - network settings that Kovo makes itself: a `driver` other than `bridge`, any `driver_opts` (such as a bridge name or
   `enable_icc`), `enable_ipv6`, and a fixed `ipv4_address` for a service. Several networks and aliases are fine;
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
