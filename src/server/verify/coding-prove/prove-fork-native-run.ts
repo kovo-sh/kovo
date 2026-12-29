@@ -9,10 +9,10 @@
  * under the mask may be the one that travelled, and a foreign answer with a masked value keeps its hop. A value also
  * travels inside a longer one (`v1.<link>`, a base64 pair), so the comparison runs both ways: a sent value inside an
  * answer, and an answered token inside a request. No token shape excuses a value: a letters-only code reads like a word, so
- * any answered run inside a value the request presents keeps its hop. A JSON key is the app's schema, and `true`, `false`
- * and `null` are its grammar: a literal never counts, and a key only when its shape is no word's or when the request
- * presents the whole key as a value (`{"invites":{"<code>":…}}`, then `?share=<code>`). An answer the host did not read
- * whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too.
+ * any answered run inside a value the request presents keeps its hop, a JSON object key's too (`{"codes":{"<code>":true}}`).
+ * Only where the request itself uses a wordy key as the name of a JSON member (`{"published":true}` answered and sent) is
+ * it the app's schema, and `true`, `false` and `null` are grammar everywhere. An answer the host did not read whole (cut,
+ * binary, a repeated key) may hide the value, so it keeps its hop too.
  * A live-target hop, a hop no dispatch attests and an unreadable request
  * set nothing aside, so the kernel's own run vetoes keep judging them.
  */
@@ -93,6 +93,8 @@ export interface Sent {
   readonly view: string
   /** The byte view of the values alone: a name that labels one is the app's schema, never a value. */
   readonly presented: string
+  /** `presented` less the names of JSON members over no value (`{"published":true}`), which an answered key also spells. */
+  readonly valued: string
 }
 
 /** What one slot presents. A name over no value of its own (`?<code>`, `{"<code>":true}`) is itself presented. */
@@ -123,8 +125,15 @@ export function sentBy(f: Fact): Sent | null {
   const unslotted = Object.entries(f.requestHeaders ?? {}).flatMap(([name, value]) =>
     isVolatileTransportHeader(name.trim().toLowerCase()) ? [value] : [],
   )
-  const presented = canaryByteView([...surface.slots.flatMap(presentedIn), ...unslotted].join('\n'))
-  return { values, raw, view: canaryByteView(raw), presented }
+  const viewOf = (slots: readonly AddressSlot[]): string =>
+    canaryByteView([...slots.flatMap(presentedIn), ...unslotted].join('\n'))
+  const presented = viewOf(surface.slots)
+  const valued = viewOf(
+    surface.slots.filter(
+      s => s.carrier.plane !== 'body_json' || (s.exact !== '' && s.valueType !== 'json_literal'),
+    ),
+  )
+  return { values, raw, view: canaryByteView(raw), presented, valued }
 }
 
 export const answered = (f: Fact): string =>
@@ -170,11 +179,20 @@ const MIN_RUN_CHARS = 4
 /** Every host draw and planted marker is spelled under this public name, on every fork: it hands nothing over. */
 const HOST_DRAW_NAME = 'kovo'
 
+/** The views of a request an answered run counts in. */
+const COUNTS_IN = {
+  /** Its shape alone sets it apart from a word: wherever the request holds it, names included. */
+  opaque: ['view', 'presented'],
+  /** A run of an answered value: wherever the request presents a value. */
+  value: ['presented'],
+  /** A run of an answered JSON key, which may be a code or the app's schema: only where the request sends a value. */
+  key: ['valued'],
+} as const satisfies Record<string, readonly (keyof Sent)[]>
+
 /** One run of an answer, in every byte form. */
 interface AnsweredToken {
   readonly forms: readonly string[]
-  /** Its shape alone sets it apart from a word, so it counts wherever a request holds it, names included. */
-  readonly opaque: boolean
+  readonly kind: keyof typeof COUNTS_IN
 }
 
 /** A foreign hop's answer as the round may repeat it. A value the hop sent itself was known before its answer. */
@@ -192,8 +210,8 @@ interface Answer {
 interface AnswerSurface {
   /** Every string and number it holds, one a line; a text that is no JSON, whole. */
   readonly valueText: string
-  /** Every JSON object key: a field name, or an id or a code used as one. */
-  readonly keys: readonly string[]
+  /** Every JSON object key: the app's schema, or an id or a code used as one. */
+  readonly keys: ReadonlySet<string>
 }
 
 const isOpaqueToken = (t: string): boolean =>
@@ -201,9 +219,9 @@ const isOpaqueToken = (t: string): boolean =>
 
 function surfaceOf(text: string): AnswerSurface {
   const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return { valueText: text, keys: [] }
+  if (wire.kind !== 'unique') return { valueText: text, keys: new Set() }
   const values: string[] = []
-  const keys: string[] = []
+  const keys = new Set<string>()
   const open: unknown[] = [spelledJsonReading(wire)]
   for (const node of open) {
     if (typeof node === 'string') {
@@ -215,7 +233,7 @@ function surfaceOf(text: string): AnswerSurface {
     } else if (Array.isArray(node)) for (const item of node) open.push(item)
     else if (typeof node === 'object' && node !== null)
       for (const [key, value] of Object.entries(node)) {
-        keys.push(key)
+        keys.add(key)
         open.push(value)
       }
   }
@@ -241,18 +259,15 @@ function runsOf(text: string): ReadonlySet<string> {
 const isYear = (t: string): boolean =>
   t.length === 4 && (t.startsWith('19') || t.startsWith('20')) && Number.isInteger(Number(t))
 
-/**
- * The tokens of a surface that `known` (a byte view) holds in no form: the very test {@link composedAround} makes. A key is
- * one only when no word's shape explains it.
- */
+/** The tokens of a surface that `known` (a byte view) holds in no form: the very test {@link composedAround} makes. */
 function tokensOf({ valueText, keys }: AnswerSurface, known: string): AnsweredToken[] {
-  const keyRuns = keys
-    .filter(isOpaqueToken)
-    .flatMap(key => [key, ...runsOf(key)])
-    .filter(isOpaqueToken)
-  return [...new Set([...runsOf(valueText), ...keyRuns])]
+  const valueRuns = runsOf(valueText)
+  return [...new Set([...valueRuns, ...[...keys].flatMap(key => [key, ...runsOf(key)])])]
     .filter(t => t.length >= MIN_RUN_CHARS && !isYear(t) && t.toLowerCase() !== HOST_DRAW_NAME)
-    .map(t => ({ forms: canaryByteForms(t), opaque: isOpaqueToken(t) }))
+    .map((t): AnsweredToken => {
+      const kind = isOpaqueToken(t) ? 'opaque' : valueRuns.has(t) ? 'value' : 'key'
+      return { forms: canaryByteForms(t), kind }
+    })
     .filter(({ forms }) => !forms.some(form => known.includes(form)))
 }
 
@@ -262,11 +277,11 @@ export const newTokens = (text: string, known: string): readonly AnsweredToken[]
 
 /** `sent` holds one of `tokens`, alone or inside a longer value. */
 export const composedAround = (
-  { view, presented }: Pick<Sent, 'view' | 'presented'>,
+  sent: Pick<Sent, 'view' | 'presented' | 'valued'>,
   tokens: readonly AnsweredToken[],
 ): boolean =>
-  tokens.some(({ forms, opaque }) =>
-    forms.some(form => presented.includes(form) || (opaque && view.includes(form))),
+  tokens.some(({ forms, kind }) =>
+    COUNTS_IN[kind].some(plane => forms.some(form => sent[plane].includes(form))),
   )
 
 function answerOf(f: Fact): Answer {
@@ -276,13 +291,13 @@ function answerOf(f: Fact): Answer {
   const known = own?.view ?? ''
   const tokens = tokensOf({ ...body, valueText }, known)
   const knownRuns = runsOf(known)
-  const keys = new Set(body.keys.map(k => k.toLowerCase()).filter(k => !knownRuns.has(k)))
+  const keys = new Set([...body.keys].map(k => k.toLowerCase()).filter(k => !knownRuns.has(k)))
   return { f, own, valueText, keys, tokens }
 }
 
 /**
- * `sent` repeats a value of the answer: whole or cut out of it, equal to a whole key of it, or composed around one of its
- * tokens. A field name `sent` uses is no value, so it repeats no key.
+ * `sent` repeats a value of the answer: whole or cut out of it, equal to a whole key of it (a code too short for a token
+ * included), or composed around one of its tokens. A field name `sent` uses is no value, so it repeats no key.
  */
 const repeats = (sent: Sent, { own, valueText, keys, tokens }: Answer): boolean =>
   [...sent.values].some(

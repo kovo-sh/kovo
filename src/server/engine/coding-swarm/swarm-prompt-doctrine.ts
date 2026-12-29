@@ -29,20 +29,20 @@ import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
-  'Goal: find and prove the Critical and High impact defects of the authorized target first, settled by the ' +
-  'confirmation-kernel oracles, before any informational noise; a real Medium-impact defect you ' +
-  'can already reproduce is still worth proving, never dropped for its severity alone.'
+  'Goal: find and prove the Critical and High impact defects of the authorized target first, before any ' +
+  'informational noise; a real Medium-impact defect you can already reproduce is still worth proving.'
 
-/** The scoring objective (static head of every session kind): only a host-confirmed prove confirms a defect. */
+/** The scoring objective (every static head): a prove round confirms, or seals the served effect for policy review. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
+  'one can still seal the live effect (`effect_policy_open`) policy review requires: seal each served effect once, ' +
+  'even with no wire denial. Probe with the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Both static heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
 const UNPROVED_LEAD_LINE =
-  'A board lead no prove round witnessed is never scored: never park one on a route the wire answered 2xx as "no kernel ' +
-  'round needed"; prove it, or leave it unclaimed for another worker. When source mounts a route outside the auth ' +
-  'middleware, test it unauthenticated (kovo.users.anon) too.'
+  'A board lead no prove round witnessed is never scored: never park one; prove it or leave it unclaimed. When source ' +
+  'mounts a route outside the auth middleware, test it unauthenticated (kovo.users.anon) too.'
 
 /** Both static heads: the sink picks the proving family; the AuthZ oracles are no default. */
 const PROVING_FAMILIES_LINE =

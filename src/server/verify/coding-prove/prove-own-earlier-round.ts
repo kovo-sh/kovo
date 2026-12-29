@@ -198,8 +198,10 @@ function roundSentBy(f: Fact): RoundSent | null {
   const rest = sentBy({ ...f, rawRequestBody: null })
   if (rest === null) return null
   const raw = `${rest.raw}\n${body}`
-  const presented = `${rest.presented}\n${canaryByteView(body)}`
-  return { values: rest.values, raw, view: canaryByteView(raw), presented, text: body }
+  const [presented, valued] = [rest.presented, rest.valued].map(
+    said => `${said}\n${canaryByteView(body)}`,
+  ) as [string, string]
+  return { values: rest.values, raw, view: canaryByteView(raw), presented, valued, text: body }
 }
 
 /** The hops of one earlier round this round sent again (module doc). */
