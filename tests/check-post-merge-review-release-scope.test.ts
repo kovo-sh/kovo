@@ -282,6 +282,33 @@ test('a closed P0 passes once the release holds its fix, by ancestry or cherry-p
   assert.deepEqual([code, json.ok, json.releaseScope.blocking], [0, true, []], stderr)
 })
 
+test('a closed P0 passes on a picked merge only when the pick carries what the merge brought to main', t => {
+  /** `release/v1` holds the defect; main merges `agents/fix`, whose commit closes the P0, beside other work. */
+  const merged = () => {
+    const f = fixture(t)
+    const defect = f.write('release/v1', 'a.txt', 'defect', 'defect')
+    f.git('checkout', '-q', '-B', 'main', defect)
+    f.git('checkout', '-q', '-b', 'agents/fix')
+    f.git('checkout', '-q', 'main')
+    const fix = f.write('agents/fix', 'a.txt', 'fixed', 'fix')
+    f.write('main', 'b.txt', 'other work', 'other work')
+    f.git('merge', '-q', '--no-ff', '-m', 'Merge agents/fix', 'agents/fix')
+    f.file(p0('p0', f.git('rev-parse', `${defect}^`), defect), closed('p0', fix))
+    return { ...f, merge: f.git('rev-parse', 'main') }
+  }
+  const verdict = (f: ReturnType<typeof merged>, tip: string) => {
+    const { code, json } = f.check('--commit', tip)
+    return [f.git('show', `${tip}:a.txt`), code, reasons(json)]
+  }
+  const blocked = [['p0', 'fix_not_in_release']]
+  const right = merged()
+  assert.deepEqual(verdict(right, right.git('rev-parse', 'release/v1')), ['defect', 1, blocked])
+  assert.deepEqual(verdict(right, right.pick('-m', '1', right.merge)), ['fixed', 0, []])
+  const wrongSide = merged()
+  const tip = wrongSide.pick('-m', '2', wrongSide.merge)
+  assert.deepEqual(verdict(wrongSide, tip), ['defect', 1, blocked], 'the pick names the merge')
+})
+
 test('a cherry-pick whose source is not in the repo leaves nothing excluded', t => {
   const f = fixture(t)
   f.file(p0('after-cut', f.m[3], f.m[4]))
