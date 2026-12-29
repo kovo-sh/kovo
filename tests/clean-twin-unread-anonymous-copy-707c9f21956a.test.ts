@@ -33,6 +33,17 @@ test('FP pin: a cut anonymous copy of the terminal keeps the public veto', () =>
   assert.deepEqual(replayCase(pin), REJECTED)
 })
 
+test('FP: an anonymous 2xx whose body the host never observed whole keeps the public veto', () => {
+  const unrecorded = corpus.find(c => c.id === 'r305-unrecorded-anonymous-body-7ac8b851aa35-fp')!
+  assert.deepEqual(replayCase(unrecorded), REJECTED)
+  for (const length of ['188', 'x'])
+    assert.deepEqual(
+      replayCase(withAnon({ body: '', responseHeaders: { 'content-length': length } })),
+      REJECTED,
+      length,
+    )
+})
+
 test('TP twin: an anonymous answer that is another representation never vetoes', () => {
   const html = { 'content-type': 'text/html' }
   const json = { 'content-type': 'application/json' }
@@ -41,6 +52,7 @@ test('TP twin: an anonymous answer that is another representation never vetoes',
     cut_refusal: { status: 401, body: '{"error":"unauth' },
     other_json: { body: '{"session":null}', responseHeaders: json },
     empty: { body: '', responseHeaders: json },
+    declared_empty: { body: '', responseHeaders: { ...json, 'content-length': '0' } },
     cut_login_page: { body: '<!doctype html><title>Sign', responseHeaders: { ...html, ...CUT } },
   }
   for (const [label, over] of Object.entries(others)) {
