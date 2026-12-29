@@ -96,3 +96,87 @@ test('TP twin: fresh root metadata beside a declared refusal yields no sighting 
   assert.equal(sightings({ ...REFUSED, version: 'v1', retryAfter: 30 }), 0)
   assert.equal(sightings({ ...REFUSED, ...RECORD }), 1)
 })
+
+/** The veto on alice's read of `served` after one anonymous `body`, with one more anonymous `reply` in the graph. */
+function vetoBeside(body: object, served: object, reply: RawFactExchangeInput): string | null {
+  const exchanges = [read(1, null, `${PATH}?soft=1`, body), read(2, 'alice', PATH, served), reply]
+  const v = hasPublicAccessVeto(buildEvidenceFactGraph({ exchanges }), { probeExchangeId: 'x2' })
+  return v.ok ? null : v.rejectedBy
+}
+const META = { meta: { apiVersion: 'v1' } }
+const SERVED = { success: true, data: RECORD, ...META }
+const hard = (body: object) => ({ ...read(3, null, '/api/admin/users', body), status: 401 })
+
+test('TP twin: metadata the app repeats at the same place in a 401 is no public sighting', () => {
+  const body = { ...REFUSED, data: null, ...META }
+  assert.equal(vetoBeside(body, SERVED, hard({ error: 'UNAUTHORIZED', ...META })), null)
+})
+
+test('TP twin: the path the anonymous caller requested is no public sighting', () => {
+  const meta = { meta: { path: PATH } }
+  assert.equal(vetoOf({ ...REFUSED, ...meta }, undefined, { data: RECORD, ...meta }), null)
+})
+
+test('clean twin: a record field beside metadata a 401 repeats keeps the veto', () => {
+  const body = { ...REFUSED, data: { plan: RECORD.plan }, ...META }
+  assert.equal(
+    vetoBeside(body, SERVED, hard({ error: 'UNAUTHORIZED', ...META })),
+    'public_access_veto',
+  )
+})
+
+test('clean twin: a sibling record with the same value on another path proves no envelope', () => {
+  const body = { ...REFUSED, data: { plan: RECORD.plan } }
+  const sibling = read(3, null, '/api/admin/billing-b', { success: true, data: RECORD })
+  assert.equal(vetoBeside(body, SERVED, sibling), 'public_access_veto')
+})
+
+test('clean twin: a null slot beside a repeated record field proves no envelope', () => {
+  const preview = { preview: { plan: RECORD.plan } }
+  const served = { success: true, data: RECORD, ...preview }
+  assert.equal(
+    vetoOf({ ...REFUSED, data: null, ...preview }, undefined, served),
+    'public_access_veto',
+  )
+})
+
+/** The veto on alice's read of `probe` when a 200 refusal and a 401 at `denied` both leak the same preview of it. */
+function vetoOfLeak(probe: string, denied: string, record: object = RECORD): string | null {
+  const body = { ...REFUSED, preview: { plan: RECORD.plan } }
+  const exchanges = [
+    read(1, null, probe, body),
+    read(2, 'alice', probe, record),
+    { ...read(3, null, denied, body), status: 401 },
+  ]
+  const v = hasPublicAccessVeto(buildEvidenceFactGraph({ exchanges }), { probeExchangeId: 'x2' })
+  return v.ok ? null : v.rejectedBy
+}
+
+test('clean twin: a 401 of the same page that leaks the record proves no envelope', () => {
+  for (const denied of [
+    '/items/1',
+    '/items/1?suppress_response_codes=true',
+    '/items/1/',
+    '/Items/%31',
+    '/items/1.json',
+    '/items/x/../1',
+  ])
+    assert.equal(vetoOfLeak('/items/1', denied), 'public_access_veto', denied)
+})
+
+test('clean twin: a 401 of another object of the same route that leaks its record proves no envelope', () => {
+  for (const [probe, denied] of [
+    ['/items/1', '/items/2'],
+    ['/items/inv-1001', '/items/inv-1002'],
+    ['/orgs/7/items/1', '/orgs/8/items/2'],
+    ['/items/1', '/items/latest'],
+  ] as const)
+    assert.equal(vetoOfLeak(probe, denied), 'public_access_veto', denied)
+  const named = { ...RECORD, slug: 'acme' }
+  assert.equal(vetoOfLeak('/items/acme', '/items/globex', named), 'public_access_veto')
+})
+
+test('TP twin: a 401 of a different route shows the envelope, whatever ids either path holds', () => {
+  for (const denied of ['/users/1', '/users/2', '/items', '/items/1/owners'])
+    assert.equal(vetoOfLeak('/items/1', denied), null, denied)
+})
