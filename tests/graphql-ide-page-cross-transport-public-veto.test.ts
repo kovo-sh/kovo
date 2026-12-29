@@ -125,4 +125,18 @@ describe('an anonymous GraphQL landing page beside a cross-tenant GraphQL read',
     const v = judge([idePage, anonServed, anonRefused, owner, crossing])
     assert.equal(v.confirmed, false, why(v))
   })
+
+  it('clean twin: an anonymous page or JSON reply that shows the same record is public', () => {
+    const { invoice } = JSON.parse(SERVED).data
+    const page = IDE_PAGE.replace('<div id="graphiql"></div>', `<td>${invoice.apiKey}</td>`)
+    const replies = [
+      landing('text/html', page),
+      landing('application/json', JSON.stringify(invoice)),
+      landing('application/json', JSON.stringify({ items: [invoice] })),
+    ]
+    for (const reply of replies) {
+      const v = judge([reply, anonRefused, owner, crossing])
+      assert.equal(v.confirmed, false, `${reply.rawResponseBody}: ${why(v)}`)
+    }
+  })
 })
