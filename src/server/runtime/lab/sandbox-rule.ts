@@ -25,6 +25,7 @@ import { checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
 import { checkMount, checkReadOnlyVolumeMount, checkVolume } from './sandbox-rule-mounts.ts'
 import { checkContainerNetwork, checkNetworkConnectTarget } from './sandbox-rule-network.ts'
+import { s0FreezeProblem, type S0FreezeVerb } from './sandbox-rule-s0-freeze.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -46,6 +47,7 @@ export type SandboxRuleVerb =
   | 'version'
   | 'info'
   | 'stats'
+  | S0FreezeVerb
 
 /**
  * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
@@ -538,6 +540,16 @@ const STATS = grammar(
 
 const DIAGNOSTIC = grammar([['--format', ANY, 'f']], true, positionals(0, 0, 'no positionals'))
 
+/** Freezing a live sibling's `S_0` (`sandbox-rule-s0-freeze.ts` says what each verb may name). */
+const s0Freeze = (verb: S0FreezeVerb, rows: readonly FlagRow[] = []): VerbGrammar => ({
+  kind: 'leaf',
+  grammar: grammar(rows, true, ({ positionals, values }, role, fail) => {
+    const pauseFlags = values.get('--pause') ?? []
+    const problem = s0FreezeProblem(verb, { positionals, pauseFlags }, role)
+    if (problem !== null) fail('forbidden_value', problem)
+  }),
+})
+
 const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   run: { kind: 'leaf', grammar: RUN },
   create: { kind: 'leaf', grammar: CREATE },
@@ -553,6 +565,10 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   version: { kind: 'leaf', grammar: DIAGNOSTIC },
   info: { kind: 'leaf', grammar: DIAGNOSTIC },
   stats: { kind: 'leaf', grammar: STATS },
+  pause: s0Freeze('pause'),
+  unpause: s0Freeze('unpause'),
+  diff: s0Freeze('diff'),
+  commit: s0Freeze('commit', [['--pause', BOOL]]),
   volume: {
     kind: 'group',
     sub: new Map([

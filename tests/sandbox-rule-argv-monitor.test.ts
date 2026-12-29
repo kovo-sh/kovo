@@ -503,14 +503,47 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
     }
   })
 
+  test('the S_0 freeze verbs take full container ids only, and commit never drops the pause', () => {
+    const id = 'ab'.repeat(32)
+    const image = `kovo-lab-s0:${'0f'.repeat(12)}`
+    for (const argv of [
+      ['pause', id, 'cd'.repeat(32)],
+      ['unpause', id],
+      ['diff', id],
+      ['commit', '--pause=false', id, image],
+    ])
+      assert.equal(assertSandboxRuleArgv(argv, 'lab'), argv[0])
+    const refused: [SandboxRuleVerb, string[]][] = [
+      ['pause', ['pause']],
+      ['pause', ['pause', 'app-a-kv']],
+      ['pause', ['pause', id, id.slice(0, 12)]],
+      ['unpause', ['unpause', 'app-a-kv']],
+      ['diff', ['diff', id, id]],
+      ['commit', ['commit', id, image]],
+      ['commit', ['commit', '--pause', id, image]],
+      ['commit', ['commit', '--pause=true', id, image]],
+      ['commit', ['commit', '--pause=false', '--pause=true', id, image]],
+      ['commit', ['commit', '--pause=false', id]],
+      ['commit', ['commit', '--pause=false', id, 'node:24-bookworm-slim']],
+      ['commit', ['commit', '--pause=false', 'app-a-kv', image]],
+      ['commit', ['commit', '--pause=false', id, image, 'more']],
+    ]
+    for (const [verb, argv] of refused) rejects(verb, argv, 'lab', /forbidden_value/)
+    rejects('commit', ['commit', '--pause=false', '--message', 'x', id, image], 'lab', /flag_not/)
+    for (const role of ['relay', 'worker'] as const)
+      rejects('pause', ['pause', id], role, /forbidden_value/)
+    for (const verb of ['pause', 'unpause', 'commit'])
+      rejects('container', ['container', verb, id], 'lab', /unknown_verb/)
+  })
+
   test('cp, commit, unknown verbs and sub-verbs are rejected', () => {
     const unknown = (verb: string): SandboxRuleVerb => verb as SandboxRuleVerb
     rejects(unknown('cp'), ['cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
     rejects(
-      unknown('commit'),
+      'commit',
       ['commit', '--change', 'USER root', 'c', 'img'],
       'lab',
-      /unknown_verb/,
+      /flag_not_allowlisted/,
     )
     rejects(unknown('system'), ['system', 'prune', '-af'], 'lab', /unknown_verb/)
     rejects('container', ['container', 'cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)

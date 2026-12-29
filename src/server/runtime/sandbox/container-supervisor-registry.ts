@@ -10,17 +10,25 @@
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { existsSync } from 'node:fs'
-import { basename, isAbsolute } from 'node:path'
-import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_PATHS, safeRemoveLabTempDir, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import {
+  emptyResources,
+  isDisowned,
+  isSameArtifact,
+  ledgerClaim,
+  resourcesEmpty,
+  resourcesOf,
+  stateNames,
+  withArtifact,
+  withoutArtifact,
+} from './container-supervisor-artifact-helpers.ts'
+import type { LabRunResources } from './container-supervisor-artifact-helpers.ts'
 import {
   LAB_OWNER_PID_LABEL,
   LAB_OWNER_PID_NS_LABEL,
   LAB_OWNER_SESSION_LABEL,
   LAB_OWNER_START_TIME_LABEL,
-  LAB_VM_DIR_PREFIX,
-  isLabVmToken,
 } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
@@ -30,8 +38,6 @@ import type {
   LabResidualCounts,
   LabRunRecord,
   LabRunResidual,
-  LabVmCloneRecord,
-  LabVmTemplateRecord,
   LedgerClaim,
   RunArtifact,
   SupervisedTargetState,
@@ -39,7 +45,7 @@ import type {
 } from './container-supervisor-contract.ts'
 import {
   labRunRecordPath,
-  readTrustedLabRunRecordText,
+  readLabRunRecord,
   removeLabRunRecord,
   writeLabRunRecord,
 } from './container-supervisor-records.ts'
@@ -47,12 +53,7 @@ import {
 const SUPERVISOR_SESSION_ID = randomUUID()
 
 const vmCloneClaimed = channel('lab.supervisor.vm_clone_claimed')
-
-/** Owned-resource body of a crash-recovery record (owner identity is stamped by the writer). */
-type LabRunResources = Omit<
-  LabRunRecord,
-  'version' | 'runId' | 'updatedAt' | 'pid' | 'pidNs' | 'pidStartTime' | 'sessionId'
->
+const pausedContainerClaim = channel('lab.supervisor.paused_container_claim')
 
 /** Resources a `cleanupDockerArtifacts` pass left behind (its `cleanup_pending` body). */
 type LabArtifactResidual = Omit<LabArtifactCleanup, 'status'>
@@ -107,7 +108,8 @@ export abstract class ContainerSupervisorRegistry {
    * Name `artifact` in the run's ledger and crash record BEFORE creating it (idempotent). Refuses (claiming nothing) a
    * record that is unreadable or owned by another process, and a second live proxy dir. A disowned (pid 0) residual is
    * adopted: its resources are carried forward under this owner, and disowned again with the run's last release.
-   * A VM artifact recovery could not later identify or delete (malformed token or dir, unknown pid namespace) is refused.
+   * An artifact recovery could not later identify, delete or resume (malformed VM token or dir, unknown pid namespace,
+   * short container id) is refused.
    */
   claimArtifact(runId: string, artifact: RunArtifact): void {
     const claim = ledgerClaim(artifact, this.ownerPidNs)
@@ -136,8 +138,10 @@ export abstract class ContainerSupervisorRegistry {
       throw err
     }
     this.onArtifactClaimed()
-    if (claim.kind === 'vm_clone' && !held.some(h => isSameArtifact(h, claim)))
-      vmCloneClaimed.publish({ runId, scope: claim.scope })
+    if (held.some(h => isSameArtifact(h, claim))) return
+    if (claim.kind === 'vm_clone') vmCloneClaimed.publish({ runId, scope: claim.scope })
+    if (claim.kind === 'paused_container')
+      pausedContainerClaim.publish({ runId, scope: claim.scope })
   }
 
   /**
@@ -302,16 +306,19 @@ export abstract class ContainerSupervisorRegistry {
    * that record from the state alone. A relaunch's stop of the previous stack (or a prior record
    * carried by `markBooting`) may have left residual images/volumes there; once folded into the state,
    * every later path (record, `stopRun`, exit reap) keeps draining them. Images carry no
-   * `dev.kovo.run` label, so the record is their only recovery handle. Fork bridges and VM custody stay
-   * claimed, so the exit reaper sees them (the state has no slot for either, and VMs carry no engine label). Containers and the run network are not folded: they stay label-discoverable, and
+   * `dev.kovo.run` label, so the record is their only recovery handle. Fork bridges, paused containers and VM
+   * custody stay claimed, so the exit reaper sees them (the state has no slot for them; the last two carry no run label). Containers and the run network are not folded: they stay label-discoverable, and
    * `containerNames`/`containerIds` are index-paired.
    */
   protected absorbBootRecord(runId: string, state: SupervisedTargetState): void {
     const record = readLabRunRecord(this.stateDir, runId)
     if (!record) return
-    state.builtImages = [...new Set([...state.builtImages, ...(record.images ?? [])])]
-    // A volume a fork claimed stays the fork's: only unclaimed residuals move into the state.
+    // A volume or image a fork claimed stays the fork's: only unclaimed residuals move into the state.
     const claims = this.ownedArtifacts(runId)
+    const unclaimedImages = (record.images ?? []).filter(
+      image => !claims.some(a => a.kind === 'image' && a.name === image),
+    )
+    state.builtImages = [...new Set([...state.builtImages, ...unclaimedImages])]
     const unclaimed = record.volumes.filter(
       v => !claims.some(a => a.kind === 'volume' && a.name === v),
     )
@@ -325,7 +332,10 @@ export abstract class ContainerSupervisorRegistry {
     const clones = (record.vmClones ?? []).map(
       vm => ({ kind: 'vm_clone', ...vm, scope: 'base' }) as const,
     )
-    const residual = [...bridges, ...templates, ...clones].filter(
+    const paused = (record.pausedContainers ?? []).map(
+      containerId => ({ kind: 'paused_container', containerId, scope: 'base' }) as const,
+    )
+    const residual = [...bridges, ...paused, ...templates, ...clones].filter(
       b => !claims.some(h => isSameArtifact(h, b)),
     )
     this.setClaims(runId, [...claims, ...residual])
@@ -458,6 +468,7 @@ export abstract class ContainerSupervisorRegistry {
     const images = [...new Set(residual.images)]
     const forkNetworks = [...new Set(residual.forkNetworks)]
     const { vmTemplates, vmClones } = residual
+    const pausedContainers = [...new Set(residual.pausedContainers)]
     const networks = (residual.networkName ? 1 : 0) + forkNetworks.length
     const resources: LabRunResources = {
       networkName: residual.networkName,
@@ -466,6 +477,7 @@ export abstract class ContainerSupervisorRegistry {
       containerIds: [],
       volumes,
       images,
+      ...(pausedContainers.length > 0 ? { pausedContainers } : {}),
       ...(vmTemplates.length > 0 ? { vmTemplates } : {}),
       ...(vmClones.length > 0 ? { vmClones } : {}),
       ...(base?.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
@@ -477,6 +489,7 @@ export abstract class ContainerSupervisorRegistry {
       volumes.length === 0 &&
       images.length === 0 &&
       networks === 0 &&
+      pausedContainers.length === 0 &&
       vmTemplates.length === 0 &&
       vmClones.length === 0 &&
       !residual.listingIncomplete
@@ -498,6 +511,7 @@ export abstract class ContainerSupervisorRegistry {
       networks,
       volumes: volumes.length,
       images: images.length,
+      ...(pausedContainers.length > 0 ? { pausedContainers: pausedContainers.length } : {}),
       ...(vmTemplates.length > 0 ? { vmTemplates: vmTemplates.length } : {}),
       ...(vmClones.length > 0 ? { vmClones: vmClones.length } : {}),
     }
@@ -508,254 +522,12 @@ export abstract class ContainerSupervisorRegistry {
         (vmTemplates.length + vmClones.length > 0
           ? ` (${vmClones.length} VM clone(s), ${vmTemplates.length} VM template(s))`
           : '') +
+        (pausedContainers.length > 0
+          ? ` (${pausedContainers.length} live container(s) still paused)`
+          : '') +
         (residual.listingIncomplete ? ' (label listing incomplete)' : ''),
     )
     return counts
-  }
-}
-
-function emptyResources(): LabRunResources {
-  return {
-    networkName: '',
-    containerNames: [],
-    containerIds: [],
-    volumes: [],
-    images: [],
-    startedAt: Date.now(),
-  }
-}
-
-/** A record's owned resources without its owner identity. */
-function resourcesOf(record: LabRunRecord): LabRunResources {
-  const {
-    version: _version,
-    runId: _runId,
-    updatedAt: _updatedAt,
-    pid: _pid,
-    pidNs: _pidNs,
-    pidStartTime: _pidStartTime,
-    sessionId: _sessionId,
-    ...resources
-  } = record
-  return resources
-}
-
-/** Whether no process owns the record (pid 0, as `writeSettledRecord` stamps a residual); `recoverAll()` agrees. */
-function isDisowned(record: LabRunRecord): boolean {
-  return record.pid <= 0
-}
-
-function isSameArtifact(a: RunArtifact, b: RunArtifact): boolean {
-  switch (a.kind) {
-    case 'container':
-    case 'volume':
-    case 'fork_network':
-      return b.kind === a.kind && a.name === b.name
-    case 'proxy_dir':
-      return b.kind === a.kind && a.path === b.path
-    case 'vm_template':
-      return b.kind === a.kind && a.templateDir === b.templateDir
-    case 'vm_clone':
-      return b.kind === a.kind && isSameClone(a, b)
-    default:
-      return assertNever(a)
-  }
-}
-
-type VmCloneNames = Omit<LabVmCloneRecord, 'pidNs'>
-
-/** Dirs count too: one token claimed with other dirs is a second entry, so neither pair is forgotten. */
-function isSameClone(a: VmCloneNames, b: VmCloneNames): boolean {
-  return a.vmToken === b.vmToken && a.overlayDir === b.overlayDir && a.socketDir === b.socketDir
-}
-
-function isVmDir(path: unknown): path is string {
-  return (
-    typeof path === 'string' && isAbsolute(path) && basename(path).startsWith(LAB_VM_DIR_PREFIX)
-  )
-}
-
-/** `artifact` as the ledger holds it; throws on a VM artifact that recovery could not identify or delete. */
-function ledgerClaim(artifact: RunArtifact, ownerPidNs: string | null): LedgerClaim {
-  const claimedVm = <T extends RunArtifact>(vm: T, dirs: readonly string[]) => {
-    if (ownerPidNs === null) throw new Error(`${vm.kind} claim needs a readable pid namespace`)
-    if (!dirs.every(isVmDir))
-      throw new Error(`${vm.kind} dirs must be absolute and named ${LAB_VM_DIR_PREFIX}*`)
-    return { ...vm, pidNs: ownerPidNs }
-  }
-  switch (artifact.kind) {
-    case 'container':
-    case 'volume':
-    case 'fork_network':
-    case 'proxy_dir':
-      return artifact
-    case 'vm_template':
-      return claimedVm(artifact, [artifact.templateDir])
-    case 'vm_clone':
-      if (!isLabVmToken(artifact.vmToken))
-        throw new Error('vm_clone token must be 32 lowercase hex characters')
-      return claimedVm(artifact, [artifact.overlayDir, artifact.socketDir])
-    default:
-      return assertNever(artifact)
-  }
-}
-
-/** Whether the live stack state itself names `artifact` (its teardown then owns it). */
-function stateNames(state: SupervisedTargetState, artifact: RunArtifact): boolean {
-  switch (artifact.kind) {
-    case 'container':
-      return [state.proxyContainerName, ...state.containerNames].includes(artifact.name)
-    case 'volume':
-      return state.volumes.includes(artifact.name)
-    case 'fork_network':
-      return state.handle.networkName === artifact.name
-    case 'proxy_dir':
-      return state.proxyDir === artifact.path
-    case 'vm_template':
-    case 'vm_clone':
-      return false // the live state has no VM slot: a VM stays the ledger's
-    default:
-      return assertNever(artifact)
-  }
-}
-
-function withArtifact(resources: LabRunResources, artifact: LedgerClaim): LabRunResources {
-  const adding = (names: readonly string[], name: string) => [...new Set([...names, name])]
-  switch (artifact.kind) {
-    case 'container':
-      return { ...resources, containerNames: adding(resources.containerNames, artifact.name) }
-    case 'volume':
-      return { ...resources, volumes: adding(resources.volumes, artifact.name) }
-    case 'fork_network':
-      return { ...resources, forkNetworks: adding(resources.forkNetworks ?? [], artifact.name) }
-    case 'proxy_dir':
-      return { ...resources, proxyDir: artifact.path }
-    case 'vm_template': {
-      const { templateDir, pidNs } = artifact
-      const others = (resources.vmTemplates ?? []).filter(vm => vm.templateDir !== templateDir)
-      return { ...resources, vmTemplates: [...others, { templateDir, pidNs }] }
-    }
-    case 'vm_clone': {
-      const { vmToken, overlayDir, socketDir, pidNs } = artifact
-      const others = (resources.vmClones ?? []).filter(vm => !isSameClone(vm, artifact))
-      return { ...resources, vmClones: [...others, { vmToken, overlayDir, socketDir, pidNs }] }
-    }
-    default:
-      return assertNever(artifact)
-  }
-}
-
-function withoutArtifact(resources: LabRunResources, artifact: RunArtifact): LabRunResources {
-  const { proxyDir, forkNetworks = [], ...rest } = resources
-  const without = (names: readonly string[], name: string) => names.filter(n => n !== name)
-  switch (artifact.kind) {
-    case 'container':
-      return { ...resources, containerNames: without(resources.containerNames, artifact.name) }
-    case 'volume':
-      return { ...resources, volumes: without(resources.volumes, artifact.name) }
-    case 'fork_network':
-      return { ...resources, forkNetworks: without(forkNetworks, artifact.name) }
-    case 'proxy_dir':
-      return proxyDir === artifact.path ? { ...rest, forkNetworks } : resources
-    case 'vm_template':
-      return {
-        ...resources,
-        vmTemplates: (resources.vmTemplates ?? []).filter(
-          vm => vm.templateDir !== artifact.templateDir,
-        ),
-      }
-    case 'vm_clone':
-      return {
-        ...resources,
-        vmClones: (resources.vmClones ?? []).filter(vm => !isSameClone(vm, artifact)),
-      }
-    default:
-      return assertNever(artifact)
-  }
-}
-
-/** True when a record names no Docker object, VM or scratch dir (a pure write-ahead claim). */
-function resourcesEmpty(record: LabRunResources): boolean {
-  return (
-    record.networkName === '' &&
-    (record.forkNetworks ?? []).length === 0 &&
-    record.containerNames.length === 0 &&
-    record.containerIds.length === 0 &&
-    !record.proxyContainerName &&
-    record.volumes.length === 0 &&
-    (record.images ?? []).length === 0 &&
-    (record.vmTemplates ?? []).length === 0 &&
-    (record.vmClones ?? []).length === 0 &&
-    !record.sanitizedRepoDir &&
-    !record.proxyDir
-  )
-}
-
-function isVmTemplateRecord(raw: unknown): raw is LabVmTemplateRecord {
-  const vm = raw as Partial<LabVmTemplateRecord> | null
-  return isVmDir(vm?.templateDir) && typeof vm?.pidNs === 'string'
-}
-
-function isVmCloneRecord(raw: unknown): raw is LabVmCloneRecord {
-  const vm = raw as Partial<LabVmCloneRecord> | null
-  return (
-    typeof vm?.vmToken === 'string' &&
-    isLabVmToken(vm.vmToken) &&
-    isVmDir(vm.overlayDir) &&
-    isVmDir(vm.socketDir) &&
-    typeof vm.pidNs === 'string'
-  )
-}
-
-/**
- * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
- * physical record-byte guard in `-records`, which refuses oversize files fail-closed (`null`). The owner identity
- * (`pid`, `pidNs`, `pidStartTime`, `sessionId`) round-trips as written. A malformed VM entry refuses the whole record,
- * which is then kept on disk: nothing else names that VM, so dropping the entry would orphan it.
- */
-export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
-  const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
-  if (!read.ok) return null
-  let parsed: Partial<LabRunRecord>
-  try {
-    parsed = JSON.parse(read.text) as Partial<LabRunRecord>
-  } catch {
-    return null
-  }
-  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
-  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
-  const { vmTemplates = [], vmClones = [] } = parsed
-  if (!Array.isArray(vmTemplates) || !vmTemplates.every(isVmTemplateRecord)) return null
-  if (!Array.isArray(vmClones) || !vmClones.every(isVmCloneRecord)) return null
-  const strings = (raw: unknown): string[] =>
-    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
-  const images = strings(parsed.images)
-  const forkNetworks = strings(parsed.forkNetworks)
-  const isTextOrNull = (v: unknown): v is string | null => typeof v === 'string' || v === null
-  return {
-    version: 1,
-    runId,
-    networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
-    ...(forkNetworks.length > 0 ? { forkNetworks } : {}),
-    containerNames: strings(parsed.containerNames),
-    containerIds: strings(parsed.containerIds),
-    ...(typeof parsed.proxyContainerName === 'string'
-      ? { proxyContainerName: parsed.proxyContainerName }
-      : {}),
-    volumes: strings(parsed.volumes),
-    ...(images.length > 0 ? { images } : {}),
-    ...(vmTemplates.length > 0 ? { vmTemplates } : {}),
-    ...(vmClones.length > 0 ? { vmClones } : {}),
-    ...(typeof parsed.sanitizedRepoDir === 'string'
-      ? { sanitizedRepoDir: parsed.sanitizedRepoDir }
-      : {}),
-    ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
-    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
-    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
-    ...(isTextOrNull(parsed.pidNs) ? { pidNs: parsed.pidNs } : {}),
-    ...(isTextOrNull(parsed.pidStartTime) ? { pidStartTime: parsed.pidStartTime } : {}),
-    ...(typeof parsed.sessionId === 'string' ? { sessionId: parsed.sessionId } : {}),
   }
 }
 
