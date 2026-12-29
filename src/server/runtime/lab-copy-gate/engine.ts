@@ -114,6 +114,12 @@ export class Engine {
     return this.#call({ method: 'POST', path, query, json })
   }
 
+  /** Settles once a container does not run, however long that takes. */
+  async stopped(container: string, signal: AbortSignal): Promise<void> {
+    const query = { condition: 'not-running' }
+    await this.#call({ method: 'POST', path: ['containers', container, 'wait'], query, signal })
+  }
+
   /** Removes one thing; one that is not there is removed already. */
   async remove(path: readonly string[], query?: Query): Promise<void> {
     try {

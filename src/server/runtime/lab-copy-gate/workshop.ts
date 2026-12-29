@@ -5,7 +5,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, FrozenId, LabName } from '../../../domain/lab-copies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { EngineError, isMissing } from './engine.ts'
+import { makeClosedNetwork } from './closed-network.ts'
+import { isMissing } from './engine.ts'
 import type { Engine } from './engine.ts'
 import type { Journal, Made } from './journal.ts'
 import { stateOf } from './original.ts'
@@ -63,13 +64,9 @@ export class Workshop {
     return Name
   }
 
-  /** A network with no way out, not even to the machine the engine runs on (as `lab-host-wall.mjs` makes them). */
   async closedNetwork(owner: Owner): Promise<string> {
     const Name = this.#claim('network', owner, 'net')
-    await this.engine.post(['networks', 'create'], {
-      ...{ Name, Driver: 'bridge', Internal: true, EnableIPv6: false },
-      Options: { 'com.docker.network.bridge.inhibit_ipv4': 'true' },
-    })
+    await makeClosedNetwork(this.engine, Name)
     return Name
   }
 
@@ -172,13 +169,24 @@ export class Workshop {
   async resume(containers: readonly string[]): Promise<void> {
     await Promise.all(
       containers.map(async container => {
-        while (!(await this.#runsAgain(container))) await delay(ASK_AGAIN_MS)
+        const log = this.changes('lab_not_running_yet')
+        while (!(await this.#runsAgain(container, log))) await delay(ASK_AGAIN_MS)
         this.#journal.resumed(container)
       }),
     )
   }
 
-  async #runsAgain(container: string): Promise<boolean> {
+  /** Logs why a wait goes on, once for each new reason: it asks many times a second. */
+  changes(event: string): (reason: unknown) => void {
+    let last = ''
+    return reason => {
+      if (String(reason) === last) return
+      last = String(reason)
+      this.log(event, reason)
+    }
+  }
+
+  async #runsAgain(container: string, log: (reason: unknown) => void): Promise<boolean> {
     try {
       if (!(await this.state(container)).paused) return true
       await this.engine.post(['containers', container, 'unpause'])
@@ -186,7 +194,7 @@ export class Workshop {
     } catch (err) {
       if (isMissing(err)) return true
       // Anything the engine answers is looked at again; so is an engine that does not answer.
-      if (!(err instanceof EngineError)) this.log('engine_not_answering', err)
+      log(err)
       return false
     }
   }

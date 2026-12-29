@@ -9,7 +9,7 @@
 import { posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CopyId, LabCopyAnswer, LabCopyDatabase } from '../../../domain/lab-copies.ts'
-import { SQLITE_SIDE_FILES, serverDigest, serverRows, sqliteRows } from './databases.ts'
+import { SQLITE_SIDE_FILES, answering, serverDigest, serverRows, sqliteRows } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
 import { isMissing } from './engine.ts'
 import type { Frozen, FrozenPart } from './freeze.ts'
@@ -49,20 +49,38 @@ const egressConfig = (host: string, port: number): string =>
 /** Ends with 0 once the app answers HTTP through the relay, whatever it answers. */
 const APP_ANSWERS =
   `require('node:http').get({ host: '127.0.0.1', port: ${RELAY_PORT} }, () => process.exit(0))` +
-  `.on('error', () => process.exit(1))`
+  `.on('error', err => { console.error(err.message); process.exit(1) })`
 
-/** Asks until `ask` says yes. It ends early when a container it waits for is gone, or when nobody waits any more. */
+/**
+ * Asks until `missing` names nothing the copy still lacks. It ends early when one of `containers` stops, also while a
+ * question is still open, or when nobody waits any more. An app that runs and never answers is waited for until then: the
+ * gate cannot tell it from a slow one, so how long is up to the caller (`src/domain/lab-copies.ts`).
+ */
 async function until(
   shop: Workshop,
   containers: readonly string[],
   signal: AbortSignal,
-  ask: () => Promise<boolean>,
+  missing: (signal: AbortSignal) => Promise<unknown>,
 ): Promise<void> {
-  while (!(await ask())) {
-    for (const container of containers)
-      if (!(await shop.state(container)).running)
-        throw new Refused('copy_did_not_start', 'A container of the copy stopped while it started.')
-    await delay(ASK_AGAIN_MS, undefined, { signal })
+  const over = new AbortController()
+  const either = AbortSignal.any([signal, over.signal])
+  const log = shop.changes('copy_not_ready_yet')
+  const asking = async (): Promise<void> => {
+    for (let lacks = await missing(either); lacks !== null; lacks = await missing(either)) {
+      log(lacks)
+      await delay(ASK_AGAIN_MS, undefined, { signal: either })
+    }
+  }
+  const stops = containers.map(async container => {
+    await shop.engine.stopped(container, either)
+    throw new Refused('copy_did_not_start', 'A container of the copy stopped while it started.')
+  })
+  const steps = [asking(), ...stops]
+  try {
+    await Promise.race(steps)
+  } finally {
+    over.abort()
+    await Promise.allSettled(steps)
   }
 }
 
@@ -154,14 +172,15 @@ export async function startCopy(
     const { part, login, digest } = database
     const container = await start(part)
     let held = ''
-    await until(shop, [container], signal, async () => {
+    await until(shop, [container], signal, async waiting => {
       try {
-        held = await serverDigest(engine, container, login, signal)
-        return true
-      } catch {
-        // Not up yet, or it never will be: `until` looks whether it still runs.
-        signal.throwIfAborted()
-        return false
+        held = await serverDigest(engine, container, login, waiting)
+        return null
+      } catch (err) {
+        waiting.throwIfAborted()
+        // It answered, and asking again would get the same answer.
+        if (err instanceof Refused) throw err
+        return err
       }
     })
     if (held !== digest)
@@ -172,15 +191,19 @@ export async function startCopy(
     own = { kind: 'server', container, login }
   }
   const app = await start(frozen.app)
-  await until(shop, [app, egress.name], signal, async () => {
+  const running = [app, egress.name, ...(own.kind === 'server' ? [own.container] : [])]
+  await until(shop, running, signal, async waiting => {
     const asked = { cmd: ['node', '-e', APP_ANSWERS], env: [] }
-    return (await engine.exec(egress.name, asked, signal)).exitCode === 0
+    const { exitCode, stderr } = await engine.exec(egress.name, asked, waiting)
+    return exitCode === 0 ? null : stderr.trim()
   })
   return {
     copy: { owner, app, database: own },
     answer: { kind: 'copied', copy: id, reach: { host: egress.name, port: RELAY_PORT } },
   }
 }
+
+const OF_THE_COPY = "The copy's database does not answer Kovo's questions."
 
 /** The home of the helper image's user, where a reader finds the files it reads. */
 const READER_HOME = '/home/node'
@@ -218,7 +241,8 @@ async function sqliteCopyRows(
     for (const { reader, file } of readers) {
       await shop.start(reader)
       const at = posix.join(READER_HOME, posix.basename(file))
-      out.push(await sqliteRows(engine, reader, at, file, signal))
+      const ask = () => sqliteRows(engine, reader, at, file, signal)
+      out.push(await answering(ask, OF_THE_COPY, shop.log, signal))
     }
     return out
   } finally {
@@ -233,7 +257,8 @@ export function readCopy(
   signal: AbortSignal,
 ): Promise<LabCopyDatabase[]> {
   const { database } = copy
-  return database.kind === 'server'
-    ? serverRows(shop.engine, database.container, database.login, 'text', signal)
-    : sqliteCopyRows(shop, copy, database.files, signal)
+  if (database.kind === 'sqlite') return sqliteCopyRows(shop, copy, database.files, signal)
+  const { container, login } = database
+  const ask = () => serverRows(shop.engine, container, login, 'text', signal)
+  return answering(ask, OF_THE_COPY, shop.log, signal)
 }

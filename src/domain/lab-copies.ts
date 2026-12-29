@@ -4,7 +4,10 @@
  * lab that `kovo lab boot` recorded, or an id the gate gave out. No request has a field for an image, a command, a mount,
  * a network or a container, and one with a field this file does not name is refused.
  *
- * One request is one `POST /` with a JSON body; every answer is one JSON object, told apart by `kind`.
+ * One request is one `POST /` with a JSON body; every answer is one JSON object, told apart by `kind`. Requests take
+ * turns. The gate sets no time limit: a `copy` is answered once its app answers HTTP or a container of it stops, so a caller
+ * decides how long it waits for an app that does neither. Hanging up ends the request: the lab goes on, all that the
+ * request made is removed, and the next request has its turn.
  */
 
 /** The name `kovo lab boot` recorded a lab under. */

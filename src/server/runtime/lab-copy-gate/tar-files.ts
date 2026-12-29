@@ -45,12 +45,24 @@ function paxRecords(body: Buffer): ReadonlyMap<string, string> {
   return records
 }
 
-/** Every regular file of `stream` with the first `keep` bytes of it, in the archive's order; reads the stream to its end. */
+/**
+ * Every regular file of `stream` with the first `keep` bytes of it, in the archive's order. Reads the stream to its end, or
+ * closes it when the caller stops earlier or an entry is broken: the engine answers nothing else about a container, not
+ * even whether it runs, while an archive of it is still open.
+ */
 export async function* tarFiles(
   stream: AsyncIterable<Buffer>,
   keep: number,
 ): AsyncGenerator<TarFile> {
   const chunks = stream[Symbol.asyncIterator]()
+  try {
+    yield* filesOf(chunks, keep)
+  } finally {
+    await chunks.return?.()
+  }
+}
+
+async function* filesOf(chunks: AsyncIterator<Buffer>, keep: number): AsyncGenerator<TarFile> {
   let rest: Buffer = Buffer.alloc(0)
   /** Takes `size` bytes off the stream and returns the first `wanted` of them, null at the stream's end. */
   const take = async (size: number, wanted: number): Promise<Buffer | null> => {

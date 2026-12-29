@@ -11,6 +11,7 @@
 import { posix } from 'node:path'
 import type { FrozenId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
 import {
+  answering,
   flushServer,
   serverDataFolder,
   serverDigest,
@@ -69,6 +70,9 @@ export interface Frozen {
   readonly memoryBytes: number
 }
 
+const OF_THE_LAB =
+  "The lab's database does not answer Kovo's questions with the login the lab gives it."
+
 const treeKey = (original: Original, mount: OriginalMount): string =>
   mount.kind === 'volume'
     ? JSON.stringify([mount.volume, mount.subpath])
@@ -115,20 +119,6 @@ async function memoryOf({ engine }: Workshop, container: string): Promise<number
   return usage - (typeof spare === 'number' ? spare : 0)
 }
 
-async function answering<T>(ask: () => Promise<T>, shop: Workshop, signal: AbortSignal) {
-  try {
-    return await ask()
-  } catch (err) {
-    signal.throwIfAborted()
-    if (err instanceof Refused) throw err
-    shop.log('database_not_answering', err)
-    throw new Refused(
-      'database_not_answering',
-      "The lab's database does not answer Kovo's questions with the login the lab gives it.",
-    )
-  }
-}
-
 export async function freeze(
   shop: Workshop,
   recorded: RecordedLab,
@@ -172,7 +162,7 @@ export async function freeze(
   if (login !== null) {
     const { server: from, as } = login
     const ask = () => serverDataFolder(engine, from.id, as, signal)
-    const folder = posix.normalize(await answering(ask, shop, signal))
+    const folder = posix.normalize(await answering(ask, OF_THE_LAB, shop.log, signal))
     if (from.inMemory.some(place => isUnder(folder, place)))
       throw new Refused('data_in_memory', 'The database keeps its data only in memory.')
   }
@@ -195,7 +185,8 @@ export async function freeze(
           await flushServer(engine, from.id, as, signal)
           return serverDigest(engine, from.id, as, signal)
         },
-        shop,
+        OF_THE_LAB,
+        shop.log,
         signal,
       )
       await pause([from.id])

@@ -69,6 +69,23 @@ export function serverEngineOf(env: ReadonlyMap<string, string>): ServerEngine |
   return has('MYSQL') ? 'mysql' : null
 }
 
+/** What a database answers to `ask`; any error but a refusal becomes the refusal `reason`, and its cause goes to the log. */
+export async function answering<T>(
+  ask: () => Promise<T>,
+  reason: string,
+  log: (event: string, err: unknown) => void,
+  signal: AbortSignal,
+): Promise<T> {
+  try {
+    return await ask()
+  } catch (err) {
+    signal.throwIfAborted()
+    if (err instanceof Refused) throw err
+    log('database_not_answering', err)
+    throw new Refused('database_not_answering', reason)
+  }
+}
+
 /** A login name or database name that a database client takes as just that, never as a connection string. */
 function plainName(name: string): string {
   const printable = [...name].every(char => char >= ' ' && char !== '\u007f')
@@ -297,7 +314,9 @@ export async function sqliteRows(
   signal: AbortSignal,
 ): Promise<LabCopyDatabase> {
   const conn: DbConnection = { engine: 'sqlite', container: reader, file }
-  // Opened for writing once, so SQLite itself finishes what was cut off; the readers only open it to read.
-  await (await opened(engine, conn, signal)).run('SELECT count(*) FROM sqlite_schema', 'write')
+  // Opened for writing once, so SQLite itself finishes what was cut off. The readers after it run side by side, and of
+  // several that open a database with a write-ahead log at once, one may find it locked; without such a log none can.
+  const settle = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
+  await (await opened(engine, conn, signal)).run(settle, 'write')
   return databaseRows(engine, conn, name, 'text', signal)
 }
