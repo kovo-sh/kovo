@@ -164,7 +164,10 @@ function kovoOf(t, { store, run, context }, change = {}) {
   const handlers = {
     projectData: () => ({ assets: [{ origin: APP, thirdParty: false }] }),
     createRun: () => ({ id: run.id }),
-    workspaceData: () => ({ projects: [], recentRuns: [{ id: run.id, confirmedCount: 0, findings: 0 }] }),
+    workspaceData: () => ({
+      projects: [],
+      recentRuns: [{ id: run.id, confirmedCount: 0, findings: 0 }],
+    }),
     runData: async (...asked) => {
       const data = await runProjectionRpc.runData(...asked)
       return { ...data, run: { ...data.run, ...ended } }
@@ -211,7 +214,12 @@ function kovoOf(t, { store, run, context }, change = {}) {
   const tool = async (name, args) => {
     const ctx = createContext(given)
     const conn = { url: URL_OF_KOVO, origin: URL_OF_KOVO, token: TOKEN }
-    const message = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }
+    const message = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }
     const { result } = await createMcpServer({ ctx, conn }).handle(message)
     return { ...result, text: result.content[0].text }
   }
@@ -241,7 +249,10 @@ test('only findings seen live and judged: nothing says that there are none, and 
   const { code, data, report, findings, sarif } = await kovo.scan()
   assert.equal(code, 0, 'the exit code stays with the proved findings')
   assert.ok(!report.includes(NONE), report)
-  assert.ok(report.includes(`- **${PROVED}:** 0 (`) && report.includes(`- **${LIVE}:** 1\n`), report)
+  assert.ok(
+    report.includes(`- **${PROVED}:** 0 (`) && report.includes(`- **${LIVE}:** 1\n`),
+    report,
+  )
 
   const [, part] = report.split(`\n## ${LIVE} (1)\n\n`)
   assert.ok(part.startsWith(`${MEANING}\n\n### 1. A user can reach another user's data`), part)
@@ -255,7 +266,10 @@ test('only findings seen live and judged: nothing says that there are none, and 
     '#### Fix\n\nEnforce an object-level authorization check',
   ])
     assert.ok(part.includes(line), `${line}\n\n${part}`)
-  assert.ok(part.includes("  -H 'cookie: [redacted]'\n```"), `the command keeps its quotes\n\n${part}`)
+  assert.ok(
+    part.includes("  -H 'cookie: [redacted]'\n```"),
+    `the command keeps its quotes\n\n${part}`,
+  )
   const steps = part.split(/^\*\*Step \d+\.\*\* /m).slice(1)
   assert.equal(steps.length, 2, 'a request on another copy of the app is no step')
   assert.match(steps[0], /^As `owner`, send `GET \/notes\/7`\./)
@@ -269,7 +283,10 @@ test('only findings seen live and judged: nothing says that there are none, and 
   assert.equal(findings.levels.tier_2_live_verified.name, LIVE)
 
   assert.doesNotMatch(data.message, /no verified findings|no findings/)
-  assert.match(data.message, /^Run \S+ passed: no Tier 1 — Proved findings at or above high\. Kovo also has 1 finding/)
+  assert.match(
+    data.message,
+    /^Run \S+ passed: no Tier 1 — Proved findings at or above high\. Kovo also has 1 finding/,
+  )
   assert.match(data.message, /do not call them proven\./)
   assert.deepEqual([data.findings.verified, data.findings.liveVerified], [0, 1])
   assert.equal(data.liveVerified.findings[0].reason, found.reason)
@@ -292,9 +309,15 @@ test('both levels, and one that rests on the source: each has its place in the r
   const { code, data, report, findings } = await kovoOf(t, s).scan('--fail-on', 'medium')
   t.diagnostic(`\n${report}`)
   assert.equal(code, 2)
-  assert.ok(report.includes(`- **${PROVED}:** 1 (`) && report.includes(`- **${LIVE}:** 1\n`), report)
+  assert.ok(
+    report.includes(`- **${PROVED}:** 1 (`) && report.includes(`- **${LIVE}:** 1\n`),
+    report,
+  )
   const at = ['\n## 1. ', `\n## ${LIVE} (1)\n`, '\n### 2. '].map(text => report.indexOf(text))
-  assert.ok(at.every((place, i) => place > (at[i - 1] ?? 0)), `${at}`)
+  assert.ok(
+    at.every((place, i) => place > (at[i - 1] ?? 0)),
+    `${at}`,
+  )
   const aboutSource = report.split('\n').filter(line => line.includes(SOURCE))
   assert.deepEqual(aboutSource, [
     `${SOURCE}: 1 finding(s) rest on the source code alone; Kovo did not see them on the running app. ` +
@@ -305,7 +328,10 @@ test('both levels, and one that rests on the source: each has its place in the r
     ['tier_2_live_verified', false],
   ])
   assert.deepEqual(data.sourceOnly, { level: SOURCE, count: 1 })
-  assert.match(data.message, /found 1 verified finding\(s\).* Kovo also has 1 finding\(s\) of Tier 2 — Live Verified/)
+  assert.match(
+    data.message,
+    /found 1 verified finding\(s\).* Kovo also has 1 finding\(s\) of Tier 2 — Live Verified/,
+  )
 })
 
 test('neither level: the report says so, also beside findings that rest on the source alone', async t => {
@@ -313,7 +339,10 @@ test('neither level: the report says so, also beside findings that rest on the s
   const none = await kovoOf(t, s).scan()
   assert.equal(none.code, 0)
   assert.ok(none.report.includes(`${NONE}.`), none.report)
-  assert.ok(none.report.includes(`- **${LIVE}:** 0\n`) && !none.report.includes(SOURCE), none.report)
+  assert.ok(
+    none.report.includes(`- **${LIVE}:** 0\n`) && !none.report.includes(SOURCE),
+    none.report,
+  )
   assert.deepEqual(none.findings.findings, [])
   assert.match(none.data.message, /passed: no verified findings at or above high\./)
 
@@ -334,7 +363,10 @@ test('an older server that does not know the question: nothing says that there a
   assert.equal(code, 0, 'a question that fails never changes the result of a scan')
   assert.ok(!report.includes(NONE), report)
   assert.ok(report.includes(`- **${LIVE}:** not known\n`), report)
-  assert.match(report, /did not say whether it has findings of Tier 2 — Live Verified.* See the dashboard: http/)
+  assert.match(
+    report,
+    /did not say whether it has findings of Tier 2 — Live Verified.* See the dashboard: http/,
+  )
   assert.equal(findings.levels.tier_2_live_verified.count, null)
   assert.ok(findings.levels.tier_2_live_verified.notGiven)
   assert.deepEqual([data.liveVerified.kind, data.findings.liveVerified], ['not_given', null])
@@ -344,7 +376,10 @@ test('an older server that does not know the question: nothing says that there a
   // The run counts them, only the list is missing.
   const counted = await kovoOf(t, s, { listVerificationLeadsAction: undefined }).scan()
   assert.ok(counted.report.includes(`- **${LIVE}:** 1\n`) && !counted.report.includes(NONE))
-  assert.match(counted.report, /has 1 finding\(s\) of Tier 2 — Live Verified, but the server did not list them/)
+  assert.match(
+    counted.report,
+    /has 1 finding\(s\) of Tier 2 — Live Verified, but the server did not list them/,
+  )
 })
 
 test('a server that lists them without the steps and the reason: what it gave is in the report', async t => {
@@ -355,7 +390,10 @@ test('a server that lists them without the steps and the reason: what it gave is
   const { report } = await kovoOf(t, s, { listVerificationLeadsAction }).scan()
   assert.ok(report.includes(`## ${LIVE} (1)`) && !report.includes(NONE), report)
   assert.match(report, /^### 1\. bola on GET \/notes\/:id$/m)
-  assert.match(report, /The Kovo server gave no steps: It is older than this command\. See the run: http/)
+  assert.match(
+    report,
+    /The Kovo server gave no steps: It is older than this command\. See the run: http/,
+  )
 })
 
 test('kovo runs list, inspect and export know them', async t => {
@@ -366,11 +404,17 @@ test('kovo runs list, inspect and export know them', async t => {
   s.store.supersedeVerificationLeadByOperation(s.run.id, APP, 'GET /old/:id', 'f-1', () => true)
   const { cli } = kovoOf(t, s)
   const listed = JSON.parse((await cli('runs', 'list', '--json')).said).data.runs
-  assert.deepEqual(listed.map(r => [r.id, r.liveVerified]), [[s.run.id, 1]])
+  assert.deepEqual(
+    listed.map(r => [r.id, r.liveVerified]),
+    [[s.run.id, 1]],
+  )
   const { data } = JSON.parse((await cli('runs', 'inspect', s.run.id, '--json')).said)
   assert.equal(data.run.liveVerified.findings.length, 1)
   assert.notEqual(data.run.liveVerified.findings[0].id, settled.id)
-  assert.match(data.message, /1 finding\(s\) of Tier 2 — Live Verified \(data\.run\.liveVerified\.findings\)/)
+  assert.match(
+    data.message,
+    /1 finding\(s\) of Tier 2 — Live Verified \(data\.run\.liveVerified\.findings\)/,
+  )
   const json = JSON.parse((await cli('runs', 'export', s.run.id, '--format', 'json')).said)
   assert.equal(json.findings.liveVerified, 1)
 })
@@ -387,7 +431,10 @@ test('the prompt for a fix: listed by level, never called proven, and no replay 
   assert.ok(text.includes(`**Level:** ${LIVE} (not proven, no severity)`), text)
   assert.ok(text.includes(`## What Kovo saw (not proven)\n\n${MEANING}`), text)
   assert.match(text, /- `src\/notes\.js:12-14`\n/)
-  assert.match(text, /- \[ \] Check that this is a fault and not intended, before you change any code\./)
+  assert.match(
+    text,
+    /- \[ \] Check that this is a fault and not intended, before you change any code\./,
+  )
   assert.match(text, /`kovo_verify_fix` cannot check it/)
   assert.doesNotMatch(text, /undefined|null|NULL|What Kovo confirmed|kovo_triage_finding/)
   const refused = await tool('kovo_verify_fix', { findingId: id, runId: s.run.id })
@@ -401,15 +448,27 @@ test('a write, an unknown class and a request that is gone: the report says what
   s.judge({ method: 'PUT', vulnClass: 'no_such_class', changed: ['text', 'owner'], ids })
   s.judge({ path: '/gone/:id', ids: ['no-such-exchange'] })
   const { report } = await kovoOf(t, s).scan()
-  assert.match(report, /^### 1\. The app lets a request do what its own code restricts \(PUT \/notes\/:id\)$/m)
+  assert.match(
+    report,
+    /^### 1\. The app lets a request do what its own code restricts \(PUT \/notes\/:id\)$/m,
+  )
   assert.match(report, /Kovo saw a change in `text`, `owner`\./)
   assert.match(report, /#### Fix\n\nEnforce the restriction that the source lines above state/)
-  assert.match(report, /^### 2\. [\s\S]*A request this finding rests on is no longer on record in full\. See the run/m)
+  assert.match(
+    report,
+    /^### 2\. [\s\S]*A request this finding rests on is no longer on record in full\. See the run/m,
+  )
 })
 
 test('the levels have the names of the dashboard', async () => {
   const { LEVEL_NAMES } = await import('../packages/cli/src/finding-levels.mjs')
   for (const [tier, name] of Object.entries(LEVEL_NAMES)) assert.equal(name, nameOf(tier))
-  const card = readFileSync(new URL('../src/components/run/views/reviewed-lead-cards.tsx', import.meta.url), 'utf8')
-  assert.ok(card.includes('`${spec.displayTier} — ${spec.label}`'), 'the dashboard joins them the same way')
+  const card = readFileSync(
+    new URL('../src/components/run/views/reviewed-lead-cards.tsx', import.meta.url),
+    'utf8',
+  )
+  assert.ok(
+    card.includes('`${spec.displayTier} — ${spec.label}`'),
+    'the dashboard joins them the same way',
+  )
 })

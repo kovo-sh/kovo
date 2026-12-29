@@ -168,9 +168,7 @@ function listVerificationLeads(
   const db = store()
   const run = db.run(data.runId) // fails fast on an unknown run
   const includeSuperseded = data.includeSuperseded === true
-  const judged = db
-    .listPolicyCorroboratedAssessmentsForRun(data.runId)
-    .filter(isStandingAssessment)
+  const judged = db.listPolicyCorroboratedAssessmentsForRun(data.runId).filter(isStandingAssessment)
   const judgedAssessments = judged.map(buildJudgedLeadExportRecord)
   const sourceEvidenced = db
     .listSourceEvidencedFindingsForRun(data.runId)
