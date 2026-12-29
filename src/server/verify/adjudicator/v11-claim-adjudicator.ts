@@ -8,6 +8,7 @@
  * golden replays call the pure kernel oracles directly (`scripts/lib/golden-kernel-corpus.ts`).
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { decodeNextFlightPayload, isFlightMediaType } from '../../core/http/next-flight.ts'
 import type {
@@ -99,7 +100,7 @@ export interface LiveKernelKisTaps {
     i: TenancyCanaryInput, v: TenancyCanaryVerdict, c: RunGrantIsolationCustody, ids: ProberIdentitiesByPersona,
   ) => void
   readonly onProjectorSettled: (s: KernelInputSnapshotV1) => void
-  readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
+  readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult, n?: NonceReflection) => void
   readonly onScenarioOracleEvaluated: (e: KisScenarioEvaluation) => void
 }
 
@@ -122,7 +123,8 @@ export function liveKernelKisTaps(ctx: KisSaveContext): LiveKernelKisTaps {
     onTenancyCanaryEvaluated: (i, v, runGrantCustody, personaIdentities) =>
       tap('tenancy_canary', personas => captureTenancyCanarySnapshot(i, v, { personas, runGrantCustody, personaIdentities })),
     onProjectorSettled: s => tap(s.oracle, ps => withRoster(s, ps)),
-    onCausalProofEvaluated: (r, v) => tap('causal_authz', personas => captureCausalProofSnapshot(r, v, { personas })),
+    onCausalProofEvaluated: (r, v, nonceReflection) =>
+      tap('causal_authz', personas => captureCausalProofSnapshot(r, v, { personas, nonceReflection })),
     onScenarioOracleEvaluated: e => tap(e.family, personas => captureScenarioSnapshot(e, { personas })),
   }
 }

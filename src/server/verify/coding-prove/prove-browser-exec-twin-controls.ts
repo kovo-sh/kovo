@@ -476,7 +476,8 @@ export type InertControlUnrun =
  */
 export type ReflectedInertControl =
   | { readonly kind: 'not_replayable' }
-  | { readonly kind: 'silent' }
+  /** No call carried the armed nonce on the settled `render`; its `rejectedAttempts` still say if anything called. */
+  | { readonly kind: 'silent'; readonly render: SweptRender }
   | { readonly kind: 'fired'; readonly callbackCount: number }
   | { readonly kind: 'unrun'; readonly reason: InertControlUnrun }
 
@@ -574,8 +575,8 @@ async function runInertControl(
   const url = probe.navigatedUrls[0].split(nonce).join(inert)
   const visit = await observedVisitOf(probe, url, nonce, inert, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
-  const { callbackCount } = visit
-  return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent' }
+  const { callbackCount, render } = visit
+  return callbackCount > 0 ? { kind: 'fired', callbackCount } : { kind: 'silent', render }
 }
 
 /**

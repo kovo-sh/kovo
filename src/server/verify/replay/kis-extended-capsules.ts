@@ -315,6 +315,8 @@ export function captureCausalProofSnapshot(
     },
     // systemic-7f3a7c1298: every ledger arm records its identity explicitly (a live arm with none: `fact_log_unbound`).
     causal: { ...request, ledger: request.ledger.map(capturedLedgerArm) } as KisCausalProofInput,
+    // Read by the lead selector alone, never by the kernel or a replay.
+    ...(meta.nonceReflection === undefined ? {} : { nonceReflection: meta.nonceReflection }),
   }
 }
 

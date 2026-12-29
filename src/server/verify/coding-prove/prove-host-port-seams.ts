@@ -20,6 +20,7 @@ import type {
   CrossSiteLiveOriginOutcome,
   CrossSiteLiveOriginRequest,
 } from '../../boundary/browser/cross-site-browser-session.ts'
+import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
@@ -111,6 +112,8 @@ export type ProveKernelSnapshotPort =
       readonly onCausalProofEvaluated: (
         request: CausalProofRequest,
         result: CausalProofFacadeResult,
+        /** A browser round's own fact; every other family leaves it out (read as `unattested`, which refutes nothing). */
+        nonceReflection?: NonceReflection,
       ) => void
       /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
       readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void

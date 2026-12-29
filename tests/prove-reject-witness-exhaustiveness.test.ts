@@ -45,6 +45,7 @@ const KINDS = {
   false_arm_response: true,
   slot_variance_gap: true,
   clean_twin_fired_gap: true,
+  probe_silence: true,
   math_challenge_gap: true,
   conservation_gap: true,
   unborn_address_gap: true,
@@ -204,6 +205,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         afterWrite: true,
         sameRecord: true,
       }
+    case 'probe_silence':
+      return { kind, renderedMarkupCarriesNonce: true }
     case 'math_challenge_gap':
       return { kind, minted: true, sent: false }
     case 'conservation_gap':
@@ -249,8 +252,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 31 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 31)
+  it('the closed union has exactly 32 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 32)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

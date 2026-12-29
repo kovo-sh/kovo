@@ -13,6 +13,7 @@
  * script presenting the armed nonce counts, from a frame whose URL is the final page (or `frameOverride`).
  */
 import assert from 'node:assert/strict'
+import { nonceReflectionOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -280,6 +281,7 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     assert.match(String(out.hint), /^[^\n]*rawReflection=true/)
+    assert.equal(nonceReflectionOf(out), 'live_markup', 'the typed fact reaches the coverage ledger')
   })
 
   it('the same payload escaped into a text node stays binding_not_invoked (no live markup)', async () => {
@@ -288,7 +290,8 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     const out = await prove(round(INERT, latestPage))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    assert.doesNotMatch(String(out.hint), /rawReflection/)
+    assert.match(String(out.hint), /^[^\n]*rawReflection=false/)
+    assert.equal(nonceReflectionOf(out), 'absent', 'the typed fact reaches the coverage ledger')
   })
 })
 
