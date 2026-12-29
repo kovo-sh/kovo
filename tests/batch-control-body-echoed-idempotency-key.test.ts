@@ -86,6 +86,7 @@ const undeclared: Record<string, Record<string, unknown>> = {
   'idempotent_replay is false (baseline)': { idempotent_replay: false },
   "the request's own key echoed": { idempotency_key: K2 },
   'idempotent_replay is null': { idempotent_replay: null },
+  'a sibling flag that says it is no replay': { idempotency_key: K2, replayed: false },
 }
 
 describe('a leaking batch whose JSON answer declares no replay confirms', () => {
@@ -112,6 +113,12 @@ describe('a JSON answer that may be a replay refuses', () => {
     'the own key joined with another': { idempotency_key: `${K1}, ${K2}` },
     'false under a name of the reverse polarity': { idempotency_fresh: false },
     'reverse polarity below a replay member': { idempotent_replay: { fresh: false } },
+    'a sibling flag that names no idempotency, beside the echo': {
+      idempotency_key: K2,
+      replayed: true,
+    },
+    'that flag in another member': { idempotency_key: K2, meta: { was_replayed: 'true' } },
+    'that flag without an echo': { replayed: true },
     'a nested replay flag beside the echo': { idempotency: { key: K2, replayed: true } },
   }
   for (const [name, member] of Object.entries(declared))
@@ -129,4 +136,12 @@ describe('an echo is only of the sole Idempotency-Key header, and never of a fla
     const echoed = { ...LEAKED, idempotency_key: K2 }
     assert.equal(judge(echoed, K2, 'x-idempotency-key').confirmed, false)
   })
+})
+
+test('a declared replay refuses under a key no name tells; the same answer without it confirms', () => {
+  const alias = (answer: Record<string, unknown>) => judge(answer, K2, 'x-request-id').confirmed
+  assert.equal(alias(LEAKED), true)
+  assert.equal(alias({ ...LEAKED, replayed: false }), true)
+  assert.equal(alias({ ...LEAKED, replayed: true }), false)
+  assert.equal(alias({ ...LEAKED, idempotent_replay: { hit: true } }), false)
 })
