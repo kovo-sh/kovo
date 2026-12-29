@@ -69,18 +69,17 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
     )
   }
 
-  checkBudgetExceeded(runId: string): boolean {
+  /**
+   * Whether a limit of the run is reached. The run pauses at it, except that a live session at its USD budget only learns
+   * of it (`usd: 'session_ends'`): its main part ends, and what it found is still judged.
+   */
+  checkBudgetExceeded(runId: string, usd: 'pause' | 'session_ends' = 'pause'): boolean {
     const run = this.run(runId)
     const usdExceeded = run.spentUsd >= run.budgetUsd
     const reqExceeded = run.budgetRequests > 0 && run.spentRequests >= run.budgetRequests
     if (!usdExceeded && !reqExceeded) return false
-    this.pauseAtBudget(runId, usdExceeded ? 'usd' : 'requests')
+    if (!usdExceeded || usd === 'pause') this.pauseAtBudget(runId, usdExceeded ? 'usd' : 'requests')
     return true
-  }
-
-  /** The run ended because what is left of its USD budget cannot pay for the next model call. */
-  pauseAtUsdBudget(runId: string): void {
-    this.pauseAtBudget(runId, 'usd')
   }
 
   private pauseAtBudget(runId: string, limit: 'usd' | 'requests'): void {
@@ -91,15 +90,9 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         if (current.status !== 'running') return
         this.setStatus(current, 'budget_paused')
         const { spentUsd, reservedUsd, budgetUsd } = current
-        const spent = `$${spentUsd.toFixed(2)} / $${budgetUsd.toFixed(2)}`
-        const rest =
-          spentUsd >= budgetUsd
-            ? '.'
-            : `; ${reservedUsd > 0 ? `$${reservedUsd.toFixed(2)} is set aside for calls whose cost is not known, and ` : ''}` +
-              'the rest cannot pay for the next model call.'
         const reason =
           limit === 'usd'
-            ? `USD spend budget reached (${spent})${rest}`
+            ? `USD spend budget reached ($${spentUsd.toFixed(2)} / $${budgetUsd.toFixed(2)}).`
             : `Broker request budget reached (${current.spentRequests} / ${current.budgetRequests}).`
         this.session.event(
           runId,

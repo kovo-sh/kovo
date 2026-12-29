@@ -1,6 +1,7 @@
 /** How the review pass asks the span-claim check about one would-be conviction, and what the run timeline keeps of it. */
 import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
 import type { VerdictCard } from '../../observability/post-loop-verdict-records.ts'
+import { unpaidError } from './attorney-outcomes.ts'
 import { hostReviewFaultOf } from './host-review-fault.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import {
@@ -100,6 +101,7 @@ export async function checkSpanClaims(
     )
     if (finding.kind === 'wall_exhausted')
       checking.failed(new Error('The review wall ended before the check answered.'))
+    else if (finding.kind === 'not_paid') checking.failed(unpaidError())
     else checking.ended(finding)
     return finding
   } catch (err) {

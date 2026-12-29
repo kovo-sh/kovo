@@ -28,7 +28,7 @@ import {
   type SpanClaimCheckInput,
   type SpanClaimFinding,
 } from '../verify/policy-corroboration/span-claim-check.ts'
-import { orWallEnd } from './review-failure.ts'
+import { orLimitEnd } from './review-failure.ts'
 
 /** The pi-ai `Tool` shape the turn driver declares (`{ name, description, parameters }`). */
 type SpanClaimPiTool = typeof SPAN_CLAIM_TOOL
@@ -148,5 +148,5 @@ export function liveSpanClaimCheckOf<Input>(
       live.delete(claim)
     }
   }
-  return { verify: (input, signal, watch) => orWallEnd(() => check(input, signal, watch)) }
+  return { verify: (input, signal, watch) => orLimitEnd(() => check(input, signal, watch)) }
 }

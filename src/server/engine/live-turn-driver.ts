@@ -15,7 +15,7 @@ import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, LlmCallOverBudgetError, ProviderFailureError } from '../runtime/llm/provider.ts'
 import { createTelemetryEmitter, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
-import { buildProviderModel, openProfileStream, type OpenProfileStream } from '../runtime/llm/provider-core-stream.ts'
+import { buildProviderModel, openProfileStream, type OpenProfileStream, pricesRoseSince } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
 import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
 import { createKvPrefixGuard } from './live-turn-kv-prefix.ts'
@@ -98,6 +98,8 @@ interface CandidateAttemptOutcome {
   readonly rejection?: ProviderFailureError | null
   /** The provider answered with a stream before the attempt failed. */
   readonly streamAccepted?: boolean
+  /** The provider's prices rose past the cap of the attempt, which is sent once more at those of now. */
+  readonly hasPriceRisen?: boolean
   readonly elapsedMs: number
 }
 
@@ -257,7 +259,10 @@ async function runCandidateAttempt(
       }
     }
     if (opened.attempt.overBudget) throw opened.attempt.overBudget
-    if (result.stopReason === 'error') return failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs)
+    if (result.stopReason === 'error') {
+      const hasPriceRisen = await pricesRoseSince(candidate, opened.attempt, options, deps.providerSeams ?? noProviderTestSeams)
+      return { ...failedOutcome(result.errorMessage ?? 'v9 provider turn failed', elapsedMs), hasPriceRisen }
+    }
     settleServedAttempt(opened, candidate.id, options)
     const servedWire = turnWireOrigin(model)
     const actions = extractActionsFromContent(result.content as ReadonlyArray<AssistantContentPart>, servedWire, (field, droppedChars) => {
@@ -290,7 +295,7 @@ async function runCandidateAttempt(
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */
 export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
-  const { inFlight, hardFailed, spend } = input.substrate ?? createTurnDriverSubstrate(input)
+  const { inFlight, hardFailed, spend } = input.substrate ?? createTurnDriverSubstrate(input, 'main')
   const deps: V9TurnDriverDeps = input
   const { llmCassettePlaybackPath: playbackPath, llmCassetteRecordPath: recordPath } = readEngineRunConfig()
   if (playbackPath) throw new Error('KOVO_LLM_CASSETTE_PLAYBACK in-process playback is retired: replay cassettes over the real /v1/responses SSE wire with Synth-LLM replayCassettePolicy.')
@@ -436,9 +441,14 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
             rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
           }
-          outcome = await runCandidateAttempt(
+          const send = (): Promise<CandidateAttemptOutcome> => runCandidateAttempt(
             deps, candidate, sendReq, sessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally, spend, callOrigins,
           )
+          outcome = await send()
+          if (outcome.hasPriceRisen) {
+            attempt.permitAtMs = null // a request of its own: it queues, and its guard arms, anew
+            outcome = await send()
+          }
         } finally {
           siblings.delete(attempt)
           if (siblings.size === 0 && inFlight.get(candidate.id) === siblings) inFlight.delete(candidate.id)

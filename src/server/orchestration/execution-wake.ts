@@ -362,7 +362,8 @@ function driveRunnableRun(
   actor.reconcileWithPersisted(desiredState, `runnable:${run.status}:${run.phase}`)
   // An unresolved profile set must not be pinned as the run's one-shot effective config.
   if (profilesResolved) ensureEffectiveConfigRecorded(ctx, run, profiles)
-  if (ctx.storage.checkBudgetExceeded(run.id)) return
+  // A live session ends at its own limits, and still judges what it found: only a run without one is paused here.
+  if (!ctx.threatModeling.has(run.id) && ctx.storage.checkBudgetExceeded(run.id)) return
   reapOrphanedAssignments(ctx, run)
   wakeStep(ctx, run.id, 'liveness', () => emitRunLiveness(ctx, run))
 

@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import type {
   ProviderProtocol,
+  ProviderRouting,
   ProviderSettings,
   RoleAffinity,
   ThinkingLevel,
@@ -77,7 +78,14 @@ export type CallRecorder = (call: ProviderCall) => void
 export type TelemetryCallback = (event: ProviderUsageTelemetryInput) => void
 
 export type ProviderConfig = Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'> &
-  Partial<ProviderSettings>
+  Partial<Omit<ProviderSettings, 'providerRouting'>> & {
+    /** The stored routing; `max_price` is added per call (`provider-routing.ts#cappedAt`), never stored. */
+    readonly providerRouting?:
+      | (ProviderRouting & {
+          readonly max_price?: { readonly prompt: number; readonly completion: number }
+        })
+      | null
+  }
 
 /** A reasoning adaptation and the model and wire protocol it happened on. */
 export type ReasoningAdaptationEvent = ReasoningAdaptation & {
@@ -295,9 +303,29 @@ export function estimateCostUsd(
 }
 
 /**
- * The most one call can cost, in USD: every request byte a token (a token is never shorter) at the dearest input rate,
- * cache writes included, and the whole output ceiling, reasoning included. `listed`: the dearest upstream a router may
- * fail over to.
+ * The dearest rates one call may be charged at, cache writes included. `listed`: the dearest upstream a router may fail over
+ * to (`null`: not known, so the profile's own prices). Money is set aside at these rates, and OpenRouter is told to go no
+ * dearer (`provider-routing.ts#cappedAt`).
+ */
+export function callCeilingRates(
+  profile: ProviderConfig,
+  listed: LlmCallRates | null,
+): LlmCallRates {
+  const pricing = resolveBillingPricing(profile)
+  return {
+    inputPerMtok: Math.max(
+      pricing.inputCostPerMtok,
+      pricing.cachedInputCostPerMtok,
+      resolveCacheWriteCostPerMtok(profile, pricing),
+      listed?.inputPerMtok ?? 0,
+    ),
+    outputPerMtok: Math.max(pricing.outputCostPerMtok, listed?.outputPerMtok ?? 0),
+  }
+}
+
+/**
+ * The most one call can cost, in USD: every request byte a token (a token is never shorter) and the whole output ceiling,
+ * reasoning included, at {@link callCeilingRates}.
  */
 export function maxCallCostUsd(
   profile: ProviderConfig,
@@ -305,14 +333,7 @@ export function maxCallCostUsd(
   maxOutputTokens: number,
   listed: LlmCallRates | null,
 ): number {
-  const pricing = resolveBillingPricing(profile)
-  const inputPerMtok = Math.max(
-    pricing.inputCostPerMtok,
-    pricing.cachedInputCostPerMtok,
-    resolveCacheWriteCostPerMtok(profile, pricing),
-    listed?.inputPerMtok ?? 0,
-  )
-  const outputPerMtok = Math.max(pricing.outputCostPerMtok, listed?.outputPerMtok ?? 0)
+  const { inputPerMtok, outputPerMtok } = callCeilingRates(profile, listed)
   return (requestBytes * inputPerMtok + maxOutputTokens * outputPerMtok) / 1_000_000
 }
 
@@ -420,7 +441,10 @@ export interface ProviderAttemptState {
   /** The attempt's typed failure (HTTP status, in-stream `error` / `response.failed` frame, drop, stall). */
   failure?: ProviderFailureError
   /** What the run set aside for this attempt, and the dearest rates it was sized at (`null` = outside any run). */
-  readonly budget: { readonly hold: LlmCallHold; readonly listed: LlmCallRates | null } | null
+  readonly budget: {
+    readonly hold: LlmCallHold
+    readonly listed: LlmCallRates | null
+  } | null
   /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
   overBudget?: LlmCallOverBudgetError
   /** The gateway's own denial: never a provider failure, so it is carried apart from `failure`. */

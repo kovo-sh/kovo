@@ -28,7 +28,7 @@ import { readTurnUsage } from '../swarm-worker.ts'
 import { readTurnStopReason } from '../turn-stop-reason.ts'
 import type { InvestigatorAction } from '../tools/index.ts'
 import { LlmCallOverBudgetError } from '../../runtime/llm/provider.ts'
-import { SwarmTurnRefusedError } from '../../core/budgets/turn-gate.ts'
+import { SwarmTurnRefusedError, TurnOverBudgetError } from '../../core/budgets/turn-gate.ts'
 import {
   encodeHistoryArguments,
   historyToolArguments,
@@ -152,7 +152,7 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
       } catch (err) {
         forwardTurnLlmCounters(err, counters)
         if (err instanceof LlmCallOverBudgetError)
-          throw new SwarmTurnRefusedError(err.message, { cause: err })
+          throw new TurnOverBudgetError(err.message, { cause: err })
         throw err
       }
       forwardTurnLlmCounters(actions, counters)
