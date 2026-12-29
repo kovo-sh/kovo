@@ -2,7 +2,7 @@
  * Which of a signed-in session's credentials (its cookies, its bearer token) a request to one part of the app carries. A
  * page may send its token to one part only, and an app may refuse a credential it does not expect beside one it takes.
  *
- * What the page itself did decides for the paths it used (`pageCredentialUses`). Anywhere else a request carries both,
+ * What the page itself did decides for the requests it made, by method and path (`pageCredentialUses`). Anywhere else a request carries both,
  * until the app refuses that with a `401`: then the app is asked by harmless reads, and what it takes is remembered for that
  * part of it, which is the deepest directory above the path that holds such an answer. No path, product or framework is
  * named anywhere here.
@@ -34,7 +34,7 @@ export type LearnedPlace =
     }
   | { readonly kind: 'undecided'; readonly answers: readonly CredentialAnswer[] }
 
-/** Where a place comes from: the page used that very path, the app was asked, or nobody knows and both are sent. */
+/** Where a place comes from: the page made that very request, the app was asked, or nobody knows and both are sent. */
 export interface KnownPlace {
   readonly place: CredentialPlace
   readonly from: 'page' | 'app' | 'nowhere'
@@ -42,26 +42,33 @@ export interface KnownPlace {
 
 const UNKNOWN_PLACE: KnownPlace = { place: 'both', from: 'nowhere' }
 
+/** What the app takes on one path, as its reads showed. */
+type AskedUse = Omit<CredentialUse, 'method'>
+
 /** The directories above `path`, deepest first; the root is no part of an app, it is the whole one. */
 function partsOf(path: string): string[] {
   const names = path.split('/').filter(Boolean)
   return names.map((_, at) => `/${names.slice(0, names.length - at).join('/')}/`)
 }
 
-/** The place for `url`, from what the page did and what the app answered. An answer is only ever read on its own origin. */
+/**
+ * The place for a `method` request to `url`, from what the page did and what the app answered. An answer is only ever read on
+ * its own origin. The page's own request of that method comes first: the app is asked by reads alone.
+ */
 export function placeAt(
+  method: string,
   url: URL,
   page: readonly CredentialUse[],
-  asked: readonly CredentialUse[],
+  asked: readonly AskedUse[],
 ): KnownPlace {
-  const here = ({ origin }: CredentialUse) => origin === url.origin
-  const same = (use: CredentialUse) => here(use) && use.path === url.pathname
+  const here = ({ origin }: AskedUse) => origin === url.origin
+  const same = (use: AskedUse) => here(use) && use.path === url.pathname
+  const byPage = page.findLast(use => same(use) && use.method === method.toUpperCase())
+  if (byPage) return { place: byPage.place, from: 'page' }
   const byApp = asked.findLast(same)
   if (byApp) return { place: byApp.place, from: 'app' }
-  const byPage = page.findLast(same)
-  if (byPage) return { place: byPage.place, from: 'page' }
   for (const part of partsOf(url.pathname)) {
-    const under = (use: CredentialUse) => here(use) && use.path.startsWith(part)
+    const under = (use: AskedUse) => here(use) && use.path.startsWith(part)
     const learned = asked.findLast(under)
     if (!learned) continue
     // Two kinds of place under one directory: it is not one part, so nothing is known of its other paths.
@@ -146,7 +153,7 @@ interface AskedPage {
 
 interface PersonaPlaces {
   /** What the app takes, by page; {@link placeAt} reads a page's whole part from it. */
-  readonly uses: Map<string, CredentialUse>
+  readonly uses: Map<string, AskedUse>
   /** By page: a page that refuses everything says nothing of the ones beside it. */
   readonly asked: Map<string, AskedPage>
 }
@@ -168,11 +175,11 @@ export class CredentialPlaces {
     return places
   }
 
-  /** What a request of `persona` to `url` carries. */
-  at(runKey: string, persona: ResolvedPersona, url: URL): KnownPlace {
+  /** What a `method` request of `persona` to `url` carries. */
+  at(runKey: string, persona: ResolvedPersona, method: string, url: URL): KnownPlace {
     if (!sendsOwnToken(persona)) return UNKNOWN_PLACE
     const learned = this.#byRun.get(runKey)?.get(persona.id)?.uses.values() ?? []
-    return placeAt(url, pageUses(persona), [...learned])
+    return placeAt(method, url, pageUses(persona), [...learned])
   }
 
   /** Ask the app once per page and sign-in; whoever is refused there meanwhile waits for the same answer. */

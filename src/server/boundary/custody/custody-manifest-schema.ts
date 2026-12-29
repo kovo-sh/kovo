@@ -40,11 +40,13 @@ export const CUSTODY_MANIFEST = z.strictObject({
   sessionEndRoutes: z.array(CUSTODY_TUPLE).default([]),
   credentialUses: z
     .array(
-      z.strictObject({
-        origin: CUSTODY_ORIGIN,
-        path: z.string().startsWith('/'),
+      CUSTODY_TUPLE.partial({ method: true }).extend({
         place: z.enum(['cookie', 'token', 'both']),
       }),
+    )
+    // An entry persisted before uses named their method cannot say which requests it is about: it is no observation.
+    .transform(uses =>
+      uses.flatMap(({ method, ...use }) => (method === undefined ? [] : [{ ...use, method }])),
     )
     .optional(),
   truncated: z.boolean(),

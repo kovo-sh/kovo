@@ -259,7 +259,8 @@ const isScripted = ({ resourceType }: CapturedExchange): boolean =>
 /**
  * Where the signed-in page sent its token (`bearers`: every one it had, so a token that changes stays one token) and
  * where it sent its cookies without it. Only what the page did while it had a token for that origin counts, and only what
- * the app did not refuse: before that the page had nothing to send. The last request to a path decides.
+ * the app did not refuse: before that the page had nothing to send. The last request of a method to a path decides for that
+ * method alone: a read open to everyone goes out without the token on a path whose writes need it.
  */
 function pageCredentialUses(
   exchanges: readonly CapturedExchange[],
@@ -272,6 +273,7 @@ function pageCredentialUses(
     if (url === null || !isScripted(exchange)) continue
     const { origin, pathname: path } = url
     const { status, requestHeaders } = exchange
+    const method = exchange.method.toUpperCase()
     const bearer = wireBearerOf(requestHeaders)
     const sent = bearer !== null && bearers.has(bearer)
     if (sent) holds.add(origin)
@@ -281,7 +283,10 @@ function pageCredentialUses(
     const withheld =
       headerCI(requestHeaders, 'authorization') === '' && headerCI(requestHeaders, 'cookie') !== ''
     if (sent || withheld)
-      uses.set(`${origin}${path}`, { origin, path, place: sent ? 'both' : 'cookie' })
+      uses.set(`${method} ${origin}${path}`, {
+        ...{ origin, method, path },
+        place: sent ? 'both' : 'cookie',
+      })
   }
   return [...uses.values()]
 }

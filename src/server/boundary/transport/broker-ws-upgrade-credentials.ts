@@ -114,7 +114,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     const jar = this.getOrCreateSessionJar(hop, grant)
     const persona = grant.personas?.get(personaHandle)
     const held = login.personaHeaders ?? vaultHeaders
-    const at = { runKey: this.resolveScopeRunKey(hop, grant), persona, url }
+    const at = { runKey: this.resolveScopeRunKey(hop, grant), persona, method: 'GET', url }
     const place = hopPlace(this.credentialPlaces, at, held, login)?.place ?? 'both'
     const riding = Object.entries(held).filter(([name]) => ridesAt(place, name))
     const headers = new Map(hostCredentialHeadersOf(Object.fromEntries(riding)))
