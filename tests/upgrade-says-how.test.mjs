@@ -242,7 +242,10 @@ test('the previous CLI rolls the server back; `--tag` of the newer one does not,
   const previous = await computer(t, { folder: NPX, version: '0.0.6' })
   previous.ran(RELEASE)
   const { data } = JSON.parse((await previous.upgrade({ json: true })).stdout)
-  assert.deepEqual([data.kind, data.from, data.tag, previous.docker.starts], ['upgraded', 'v0.0.7', 'v0.0.6', 1])
+  assert.deepEqual(
+    [data.kind, data.from, data.tag, previous.docker.starts],
+    ['upgraded', 'v0.0.7', 'v0.0.6', 1],
+  )
 
   for (const path of [join(CLI, 'README.md'), join(CLI, '..', '..', 'README.md')])
     assert.doesNotMatch(readFileSync(path, 'utf8'), /To roll back, run\s+`kovo upgrade --tag/)
