@@ -1427,8 +1427,15 @@ const terminalAdmissionOf = (e: HydratableEntry): TerminalAdmission =>
 const refusedWrite = (m: HydratableEntry): boolean =>
   typeof m.step.status === 'number' && m.step.status >= 400 && m.step.status <= 499
 /**
- * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) completed before every
- * baseline was sent or was sent after the readback completed (an unordered one fails closed).
+ * The answer shows the write is over: a whole `2xx` or a redirect. A `202 Accepted` queues the effect (as may an item of a
+ * `207`), and a `5xx` or a missing answer (a gateway that stopped waiting) leaves the upstream running: it may land later.
+ */
+const settledWrite = ({ step: { status } }: HydratableEntry): boolean =>
+  (isWholeOkStatus(status) && status !== HTTP_ACCEPTED) || foldStatus(status).kind === 'redirect'
+/**
+ * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) settled before every baseline
+ * was sent or was sent after the readback completed (an unordered one fails closed). An answer received before the
+ * baselines is not enough: an effect still pending then lands after them (`settledWrite`).
  */
 const soleWriter = (
   rb: HydratableEntry,
@@ -1444,7 +1451,7 @@ const soleWriter = (
       (stepReadsState(m.step) && isReadMethod(m.step.method)) ||
       refusedWrite(m) ||
       before(rb, m) ||
-      baselines.every(b => before(m, b)),
+      (settledWrite(m) && baselines.every(b => before(m, b))),
   )
 /** S1-RK1: the route delta over baselines each sealed before the write (any other baseline is `absent`: unproven). */
 function preWriteDelta(
