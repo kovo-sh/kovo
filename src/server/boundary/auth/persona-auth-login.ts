@@ -200,7 +200,8 @@ export async function browserLoginStrategy(
   // A write left in a browser that is closed by now.
   let wrote = false
   const wroteNow = (): boolean => browser?.writes.wroteAnything() ?? false
-  const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow())
+  const typedSecrets = () => typed.filter(value => value !== email)
+  const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow(), typedSecrets)
   // What stayed over the control of the step under way, after Kovo tried to close it.
   let cover: ClickCover | null = null
   let coverMs = 0
@@ -790,8 +791,9 @@ export async function browserLoginStrategy(
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
       ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped, cover },
-      ...{ typedSecrets: typed.filter(value => value !== email), account: email },
+      ...{ typedSecrets: typedSecrets(), account: email },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
+      droppedBeforeSecret: network.droppedBeforeSecret(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
     })

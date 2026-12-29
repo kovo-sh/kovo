@@ -50,7 +50,10 @@ export interface SignInFacts {
   readonly blockedRequests: readonly SignInBlockedRequest[]
   /** The browser dropped a request of the sign-in because the network of the computer changed. */
   readonly networkChanged: boolean
-  /** After that, the app still judged the password and refused it: the change cost the sign-in nothing. */
+  /**
+   * After that, the app still judged the password and refused it: the change cost the sign-in nothing. When it cost the page a
+   * request made before the password was sent, only an answer that names the password or the account says so.
+   */
   readonly refusedSinceChange: boolean
   readonly limited: SignInRateLimit | null
   readonly secret: TypedSecretAnswer

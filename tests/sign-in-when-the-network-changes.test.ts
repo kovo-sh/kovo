@@ -81,12 +81,40 @@ test('a password the app refuses after the change is told as refused', async t =
   assert.doesNotMatch(ended.message, /network/)
 })
 
+test('a form that the app refuses for a token the page lost to the change says nothing of the password', async t => {
+  const seen = await onChangingNetwork(t, 'token_dropped')
+  if (seen === undefined) return
+  assert.deepEqual(seen.asked, ['GET /login', 'POST /login'])
+  const { ended } = seen
+  assert.ok(ended.kind === 'failed')
+  assert.deepEqual([ended.code, ended.cause], ['AUTH_FAILED', 'network_changed'])
+  assert.match(ended.message, /^The network of this computer changed .* Try again\.$/)
+})
+
+for (const [what, scene, asked] of [
+  ['in an answer that names it', 'token_dropped_password_named', ['GET /login', 'POST /login']],
+  // The change cost the page only its first sending.
+  ['when the page sends it once more', 'password_sent_again', ['GET /login', 'POST /login']],
+] as const)
+  test(`a password that the app refuses ${what} is told as refused`, async t => {
+    const seen = await onChangingNetwork(t, scene)
+    if (seen === undefined) return
+    assert.deepEqual(seen.asked, asked)
+    const { ended } = seen
+    assert.ok(ended.kind === 'failed')
+    assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+    assert.doesNotMatch(ended.message, /network/)
+  })
+
 /** A sign-in whose every opening of the page loses a request for the next reason of `reasons`, and at last none. */
 async function openings(
   reasons: readonly string[],
   { resourceType = 'script', nothingDone = true } = {},
 ): Promise<{ readonly opened: number; readonly network: SignInNetwork }> {
-  const network = new SignInNetwork(() => nothingDone)
+  const network = new SignInNetwork(
+    () => nothingDone,
+    () => [],
+  )
   let opened = 0
   await network.whileItHolds(
     async () => {
@@ -131,7 +159,10 @@ test('once something was done, the page is not opened again and the change stays
 })
 
 test('what one browser lost says nothing of the next one, however late it is told', () => {
-  const network = new SignInNetwork(() => false)
+  const network = new SignInNetwork(
+    () => false,
+    () => [],
+  )
   const open = () => {
     let fail: (request: unknown) => void = () => undefined
     network.attach(
