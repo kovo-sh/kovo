@@ -6,11 +6,12 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { labRoots, recordPath } from './lab-record.mjs'
+import { pathWithin } from './path-containment.mjs'
 
 /** @typedef {{ real: string, id: string | null }} Folder `id`: device and file number; null where the file system has none */
 
 /** The folder a path leads to; null when it leads to none that Kovo can see. @param {string} path @returns {Folder | null} */
-function folderAt(path) {
+export function folderAt(path) {
   try {
     const real = realpathSync.native(path)
     const { dev, ino } = statSync(real, { bigint: true })
@@ -21,15 +22,21 @@ function folderAt(path) {
   }
 }
 
-/** A container can mount one folder at two paths, with no link between them: then only the ids are equal. @param {Folder} a @param {Folder} b */
-const isSame = (a, b) => a.real === b.real || (a.id !== null && a.id === b.id)
+/**
+ * A container can mount one folder at two paths, with no link between them: then only the ids are equal. Without ids the paths decide,
+ * without regard to case where the system has none. @param {Folder} a @param {Folder} b
+ */
+export const isSameFolder = (a, b) =>
+  a.id !== null && b.id !== null
+    ? a.id === b.id
+    : pathWithin(a.real, b.real, process.platform) && pathWithin(b.real, a.real, process.platform)
 
 /** The app folders in setup's state, the chosen one first. @param {import('./setup-state.mjs').SetupState} state @returns {string[]} */
 export const appFolders = ({ app, labBoots = {}, leftLabs = [] }) =>
   [...(app === null || app.kind === 'url' ? [] : [app.path]), ...Object.keys(labBoots), ...leftLabs]
 
 /** The app folders of the labs in `<kovoHome>/labs/`. @param {string} home @returns {string[]} */
-function labFolders(home) {
+export function labFolders(home) {
   // A record has the path the sandbox sees, which is another one where the sandbox has a copy.
   const recorded = labRoots(home).filter(({ project, root }) => labProjectName(root) === project)
   return [...rememberedLabFolders(home).map(({ repo }) => repo), ...recorded.map(({ root }) => root)]
@@ -49,6 +56,6 @@ export function knownFolder(home, apps, path) {
   if (folder === null) return path
   return known.find(other => {
     const at = folderAt(other)
-    return at !== null && isSame(folder, at)
+    return at !== null && isSameFolder(folder, at)
   }) ?? path
 }

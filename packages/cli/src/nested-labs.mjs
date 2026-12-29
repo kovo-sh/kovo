@@ -1,0 +1,304 @@
+// @ts-check
+// Kovo runs one lab of two whose app folders lie one inside the other, or are one folder under two names. Two apps side by side in a
+// repository are apart, and one lab for the whole repository is one lab.
+//
+//   a start     looks first (`startApart`) and starts nothing while such a lab runs, or is started by Docker or by Kovo's start list
+//   two run     an older Kovo could start both: the next setup, boot or restore stops the inner one, or the later one of one folder
+//   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone
+//
+// The Kovo VM on Linux and on a Mac has its copy of an app at the app's own path, so all of this counts there too. Kovo's WSL distro has
+// each copy in a folder of its own, side by side: there two labs are always apart.
+import { existsSync } from 'node:fs'
+import { join, parse, resolve } from 'node:path'
+import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs'
+import { readJob, runningJobs } from './background-job.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { hasOtherFolder, wasStarted } from './lab-folders.mjs'
+import { labJobOf } from './lab-held-files.mjs'
+import { readLabRecord } from './lab-record.mjs'
+import { labsToStart } from './lab-start-list.mjs'
+import { labContainers, restLab } from './lab-stop.mjs'
+import { stepsWithin } from './path-containment.mjs'
+import { loadSetupState } from './setup-state.mjs'
+import { startedEngine } from './stack-started.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { assertNever } from './util.mjs'
+
+/**
+ * @typedef {import('./app-folder.mjs').Folder} Folder
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Ctx
+ * @typedef {{ project: string, repo: string, at: Folder, way: Folder[] }} Lab `way`: every folder on the way to it
+ * @typedef {'apart' | 'same' | 'inside' | 'around'} Lies
+ * @typedef {{ kind: 'stands', since: string } | { kind: 'starting', at: number } | { kind: 'rests' }} Stand `stands`: it runs, or
+ *   something starts it by itself; `starting`: so far only its background job runs
+ * @typedef {{ kind: 'other_folder' } | { kind: 'no_lab_file', file: string } | { kind: 'inside' | 'same', other: string }} Why
+ * @typedef {{ repo: string, labFile: string | null, job: 'end' | 'ours' }} Target the lab a command is about. `labFile`: null when Kovo
+ *   does not know it; `ours`: this process is the lab's background job
+ * @typedef {{ project: string, repo: string, why: Why }} Due a lab that has to stop
+ * @typedef {import('./lab-shared-names.mjs').StartCheck} StartCheck
+ * @typedef {{ code: 'lab_stopped', message: string }} StoppedWarning
+ */
+
+/** @param {string} path @returns {Folder} */
+const folderOf = path => folderAt(path) ?? { real: resolve(path), id: null }
+
+/** @param {string} project @param {string} repo @returns {Lab} */
+function labAt(project, repo) {
+  const at = folderOf(repo)
+  // A link can lead to another drive, whose root is another one.
+  const way = [...new Set([resolve(repo), at.real])].flatMap(path => {
+    const { root } = parse(path)
+    return existsSync(root) ? [root, ...stepsWithin(root, path, process.platform)] : [path]
+  })
+  return { project, repo, at, way: way.map(folderOf) }
+}
+
+/**
+ * Every lab this Kovo knows, the one at `repo` first.
+ * @param {Ctx} ctx @param {string} home @param {string | null} repo @returns {Lab[]}
+ */
+function knownLabs(ctx, home, repo) {
+  const repos = [...(repo === null ? [] : [repo]), ...labFolders(home), ...appFolders(loadSetupState(home, ctx.now()))]
+  return [...new Set(repos)].map(path => labAt(labProjectName(path), path))
+}
+
+/** How the folder of `other` lies to that of `lab`. @param {string} home @param {Lab} lab @param {Lab} other @returns {Lies} */
+function lies(home, lab, other) {
+  if (startedEngine(home) === 'wsl-kovo') return 'apart'
+  if (isSameFolder(lab.at, other.at)) return 'same'
+  if (lab.way.some(step => isSameFolder(step, other.at))) return 'around'
+  return other.way.some(step => isSameFolder(step, lab.at)) ? 'inside' : 'apart'
+}
+
+/** Whether this container runs, or Docker starts it when it starts itself. @param {import('./lab-stop.mjs').LabContainer} container */
+function isUp({ policy, state }) {
+  if (!['created', 'exited', 'dead'].includes(state.Status)) return true
+  if (state.Status === 'created') return false
+  // Docker does not say whether somebody stopped it. One that Docker itself could not start has an error, and it tries again.
+  if (policy.Name === 'on-failure') return state.ExitCode !== 0
+  return policy.Name === 'always' || (policy.Name === 'unless-stopped' && state.Error !== '')
+}
+
+/** The lab's background job at work, else null. @param {Ctx} ctx @param {string} home @param {string} project */
+function jobAt(ctx, home, project) {
+  const name = labJobOf(project)
+  return runningJobs(home, ctx.now()).includes(name) ? (readJob(home, name)?.startedAt ?? null) : null
+}
+
+/**
+ * How each of these labs stands. Throws when Docker does not say.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {Lab[]} labs @returns {Promise<Map<string, Stand>>}
+ */
+async function standsOf(ctx, engine, home, labs) {
+  const listed = await labsToStart(engine)
+  if (listed.kind === 'failed') throw new Error(listed.reason)
+  /** @type {Map<string, Stand>} */
+  const stands = new Map()
+  for (const { project } of labs) {
+    const containers = await labContainers(engine, project)
+    const at = jobAt(ctx, home, project)
+    const isStanding = listed.projects.includes(project) || containers.some(isUp)
+    const since = containers.map(({ state }) => state.StartedAt).sort().at(-1) ?? ''
+    stands.set(project, isStanding ? { kind: 'stands', since } : at === null ? { kind: 'rests' } : { kind: 'starting', at })
+  }
+  return stands
+}
+
+const reasonOf = (/** @type {any} */ error) => redactText(error?.message ?? error)
+
+/**
+ * The labs that stand and have to stop. Docker is asked only when the folders give a reason to.
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {Target | null} target
+ * @returns {Promise<{ kind: 'read', due: Due[] } | { kind: 'failed', reason: string }>}
+ */
+async function labsDue(ctx, engineOf, home, target) {
+  const labs = knownLabs(ctx, home, target?.repo ?? null)
+  const alone = labs.flatMap(/** @returns {Due[]} */ ({ project, repo }) => {
+    const isTarget = repo === target?.repo
+    // What a job is starting right now, it has looked at itself.
+    if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
+    if (hasOtherFolder(home, project, repo)) return [{ project, repo, why: { kind: 'other_folder' } }]
+    const file = isTarget && wasStarted(home, project) ? (target?.labFile ?? null) : null
+    return file === null || existsSync(file) ? [] : [{ project, repo, why: { kind: 'no_lab_file', file } }]
+  })
+  const pairs = labs.flatMap((lab, i) => labs.slice(i + 1).flatMap(other => {
+    const how = lies(home, lab, other)
+    return how === 'apart' ? [] : [{ lab, other, how }]
+  }))
+  const inPair = new Set(pairs.flatMap(({ lab, other }) => [lab, other]))
+  const asked = labs.filter(lab => inPair.has(lab) || alone.some(({ repo }) => repo === lab.repo))
+  if (asked.length === 0) return { kind: 'read', due: [] }
+  /** @type {Map<string, Stand>} */
+  let stands
+  try {
+    stands = await standsOf(ctx, engineOf(), home, asked)
+  } catch (error) {
+    return { kind: 'failed', reason: reasonOf(error) }
+  }
+  const due = alone.filter(({ project }) => stands.get(project)?.kind === 'stands')
+  for (const { lab, other, how } of pairs) {
+    const [mine, theirs] = [lab, other].map(({ project }) => (due.some(one => one.project === project) ? undefined : stands.get(project)))
+    if (mine?.kind !== 'stands' || theirs?.kind !== 'stands') continue
+    const [stays, stops] = how === 'inside' || (how === 'same' && mine.since <= theirs.since) ? [lab, other] : [other, lab]
+    due.push({ project: stops.project, repo: stops.repo, why: { kind: how === 'same' ? 'same' : 'inside', other: stays.repo } })
+  }
+  return { kind: 'read', due }
+}
+
+/** @param {Why} why */
+function whyText(why) {
+  switch (why.kind) {
+    case 'other_folder':
+      return 'the folder at that path is not the one the lab was started with'
+    case 'no_lab_file':
+      return `its lab file ${why.file} is not there any more`
+    case 'inside':
+      return `its folder is inside ${why.other}, which has a lab too, and Kovo runs one of the two at a time`
+    case 'same':
+      return `it is the same folder as ${why.other}, which has a lab too, and Kovo runs one of the two at a time`
+    default:
+      return assertNever(why, 'reason to stop a lab')
+  }
+}
+
+/** @param {Ctx} ctx @param {string} repo */
+const stopCommand = (ctx, repo) => kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx)
+
+/**
+ * Stop the labs that have to, with their data kept.
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {Target | null} target
+ * @returns {Promise<{ said: string[], stopped: string[], failed: string[] }>} `said`: for the user; `stopped`, `failed`: app folders
+ */
+async function settleLabs(ctx, engineOf, home, target) {
+  const read = await labsDue(ctx, engineOf, home, target)
+  if (read.kind === 'failed')
+    return { said: [`Kovo could not check which labs run: ${read.reason}.`], stopped: [], failed: target === null ? [] : [target.repo] }
+  /** @type {Awaited<ReturnType<typeof settleLabs>>} */
+  const done = { said: [], stopped: [], failed: [] }
+  for (const { project, repo, why } of read.due) {
+    const stop = await restLab(ctx, engineOf(), home, project, repo === target?.repo ? target.job : 'end')
+    done[stop.kind === 'failed' ? 'failed' : 'stopped'].push(repo)
+    done.said.push(stop.kind === 'failed'
+      ? `Kovo could not stop the lab of ${repo} (${redactText(stop.reason)}): ${whyText(why)}. Run \`${stopCommand(ctx, repo)}\`.`
+      : `Kovo stopped the lab of ${repo} and kept its data: ${whyText(why)}.`)
+  }
+  return done
+}
+
+/** The lab of a command that is not the lab's job. @param {string} home @param {string | null} repo @returns {Target | null} */
+function targetOf(home, repo) {
+  if (repo === null) return null
+  const file = readLabRecord(home, labProjectName(repo))?.restore?.composeFile ?? null
+  return { repo, labFile: file === null ? null : join(repo, file), job: 'end' }
+}
+
+/**
+ * {@link settleLabs} for a command that finds its lab running and may start nothing (`kovo setup`, `kovo lab boot`).
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {string | null} repo the command's app
+ */
+export const settleBefore = (ctx, engineOf, home, repo) => settleLabs(ctx, engineOf, home, targetOf(home, repo))
+
+/**
+ * What `kovo status` says about labs that the next setup stops. It stops none.
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {string | null} repo setup's app
+ * @returns {Promise<{ code: string, message: string }[]>} warnings
+ */
+export async function labsDueWarnings(ctx, engineOf, home, repo) {
+  const read = await labsDue(ctx, engineOf, home, targetOf(home, repo))
+  const code = 'lab_to_stop'
+  if (read.kind === 'failed') return [{ code, message: `Kovo could not check which labs run: ${read.reason}.` }]
+  return read.due.map(({ repo: of, why }) =>
+    ({ code, message: `The lab of ${of} still runs: ${whyText(why)}. The next \`kovo setup --json\` stops it and keeps its data.` }))
+}
+
+/** @type {Record<Exclude<Lies, 'apart'>, string>} */
+const LIES = {
+  around: 'is inside the folder of another lab',
+  inside: 'contains the folder of another lab',
+  same: 'is also the folder of another lab',
+}
+
+/**
+ * Whether no lab stands whose folder lies inside this one's or around it. Of two that are being started, the first one goes on.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @returns {Promise<StartCheck>}
+ */
+export async function mayRunHere(ctx, engine, home, repo) {
+  const [mine, ...known] = knownLabs(ctx, home, repo)
+  const near = known.map(lab => ({ lab, how: lies(home, mine, lab) }))
+  const others = near.flatMap(({ lab, how }) => (how === 'apart' ? [] : [{ lab, how }]))
+  if (others.length === 0) return { kind: 'free' }
+  let stands
+  try {
+    stands = await standsOf(ctx, engine, home, others.map(({ lab }) => lab))
+  } catch (error) {
+    return { kind: 'refused', reason: `Kovo could not check which labs run, so it did not start this one: ${reasonOf(error)}.`, fixes: [] }
+  }
+  const own = jobAt(ctx, home, mine.project)
+  for (const { lab, how } of others) {
+    const stand = stands.get(lab.project)
+    if (stand === undefined || stand.kind === 'rests') continue
+    if (stand.kind === 'starting' && own !== null) {
+      const isFirst = how === 'inside' || (how === 'same' && mine.project < lab.project)
+      if (own < stand.at || (own === stand.at && isFirst)) continue
+    }
+    const command = stopCommand(ctx, lab.repo)
+    const text = `Stop the lab of ${lab.repo} (its data stays)`
+    const does = stand.kind === 'starting' ? 'is being started' : 'runs or starts by itself'
+    const reason = `The app folder ${repo} ${LIES[how]} that ${does}: ${lab.project}, in ${lab.repo}. Kovo runs one of the two at a time ` +
+      `and did not start this lab. ${text} with \`${command}\`, then start this one again.`
+    return { kind: 'refused', reason, fixes: [{ text, command }] }
+  }
+  return { kind: 'free' }
+}
+
+/**
+ * Start a lab when it may run here. What had to stop first is in the result, whatever that is.
+ * @template {import('./lab-boot-result.mjs').LabBootResult} R
+ * @param {Ctx} ctx @param {{ engine: LabEngine, home: string, repo: string, labFile: string | null, otherFolder: 'start' | 'refuse' }} lab
+ *   `otherFolder`: whether to start it with another folder than last time: only a boot, which somebody asks for, does
+ * @param {(refused: Extract<StartCheck, { kind: 'refused' }>) => R} refused @param {() => Promise<R>} start @returns {Promise<R>}
+ */
+export async function startApart(ctx, { engine, home, repo, labFile, otherFolder }, refused, start) {
+  const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, labFile, job: 'ours' })
+  /** @returns {Promise<R>} */
+  const run = async () => {
+    if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
+    if (otherFolder === 'refuse' && hasOtherFolder(home, labProjectName(repo), repo)) {
+      const text = 'Start the lab with the folder that is there now'
+      const command = kovoCommand(['lab', 'boot', '--repo', repo, '--json'], ctx)
+      const reason = `The folder at ${repo} is not the one the lab was started with, so Kovo did not start it by itself. ` +
+        `${text}: \`${command}\`.`
+      return refused({ kind: 'refused', reason, fixes: [{ text, command }] })
+    }
+    const may = await mayRunHere(ctx, engine, home, repo)
+    return may.kind === 'refused' ? refused(may) : start()
+  }
+  return withSaid(await run(), said)
+}
+
+/** @template {import('./lab-boot-result.mjs').LabBootResult} R @param {R} result @param {string[]} said @returns {R} */
+function withSaid(result, said) {
+  if (said.length === 0) return result
+  const text = said.join(' ')
+  switch (result.kind) {
+    case 'ready': {
+      const warnings = said.map(message => ({ code: /** @type {const} */ ('lab_stopped'), message }))
+      return { ...result, warnings: [...result.warnings, ...warnings] }
+    }
+    case 'failed':
+      return { ...result, hint: `${result.hint} ${text}` }
+    case 'needs_human':
+    case 'vendor_choice':
+      return { ...result, reason: `${result.reason} ${text}` }
+    case 'lab_file_missing':
+      return { ...result, said: ` ${text}` }
+    default:
+      return assertNever(result, 'lab result')
+  }
+}
+
+/** App folders, a folder before those inside it: of two that come back at once, the first one runs. @param {string[]} repos */
+export const outerFirst = repos =>
+  repos.map(repo => ({ repo, depth: folderOf(repo).real.length })).sort((a, b) => a.depth - b.depth).map(({ repo }) => repo)

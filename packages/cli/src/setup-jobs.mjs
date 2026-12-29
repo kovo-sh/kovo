@@ -23,6 +23,7 @@ import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
+import { outerFirst } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -316,7 +317,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @returns {Promise<string[]>} the app folders whose lab is starting
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const repos = labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip)
+  const repos = outerFirst(labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip))
   for (const repo of repos) {
     // From before the lab was stopped.
     dropOutdatedReady(home, labJobName(repo), ctx.now())

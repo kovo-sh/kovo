@@ -14,7 +14,7 @@ import {
 import { agentCommand, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { installThenSetup, needsInstall } from './self-install.mjs'
 import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
-import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
+import { cmdLabBoot, cmdLabDown, cmdLabStop } from './setup-lab-commands.mjs'
 import { cmdSetupStatus } from './setup-status.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { cmdLabAddress } from './lab-address.mjs'
@@ -40,7 +40,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  lab       Boot the selected app in its sandbox (boot | down | logs | mail | vendor | address)
+  lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
@@ -178,6 +178,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
         options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
+      stop: {
+        options: { json: bool, 'app-folder': str },
+        run: (ctx, flags, _positionals, overrides) => cmdLabStop(ctx, flags, overrides.setup),
+      },
       down: {
         options: { json: bool, repo: str, purge: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
@@ -204,6 +208,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
       [--learn-build-hosts] [--force]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
+  kovo lab stop [--app-folder <path>] [--json]
   kovo lab down [--purge] [--json] [--repo <path>]
   kovo lab logs [<service>] [--tail <n>] [--since <10m|time>] [--json] [--repo <path>]
   kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
@@ -221,6 +226,8 @@ before the lab file exists, so the app's own public URL variables can be set in 
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
+stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
+Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
 and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).
 logs: print each lab service's newest log lines (default 40), stopped services included, with every .kovo/.env value
