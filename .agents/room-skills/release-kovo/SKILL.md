@@ -73,13 +73,14 @@ Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`)
 
 ```bash
 git checkout -b release/vX.Y <last-released-tag>
-git cherry-pick -x <fix-sha-already-on-main>
+git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
+node scripts/check-kernel-review.ts --base <last-released-tag>
 git push origin release/vX.Y
 ```
 
 Land the fix on `main` first, then cherry-pick it. The branch name is `release/v…` with no further slash. Its tip becomes `TARGET_SHA` once `Verify Kovo` is green on it, and every other Stage 1 check still applies. Start `release.yml` from `main` as usual, with `publish_latest=false` when a newer version is already out.
 
-**Pick only commits whose post-merge reviews on `main` are finished, with no open P0.** A picked copy has a new SHA, so the review checks cannot match it to a finding or pending review on the original.
+**Pick only commits whose post-merge reviews on `main` are finished, with no open P0.** A picked copy has a new SHA, so the review checks cannot match it to a finding or pending review on the original. For a kernel fix, pick its review commit too and keep it even when it comes out empty: it carries the `Reviewed-by:` trailer, and without it the kernel check above fails, as it would later in CI.
 
 ## Stage 2 — Trigger `.github/workflows/release.yml`
 
