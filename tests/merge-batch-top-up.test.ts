@@ -184,6 +184,8 @@ async function redHead(t: TestContext, sc: Scenario) {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: SIZE }) as QueueClaim[],
       claimableTickets: () => q.claimableTickets(file),
+      // `stacked` takes the waiting tickets as overflow: ones that fit the next batch never gate beside the head.
+      fitsNextBatch: o => !sc.stacked && q.fitsNextBatch({ ...o, file, env, soloSlots: SIZE }),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: sc.stacked ? 0.9 : 0.1, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
