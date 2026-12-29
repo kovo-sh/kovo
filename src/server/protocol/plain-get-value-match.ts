@@ -217,8 +217,8 @@ const withoutSettings = (value: string): string =>
 
 /**
  * What the attributes of one head tag tell a reader about the page (`Invoice-1, total USD44`): each value of several
- * words, and, even as a single word (`USD44`), a `content` and the page's own address (RFC 6596 `rel=canonical`). A
- * single word elsewhere is a charset, a hash or the file name of a resource the page loads.
+ * words, and, even as a single word (`USD44`), a `content`, a `title` (the label of a link) and the page's own address
+ * (RFC 6596 `rel=canonical`). A single word elsewhere is a charset, a hash or the file name of a resource the page loads.
  */
 function headProseOf(attributes: readonly (readonly [string, string])[]): readonly string[] {
   const isCanonical = attributes.some(
@@ -228,6 +228,7 @@ function headProseOf(attributes: readonly (readonly [string, string])[]): readon
     .filter(
       ([name, value]) =>
         name === 'content' ||
+        name === 'title' ||
         (isCanonical && name === 'href') ||
         value.trim().split(BLANKS).length > 1,
     )

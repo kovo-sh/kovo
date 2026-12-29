@@ -17,11 +17,16 @@ import { protocolOperationsOverlapForPublicVeto } from '../src/server/protocol/o
 
 const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const pin = corpus.find(c => c.id === 'r305-graphql-head-single-token-8de424c90ccf-fp')!
+const titlePin = corpus.find(c => c.id === 'r305-review-head-link-title-token-fp')!
 const tp = corpus.find(c => c.id === 'r305-qa-5804-review-head-settings-only-tp')!
 const REJECTED = { confirmed: false, reason: 'terminal_impact/v8_oracle_dual_tenant_abac' }
 
 test('FP pin: a record shown only in one-word meta contents keeps the public veto', () => {
   assert.deepEqual(replayCase(pin), REJECTED)
+})
+
+test('FP pin: a record shown only in the one-word title of a head link keeps the public veto', () => {
+  assert.deepEqual(replayCase(titlePin), REJECTED)
 })
 
 test('TP twin: the same page whose head holds only settings and file names still confirms', () => {
@@ -74,6 +79,7 @@ test('FP: one word of a meta content or of the canonical address shows the short
     ['1', '<meta property="og:url" content="https://app.test/view?ref=export-1">'],
     ['1', '<link rel="canonical" href="/exports/export-1">'],
     ['1', '<link href="/view?ref=export-1" rel="Canonical">'],
+    ['1', '<link rel="alternate" type="application/json" title="Export-1" href="/feed">'],
   ]
   for (const [note, head] of shown) assert.equal(overlaps(head, note), true, `${note}: ${head}`)
 })
