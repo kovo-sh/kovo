@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
 import { folderPlace, placeRefusal } from './folder-place.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { resolveHome } from './rpc.mjs'
 
 /** Setup state file (owned by the `kovo setup` step machine); this module only reads `recentApps` from it. */
@@ -166,7 +167,7 @@ async function downloadArchive(ctx, archiveUrl, dest) {
   const archive = `${staging}.tar.gz`
   mkdirSync(staging, { recursive: true })
   try {
-    const res = await globalThis.fetch(archiveUrl, { redirect: 'follow' })
+    const res = await outsideFetch(archiveUrl, { redirect: 'follow' })
     if (!res.ok || !res.body) return { kind: 'failed', reason: `Downloading ${archiveUrl} failed (HTTP ${res.status}).` }
     await pipeline(Readable.fromWeb(res.body), createWriteStream(archive, { mode: 0o600 }))
     const host = { env: ctx.env, exec: (cmd, args, opts) => ctx.runner(cmd, args, { ...opts, cwd: ctx.cwd }) }

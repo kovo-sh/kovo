@@ -59,6 +59,14 @@ export type LabForkDbEnvRewrite =
       readonly volume: LabPrimaryVolume
       readonly liveFile: string
     }
+  /** Attach mode, SQLite on a volume of a sibling: the env stays verbatim, and the sibling's clone holds its own copy. */
+  | {
+      readonly kind: 'sibling_volume_clone'
+      readonly env: Record<string, string>
+      readonly extraEnv: Record<string, string>
+      readonly sibling: LabForkSqliteSiblingVolume
+      readonly liveFile: string
+    }
   /**
    * Server engines: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
    * answers that server's names (`lab-fork-pg-route.ts`).
@@ -83,6 +91,14 @@ export type LabForkDbEnvLaunch =
 export type LabForkSqliteVolumeClone = {
   readonly kind: 'volume_clone'
   readonly volume: LabPrimaryVolume
+}
+
+/** Attach mode: the live SQLite file is on writable volume `volumeName`, mounted at `dataDir` of the primary's sibling `container`. */
+export interface LabForkSqliteSiblingVolume {
+  readonly kind: 'sibling_volume'
+  readonly container: { readonly name: string; readonly id: string }
+  readonly volumeName: string
+  readonly dataDir: string
 }
 
 /** One live DB and what replaces it in a fork (index-aligned members of one universe tuple). */
@@ -139,7 +155,8 @@ type SqliteEnvValue =
  * Redirect the primary from every live DB to its fork, failing closed whenever any env value could still reach a live
  * DB. Server engines (every pair, both sides one engine): the env stays verbatim (`cloned_server`: the launch isolates the fork
  * on its own bridge with a clone of every live server). SQLite (exactly one pair): a
- * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
+ * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume), and one on a sibling's volume
+ * `sibling_volume_clone` (env verbatim, the sibling's clone holds it); attach mode rewrites
  * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
  * occurrence of the live file path names the fork file, and a value still naming the live file is refused.
  * Zero rewrites: refused.
@@ -148,7 +165,11 @@ export function rewriteForkDbEnv(input: {
   readonly env: Readonly<Record<string, string>>
   readonly extraEnv: Readonly<Record<string, string>>
   readonly pairs: readonly [LabForkDbPair, ...LabForkDbPair[]]
-  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged | LabForkSqliteVolumeClone
+  readonly primaryData:
+    | LabPrimaryData
+    | LabForkSqliteHostStaged
+    | LabForkSqliteVolumeClone
+    | LabForkSqliteSiblingVolume
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
   const [{ live, fork }] = input.pairs
@@ -162,9 +183,20 @@ export function rewriteForkDbEnv(input: {
         : REFUSED_UNREWRITABLE
     case 'sqlite': {
       if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
-      const { name, id } = input.primaryContainer
       const data = input.primaryData
-      const inPrimary = live.container === name || live.container === id
+      const isIn = (c: { readonly name: string; readonly id: string }): boolean =>
+        live.container === c.name || live.container === c.id
+      const inPrimary = isIn(input.primaryContainer)
+      if (data.kind === 'sibling_volume')
+        return !inPrimary && isIn(data.container) && fileUnder(live.file, data.dataDir)
+          ? {
+              kind: 'sibling_volume_clone',
+              env: { ...input.env },
+              extraEnv: { ...input.extraEnv },
+              sibling: data,
+              liveFile: live.file,
+            }
+          : { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const forkDir = posix.dirname(fork.file)
       if (data.kind === 'volume_clone')
         return inPrimary &&

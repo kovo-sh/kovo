@@ -43,7 +43,7 @@ function changedPaths(repo: string, range: string): string[] | null {
  * Lane facts from the real `base...head` diff: `nonKernel` (fast lane), `trainTooling` (a non-kernel diff wholly
  * inside the merge-train tooling set: a requested `critical` is admitted, `lane.admitTicketLane`), `needsDocker` (its
  * landing runs a live-Docker suite: merge-stream.sh `run_docker_fidelity` decides; null: git could not say) and
- * `claimedP0s` (the `Fixes-post-merge:` / `Closes-post-review:` ids of the `base..head` commits: an open one rides critical).
+ * `claimedP0s` (the `Fixes-post-merge:` ids of the `base..head` commits: an open one rides critical).
  * Every enqueuer of a real head computes them here (the DAG landing, the queue CLI, merge-train-requeue-moved-head.mts).
  */
 export function branchLaneFacts(

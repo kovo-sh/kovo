@@ -135,6 +135,17 @@ if ! git merge-base --is-ancestor "$sha" origin/main; then
   echo "Commit ${sha} is on: ${release_branches//$'\n'/, }" >&2
 fi
 
+# Kernel changes are reviewed before they land. Older ones landed first, with a `Post-review: pending <id>` trailer; a
+# later commit with `Closes-post-review: <id>` and `Reviewed-by:` accepted each. A commit from between the two holds a
+# kernel change nobody accepted.
+review_ids() { sed -nE "s/^$1:[[:space:]]*(pending[[:space:]]+)?([^[:space:]]+).*/\\2/Ip" | sort -u; }
+pending_ids="$(git log -i -E --grep='^Post-review:[[:space:]]*pending[[:space:]]' --format=%B "$sha" -- | review_ids Post-review)"
+closed_ids="$(git log -i -E --all-match --grep='^Closes-post-review:' --grep='^Reviewed-by:' --format=%B "$sha" -- | review_ids Closes-post-review)"
+open_ids="$(comm -23 <(printf '%s\n' "$pending_ids") <(printf '%s\n' "$closed_ids"))"
+if [[ -n "$open_ids" ]]; then
+  fail "Commit ${sha} holds kernel changes without an accepted review (${open_ids//$'\n'/, }). Release a commit that also holds the 'Closes-post-review:' + 'Reviewed-by:' commit of each."
+fi
+
 if git rev-parse -q --verify "refs/tags/${version}" >/dev/null 2>&1 \
   || git ls-remote --exit-code --tags origin "refs/tags/${version}" >/dev/null 2>&1; then
   fail "Tag '${version}' already exists on origin. Choose a new semver version."

@@ -37,8 +37,8 @@ export interface ForkTargetDial {
   readonly kind: 'fork_forwarder'
   readonly forkId: string
   /**
-   * `http:` or `https:` on `127.0.0.1`, `[::1]` or `localhost`, with an explicit port; for a copy of the lab copy gate,
-   * the `http:` origin of its lab.
+   * `http:` or `https:` on `127.0.0.1`, `[::1]` or `localhost`, on any port (the scheme's default one is unsaid); for a
+   * copy of the lab copy gate, the `http:` origin of its lab.
    */
   readonly canonicalOrigin: string
   /** The forwarder under the canonical scheme: its host name is the one TLS checks the fork's certificate against. */
@@ -59,12 +59,12 @@ interface LoopbackOrigin {
   readonly bind: LoopbackBind
 }
 
-/** `raw` as an HTTP(S) origin on a loopback host with an explicit port; `null` when it is none. */
+/** `raw` as an HTTP(S) origin on a loopback host; `null` when it is none. Its `url.port` is `''` on the scheme's default. */
 function loopbackOriginOf(raw: string): LoopbackOrigin | null {
   if (!URL.canParse(raw)) return null
   const url = new URL(raw)
   const bind = loopbackBindOf(url.hostname)
-  if (bind === null || url.port === '') return null
+  if (bind === null) return null
   if (url.protocol === 'http:') return { url, scheme: 'http', bind }
   return url.protocol === 'https:' ? { url, scheme: 'https', bind } : null
 }
@@ -95,7 +95,8 @@ export function installedLabOf(origin: string): LabName | null {
 const COPY_FORK_PREFIX = 'kovo-copy-'
 /** The fork id of a copy the lab copy gate made: its own id for the copy, which nobody else can guess. */
 export const labCopyForkId = (copy: CopyId): string => `${COPY_FORK_PREFIX}${copy}`
-const isLabCopyFork = (forkId: string): boolean =>
+/** Whether `forkId` names a copy the lab copy gate made. */
+export const isLabCopyFork = (forkId: string): boolean =>
   forkId.startsWith(COPY_FORK_PREFIX) && isCopyId(forkId.slice(COPY_FORK_PREFIX.length))
 
 /** What a fork copies: the socket its target listens on, or a lab, which has none on this host. */
@@ -116,15 +117,17 @@ export const forkServableOrigin = (origin: string): boolean => loopbackOriginOf(
 /**
  * `dial` as a validated, frozen target dial. A fork answers under its target's own scheme and host name
  * (`lab-fork-origin.ts`) or on `127.0.0.1`; a copy of an installed lab on `127.0.0.1` alone. `null` when the dial names no
- * fork, the forwarder is no loopback origin or spelled any other way, the canonical origin is neither a loopback one nor
- * the lab of a gate's copy, or both are one socket. A caller refuses on `null`; it never falls back to the live target.
+ * fork, the forwarder is no loopback origin, names no port of its own or is spelled any other way, the canonical origin
+ * is neither a loopback one nor the lab of a gate's copy, or both are one socket. A caller refuses on `null`; it never
+ * falls back to the live target.
  */
 export function createLoopbackTargetDial(dial: RuntimeForkDial): ForkTargetDial | null {
   const forwarder = loopbackOriginOf(dial.loopbackOrigin)
   const canonical = canonicalTargetOf(dial)
   if (dial.forkId.trim() === '' || forwarder === null || canonical === null) return null
   const { hostname, port, origin } = forwarder.url
-  if (forwarder.scheme !== canonical.scheme) return null
+  // A fork gets a port of its own. The scheme's default one, said or not, reads as '' and is never a fork's.
+  if (port === '' || forwarder.scheme !== canonical.scheme) return null
   if (hostname !== canonical.url.hostname && hostname !== '127.0.0.1') return null
   if (
     canonical.kind === 'loopback' &&

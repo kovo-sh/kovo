@@ -23,6 +23,7 @@ import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { removeOlderImages } from './older-images.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
@@ -155,7 +156,7 @@ export async function imageDownloads(local, home) {
   /** @type {Map<string, import('./image-prefetch.mjs').ImageLayer[]>} */
   const layers = new Map()
   const missing = await missingImages(docker, [config.kovoImage, config.workerImage], async image => {
-    const size = await imageDownloadSize(fetch, image)
+    const size = await imageDownloadSize(outsideFetch, image)
     if (size !== null) layers.set(image, size.layers)
     return size === null ? null : size.mb
   })
@@ -371,7 +372,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
-        fetch: (url, init) => fetch(url, init),
+        fetch: outsideFetch,
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
       return withShutdownWarning(ctx, home, task.repo, deps, booted)
@@ -384,7 +385,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         rpc: serverRpc(ctx, home, deps),
         home,
         onProgress,
-        fetch: (url, init) => fetch(url, init),
+        fetch: outsideFetch,
       })
       return withShutdownWarning(ctx, home, task.repo, deps, await withHostPorts(ctx, home, task.repo, deps, restored))
     }

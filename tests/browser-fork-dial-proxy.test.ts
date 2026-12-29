@@ -278,6 +278,12 @@ describe('createLoopbackTargetDial', () => {
         assert.equal(dial?.forwarderOrigin, loopbackOrigin)
         assert.deepEqual([dial?.physicalHost, dial?.physicalPort], [bind, 4200])
       }
+    // A target on its scheme's default port has an origin without one; its forwarder still names its own.
+    const unsaidPort = createLoopbackTargetDial({ ...good, canonicalOrigin: 'http://127.0.0.1' })
+    assert.deepEqual(
+      [unsaidPort?.canonicalOrigin, unsaidPort?.physicalPort],
+      ['http://127.0.0.1', 4200],
+    )
     for (const bad of [
       { forkId: ' ' },
       { loopbackOrigin: good.canonicalOrigin },
@@ -289,7 +295,6 @@ describe('createLoopbackTargetDial', () => {
       { canonicalOrigin: 'https://127.0.0.1:4100' },
       { canonicalOrigin: 'http://localhost:4200' },
       { canonicalOrigin: 'http://app-a.test:4100' },
-      { canonicalOrigin: 'http://127.0.0.1' },
     ])
       assert.equal(createLoopbackTargetDial({ ...good, ...bad }), null, JSON.stringify(bad))
   })

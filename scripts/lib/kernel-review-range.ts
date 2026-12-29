@@ -1,6 +1,6 @@
 /**
- * The committed `<base>..HEAD` range `scripts/check-kernel-review.ts` judges: kernel membership, changed files, commit
- * messages and expedited signatures. The full review gate and its `--tp-twins-only` mode read it here, so both judge
+ * The committed `<base>..HEAD` range `scripts/check-kernel-review.ts` judges: kernel membership, changed files and commit
+ * messages. The full review gate and its `--tp-twins-only` mode read it here, so both judge
  * the same facts. A failed git read throws `GateGitReadError`; the CLI exits fail-closed on it.
  */
 import { resolve } from 'node:path'
@@ -21,10 +21,6 @@ import {
   type KernelFormatEquivalenceResult,
   partitionFormatEquivalentKernelFiles,
 } from './kernel-format-equivalence.ts'
-import {
-  type ExpeditedSignatureAttestation,
-  readExpeditedSignatureAttestations,
-} from './override-attestation.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -52,9 +48,7 @@ export interface KernelReviewRange {
   readonly protectedFiles: ReadonlySet<string>
   readonly changedFiles: readonly string[]
   readonly addedOrModifiedCorpusFiles: readonly string[]
-  readonly corpusChanges: { readonly removedOrModified: string[]; readonly added: string[] }
   readonly commitMessages: string
-  readonly expeditedSignatures: readonly ExpeditedSignatureAttestation[]
 }
 
 type KernelReviewRangeRead =
@@ -150,7 +144,6 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
   const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
-  const corpusChanges = { removedOrModified: [] as string[], added: [] as string[] }
   for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
@@ -159,9 +152,7 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
     const file = normalizePath(parts[parts.length - 1] ?? '')
     if (!file) continue
     changedFiles.push(file)
-    if (!isParityCorpusFile(file)) continue
-    if (!status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
-    ;(status.startsWith('A') ? corpusChanges.added : corpusChanges.removedOrModified).push(file)
+    if (isParityCorpusFile(file) && !status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
   }
   return {
     kind: 'range',
@@ -173,9 +164,7 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
       protectedFiles,
       changedFiles,
       addedOrModifiedCorpusFiles,
-      corpusChanges,
       commitMessages: gateGitRead(rootDir, ['log', '--format=%B', range]),
-      expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
     },
   }
 }

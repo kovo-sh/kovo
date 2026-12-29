@@ -19,7 +19,6 @@ import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { rootCauseField } from './kovo-dispatch-compact-output.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
-import { kernelLaneChain, kernelReviewModeOf } from './kernel-async-post-review.mts'
 import { SNIPER_POLL_INTERVAL_MS, runSniperVerifyGate } from './kovo-dispatch-sniper-verify.mts'
 import {
   defaultGit,
@@ -523,8 +522,7 @@ export async function runJobDone(argv, deps = {}) {
       if (bound.kind === 'skip') return say(bound.line)
       return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     }
-    const runReview = () =>
-      (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
+    const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
     const preDeps = {
       repoRoot: ctx.repoRoot,
       git,
@@ -564,13 +562,17 @@ export async function runJobDone(argv, deps = {}) {
       ? (deps.proofGtEnqueueGates ?? runProofGtEnqueueGates)(job, preDeps)
       : { kind: 'pass' }
     const formatFirst = Boolean(job.autoMerge && job.kernelLane)
-    if (formatFirst && proofGt.kind === 'pass') preGate()
-    // The ~seconds post-merge lane (R305-POST-MERGE-POLICY a) runs serially: only a synchronous reviewer overlaps.
-    const overlap = formatFirst && kernelReviewModeOf(job) === 'sync'
+    if (formatFirst && proofGt.kind === 'pass') {
+      preGate()
+      // ENQUEUE_AUTOFIX may move the branch (a style(autofix) commit), so it runs BEFORE the review attests a head: the
+      // tip the merge admission compares is the attested one (never MERGE_REFUSED_UNATTESTED).
+      const autofix = deps.enqueueAutofix ?? runEnqueueAutofix
+      autofix({ ...preDeps, branch: job.branch, sha: null })
+    }
     if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
     else if (proofGt.kind !== 'pass')
       Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
-    else if (job.kernelReview && overlap) {
+    else if (formatFirst) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {
         runReview,
@@ -604,18 +606,12 @@ export async function runJobDone(argv, deps = {}) {
           throw new Error(`job-done: unknown pre-review outcome ${JSON.stringify(both.preReview)}`)
       }
     } else {
-      // ENQUEUE_AUTOFIX may move the branch (a style(autofix) commit): on the kernel lane it runs BEFORE the lane
-      // attests a head, and the pre-enqueue check is then bound to that head (a head-bound check never autofixes),
-      // so the tip the merge admission compares is the attested one (never MERGE_REFUSED_UNATTESTED).
-      if (formatFirst)
-        (deps.enqueueAutofix ?? runEnqueueAutofix)({ ...preDeps, branch: job.branch, sha: null })
       const review = job.kernelReview ? await runReview() : null
       if (review && !review.ok) failReview(review)
       else if (review) attest(review)
       if (result.exit === 0 && job.autoMerge) {
-        if (!formatFirst) preGate()
-        const bound = formatFirst && result.attestedHead ? { sha: result.attestedHead } : {}
-        failPre(preEnqueueCheckJob(job, { ...preDeps, ...bound }))
+        preGate()
+        failPre(preEnqueueCheckJob(job, preDeps))
       }
     }
   }

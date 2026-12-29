@@ -85,7 +85,6 @@ export interface JobPlanOpts {
   readonly priority?: TicketPriority
   readonly mergePriority?: TicketPriority
   readonly criticalReason?: CriticalReason | null
-  readonly syncKernelReview?: boolean
   readonly pathPreflight?: readonly PreflightNote[]
   readonly fileSizeWarnings?: readonly TightFile[]
   readonly lease?: readonly string[] | null
@@ -333,23 +332,6 @@ export function mayRunOnClaude(...run: Parameters<typeof dispatchRunModels>): bo
   return dispatchRunModels(...run).some(m => !isLocalCliModel(m))
 }
 
-/** A job's parent post-review closes: only an implement job in the sync R3-05 lane can close them (else refused). */
-function closesPostReviewsPlan(
-  job: DispatchJob,
-  {
-    implement,
-    kernelReview,
-    opts,
-  }: { implement: boolean; kernelReview: boolean; opts: JobPlanOpts },
-): { closesPostReviews?: readonly string[] } {
-  if (!job.closesPostReviews) return {}
-  if (implement && kernelReview && (job.syncKernelReview ?? opts.syncKernelReview))
-    return { closesPostReviews: job.closesPostReviews }
-  throw new KovoDispatchUsageError(
-    `${job.stream}: closesPostReviews needs an implement job with --kernel-review --sync-kernel-review`,
-  )
-}
-
 /** Pure plan for one job. `prompt` is the brief text. */
 export function buildJobPlan(
   job: DispatchJob,
@@ -595,14 +577,6 @@ export function buildJobPlan(
     ...(implement && autoMerge && job.resliceOf ? { resliceOf: job.resliceOf } : {}),
     ...(implement && autoMerge ? proofGtJobCtx(job) : {}), // proveFlip / allowPlanDoc gates (job-done, before R3-05)
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
-    ...(implement && (job.syncKernelReview ?? opts.syncKernelReview)
-      ? { syncKernelReview: true }
-      : {}),
-    ...closesPostReviewsPlan(job, {
-      implement,
-      kernelReview: Boolean(job.kernelReview ?? kernelReview),
-      opts,
-    }),
     allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
     ...(implement && job.sniperVerify ? { sniperVerify: job.sniperVerify } : {}),
     ...(job.alreadyFixedAfterSha ? { alreadyFixedAfterSha: job.alreadyFixedAfterSha } : {}),

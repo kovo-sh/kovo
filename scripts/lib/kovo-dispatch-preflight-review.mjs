@@ -30,7 +30,6 @@ import {
   buildReviewerArgv,
   runKernelReviewChain,
 } from './kovo-dispatch-kernel-review.mjs'
-import { kernelLaneChain, kernelReviewModeFor } from './kernel-async-post-review.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-git-facts.mts'
 import { recordDispatchRejection } from './dispatch-rejections.mts'
@@ -138,8 +137,6 @@ export function premergeJobCtx(job, premerge, opts = {}) {
   return {
     kernelReview: kernelLane || preflightReview || targetPreflight,
     kernelLane,
-    // R305-POST-MERGE-POLICY a: async post-merge R3-05 unless the job opted into the synchronous reviewer turn.
-    ...(kernelLane ? { kernelReviewMode: kernelReviewModeFor(Boolean(job.syncKernelReview)) } : {}),
     preflightReview,
     ...(targetPreflight ? { targetPreflight } : {}),
     ...(targetPreflight && opts.noPreflightRepair ? { noPreflightRepair: true } : {}),
@@ -648,7 +645,7 @@ export function runPreMergeChain(job, deps, chains = {}) {
     : job.targetPreflight
       ? (chains.targetGate ?? runTargetPreflightGate)
       : null
-  const kernel = chains.kernel ?? kernelLaneChain(job, runKernelReviewChain)
+  const kernel = chains.kernel ?? runKernelReviewChain
   const tip =
     chains.head ??
     (() =>

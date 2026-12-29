@@ -6,9 +6,8 @@
  *     `unavailable` (GATE_UNAVAILABLE, retried), only a gate that ran and exited is pass / fail;
  *   - `preflightReviewStatus`: a preflight kernel review `violation` is a verdict the checker returned (its
  *     timeout / spawn error / missing JSON already arrive as `infra_fault`, the only transient path), so it is
- *     terminal (BLOCKED_KERNEL_REVIEW) whether or not the branch's own diff touches the kernel lane: a corpus
- *     case cited by an accepted post-review closure refuses a test-only branch deterministically, and re-queuing
- *     it as GATE_UNAVAILABLE re-runs the same refusal forever.
+ *     terminal (BLOCKED_KERNEL_REVIEW) whether or not the branch's own diff touches the kernel lane: a TP-twin
+ *     refusal of a test-only branch is deterministic, and re-queuing it as GATE_UNAVAILABLE re-runs it forever.
  */
 import { spawn } from 'node:child_process'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'

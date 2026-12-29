@@ -9,7 +9,7 @@ const { REVIEW_MODEL_CHOICES, selectKernelReviewer } = (await import(
   selectKernelReviewer: (o?: string) => { kind: string; model: string; node: unknown }
 }
 
-test('pre-merge kernel review always selects regular Opus, never Gemini Neon', () => {
+test('the kernel reviewer setting is Opus and no job can pin Neon', () => {
   assert.deepEqual([...REVIEW_MODEL_CHOICES], ['opus'])
   for (const override of [undefined, 'opus']) {
     const r = selectKernelReviewer(override)

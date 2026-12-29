@@ -36,11 +36,7 @@ import {
 } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import { p0TrainPresence } from '../scripts/lib/post-merge-p0-stall.mts'
 import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
-import {
-  KERNEL_LANE_INFRA_FAULT_TOKEN,
-  p0RetryBudgets,
-  p0RetryLine,
-} from '../scripts/lib/post-merge-p0-retry-schedule.mts'
+import { p0RetryBudgets, p0RetryLine } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
 import {
   type P0RetryTimerDeps,
   createP0RetryTimer,
@@ -301,20 +297,6 @@ test('(c) a different signature on attempt 2 keeps retrying under the backoff', 
   assert.equal(row?.schedule.kind, 'backoff')
   assert.equal(row?.schedule.attempt, 3)
   assert.equal(rowOf(f, now + BUDGETS.capMs + 1_000)?.schedule.kind, 'due')
-})
-
-test('(d) a kernel-lane infra fault spends nothing', async () => {
-  const f = fixture()
-  const infra = `${DISPATCH_LOG_PREFIX}${KERNEL_LANE_INFRA_FAULT_TOKEN} stream=${f.stream} no review verdict\n`
-  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR) + infra, false)
-  assert.equal(records(f).filter(r => r.kind === 'p0_attempt_failed').length, 0)
-  assert.ok(
-    p0Log(f).some(
-      l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=0'),
-    ),
-  )
-  const row = rowOf(f, Date.now())
-  assert.equal(row?.schedule.attempt, 1, 'the streak did not advance')
 })
 
 test('(e) a failed ticket is in hand while its orphan repair runs, and absent once it exited', async () => {

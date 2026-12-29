@@ -168,25 +168,10 @@ export function p0BaseAlignment(repo: string): P0BaseAlignment {
   return { kind: 'aligned', sha: h }
 }
 
-/** Async R3-05 kernel review ids (`kernel-<id>` ledger review ids, kernel-post-merge-review.mts) of the findings. */
-const KERNEL_REVIEW_ID_PREFIX = 'kernel-'
 /**
- * The parent `Post-review: pending` ids a kernel P0 fix-forward closes: the async R3-05 reviews that filed its
- * findings (grouped members included). Its sync review's host commit carries `Closes-post-review: <id>`
- * (kovo-dispatch-review-commit.mts `parentPostReviews`); 8-Rule findings name none.
- */
-export function kernelParentPostReviews(findings: readonly { reviewId: string }[]): string[] {
-  const ids = findings
-    .filter(f => f.reviewId.startsWith(KERNEL_REVIEW_ID_PREFIX))
-    .map(f => f.reviewId.slice(KERNEL_REVIEW_ID_PREFIX.length))
-  return [...new Set(ids)].sort()
-}
-
-/**
- * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). A non-empty
- * `closesPostReviews` rides the node (kovo-dispatch.mjs job key; needs the `--sync-kernel-review` lane). The node always
- * names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**` file
- * must still get its owner (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
+ * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). The node
+ * always names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**`
+ * file must still get its owner, unless that file is a kernel file (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
  * (pool-scheduler-priority); the merge ticket's lane stays the dispatcher's `--merge-priority`.
  */
 export function writeP0DagManifest(
@@ -195,7 +180,6 @@ export function writeP0DagManifest(
     stream: string
     promptFile: string
     lease: readonly string[]
-    closesPostReviews: readonly string[]
   },
 ): void {
   const node = {
@@ -207,7 +191,6 @@ export function writeP0DagManifest(
     lease: [...job.lease],
     emergency: 'post-merge-p0',
     emergencyRef: job.stream,
-    ...(job.closesPostReviews.length ? { closesPostReviews: [...job.closesPostReviews] } : {}),
   }
   writeFileSync(file, `${JSON.stringify([node], null, 2)}\n`, { mode: 0o600 })
 }

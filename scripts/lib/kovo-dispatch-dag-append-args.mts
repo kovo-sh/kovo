@@ -6,7 +6,6 @@ import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
-import { SYNC_KERNEL_REVIEW_REASON_FLAG } from './kovo-dispatch-sync-kernel-review.mts'
 import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
@@ -39,7 +38,6 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--model': 'model',
   '--effort': 'effort',
   '--mode': 'mode',
-  [SYNC_KERNEL_REVIEW_REASON_FLAG]: 'syncKernelReviewReason',
   ...REPEAT_PATCH_FLAG_KEYS,
 }
 const LIST_FLAGS: Record<string, string> = {
@@ -91,8 +89,6 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
           .map(s => s.trim())
           .filter(Boolean),
       ]
-    } else if (flag === '--sync-kernel-review') {
-      if (bool()) out.single.syncKernelReview = true // reason: validateDispatchJobs
     } else if (flag === '--no-auto-chain') out.autoChain = !bool()
     else if (flag === ANY_ROOM_FLAG) out.anyRoom = bool()
     else if (flag === '--dry-run') out.dryRun = bool()

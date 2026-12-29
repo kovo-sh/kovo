@@ -409,6 +409,44 @@ test('a release/v* commit is releasable once Verify Kovo is green on it, and any
   }
 })
 
+test('a commit that holds a kernel change whose review is still open is refused, on main and on a release branch', t => {
+  const { origin, resolveCandidate } = releaseRepo(t)
+  const review = 'Reviewed-by: claude-opus-5-6 r305-a-fp'
+  const commit = (branch: string, message: string): string => {
+    git(origin, 'checkout', '-q', branch)
+    git(origin, 'commit', '-q', '--allow-empty', '-m', message)
+    return git(origin, 'rev-parse', 'HEAD')
+  }
+  for (const branch of ['main', 'release/v0.0']) {
+    const pending = commit(branch, 'chore: async review\n\nPost-review: pending r305-a-0123')
+    commit(branch, 'chore: async review\n\nPost-review: pending r305-b-0123')
+    const bare = commit(branch, 'chore: close\n\nCloses-post-review: r305-a-0123')
+    const other = commit(branch, `review: b\n\nCloses-post-review: r305-b-0123\n${review}`)
+    const picked = `(cherry picked from commit ${'a'.repeat(40)})`
+    const closed = commit(
+      branch,
+      `review: a\n\n${review}\nCloses-post-review: r305-a-0123\n${picked}`,
+    )
+    const later = commit(branch, 'docs: prose may say Post-review: pending r305-c-0123')
+    const verify = [pending, bare, other, closed, later].map(sha => run(sha))
+    const resolved = (ref: string) =>
+      resolveCandidate({ verify, smoke: [] }, '--version', 'v0.0.7', '--ref', ref)
+    for (const [ref, open] of [
+      [pending, 'r305-a-0123'],
+      [bare, 'r305-a-0123, r305-b-0123'],
+      [other, 'r305-a-0123'],
+    ] as const) {
+      const { code, stdout, stderr } = resolved(ref)
+      assert.deepEqual([code, stdout], [1, ''], ref)
+      assert.ok(stderr.includes(`kernel changes without an accepted review (${open})`), stderr)
+    }
+    for (const ref of [closed, later]) {
+      const { code, out, stderr } = resolved(ref)
+      assert.deepEqual([code, out.sha], [0, ref], stderr)
+    }
+  }
+})
+
 test('a branch that only looks like a release branch is refused, and so is a deleted release branch', t => {
   const { side, release, origin, resolveCandidate } = releaseRepo(t)
   const tip = release[1]!
@@ -478,6 +516,39 @@ test('the static checks of a new release branch start at its fork point, those o
   assert.equal(baseOf(branch, main[1]!, zeros), main[0], 'a branch cut with no commit of its own')
   assert.equal(baseOf('refs/heads/main', main[3]!, main[1]!), main[1])
   assert.equal(baseOf('refs/heads/main', main[3]!, zeros), main[2])
+})
+
+test('the kernel review of a release/v* push also covers the whole branch; a push to main covers its own range', t => {
+  const { main, release, clone } = releaseRepo(t)
+  const job = workflow('.github/workflows/verify.yml').jobs['static-and-typecheck']
+  const step = steps(job).find(s => s.run?.includes('check-kernel-review.ts'))
+  const bin = join(clone, '..', 'node-bin')
+  const calls = join(clone, '..', 'node-calls')
+  mkdirSync(bin)
+  const shim = '#!/bin/bash\necho "$*" >> "$CALLS"\n[[ "$*" != "$FAILS" ]]\n'
+  writeFileSync(join(bin, 'node'), shim, { mode: 0o755 })
+  const review = (base: string) => `scripts/check-kernel-review.ts --base ${base}`
+  const reviews = (ref: string, head: string, before: string, fails = '') => {
+    git(clone, 'checkout', '-q', '--detach', head)
+    writeFileSync(calls, '')
+    const env = {
+      ...{ ...ENV, PATH: `${bin}${delimiter}${ENV.PATH}`, GITHUB_REF: ref },
+      ...{ KOVO_GATE_BASE_REF: before, CALLS: calls, FAILS: fails },
+    }
+    const done = spawnSync('bash', ['-e', '-c', step!.run!], { cwd: clone, env, encoding: 'utf8' })
+    const ran = readFileSync(calls, 'utf8').split('\n')
+    return { code: done.status, ran: ran.filter(l => l.includes('check-kernel-review')) }
+  }
+  const [branch, tip, before] = ['refs/heads/release/v0.0', release[1]!, release[0]!]
+  const whole = [review(before), review(main[1]!)]
+  assert.deepEqual(reviews(branch, tip, before), { code: 0, ran: whole })
+  // The push is clean, a push before it was not.
+  assert.deepEqual(reviews(branch, tip, before, whole[1]), { code: 1, ran: whole })
+  assert.deepEqual(reviews(branch, tip, before, whole[0]), { code: 1, ran: whole.slice(0, 1) })
+  assert.deepEqual(reviews('refs/heads/main', main[3]!, main[2]!), {
+    code: 0,
+    ran: [review(main[2]!)],
+  })
 })
 
 test('on a release/v* checkout the leak check fails without a local main and passes once the workflow step ran', t => {

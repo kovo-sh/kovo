@@ -21,9 +21,7 @@
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  *   review_replay_stopped { reviewId, signature, errorAt } (two consecutive replay errors of the range shared one
  *                                                     failure signature: auto-replay stops, post-merge-review-replay-stop)
- *   findings_filed { reviewId, base, head, ids }     (terminal settlement of a rejected async kernel review range: its
- *                                                     P0 finding rows persisted in the SAME write; that range never
- *                                                     runs again, `rangeSettled`)
+ *   findings_filed { reviewId, base, head, ids }     (old rows only: a rejected after-landing kernel review)
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
@@ -73,7 +71,6 @@ import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
-import type { KernelReviewerRoute } from './kernel-review-route.mts'
 
 export const LEDGER_FILE = 'post-merge-reviews.jsonl'
 export const P0_LOG_FILE = 'post-merge-p0.log'
@@ -149,8 +146,6 @@ export interface ReviewStartedRecord extends ReviewRangeFields {
   kind: 'review_started'
   /** The review driver's own kill backstop (post-merge-review.mts REVIEW_BACKSTOP_SEC) at spawn time. */
   backstopSec: number
-  /** A kernel review's reviewer route (kernel-review-route.mts); null = the 8-Rule review, a replay or a legacy row. */
-  reviewer: KernelReviewerRoute | null
 }
 /**
  * Backstop for `review_started` rows written before `backstopSec` existed (parse-boundary normalization only):
@@ -174,18 +169,13 @@ export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
   kind: 'review_error'
   reason: string
   errorClass: ReviewErrorClass
-  /**
-   * The attempt's independent approval-gate failures (kernel review loop `approval_gates`) or the merge train's refusal
-   * of its closer branch (`closerRefusalLines`), fed to the next attempt's reviewer prompt (post-merge-review-state.mts
-   * `priorGateFailures`); [] for every other error and legacy rows.
-   */
+  /** Old kernel review rows name the approval gates that failed; [] for every other error and legacy rows. */
   gateFailures: readonly string[]
 }
 export type ReviewEventRecord = ReviewStartedRecord | ReviewDoneRecord | ReviewErrorRecord
 /**
- * Every intentional post-merge review skip path (merge-batch + startPostMergeReview; `range_settled`: a kernel review
- * child whose exact range already holds its one terminal verdict, kernel-post-merge-review.mts; `closed_on_main`: an
- * errored kernel review whose closer landed by another branch, post-merge-review-closed-on-main.mts).
+ * Every intentional post-merge review skip path (merge-batch + startPostMergeReview). `range_settled` and
+ * `closed_on_main` are on old after-landing kernel review rows only.
  */
 export type ReviewSkipReason =
   | 'premerge_notes'
@@ -335,11 +325,8 @@ export interface P0CoalescedRecord {
   ts: string
 }
 /**
- * A rejected async kernel review (kernel-post-merge-review.mts) whose P0 finding rows are durable: appended in the
- * same O_APPEND write as those rows, so a crash before they persist leaves the review retryable. `ids` = every
- * finding id the review produced (content-addressed: re-finds of known ids included). Closing its fix-forwards never
- * re-dispatches it; only a `Closes-post-review:` closer ends its `Post-review: pending` obligation. One settlement per
- * (reviewId, base, head): a legacy row without a range is normalized at the parse boundary (readLedger).
+ * Old rows only: the settlement of a rejected after-landing kernel review, with every finding id it filed. A legacy row
+ * without a range is normalized at the parse boundary (readLedger).
  */
 export interface FindingsFiledRecord {
   kind: 'findings_filed'
@@ -393,20 +380,51 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
   appendFileSync(file, records.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
 }
 
+export interface LedgerRead {
+  readonly records: LedgerRecord[]
+  readonly malformed: number
+}
+
 /**
- * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
+ * Parse the ledger; a missing file is empty (no landing wrote one yet: the writers' view, readRequiredLedger is the
+ * checkers'), an unparsable line is counted (callers fail closed on it). A legacy
  * `review_error` written before `errorClass` existed is normalized to `review_failed`, a legacy
- * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC (without `reviewer` to null), a legacy `findings_filed` without a range
+ * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC, a legacy `findings_filed` without a range
  * to the range of its review's `review_done` (the same write, just before it; none = malformed), a `review_error`
  * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary. A
  * `p0_claimed` / `p0_dispatched` owner identity is parsed here too (missing or malformed: null, PID probe only).
  */
-export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
-  if (!existsSync(file)) return { records: [], malformed: 0 }
+export function readLedger(file: string): LedgerRead {
+  return existsSync(file) ? parseLedger(readFileSync(file, 'utf8')) : { records: [], malformed: 0 }
+}
+
+/** `readRequiredLedger` found no ledger it can read; the message names the path. */
+export class UnreadableLedgerError extends Error {}
+
+/**
+ * The ledger of a caller that answers "is everything reviewed?": a missing or unreadable file throws, naming its path.
+ * Without the file nothing is known to be reviewed, so it must never read as an empty (clean) ledger.
+ */
+export function readRequiredLedger(file: string): LedgerRead {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException
+    throw new UnreadableLedgerError(
+      `post-merge review ledger ${file} ${code === 'ENOENT' ? 'does not exist' : `cannot be read (${message})`}: ` +
+        "nothing here proves a review ran. Run this on the merge train's host, or name its state with --state-dir / --ledger",
+      { cause: err },
+    )
+  }
+  return parseLedger(text)
+}
+
+function parseLedger(text: string): LedgerRead {
   const records: LedgerRecord[] = []
   const doneRange = new Map<string, { base: string; head: string }>()
   let malformed = 0
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
       const r = JSON.parse(line) as LedgerRecord
@@ -438,7 +456,6 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
           ...r,
           backstopSec:
             typeof r.backstopSec === 'number' ? r.backstopSec : LEGACY_REVIEW_BACKSTOP_SEC,
-          reviewer: r.reviewer ?? null,
         })
       else if (r.kind === 'p0_grouped' && typeof r.leadPid !== 'number')
         records.push({ ...r, leadPid: null })
@@ -794,7 +811,7 @@ export function replayStartedRecord(
   ts: string,
 ): ReviewStartedRecord {
   const { reviewId, base, head, landed } = review
-  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec, reviewer: null }
+  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'

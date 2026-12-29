@@ -10,7 +10,9 @@
  *   - `--emergency fp-p0` with a non-empty `--emergency-ref <ref>` / DAG `"emergencyRef"`;
  *   - `--emergency post-merge-p0` with a ref: the fix-forward of an open post-merge review P0. The automated P0
  *     dispatcher names it on every manifest (`writeP0DagManifest`, ref = its `fix-p0-<id>` stream): refusing that
- *     worker would leave the P0 without an owner while its file stays hot.
+ *     worker would leave the P0 without an owner while its file stays hot. It never covers a kernel file
+ *     (post-merge-p0-kernel.mts `isKernelFile`, KERNEL-REVIEW-FIRST a): patching the same rule again and again is what
+ *     that block is for, so such a P0 needs a redesign report, not another automatic patch.
  * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
  * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus every other conventional-commit type (`feat:`,
@@ -24,6 +26,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { briefLeasePaths } from './dispatch-lease-prompt-inject.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
+import { isKernelFile } from './post-merge-p0-kernel.mts'
 import { readRedLock } from './main-red-lock-ownership.mts'
 import { type Commit, git, isFixCommit, readHistorySince } from './repeat-hit-adt-gate.mts'
 
@@ -383,10 +386,21 @@ export function assertRepeatPatchTripwire(
   if (!tripped.length) return
   const redMain = readRedLock(join(resolveKovoStatePath('gate', { ...o.env }), 'main-red.lock'))
   const blocked: string[] = []
+  const kernelHits = (hits: readonly RepeatPatchHit[]): RepeatPatchHit[] => {
+    try {
+      return hits.filter(h => isKernelFile(o.repoDir, h.file))
+    } catch (err) {
+      return fail(`cannot read the kernel manifest: ${err instanceof Error ? err.message : err}`)
+    }
+  }
   for (const { stream, named, hits } of tripped) {
     const exemption: Exemption =
       named.kind === 'none' && redMain ? { kind: 'red-main', source: 'main-red.lock' } : named
     if (exemption.kind === 'none') blocked.push(`job ${stream}: ${formatRepeatPatchHits(hits)}`)
+    else if (exemption.kind === 'post-merge-p0' && kernelHits(hits).length > 0)
+      blocked.push(
+        `job ${stream}: ${EMERGENCY_FLAG} post-merge-p0 never covers a kernel file: ${formatRepeatPatchHits(kernelHits(hits))}`,
+      )
     else
       o.notice(
         `[kovo-dispatch] REPEAT_PATCH_TRIPWIRE_EXEMPT stream=${stream} via=${describeExemption(exemption)} ` +

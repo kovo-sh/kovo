@@ -68,12 +68,7 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { generatedBriefRawTerms } from './generated-brief-raw-terms.mts'
 import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
-import {
-  kernelParentPostReviews,
-  p0BaseAlignment,
-  p0FindingLease,
-  writeP0DagManifest,
-} from './post-merge-review-p0.mts'
+import { p0BaseAlignment, p0FindingLease, writeP0DagManifest } from './post-merge-review-p0.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
 import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
@@ -243,10 +238,6 @@ export function appendP0Log(stateDir: string, line: string): void {
   appendFileSync(p0LogPath(stateDir), `${nowIso()} ${line}\n`)
 }
 
-/** The sync R3-05 opt-in justification kovo-dispatch requires (SYNC_KERNEL_REVIEW_REQUIRES_REASON otherwise). */
-const P0_SYNC_REVIEW_REASON =
-  'kernel P0 fix-forward of a landed post-merge review: REVIEW-LIMIT-2 settles it pre-merge'
-
 /** kovo-dispatch argv (relative to the repo root, like ci-auto-heal's healDispatchArgv). */
 export function p0DispatchArgv(
   dagFile: string,
@@ -257,9 +248,7 @@ export function p0DispatchArgv(
     ...['scripts/kovo-dispatch.mjs', '--dag', dagFile, ...NO_APPEND_ARGV],
     // A post-merge P0 is not an emergency (STRICT-CRITICAL): `high` lane; `fix-p0-*` still skips dispatch pressure.
     ...['--pool', 'auto', '--auto-merge', '--auto-repair', '1', '--merge-priority', 'high'],
-    // Kernel: the one sync R3-05 review (+ at most one in-branch revision) settles pre-merge (REVIEW-LIMIT-2).
-    ...(kernel ? ['--sync-kernel-review-reason', P0_SYNC_REVIEW_REASON] : []),
-    ...(kernel ? ['--allow-kernel', '--kernel-review', '--sync-kernel-review'] : []),
+    ...(kernel ? ['--allow-kernel', '--kernel-review'] : []),
     // generated-brief-raw-terms.mts: only a verbatim file/branch/code span in the quoted evidence can still trip it.
     ...(rawEvidence ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
   ]
@@ -429,7 +418,6 @@ async function dispatchOne(
       return assertNever(progress)
   }
   let stall: { verdict: string; tail: string } | null = null
-  let infraStall = false
   if (held && progressed) {
     let train: P0TrainPresence
     try {
@@ -444,15 +432,11 @@ async function dispatchOne(
     const raw = readP0Stall(slice, MAX_DISPATCH_LOG_TAIL_CHARS)
     stall = { verdict: oneLine(redact(raw.verdict)), tail: redact(raw.tail) }
     const why = `claimant pid ${holder} is gone; agents/${last} progressed but ${presenceText(train)}`
-    // A kernel-lane infra fault (no review verdict) is paced by the retry schedule but never spends a reclaim.
-    infraStall = raw.laneInfra
-    const paced = backoff ?? (infraStall ? retryBackoff(f.id, ctx) : null)
-    if (paced) {
-      const budget = backoff
-        ? 'reclaim budget already spent'
-        : 'kernel review lane infra fault, not counted'
-      return waiting(`${why}; ${budget}; last dispatcher: ${stall.verdict}`, paced)
-    }
+    if (backoff)
+      return waiting(
+        `${why}; reclaim budget already spent; last dispatcher: ${stall.verdict}`,
+        backoff,
+      )
     record({
       kind: 'p0_stalled',
       id: f.id,
@@ -487,7 +471,7 @@ async function dispatchOne(
     return { id: f.id, stream, status: 'owned', pid: take.pid }
   }
   const claimant = take.holder
-  const reclaim = held && !infraStall
+  const reclaim = held
   const fail = (reason: string) => {
     releaseP0Claim(paths, claimant)
     lock.release()
@@ -529,8 +513,7 @@ async function dispatchOne(
     const generated = generatedBriefRawTerms(brief.text, { stream })
     writeGeneratedBrief(promptFile, generated.text)
     const dagFile = join(p0Dir(stateDir), `${f.id}.dag.json`)
-    const closesPostReviews = kernel ? kernelParentPostReviews([f, ...all]) : []
-    writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease, closesPostReviews })
+    writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease })
     argv = p0DispatchArgv(dagFile, { kernel, rawEvidence: generated.allowRawSecurityTerms })
     const file = p0DispatchLogPath(stateDir, f.id)
     appendMergeLogClock(file, Date.now(), deps.say) // dates this attempt's lines, before its own offset; best-effort
@@ -745,8 +728,8 @@ function groupOne(
 type CloseVia = 'trailer' | 'owner-branch'
 
 /**
- * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line or a
- * `Closes-post-review: <id>` trailer (`claimedP0IdsOfMessage`; `by` = that commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
+ * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line
+ * (`claimedP0IdsOfMessage`; `by` = that commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
  * fallback/human commits on the owner branch need not carry the trailer. An id bound both ways closes once; the
  * trailer commit wins.
  */

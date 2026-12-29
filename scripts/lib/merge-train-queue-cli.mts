@@ -68,7 +68,6 @@ interface CliArgs {
   /** `--push` / `--no-push`; absent = told neither (merge-batch-ticket-landing.mts `resolveBatchPush`). */
   push?: boolean
   skipCheck?: boolean
-  kernelPostReview?: boolean
   clear?: boolean
   readonly branch?: string
   readonly sha?: string
@@ -124,7 +123,6 @@ function cliArgs(argv: readonly string[]): CliArgs {
     else if (a === '--push') o.push = true
     else if (a === '--no-push') o.push = false
     else if (a === '--skip-check') o.skipCheck = true
-    else if (a === '--kernel-post-review') o.kernelPostReview = true
     else if (a === '--clear') o.clear = true
     else if (!a.startsWith('--')) o._.push(a)
     else {
@@ -178,6 +176,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
   }
   if (cmd === 'force-land') {
     const { forceLandCli } = await import('./merge-train-force-land.mts') // lands through merge-batch (imports us)
+    const { startPostMergeReview } = await import('./post-merge-review.mts')
     const loadBuildTip = async () => (await import('./merge-batch-build-tip.mts')).buildTip
     return forceLandCli(
       { ...o },
@@ -188,6 +187,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
         markLanded,
         push: trainPush,
         loadBuildTip,
+        postMergeReview: startPostMergeReview,
       },
     )
   }
@@ -215,13 +215,8 @@ export async function cli(argv: readonly string[]): Promise<number> {
       return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
     const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
     if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
-    // --kernel-post-review: the dispatcher's R3-05 async lane (stamp + fast-forward) before the pre-enqueue check.
-    const kernelLane = o.kernelPostReview
-      ? runEnqueueKernelLane(
-          { repo, branch, sha, stream: o.stream || branch, env: process.env },
-          { say: log },
-        )
-      : ({ kind: 'enqueue', sha } as const)
+    // A behavioural kernel change enqueues only with its pre-landing R3-05 review, before any pre-enqueue work.
+    const kernelLane = runEnqueueKernelLane({ repo, branch, sha, env: process.env }, log)
     if (kernelLane.kind === 'refused')
       return (
         process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1
@@ -229,7 +224,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
     const check = {
       repoRoot: repo,
       branch,
-      sha: kernelLane.sha,
+      sha,
       skip: o.skipCheck === true,
       stream: o.stream || branch,
       ticket: current,
@@ -294,7 +289,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
       ' [--priority critical|high|normal|low|p0..p3] [--critical-reason merge-infra|main-red|p0] [--drum <id>]' +
-      ' [--reslice-of <stream>] [--skip-check] [--kernel-post-review]' +
+      ' [--reslice-of <stream>] [--skip-check]' +
       ' | status | red-lock-fields --run <id> [--gh bin]' +
       ' | hold --branch <b> --until-landed <b2> [--reason r] | release --branch <b> | drop --branch <b> --reason r' +
       ' | batch-band --min <n> --max <n> | batch-band --clear' +

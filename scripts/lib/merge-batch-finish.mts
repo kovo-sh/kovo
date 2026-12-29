@@ -16,67 +16,78 @@ import {
   rerunChecksOnBase,
 } from './merge-batch-main-red.mts'
 import type { createLandingPublisher, HookDeps } from './merge-batch-publish.mts'
-import type { BatchOpts, Made, Member, RunState, RunSummary } from './merge-batch-run-state.mts'
-import { recordReviewSkipped, type ReviewRange } from './post-merge-review.mts'
+import type { BatchOpts, Made, RunState, RunSummary } from './merge-batch-run-state.mts'
+import { recordReviewSkipped, type ReviewRange, type StartResult } from './post-merge-review.mts'
+import { ledgerPath, reviewIdFor, type ReviewSkipReason } from './post-merge-review-ledger.mts'
+import { childAttempt, commitTerminalRows } from './post-merge-review-writer.mts'
 
-type PostMergeReview = (range: ReviewRange) => object | null
+/** How a landing's review ended up. Every case but `null` (nothing landed) also leaves a review ledger row. */
+type LandedReview = Pick<StartResult, 'started'> & Partial<StartResult>
+export type PostMergeReview = (range: ReviewRange) => LandedReview | null
+
+/** What the environment says about a landing's review: whether it runs, and the audit queue its P1s go to. */
+export const landedReviewSettings = (env: NodeJS.ProcessEnv, stateDir: string) => ({
+  opusReview: env.KOVO_NO_OPUS_REVIEW !== '1',
+  queueFile: env.KOVO_REVIEW_QUEUE_FILE || join(stateDir, 'review-queue.json'),
+})
 
 /**
- * Post-merge seam review of the whole landed range (pre-batch base..landed base), started fire-and-forget after
- * the landing (and push). Skipped with --no-opus-review or when every landed branch carries a bound premerge note.
+ * The one post-landing step that starts the review of a landed range, fire-and-forget: a merge batch (pre-batch
+ * base..landed base) and an operator force-land (merge-train-force-land.mts) both end here, after their push.
+ * Every range leaves a ledger row, so no reader takes an unreviewed one for reviewed: an intentional `skip` its
+ * `review_skipped`, a start its `review_started`, and a start that throws a `review_error` auto-replay picks up. main
+ * already moved, so nothing here is thrown past the landing.
  */
-function startLandedReview({
-  opts,
-  repo,
-  startBase,
-  headSha,
-  candidates,
-  results,
-  opusCleared,
-  postMergeReview,
-}: {
-  readonly opts: BatchOpts
-  readonly repo: string
-  readonly startBase: string
-  readonly headSha: string
-  readonly candidates: readonly Member[]
-  readonly results: RunState['results']
-  readonly opusCleared: ReadonlyMap<string, string>
-  readonly postMergeReview: PostMergeReview
-}) {
-  const landed = candidates.filter(b => results.get(b.name)?.status === 'MERGED')
-  if (!landed.length) return null
-  const range = { base: startBase, head: headSha, landed: landed.map(b => b.name) }
-  // Intentional skips are ledgered so `merge-queue --status` never reports them as silent review gaps. main already
-  // moved: a ledger / start failure is reported on the summary (+ stderr), never thrown out of the landed batch.
-  const skip = !opts.opusReview
-    ? 'opus_disabled'
-    : landed.every(b => opusCleared.has(b.sha))
-      ? 'premerge_notes'
-      : null
+export function startLandedReview(
+  range: ReviewRange,
+  skip: ReviewSkipReason | null,
+  start: PostMergeReview,
+): LandedReview | null {
+  const { stateDir, baseSha: base, headSha: head } = range
+  const row = { base, head, landed: range.branches.map(b => b.name) }
   try {
-    if (skip) {
-      recordReviewSkipped(opts.stateDir, range, skip)
-      return { started: false, ...range, skipped: skip }
-    }
-    return postMergeReview({
-      repo,
-      baseSha: startBase,
-      headSha,
-      branches: landed,
-      stateDir: opts.stateDir,
-      queueFile: opts.queueFile,
-    })
+    if (skip === null) return start(range)
+    recordReviewSkipped(stateDir, row, skip)
+    return { started: false, ...row, skipped: skip }
+  } catch (err) {
+    const error = String((err as Error)?.message ?? err)
+    process.stderr.write(
+      `merge-train: POST_MERGE_REVIEW_NOT_STARTED ${skip ?? 'review'} ${base.slice(0, 10)}..${head.slice(0, 10)}: ${error}\n`,
+    )
+    ledgerNotStarted(stateDir, row, error)
+    return { started: false, ...row, ...(skip === null ? {} : { skipped: skip }), error }
+  }
+}
+
+/** The start threw: its range's `review_error`, on the attempt it already ledgered if it got that far. */
+function ledgerNotStarted(
+  stateDir: string,
+  range: { readonly base: string; readonly head: string; readonly landed: string[] },
+  error: string,
+): void {
+  const reviewId = reviewIdFor(range.base, range.head)
+  const ledger = ledgerPath(stateDir)
+  const reason = `not started: ${error}`
+  try {
+    commitTerminalRows(
+      ledger,
+      childAttempt(ledger, reviewId),
+      [
+        {
+          ...{ kind: 'review_error', reviewId, ...range, ts: new Date().toISOString(), reason },
+          ...{ errorClass: 'transport_failed', gateFailures: [] },
+        },
+      ],
+      {
+        say: l => void process.stderr.write(`${l}\n`),
+        tag: 'POST_MERGE_REVIEW_NOT_STARTED',
+        what: reason,
+      },
+    )
   } catch (err) {
     process.stderr.write(
-      `merge-batch: POST_MERGE_REVIEW_NOT_STARTED ${skip ?? 'review'}: ${(err as Error)?.message ?? err}\n`,
+      `merge-train: POST_MERGE_REVIEW_UNLEDGERED id=${reviewId} ledger=${ledger}: ${(err as Error)?.message ?? err}\n`,
     )
-    return {
-      started: false,
-      ...range,
-      ...(skip ? { skipped: skip } : {}),
-      error: String((err as Error)?.message ?? err),
-    }
   }
 }
 
@@ -126,16 +137,16 @@ export async function finishBatch(d: {
   // --- Post-landing housekeeping ------------------------------------------------------------------
   if (state.landings > 0 && !opts.dryRun) {
     state.hooks = publisher.finish(landedBase(), opts, deps) // catch-up push / pool sync / warm-farm hooks
-    state.postMerge = startLandedReview({
-      opts,
-      repo,
-      startBase,
-      headSha: landedBase(),
-      candidates: state.candidates,
-      results: state.results,
-      opusCleared,
-      postMergeReview,
-    })
+    const branches = state.candidates.filter(b => state.results.get(b.name)?.status === 'MERGED')
+    // Not with --no-opus-review, nor when every landed branch carries a bound premerge note.
+    const skip = !opts.opusReview
+      ? 'opus_disabled'
+      : branches.every(b => opusCleared.has(b.sha))
+        ? 'premerge_notes'
+        : null
+    const { stateDir, queueFile } = opts
+    const range = { repo, baseSha: startBase, headSha: landedBase(), branches, stateDir, queueFile }
+    state.postMerge = branches.length ? startLandedReview(range, skip, postMergeReview) : null
     const proof = {
       repo,
       lockFile,

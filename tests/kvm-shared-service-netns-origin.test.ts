@@ -125,10 +125,15 @@ async function forkabilityOf(t: TestContext, ...containers: readonly ShimContain
   return router.portFor('run-netns', ORIGIN).forkability(t.signal)
 }
 
-test('a stack with a service in the network of front is attested; its unshared twin is not', async t => {
+test('a service in the network of front settles the origin, and is then a sibling S_0 has to hold', async t => {
+  const alone = await forkabilityOf(t, FRONT)
+  assert.ok(alone.kind === 'attested', JSON.stringify(alone))
+  assert.equal(alone.value.kind, 'forkable')
+  // The origin is settled, so the freeze is reached; the shim runs no process a freeze could read. Without a frozen
+  // backend the stack is never called forkable: its forks would start without it.
   const reading = await forkabilityOf(t, FRONT, BACKEND)
-  assert.ok(reading.kind === 'attested', JSON.stringify(reading))
-  assert.equal(reading.value.kind, 'forkable')
+  assert.ok(reading.kind === 'unsettled' && reading.fault === 's0_freeze_refused')
+  assert.match(reading.detail ?? '', new RegExp(BACKEND.name))
   const twin = await forkabilityOf(t, FRONT, backend('app-a_default'))
   assert.ok(twin.kind === 'unsettled' && twin.fault === 'template_retargeting')
 })

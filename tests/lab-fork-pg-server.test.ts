@@ -1128,6 +1128,7 @@ test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even
       ...input,
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
+      mountCache: new LabForkMountCache(),
       signal: signal(),
     })
   }

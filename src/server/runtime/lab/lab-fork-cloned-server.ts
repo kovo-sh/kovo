@@ -547,6 +547,12 @@ export interface ForkIsolation {
   readonly resolver: LabContainerResolver
 }
 
+/** An isolation as it starts: the siblings in the primary's network namespace are still to join the fork's app. */
+export interface StartedForkIsolation extends ForkIsolation {
+  /** Once the fork app `container` runs and before it is waited for: the isolation with every sibling clone serving. */
+  readonly joinPrimary: (container: string) => Promise<ForkIsolation>
+}
+
 /** {@link readyOrExit} on one fixed probe; a clone that never answers is fatal to the fork. */
 async function requireReady(
   io: ForkIo,
@@ -629,7 +635,8 @@ async function cloneServerS0(
  * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, for every frozen
  * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then
  * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`), and start a clone of every frozen
- * sibling, which may dial any of them as it starts (`lab-fork-opaque-sibling.ts`). Every resource lands in `ledger`
+ * sibling, which may dial any of them as it starts (`lab-fork-opaque-sibling.ts`). One that lives in the primary's network
+ * namespace starts only with {@link StartedForkIsolation.joinPrimary}. Every resource lands in `ledger`
  * (the caller reaps it with {@link stopForkIsolation} whatever fails).
  */
 export async function startForkIsolation(
@@ -649,7 +656,7 @@ export async function startForkIsolation(
     readonly signal: AbortSignal
   },
   ledger: ForkLedger,
-): Promise<ForkIsolation> {
+): Promise<StartedForkIsolation> {
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
@@ -703,8 +710,13 @@ export async function startForkIsolation(
   await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
   const { helperImage, env, readyTimeoutMs } = input
   const beside = { siblings: input.siblings, network, helperImage, env, readyTimeoutMs, signal }
-  const siblings = await startOpaqueSiblingClones(io, beside, ledger)
-  return { network, clones, siblings, resolver }
+  const started = await startOpaqueSiblingClones(io, beside, ledger)
+  const isolation = { network, clones, siblings: started.clones, resolver }
+  const joinPrimary = async (container: string): Promise<ForkIsolation> => {
+    const joined = await started.joinPrimary(container)
+    return { ...isolation, siblings: [...isolation.siblings, ...joined] }
+  }
+  return { ...isolation, joinPrimary }
 }
 
 /** The image of an attach run's proxy and of the mount copy helper: the lab proxy's own, or an operator override. */

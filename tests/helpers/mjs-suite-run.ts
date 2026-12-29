@@ -13,11 +13,16 @@ import { spawnAsync, type SpawnAsyncResult } from './spawn-async.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 /** Files of one shard that run at once: they mostly wait on their own children. */
 const CONCURRENCY = 3
-/** Holds every command the CLI starts in these files to the length Windows takes. */
-const PRELOAD = new URL('./windows-command-line-preload.mjs', import.meta.url).href
+/**
+ * Holds every command the CLI starts in these files to the length Windows takes, and every answer it gives with `--json` to
+ * the contract.
+ */
+const PRELOADS = ['./windows-command-line-preload.mjs', './agent-contract-preload.mjs'].map(
+  file => new URL(file, import.meta.url).href,
+)
 
 /**
- * `node <file>` from `root`, with {@link PRELOAD}. Not `node --test`, which counts a file without cases as one passing test. Without the parent's
+ * `node <file>` from `root`, with {@link PRELOADS}. Not `node --test`, which counts a file without cases as one passing test. Without the parent's
  * test context, which would change what the file reports.
  */
 export function runMjsSuite(
@@ -26,7 +31,8 @@ export function runMjsSuite(
   root: string = ROOT,
 ): Promise<SpawnAsyncResult> {
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env
-  const args = ['--import', PRELOAD, '--test-reporter=tap', file]
+  const preloads = PRELOADS.flatMap(url => ['--import', url])
+  const args = [...preloads, '--test-reporter=tap', file]
   return spawnAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })
 }
 

@@ -67,6 +67,45 @@ export function gateGitProbe(
 }
 
 /**
+ * Text of every `<ref>:<path>` spec in ONE `git cat-file --batch` pass (input order); a missing object or a
+ * non-blob is `null`. A failed or truncated batch throws `GateGitReadError` (callers decide fail-closed policy).
+ */
+export function catFileBlobs(rootDir: string, specs: readonly string[]): Array<string | null> {
+  if (specs.length === 0) return []
+  const args = ['cat-file', '--batch']
+  let out: Buffer
+  try {
+    out = execFileSync('git', args, {
+      cwd: rootDir,
+      input: specs.map(s => `${s}\n`).join(''),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: Infinity, // the whole parity corpus in one read; truncation would hide closures
+    })
+  } catch (err) {
+    throw new GateGitReadError(args, err instanceof Error ? err.message : String(err))
+  }
+  const texts: Array<string | null> = []
+  let offset = 0
+  for (const spec of specs) {
+    const headerEnd = out.indexOf(0x0a, offset)
+    if (headerEnd < 0) throw new GateGitReadError(args, `truncated batch output at ${spec}`)
+    const [, type, sizeText] = out.subarray(offset, headerEnd).toString('utf8').split(' ')
+    offset = headerEnd + 1
+    if (sizeText === undefined) {
+      texts.push(null) // `<spec> missing` / `<spec> ambiguous`: no content follows
+      continue
+    }
+    const size = Number(sizeText)
+    if (!Number.isSafeInteger(size) || offset + size > out.length) {
+      throw new GateGitReadError(args, `truncated blob for ${spec}`)
+    }
+    texts.push(type === 'blob' ? out.subarray(offset, offset + size).toString('utf8') : null)
+    offset += size + 1
+  }
+  return texts
+}
+
+/**
  * The full commit sha behind each of `shas` (hex object names), read by one `git cat-file --batch-check`. A sha that is
  * missing, ambiguous or not a commit has no entry.
  */

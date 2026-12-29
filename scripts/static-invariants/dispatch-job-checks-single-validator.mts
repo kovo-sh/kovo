@@ -1,7 +1,6 @@
 /**
- * One job validator for a launch and `--append`: the per-job dispatch checks (agent-docs leases, the sync-kernel-review
- * reason + its SYNC_KERNEL_REVIEW_OPT_IN audit lines, the repeat-patch tripwire,
- * the Design-Jam sign-off origin) are called ONLY inside `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
+ * One job validator for a launch and `--append`: the per-job dispatch checks (agent-docs leases, the repeat-patch
+ * tripwire, the Design-Jam sign-off origin) are called ONLY inside `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
  * planAppend (appender + runner pickup) both run. A direct call anywhere else under `scripts/` is a per-path copy that
  * lets the two paths drift again (three QA cycles shipped a check that ran at launch but not on `--append`).
  */
@@ -11,8 +10,6 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const VALIDATOR = 'scripts/lib/kovo-dispatch-job-validate.mts'
 const CHECKS: ReadonlySet<string> = new Set([
   'assertAgentDocsDispatchLeases',
-  'syncKernelReviewReasonProblem',
-  'syncKernelReviewOptInLines',
   'assertJamSignoffOrigin',
   'admitAppendSignoffOrigin',
   'assertRepeatPatchTripwire',
@@ -66,8 +63,8 @@ export const invariant: RepoInvariant = {
       [VALIDATOR]: VALIDATOR_OK,
       'scripts/kovo-dispatch.mjs': LAUNCH_OK,
       'scripts/lib/kovo-dispatch-dag-inbox.mts':
-        "import { syncKernelReviewReasonProblem } from './kovo-dispatch-sync-kernel-review.mts'\n" +
-        'const problem = syncKernelReviewReasonProblem({ jobs })\n',
+        "import { assertRepeatPatchTripwire } from './repeat-patch-tripwire.mts'\n" +
+        'assertRepeatPatchTripwire(leased, o)\n',
     },
   },
 }

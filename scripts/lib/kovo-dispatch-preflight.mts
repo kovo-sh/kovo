@@ -25,7 +25,6 @@ export const PREFLIGHT_ERROR_CODES = [
   'BRIEF_LINT_FAIL',
   'DELIVERABLE_SCHEMA_INVALID',
   'DEVBOX_BRIEF_PATH',
-  'SYNC_KERNEL_REVIEW_REQUIRES_REASON',
   'LOCAL_POOL_DISABLED',
   'DAG_PARALLELISM_VIOLATION',
   'SIGNOFF_ORIGIN_MISSING',
@@ -148,10 +147,6 @@ const FIX_HINTS = {
   DEVBOX_BRIEF_PATH:
     'Inline the spec into the brief; remote pool workers cannot read devbox `/brain/` directories ' +
     '(or pass --pool local / --allow-devbox-brief-paths when the job really runs on this devbox).',
-  SYNC_KERNEL_REVIEW_REQUIRES_REASON:
-    'AGENTS.md R3-05 defaults kernel jobs to the async post-merge review (--kernel-review alone); drop ' +
-    '--sync-kernel-review / "syncKernelReview", or justify it with --sync-kernel-review-reason <text> / ' +
-    '"syncKernelReviewReason" (>= 8 chars, e.g. the human approval or release-cut gate).',
   LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
   SIGNOFF_ORIGIN_MISSING: SIGNOFF_ORIGIN_FIX_HINT,
   REPEAT_PATCH_TRIPWIRE_TRIGGERED: REPEAT_PATCH_FIX_HINT,
@@ -291,7 +286,6 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     // A parse bounce the dispatcher tags with its own preflight code keeps it (structured, not a generic ARGV_INVALID).
     const tagged = errorCode(err)
     if (
-      tagged === 'SYNC_KERNEL_REVIEW_REQUIRES_REASON' ||
       tagged === 'DAG_PARALLELISM_VIOLATION' ||
       tagged === 'SIGNOFF_ORIGIN_MISSING' ||
       tagged === 'REPEAT_PATCH_TRIPWIRE_TRIGGERED'

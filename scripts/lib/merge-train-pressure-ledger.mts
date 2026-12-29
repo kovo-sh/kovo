@@ -30,8 +30,8 @@ export type RunMode = (typeof RUN_MODES)[number]
 
 /**
  * NEVER-AGAIN (a): queue-unblocking repair runs the train spawns or waits on; backpressure never parks them.
- * `conflict_repair`: a `--target-branch` / `remerge-*` run; `post_merge_p0`: a `closesPostReviews` / `fix-p0-*` /
- * `r305-close-*` fix-forward; `flaky_fix`: a flaky-test fix worker (`fix-flaky-*`).
+ * `conflict_repair`: a `--target-branch` / `remerge-*` run; `post_merge_p0`: a `fix-p0-*`
+ * fix-forward; `flaky_fix`: a flaky-test fix worker (`fix-flaky-*`).
  */
 export const REPAIR_CLASSES = ['conflict_repair', 'post_merge_p0', 'flaky_fix'] as const
 export type RepairClass = (typeof REPAIR_CLASSES)[number]

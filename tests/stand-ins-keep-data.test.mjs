@@ -175,7 +175,7 @@ test('what was saved at the stop stays: neither a read just before it nor a writ
   }
 })
 
-test('another seed, a damaged file and a failed save each start the service anew and are reported, never with old data', async t => {
+test('another seed and a damaged file each start the service anew and are reported; a failed save leaves what was saved before', async t => {
   const lab = await smallLab(t)
   const store = async (...seed) => {
     const layer = await lab.start(...seed)
@@ -209,14 +209,12 @@ test('another seed, a damaged file and a failed save each start the service anew
   }
   assert.match(
     lab.logs.join('\n'),
-    /service=github not saved, so a restart will not have it: .*no snapshot today/,
+    /service=github last changes not saved, so a restart will not have them: .*no snapshot today/,
   )
   const layer = await lab.start({ notes: ['another'] })
-  assert.deepEqual(
-    lab.report(),
-    [{ service: 'github', data: 'new' }],
-    'a restart reports it as not restored',
-  )
+  assert.deepEqual(lab.report(), [{ service: 'github', data: 'restored' }])
+  const { notes } = (await lab.call('GET', '/notes')).json
+  assert.deepEqual([notes.includes('old'), notes.includes('unsaved')], [true, false])
   await layer.stop()
 })
 

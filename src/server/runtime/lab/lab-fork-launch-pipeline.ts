@@ -59,6 +59,8 @@ import {
   removeForkSentinelWriteDir,
 } from './lab-fork-shared-mounts.ts'
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
+import { launchedForkSql } from './lab-fork-sibling-sqlite.ts'
+import type { LaunchingForkSql } from './lab-fork-sibling-sqlite.ts'
 import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
 import { settleForkSteps } from './lab-fork-volume-clone.ts'
 import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
@@ -176,7 +178,7 @@ function phaseClock(runId: string, forkId: string) {
 /** The env a fork launches with, its own databases, and how they mount. */
 export interface BoundForkDb {
   readonly rewrite: LabForkDbEnvLaunch
-  readonly sql: ForkSqlState
+  readonly sql: LaunchingForkSql
   readonly volume: AttachForkVolumeMount
   readonly staged: StagedForkMount
 }
@@ -260,7 +262,10 @@ async function runLaunchStages(
   if (readmission.kind === 'unavailable') return readmission
   supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
   build.claimed = true
-  await timed('app_boot', () => docker(argv, signal))
+  const whole = await timed('app_boot', async () => {
+    await docker(argv, signal)
+    return isolation.joinPrimary(containerName)
+  })
   const exposed = {
     ...{ runId, forkId, container: containerName, forkNetwork: isolation.network },
     ...{ peers, binding, port, originBase, signal },
@@ -268,7 +273,7 @@ async function runLaunchStages(
   const { origin } = await timed('expose', () => exposeFork(deps, exposed, ledger, lifetime))
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
-  const own = [containerName, ...clonesIn(isolation)]
+  const own = [containerName, ...clonesIn(whole)]
   const entropy = await timed('attest', async () => {
     const boot = await readForkBoot(pod, containerName, signal)
     launch.sampleRss(own)
@@ -279,7 +284,7 @@ async function runLaunchStages(
     ...{ forkId, backend: backendOf(s0), origin, containerName, entropy },
     fsSentinel: forkFsSentinelOf(sentinel),
     heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
-    sql: boundSqlOf(sql, () => ({
+    sql: boundSqlOf(launchedForkSql(sql, whole), () => ({
       ...createLabDbExecutor(runtimeConfigEnv(), lifetime.signal),
       endpoint: { kind: 'host' },
     })),
@@ -322,7 +327,7 @@ export function bindVolumeClone(
   }
 }
 
-/** The fork's own copy of the run's SQLite `S_0`: a clone of its volume, or a host file the fork mounts. */
+/** The fork's own copy of the run's SQLite `S_0`: a clone of its volume, a host file the fork mounts, or its sibling clone's. */
 export async function copySqliteS0(
   deps: ForkIo,
   {
@@ -349,6 +354,16 @@ export async function copySqliteS0(
       await cloneAttachForkVolume(forkVolumeIo(deps), copy, clones, signal)
       cloned()
       return bindVolumeClone(rewrite, containerName, into.volumeName, 'volume_root')
+    }
+    case 'in_sibling': {
+      const { rewrite } = staging
+      cloned()
+      return {
+        rewrite,
+        sql: { kind: 'in_sibling', live: rewrite.sibling.container, file: rewrite.liveFile },
+        volume: { kind: 'live_mounts' },
+        staged: { kind: 'none' },
+      }
     }
     case 'host_staged': {
       const { mount, connection } = await staging.stage(containerName)

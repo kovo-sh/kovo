@@ -215,6 +215,7 @@ function bootedDbPlan(
     // A booted lab primary is never host-staged, and a server is cloned whole: refuse them all the same.
     case 'rewritten':
     case 'exact_file_mount':
+    case 'sibling_volume_clone':
     case 'cloned_server':
       return { kind: 'refused', reason: 'db_env_unrewritable' }
     default:

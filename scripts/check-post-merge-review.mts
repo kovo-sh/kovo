@@ -10,6 +10,8 @@
  *                                                                       latest outcome is review_error, any review is
  *                                                                       still pending, or the ledger has an unparsable
  *                                                                       line (a blind review never passes: fail closed)
+ *   Both exit 1 and name the path when the ledger is missing or unreadable: a mistyped --ledger / --state-dir, or a
+ *   host without the merge train's state, has reviewed nothing.
  *   ... --fail-on-open --snapshot-pending-wait [--json]                 snapshot the pending review ids at start and
  *                                                                       wait (ledger poll) only for THOSE to resolve;
  *                                                                       reviews started later are ignored (reported as
@@ -49,9 +51,9 @@
  *                                                                       post-merge-review-auto-replay.mts); a child
  *                                                                       with no outcome is ledgered review_error
  *                                                                       (exit 0: the typed REPLAY_CHILD_NO_OUTCOME
- *                                                                       fault, transport_failed). A `kernel-*` id
- *                                                                       replays on the kernel lane (post-merge-review-
- *                                                                       replay-child.mts), never the range review.
+ *                                                                       fault, transport_failed). An old `kernel-*` id
+ *                                                                       is never replayed (kernel changes are reviewed
+ *                                                                       before landing): it stays errored.
  *                                                                       Refused up front (REPLAY_REFUSED, nothing
  *                                                                       ledgered) when this env configures no
  *                                                                       reviewer route (presence check only).
@@ -59,10 +61,9 @@
  *                                                                       opus -> opus-cyber ladder; REPLAY lines name
  *                                                                       the `tier=` that produced the outcome.
  * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
- * scripts/verify-flip-gates.sh runs `--fail-on-open --snapshot-pending-wait --json` next to check-kernel-review --fail-on-pending, so
- * default-ON flips and releases fail closed until every post-merge P0 is closed.
+ * A release cut runs `--fail-on-open`, so it fails closed until every post-merge P0 is closed.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
- * P0 left unowned / replay left errors, 2 usage error.
+ * P0 left unowned / replay left errors / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawn } from 'node:child_process'
@@ -76,6 +77,7 @@ import {
   type FoldedReview,
   type LedgerRecord,
   type ReviewStartedRecord,
+  UnreadableLedgerError,
   appendLedger,
   closeFinding,
   findOrphanedReviews,
@@ -83,6 +85,7 @@ import {
   isOpenP0,
   ledgerPath,
   readLedger,
+  readRequiredLedger,
   resolveStateDir,
   reviewBlindness,
   reviewLogPath,
@@ -108,6 +111,7 @@ interface Opts {
   json: boolean
   /** --fail-on-open only: wait for the reviews pending at gate start, ignore reviews started later. */
   snapshotPendingWait: boolean
+  /** --replay-errors only: print the plan and write nothing. */
   dryRun: boolean
   concurrency: number
   /** Merge-train queue file for --replay-errors ('' = merge-train-queue-store.mts queuePath(env)). */
@@ -167,6 +171,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   if (o.snapshotPendingWait && o.mode !== 'fail')
     throw new Error('--snapshot-pending-wait requires --fail-on-open')
   if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
+  if (o.dryRun && o.mode !== 'replay') throw new Error('--dry-run requires --replay-errors')
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
   if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
     throw new Error(
@@ -195,7 +200,7 @@ const brief = (f: FoldedFinding, deferral: FoldedDeferral | null) => ({
  * Scan the ledger: open findings (P0 first), review errors, still-pending reviews. `ok` requires all of them empty:
  * an errored (unreplayed) or pending range was never fully reviewed, so its P0s are unknown, not absent.
  */
-export function scanLedger(file: string, read = readLedger(file)) {
+export function scanLedger(file: string, read = readRequiredLedger(file)) {
   const { records, malformed } = read
   const { findings, reviews, deferrals } = foldLedger(records)
   const withDeferral = (f: FoldedFinding) => brief(f, deferrals.get(f.id) ?? null)
@@ -239,7 +244,7 @@ interface GateScan extends LedgerScan {
  * The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold, plus
  * the closed P0s whose code it may hold without their fix.
  */
-function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
+function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read)
   if (!o.commit) return scan
   const { findings } = foldLedger(read.records)
@@ -293,7 +298,7 @@ async function snapshotPendingScan(o: Opts) {
     statSync(reviewLogPath(o.stateDir, id), { throwIfNoEntry: false })?.mtimeMs ?? null
   let initialPendingIds: string[] | null = null
   for (;;) {
-    const read = readLedger(o.ledger)
+    const read = readRequiredLedger(o.ledger)
     const scan = gateScan(o, read)
     if (!initialPendingIds) {
       initialPendingIds = scan.pending.map(r => r.reviewId)
@@ -490,17 +495,16 @@ async function replayErrors(
   }
   const results: Array<{ reviewId: string; exit: number; state: string; detail: string }> = []
   const { REVIEW_BACKSTOP_SEC } = await import('./lib/post-merge-review.mts')
-  const say = (l: string) => void process.stderr.write(`${l}\n`)
-  // Each review's lane command (kernel ids on the kernel lane); a deferred one is never claimed and stays errored.
+  // A retired (old kernel) review is never claimed and stays errored.
   const ready: Array<{ p: ReplayPlan; cmd: SpawnableReplay }> = []
   for (const p of plans) {
-    const cmd = rc.replayChildCommand(o, p, env, { rangeBackstopSec: REVIEW_BACKSTOP_SEC, say })
-    if (cmd.kind !== 'deferred') {
+    const cmd = rc.replayChildCommand(o, p, env, { rangeBackstopSec: REVIEW_BACKSTOP_SEC })
+    if (cmd.kind !== 'retired') {
       ready.push({ p, cmd })
       continue
     }
-    results.push({ reviewId: p.review.reviewId, exit: 0, state: 'deferred', detail: cmd.reason })
-    if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> deferred ${cmd.reason}\n`)
+    results.push({ reviewId: p.review.reviewId, exit: 0, state: 'retired', detail: cmd.reason })
+    if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> retired ${cmd.reason}\n`)
   }
   // Single-flight: every selected range is claimed (pending) up front, so a concurrent auto-replay skips it.
   const claimedAt = new Date().toISOString()
@@ -554,13 +558,13 @@ async function replayErrors(
   }
   await Promise.all(Array.from({ length: Math.min(o.concurrency, ready.length) }, worker))
   const failed = results.filter(r => r.state === 'error').length
-  const deferred = results.filter(r => r.state === 'deferred').length
+  const retired = results.filter(r => r.state === 'retired').length
   const done = results.filter(r => r.state === 'done').length
-  const ok = failed + deferred === 0
+  const ok = failed + retired === 0
   if (o.json) process.stdout.write(`${JSON.stringify({ ok, results })}\n`)
   process.stderr.write(
     `${TAG}: replayed ${plans.length} errored range(s): ${done} done, ${failed} still errored, ` +
-      `${deferred} deferred, ${plans.length - done - failed - deferred} claimed elsewhere\n`,
+      `${retired} retired, ${plans.length - done - failed - retired} claimed elsewhere\n`,
   )
   return ok ? 0 : 1
 }
@@ -631,8 +635,18 @@ export async function main(
     }
     o.commit = release
   }
-  const snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
-  const scan: GateScan = snap ?? gateScan(o)
+  let snap: Awaited<ReturnType<typeof snapshotPendingScan>> | null
+  let scan: GateScan
+  try {
+    snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
+    scan = snap ?? gateScan(o)
+  } catch (e) {
+    if (!(e instanceof UnreadableLedgerError)) throw e
+    const error = e.message
+    if (o.json) out(JSON.stringify({ ok: false, error }))
+    err(`${error} (fails closed)`)
+    return 1
+  }
   if (o.json) out(JSON.stringify(scan))
   else {
     for (const f of scan.open)

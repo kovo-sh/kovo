@@ -1,11 +1,13 @@
 /**
- * Reviewer verdict contract of the kernel review loop (`scripts/kernel-review-loop.mjs`): sanitization (zero raw
+ * Reviewer verdict contract of an R3-05 session: sanitization (zero raw
  * probe strings cross from reviewer to author or stdout), the typed finding taxonomy, and the verdict parser.
  *
- * Taxonomy (R305-FLOOD-HOLISTIC-FIX): every finding carries a `classification`; its `severity` is a pure function of
- * it (only `blocking_fp_regression` / `new_oracle_fp` are P0). A finding WITHOUT a valid classification (legacy or
- * malformed reviewer output) fails closed to `blocking_fp_regression` / P0 and is never downgraded by the host repro
- * gate (`provenance.kind === 'legacy_unclassified'`). The effective verdict is derived, never trusted:
+ * Taxonomy (KERNEL-REVIEW-FIRST a): every finding carries a `classification`; its `severity` is a pure function of it.
+ * P0 = the reviewer claims all three blocking criteria: a script reproduces it, the script shows a safe app reported
+ * (`blocking_fp_regression` / `new_oracle_fp`, however unlikely the app is) or a real catch of the base that the change
+ * loses (`lost_real_catch`), and this change causes it. Everything else is a non-blocking P1 note. A finding WITHOUT a valid classification claims `blocking_fp_regression` / P0. The host repro gate
+ * (kernel-review-repro-gate.mts) then runs every P0 claim, and one no script reproduces becomes a note.
+ * The effective verdict is derived, never trusted:
  *   - any P0 finding -> REJECTED (a blocking claim beats a reviewer approval);
  *   - zero P0 and the reviewer approved -> APPROVED (P1 advisories are recorded, never blocking);
  *   - zero P0, the reviewer rejected with >= 1 P1 advisory -> ADVISORY (no author fix, no P0 filed);
@@ -16,12 +18,13 @@
  * Rendering-only cap (author prompt / exhaustion summary, `renderFindings`). Parsing, the repro gate and the effective
  * verdict always see EVERY finding: a cap applied before verdict derivation could drop a P0 and flip REJECTED to ADVISORY.
  */
-export const MAX_FINDINGS = 8 // kovo-cap: render:lane=reviewer-findings (raw verdict kept as <tag>.reviewer-verdict.json)
-export const MAX_FINDING_CHARS = 900 // kovo-cap: render:lane=finding-text
+const MAX_FINDINGS = 8 // kovo-cap: render:lane=reviewer-findings (raw verdict kept as <tag>.reviewer-verdict.json)
+const MAX_FINDING_CHARS = 900 // kovo-cap: render:lane=finding-text
 
 export const FINDING_CLASSIFICATIONS = [
   'blocking_fp_regression',
   'new_oracle_fp',
+  'lost_real_catch',
   'pre_existing_monotone',
   'hardening_advisory',
 ] as const
@@ -30,6 +33,7 @@ export type FindingSeverity = 'P0' | 'P1'
 const SEVERITY: Readonly<Record<FindingClassification, FindingSeverity>> = {
   blocking_fp_regression: 'P0',
   new_oracle_fp: 'P0',
+  lost_real_catch: 'P0',
   pre_existing_monotone: 'P1',
   hardening_advisory: 'P1',
 }
@@ -158,7 +162,7 @@ export function reclassify(
  * entry) fails closed to P0. Only a content-free P1 advisory is dropped (`null`): a P0 claim is never discarded, even
  * when sanitization leaves it without a file, summary or invariant.
  */
-export function sanitizeFinding(raw: unknown, index: number): RedblueFinding | null {
+function sanitizeFinding(raw: unknown, index: number): RedblueFinding | null {
   const r: Record<string, unknown> =
     raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const line = Number.isInteger(r.line) && (r.line as number) > 0 ? (r.line as number) : null
@@ -185,15 +189,15 @@ export function sanitizeFinding(raw: unknown, index: number): RedblueFinding | n
 }
 
 const HOST_REPRO_NOTE: Readonly<Record<FindingProvenance['kind'], string | null>> = {
-  legacy_unclassified: 'unclassified (fail-closed P0)',
+  legacy_unclassified: 'unclassified (P0 claim, not run by the host)',
   reviewer_typed: null,
   repro_unverified: 'host repro NOT verified',
   repro_inconclusive: 'host repro run faulted (no verdict; not attested)',
-  repro_pre_existing: 'host repro confirms at HEAD AND base (pre-existing)',
-  repro_verified: 'host repro confirms at HEAD, not at base',
+  repro_pre_existing: 'host repro answers alike at HEAD AND base (not caused by this change)',
+  repro_verified: 'host repro shows this change causes it (HEAD and base differ)',
 }
 
-export function formatFinding(f: RedblueFinding, i: number): string {
+function formatFinding(f: RedblueFinding, i: number): string {
   const loc = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : '(no file)'
   const parts = [`${i + 1}. ${loc}`, `${f.severity} ${f.classification}`]
   if (f.probeClass) parts.push(`probe class ${f.probeClass}`)
@@ -228,25 +232,6 @@ export function renderFindings(fs: readonly RedblueFinding[]): string[] {
     : lines
 }
 
-/** Host-gated record of one finding (the rewritten verdict file, events): repro fields derive from the provenance. */
-export function findingRecord(f: RedblueFinding): Record<string, unknown> {
-  const p = f.provenance
-  const { provenance: _, ...rest } = f
-  return {
-    ...rest,
-    reproGate: p.kind,
-    reproVerified: p.kind === 'repro_verified' || p.kind === 'repro_pre_existing',
-    reproPath: p.kind === 'repro_verified' || p.kind === 'repro_pre_existing' ? p.reproPath : null,
-    reproDiagnostic:
-      p.kind === 'repro_unverified' ||
-      p.kind === 'repro_inconclusive' ||
-      p.kind === 'repro_pre_existing' ||
-      p.kind === 'repro_verified'
-        ? sanitizeText(p.detail, 300)
-        : null,
-  }
-}
-
 /** Split typed findings by severity and derive the effective verdict (module doc). */
 export function withFindings(
   base: Pick<ParsedVerdict, 'reviewerVerdict' | 'repros' | 'source'>,
@@ -263,16 +248,6 @@ export function withFindings(
           ? 'ADVISORY'
           : 'REJECTED'
   return { ...base, verdict, findings, advisories }
-}
-
-/** The host-gated verdict document the loop writes back over the reviewer's verdict file (raw copy kept beside it). */
-export function gatedVerdictDoc(v: ParsedVerdict): Record<string, unknown> {
-  return {
-    verdict: v.verdict,
-    reviewerVerdict: v.reviewerVerdict,
-    hostGated: true,
-    findings: [...v.findings, ...v.advisories].sort((a, b) => a.index - b.index).map(findingRecord),
-  }
 }
 
 const VERDICT_LINE_RE = /^\s*VERDICT:\s*(APPROVED|REJECTED)\b/im
@@ -324,16 +299,4 @@ export function parseVerdict({
   const reviewerVerdict: ReviewerVerdict =
     m[1]!.toUpperCase() === 'APPROVED' ? 'APPROVED' : 'REJECTED'
   return withFindings({ reviewerVerdict, repros: new Map(), source: 'stdout' }, all)
-}
-
-/** Compact, sanitized summary of a red test run: failing test names + first assertion lines (never raw bodies). */
-export function summarizeTestFailure(output: string, maxLines = 12): string[] {
-  const keep: string[] = []
-  for (const line of String(output ?? '').split('\n')) {
-    const t = line.trim()
-    if (/^(?:✖|not ok)\b/.test(t) && !/failing tests:$/.test(t)) keep.push(t)
-    else if (/^(?:AssertionError|Error|TypeError)\b/.test(t) || /^\d+x \S+\//.test(t)) keep.push(t)
-    if (keep.length >= maxLines) break
-  }
-  return [...new Set(keep)].map(l => sanitizeText(l, 220))
 }

@@ -42,7 +42,7 @@
  * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
  *
  * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue-store.mts `enqueueBranch`): a branch whose
- * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is floored to `high`,
+ * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` trailers) is floored to `high`,
  * whatever lower lane the caller passed (stall re-own, orphan repair, manual re-dispatch): a post-merge review finding
  * is not an emergency (STRICT-CRITICAL). A requested `critical` is admitted only while `main-red.lock` is present,
  * with an operator `--critical-reason`, or for a merge-train tooling fix (`isTrainToolingDiff`, LINE-SKIP: a); any
@@ -762,7 +762,7 @@ function assertNever(x: never): never {
 }
 
 /**
- * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` / `Closes-post-review:` trailers,
+ * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` trailers,
  * computed by the enqueuer from the real commits) that is an OPEN, non-deferred post-merge P0, else null.
  */
 export function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv): string | null {
@@ -790,7 +790,7 @@ export function keptOperatorReason(
  *   (c) `critical` requested by a non-kernel branch whose whole diff is merge-train tooling (`ticket.trainTooling`,
  *       computed by the enqueuer from the real diff via `isTrainToolingDiff`, never from the branch name).
  * Otherwise a head whose commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:`
- * / `Closes-post-review:` trailers, computed by the enqueuer from the real commits, never from the branch or stream
+ * trailers, computed by the enqueuer from the real commits, never from the branch or stream
  * name) floors to `high` (`p0_floor`; a requested `critical` with only that basis is capped to `high`): a post-merge
  * review finding is not an emergency (STRICT-CRITICAL). Any other requested `critical` is capped to `high`
  * (`PRIORITY_CAPPED ... reason=not_fix_forward`).

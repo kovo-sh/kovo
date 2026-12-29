@@ -1,24 +1,29 @@
 /**
- * The kovo-dispatch `job-done` hook runs independent R3-05 review after a successful `implement` job with
- * `--kernel-review` or `"kernelReview": true`, before pre-gate formatting and merge.
+ * The ONE R3-05 kernel lane (KERNEL-REVIEW-FIRST a): the kovo-dispatch `job-done` hook runs an independent review
+ * after a successful `implement` job with `--kernel-review` or `"kernelReview": true`, before the branch may enqueue.
  *   1. Diff `main...agents/<stream>` and number every changed manifest entry, `src/server/kernel/**` path,
  *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane or format-equivalence
  *      proven for every file against main's pinned oxfmt and strict AST logs `KERNEL_REVIEW_SKIP`, as does an
- *      AST-verified pure `Kernel-move: <ticket>` (the checker's verdict: 0 behavioral diffs, 0 demotions).
- *   2. A fresh independent Opus 5.6 reviewer session (`--review-model opus`; kernel reviews are Opus-only) reviews the raw diff and oracle spec, commits a rejecting FP pin, and emits
+ *      AST-verified pure `Kernel-move: <ticket>` (the checker's verdict: 0 behavioral diffs, 0 demotions) and a lane
+ *      whose every file is format- or emit-equivalent (`onlyEquivalentKernelEdits`).
+ *   2. A fresh independent reviewer session (KERNEL_REVIEWER_SETTING, kernel-review-spillover-fallback.mts) reviews
+ *      the raw diff and oracle spec, commits a rejecting FP pin, and emits
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
- *      handles `Reviewed-by:` and any branch-local `Closes-post-review:` trailers.
- *   3. Both `check-kernel-review.ts --base main` and `--fail-on-pending --base main --range-only` must pass on the pulled head.
+ *      handles the `Reviewed-by:` trailers. A rejection blocks only on a finding whose script this host saw answer
+ *      differently with and without the change; one without any gets one follow-up session, its claims as notes.
+ *   3. `check-kernel-review.ts --base main` must pass on the pulled head.
  *   4. The `train-parity` child runs `trainKernelReview()` on the exact train `special` list derived from the
  *      reviewed head's net `main...HEAD` diff. A coverage gap gets one focused follow-up with fresh gates and
  *      parity before `KERNEL_REVIEW_PASS` and the caller's pre-enqueue check. A remaining gap fails closed.
- * A memo hit requires a matching branch kernel-diff fingerprint against the current main merge-base and both
- * gates passing again; else a PASS of another branch (an `-r2` retry) is reused only on an identical
+ * A memo hit requires a matching branch kernel-diff fingerprint against the current main merge-base, a review that
+ * is not stale and the gates passing again; else a PASS of another branch (an `-r2` retry) is reused only on an identical
  * branch-independent `kernelDiffHash` (kernel-lane + parity-pin blobs, admitted reviewer family, <= 24h,
  * `KOVO_FORCE_KERNEL_REVIEW=1` skips), logged `KERNEL_REVIEW_REUSE_KERNEL_HASH`. One structured rejection may trigger one author revision. A non-zero review exit
  * requires a concrete structured counterexample to qualify. A new descendant commit requires a fresh review
  * and gates with memo skip. A retry chained to a host-recorded `pass=full` of an ancestor with a small kernel
- * delta runs as a focused `pass=delta` review (kernel-reviewer-sessions.mts), verified by `--delta-session`. Infrastructure failures, no-commit revisions and repeat rejections fail closed.
+ * delta runs as a focused `pass=delta` review (kernel-reviewer-sessions.mts), verified by `--delta-session`; so does a
+ * review main made stale by a behavioural edit to a kernel file the branch imports. Infrastructure failures, no-commit
+ * revisions and repeat rejections fail closed.
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
@@ -32,10 +37,6 @@ import { settleKernelCheckFault } from './kernel-gate-verdict.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { buildKernelReviewPacket, kernelReviewPacketLogLine } from './kernel-review-packet.mts'
 import {
-  branchLocalOpenPostReviews,
-  postReviewClosePromptSection,
-} from './kovo-dispatch-review-commit.mts'
-import {
   KERNEL_DIR_PREFIX,
   KERNEL_MANIFEST_REL,
   isTrainSpecialPath,
@@ -48,6 +49,8 @@ import {
   readReviewerSessions,
   reviewChainGit,
 } from './kernel-reviewer-sessions.mts'
+import { staleKernelImports } from './kernel-review-staleness.mts'
+import { spilloverLadderDeps } from './kernel-review-spillover-fallback.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
 import { preReviewReceiptLines } from './r305-review-receipt.mts'
 import {
@@ -58,6 +61,7 @@ import {
 import {
   allKernelFilesFormatEquivalent,
   ensureWorktree,
+  onlyEquivalentKernelEdits,
   TRAIN_PARITY_CMD,
   trainParityGap,
   verifiedKernelMoveTicket,
@@ -118,7 +122,7 @@ const SELF = fileURLToPath(import.meta.url)
 
 /**
  * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; for a fresh
- * overlapping review, `head` is where both gates passed, reached from the reviewer session's start only through
+ * overlapping review, `head` is where the gates passed, reached from the reviewer session's start only through
  * the reviewer's own commits or the one auto-revise author commit the brand-new review then passed (anything else
  * fails closed), so job-done can tell an attested commit from any other head movement while the pre-enqueue check
  * overlapped the review.
@@ -180,6 +184,12 @@ function reviewChain(job, deps) {
     )
     return { ok: true, skipped: true, kernelFiles }
   }
+  if (onlyEquivalentKernelEdits(job, kernelFiles, { repoRoot, spawnSync })) {
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format- or emit-equivalent)`,
+    )
+    return { ok: true, skipped: true, kernelFiles }
+  }
   const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
   // One reviewer per chain run, chosen lazily (a memo hit selects none); every pass and attestation binds to it.
   const passDeps = {
@@ -194,7 +204,8 @@ function reviewChain(job, deps) {
     attestedHead: null, // the head `headMoved` last accepted: the only head a pass may record
   }
   const reviewerOf = () => {
-    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel)
+    const { nodes } = spilloverLadderDeps({ env, repoRoot, spawnSync })
+    passDeps.reviewer ??= selectKernelReviewer(job.reviewModel, nodes)
     return passDeps.reviewer
   }
   // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
@@ -215,14 +226,10 @@ function reviewChain(job, deps) {
   }
   const fixesOf = () => branchFixesTrailers(repoRoot, job.branch, { spawnSync })
   const noFixes = `cannot read Fixes trailers on ${KERNEL_REVIEW_BASE}..${job.branch}`
-  const reviewPass = (coverageGap, pass, freshHead = null, delta = null) => {
+  const reviewSession = (coverageGap, pass, freshHead, delta, notes) => {
     const { stream, branch } = job
     const fixesTrailers = fixesOf()
     if (!fixesTrailers) return { detail: noFixes, rejection: null }
-    // Branch-local `Post-review: pending` IDs the full-range review must close on `pass` (never base IDs).
-    const wt = { worktree: job.localWorktree, spawnSync, env: opts.env }
-    const open = branchLocalOpenPostReviews(wt, KERNEL_REVIEW_BASE)
-    if (typeof open === 'string') return { detail: `post-review scan: ${open}`, rejection: null }
     // <5s pre-R3-05 clean-twin fuzz: a confirming mutant rejects (auto-revise) before any reviewer is spawned.
     const fuzzHead = () => branchHeadSha(repoRoot, branch, spawnSync)
     const fuzzDeps = { say, spawnSync, env: opts.env, head: fuzzHead, clock: wallClock }
@@ -266,8 +273,8 @@ function reviewChain(job, deps) {
         coverageGap,
         reviewerModel,
         delta,
+        notes,
       }) +
-      postReviewClosePromptSection(open, KERNEL_REVIEW_BASE, job.closesPostReviews ?? []) +
       receipt +
       packet.markdown
     say(
@@ -275,6 +282,24 @@ function reviewChain(job, deps) {
     )
     const scope = delta ? { pass: 'delta', eligibility: delta } : { pass: 'full' }
     return runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope)
+  }
+  /**
+   * One review: a session, plus ONE follow-up when it rejected without a finding this host could reproduce (such a
+   * rejection never blocks, but a kernel change needs a reviewer's pin to land). A second one fails closed.
+   */
+  const reviewPass = (coverageGap, pass, freshHead = null, delta = null) => {
+    const first = reviewSession(coverageGap, pass, freshHead, delta, [])
+    if (!first?.notes) return first
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_UNREPRODUCED_REJECT job=${job.stream} notes=${first.notes.length} (non-blocking; one follow-up session)`,
+    )
+    const at = freshHead && branchHeadSha(repoRoot, job.branch, spawnSync)
+    const again = reviewSession(coverageGap, `${pass}-follow-up`, at, delta, first.notes)
+    if (!again?.notes) return again
+    return {
+      detail: `reviewer rejected twice without a host-verified repro: ${again.detail}`,
+      rejection: null,
+    }
   }
   /** The first pass: `pass=delta` on a verified ancestor full pass (kernel-reviewer-sessions.mts), else full. */
   const firstPass = () => {
@@ -286,10 +311,12 @@ function reviewChain(job, deps) {
       branch: job.branch,
       base: KERNEL_REVIEW_BASE,
       head: branchHeadSha(repoRoot, job.branch, spawnSync),
+      staleImports: (reviewedMain, head) =>
+        staleKernelImports({ repoRoot, base: KERNEL_REVIEW_BASE, reviewedMain, head, kernel }),
     })
     const why =
       elig.pass === 'delta'
-        ? `prior=${elig.prior.to.slice(0, 12)} files=${elig.deltaFiles.length}`
+        ? `prior=${elig.prior.to.slice(0, 12)} files=${elig.deltaFiles.length} stale=${elig.stale.files.length}`
         : `reason=${JSON.stringify(elig.reason)}`
     say(
       `[kovo-dispatch] KERNEL_REVIEW_DELTA_ELIGIBILITY job=${job.stream} pass=${elig.pass} ${why}`,

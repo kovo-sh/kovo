@@ -132,8 +132,6 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'model',
   'mode',
   'kernelReview',
-  'syncKernelReview',
-  'syncKernelReviewReason',
   'emergency', // repeat-patch tripwire; systemicRedesign is a host path, never relayed
   'emergencyRef',
   'allowKernel',

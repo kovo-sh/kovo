@@ -2,12 +2,12 @@
 /**
  * The newest `main` commit that could be released, and what blocks the current one (FASTER-RELEASES a).
  *
- * A release needs two checks to pass at once: no open kernel post-review at the commit (`check-kernel-review.ts
- * --fail-on-pending`) and a clean post-merge review ledger (`check-post-merge-review.mts --fail-on-open`). Nobody looked
- * until a release was asked for, so 22 ids piled up unseen (2026-12-29). This reads both authorities for the `main` tip
- * and never decides anything itself: a release still runs the two checks.
+ * A release needs a clean post-merge review ledger (`check-post-merge-review.mts --fail-on-open`). Nobody looked until a
+ * release was asked for, so blockers piled up unseen (2026-12-29). This reads that ledger for the `main` tip and never
+ * decides anything itself: a release still runs the check. Kernel changes are reviewed before they land and leave nothing
+ * open here.
  *
- * `releaseBlockers`: every reason the tip fails them, plus `unreviewed_head` (no range review row for this tip yet: a
+ * `releaseBlockers`: every reason the tip fails it, plus `unreviewed_head` (no range review row for this tip yet: a
  * landing publishes the tip a moment before it ledgers the review, and that gap must not read as clean).
  * `nextReadiness`: the record after one evaluation. `newest` moves only to a tip without blockers and otherwise keeps the
  * last one, with the time it was first seen releasable.
@@ -15,8 +15,7 @@
  * The record `<gate state>/release-readiness.json` is written by the standing consumer's one watcher
  * (`startReleaseReadinessWatch`). Every change of the answer writes the ledger: a landing ledgers its range review or
  * skip, a review its verdict, a P0 its close. So the watch on that one file sees them all, with no timer, and its child
- * process costs a landing nothing. `merge-queue-daemon.mjs --status` prints the record; the stall watchdog reads its open
- * kernel ids.
+ * process costs a landing nothing. `merge-queue-daemon.mjs --status` prints the record.
  *
  *   node scripts/lib/release-readiness.mts [--json] [--root <repo>] [--state-dir <dir>]   evaluate now, write nothing
  *   ... --record                                                                          evaluate now and write
@@ -32,7 +31,6 @@ import { writeFileAtomic } from './atomic-write.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { gateGitProbe, gateGitRead } from './gate-git.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { type PostReviewScanResult, scanPostReviewWindow } from './kernel-post-review-scan.ts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
   type LedgerRecord,
@@ -48,18 +46,10 @@ const STALE_MS = 24 * 60 * 60_000
 
 /** One reason the tip cannot be released now. */
 export type ReleaseBlocker =
-  /** `since`: when its pending commit was made. */
-  | {
-      readonly kind: 'kernel_review'
-      readonly id: string
-      readonly commit: string
-      readonly since: string
-    }
   | { readonly kind: 'post_merge_p0'; readonly id: string }
   | { readonly kind: 'review_error'; readonly id: string }
   | { readonly kind: 'review_pending'; readonly id: string }
   | { readonly kind: 'ledger_malformed'; readonly lines: number }
-  | { readonly kind: 'kernel_scan_failed'; readonly detail: string }
   | { readonly kind: 'unreviewed_head'; readonly sha: string }
 
 interface Releasable {
@@ -76,10 +66,9 @@ export interface ReleaseReadiness {
   readonly newest: Releasable | null
 }
 
-/** Every blocker of `main`, from the two release checks' own scans. Pure. */
+/** Every blocker of `main`, from the release check's own scan. Pure. */
 export function releaseBlockers(o: {
   readonly main: string
-  readonly kernel: Pick<PostReviewScanResult, 'open' | 'violations'>
   readonly ledger: Pick<
     ReturnType<typeof scanLedger>,
     'openP0' | 'reviewErrors' | 'pending' | 'malformed'
@@ -90,16 +79,6 @@ export function releaseBlockers(o: {
     r => 'reviewId' in r && r.reviewId.startsWith('rv-') && 'head' in r && r.head === o.main,
   )
   return [
-    ...o.kernel.violations.map(detail => ({ kind: 'kernel_scan_failed', detail }) as const),
-    ...o.kernel.open.map(
-      e =>
-        ({
-          kind: 'kernel_review',
-          id: e.reviewId,
-          commit: e.commit,
-          since: e.committedAt,
-        }) as const,
-    ),
     ...o.ledger.openP0.map(f => ({ kind: 'post_merge_p0', id: f.id }) as const),
     ...o.ledger.reviewErrors.map(r => ({ kind: 'review_error', id: r.reviewId }) as const),
     ...o.ledger.pending.map(r => ({ kind: 'review_pending', id: r.reviewId }) as const),
@@ -139,14 +118,10 @@ export function readReleaseReadiness(stateDir: string): ReleaseReadiness | null 
 export function evaluateReleaseReadiness(repo: string, stateDir: string): ReleaseReadiness {
   const tip = () => gateGitRead(repo, ['rev-parse', '--verify', 'refs/heads/main^{commit}']).trim()
   const main = tip()
-  // The kernel scan reads HEAD, as the release preflight does in its own checkout.
-  if (gateGitRead(repo, ['rev-parse', '--verify', 'HEAD^{commit}']).trim() !== main)
-    throw new Error(`${repo} is not on main`)
   const file = ledgerPath(stateDir)
   const read = readLedger(file)
   const blockers = releaseBlockers({
     main,
-    kernel: scanPostReviewWindow({ rootDir: repo }),
     ledger: scanLedger(file, read),
     records: read.records,
   })
@@ -160,29 +135,24 @@ const ago = (iso: string, nowMs: number): string => {
   return min < 60 ? `${min}m` : `${Math.floor(min / 60)}h${min % 60}m`
 }
 
-/** `kernel_review=2(oldest=5h1m r305-a,r305-b) post_merge_p0=pmr-1`, one part per kind present. */
-function blockerText(blockers: readonly ReleaseBlocker[], nowMs: number): string {
+/** `review_error=1(rv-1) post_merge_p0=2(pmr-1,pmr-2)`, one part per kind present. */
+function blockerText(blockers: readonly ReleaseBlocker[]): string {
   const text = (kind: ReleaseBlocker['kind'], of: readonly ReleaseBlocker[]): string => {
     const names = of.map(b => {
       switch (b.kind) {
-        case 'kernel_review':
         case 'post_merge_p0':
         case 'review_error':
         case 'review_pending':
           return b.id
         case 'ledger_malformed':
           return `${b.lines} line(s)`
-        case 'kernel_scan_failed':
-          return b.detail
         case 'unreviewed_head':
           return b.sha.slice(0, 10)
         default:
           return assertNever(b)
       }
     })
-    const since = of.flatMap(b => (b.kind === 'kernel_review' ? [b.since] : [])).sort()[0]
-    const oldest = since === undefined ? '' : `oldest=${ago(since, nowMs)} `
-    return `${kind}=${of.length}(${oldest}${names.join(',')})`
+    return `${kind}=${of.length}(${names.join(',')})`
   }
   return [...Map.groupBy(blockers, b => b.kind)].map(([k, of]) => text(k, of)).join(' ')
 }
@@ -208,8 +178,7 @@ export function releaseReadinessLine(
       ? 'newest=-'
       : `newest=${newest.sha.slice(0, 10)} seen=${ago(newest.at, nowMs)}_ago behind=${behind ?? '?'}`
   const stale = blockers.length > 0 && newest !== null && nowMs - Date.parse(newest.at) >= STALE_MS
-  const now =
-    blockers.length === 0 ? 'now=releasable' : `now=blocked ${blockerText(blockers, nowMs)}`
+  const now = blockers.length === 0 ? 'now=releasable' : `now=blocked ${blockerText(blockers)}`
   return `${label}${stale ? 'STALE ' : ''}${last} ${now} checked=${ago(r.checkedAt, nowMs)}_ago`
 }
 

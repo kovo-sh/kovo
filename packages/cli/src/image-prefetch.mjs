@@ -13,6 +13,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
+import { outsideFetch } from './outside-request.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { knownAmount } from './terminal-progress.mjs'
 
@@ -426,6 +427,6 @@ export async function loadPrefetchedImages({ home, images, docker, load, now, on
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await runImagePrefetch({ fetch: globalThis.fetch, now: Date.now }, JSON.parse(process.argv[2] ?? '{}'))
+  await runImagePrefetch({ fetch: outsideFetch, now: Date.now }, JSON.parse(process.argv[2] ?? '{}'))
   process.exit(0)
 }

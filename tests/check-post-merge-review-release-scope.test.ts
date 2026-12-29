@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
+import { scanLedger } from '../scripts/check-post-merge-review.mts'
 import type { FindingRecord, LedgerRecord } from '../scripts/lib/post-merge-review-ledger.mts'
 
 const CLI = resolve(import.meta.dirname, '..', 'scripts/check-post-merge-review.mts')
@@ -102,6 +103,46 @@ test('without --commit every open P0 blocks, and the output names no release sco
   const { code, json } = f.check()
   assert.deepEqual([code, json.ok, json.openP0Count], [1, false, 2])
   assert.ok(!('releaseScope' in json))
+})
+
+test('a missing or unreadable ledger never passes, and the output names its path', t => {
+  const f = fixture(t)
+  const fails = (why: RegExp, ...args: string[]) => {
+    const { code, json, stderr } = f.check(...args)
+    assert.deepEqual([code, json.ok], [1, false], stderr)
+    for (const text of [json.error, stderr]) {
+      assert.match(text, why)
+      assert.doesNotMatch(text, /\n {4}at /, 'one line, no stack')
+    }
+  }
+  const modes = [[], ['--snapshot-pending-wait'], ['--commit', f.release], ['--list-open']]
+  for (const mode of modes) fails(new RegExp(`${f.ledger} does not exist`), ...mode)
+  const typo = join(f.dir, 'reviews.jsonl')
+  f.file(p0('after-cut', f.m[3], f.m[4]))
+  fails(new RegExp(`${typo} does not exist`), '--ledger', typo)
+  for (const mode of modes) fails(new RegExp(`${f.dir} cannot be read`), '--ledger', f.dir, ...mode)
+  assert.throws(() => scanLedger(typo), /does not exist/)
+  writeFileSync(typo, '')
+  assert.equal(f.check('--ledger', typo).code, 0, 'a ledger that is there and holds nothing passes')
+})
+
+test('--dry-run is a usage error in every mode that would run for real, and nothing is written', t => {
+  const f = fixture(t)
+  f.file(p0('open', f.m[3], f.m[4]))
+  const before = readFileSync(f.ledger, 'utf8')
+  const run = (...args: string[]) =>
+    f.checkWith({ KOVO_POST_MERGE_P0_AUTODISPATCH: '0' }, f.repo, ...args)
+  const close = ['--close', 'open', '--by', f.m[4]]
+  for (const mode of [close, ['--dispatch-open'], ['--fail-on-open'], ['--list-open']]) {
+    const { code, json, stderr } = run(...mode, '--dry-run')
+    assert.deepEqual([code, json], [2, null], stderr)
+    assert.match(stderr, /--dry-run requires --replay-errors/)
+    assert.equal(readFileSync(f.ledger, 'utf8'), before)
+  }
+  assert.equal(run('--replay-errors', '--dry-run').json.dryRun, true, 'the one mode that has it')
+  assert.equal(readFileSync(f.ledger, 'utf8'), before)
+  assert.equal(run(...close).code, 0, 'and --close without it closes')
+  assert.notEqual(readFileSync(f.ledger, 'utf8'), before)
 })
 
 test('a P0 whose reviewed range is outside the release is excluded and reported', t => {
