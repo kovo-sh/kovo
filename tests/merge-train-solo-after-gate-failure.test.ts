@@ -504,3 +504,40 @@ test('one ticket no node checked shares a batch as its only rider; a second one 
   assert.deepEqual(solo({ preEnqueue: noVerdict }), ['agents/x'])
   assert.deepEqual(solo({ preEnqueue: neverRan, requeues: REARMED }), ['agents/x'])
 })
+
+test('a critical ticket left queued is never passed by a normal rider', t => {
+  const neverRan = { kind: 'unverified', diagnostic: 'unplaced pool_saturated' }
+  const noVerdict = { kind: 'unverified', diagnostic: 'timeout pre-enqueue fanout: timed out' }
+  const priority = 'critical'
+  const f = queueOf(t, [
+    { branch: 'agents/v' },
+    { branch: 'agents/u1', priority, preEnqueue: neverRan },
+    { branch: 'agents/u2', priority, preEnqueue: neverRan },
+  ])
+  const c = claim(f)
+  assert.deepEqual(c.branches, ['agents/u1'], c.lines.join(''))
+  assert.ok(
+    c.lines.some(l => l.includes('branches=agents/u2 reasons=second_never_checked ')),
+    c.lines.join(''),
+  )
+  assert.equal(stateOf(f.file, 'agents/v'), 'queued')
+  // The left critical ticket leads the next claim, and the normal one rides with it.
+  assert.deepEqual(claim(f).branches, ['agents/u2', 'agents/v'])
+
+  // A check that ran to no verdict is left queued behind a critical lead too: same order. Checked criticals still group.
+  const hung = queueOf(t, [
+    { branch: 'agents/v' },
+    { branch: 'agents/c1', priority },
+    { branch: 'agents/hung', priority, preEnqueue: noVerdict },
+    { branch: 'agents/c2', priority },
+  ])
+  assert.deepEqual(claim(hung).branches, ['agents/c1', 'agents/c2'])
+  assert.deepEqual(claim(hung).branches, ['agents/hung'])
+  assert.deepEqual(claim(hung).branches, ['agents/v'])
+
+  // One unchecked critical ticket alone, or a normal ticket left queued, holds no rider.
+  const one = [{ branch: 'agents/u1', priority, preEnqueue: neverRan }, { branch: 'agents/v' }]
+  assert.deepEqual(claim(queueOf(t, one)).branches, ['agents/u1', 'agents/v'])
+  const normalLeft = [...one, { branch: 'agents/u3', preEnqueue: neverRan }]
+  assert.deepEqual(claim(queueOf(t, normalLeft)).branches, ['agents/u1', 'agents/v'])
+})
