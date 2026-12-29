@@ -234,6 +234,11 @@ export class SecretMatcher {
     return applySpans(text, this.collectSpans(text))
   }
 
+  /** The places {@link redact} replaces, in order. */
+  spans(text: string): readonly MatchSpan[] {
+    return acceptedSpans(text, this.collectSpans(text))
+  }
+
   /**
    * Redaction entry for previews. `clipped` says whether `text` was cut from a longer source: a secret straddling
    * that cut never matches as a whole needle, so on clipped text any non-empty tail that is a prefix of a needle is
@@ -392,20 +397,21 @@ export class SecretMatcher {
 /** Replaces the longest non-overlapping candidate spans of `text` with their placeholders. */
 function applySpans(text: string, candidates: MatchSpan[]): string {
   if (candidates.length === 0) return text
-  if (candidates.length === 1) {
-    const c = candidates[0]!
-    return text.slice(0, c.start) + c.placeholder + text.slice(c.end)
-  }
-  candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start)
-  const accepted = selectNonOverlappingSpans(candidates, text.length)
   const parts: string[] = []
   let cursor = 0
-  for (const span of accepted) {
+  for (const span of acceptedSpans(text, candidates)) {
     parts.push(text.slice(cursor, span.start), span.placeholder)
     cursor = span.end
   }
   parts.push(text.slice(cursor))
   return parts.join('')
+}
+
+/** The longest non-overlapping candidates, in the order of the text. */
+function acceptedSpans(text: string, candidates: MatchSpan[]): MatchSpan[] {
+  if (candidates.length < 2) return candidates
+  candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start)
+  return selectNonOverlappingSpans(candidates, text.length)
 }
 
 function selectNonOverlappingSpans(

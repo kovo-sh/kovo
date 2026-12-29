@@ -8,16 +8,11 @@
  * @landing-docker-images node:24-bookworm-slim postgres:16-alpine redis:7-alpine
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { LabCopyAnswer } from '../src/domain/lab-copies.ts'
-import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import {
-  EGRESS_PROGRAM,
-  NODE,
   Rig,
-  SOCKET,
   docker,
   expectKind,
   inspect,
@@ -56,25 +51,7 @@ describe('the lab copy gate with Postgres', { skip }, () => {
   const freezeOf = (lab: string): Promise<LabCopyAnswer> => rig.ask({ kind: 'freeze', lab })
   const kind = async (answer: Promise<LabCopyAnswer>): Promise<string> => (await answer).kind
 
-  /** A gate of the same code in this process, with a state and a record of its own. */
-  const gateHere = (
-    name: string,
-    record: string,
-    freeMemory: () => number,
-    freeDisk = (): number => Infinity,
-  ) => {
-    const dir = join(rig.root, name)
-    mkdirSync(dir)
-    const recordFile = join(dir, 'labs.json')
-    writeFileSync(recordFile, record)
-    const gate = new LabCopyGate({
-      ...{ socketPath: SOCKET, recordFile, stateDir: dir, helperImage: NODE },
-      ...{ reachNetwork: rig.reachNetwork, egressProgram: readFileSync(EGRESS_PROGRAM, 'utf8') },
-      ...{ freeMemory, freeDisk, log: () => {} },
-    })
-    const never = new AbortController().signal
-    return (request: unknown) => gate.answer(JSON.stringify(request), never, () => {})
-  }
+  const gateHere = (...how: Parameters<Rig['gateHere']>) => rig.gateHere(...how)
 
   test('an app with Postgres: copied, changed, read and removed', async t => {
     const app = [...POSTGRES_LAB.app, '--env', 'CACHE=/tmp/own.db']

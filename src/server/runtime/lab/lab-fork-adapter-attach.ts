@@ -177,7 +177,7 @@ export class AttachLabForks {
 
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
-    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs)
+    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs, deps.supervisor.stateDir)
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {

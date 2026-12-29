@@ -203,7 +203,7 @@ async function bootAndReport(ctx, input) {
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
   const repo = resolve(ctx.cwd, input.repo)
-  const at = { home: input.home, repo, labFile: resolve(repo, input.composeFile), otherFolder: /** @type {const} */ ('start') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
@@ -239,7 +239,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(engine, labProjectName(repo))) })
   const repo = resolve(ctx.cwd, input.repo)
   const outside = await labFilesOutside(repo, input.composeFile)
-  if (outside !== null) return refuse(failed('validate', 'compose_file', [], outside))
+  if (outside !== null) {
+    const result = failed('validate', 'compose_file', [], outside)
+    // A path to no file is a slip, and says nothing about the lab that runs.
+    return existsSync(resolve(repo, input.composeFile)) ? refuse(result) : result
+  }
   const files = await writeLabFiles(ctx, input, secrets)
   if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
   if (files.kind !== 'written') return files
@@ -373,7 +377,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
-  const place = { root: labRoot, hostRoot: repoDir, platform: process.platform }
+  const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }
   const mounted = await mountAppPaths(engine, held, {
     home: input.home, project, model, override: recorded, composeFile: shown, place, onDownload,
   })
@@ -410,7 +414,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
   // Waiting for a private copy to end uses up none of the lab's time.
   deadline += ctx.now() - outAt
-  const begun = await beginStart(engine, input.home, project, repo)
+  const begun = await beginStart(engine, input.home, project, repo, shown)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
@@ -586,7 +590,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
-  const restore = { args: base, override: recorded, service, network: network.name, alias, root: labRoot, composeFile: shown }
+  const seen = { root: labRoot, copied: place.copied, composeFile: shown }
+  const restore = { args: base, override: recorded, service, network: network.name, alias, ...seen }
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.

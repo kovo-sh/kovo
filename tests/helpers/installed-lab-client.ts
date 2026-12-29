@@ -23,6 +23,8 @@ export interface Ready {
 }
 
 export interface Server {
+  /** What a server does first: it has the gate remove what a dead one left, and does not wait for that. */
+  start(): Promise<unknown>
   ready(): Promise<Ready>
   prove(): Promise<Proved>
   /** Spends ten in a copy through a page's proxy: what the page shows, and the lab itself. */
@@ -67,6 +69,7 @@ export function startDriver(t: TestContext, args: readonly string[]): Server {
     return answer
   }
   return {
+    start: () => ask('start'),
     ready: () => ask('ready'),
     prove: () => ask('prove'),
     page: () => ask('page'),

@@ -70,9 +70,10 @@ const SHM_DIR = '/dev/shm'
 export function sqliteRootsOf({ workdir, mounts, ram }: ContainerPlaces): readonly string[] {
   const roots = new Set<string>()
   for (const m of mounts)
-    if (m.writable && m.destination.startsWith('/')) roots.add(posix.normalize(m.destination))
+    if (m.writable && m.destination.startsWith('/')) roots.add(posix.resolve(m.destination))
   for (const target of ram.tmpfs) if (target.startsWith('/')) roots.add(posix.resolve(target))
-  if (workdir !== '/') roots.add(posix.normalize(workdir))
+  // An image may name it with a slash at its end, and every folder is compared without one.
+  roots.add(posix.resolve('/', workdir))
   roots.delete('/')
   if (roots.size > 0 && ram.shm === 'mounted') roots.add(SHM_DIR)
   return [...roots].sort()

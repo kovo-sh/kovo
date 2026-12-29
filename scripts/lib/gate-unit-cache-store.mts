@@ -360,6 +360,15 @@ export function gateUnitCustodyDir(env: NodeJS.ProcessEnv): string {
     : join(resolveKovoStateDir(env), 'gate-unit-cache')
 }
 
+/** `dir` resolved, refused (throws) at or under `repoDir`: host custody never lives where a checkout can write it. */
+export function custodyOutsideRepo(dir: string, repoDir: string): string {
+  const custody = resolve(dir)
+  const rel = relative(resolve(repoDir), custody)
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)))
+    throw new Error(`gate-unit-cache-store: custody dir ${custody} is inside the repo ${repoDir}`)
+  return custody
+}
+
 /** Load (or create once, exclusively) the mode-0o600 HMAC key; a group/other-accessible key fails closed. */
 function custodyKey(dir: string): Buffer {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -389,7 +398,7 @@ function custodyKey(dir: string): Buffer {
 }
 
 /** tmp (`<name>.<ownerTag>.<hex>.tmp`) + rename; a failed write removes its tmp. */
-function writeAtomic(path: string, text: string, mode: number): void {
+export function writeAtomic(path: string, text: string, mode: number): void {
   const tmp = `${path}.${ownerTag()}.${randomBytes(4).toString('hex')}.tmp`
   try {
     writeFileSync(tmp, text, { mode })
@@ -449,10 +458,7 @@ export function openCoordinatorStore(o: {
   readonly repoDir: string
   readonly log: (line: string) => void
 }): CoordinatorStore {
-  const custody = resolve(gateUnitCustodyDir(o.env))
-  const rel = relative(resolve(o.repoDir), custody)
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)))
-    throw new Error(`gate-unit-cache-store: custody dir ${custody} is inside the repo ${o.repoDir}`)
+  const custody = custodyOutsideRepo(gateUnitCustodyDir(o.env), o.repoDir)
   const key = custodyKey(custody)
   const ledger = join(custody, 'dispatch')
   const root = gateUnitStoreRoot(o.env)

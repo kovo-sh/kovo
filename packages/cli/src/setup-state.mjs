@@ -59,7 +59,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {({kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string})
  *   & {cwd:string}} NamedApp the app an `--app-*` option named; `cwd`: the folder that call ran in
- * @typedef {'restore'|'boot'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`
+ * @typedef {'restore'|'boot'|'stopped'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`;
+ *   `stopped`: the user stopped it, so that is for them to say
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,

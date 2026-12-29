@@ -13,7 +13,8 @@
  *   - A gate that restarted knows none of its copies any more. The next checkout freezes the lab again: another `S_0`,
  *     attested anew. A run that had copies once is never told that its lab has none for good.
  *   - End: the frozen data goes with everything made from it, then what an unanswered request may have left, unless another
- *     run uses the lab.
+ *     run uses the lab. What a server that died holds is written down, and the next one that starts has it removed
+ *     (`lab-copy-ledger.ts`).
  */
 import { channel } from 'node:diagnostics_channel'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -31,6 +32,7 @@ import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts
 import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
 import { askLabCopyGate, LabCopyGateAway } from './lab-copy-gate-client.ts'
+import { LabCopyLedger } from './lab-copy-ledger.ts'
 import type { LabForkOutcome, LabForkPort, LaunchedForkUniverse } from './lab-fork-coordinator.ts'
 import { hold, openForkLifetime } from './lab-fork-lifetime.ts'
 import { LabForkPool } from './lab-fork-pool.ts'
@@ -101,6 +103,7 @@ class FrozenLab {
   /** Whether the run had copies before: then a refusal is a fault of the moment. */
   readonly #hadCopies: boolean
   readonly #onForkable: () => void
+  readonly #ledger: LabCopyLedger
   #frozen: FrozenId | null = null
   #originals: readonly AppAnswers[] = []
   /** The copy the start compared, until a checkout or the end takes it. */
@@ -115,12 +118,14 @@ class FrozenLab {
     appWaitMs: number,
     hadCopies: boolean,
     onForkable: () => void,
+    ledger: LabCopyLedger,
   ) {
     this.#runId = runId
     this.#at = at
     this.#appWaitMs = appWaitMs
     this.#hadCopies = hadCopies
     this.#onForkable = onForkable
+    this.#ledger = ledger
     const key = { id: at.lab }
     this.pool = new LabForkPool({
       label: 'lab copy',
@@ -229,6 +234,7 @@ class FrozenLab {
     if (answer.kind === 'data_locked') return { kind: 'locked', reason: answer.reason }
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
+    this.#ledger.holds(this.#at.gate, answer.frozen)
     if (answer.startsEmpty.length > 0)
       console.warn(
         `[lab] copies of ${this.#at.lab} start without what its app keeps only in memory, in ` +
@@ -238,6 +244,11 @@ class FrozenLab {
       console.warn(
         `[lab] of the SQLite files of ${this.#at.lab}, Kovo takes these for no data of its app: ` +
           JSON.stringify(answer.leftOut),
+      )
+    if (answer.notChecked.length > 0)
+      console.warn(
+        `[lab] SQLite could not check these databases of ${this.#at.lab}, so nobody knows whether they are whole: ` +
+          JSON.stringify(answer.notChecked),
       )
     this.#originals = [before, await this.#readOriginal(signal)]
     return this.#make(answer.frozen, signal)
@@ -403,6 +414,7 @@ class FrozenLab {
     if (this.#frozen === null) return
     const failure = await this.#removed({ kind: 'frozen', frozen: this.#frozen })
     if (failure !== null) throw new Error(failure)
+    this.#ledger.gone(this.#frozen)
     this.#frozen = null
   }
 
@@ -418,6 +430,7 @@ class RunLabCopies {
   readonly #runId: string
   readonly #at: InstalledLab
   readonly #appWaitMs: number
+  readonly #ledger: LabCopyLedger
   readonly #ending = new Set<Promise<void>>()
   readonly #faults: unknown[] = []
   #now: FrozenLab
@@ -427,10 +440,11 @@ class RunLabCopies {
   /** What a prewarm keeps a copy ready for. */
   #standby: AbortSignal = AbortSignal.abort()
 
-  constructor(runId: string, at: InstalledLab, appWaitMs: number) {
+  constructor(runId: string, at: InstalledLab, appWaitMs: number, ledger: LabCopyLedger) {
     this.#runId = runId
     this.#at = at
     this.#appWaitMs = appWaitMs
+    this.#ledger = ledger
     this.#now = this.#fresh()
   }
 
@@ -440,7 +454,10 @@ class RunLabCopies {
 
   #fresh(): FrozenLab {
     const onForkable = (): void => void (this.#hadCopies = true)
-    return new FrozenLab(this.#runId, this.#at, this.#appWaitMs, this.#hadCopies, onForkable)
+    return new FrozenLab(
+      ...([this.#runId, this.#at, this.#appWaitMs] as const),
+      ...([this.#hadCopies, onForkable, this.#ledger] as const),
+    )
   }
 
   /** The freeze to ask now: a new one once the gate forgot the last. */
@@ -505,16 +522,20 @@ class RunLabCopies {
 export class InstalledLabCopies {
   /** How long the app of a copy may take to answer: the ceiling every fork's health wait has. */
   readonly #appWaitMs: number
+  readonly #ledger: LabCopyLedger
   readonly #runs = new Map<string, RunLabCopies>()
 
-  constructor(appWaitMs: number) {
+  /** `stateDir`: where the server writes down what it holds at a gate. */
+  constructor(appWaitMs: number, stateDir: string) {
     this.#appWaitMs = appWaitMs
+    this.#ledger = new LabCopyLedger(stateDir)
   }
 
   /** The run's port on `at`. Nothing is asked of the gate before the port is used. */
   portFor(runId: string, at: InstalledLab): LabForkPort {
     const run = (): RunLabCopies => {
-      const known = this.#runs.get(runId) ?? new RunLabCopies(runId, at, this.#appWaitMs)
+      const known =
+        this.#runs.get(runId) ?? new RunLabCopies(runId, at, this.#appWaitMs, this.#ledger)
       this.#runs.set(runId, known)
       return known
     }

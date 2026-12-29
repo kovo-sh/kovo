@@ -94,7 +94,7 @@ export async function fakeLabCopyGate(
       case 'freeze': {
         const mine = id(isFrozenId)
         frozen.set(mine, data)
-        const none = { startsEmpty: [], leftOut: [] }
+        const none = { startsEmpty: [], leftOut: [], notChecked: [] }
         return { kind: 'frozen', frozen: mine, pausedMs: 1, copiedBytes: 1, ...none }
       }
       case 'copy': {

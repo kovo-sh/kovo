@@ -164,8 +164,8 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   if (record.restore !== null && (await lostSeededData(engine, repo, record.restore)))
     return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   if (record.restore !== null) {
-    const { root, override } = record.restore
-    const place = { root, hostRoot: resolve(repo), platform: process.platform }
+    const { root, copied, override } = record.restore
+    const place = { root, hostRoot: resolve(repo), platform: process.platform, copied }
     const services = Object.keys(readOverride(override).services ?? {})
     if (await mountsAsBefore(engine, { home, project: labProjectName(repo), services, place }))
       return { kind: 'down', reason: "An older Kovo started the lab, and this one mounts the app's folders in another way." }
@@ -223,9 +223,7 @@ export async function labRestore(ctx, input) {
   const project = labProjectName(input.repo)
   await dropEndedStarts(ctx, input.home, project)
   const repo = resolve(input.repo)
-  const composeFile = readLabRecord(input.home, project)?.restore?.composeFile ?? null
-  const labFile = composeFile === null ? null : join(repo, composeFile)
-  const at = { home: input.home, repo, labFile, otherFolder: /** @type {const} */ ('refuse') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('refuse') }
   try {
     const { result } = await blamingDeadEngine(input.engine, engine =>
       startApart(ctx, { ...at, engine }, ({ reason, fixes }) =>
@@ -295,11 +293,13 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const inRepo = path => engineJoin(spec.root, path.split('/'))
   const stack = recordsSupabase(spec.override, supabase, { origin: record.origin, inRepo })
   if (stack.kind === 'changed') return fail('validate', 'compose_file', [], `${stack.what} ${REBOOT}.`)
+  let { copied } = spec
   if (copyDue) {
     const source = await input.labSource()
     if (source.kind === 'blocked')
       return { ...fail('start', 'kovo', [], redactText(source.reason)), fixes: normalizeRemediation(source.remediation) }
     clearCopyDue(input.home, project)
+    copied = source.kind !== 'host'
   }
   const hostRoot = resolve(input.repo)
   const bound = { repo: hostRoot, project, args: spec.args, env }
@@ -354,7 +354,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
-  const place = { root: spec.root, hostRoot, platform: process.platform }
+  const place = { root: spec.root, hostRoot, platform: process.platform, copied }
   const mounted = await mountAppPaths(engine, held, {
     home: input.home, project, model, override: current, composeFile: spec.composeFile, place, onDownload: onHelperDownload,
   })
@@ -409,7 +409,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // From here on containers change: until the lab is ready again nobody copies it.
   const uncopied = await takeLabOut(engine, input.home, project)
   if (uncopied.kind === 'held') return fail('start', 'kovo', [], uncopied.reason)
-  const begun = await beginStart(engine, input.home, project, hostRoot)
+  const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS

@@ -4,12 +4,14 @@
 //                              all of `<kovoHome>`, once it has read which folders to name
 //   <project>.stopped-by-down  `kovo down` stopped this running lab; the next start of Kovo brings it back. It holds the app
 //                              folder, or nothing when Kovo does not know it
+//   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a
+//                              start begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` stopped this lab and kept it; setup restores it once its app is
 //                              chosen again. It holds when the lab last booted, or nothing when Kovo does not know that:
 //                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
 //                              replaces the lab
-//   <project>.started-in     which folder the lab was last started with: its path can lead to another one later. A lab that an older
-//                              Kovo started has none until its next start
+//   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
+//                              later. A lab that an older Kovo started has none, or one without the lab file, until its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +20,7 @@ import { readLabRecord } from './lab-record.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
+const STOPPED_BY_USER = '.stopped-by-user'
 const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
@@ -57,6 +60,18 @@ export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(
 
 /** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
+
+/** Call before the stop, so that nothing brings back a lab whose stop ended halfway. @param {string} home @param {string} project */
+export function markStoppedByUser(home, project) {
+  writeFileDurable(file(home, `${project}${STOPPED_BY_USER}`), '', 0o600)
+  clearStoppedByDown(home, project)
+}
+
+/** Somebody asked for the lab again. @param {string} home @param {string} project */
+export const clearStoppedByUser = (home, project) => rmSync(file(home, `${project}${STOPPED_BY_USER}`), { force: true })
+
+/** Did `kovo lab stop` stop this lab, and nobody start it since? @param {string} home @param {string} project */
+export const isStoppedByUser = (home, project) => existsSync(file(home, `${project}${STOPPED_BY_USER}`))
 
 /** Is there a record that says how to start this lab again? @param {string} home @param {string} project */
 export function isRestorable(home, project) {
@@ -111,10 +126,23 @@ function folderMark(repo) {
   return { file: at.ino === 0n ? null : String(at.ino), born: isKnown ? String(at.birthtimeNs) : null }
 }
 
-/** The lab starts with the folder that is at `repo` now. @param {string} home @param {string} project @param {string} repo */
-export function recordStartFolder(home, project, repo) {
+/**
+ * The lab starts with the folder that is at `repo` now. @param {string} home @param {string} project @param {string} repo
+ * @param {string} labFile relative to it
+ */
+export function recordStart(home, project, repo, labFile) {
   const mark = folderMark(repo)
-  if (typeof mark !== 'string') writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify(mark), 0o600)
+  if (typeof mark !== 'string') writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, labFile }), 0o600)
+}
+
+/**
+ * The lab file that the lab was last started with, relative to its folder; null when nobody started it, or Kovo does not know the file.
+ * @param {string} home @param {string} project @returns {string | null}
+ */
+export function startedLabFile(home, project) {
+  const path = file(home, `${project}${STARTED_IN}`)
+  const started = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+  return started.labFile ?? readLabRecord(home, project)?.restore?.composeFile ?? null
 }
 
 /** Was this lab started, and not removed since? @param {string} home @param {string} project */
@@ -135,7 +163,7 @@ export function hasOtherFolder(home, project, repo) {
 
 /** `kovo lab down` removed the lab's containers. @param {string} home @param {string} project */
 export function forgetStart(home, project) {
-  for (const ending of [STARTED_IN, RESTARTS]) rmSync(file(home, `${project}${ending}`), { force: true })
+  for (const ending of [STARTED_IN, RESTARTS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
 }
 
 /** @param {string} home @param {string} project @returns {Record<string, string>} policy by container id */

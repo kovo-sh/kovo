@@ -5,6 +5,7 @@ import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
@@ -113,6 +114,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
+    // It runs although `kovo lab stop` was the last word: from now on it is wanted again. Any other start says so itself.
+    if (standing !== null) clearStoppedByUser(home, labProjectName(repo))
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null
       ? { kind: /** @type {const} */ ('finished'), result: standing }
@@ -164,7 +167,10 @@ export async function cmdLabStop(ctx, flags, overrides = {}) {
     const emit = labScopedEmit(plainEmit, lab)
     const project = labProjectName(repo)
     const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
+      if (wasStarted(home, project)) markStoppedByUser(home, project)
       const stop = await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+      // Its first boot was under way, and may have got further meanwhile.
+      if (stop.kind === 'stopped') markStoppedByUser(home, project)
       await dropEndedStarts(ctx, home, project)
       return stop
     })
@@ -176,9 +182,10 @@ export async function cmdLabStop(ctx, flags, overrides = {}) {
       const message = `Kovo could not stop the lab: ${redactText(result.reason)}${offAgain}`
       return emit('error', message, { lab: { kind: 'failed' } }, retry, warnings)
     }
+    const stays = isStoppedByUser(home, project) ? ' Nothing starts it by itself. `kovo lab boot --json` starts it again.' : ''
     const message = result.kind === 'stopped'
-      ? 'Stopped the lab. Its containers and data were kept, and nothing starts it by itself. `kovo lab boot --json` starts it again.'
-      : 'No lab was running for this app.'
+      ? `Stopped the lab. Its containers and data were kept.${stays}`
+      : `No lab was running for this app.${stays}`
     return emit('ok', `${message}${offAgain}`, { lab: { kind: result.kind } }, [], warnings)
   })
 }
