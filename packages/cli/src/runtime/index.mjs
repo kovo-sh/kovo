@@ -340,7 +340,7 @@ function inMachine(ctx, home) {
     const engine = startedEngine(home)
     return engine === null || isKovosEngine(engine)
   }
-  const sandbox = recordedSandbox(resolveHome(ctx), 0)
+  const sandbox = recordedSandbox(home, 0)
   return sandbox.kind === 'recorded' && sandbox.engine === 'vm'
 }
 

@@ -203,3 +203,37 @@ export function twoRedRig(t: TestContext, fixed: readonly string[]) {
   /** `lock`: the deps the real proof reads its re-runs from. */
   return { ...r, lock: r.deps, deps, breaksOther, fixHead, stamp, onMain, named, culpritOf }
 }
+export type TwoReds = ReturnType<typeof twoRedRig>
+
+/**
+ * A revert gate that runs both tests, and settles as merge-batch does: a pass lands and proves the lock; a red whose every
+ * test also fails on main is MAIN_RED and re-stamps the lock with those (merge-batch-main-red.mts `lockRedBase`); any other
+ * red is GATE_FAILED. `alsoFails(tip)`: a test of its own that fails there and passes on main.
+ */
+export function gating(
+  r: TwoReds,
+  alsoFails: (tip: string) => boolean = () => false,
+): RedRevertDeps {
+  const failing = (rev: string) =>
+    [TEST_FILE, OTHER].filter(f => r.git('show', `${rev}:${f}`) === 'broken')
+  return {
+    ...r.deps,
+    runMergeBatch: async (branch, sha, token) => {
+      const row = { verdict: 'reported', sha, note: '', fault: null } as const
+      const red = failing(sha)
+      if (!red.length && !alsoFails(sha)) return r.deps.runMergeBatch(branch, sha, token)
+      r.gateCalls.push(branch)
+      if (alsoFails(sha) || red.some(f => !failing('main').includes(f)))
+        return { ...row, status: 'GATE_FAILED' }
+      r.stamp(r.git('rev-parse', 'main'), red)
+      return { ...row, status: 'MAIN_RED' }
+    },
+  }
+}
+
+export const tickets = (r: TwoReds) => {
+  const q = JSON.parse(readFileSync(r.queueFile, 'utf8')) as {
+    entries: { branch: string; state: string; status?: string }[]
+  }
+  return Object.fromEntries(q.entries.map(e => [e.branch, e.status ?? e.state]))
+}

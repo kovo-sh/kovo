@@ -172,13 +172,14 @@ describe('reviewer contract', () => {
   // access helpers read before an INSUFFICIENT_EVIDENCE too, and the shared unassigned-record scope that such a route
   // does not contradict either, and the live authentication material of another principal, which needs no guarded sibling, and, in
   // the claim check alone, that an identity or setup read never exposes that material by itself, and own-account reads, and,
-  // in `system` alone, the explicitly open branch that impact, data scope and open reads honor), not
+  // in `system` alone, the explicitly open branch that impact, data scope and open reads honor, and the sibling filter the
+  // actor can clear, which restricts nobody), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '1718392f27500fb94b51f5f957336eac5f0b261e85b6eaea70a02ea1bea93675',
+      '8298207948d7a0ff498b653e05cc9ed6f110a601b5257c2954aa541dd2823f99',
       '16088a9b6e850c7f8743300e89d4d873c314c93decd0536c42f3cad18d1fcef3',
       'a413baec459437cbcf57da50046e888ea9478df93a5113296c094d611d7461e9',
     ])

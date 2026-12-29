@@ -171,6 +171,7 @@ async function prove(t: TestContext, twin: Twin, script: string, oracle = 'brows
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         v9ForkUniverse: {
           kind: 'no_lab',
           reason: 'run_no_lab_runner',

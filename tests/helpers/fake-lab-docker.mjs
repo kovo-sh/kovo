@@ -15,6 +15,13 @@ if (args[0] === 'ps') {
   const listed = c => (c.running || /^-(a|aq)$/.test(args[1])) && (ids.length === 0 || ids.includes(c.id))
   const found = all.filter(c => listed(c) && (project === undefined || c.project === project))
   console.log(found.map(c => (args.some(a => /^-a?q$/.test(a)) ? c.id : c.project + (args.some(a => a.endsWith('{{.Names}}')) ? ' ' + c.project + '-' + c.id + '-1' : ''))).join('\\n'))
+} else if (args[0] === 'container' && args[1] === 'inspect') {
+  const state = c => ({ Status: c.running ? 'running' : 'exited', ExitCode: 0, Error: '', StartedAt: '2026-01-01T00:00:00Z' })
+  for (const c of all.filter(c => args.includes(c.id)))
+    console.log(JSON.stringify({ id: c.id, policy: { Name: c.restart, MaximumRetryCount: 0 }, state: state(c) }))
+} else if (args[0] === 'update' && args[1] === '--restart') {
+  for (const c of all) if (args.includes(c.id)) c.restart = args[2]
+  save(all)
 } else if (args[0] === 'inspect' && args[2] === '{{json .Config.StopTimeout}}') {
   for (const c of all.filter(c => args.includes(c.id))) console.log(JSON.stringify(c.stopTimeout ?? null))
 } else if (args[0] === 'inspect') {

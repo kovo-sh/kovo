@@ -13,6 +13,7 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -38,6 +39,7 @@ import type {
   SurfaceCoverage,
   UnvisitedGraphTally,
 } from './seam-surface-adapter.ts'
+import { renderOpenWorkCounts, type OpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
@@ -121,11 +123,6 @@ export interface RejectSplit {
   readonly transient: number
 }
 
-/** The run's prove rejects as the Root reads them: the disposition split. */
-export interface ProveRejectFacts {
-  readonly split: RejectSplit
-}
-
 /**
  * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, and its
  * disposition split.
@@ -177,7 +174,7 @@ export class ProveRejectTally {
       .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
   }
 
-  facts(): ProveRejectFacts {
+  facts(): { readonly split: RejectSplit } {
     return { split: { ...this.split } }
   }
 }
@@ -200,6 +197,8 @@ export interface RootFooterFacts {
   /** The open leads with a verified source line on an operation answered `2xx` (`served_2xx`), every one. */
   readonly servedLeads: readonly ServedLeadRow[]
   readonly maxChildren: number
+  /** The run's first lab copy (`lab_copy`, shown only while it is being prepared). */
+  readonly labCopy: LabCopyState
   /** Spawns still admitted (`idle_worker_slots`). */
   readonly idleSlots: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
@@ -358,11 +357,31 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
         },
       ]
 
+/** `lab_copy=preparing(<N>s; ...)`: what waits for the first lab copy and what does not, elided unless one is prepared. */
+function labCopySegment(copy: LabCopyState): RootFooterSegment[] {
+  switch (copy.kind) {
+    case 'preparing': {
+      const waits = 'kovo-run waits for it, spawn_worker and source reading do not'
+      return [{ key: 'lab_copy', text: `lab_copy=preparing(${copy.elapsedSec}s; ${waits})` }]
+    }
+    case 'idle':
+      return []
+    default:
+      return assertNever(copy, 'LabCopyState')
+  }
+}
+
+/** `open_work(untried_2xx_writes=<n> ...)`: what is left to try, elided once nothing is. */
+function openWorkSegment(counts: OpenWorkCounts): RootFooterSegment[] {
+  const work = renderOpenWorkCounts(counts)
+  return work === null ? [] : [{ key: 'open_work', text: `open_work(${work})` }]
+}
+
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unproved_*`, `unsent_mutating_ops`,
- * `get_only_paths`, `unsent_allowed_methods`, `uncollected_reports`,
+ * `get_only_paths`, `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
+ * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
  * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
@@ -379,6 +398,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...labCopySegment(f.labCopy),
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
     { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
@@ -410,6 +430,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
     ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
     ...unvisitedGraph(f.surface.codeGraph),
+    ...openWorkSegment(f.surface.openWork),
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
@@ -423,30 +444,19 @@ export function renderRootFooter(f: RootFooterFacts): string {
     .join(' ')
 }
 
-/**
- * The open work beside every `wait_for_workers` delivery, one line of counts: the free slots, the code-graph directories
- * left (omitted without a graph) and the unproved operations answered `2xx` (`kovo-board open` lists the rows).
- */
-export function renderOpenWork(
-  f: Pick<RootFooterFacts, 'idleSlots'> & Pick<RouteLedgerTally, 'codeGraph' | 'unproved'>,
-): string {
-  const { crossPersona2xx, singlePersona2xx } = f.unproved.rows
-  const dirs = unvisitedGraph(f.codeGraph).filter(s => s.key === 'unvisited_graph_dirs')
-  return [
-    `idle_worker_slots=${f.idleSlots}`,
-    ...dirs.map(s => s.text),
-    `unproved_served_2xx=${crossPersona2xx.length + singlePersona2xx.length}`,
-  ].join(' ')
-}
-
 /** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */
 export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The one segment every delta repeats unchanged: the file behind the counts. */
+/**
+ * The segments every delta repeats unchanged: a lab copy still being prepared, what is left to try, while anything is,
+ * and the file behind the counts.
+ */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'lab_copy':
+    case 'open_work':
     case 'route_coverage':
       return true
     default:
@@ -460,8 +470,9 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does the `route_coverage` file
- * pointer (`standsOpen`); every other unchanged segment is stated once.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do `open_work` and the
+ * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
+ * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -477,7 +488,8 @@ export function renderRootFooterDelta(
     next.set(seg.key, seg.text)
     if (standsOpen(seg) || state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }
-  for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
+  for (const key of state.prev.keys())
+    if (key !== 'lab_copy' && !next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }
 }
 
@@ -524,12 +536,11 @@ export interface FinishFacts {
   readonly unprovedServedWrites: readonly UnprovedServedRow[]
 }
 
-/** Atomically (re)write the spill; returns the path commands read it at. */
-export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): string {
+/** Atomically (re)write the spill. */
+export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): void {
   mkdirShared(plane.hostDir)
   const json = `${JSON.stringify(facts, null, 2)}\n`
   writeFileAtomic(join(plane.hostDir, FINISH_FACTS_FILE), json, SHARED_FILE_MODE)
-  return join(plane.mountedAt, FINISH_FACTS_FILE)
 }
 
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */

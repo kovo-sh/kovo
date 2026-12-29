@@ -520,6 +520,26 @@ test('bootedLabForks forks a server DB beside SQLite private to a sidecar, recor
   await joined.h.router.disposeRun('run-fork-a')
 })
 
+test('bootedLabForks forks a server DB beside SQLite of its primary, and records that file as unobserved', async t => {
+  const own: DbConnection = { engine: 'sqlite', container: PRIMARY.id, file: '/srv/captcha.sq3' }
+  const h = await routerHarness(t, {
+    discovery: { kind: 'discovered', conns: [APP, own] },
+    template: templateOf({ DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, [], { kind: 'none' }),
+    networkModes: { [PRIMARY.id]: 'kovo-lab-runfork-0011aabb' },
+  })
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const { connections, gaps } = databasesOf(outcome.fork)
+  assert.deepEqual(
+    connections.map(({ engine }) => engine),
+    ['postgres'],
+  )
+  const detail = `sqlite@${PRIMARY.id.slice(0, 12)}: /srv/captcha.sq3`
+  assert.deepEqual(gaps, [{ permanence: 'standing', reason: 'primary_sqlite_unobserved', detail }])
+  await h.router.disposeRun('run-fork-a')
+})
+
 test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {
   for (const flavor of ['mysql', 'mariadb'] as const) {
     const my = (database: string): DbConnection => ({

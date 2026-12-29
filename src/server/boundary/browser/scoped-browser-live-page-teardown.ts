@@ -1,6 +1,6 @@
 /**
  * The ordered teardown of one live persona page lease ({@link openIsolatedLivePage}): seal the C-8 witness while the
- * page is still open, then abort the lease's in-flight hops, drop its per-lease host state, close Chromium's context
+ * page is still open, let its subframes' reads in flight finish, then abort the lease's other in-flight hops, drop its per-lease host state, close Chromium's context
  * and the loopback proxy, release the arm's jar and resolve `closed`. Every step after the seal runs even when the
  * seal or the state flush throws (the error still propagates to the closer); the seal itself is bounded by its own
  * deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`) and each close step by `BROWSER_TEARDOWN_STEP_DEADLINE_MS`
@@ -12,6 +12,8 @@ import { disposeBounded } from './browser-resource-custody.ts'
 export interface LivePageTeardownSteps {
   /** Seal the lease's execution witness while its page is still open. */
   readonly seal: () => Promise<void>
+  /** Wait for the subframe reads in flight, so each is recorded; one still pending at the step's ceiling is aborted. */
+  readonly settleReads: () => Promise<void>
   /** Abort the lease's lifetime signal (every in-flight hop of the page). */
   readonly abortLifetime: () => void
   /** Drop the lease's per-lease host state (WebSocket frame ledger flush). */
@@ -31,6 +33,7 @@ export async function tearDownLivePage(steps: LivePageTeardownSteps): Promise<vo
   try {
     await steps.seal()
   } finally {
+    await disposeBounded('live page subframe reads', steps.settleReads)
     steps.abortLifetime()
     try {
       steps.flushState()

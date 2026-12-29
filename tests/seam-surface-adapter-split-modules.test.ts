@@ -108,7 +108,19 @@ describe('surface readings', () => {
   test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = { snapshot, siblings, unplaced: [], verbsSent }
-    const tally = surfaceTallyOf({ ...reading, graph })
+    const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
+    const tally = surfaceTallyOf({ ...reading, graph, unread: { siblingDirs, dirCount: 1 } })
+    assert.deepEqual(
+      tally.unreadSiblingDirs,
+      siblingDirs.map(d => ({ ...d, served2xxRoutes: 0 })),
+      'the answered read has no handler there',
+    )
+    assert.deepEqual(tally.openWork, {
+      untriedWritesCount: 0,
+      unreadSiblingsTotal: 2,
+      unreadSiblingDirCount: 1,
+      unreadDirsCount: 1,
+    })
     assert.deepEqual(
       [tally.discovered, tally.wireSent, tally.unsent, tally.live, tally.declaredSpecOps],
       [1, 1, 1, 1, 1],
@@ -120,7 +132,7 @@ describe('surface readings', () => {
       unvisitedFiles: 2,
       indexedFiles: 5,
     })
-    assert.equal(surfaceTallyOf({ ...reading, graph: null }).codeGraph, null)
+    assert.equal(surfaceTallyOf({ ...reading, graph: null, unread: null }).codeGraph, null)
   })
 
   test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {

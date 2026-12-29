@@ -14,7 +14,7 @@ import {
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue|stop now|wrap up/
@@ -34,7 +34,6 @@ function orchestrator(f: Facts) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 3, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -45,7 +44,7 @@ function orchestrator(f: Facts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => f.spendUsd ?? 1.44,
     elapsedSec: () => 310,
     counter: name => void counters.push(name),

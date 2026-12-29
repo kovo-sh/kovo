@@ -3,7 +3,9 @@
  *
  * - the containers and the volume stay, and a restart of the engine or of another container starts none of them;
  * - control: after a plain `docker stop`, a restart of the engine starts `always` and `on-failure` again;
- * - the next start of the lab brings back the same containers, with their policies and data.
+ * - the next start of the lab brings back the same containers, with their policies and data;
+ * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app, and then a lab in a folder inside
+ *   this one's may start, which it may not after a plain `docker stop`.
  *
  * The engine that restarts is one of its own, without rights on this computer and without a network: the test starts it in namespaces
  * of its own (Linux with `dockerd`, `unshare` and a systemd user session; elsewhere that test is skipped and says so).
@@ -26,8 +28,12 @@ const { runCli }: any = await cli('cli.mjs')
 const { containerStops }: any = await cli('lab-boot-diagnostics.mjs')
 const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
 const { labProjectName }: any = await cli('lab-engine.mjs')
-const { beginStart }: any = await cli('lab-stop.mjs')
+const { rememberLabFolder }: any = await cli('lab-folders.mjs')
+const { beginStart, restLab }: any = await cli('lab-stop.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
+const { mayRunHere }: any = await cli('nested-labs.mjs')
+const { stopLeftLabs }: any = await cli('setup-app.mjs')
+const { initialSetupState }: any = await cli('setup-state.mjs')
 
 const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
 type Res = { code: number; stdout: string; stderr: string }
@@ -122,6 +128,18 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
     const { status, data } = JSON.parse(out)
     assert.deepEqual([status, data.lab], ['ok', { kind: 'stopped' }], out)
   }
+  const setupMovesOn = async () => {
+    const state = { ...initialSetupState(0), leftLabs: [repo] }
+    const deps = { restLab, labEngine: () => engine }
+    const said: string[] = []
+    const next = await stopLeftLabs(clock, home, state, deps, (text: string) => said.push(text))
+    assert.equal(next.leftLabs, undefined, said.join())
+  }
+  /** Whether a lab may start in a folder inside this one's. */
+  const innerMayStart = async () => {
+    const at = { ...clock, platform: 'linux' }
+    return (await mayRunHere(at, engine, home, join(repo, 'api'))).kind === 'free'
+  }
   const idOf = (name: string) =>
     ask('ps', '-aq', '--no-trunc', '--filter', `name=^${project}-${name}-1$`)
   const each = async (format: string) => {
@@ -187,9 +205,15 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
     await ask('stop', '-t', '0', ...Object.values<string>(ids))
     await start()
   }
-  for (const round of [1, 2]) {
-    await labStop()
+  rememberLabFolder(home, project, repo)
+  assert.equal(await innerMayStart(), false)
+  await ask('stop', '-t', '0', ...Object.values<string>(ids))
+  assert.equal(await innerMayStart(), false, 'control: a plain stop keeps the policies')
+  await start()
+  for (const [round, stop] of [labStop, setupMovesOn, labStop].entries()) {
+    await stop()
     assert.deepEqual(await running(), [])
+    assert.equal(await innerMayStart(), true)
     if (restart !== null) await engineRestarts(restart)
     await ask('restart', '-t', '0', neighbour)
     await delay(1_000)
@@ -203,7 +227,7 @@ async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
       await starts(),
       before.map(count => String(Number(count) + 1)),
     )
-    runs = round
+    runs = round + 1
   }
   const what = restart === null ? 'another container' : 'the engine and of another container'
   t.diagnostic(

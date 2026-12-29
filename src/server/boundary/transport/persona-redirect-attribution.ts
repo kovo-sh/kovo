@@ -10,8 +10,9 @@ import type { CustodyExchange } from './persona-auth-custody-types.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
+import { livenessKey } from './persona-liveness-request.ts'
 
-/** The custody's stores this reads (`personaKey\0template` keys for `okGets`). */
+/** The custody's stores this reads (`livenessKey` keys for `okGets`). */
 interface RedirectAttributionStores {
   readonly gate: PersonaLivenessGate
   readonly okGets: ReadonlyMap<string, LivenessTemplate>
@@ -27,7 +28,14 @@ export async function settleUnattributedRedirect(
   host: CustodyHost,
 ): Promise<SessionExpirySignal> {
   if (signal.expired || signal.inconclusive !== 'unattributed_redirect') return signal
-  const known = s.okGets.get(`${x.personaKey}\0${x.template}`)
+  const pk = x.personaKey
+  // The exact request when it was answered before, else the newest other query of its template not known public.
+  const known =
+    s.okGets.get(livenessKey(pk, x)) ??
+    [...s.okGets].findLast(
+      ([key, t]) =>
+        key.startsWith(`${pk}\0`) && t.template === x.template && !s.gate.isPublic(pk, t),
+    )?.[1]
   if (x.method.toUpperCase() !== 'GET' || known === undefined || !vaultCarried(x)) return signal
   const last = s.lastAliveProbeAt.get(x.personaKey)
   const interval = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs

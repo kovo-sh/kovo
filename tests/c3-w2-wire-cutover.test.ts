@@ -82,6 +82,7 @@ function workspaceOver(
     reposDir: repo,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id: string, _signal: AbortSignal, options: WorkerSessionOptions) {
         const scratchDir = options.scratchDir ?? mkdtempSync(join(dir, 'container-tmp-'))
@@ -106,9 +107,9 @@ function workspaceOver(
 
 /** `swarm-prompt-doctrine.ts` verbatim: the one scoring objective every role opens on. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
-  'one can seal the live effect (`effect_policy_open`) policy review requires: seal it once per owner role and defect, ' +
-  'even with no denial. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
+  'can seal the live effect (`effect_policy_open`) for policy review: ' +
+  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
@@ -325,6 +326,7 @@ describe('seam host facts', () => {
       transcript: { directory: '/none', sessionId: 's', secrets: keyring },
       swarmRuntime: { personas: new Map([['alice', persona]]) },
       v9ForkUniverse: bound,
+      v9LabCopy: { state: () => ({ kind: 'preparing', elapsedSec: 7 }) as const },
     }
     const facts = seamHostFactsOf(seam, 'http://127.0.0.1:8080')
     const values = () => facts.vaultSecrets().map(s => s.value)
@@ -335,5 +337,6 @@ describe('seam host facts', () => {
     const memory = facts.hostMemory()
     assert.ok(memory.memAvailableBytes > 0)
     assert.equal(memory.standbyReserveBytes, LAB_PRIMARY_DEFAULT_MEMORY_BYTES)
+    assert.deepEqual(facts.labCopy(), { kind: 'preparing', elapsedSec: 7 })
   })
 })

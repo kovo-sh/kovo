@@ -148,8 +148,10 @@ describe('the unproved facts', () => {
       { op: 'PATCH /orders/:id', access: 'write', ...both },
     ])
     const counts = () => {
-      const { crossPersonaReads, crossPersonaWrites } = adapter.tally().unproved
-      return [crossPersonaReads, crossPersonaWrites]
+      const { crossPersona2xx } = adapter.tally().unproved.rows
+      return (['read', 'write'] as const).map(
+        access => crossPersona2xx.filter(r => r.access === access).length,
+      )
     }
     prove('PATCH', '/orders/7')
     assert.deepEqual(counts(), [1, 1], 'bob was served there too and never judged')
@@ -190,6 +192,7 @@ describe('the unproved facts', () => {
     const facts = (): RootFooterFacts => ({
       ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
       ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
+      labCopy: { kind: 'idle' },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
       servedLeads: [],
       uncollectedReports: 0,
@@ -216,12 +219,15 @@ describe('the unproved facts', () => {
     assert.ok(first.text.indexOf(open) < first.text.indexOf('unvisited_graph_files=2/2'))
     const left = 'left=$10.00 (100%) / none'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, left)
+    // What is left to try rides every delta: the write until it is tried, the directory until it is read.
+    assert.equal(again.text, `${left} open_work(untried_2xx_writes=1 unread_dirs=1)`)
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
-    assert.equal(closed.text, `${left} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
-    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text, left)
+    const work = 'open_work(unread_dirs=1)'
+    assert.equal(closed.text, `${left} ${work} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
+    const last = renderRootFooterDelta(rootFooterSegments(facts()), closed.state)
+    assert.equal(last.text, `${left} ${work}`)
   })
 })

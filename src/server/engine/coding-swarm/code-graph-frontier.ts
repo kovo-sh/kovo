@@ -11,6 +11,7 @@
 import { assertNever } from './seam-contracts.ts'
 import type { SourceDirRow } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
+import type { UnreadSiblingDir } from './surface-rows.ts'
 
 /** What the published graph holds that the frontier starts from: every source file it indexed or has no grammar for. */
 interface CodeGraphIndex {
@@ -52,6 +53,14 @@ export interface UnvisitedCodeGraph {
   readonly indexedFiles: number
   readonly dirs: readonly string[]
   readonly files: readonly string[]
+}
+
+/** The graph's source no anchor and no successful command named yet. */
+export interface UnreadSource {
+  /** The route directories still holding unread files, in path order. */
+  readonly siblingDirs: readonly Omit<UnreadSiblingDir, 'served2xxRoutes'>[]
+  /** Directories none of whose files was named. */
+  readonly dirCount: number
 }
 
 type FrontierState =
@@ -106,6 +115,32 @@ export class CodeGraphFrontier {
       indexedFiles: indexed.get(dir) ?? 0,
       anchoredFiles: cited.get(dir) ?? 0,
     }))
+  }
+
+  /**
+   * What neither `anchored` nor a session's command named, `null` while the run has no ready graph. `beside` lists the
+   * files next to a route's handler: only the ones the graph holds as program source count.
+   */
+  unread(anchored: ReadonlySet<string>, beside: readonly string[]): UnreadSource | null {
+    const state = this.settled()
+    const dirs = state.kind === 'indexed' ? this.dirRows(anchored) : null
+    if (state.kind !== 'indexed' || dirs === null) return null
+    const siblings = new Set(beside)
+    const unread = new Map<string, string[]>()
+    for (const file of state.files) {
+      if (!siblings.has(file) || anchored.has(file) || this.named.has(file)) continue
+      const inDir = unread.get(dirOf(file))
+      if (inDir === undefined) unread.set(dirOf(file), [file])
+      else inDir.push(file)
+    }
+    return {
+      siblingDirs: dirs.flatMap(({ dir }) => {
+        const files = unread.get(dir) ?? []
+        const [sample] = files
+        return sample === undefined ? [] : [{ dir, unreadCount: files.length, sample }]
+      }),
+      dirCount: dirs.filter(d => d.readFiles === 0 && d.anchoredFiles === 0).length,
+    }
   }
 
   /** What `anchored` (repo-relative files) leaves unvisited; `null` while the run has no ready graph. */

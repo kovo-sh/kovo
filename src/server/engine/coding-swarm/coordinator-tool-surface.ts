@@ -94,11 +94,13 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
-    'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
-    'unvisited_graph_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled ' +
-    'access prove there yet; kovo-board open lists the rows), unprovedServedWrites and unprovedServedReads (those ' +
-    'operations by name, state-changing and read), singlePersonaServedOps (the ones in either list never answered 2xx to ' +
-    'two personas in the same state)}. ' +
+    'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (the open_work ' +
+    'counts of [host progress]; null: nothing left), untriedServedWrites (writes answered 2xx that no prove was sent on), ' +
+    'unreadSiblingDirs (directories of registered route handlers with source files no command or anchor named: dir, ' +
+    'unreadCount, sample, served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as ' +
+    'spelled or under a mount the app named; 0: no 2xx answer was joined to the directory, never proof that it is ' +
+    'unserved), unprovedServedReads (reads answered 2xx to a persona with no settled access prove there yet), ' +
+    'singlePersonaServedOps (unproved operations never answered 2xx to two personas in the same state)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',
@@ -166,8 +168,10 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     '(active_children running or uncollected reports) or an earlier call in the same turn returned results you have ' +
     'not read yet (bash output, new reports or leads): then it returns raw [host facts], with undelivered results joined ' +
     'as wait_for_workers does, and the scan stays open. Once budget or time is spent, in-flight workers are ' +
-    'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself: never ' +
-    'call it early while wall time and budget remain.',
+    'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself. Finishing with ' +
+    'idle worker slots while open_work ([host progress]) and runway remain leaves that surface untested; ' +
+    'wait_for_workers hostSummary names it (untriedServedWrites, unreadSiblingDirs). With open_work empty, or no live ' +
+    'session available, finishing at once is expected.',
   parameters: {
     type: 'object',
     properties: {
@@ -177,7 +181,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (open_leads, unproved_*, unsent_operations, refused_writes, ' +
+          'the open surface in [host progress] (open_work, open_leads, unproved_*, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
           'route_coverage is the jq-able file with one raw row per operation).',
       },

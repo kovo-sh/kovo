@@ -86,6 +86,7 @@ function lab(leaseMode: WorkspaceLeaseMode, capacity: number) {
     reposDir: repo,
     capacity,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         opened.push(options)

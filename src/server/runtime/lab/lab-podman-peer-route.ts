@@ -2,6 +2,9 @@
  * The route to a live bridge that is in rootless Podman's network namespace (`layer: runtime`), attested before any clone
  * dials through it: the local store holds the very network the live engine named (by its id), and that namespace has its
  * bridge, address and connected route, with no other interface on the same addresses. Whatever does not add up throws.
+ *
+ * An `--internal` network is held to the same facts: it only lacks a way out, and its bridge has the gateway address like
+ * any other. With `--disable-dns` too, Podman gives it neither a gateway nor a bridge address, so there is no route.
  */
 import { z } from 'zod'
 import type { ConfigEnv } from '../../core/config/index.ts'
@@ -27,7 +30,6 @@ export interface PodmanNetnsRoute extends PodmanNetnsBridge {
 const localNetwork = z.looseObject({
   id: z.hash('sha256'),
   driver: z.literal('bridge'),
-  internal: z.boolean().optional(),
   network_interface: z.string().refine(isInterfaceName),
   subnets: z.array(z.looseObject({ subnet: z.string(), gateway: z.string().optional() })),
 })
@@ -125,7 +127,6 @@ export async function podmanNetnsRouteOf(input: {
   const answer: unknown = JSON.parse(await runHostToolCapture([podmanBinary, ...argv], env, signal))
   const net = localNetwork.parse(Array.isArray(answer) && answer.length === 1 ? answer[0] : answer)
   if (net.id !== input.networkId) refuse(`its id is ${net.id}, not ${input.networkId}`)
-  if (net.internal === true) refuse('it is internal')
   const ipv4 = net.subnets.flatMap(({ subnet, gateway }) => {
     const block = ipv4BlockOf(subnet)
     return block === null ? [] : [{ subnet, gateway, block }]

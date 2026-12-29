@@ -1,6 +1,7 @@
 /**
  * What the engine reads off the run's one surface ledger, as plain rows: the `route-coverage.json` rows, the footer's
- * counts, and one explore round's fold and the differentials it opened. Types only: `RunSurfaceAdapter` owns the state.
+ * counts, and one explore round's fold and the differentials it opened. Types, and the one spelling of the open-work
+ * counts: `RunSurfaceAdapter` owns the state.
  */
 import type {
   ObservedMountFact,
@@ -77,6 +78,48 @@ export interface SurfaceCoverage {
   readonly source_dirs: readonly SourceDirRow[] | null
 }
 
+/** One directory of a registered route's handler that still holds unread source files. */
+export interface UnreadSiblingDir {
+  /** Spelled as `dirOf`. */
+  readonly dir: string
+  readonly unreadCount: number
+  /** The first unread file in path order: one concrete place to start, never a rank. */
+  readonly sample: string
+  /**
+   * Distinct operations with a handler in `dir` that this run saw answered `2xx`, as spelled or under a mount
+   * the app named. `0`: no such answer was joined to the directory, never proof that it is unserved.
+   */
+  readonly served2xxRoutes: number
+}
+
+/** What is left to try. Each count reaches `0` by an action the Root can take, so `0` everywhere is an exhausted surface. */
+export interface OpenWorkCounts {
+  /** Writes answered `2xx` that no prove round was sent on (`UnprovedOperations.untriedWrites`). */
+  readonly untriedWritesCount: number
+  /** Code-graph source files beside a registered route's handler that no anchor and no command named. */
+  readonly unreadSiblingsTotal: number
+  /** The directories holding them. */
+  readonly unreadSiblingDirCount: number
+  /** Code-graph directories none of whose files an anchor or a command named. */
+  readonly unreadDirsCount: number
+}
+
+/**
+ * `untried_2xx_writes=<n> unread_siblings=<m> in <k> dirs unread_dirs=<d>`: counts only, never a path. Zero counts are
+ * left out, and `null` says nothing is left (a run without a ready code graph has no unread count).
+ */
+export function renderOpenWorkCounts(counts: OpenWorkCounts): string | null {
+  const { untriedWritesCount, unreadSiblingsTotal, unreadSiblingDirCount, unreadDirsCount } = counts
+  const segments = [
+    untriedWritesCount > 0 ? `untried_2xx_writes=${untriedWritesCount}` : '',
+    unreadSiblingsTotal > 0
+      ? `unread_siblings=${unreadSiblingsTotal} in ${unreadSiblingDirCount} dirs`
+      : '',
+    unreadDirsCount > 0 ? `unread_dirs=${unreadDirsCount}` : '',
+  ].filter(Boolean)
+  return segments.length === 0 ? null : segments.join(' ')
+}
+
 /** Raw surface counts (the footer's `unproved_*`, `siblings`, and `route_ledger` through `unvisited_graph_files`). */
 export interface RouteLedgerTally {
   /** Operations no kernel round has judged yet, by what is known of them. */
@@ -103,6 +146,9 @@ export interface RouteLedgerTally {
   readonly unanchoredSiblingFiles: number
   /** Unvisited over indexed code-graph directories and files (`null`: the run has no ready graph). */
   readonly codeGraph: UnvisitedGraphTally | null
+  readonly openWork: OpenWorkCounts
+  /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
+  readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
 }
 
 /** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */

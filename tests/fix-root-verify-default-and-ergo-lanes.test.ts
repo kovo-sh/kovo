@@ -24,7 +24,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
@@ -54,7 +54,6 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -65,7 +64,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => clock.spend,
     elapsedSec: () => clock.sec,
     counter: name => void counters.push(name),

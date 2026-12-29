@@ -10,6 +10,7 @@
  * Who holds a row lives in the board's one lease table (`BoardLeadLifecycle`), never here. An operation claim always
  * names its origin and its parsed route, so a claim on no operation cannot be built.
  */
+import { namesDispatch } from '../../core/coverage/operation-identity.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
@@ -328,9 +329,9 @@ export function claimNameOf(c: FrontierClaim): string {
 
 /**
  * Whether a lead is on this very operation, keyed as its row is (never by wildcard: `/orders/:id` and `/orders/export` are
- * two operations). `routePath` is read first: `route` drops the REST action. A posted path may be a route's words or a
+ * two operations). `routePath` is read first: `route` folds its ids. A posted path may be a route's words or a
  * request's values (`/orders/42`), so either reading may name the row. A bare path names each variant on it; a spelled
- * variant names only itself.
+ * variant names only itself (`namesDispatch`).
  */
 export function leadNamesOperation(
   lead: Pick<LeadAnchor, 'origin' | 'route'> & { readonly routePath: string | null },
@@ -345,7 +346,7 @@ export function leadNamesOperation(
       named !== null &&
       named.method === row.method &&
       named.template === row.template &&
-      (named.dispatch === '' || named.dispatch === row.dispatch) &&
+      namesDispatch(named, row.dispatch) &&
       (named.opId === '' || named.opId === row.opId)
     )
   }
@@ -460,6 +461,8 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
   const at = surfaceOperationOf(method, path, 'source')
   if (at === null) return dirNamed(items, text)
   const { key: route, dispatch } = at
+  // `namesDispatch` alone reads a declarable query here: the rows are ledger rows, which leave undeclared pairs out.
+  const onPath = parseCanonicalOperationKey(route) ?? route
   const params = spelledServedIdParamsOf(path)
   const operations = items.flatMap(item => {
     if (item.kind === 'source_dir' || (origin !== null && item.op.origin !== origin)) return []
@@ -470,10 +473,15 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
   const exact = onRoute.filter(o => o.hasParams)
   const onMatchingRoute = operations.filter(
     ({ op }) =>
-      (dispatch === '' || dispatch === operationPartsOf(op.route).dispatch) &&
-      operationMatchesLeadRoute({ origin, route }, { ...op, operationKey: op.route }),
+      namesDispatch(at, operationPartsOf(op.route).dispatch) &&
+      operationMatchesLeadRoute({ origin, route: onPath }, { ...op, operationKey: op.route }),
   )
-  const named = [exact, onRoute, onMatchingRoute].find(rows => rows.length > 0) ?? []
+  // A page script's undeclared filters: the variant it holds the pairs of comes before the bare script.
+  const onVariant =
+    dispatch === ''
+      ? []
+      : onMatchingRoute.filter(({ op }) => operationPartsOf(op.route).dispatch !== '')
+  const named = [exact, onRoute, onVariant, onMatchingRoute].find(rows => rows.length > 0) ?? []
   const [only, ...others] = named
   if (only === undefined)
     return refused(

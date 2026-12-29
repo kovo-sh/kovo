@@ -79,6 +79,7 @@ function lab(fault: Fault, leaseMode: WorkspaceLeaseMode = 'lazy_shared_pool') {
     reposDir: repo,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         const scratchDir = options.scratchDir ?? mkdtempSync(join(base, 'tmp-'))

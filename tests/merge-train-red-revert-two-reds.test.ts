@@ -23,39 +23,16 @@ import {
   readRedRevertRecord,
   redRevertStatusLine,
 } from '../scripts/lib/merge-train-red-revert-record.mts'
-import { LOCK, OTHER, TEST_FILE, twoRedRig } from './helpers/red-revert-rig.ts'
+import {
+  LOCK,
+  OTHER,
+  TEST_FILE,
+  type TwoReds,
+  gating,
+  tickets,
+  twoRedRig,
+} from './helpers/red-revert-rig.ts'
 
-type TwoReds = ReturnType<typeof twoRedRig>
-
-/**
- * A revert gate that runs both tests, and settles as merge-batch does: a pass lands and proves the lock; a red whose every
- * test also fails on main is MAIN_RED and re-stamps the lock with those (merge-batch-main-red.mts `lockRedBase`); any other
- * red is GATE_FAILED. `alsoFails(tip)`: a test of its own that fails there and passes on main.
- */
-function gating(r: TwoReds, alsoFails: (tip: string) => boolean = () => false): RedRevertDeps {
-  const failing = (rev: string) =>
-    [TEST_FILE, OTHER].filter(f => r.git('show', `${rev}:${f}`) === 'broken')
-  return {
-    ...r.deps,
-    runMergeBatch: async (branch, sha, token) => {
-      const row = { verdict: 'reported', sha, note: '', fault: null } as const
-      const red = failing(sha)
-      if (!red.length && !alsoFails(sha)) return r.deps.runMergeBatch(branch, sha, token)
-      r.gateCalls.push(branch)
-      if (alsoFails(sha) || red.some(f => !failing('main').includes(f)))
-        return { ...row, status: 'GATE_FAILED' }
-      r.stamp(r.git('rev-parse', 'main'), red)
-      return { ...row, status: 'MAIN_RED' }
-    },
-  }
-}
-
-const tickets = (r: TwoReds) => {
-  const q = JSON.parse(readFileSync(r.queueFile, 'utf8')) as {
-    entries: { branch: string; state: string; status?: string }[]
-  }
-  return Object.fromEntries(q.entries.map(e => [e.branch, e.status ?? e.state]))
-}
 const failClosedLines = (r: TwoReds) =>
   r.lines.filter(l => l.startsWith('RED_REVERT_FAIL_CLOSED')).length
 

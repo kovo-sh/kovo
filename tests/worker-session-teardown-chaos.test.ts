@@ -88,6 +88,7 @@ function lab(t: TestContext, replies: readonly Reply[]) {
     reposDir,
     capacity: 1,
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend,
   })
   const counts: Record<string, number> = {}

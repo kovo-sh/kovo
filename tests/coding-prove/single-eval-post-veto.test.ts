@@ -73,7 +73,7 @@ const SCRIPT = `
 /** One declared anonymous read proof with the production kernel's evaluations of it recorded as they run. */
 async function prove(t: TestContext, app: App) {
   const origin = await startJsonFixture(t, PERSONAS, notesApp(app))
-  const kis = loopbackKisCapture(origin, PERSONAS)
+  const kis = loopbackKisCapture(t, origin, PERSONAS)
   const kernel = createKernel()
   const evaluated: boolean[] = []
   const evaluateAnonymousPrivateRead: BoundKernel['evaluateAnonymousPrivateRead'] = input => {

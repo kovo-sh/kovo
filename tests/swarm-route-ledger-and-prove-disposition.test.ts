@@ -133,6 +133,7 @@ describe('(a) RunSurfaceAdapter', () => {
       bodyDigest: `sha256:${seq - 1}`,
       redirectLocationTemplate: null,
       ...{ origin: TARGET, fork: 'canonical', opId: 'PATCH /api/items/:id' },
+      surfacePath: '/api/items/:id',
     })
   })
 
@@ -531,6 +532,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     servedLeads: [],
     maxChildren: 2,
+    labCopy: { kind: 'idle' },
     idleSlots: 2,
     uncollectedReports: 0,
     provesRun: { authz: 3, nonAuthz: 0 },

@@ -285,20 +285,20 @@ describe('the thread a closed run leaves', () => {
     assert.equal(started.length, before, 'no run started a thread')
   })
 
-  test('is never shared: runs open at once hold one each, and one stays when they close', async () => {
-    const runs = [0, 1, 2].map(() => createKisSaveThread(liveHostRuntime))
-    const rows = await Promise.all(runs.map(savedOnce))
-    assert.deepEqual(rows[1], rows[0])
-    assert.deepEqual(rows[2], rows[0])
+  test('is never shared: runs open at once hold one each, and later ones reuse them all', async () => {
+    const openAtOnce = async () => {
+      const runs = [0, 1, 2].map(() => createKisSaveThread(liveHostRuntime))
+      const rows = await Promise.all(runs.map(savedOnce))
+      assert.deepEqual(rows[1], rows[0])
+      assert.deepEqual(rows[2], rows[0])
+      for (const run of runs) await run.close()
+      return rows[0]
+    }
+    const first = await openAtOnce()
     assert.ok(live.size >= 3)
-    for (const run of runs) await run.close()
-    // Exits are not awaited by a run; wait for the ended threads here.
-    while (live.size > 1) await new Promise(done => setTimeout(done, 5))
     const before = started.length
-    const next = createKisSaveThread(liveHostRuntime)
-    assert.deepEqual(await savedOnce(next), rows[0])
-    await next.close()
-    assert.equal(started.length, before, 'the one that stayed serves it')
+    assert.deepEqual(await openAtOnce(), first)
+    assert.equal(started.length, before, 'no run started a thread')
   })
 
   test('that died idle is replaced', async () => {

@@ -80,6 +80,7 @@ async function lab(
     reposDir: repo,
     capacity,
     onCloseFailed: err => assert.fail(String(err)),
+    onSlowStart: () => undefined,
   })
   const graph = createPinnedCodeGraph(repo, liveHostRuntime, bump)
   const { signal } = new AbortController()

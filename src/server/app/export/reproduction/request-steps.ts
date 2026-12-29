@@ -2,8 +2,14 @@
 import type { ReproductionStep } from '../../../../shared/finding-reproduction.ts'
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { ShownText } from '../../../../shared/brands.ts'
-import { answerChangeOf, answerShows, holdsValue } from './answer-clue.ts'
-import { isCutInRecord, type RecordedRequest, type SentValue } from './recorded-requests.ts'
+import { placeNumbers } from '../../../core/json/json-walk.ts'
+import { answerChangeOf, answerShows, holdsValue, nameText } from './answer-clue.ts'
+import {
+  isCutInRecord,
+  nameKeyOf,
+  type RecordedRequest,
+  type SentValue,
+} from './recorded-requests.ts'
 import { redactedCommandOf, sendsKovoCheck } from './redacted-command.ts'
 import { code, HIDDEN, joined, type Redactor, say } from './shown-text.ts'
 
@@ -54,11 +60,12 @@ function differencesOf(
       a === b ? say`another value in the address ${a}` : say`the address ${a} instead of ${b}`,
     )
   }
+  const numberOf = placeNumbers()
   const values = (r: RecordedRequest): ReadonlyMap<string, readonly SentValue[]> => {
     const plain = Object.entries(r.headers)
       .map(([name, value]): SentValue => ({ place: 'header', name, value }))
       .filter(v => clean.value(v) === v.value && !v.value.includes('['))
-    return Map.groupBy([...r.sent, ...plain], v => `${v.place} ${v.name}`)
+    return Map.groupBy([...r.sent, ...plain], v => `${v.place} ${nameKeyOf(v, numberOf)}`)
   }
   const [now, before] = [values(here), values(there)]
   const sentAs = (vs: readonly SentValue[]): string => JSON.stringify(vs.map(v => v.value))
@@ -69,7 +76,7 @@ function differencesOf(
   for (const key of new Set([...now.keys(), ...before.keys()])) {
     const [a, b] = [now.get(key), before.get(key)]
     if (a !== undefined && b !== undefined && sentAs(a) === sentAs(b)) continue
-    const name = code(clean.text((a ?? b)![0]!.name))
+    const name = code(clean.text(nameText((a ?? b)![0]!.name)))
     if (a === undefined) out.push(say`no ${name}`)
     else if (b === undefined) out.push(say`${name} added, with ${shown(a)}`)
     // What differs is hidden on both sides.
@@ -89,6 +96,7 @@ export function requestStepsOf(
   const sendings = sendingsOf(requests)
   const commands: string[] = []
   const filled: string[] = []
+  const numberOf = placeNumbers()
   return sendings.map((sending, i): ReproductionStep => {
     const { first: r, all } = sending
     const earlier = sendings.slice(0, i).map(s => s.first)
@@ -102,7 +110,10 @@ export function requestStepsOf(
     const equal = commands.indexOf(sent)
     commands.push(sent)
     const needed = equal < 0 || earlier[equal]?.account !== r.account ? fills : []
-    const filling = JSON.stringify([needed, r.sent.filter(clean.hides)])
+    const filling = JSON.stringify([
+      needed,
+      r.sent.filter(clean.hides).map(v => [v.place, nameKeyOf(v, numberOf), v.value]),
+    ])
     const known = filled.indexOf(filling)
     filled.push(filling)
     return {
@@ -193,7 +204,7 @@ function clueOf(
     const echoed = r.sent.find(s => s.value !== '' && s.value === location)
     return echoed === undefined
       ? say``
-      : say`That is the address sent in ${code(clean.text(echoed.name))}.`
+      : say`That is the address sent in ${code(clean.text(nameText(echoed.name)))}.`
   }
   if (answer === null) return say`Kovo did not keep the whole answer.`
   const sentBefore = earlier.flatMap((e, step) =>
@@ -201,7 +212,8 @@ function clueOf(
   )
   const from = (value: string): ShownText => {
     const s = sentBefore.findLast(b => holdsValue(value, b.value))
-    if (s !== undefined) return say` It is what step ${s.step} sent in ${code(clean.text(s.name))}.`
+    if (s !== undefined)
+      return say` It is what step ${s.step} sent in ${code(clean.text(nameText(s.name)))}.`
     const isNew = ![r, ...earlier].some(e => e.sent.some(own => own.value.includes(value)))
     return proof.computes && isNew
       ? say` No request sent this value: the app worked it out from what was sent.`
@@ -215,7 +227,7 @@ function clueOf(
       .sort((a, b) => b.value.length - a.value.length)[0]
     return back === undefined
       ? say``
-      : say`${lookFor(clean.value(back))} in the answer. It is what step ${back.step} sent in ${code(clean.text(back.name))}.`
+      : say`${lookFor(clean.value(back))} in the answer. It is what step ${back.step} sent in ${code(clean.text(nameText(back.name)))}.`
   }
   const latest = sentBefore.filter(s => s.step === sentBefore.at(-1)?.step && s.value !== '')
   const change = answerChangeOf(

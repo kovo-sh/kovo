@@ -21,13 +21,18 @@
  * isolated retry already passed (`FLAKY_PASS:`, never a gate failure by itself), and the retry gate passed (a conclusive
  * `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is `host_cleared`. Anything else
  * (skip, lost, failed again, any other failure) is `fail_stands`: the conclusive FAIL is final (fail closed).
+ * A file's FAIL row shows its first run only. The runner's typed cause (`GATE_FILE_FAIL_CAUSE`, flake-ledger-sink.mts:
+ * node:test failure types and the wall-cap kill, never a message text) covers its re-runs too, so a file that timed out
+ * and then failed an assertion in its isolated re-run is no timeout. In a log that names causes a file needs `timeout`
+ * there as well; a timeout the test threw itself (a child's, a CPU budget's) is a failure to the runner and keeps its
+ * row's word (`thrownTimeoutFiles`).
  *
  * The last try: two loaded nodes can both starve a slow file. When both nodes' runs failed on timeouts and nothing else
- * (`timedOutShard`), and the runner's typed cause of every failing file on both is `timeout` (`GATE_FILE_FAIL_CAUSE`,
- * flake-ledger-sink.mts: node:test failure types and the wall-cap kill, never a message text), the shard's timed-out
- * files run once more, one at a time (`Shard.alone`), on the least loaded node that can take a shard and runs nothing
- * else of this gate; it may be one of the two. No node is free: it waits for one of the gate's own to finish, and that
- * node takes no other shard or retry meanwhile (`createRetryNodes`). It decides like the first retry (`try=last` on its
+ * (`timedOutShard`), and the runner's typed cause of every failing file on both is `timeout` (a log that names none, or a
+ * timeout the test threw, is not enough here), the shard's timed-out files run once more, one at a time (`Shard.alone`),
+ * on the least loaded node that can take a shard and runs nothing else of this gate; it may be one of the two. No node is
+ * free: it waits for one of the gate's own to finish, and that node takes no other shard or retry meanwhile
+ * (`createRetryNodes`). It decides like the first retry (`try=last` on its
  * line): all pass -> `host_cleared`, anything else -> `fail_stands`. A shard spec gets one per gate. A shard whose log
  * leaves something unexplained gets none: no pass elsewhere could make its gate PASS.
  *
@@ -48,10 +53,10 @@ import {
   settleLostShard,
   shardLossText,
 } from './gate-batch-dispatch.mts'
-import { timeoutCausedFiles } from './flake-ledger-sink.mts'
+import { namesFailCauses, timeoutCausedFiles } from './flake-ledger-sink.mts'
 import { type GateFileManifest, readGateFileManifest } from './gate-file-manifest.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
-import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
+import { thrownTimeoutFiles, gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import {
   nonTestGatePhases,
   runCoverageGap,
@@ -385,10 +390,15 @@ export function crossHostRetryClears(
   return retryPassed && files.every(f => passed.includes(f)) && onlyTimeouts(output, files)
 }
 
-/** Each of the failed gate `output`'s failing `files` was a hand-off or a timeout (at least one), or a `FLAKY_PASS`. */
+/** Each of the failed gate `output`'s failing `files` was a hand-off or a timeout (at least one), or a `FLAKY_PASS`, and
+ *  no typed cause says that one of its runs failed otherwise (see the header). */
 function onlyTimeouts(output: string, files: readonly string[]): boolean {
   const { handedOff, timedOut, flakyPassed } = crossHostRetryEvidence(output)
-  const timing = (f: string) => handedOff.has(f) || timedOut.has(f)
+  const typed = namesFailCauses(output)
+    ? new Set([...timeoutCausedFiles(output), ...thrownTimeoutFiles(output)])
+    : null
+  const timing = (f: string) =>
+    (handedOff.has(f) || timedOut.has(f)) && (typed === null || typed.has(f))
   return files.some(timing) && files.every(f => timing(f) || flakyPassed.has(f))
 }
 

@@ -176,7 +176,10 @@ export interface ProofScriptOutcome {
    * method-exact board subject.
    */
   readonly probeMethod?: string | null
-  /** Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`; `''`: none, `null`: none cited). */
+  /**
+   * Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`), else the declarable pairs it sent
+   * (`declarableQueryOf`); `''`: neither, `null`: none cited.
+   */
   readonly probeDispatch?: string | null
   /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
   readonly probeProtocolOp?: string | null

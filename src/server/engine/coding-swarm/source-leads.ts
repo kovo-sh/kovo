@@ -16,6 +16,10 @@
 import { join } from 'node:path'
 import { CANONICAL_UNIVERSE, egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  parseVariantOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { redact } from '../../redact.ts'
 import {
   leadWireAnswerOf,
@@ -55,12 +59,18 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
     onUnparsable()
     return null
   }
-  const { workerId, roundId, method, pathTemplate, opId, persona, status } = r
+  const { workerId, roundId, method, pathTemplate, opId, surfacePath, persona, status } = r
   const origin = typeof r.origin === 'string' ? toCanonicalOrigin(r.origin) : null
   if (origin === null || typeof workerId !== 'string' || typeof roundId !== 'string') return null
   if (typeof persona !== 'string' || typeof status !== 'number') return null
   if (typeof pathTemplate !== 'string' || !pathTemplate.startsWith('/')) return null
-  const op = typeof opId === 'string' ? opId : `${String(method)} ${pathTemplate}`
+  const named = typeof opId === 'string' ? opId : `${String(method)} ${pathTemplate}`
+  // `opId` leaves out the query a page script picks its handler by; the hop's surface path spells it.
+  const spelled =
+    typeof surfacePath === 'string'
+      ? `${splitLeadOperationKey(named).method} ${surfacePath}`
+      : named
+  const op = parseVariantOperationKey(spelled) ?? named
   const answer = leadWireAnswerOf(status)
   return { workerId, roundId, origin, op, persona, universe: universeOf(r['fork']), answer }
 }

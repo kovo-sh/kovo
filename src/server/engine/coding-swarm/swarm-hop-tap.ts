@@ -16,9 +16,9 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import {
+  declarableQueryOf,
   dispatchQueryOf,
   effectiveMethodOf,
-  restActionQueryOf,
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
@@ -51,8 +51,8 @@ export interface RouteHop {
   /** `METHOD template[?dispatch][#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
   readonly opId: string
   /**
-   * The path of `opId` as the surface ledger reads it: with the sent `?command=` / `?action=` of a REST path and the names
-   * (never the values) of its other parameters.
+   * The path of `opId` as the surface ledger reads it: with the sent pairs source may declare (`declarableQueryOf`) and
+   * the names (never the values) of a REST path's other parameters.
    */
   readonly surfacePath: string
   readonly persona: string
@@ -197,7 +197,7 @@ function requestSpellingOf(
   const names = sentParamNamesOf(url).filter(name => hostFreeOf(name, mints) !== '')
   return {
     template: `${normalizePathTemplate(wireRoute)}${hostFreeOf(dispatchQueryOf(method, url), mints)}`,
-    query: surfaceQueryOf(hostFreeOf(restActionQueryOf(method, url), mints), names),
+    query: surfaceQueryOf(hostFreeOf(declarableQueryOf(method, url), mints), names),
   }
 }
 
@@ -275,6 +275,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   origin: hop?.origin ?? null,
   fork: hop === undefined ? null : exchangeUniverseIdOf(hop.fork),
   opId: hop?.opId ?? null,
+  surfacePath: hop?.surfacePath ?? null,
 })
 
 export type RouteUniverse = EgressUniverse['kind']

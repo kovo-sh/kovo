@@ -112,6 +112,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     reposDir: null,
     capacity: 1,
     onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
+    onSlowStart: () => undefined,
     backend: {
       async openSession(_id, _signal, options) {
         if (options.scratchDir && failures-- > 0)

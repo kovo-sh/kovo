@@ -21,8 +21,8 @@ import { canonicalMethod } from '../http/method-semantics.ts'
 import { requestMethodOf } from '../http/request-method.ts'
 import {
   declaredBranchNamesOf,
+  declarableQueryOf,
   dispatchQueryOf,
-  restActionQueryOf,
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../http/request-dispatch-identity.ts'
@@ -240,12 +240,12 @@ function hostFreeQueryOf(transport: string, template: string, read: (url: URL) =
   return foldHostMarkers(query) === query ? query : ''
 }
 
-/** The literal `?command=` / `?action=` a REST path is spelled with (`restActionQueryOf`; `''`: none, or a protocol op). */
-export function spelledRestActionOf(method: string, path: string): string {
+/** The declarable query a path is spelled with (`declarableQueryOf`; `''`: none, or a protocol op). */
+export function spelledDeclarableQueryOf(method: string, path: string): string {
   const { path: transport, opId } = splitOperationSuffix(path)
   if (opId !== '') return ''
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  return hostFreeQueryOf(transport, template, url => restActionQueryOf(method, url))
+  return hostFreeQueryOf(transport, template, url => declarableQueryOf(method, url))
 }
 
 /**
@@ -262,7 +262,7 @@ export function spelledParamNamesOf(path: string, by: 'source' | 'request'): str
     .filter(Boolean)
 }
 
-/** `operation` as the surface ledger reads it off the request that was sent: with its REST action and parameter names. */
+/** `operation` as the surface ledger reads it off the request that was sent: with its declarable pairs and parameter names. */
 export function sentSpellingOf(
   operation: CanonicalOperationKey,
   pathAndQuery: string,
@@ -272,7 +272,7 @@ export function sentSpellingOf(
   const names = spelledParamNamesOf(pathAndQuery, 'request')
   return {
     method,
-    path: `${path}${surfaceQueryOf(spelledRestActionOf(method, pathAndQuery), names)}`,
+    path: `${path}${surfaceQueryOf(spelledDeclarableQueryOf(method, pathAndQuery), names)}`,
   }
 }
 
@@ -301,6 +301,24 @@ export function parseCanonicalOperationKey(raw: string): CanonicalOperationKey |
   if (!named.startsWith('/') || named.includes(' ')) return null
   const { path, opId } = splitOperationSuffix(operationTemplateOf(method, named))
   return serializeOperationKey(method, path, opId, false)
+}
+
+/**
+ * `key`, parsed off `raw`, with the declarable query `raw` spells (`declarableQueryOf`): `GET /page.php?view=a/b` names one
+ * handler of the script, never each of them. A key read off a sent request also holds the filters sent beside it.
+ */
+export function withSpelledVariant(key: CanonicalOperationKey, raw: string): CanonicalOperationKey {
+  const { method, path } = splitLeadOperationKey(raw)
+  const query = spelledDeclarableQueryOf(method, path)
+  if (query === '') return key
+  const { method: verb, template } = operationPartsOf(key)
+  return serializeOperationKey(verb, `${template}${query}`, '', false)
+}
+
+/** {@link parseCanonicalOperationKey} that keeps the declarable query `raw` spells ({@link withSpelledVariant}). */
+export function parseVariantOperationKey(raw: string): CanonicalOperationKey | null {
+  const key = parseCanonicalOperationKey(raw)
+  return key === null ? null : withSpelledVariant(key, raw)
 }
 
 /** {@link parseCanonicalOperationKey} of a route spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
@@ -345,7 +363,8 @@ export interface SurfaceOperation extends OperationParts {
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
  * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
  * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal action of a REST
- * path (`POST /orders/:id?command=approve`), or the branch selector of a `source` one (`GET /items/new?source_id`).
+ * path (`POST /orders/:id?command=approve`) or page script (`GET /page.php?view=a/b`), or the branch selector of a
+ * `source` one (`GET /items/new?source_id`). `OperationTemplateIndex` keeps such a query only where it was declared.
  * `null`: `method path` names no operation (fail closed).
  */
 export function surfaceOperationOf(
@@ -357,7 +376,7 @@ export function surfaceOperationOf(
   if (parsed === null) return null
   const named = operationPartsOf(parsed)
   const [branch = '', ...others] = reading === 'source' ? spelledParamNamesOf(path, 'source') : []
-  const action = named.dispatch || spelledRestActionOf(method, path).slice(1)
+  const action = named.dispatch || spelledDeclarableQueryOf(method, path).slice(1)
   const parts = { ...named, dispatch: action || (others.length === 0 ? branch : '') }
   const template = normalizeRouteTemplate(parts.template, {
     collapseConcreteIds: reading === 'concrete',

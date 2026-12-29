@@ -137,6 +137,7 @@ const fullFacts: RootFooterFacts = {
   openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 4,
+  labCopy: { kind: 'preparing', elapsedSec: 12 },
   idleSlots: 2,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
@@ -156,10 +157,9 @@ const fullFacts: RootFooterFacts = {
   surface: {
     unproved: {
       sourceRoutes: 4,
-      crossPersonaReads: 2,
-      crossPersonaWrites: 1,
       deleteBesideCollection403: 1,
       rows: {
+        untriedWrites: [],
         partlyJudged: [],
         open: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({
@@ -241,6 +241,16 @@ const fullFacts: RootFooterFacts = {
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
+    openWork: {
+      untriedWritesCount: 1,
+      unreadSiblingsTotal: 3,
+      unreadSiblingDirCount: 2,
+      unreadDirsCount: 1,
+    },
+    unreadSiblingDirs: [
+      { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts', served2xxRoutes: 1 },
+      { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts', served2xxRoutes: 0 },
+    ],
   },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
@@ -276,8 +286,12 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway and the coverage file pointer.
-    const pointer = 'route_coverage=/kovo-shared/route-coverage.json'
+    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared,
+    // the open work and the coverage file pointer.
+    const pointer =
+      'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
+      'open_work(untried_2xx_writes=1 unread_siblings=3 in 2 dirs unread_dirs=1) ' +
+      'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(

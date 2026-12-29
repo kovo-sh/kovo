@@ -62,11 +62,24 @@ const PODMAN_NOTE =
  */
 
 /**
+ * Where the Docker that Kovo last ran in may answer; null is the CLI default. Any other Docker can take a question and never answer it.
+ * @param {import('./last-docker.mjs').LastDocker} last @param {string[]} rootless the sockets of rootless Docker
+ * @returns {(string | null)[]}
+ */
+function endpointsOf(last, rootless) {
+  // Kovo's own answers only there.
+  if (last.kind === 'own') return rootless
+  // The user can have several Dockers, and each of the others is not the recorded one.
+  if (last.kind === 'users' && last.host !== null) return [last.host]
+  return [null, 'unix:///var/run/docker.sock', ...rootless]
+}
+
+/**
  * Find a working Docker engine: the CLI default (DOCKER_HOST / active context), `/var/run/docker.sock`, then
  * the rootless socket under the runtime dir. Ready needs a compose too (plugin, or Kovo's pinned binary). An engine of
  * Kovo's that does not serve Kovo's data ({@link isSideFolder}) is none: what a user makes in it would be lost. Once Kovo ran in
- * one of them (`last`), the others are none either, and while that is Kovo's own they are not asked. Whose an engine is, its data
- * folder says: each client can reach each of them.
+ * one of them (`last`), the others are none either: while that is Kovo's own they are not asked, and one of the user's whose address
+ * is recorded is asked only there. Whose an engine is, its data folder says: each client can reach each of them.
  * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
  * @returns {Promise<Probe>}
  */
@@ -80,8 +93,7 @@ export async function probe(ctx, last) {
   const rootlessDirs = new Set([await runtimeDir(ctx, uid), ...(recorded === null ? [] : [recorded])])
   const { clients, podman } = await dockerClients(ctx)
   const rootless = [...rootlessDirs].map(dir => `unix://${join(dir, 'docker.sock')}`)
-  // Kovo's own answers only there, and a Docker of the user's can take a question and never answer it.
-  const endpoints = last.kind === 'own' ? rootless : [null, 'unix:///var/run/docker.sock', ...rootless]
+  const endpoints = endpointsOf(last, rootless)
   for (const client of clients) {
     const [cmd, ...base] = clientArgv(p, client)
     for (const endpoint of endpoints) {

@@ -13,6 +13,7 @@ import {
 } from '../auth/session-liveness.ts'
 import { loginTargetsOf } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { immediateRefreshTargetOf } from '../../core/http/html-refresh.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
@@ -75,9 +76,10 @@ export type LivenessTemplate = {
 
 /**
  * First hop of one liveness GET (redirects are never followed, persona probe and anonymous control alike): its status,
- * for a `3xx` the `Location` target's `origin + pathname` (`null` when absent / unparsable / not a redirect), and the
- * shared session classifier's expiry reason of the hop (`null` = not expired), so a probe judges exactly as the broker
- * judges the persona's ordinary exchanges.
+ * where it navigates (`null` when nowhere else, or unparsable), and the shared session classifier's expiry reason of the
+ * hop (`null` = not expired), so a probe judges exactly as the broker judges the persona's ordinary exchanges. The
+ * navigation of a `3xx` is its `Location` target's `origin + pathname`; of a `2xx`, its immediate refresh target with the
+ * query kept (`/index.php?q=home` and `/index.php?q=login` are two pages of one script).
  */
 export type LivenessFirstHop = {
   readonly status: number
@@ -119,6 +121,17 @@ function firstHopOf(
     request: { method: 'GET', pathAndQuery: liveness.pathAndQuery },
   })
   const expiry = verdict.status === 'dead' ? verdict.reason : null
+  if (status >= 200 && status < 300) {
+    const body = res.captured.kind === 'truncated' ? null : capturedBodyText(res.captured)
+    const refresh = URL.parse(immediateRefreshTargetOf(wireHeaders, body) ?? '', base)
+    const navigates = refresh?.protocol === 'http:' || refresh?.protocol === 'https:'
+    const to = navigates ? `${refresh.origin}${refresh.pathname}${refresh.search}` : null
+    return {
+      status,
+      redirect: to === `${url.origin}${url.pathname}${url.search}` ? null : to,
+      expiry,
+    }
+  }
   if (status < 300 || status >= 400 || !location || !URL.canParse(location, base))
     return { status, redirect: null, expiry }
   const target = new URL(location, base)
@@ -128,12 +141,15 @@ function firstHopOf(
 /**
  * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
  * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
- * every other answer is {@link livenessProbeOutcome} on the known-good template (classified expiry included).
+ * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
+ * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
   const anonymousRedirect =
     hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
-  return anonymousRedirect ? 'dead' : livenessProbeOutcome(hop.status, true, hop.expiry)
+  if (anonymousRedirect) return 'dead'
+  const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
+  return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
 }
 
 /** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */

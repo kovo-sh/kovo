@@ -33,6 +33,7 @@ import { EFFECT_POLICY_OPEN, type RejectReasonCode } from '../../core/ports/reje
 import {
   operationPartsOf,
   parseCanonicalOperationKey,
+  parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -180,29 +181,41 @@ function rejectedOperationOf(probe: ProofDecisiveProbe): CanonicalOperationKey |
   }
 }
 
-/** The operation a confirmed receipt's probe attests (`null`: the receipt cites no method-exact one). */
-function receiptOperationOf(
+/** `METHOD /path[?query][#op]` as a confirmed receipt's probe attests it (`null`: the receipt cites no method-exact one). */
+function receiptSpellingOf(
   outcome: Pick<
     ProofScriptOutcome,
     'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate'
   >,
-): CanonicalOperationKey | null {
+): string | null {
   const { probeMethod: method, pathTemplate: template, probeProtocolOp } = outcome
   if (!method || !template) return null
   // The receipt probe's own dispatch query: the oracle's path template is a pathname (`normalizePathTemplate`).
   const route = `${template}${outcome.probeDispatch ?? ''}`
-  return parseCanonicalOperationKey(`${method} ${withOperationSuffix(route, probeProtocolOp)}`)
+  return `${method} ${withOperationSuffix(route, probeProtocolOp)}`
+}
+
+/** The operation a confirmed receipt's probe attests; the surface ledger adds the declarable query itself. */
+function receiptOperationOf(
+  outcome: Parameters<typeof receiptSpellingOf>[0],
+): CanonicalOperationKey | null {
+  const spelled = receiptSpellingOf(outcome)
+  return spelled === null ? null : parseCanonicalOperationKey(spelled)
 }
 
 /**
  * A confirmed proof's board subject: the operation its receipt attests, else the `--op` the prove named; `null` when
- * neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`).
+ * neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`). It keeps the
+ * declarable query, so a confirmed query variant settles its own lead and no sibling's.
  */
 export const confirmedSubjectOf = (
   outcome: Parameters<typeof receiptOperationOf>[0],
   op: string | undefined,
-): CanonicalOperationKey | null =>
-  receiptOperationOf(outcome) ?? (op === undefined ? null : parseCanonicalOperationKey(op))
+): CanonicalOperationKey | null => {
+  const receipt = receiptSpellingOf(outcome)
+  const attested = receipt === null ? null : parseVariantOperationKey(receipt)
+  return attested ?? (op === undefined ? null : parseVariantOperationKey(op))
+}
 
 /** The origin the host recorded the decisive probe on (`null`: none attested). */
 export const attestedOriginOf = (

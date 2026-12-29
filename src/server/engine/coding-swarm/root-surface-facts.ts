@@ -3,18 +3,17 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the summary on every `wait_for_workers`
  * result. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
+import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   boardLeadRows,
   openLeadSplitOf,
-  renderOpenWork,
   unprovedServedReadsOf,
-  unprovedServedWritesOf,
   type ForbiddenShare,
   type OracleClassSplit,
-  type ProveRejectFacts,
+  type RejectSplit,
   type RootFooterFacts,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
@@ -24,6 +23,7 @@ import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
+import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { opNamesOf } from './unproved-operations.ts'
 
@@ -45,13 +45,15 @@ export interface RootHostSummary {
   readonly budgetUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
-  /** Free slots, unvisited graph directory count and unproved served count (`renderOpenWork`). */
-  readonly openWork: string
-  /** Every write answered `2xx` with no settled access prove, by name (`unprovedServedWritesOf`): a fact, never a hold. */
-  readonly unprovedServedWrites: readonly string[]
+  /** The footer's `open_work` counts (`renderOpenWorkCounts`; `null`: nothing left to try). */
+  readonly openWork: string | null
+  /** Every write answered `2xx` that no prove round was sent on, by name (`UnprovedOperations.untriedWrites`): never a hold. */
+  readonly untriedServedWrites: readonly string[]
+  /** The route directories still holding unread source files, in path order. */
+  readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
   /** Every read answered `2xx` with no settled access prove, by name (`unprovedServedReadsOf`): a fact, never a hold. */
   readonly unprovedServedReads: readonly string[]
-  /** The operations of both lists never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
+  /** The unproved operations, reads and writes, never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
   readonly singlePersonaServedOps: readonly string[]
 }
 
@@ -61,6 +63,8 @@ export interface RootSurfaceHost {
   activeChildren(): number
   /** The running sub-workers without a container of their own, and how the next one opens (host-memory accounting). */
   workerLeases(): WorkerLeases
+  /** Whether the run's first lab copy, which `kovo-run` waits for, is being prepared right now. */
+  labCopy(): LabCopyState
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
@@ -70,7 +74,7 @@ export interface RootSurfaceHost {
   /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
   unresolvedTransportErrorProves(): number
   /** Settled non-dry-run prove rejects by disposition (`ProveRejectTally.facts`). */
-  proveRejects(): ProveRejectFacts
+  proveRejects(): { readonly split: RejectSplit }
   /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
   forbiddenShare(): ForbiddenShare
   /** Host-attested authenticated personas' brokered sends and HTTP 401 answers (`persona_401`). */
@@ -123,6 +127,7 @@ export function rootFooterFactsOf(
     openLeads: openLeadSplitOf(open.map(r => r.lead.oracle)),
     servedLeads: host.servedLeads(open),
     maxChildren: s.maxChildren,
+    labCopy: host.labCopy(),
     idleSlots: Math.max(0, s.maxChildren - activeChildren),
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
@@ -145,9 +150,8 @@ export function rootFooterFactsOf(
 export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
   const { host } = s
   const surface = host.surfaceTally()
-  const activeChildren = host.activeChildren()
   return {
-    activeChildren,
+    activeChildren: host.activeChildren(),
     maxChildren: s.maxChildren,
     liveRoutes: surface.live,
     getOnlyPaths: surface.getOnlyPaths,
@@ -157,12 +161,9 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,
     secondsLeft: s.secondsLeft,
-    openWork: renderOpenWork({
-      idleSlots: Math.max(0, s.maxChildren - activeChildren),
-      codeGraph: surface.codeGraph,
-      unproved: surface.unproved,
-    }),
-    unprovedServedWrites: opNamesOf(unprovedServedWritesOf(surface.unproved)),
+    openWork: renderOpenWorkCounts(surface.openWork),
+    untriedServedWrites: opNamesOf(surface.unproved.rows.untriedWrites),
+    unreadSiblingDirs: surface.unreadSiblingDirs,
     unprovedServedReads: opNamesOf(unprovedServedReadsOf(surface.unproved)),
     singlePersonaServedOps: opNamesOf(surface.unproved.rows.singlePersona2xx),
   }

@@ -1,8 +1,8 @@
 /**
  * Anonymous-control gate of persona liveness witnesses (C-LIVENESS-PUBLIC): a persona `2xx` GET is trusted as a
  * liveness / session-concurrency / death-corroboration witness only once ONE credential-free GET of the exact same
- * request (no persona, no redirect following) answered non-`2xx` (401 / 403 / login redirect / ...). A route that
- * answers `2xx` anonymously (a public landing page or status endpoint) can never tell a dead session from a live one,
+ * request (no persona, no redirect following) answered non-`2xx` (401 / 403 / login redirect / ...) or a `2xx` that
+ * immediately refreshes to another page (a redirect in HTML). A route that answers any other `2xx` anonymously (a public landing page or status endpoint) can never tell a dead session from a live one,
  * so it is recorded public for the run and never trusted. A failed anonymous probe proves nothing (not memoized).
  * Every persona liveness probe runs through {@link PersonaLivenessGate.probe}: the same first-hop GET as its control,
  * judged against it (a persona login redirect identical to the control's = a dead session).
@@ -13,13 +13,14 @@ import type {
   LivenessProbeOutcome,
   LivenessTemplate,
 } from './persona-custody-host.ts'
+import { livenessKey } from './persona-liveness-request.ts'
 
 type GateVerdict =
   | { readonly kind: 'public' }
   | { readonly kind: 'gated'; readonly control: LivenessFirstHop }
 type GatePersona = { readonly personaKey: string; readonly handle: string }
 
-/** The custody's liveness stores the gate reads and re-points (`personaKey\0template` keys for the GET stores). */
+/** The custody's liveness stores the gate reads and re-points ({@link livenessKey} keys for the GET stores). */
 export interface LivenessStores {
   readonly liveness: Map<string, LivenessTemplate>
   /** Superseded liveness templates (never witnesses); a template proven public joins it. */
@@ -28,13 +29,13 @@ export interface LivenessStores {
   readonly okGets: ReadonlyMap<string, LivenessTemplate>
 }
 
-/** Run-scoped memo `personaKey\0template -> gated (with its anonymous first hop) | public` of liveness controls. */
+/** Run-scoped memo `livenessKey -> gated (with its anonymous first hop) | public` of liveness controls. */
 export class PersonaLivenessGate {
   private readonly verdicts = new Map<string, GateVerdict>()
 
-  /** The template was proven to answer `2xx` anonymously (never a witness for this persona in this run). */
-  isPublic(personaKey: string, template: string): boolean {
-    return this.verdicts.get(`${personaKey}\0${template}`)?.kind === 'public'
+  /** The exact request was proven to answer `2xx` anonymously (never a witness for this persona in this run). */
+  isPublic(personaKey: string, t: Pick<LivenessTemplate, 'template' | 'pathAndQuery'>): boolean {
+    return this.verdicts.get(livenessKey(personaKey, t))?.kind === 'public'
   }
 
   /** `true` once an anonymous GET of `t` answered non-`2xx`; issues that probe at most once per verdict. */
@@ -62,14 +63,16 @@ export class PersonaLivenessGate {
     t: LivenessTemplate,
     host: CustodyHost,
   ): Promise<LivenessFirstHop | undefined> {
-    const key = `${x.personaKey}\0${t.template}`
+    const key = livenessKey(x.personaKey, t)
     const known = this.verdicts.get(key)
     if (known) return known.kind === 'gated' ? known.control : undefined
     const control = await host.probeAnonymous(t)
     if (control === null) return undefined
     const { status } = control
     const verdict: GateVerdict =
-      status >= 200 && status < 300 ? { kind: 'public' } : { kind: 'gated', control }
+      status >= 200 && status < 300 && control.redirect === null
+        ? { kind: 'public' }
+        : { kind: 'gated', control }
     this.verdicts.set(key, verdict)
     if (verdict.kind === 'public')
       host.event(
@@ -102,9 +105,9 @@ export class PersonaLivenessGate {
     const pk = x.personaKey
     const current = s.liveness.get(pk)
     if (!current || (await this.gated(x, current, host))) return current
-    if (!this.isPublic(pk, current.template)) return undefined
+    if (!this.isPublic(pk, current)) return undefined
     s.liveness.delete(pk)
-    s.demoted.add(`${pk}\0${current.template}`)
+    s.demoted.add(livenessKey(pk, current))
     const candidates = [...s.okGets]
       .filter(([key]) => key.startsWith(`${pk}\0`) && !s.demoted.has(key))
       .map(([, t]) => t)

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import type { RenderHit } from './redact-heuristic.ts'
 import type { SecretMatcher } from './redact-matcher.ts'
 
@@ -68,8 +69,9 @@ function decodeAllLayers(encoded: string): Decoded {
   const layers: number[] = []
   for (let i = 0, width = 1; i < codes.length; i += width) {
     const code = codes[i]!
-    const char = code >= 0 ? String.fromCharCode(code) : utf8CharAt(codes, i)
-    width = code >= 0 || char === '\uFFFD' ? 1 : Buffer.byteLength(char)
+    width = code >= 0 ? 1 : utf8Width(codes, i)
+    const char =
+      code >= 0 ? String.fromCharCode(code) : escapedBytes(codes, i, width).toString('utf8')
     const depth = Math.max(...depths.slice(i, i + width))
     for (let unit = 0; unit < char.length; unit += 1) {
       units.push(char[unit]!)
@@ -81,13 +83,17 @@ function decodeAllLayers(encoded: string): Decoded {
   return { text: units.join(''), start, end, layers }
 }
 
-/** The character whose escaped UTF-8 bytes start at `at`; U+FFFD when they are none. */
-function utf8CharAt(codes: readonly number[], at: number): string {
+const escapedBytes = (codes: readonly number[], at: number, width: number): Buffer =>
+  Buffer.from(codes.slice(at, at + width).map(code => -code))
+
+/** How many codes from `at` are the escaped UTF-8 bytes of one character; 1 for a broken byte, which is read alone. */
+function utf8Width(codes: readonly number[], at: number): number {
   const lead = -codes[at]!
-  const bytes = codes.slice(at, at + (lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2)).map(code => -code)
-  if (bytes.some(byte => byte <= 0)) return '\uFFFD'
-  const text = Buffer.from(bytes).toString('utf8')
-  return text.length === 1 || (text.length === 2 && bytes.length === 4) ? text : '\uFFFD'
+  const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2
+  if (at + width > codes.length) return 1
+  for (let i = at; i < at + width; i += 1) if (codes[i]! >= 0) return 1
+  // The lead sets the width, so bytes that are valid together are exactly one character.
+  return isUtf8(escapedBytes(codes, at, width)) ? width : 1
 }
 
 // @syntactic-regex: rfc RFC 3986 §2 — every character that a run of unreserved and percent-encoded characters cannot hold

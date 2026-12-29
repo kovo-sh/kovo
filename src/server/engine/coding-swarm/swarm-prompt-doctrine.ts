@@ -34,9 +34,9 @@ export const SWARM_IMPACT_GOAL =
 
 /** The scoring objective (every static head): a prove round confirms, or seals the served effect for policy review. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
-  'one can seal the live effect (`effect_policy_open`) policy review requires: seal it once per owner role and defect, ' +
-  'even with no denial. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
+  'can seal the live effect (`effect_policy_open`) for policy review: ' +
+  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Both static heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
@@ -197,9 +197,10 @@ function runFactsOracleLine(
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
-  'and live surface (routes, auth boundaries and non-AuthZ sinks) while meaningful unexplored surface and budget ' +
-  'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
-  'remain, never stop active workers to wrap up or end the scan early.'
+  'and live surface (routes, auth boundaries and non-AuthZ sinks). Do not stop after your first finding. Finishing with ' +
+  'idle worker slots while open_work and runway remain leaves that surface untested (hostSummary names it: ' +
+  'untriedServedWrites, unreadSiblingDirs); with open_work empty or no live session, finishing at once is expected. ' +
+  'The host enforces the hard wall deadline.'
 
 /** Both static heads: who proves a lead, and that telling two leads apart is the model's judgment, never the host's. */
 const LEAD_OWNER_LINE =

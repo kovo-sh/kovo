@@ -21,6 +21,7 @@ import { semanticHttpStatus } from '../../protocol/investigator-status.ts'
 import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../../protocol/operation-ir.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { immediateRefreshTargetOf } from '../../core/http/html-refresh.ts'
 import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -154,8 +155,9 @@ type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | Unattribute
 }
 
 /**
- * A `3xx` away from the requested route whose target is no known login page: an ordinary app redirect or the bounce of a
- * dead session, which only the same request sent signed out can tell apart (`PersonaLivenessGate.probe`).
+ * A `3xx`, or a `2xx` with an immediate refresh, away from the requested route whose target is no known login page: an
+ * ordinary app redirect or the bounce of a dead session, which only the same request sent signed out can tell apart
+ * (`PersonaLivenessGate.probe`).
  */
 interface UnattributedRedirect {
   status: 'unattributed_redirect'
@@ -343,8 +345,16 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
     return { status: 'dead', reason: 'login_redirect', redirectTarget: landed.href }
   }
 
+  // A `2xx` that orders an immediate refresh navigates like a `3xx`: its target is judged as a `Location` is.
+  const refresh = status !== undefined && status >= 200 && status < 300 && onRequestedRoute
+    ? httpUrl(immediateRefreshTargetOf(headers, body), requested?.href ?? base) : null
+  const refreshedTo = refresh && refresh.href !== requested?.href ? refresh : null
+
   if (status === undefined || (status >= 200 && status < 300)) {
     if (!requested || !isLogin(requested)) {
+      if (refreshedTo && isLogin(refreshedTo)) {
+        return { status: 'dead', reason: 'login_redirect', redirectTarget: refreshedTo.href }
+      }
       if (onRequestedRoute && matchesAnonymousShell(input, body)) {
         return { status: 'dead', reason: 'spa_login_shell' }
       }
@@ -372,6 +382,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   if (status !== undefined && REDIRECT_STATUSES.has(status) && location && moved && landed) {
     return { status: 'unattributed_redirect', redirectTarget: landed.href }
   }
+  if (refreshedTo) return { status: 'unattributed_redirect', redirectTarget: refreshedTo.href }
   if (status !== undefined && status >= 500) return { status: 'inconclusive', reason: 'server_error' }
   if (status === undefined || status < 200 || status >= 300) return { status: 'inconclusive', reason: 'unexpected_status' }
   if ((input.verificationPath !== undefined && !onRequestedRoute) ||

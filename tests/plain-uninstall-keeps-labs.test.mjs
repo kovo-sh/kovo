@@ -11,6 +11,7 @@ import { publishJob, JOB_SCHEMA } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import {
+  heldRestarts,
   labsToBringBack,
   markStoppedByDown,
   rememberLabFolder,
@@ -69,6 +70,8 @@ function fakeDocker() {
       ...{ Id: c.name, Name: `/${c.name}`, Image: '', Ref: 'app:1', Labels: c.labels, Created: '' },
       Mounts: mounts(c),
       Networks: Object.fromEntries(c.networks.map(n => [n, {}])),
+      ...{ id: c.name, policy: { Name: c.restart ?? 'no', MaximumRetryCount: 0 } },
+      state: { Status: c.running ? 'running' : 'exited', ExitCode: 0, Error: '', StartedAt: '' },
     }),
     volume: v => ({ Name: v.name, Labels: v.labels, CreatedAt: '' }),
     network: n => ({ Name: n.name, Labels: n.labels }),
@@ -97,6 +100,10 @@ function fakeDocker() {
       const stuck = state.container.find(c => named(c) && engine.stuck.has(c.name))
       if (stuck !== undefined) return no(`cannot stop container: ${stuck.name}: tried to kill`)
       for (const c of state.container.filter(named)) c.running = false
+      return ok()
+    }
+    if (group === 'update') {
+      for (const c of state.container.filter(named)) c.restart = args[2]
       return ok()
     }
     if (group === 'rm') {
@@ -250,6 +257,22 @@ test("a plain uninstall in the user's Docker keeps the labs too, and says which 
     assert.match(data.message, new RegExp(`\`docker volume rm [^\`]*${cacheOf(lab)}`))
   }
   assert.match(data.message, /or run `kovo uninstall --purge` after a new install/)
+})
+
+test("after a plain uninstall the user's Docker starts no kept lab again by itself, whatever its restart policy", async t => {
+  const pc = computer(t)
+  for (const c of labContainers(pc.engine)) c.restart = 'always'
+  assert.equal((await pc.kovo('uninstall')).envelope.status, 'ok')
+  assert.deepEqual(
+    labContainers(pc.engine).map(c => [c.running, c.restart]),
+    labContainers(pc.engine).map(() => [false, 'no']),
+  )
+  // The next start of a lab puts them back.
+  for (const lab of pc.labs)
+    assert.deepEqual(heldRestarts(pc.home, lab), {
+      [`${lab}-web-1`]: 'always',
+      [`${lab}-db-1`]: 'always',
+    })
 })
 
 test('the advised commands delete the labs, and read nothing of the folder they are run in', async t => {

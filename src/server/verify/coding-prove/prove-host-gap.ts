@@ -15,7 +15,7 @@ import {
   type OracleExchange,
 } from '../replay/kernel-input-snapshot.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
-import { spelledRestActionOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
+import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
@@ -329,7 +329,7 @@ function boardNameOf(e: RecordedProveExchange): string | null {
   if (route === null) return null
   const { method, dispatch } = dispatchIdentityOf(e)
   // The script's own spelling of the query: a mint there is a handle, never its plaintext.
-  const query = dispatch || spelledRestActionOf(method, e.rawRequestUrl)
+  const query = dispatch || spelledDeclarableQueryOf(method, e.rawRequestUrl)
   const path = withOperationSuffix(`${route}${query}`, protocolOpOf(e) ?? '')
   const at = surfaceOperationOf(method, path, 'concrete')
   return at === null ? null : `${at.key} @${e.origin}`

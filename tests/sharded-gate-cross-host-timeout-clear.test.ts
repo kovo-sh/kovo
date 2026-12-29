@@ -141,7 +141,8 @@ function run(list) {
     for (const f of timeout) say('CONTENDED_RETRY_CROSS_HOST file=' + f + ' host=h node=' + node)
     say('GATE_FILE_VERDICT {"file":"tests/a.te')
   }
-  for (const f of cfg.cause === 'none' ? [] : bad)
+  // Verbatim lines are from before the runner typed its causes: it says nothing of the files they name.
+  for (const f of cfg.cause === 'none' ? [] : [...bad].filter(f => !named.includes(f)))
     say('GATE_FILE_FAIL_CAUSE ' + JSON.stringify({ file: f, cause: timeout.includes(f) ? (cfg.cause ?? 'timeout') : 'failure' }))
   for (const f of timeout) {
     if (f === ${JSON.stringify(TIMED.at(-1))}) {
@@ -744,6 +745,29 @@ test('one failure that is no timeout, or evidence without its typed cause, gets 
     )
     assert.match(log, /decides=fail_stands$/m)
   }
+})
+
+test('a timeout whose isolated re-run failed an assertion is not cleared by a pass on another host', async t => {
+  // Its FAIL row shows the first run, the timeout; only the typed cause knows about the re-run.
+  const { r, runs, log } = await gate(t, {
+    'kovo-worker-1': { timeout: [TIMED[0]], cause: 'failure' },
+    'kovo-worker-2': { afterRetry: 'run' },
+  })
+  assert.deepEqual([r?.ok, r?.unavailable], [false, false], log)
+  assert.deepEqual(
+    runs.map(x => x.kind),
+    ['first', 'first', 'retry'],
+  )
+  assert.match(log, /exit=0 files=1 passed=1 failed_again=0 .* decides=fail_stands$/m)
+  assert.match(log, /^==== shard 2\/2 @ kovo-worker-2 \(exit \d+, cancelled\)$/m)
+  assert.doesNotMatch(log, /SIBLING_ALIVE_DURING_RETRY|HOST_TIMEOUT_CLEARED|INCONCLUSIVE/)
+  assert.deepEqual(failingTestFilesFromGateLog(log), [TIMED[0]])
+})
+
+test('a gate log without typed causes keeps the rule its FAIL rows alone give', async t => {
+  const { r, log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED, cause: 'none' } })
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.match(log, /decides=host_cleared$/m)
 })
 
 test('a node is lost after another shard was cleared: the fallback log does not blame the cleared files', async t => {

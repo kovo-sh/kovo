@@ -14,7 +14,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const A = 'http://app-a.test'
 const NOW = 1_000_000
@@ -87,7 +87,6 @@ function rootOver(dirs: readonly string[] = []) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -98,7 +97,7 @@ function rootOver(dirs: readonly string[] = []) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 4,
