@@ -90,6 +90,53 @@ test('TP twin: an anonymous caller refused by id, or served another method, neve
   }
 })
 
+const siblingPin = corpus.find(c => c.id === 'r305-qa-9437-ws-sibling-call-served-fp')!
+const STATUS = { jsonrpc: '2.0', id: 1, result: { service: 'exports', state: 'up' } }
+const EXPORT = { ...SERVED, id: 2 }
+const NO_EXPORT = { ...REFUSED, id: 2 }
+/** The two-call pin with its anonymous exchange replaced. */
+const withSiblingAnon = (over: Partial<Exchange>): CorpusCase => ({
+  ...siblingPin,
+  exchanges: siblingPin.exchanges.map(x => (x.id === 'anon_public' ? { ...x, ...over } : x)),
+})
+
+test('FP: beside a served sibling call, only an explicit refusal of the private call lifts the veto', () => {
+  assert.deepEqual(replayCase(siblingPin), REJECTED)
+  const text = [STATUS, NO_EXPORT, EXPORT].map(f => JSON.stringify(f))
+  const sharedId = [
+    { jsonrpc: '2.0', method: 'status.read', id: 1, params: {} },
+    { jsonrpc: '2.0', method: 'exports.read', id: 1, params: {} },
+  ]
+  const servedThenShadowed = `{"jsonrpc":"2.0","id":2,"error":null,"result":{"rows":[{"id":"rec-1"}]},"error":{"code":-32001}}`
+  const windows: Record<string, Partial<Exchange>> = {
+    served_after_refusal: window(STATUS, NO_EXPORT, EXPORT),
+    served_after_refusal_text: textWindow(...text, 'ping'),
+    unanswered: window(STATUS),
+    shared_id: { ...window(STATUS, REFUSED), requestJson: { frames: sharedId } },
+    shadowed_success: { body: `{"frames":[${JSON.stringify(STATUS)},${servedThenShadowed}]}` },
+    shadowed_success_text: textWindow(JSON.stringify(STATUS), servedThenShadowed, 'ping'),
+    cut_reply: {
+      ...window(STATUS, NO_EXPORT),
+      responseHeaders: { 'content-type': 'application/json', 'x-kovo-truncated': '1' },
+    },
+  }
+  for (const [label, over] of Object.entries(windows))
+    assert.deepEqual(replayCase(withSiblingAnon(over)), REJECTED, label)
+})
+
+test('TP twin: an unrelated or text frame beside the refused private call never restores the veto', () => {
+  const refusedText = [STATUS, NO_EXPORT].map(f => JSON.stringify(f))
+  const windows: Record<string, Partial<Exchange>> = {
+    broadcast: window(STATUS, NO_EXPORT, BROADCAST),
+    reordered: window(NO_EXPORT, STATUS),
+    keepalive: textWindow(...refusedText, 'ping'),
+  }
+  for (const [label, over] of Object.entries(windows)) {
+    const v = replayCase(withSiblingAnon(over))
+    assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  }
+})
+
 test('FP: family r305_du_ws_anon_broadcast, every mutant of a confirming case rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_du_ws_anon_broadcast',
