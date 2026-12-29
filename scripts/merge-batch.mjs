@@ -175,6 +175,7 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
  *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
  *   poolBusy: PoolBusy (may a named culprit gate beside the rest's retest; default: the train's pool probe)
+ *   tipRefused(tip) (a landing lane failed on this gated tip, so it never lands: the train drops what is stacked on it)
  *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)
  *   now() => ms
  */
@@ -271,6 +272,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     kernelReview, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }), now, say, set, fault })
   const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault, goneTickets,
     landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase: fastForward,
+    tipRefused: deps.tipRefused || (() => {}),
     solve: (...a) => settle.solve(...a), bisect: (...a) => settle.bisect(...a), soloFanout: (...a) => settle.soloFanout(...a),
     settleFail: (...a) => settle.settleFail(...a) }) // land and settle call each other: bound at call time
   const settle = createSettleRed({ repo, opts, rawOpts, deps, state, lockFile, remotePlacement, trainPoolBusy, bisectHosts, soloHosts,

@@ -71,11 +71,15 @@ interface Scenario {
   readonly fastLane: 'none' | 'before_head_settles' | 'after_head_settles'
   /** Merge-train code is replaced on main once the candidate gated. */
   readonly codeReplaced?: true
+  /** The head lands; a landing check failed on the candidate's own tip, which ended its gate. */
+  readonly candidateRefused?: true
   /** The candidate's gate is a process that never ends by itself; what the first head pass does to it. */
   readonly hangs?: Drop
 }
 type Drop =
   | 'head_not_landed'
+  /** A landing check fails on the head's tip after its gate passed. */
+  | 'head_refused'
   | 'base_mismatch'
   | 'main_red_lock'
   | 'head_pass_error'
@@ -121,6 +125,8 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const pidFile = join(dir, 'candidate.pids')
   const candidatePids = () =>
     existsSync(pidFile) ? readFileSync(pidFile, 'utf8').trim().split(' ').filter(Boolean) : []
+  const left = () => candidatePids().filter(pid => existsSync(`/proc/${pid}`))
+  const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
   /** Started, and written whole. */
   const candidateRuns = () => candidatePids().length === 2
   let main = 'm0'
@@ -144,14 +150,14 @@ async function pipeline(t: TestContext, sc: Scenario) {
         while (first && sc.hangs && !candidateRuns()) await delay(1)
         if (first && sc.hangs === 'main_red_lock') writeFileSync(join(dir, 'main-red.lock'), '{}')
         if (first && sc.hangs === 'head_pass_error') throw new Error('the head pass broke')
-        const lands = sc.hangs === 'base_mismatch' || sc.hangs === 'dropUnused'
-        return first && !lands ? { ok: false, logPath } : { ok: true }
+        const passes = ['base_mismatch', 'dropUnused', 'head_refused'].includes(sc.hangs ?? '')
+        return first && !passes && !sc.candidateRefused ? { ok: false, logPath } : { ok: true }
       }
       const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
       const base = main
       const other = sc.hangs === 'dropUnused' && !first ? '+other' : ''
       const tipSha = `${base}+${branches.join('+')}${other}`
-      const r = await gate({
+      const gated = await gate({
         baseSha: base,
         tipSha,
         label: 'head',
@@ -160,6 +166,15 @@ async function pipeline(t: TestContext, sc: Scenario) {
         priorityLane: 'landing',
         shardRequest: DEFAULT_SHARD_REQUEST,
       })
+      const refused = first && sc.hangs === 'head_refused'
+      if (refused) {
+        ;(deps.tipRefused as (tip: string) => void)('another tip')
+        assert.equal(dropped[0]!.aborted, false)
+        ;(deps.tipRefused as (tip: string) => void)(tipSha)
+        // The pass goes on (base re-run, split): the candidate does not wait for its end.
+        while (entry(CAND).state !== 'queued' || left().length) await delay(1)
+      }
+      const r = refused ? { ok: false, logPath } : gated
       if (r.ok)
         main =
           (sc.regateMovesTip && pass === 2) || (sc.hangs === 'base_mismatch' && first)
@@ -212,6 +227,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
           holderPid: process.pid,
         })
       if (sc.fastLane !== 'after_head_settles') specGates.push([...req.branches])
+      if (sc.candidateRefused) return { ok: false, unavailable: true, refused: true, logPath }
       if (sc.hangs) {
         const hang = `sleep 1000 & echo "$$ $!" >"$0"; wait`
         const at = { cwd: dir, env: {}, logPath: join(dir, 'spec.log'), dropped: req.dropped! }
@@ -258,11 +274,10 @@ async function pipeline(t: TestContext, sc: Scenario) {
   const cycle = runSpeculativeBatches({ repo: dir, base: 'main' }, {}, { file }, io)
   if (sc.hangs === 'head_pass_error') await assert.rejects(cycle, /the head pass broke/)
   else await cycle
-  const entry = (b: string): Entry => q.readQueue(file).entries.find((e: Entry) => e.branch === b)
   const released = (b: string) =>
     (entry(b).requeues ?? []).filter(r => r.cause.kind === 'released').length
   const drops = dropped.map(s => s.aborted) // a dropped candidate's checks are stopped
-  const candidateLeft = candidatePids().filter(pid => existsSync(`/proc/${pid}`))
+  const candidateLeft = left()
   const tickets: Entry[] = q.readQueue(file).entries
   return {
     ...{ heads, innerGates, specGates, drops, logs, seenAt, entry, released },
@@ -361,8 +376,22 @@ test('timing-only head failure on replaced merge-train code: no re-gate, both go
   assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['queued', 'queued'])
 })
 
+test('a candidate its own landing check refused is settled on that when it is the head, never gated again', async t => {
+  const sc = { headLog: ASSERT_LOG, regateMovesTip: false, fastLane: 'none' } as const
+  const r = await pipeline(t, { ...sc, candidateRefused: true })
+  const text = r.logs.join('\n')
+  assert.deepEqual(r.heads, [[HEAD], [CAND]], text)
+  assert.deepEqual(r.innerGates, [[HEAD]], 'no second gate for a tip that cannot land')
+  assert.ok(
+    r.logs.some(l => l.startsWith(`SPECULATIVE_REUSE gate=2 on=m0+${HEAD} ok=false`)),
+    text,
+  )
+  assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['landed', 'failed'])
+})
+
 for (const [hangs, reason, candidate] of [
   ['head_not_landed', 'head_not_landed', 'landed'],
+  ['head_refused', 'head_refused', 'landed'],
   ['base_mismatch', 'base_mismatch:main=', 'landed'],
   ['main_red_lock', 'main_red_lock', 'queued'],
   ['head_pass_error', 'head_pass_error', 'queued'],

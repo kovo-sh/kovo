@@ -1308,7 +1308,11 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # any other diff.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
-# A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran).
+# The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
+# included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
+# without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
+# a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched pool_touched
@@ -1426,6 +1430,46 @@ run_docker_fidelity() {
       return 75
     fi
   }
+  # suite_processes <pid...>: these jobs and their descendants in this process group. A pool run keeps its ssh stream in a
+  # group of its own, so that it can still end the job on its node.
+  suite_processes() {
+    ps -e -o pid= -o ppid= -o pgid= | awk -v jobs="$*" '
+      { parent[$1] = $2; group[$1] = $3 }
+      END {
+        n = split(jobs, job, " ")
+        for (i = 1; i <= n; i++) if (job[i] in parent) { own[job[i]] = 1; mine = group[job[i]] }
+        do {
+          more = 0
+          for (p in parent) if (!(p in own) && (parent[p] in own) && group[p] == mine) { own[p] = 1; more = 1 }
+        } while (more)
+        for (p in own) print p
+      }' | sort -n | paste -sd ' ' -
+  }
+  # stop_suites <pid...>: end the suites of these jobs as the end of the whole landing check does
+  # (lib/merge-train-kernel-review-child.mts): SIGTERM, which a pool run passes on to its node, then SIGKILL after 30 s
+  # (TRAIN_CHILD_KILL_AFTER_MS). They are frozen first: a suite runner that starts its pool run meanwhile would leave it
+  # behind. Returns once every process is gone, a pool run its dead suite runner left included.
+  stop_suites() {
+    local left="" found deadline=$(( SECONDS + 30 ))
+    while found="$(suite_processes "$@")"; [[ "$found" != "$left" ]]; do
+      left="$found"
+      # shellcheck disable=SC2086 # a list of pids
+      kill -s STOP $left 2>/dev/null || true
+    done
+    # shellcheck disable=SC2086
+    kill -s TERM $left 2>/dev/null || true
+    # shellcheck disable=SC2086
+    kill -s CONT $left 2>/dev/null || true
+    wait "$@" 2>/dev/null || true
+    while left="$(ps -o pid= -o stat= -p "${left// /,}" | awk '$2 !~ /^Z/ { print $1 }' | paste -sd ' ' -)"; [[ -n "$left" ]]; do
+      if (( SECONDS >= deadline )); then
+        # shellcheck disable=SC2086
+        kill -s KILL $left 2>/dev/null || true
+        return 0
+      fi
+      sleep 0.1
+    done
+  }
   # A diff to a tagged suite runs it as well, whatever else it touches.
   local test_files=() tagged="" tag_rc=0
   mapfile -t test_files < <(printf '%s\n' "$files" | grep -E '^tests/[^/]+\.test\.ts$' || true)
@@ -1447,8 +1491,8 @@ run_docker_fidelity() {
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
-    local rev hits hit suite images suite_rc i pids=() suites=()
-    local -A suite_images=()
+    local rev hits hit suite images suite_rc i ended suites=()
+    local -A suite_images=() running=()
     # The base's suites too: a diff that deletes or untags one still answers for it.
     for rev in "$base_sha" "$tip_sha"; do
       i=0
@@ -1470,17 +1514,27 @@ run_docker_fidelity() {
       echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
       return 1
     fi
-    # Side by side: the landing waits for the slowest suite, not for their sum.
+    # Side by side: the landing waits for the slowest suite, not for their sum, and for none once one of them failed.
     for suite in "${suites[@]}"; do
       run_docker_suite "$suite" "${suite_images[$suite]}" &
-      pids+=("$!")
+      running["$!"]="$suite"
     done
-    for i in "${!pids[@]}"; do
+    while (( ${#running[@]} > 0 )); do
       suite_rc=0
-      wait "${pids[$i]}" || suite_rc=$?
+      wait -n -p ended "${!running[@]}" || suite_rc=$?
+      suite="${running[$ended]}"
+      unset "running[$ended]"
       (( suite_rc != 0 )) || continue
-      echo "merge-stream: warm-fork docker resets (${suites[$i]}) exited ${suite_rc}" >&2
-      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("${suites[$i]}")
+      echo "merge-stream: warm-fork docker resets (${suite}) exited ${suite_rc}" >&2
+      if (( suite_rc == 1 )); then
+        rc=1
+        DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
+        (( ${#running[@]} > 0 )) || break
+        echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
+        stop_suites "${!running[@]}"
+        break
+      fi
+      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
       # A suite's own failure outranks another's missing verdict (75).
       (( rc != 0 && rc != 75 )) || rc="$suite_rc"
     done

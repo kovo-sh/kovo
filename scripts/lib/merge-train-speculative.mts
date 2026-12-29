@@ -41,9 +41,12 @@
  * waits only until their processes and leases are gone (`drain`), seconds instead of the rest of the gate: on 2026-12-29 a
  * discarded gate held the next claim for 3.5 minutes. The cancelled gate is no verdict: no row, flake, node-health
  * strike, timing or pass-rate sample comes from it. It is dropped by
- *   - every `SPECULATIVE_DISCARD` (head not landed, base mismatch, red main, dry run, red head at a top-up, head error);
+ *   - every `SPECULATIVE_DISCARD` (head not landed, base mismatch, red main, dry run, red head at a top-up, head error,
+ *     and `head_refused`: a landing check failed on the head's tip, so the candidate stacked on it goes at once);
  *   - a pass that ended without matching its own candidate's verdict (`dropUnused`);
  *   - the critical lane, once its first gate is not on the stacked base, and at the end of its pass.
+ * A candidate whose own landing lane fails has its gate cancelled too (`gateEnd`), but keeps its claims and that failure:
+ * it is discarded unblamed if its head does not land, and settled on the failure when it is the head.
  * Still awaited to its end, because its verdict is read: a candidate gated on the main its head just landed while a fast
  * lane waits, and one whose head may re-gate on timing evidence (`SPECULATIVE_KEEP`, no fast lane waiting).
  *
@@ -305,7 +308,10 @@ export interface GateRequest {
   readonly shardRequest: ShardRequest
   /** The gate child runs (merge-batch-default-gate.mts): a candidate's tip checks start beside it. */
   readonly onStarted?: () => void
-  /** Aborted once the train drops this candidate: its gate and its tip checks end (absent: a head gate, never dropped). */
+  /**
+   * Aborted once nothing can use the verdict, and the gate ends: the train dropped this candidate (its tip checks end
+   * too), or a landing lane failed on the tip (merge-batch-spec-checks.mts `gateEnd`).
+   */
   readonly dropped?: AbortSignal
 }
 export interface GateResult {
@@ -318,6 +324,8 @@ export interface GateResult {
   readonly gatedTip?: string
   /** The gated tip's post-gate checks started beside this gate (merge-batch-spec-checks.mts withSpecChecks). */
   readonly checks?: StartedChecks
+  /** No verdict of its own (`unavailable`): `checks` hold a lane that failed on the tip, which the landing settles. */
+  readonly refused?: boolean
 }
 export type Gate = (req: GateRequest) => Promise<GateResult>
 export interface BatchRow {
@@ -633,7 +641,8 @@ export async function runSpeculativeBatches(
   /**
    * The one verdict-reuse rule (head after a speculation, critical pass after its stacked gate): a gate on exactly
    * `spec.onSha` with `spec`'s tree runs as `spec`'s verdict, at most once (`holder.spec` is cleared on a match); an
-   * unavailable stacked gate falls back to `inner`. Null: no match, the caller gates fresh.
+   * unavailable stacked gate falls back to `inner`, one refused by its own checks does not. Null: no match, the caller
+   * gates fresh.
    */
   const reuseRun = (
     holder: { spec: Speculation | null },
@@ -646,7 +655,7 @@ export async function runSpeculativeBatches(
       return null
     holder.spec = null
     const run = spec.result.then(r => {
-      if (r.unavailable) return inner(req)
+      if (r.unavailable && !r.refused) return inner(req)
       reused(spec, r)
       return { ...r, gatedTip: spec.tip }
     })
@@ -838,6 +847,30 @@ export async function runSpeculativeBatches(
     let headOn: StackBase | null = null
     const joined: QueueClaim[] = [] // waiting tickets that joined this head's red retests: they settle with it
     let doomed: Promise<unknown> = Promise.resolve() // drains of the candidates this pass dropped
+    const released: { by: Promise<void> | null } = { by: null }
+    /**
+     * The candidate stacked on a head tip that will never land can never be reused: it is dropped, and its tickets go
+     * back to the queue. Once per pass (again only if that failed): nothing new stacks on that tip.
+     */
+    const releaseStacked = (why: 'head_gate_red' | 'head_refused'): Promise<void> =>
+      (released.by ??= (async () => {
+        const stacked = await consume(next)
+        if (stacked === null || stacked.onSha !== headOn?.tip) return
+        doomed = Promise.all([doomed, drain(stacked)])
+        discard(stacked, why) // a throw (the queue lock stayed busy) leaves it to the end of the pass
+        next = Promise.resolve({ ok: true, spec: null })
+      })().catch((err: unknown) => {
+        released.by = null
+        throw err
+      }))
+    /** A landing check of this pass failed on `tip`: when it is the head's, whatever its gate said, it never lands. */
+    const tipRefused = (tip: string): void => {
+      if (tip !== headOn?.tip) return
+      headOn.gate = 'red'
+      void releaseStacked('head_refused').catch((err: unknown) =>
+        log(`SPECULATIVE_RELEASE_FAILED gate=${k + 1} reason=${JSON.stringify(errText(err))}`),
+      )
+    }
     const topUp: TopUp = async kept => {
       const keptClaims = [...head, ...joined].filter(c => kept.includes(c.branch))
       if (
@@ -850,15 +883,7 @@ export async function runSpeculativeBatches(
       let claims: readonly QueueClaim[] = []
       try {
         // Only a red head gate ends the speculation by itself: behind any other one `next` settles after this pass.
-        if (headOn?.gate === 'red') {
-          const stacked = await consume(next)
-          const dead = stacked !== null && stacked.onSha === headOn.tip
-          next = Promise.resolve({ ok: true, spec: dead ? null : stacked })
-          if (dead) {
-            doomed = Promise.all([doomed, drain(stacked)])
-            discard(stacked, 'head_gate_red')
-          }
-        }
+        if (headOn?.gate === 'red') await releaseStacked('head_gate_red')
         claims = io.queue.dequeueReadyBatch({
           ...queueOpts,
           joins: keptClaims,
@@ -890,7 +915,9 @@ export async function runSpeculativeBatches(
             gate: 'running',
           }
           // A failed / unavailable / thrown head gate: dependents rebase on the last green tip from here on.
-          const settle = (gate: StackBase['gate']) => void (on.gate = gate)
+          const settle = (gate: StackBase['gate']) => {
+            if (on.gate === 'running') on.gate = gate // a refused tip stays red
+          }
           void run.then(
             r => settle(r.ok ? 'passed' : 'red'),
             () => settle('red'),
@@ -911,7 +938,8 @@ export async function runSpeculativeBatches(
       reuse.spec = null
     }
     try {
-      s = await io.runMergeBatch(passOpts(o, head), { ...deps, wrapGate, claimWindow, topUp })
+      const pass = { ...deps, wrapGate, claimWindow, topUp, tipRefused }
+      s = await io.runMergeBatch(passOpts(o, head), pass)
       dropUnused()
       headDone()
       settledHead = settlePass([...head, ...joined], s) // ONE locked queue write: a throw (queue-lock wait) settled nothing
@@ -929,6 +957,7 @@ export async function runSpeculativeBatches(
         }
       }
       cleanup('release_head', () => io.queue.releaseClaims([...head, ...joined], queueOpts))
+      await Promise.allSettled([released.by])
       const pending = await consume(next)
       if (pending) {
         cleanup('discard_speculative', () => discard(pending, 'head_pass_error'))
@@ -939,6 +968,7 @@ export async function runSpeculativeBatches(
       throw err
     }
     await settleLane(lane) // the next head never starts beside an in-flight critical pass
+    await Promise.allSettled([released.by]) // a release in flight still decides what `next` holds
     await doomed // nor beside a dropped candidate's gate
     const settledAt = Date.now() // the batches ahead of the next head have settled
     const spec = await consume(next)

@@ -131,6 +131,7 @@ export function createSettleRed(d: {
     split: Split = soloFanout,
   ): Promise<void> {
     if (!res.group.length) return // test()'s empty result (conflicts / setup fault / NOOP): no outcome, members settled
+    if (res.refused) return land(res, retries) // its landing check failed first: the landing step settles that
     const unavailable = res.outcome.kind === 'infra_fault'
     // A lone ticket's type errors that no changed line explains may be main's own: ask it before the ticket is blamed.
     const typecheck =
