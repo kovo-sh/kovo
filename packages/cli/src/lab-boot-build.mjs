@@ -39,7 +39,8 @@ import { toWslPath } from './runtime/windows-engine.mjs'
  *     ReturnType<typeof import('./lab-boot-diagnostics.mjs').diagnoseOutOfMemory>,
  * }} LabBuildPlan what the boot settled before it builds: `builds` are the services to build, `sidecars` those that are
  *   Kovo's fake vendors, `faked` the hosts of `fakedHosts`, `net` the subnet of the build network; `stage` publishes the
- *   next stage of the boot, `onDownload` a download within the stage that runs, and `outOfMemory` says whether the sandbox ran out of memory
+ *   next stage of the boot, `onDownload` a download within the stage that runs, and `outOfMemory` says whether the
+ *   sandbox ran out of memory
  */
 
 /**
