@@ -171,7 +171,7 @@ async function boot(t, says, platform = 'linux') {
   })
   const result = await labBoot(
     {
-      ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform },
+      ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform, env: {} },
       runner: async () => assert.fail('a plain folder never runs git'),
     },
     {

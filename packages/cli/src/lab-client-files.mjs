@@ -50,7 +50,7 @@ function dockersWords(stderr) {
 /** @param {import('./lab-boot-result.mjs').LabCtx} ctx @returns {ClientFiles} */
 export function filesInDistro(ctx) {
   const host = runtimeCommandContext(ctx)
-  /** The folders that this boot has put something in there. What a boot that broke off left goes with the next one's. */
+  /** The folders that this boot has put something in there. What a boot that broke off left goes with `dropEndedStarts`. */
   const put = new Set()
   return {
     seen: toWslPath,
