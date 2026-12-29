@@ -14,6 +14,7 @@ import { createSessionQuery, SessionDbUnreadableError } from './session-query/in
 import type { SessionRead, SessionToolCall, SessionTurn } from './session-query/index.ts'
 
 export { testPersonaAuth } from './boundary/auth/persona-auth-probe.ts'
+export { personaCheckProgress } from './boundary/auth/persona-check-ask.ts'
 
 export interface WorkerSessionToolCall {
   id: string

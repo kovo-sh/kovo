@@ -9,7 +9,7 @@ import { registerLabSignInProvider as registerProvider } from '../../boundary/cu
 import { registerLabVendorRoutes as registerRoutes } from '../../boundary/custody/lab-vendor-routes.ts'
 import { recordPersonaEntitlement as recordEntitlement } from '../../boundary/custody/persona-entitlement.ts'
 import { payPersonaCheckout as payCheckout } from '../../boundary/auth/persona-checkout.ts'
-import { testPersonaAuth } from '../../worker-session-reader.ts'
+import { personaCheckProgress, testPersonaAuth } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
 
 function registerPersona({ store }: ActionContext, data: Parameters<typeof createProjectPersona>[1]) {
@@ -40,6 +40,11 @@ function checkPersonaAuth({ store, execution }: ActionContext, data: Parameters<
   return testPersonaAuth(store(), execution().broker, data, execution().personaAuth)
 }
 
+/** How far a check under way is: for whoever waits for `checkPersonaAuth`, which answers only at its end. */
+function checkPersonaProgress(_ctx: ActionContext, { personaId }: { personaId: string }) {
+  return personaCheckProgress(personaId)
+}
+
 function recordPersonaEntitlement({ store }: ActionContext, data: Parameters<typeof recordEntitlement>[1]) {
   return recordEntitlement(store(), data)
 }
@@ -57,6 +62,7 @@ export const personasRpc = Object.freeze({
   registerLabVendorRoutes,
   registerLabGateway,
   checkPersonaAuth,
+  checkPersonaProgress,
   recordPersonaEntitlement,
   payPersonaCheckout,
 })

@@ -283,6 +283,11 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
   }).refine(v => v.path === undefined || v.request === undefined, 'Name a path or a request to check, not both.'))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 
+/** How far the sign-in check of a persona is (`testPersonaAuthAction`), while it runs. */
+export const personaCheckProgressAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ personaId: id }))
+  .handler(({ data }) => personasRpc.checkPersonaProgress(actionContext(), data))
+
 export const readWorkerSessionAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, workerId: id }))
   .handler(({ data }) => runsRpc.readRunWorkerSession(actionContext(), data))

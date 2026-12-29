@@ -277,7 +277,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
     'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel', 'checkScanWorker',
-    'registerPersona', 'removePersona', 'testPersonaAuthAction', 'registerLabSignInProvider',
+    'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
   // Every module + method is pinned to the real `export const <name> = createServerFn({ method })` in source.

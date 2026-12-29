@@ -2,6 +2,7 @@
 // could not start. The stop is the one of `kovo down` and the script is the engine's own; only the docker program is a fake.
 // The same for a change of app, `kovo lab down` and an uninstall, and for Kovo's own VM: there the guest's scripts run in a temp
 // folder, and ssh is a shell.
+// A container that Docker takes long to launch: Kovo waits without a limit, on a clock that runs a thousand times too fast.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -273,7 +274,7 @@ test(
 )
 
 /** The same engine, but in Kovo's VM: its list and its script are the guest's, and Kovo reaches them over ssh only. */
-function vmEngine(t) {
+function vmEngine(t, clock = {}) {
   const pc = engine(t)
   rmSync(pc.p.labsToStart)
   const guest = join(pc.dir, 'guest')
@@ -298,19 +299,22 @@ function vmEngine(t) {
   )
   writeFileSync(vm.pidfile, `${child.pid}\n`)
   writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
-  const world = { answers: true }
+  /** `drops`: the connection of a take-off breaks once it is made. */
+  const world = { answers: true, drops: false, pid: child.pid }
   const inside = command => {
     const script = /^echo (\S+) \| base64 -d \| sh$/.exec(command)?.[1]
     const text = inGuest(script === undefined ? command : Buffer.from(script, 'base64').toString())
     return pc.exec('/usr/bin/env', [`PATH=${pc.p.bin}:/usr/bin:/bin`, 'sh', '-c', text])
   }
   const runner = async (cmd, args) => {
-    assert.equal(cmd, 'ssh')
+    if (cmd !== 'ssh') return pc.exec(cmd, args)
+    if (world.drops && args.at(-1).includes('flock'))
+      return { code: 255, stdout: '', stderr: 'client_loop: send disconnect: Broken pipe\n' }
     return world.answers
       ? inside(args.at(-1))
       : { code: 255, stdout: '', stderr: 'Connection refused\n' }
   }
-  const port = { ...pc.port, sandbox: { homedir: pc.dir, runner, env: pc.env } }
+  const port = { ...pc.port, sandbox: { homedir: pc.dir, runner, env: pc.env, ...clock } }
   return {
     ...{ ...pc, port, world },
     toStart: () =>
@@ -368,5 +372,172 @@ test(
     assert.deepEqual(await pc.down(), { kind: 'failed', reason: 'Connection refused' })
     rmSync(vmPaths(pc.dir).pidfile)
     assert.deepEqual(await pc.down(), { kind: 'done', labs: [] })
+  },
+)
+
+const MINUTE = 60_000
+const NOON = new Date(2026, 11, 28, 12, 0).getTime()
+
+/** A clock on which each wait of Kovo takes twenty times as long; `at(minutes)` runs `then` once that much time has gone. */
+function fastClock() {
+  const [said, due] = [[], []]
+  let now = NOON
+  const sleep = async ms => {
+    now += 20 * ms
+    for (const one of due.splice(0)) {
+      if (now - NOON < one.minutes * MINUTE) due.push(one)
+      else one.then()
+    }
+  }
+  const at = (minutes, then) => due.push({ minutes, then })
+  return {
+    said,
+    at,
+    minutes: () => (now - NOON) / MINUTE,
+    clock: { now: () => now, sleep, err: line => said.push(line) },
+  }
+}
+
+const LAUNCH = `[kovo] waiting for Kovo's Docker to start the container ${LAB}-b-1 of the lab ${LAB} since 12:00: it starts the labs again that ran when it stopped, one container at a time`
+const slowLine = command =>
+  `${LAUNCH}. That takes longer than usual for one container. To end it by force, run \`${command}\`: that ends Kovo's Docker with every lab in it, and what an app or a database there has not saved by then is lost`
+const DONE = "[kovo] Kovo's Docker is done with that container; going on"
+const FORCE = 'systemctl --user kill --signal=KILL kovo-docker.service kovodocker.slice'
+
+/** The engine as a user service, on the fast clock, while it launches b. */
+async function launching(t) {
+  const time = fastClock()
+  const pc = engine(t)
+  const runner = async (cmd, args, options) => {
+    if (cmd === 'systemctl') return { code: 0, stdout: 'active\n', stderr: '' }
+    if (args.join(' ').includes('flock'))
+      assert.ok(!options?.timeoutMs, 'the wait for the turn has no limit')
+    return pc.exec(cmd, args)
+  }
+  const port = { ...pc.port, sandbox: { homedir: pc.dir, runner, env: pc.env, ...time.clock } }
+  pc.set('slow-b')
+  const start = startForTest(t, pc.p.labsScript, ['start'], { cwd: pc.dir, env: pc.env })
+  const ended = new Promise(resolve => start.child.once('close', resolve))
+  await pc.waits()
+  return { pc, time, start, ended, stop: () => stopLab(pc.ctx, port, pc.home, LAB) }
+}
+
+test(
+  'a launch of ten minutes that ends: kovo down waits for it, says so, and nothing comes back',
+  onLinux,
+  async t => {
+    const { pc, time, ended, stop } = await launching(t)
+    time.at(10, () => pc.clear('slow-b'))
+    assert.deepEqual(await stop(), { kind: 'stopped' })
+    assert.ok(time.minutes() >= 10)
+    assert.deepEqual(time.said, [LAUNCH, slowLine(FORCE), DONE])
+    await ended
+    assert.deepEqual([pc.running(), pc.toStart()], [[], []])
+  },
+)
+
+test(
+  'a launch that never ends: Kovo waits on and names the command, and once that has ended it goes on',
+  onLinux,
+  async t => {
+    const { pc, time, start, stop } = await launching(t)
+    let still = null
+    time.at(180, () => {
+      still = pc.toStart()
+      // What the command does to the start script and the docker program under it. Neither gives the turn back.
+      process.kill(-start.child.pid, 'SIGKILL')
+    })
+    assert.deepEqual(await stop(), { kind: 'stopped' })
+    assert.ok(time.minutes() >= 180)
+    assert.deepEqual(still, ['b', 'c'], 'the lab is whole on the list as long as Kovo waits')
+    assert.deepEqual(time.said, [LAUNCH, slowLine(FORCE), DONE])
+    assert.deepEqual([pc.running(), pc.toStart()], [[], []])
+    pc.clear('slow-b')
+    await pc.script('start')
+    assert.deepEqual(pc.running(), [])
+  },
+)
+
+test('what a start that has gone left does not make the next stop wait', onLinux, async t => {
+  const { pc, time, start, ended, stop } = await launching(t)
+  process.kill(-start.child.pid, 'SIGKILL')
+  await ended
+  assert.deepEqual(await stop(), { kind: 'stopped' })
+  assert.deepEqual([time.said.filter(line => line.includes('longer')), pc.toStart()], [[], []])
+})
+
+test(
+  'a wait that is interrupted changes nothing: the lab stays on the list, also when the launch then ends',
+  onLinux,
+  async t => {
+    const { pc, ended } = await launching(t)
+    const module = new URL('../packages/cli/src/lab-start-list.mjs', import.meta.url).href
+    const script = `const { takeOffStartList } = await import(${JSON.stringify(module)})
+const { spawnSync } = await import('node:child_process')
+const [dir, docker, lab] = process.argv.slice(1)
+const engine = { docker: async args => {
+  const { status, stdout, stderr } = spawnSync(docker, args, { encoding: 'utf8' })
+  return { code: status, stdout, stderr }
+} }
+await takeOffStartList(engine, dir + '/.kovo', lab)`
+    const args = ['--input-type=module', '-e', script, pc.dir, pc.p.docker, LAB]
+    const kovo = startForTest(t, process.execPath, args, {
+      cwd: pc.dir,
+      env: { ...pc.env, PATH: pc.env.PATH },
+    })
+    for (let i = 0; i < 1_000 && !kovo.output().includes('waiting for'); i++) await delay(10)
+    assert.match(kovo.output(), /waiting for Kovo's Docker to start the container/)
+    // Only Kovo itself: the shell that waits for the turn outlives it.
+    const gone = new Promise(resolve => kovo.child.once('exit', resolve))
+    kovo.child.kill('SIGKILL')
+    await gone
+    assert.deepEqual(pc.toStart(), ['b', 'c'])
+    pc.clear('slow-b')
+    await ended
+    assert.deepEqual(pc.running(), ['a', 'b', 'c'])
+  },
+)
+
+test(
+  'in the VM: a slow launch is waited for, and a guest that is silent meanwhile is named',
+  onLinux,
+  async t => {
+    const time = fastClock()
+    const pc = vmEngine(t, time.clock)
+    pc.set('slow-b')
+    await pc.connect()
+    await pc.waits()
+    time.at(5, () => (pc.world.answers = false))
+    time.at(8, () => (pc.world.answers = true))
+    time.at(10, () => pc.clear('slow-b'))
+    assert.equal((await pc.down()).labs[0]?.stop.kind, 'stopped')
+    const slow = slowLine(`kill -KILL ${pc.world.pid}`)
+    const silent = slow.replace(
+      'one container at a time',
+      'one container at a time, but it does not answer',
+    )
+    assert.deepEqual(time.said, [LAUNCH, slow, silent, slow, DONE])
+    assert.deepEqual([pc.running(), pc.toStart()], [[], []])
+  },
+)
+
+test(
+  'in the VM: a connection that is lost is a failure with that reason, and no slow launch',
+  onLinux,
+  async t => {
+    const time = fastClock()
+    const pc = vmEngine(t, time.clock)
+    pc.set('slow-b')
+    await pc.connect()
+    await pc.waits()
+    pc.world.drops = true
+    const { labs } = await pc.down()
+    assert.deepEqual(labs[0]?.stop, {
+      kind: 'failed',
+      reason:
+        "Kovo's Docker may start it again: Kovo lost the connection to its VM: client_loop: send disconnect: Broken pipe",
+    })
+    assert.deepEqual([time.said, pc.toStart()], [[], ['b', 'c']])
+    pc.clear('slow-b')
   },
 )

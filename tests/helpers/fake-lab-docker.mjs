@@ -12,7 +12,7 @@ if (args[0] === 'ps') {
   const ids = args.filter(a => a.startsWith('id=')).map(a => a.slice(3))
   const listed = c => (c.running || /^-(a|aq)$/.test(args[1])) && (ids.length === 0 || ids.includes(c.id))
   const found = all.filter(c => listed(c) && (project === undefined || c.project === project))
-  console.log(found.map(c => (args.some(a => /^-a?q$/.test(a)) ? c.id : c.project)).join('\\n'))
+  console.log(found.map(c => (args.some(a => /^-a?q$/.test(a)) ? c.id : c.project + (args.some(a => a.endsWith('{{.Names}}')) ? ' ' + c.project + '-' + c.id + '-1' : ''))).join('\\n'))
 } else if (args[0] === 'inspect' && args[2] === '{{json .Config.StopTimeout}}') {
   for (const c of all.filter(c => args.includes(c.id))) console.log(JSON.stringify(c.stopTimeout ?? null))
 } else if (args[0] === 'inspect') {

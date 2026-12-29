@@ -39,9 +39,6 @@ export const guestLabsScript = (labsToStart, stopTimes) => stopAndStart({ docker
 /** `docker inspect` of what stops: a line per container for `readStopTimes` (`stop-wait.mjs`). */
 export const STOP_TIME_FORMAT = '{{json .Config.StopTimeout}}'
 
-/** How long a stop waits for the one container of the lab that is just starting. After that it says that it could not stop the lab. */
-export const START_TURN_MS = 120_000
-
 /** The lines that come in are the new list. Whatever cuts this off, the old or the new one is whole. Only for the holder of `turn`. */
 const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$again"; }'
 /**
@@ -49,20 +46,45 @@ const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$a
  * is off the list when somebody else has the turn does not start any more, and what has started runs.
  */
 const TURN = 'exec 8>"$again.turn"'
+/**
+ * The container that a start launches while it has the turn, after the time when that began ({@link launchScript}). It counts only
+ * while somebody has the turn, so the next one that gets it removes what a start that was killed left.
+ */
+const LAUNCHING = '"$again.starting"'
 
 /**
  * A script that takes containers off the list of those to start: they were stopped on purpose. Once it has ended well, none of them
  * is starting, and none starts later. A start under way goes on with the others.
+ * It waits as long as a start has the turn, because a limit would leave a container that comes back later. The kernel gives the turn
+ * back for a start that has gone. The script asks for it once and not again and again: a start that launches one container after the
+ * other gives it back only for a moment. When Kovo has ended meanwhile, over ssh its connection, the list stays as it is.
  * @param {string} labsToStart @param {string[]} ids
  */
 export const takeOffScript = (labsToStart, ids) => `again=${shQuote(labsToStart)}
 ${SAVE}
 ${TURN}
 flock 8
+kill -0 "$PPID" 2>/dev/null || exit 1
+rm -f ${LAUNCHING}
 [ -e "$again" ] || exit 0
 grep -vxF ${ids.map(id => `-e ${shQuote(id)}`).join(' ')} "$again" | save || exit
 [ -s "$again" ] || rm -f "$again"
 `
+
+/** A script that says the time and which container is being launched since when, for {@link readLaunch}. @param {string} labsToStart */
+export const launchScript = labsToStart => `again=${shQuote(labsToStart)}
+date +%s
+cat ${LAUNCHING} 2>/dev/null || :
+`
+
+/**
+ * What {@link launchScript} said. @param {string} stdout @param {number} now by the clock of this computer
+ * @returns {{ id: string, since: number } | null} null: it names none, as the script of an older Kovo
+ */
+export function readLaunch(stdout, now) {
+  const said = /^(\d+)\n(\d+) (\S+)\n$/.exec(stdout)
+  return said === null ? null : { id: said[3], since: now - (Number(said[1]) - Number(said[2])) * 1_000 }
+}
 
 /**
  * Before the first lab stops, both files are whole, and the list is on the disk: whatever cuts the stop off, the next start finds it.
@@ -100,9 +122,11 @@ case $1 in
       # A stop has begun.
       [ ! -e "$times.new" ] || exit 0
       # Not when its lab was stopped meanwhile.
-      if grep -qxF "$id" "$again" 2>/dev/null && { "$docker" start "$id" || gone "$id"; }; then
-        grep -vxF "$id" "$again" | save
+      if grep -qxF "$id" "$again" 2>/dev/null; then
+        echo "$(date +%s) $id" >${LAUNCHING}
+        if "$docker" start "$id" || gone "$id"; then grep -vxF "$id" "$again" | save; fi
       fi
+      rm -f ${LAUNCHING}
       flock -u 8
     done
     flock 8
@@ -122,6 +146,7 @@ case $1 in
     mv "$times.new" "$times"
     # What the last start did not get to counts as running.
     flock 8
+    rm -f ${LAUNCHING}
     left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086
     {

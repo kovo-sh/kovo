@@ -1,4 +1,5 @@
-// The words of a wait that Kovo itself does not limit: its Docker, or its VM, stops the labs in it before it ends. The user hears
+// The words of a wait that Kovo itself does not limit: its Docker, or its VM, stops the labs in it before it ends, or launches a
+// container of a lab that is to stop. The user hears
 // since when, what goes on, and, once it takes longer than the containers' own stop times allow, how to end it by force and what
 // that costs. The stop script (`linux-lab-shutdown.mjs`) writes those times down before it stops the first lab, because Docker
 // cannot say them any more once a container has stopped or Docker itself is ending.
@@ -57,6 +58,25 @@ export function startLine({ what, since, doing, usualMs, force }, now) {
   if (now - since <= usualMs) return line
   return `${line}. That takes longer than usual, which can be right for labs with many containers. To end it by force, run ` +
     `\`${force}\`: it then starts once more, and what an app or a database in it has not saved by then is lost`
+}
+
+/** How long the launch of one container usually takes at most. No limit: the {@link launchLine} has the way out from then on. */
+const USUAL_LAUNCH_MS = 60_000
+
+/**
+ * One line about the launch of a container that a stop of a lab waits for, without its period.
+ * @param {{ container: string, since: number, answers: boolean, force: () => Promise<string | null> }} launch `answers`: Kovo can ask
+ *   how far it is; `force`: the command that ends the engine, and the launch with it, or null when Kovo does not know it
+ * @param {number} now
+ */
+export async function launchLine({ container, since, answers, force }, now) {
+  const line = `waiting for Kovo's Docker to start ${container} since ${clock(since, now)}: `
+    + `it starts the labs again that ran when it stopped, one container at a time${answers ? '' : ', but it does not answer'}`
+  if (now - since <= USUAL_LAUNCH_MS) return line
+  const slow = `${line}. That takes longer than usual for one container`
+  const command = await force()
+  return command === null ? slow : `${slow}. To end it by force, run \`${command}\`: that ends Kovo's Docker with every lab in it, `
+    + 'and what an app or a database there has not saved by then is lost'
 }
 
 /**
