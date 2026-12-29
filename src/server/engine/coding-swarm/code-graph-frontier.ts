@@ -58,7 +58,7 @@ export interface UnvisitedCodeGraph {
 /** The graph's source no anchor and no successful command named yet. */
 export interface UnreadSource {
   /** The route directories still holding unread files, in path order. */
-  readonly siblingDirs: readonly UnreadSiblingDir[]
+  readonly siblingDirs: readonly Omit<UnreadSiblingDir, 'served2xxRoutes'>[]
   /** Directories none of whose files was named. */
   readonly dirCount: number
 }
