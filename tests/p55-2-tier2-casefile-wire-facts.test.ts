@@ -111,6 +111,7 @@ function factsOf(hits: readonly Hit[]) {
   })
   const forkOf = new Map(rows.map(r => [r.id, r.forkId]))
   return siblingFactIndexOf({
+    identities: new Map(),
     rows,
     routes: ROUTES.map(pathTemplate => ({ origin: ORIGIN, method: 'GET', pathTemplate })),
     personas: TENANTS,

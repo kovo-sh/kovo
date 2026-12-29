@@ -27,6 +27,7 @@ import {
 import { type MintFreeWriteMissFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from '../../prove-custody-gap-facts.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
+import { sealedPersonaIdentitiesOf } from '../../prove-prior-run-custody.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
@@ -527,13 +528,15 @@ function settleAnonymousRead(
   const { probe, victimSetup, victimTenant, victimCanary } = facts
   const input = sealAnonymousRead(core, tenancyKernelInputOf(core, state, facts))
   const judgedOver = [...state.exchanges]
-  const held = buffer.hold(port =>
-    judgeAnonymousPrivateRead(port, input, confirmed => {
+  const identities = sealedPersonaIdentitiesOf(evidenceFactLog(core.evidence), core.onCounter)
+  const held = buffer.hold(port => {
+    const veto = (confirmed: Parameters<typeof tenancySettledResult>[0]) => {
       const result = tenancySettledResult(confirmed, probe, judgedOver)
       const claim = { result, probe, noMintBaseline: owner.noMintBaseline }
       return vetoConfirmedTenancy(port, state, claim, owner.pathTemplate)
-    }),
-  )
+    }
+    return judgeAnonymousPrivateRead(port, input, veto, identities)
+  })
   if (held.value.kind === 'vetoed') return buffer.adopt(held, held.value.veto)
   const { verdict } = held.value
   const result = buffer.adopt(held, tenancySettledResult(verdict, probe, judgedOver))

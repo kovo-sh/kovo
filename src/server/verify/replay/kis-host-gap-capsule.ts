@@ -10,7 +10,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
+import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
 import type {
   KernelInputSnapshotV1,
@@ -121,34 +123,36 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
-/** A rejected round as the host closes it, with the claim whose policy its wire left open. */
+/** A rejected round as the host closes it, with the run's custody and the claim whose policy its wire left open. */
 export interface RejectedRoundGap extends HostGapRound {
   /** Sealed name of a claim no kernel can settle (`effect_policy_open`): `oracle` itself, another candidate, or none. */
   readonly openClaim: string | null
+  readonly custody: CapsuleCustody
 }
 
 /** A round the host rejected before any kernel oracle ran. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('host_gap', round, meta)
+): KisHostGapSnapshotV1 => sealRound('host_gap', round, meta, capturedCustodyOf(meta))
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('kernel_direct', round, meta)
+): KisHostGapSnapshotV1 => sealRound('kernel_direct', round, meta, capturedCustodyOf(meta))
 
 /** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 => sealRound('kernel_capsule_lost', round, meta)
+): KisHostGapSnapshotV1 => sealRound('kernel_capsule_lost', round, meta, capturedCustodyOf(meta))
 
 function sealRound(
   custody: NonCodecCustody,
   round: HostGapRound,
-  meta: KisCaptureMeta,
+  meta: Pick<KisCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
+  plane: Pick<KisSnapshotEnvelope, 'runGrantCustody'>,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
   return {
@@ -165,6 +169,7 @@ function sealRound(
     canaries,
     policyPremise: null,
     verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason, missingFact },
+    ...plane,
   }
 }
 
@@ -192,10 +197,13 @@ export function parseHostGapCapsule(
   if (!isNullableText(missingFact)) return null
   if (!Array.isArray(facts) || !Array.isArray(personas) || !Array.isArray(canaries)) return null
   if (!isClaims(claims) || !facts.some(f => isRec(f) && f.exchangeId === claims.probe)) return null
+  const held = decodeCustodyPlane(v)
+  if (held.kind === 'malformed') return null
   const gap = sealRound(
     custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
     { opId, failedStage, personas },
+    held.kind === 'recorded' ? { runGrantCustody: held.plane } : {},
   )
   return isDeepStrictEqual(gap, v) ? gap : null
 }

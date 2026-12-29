@@ -114,7 +114,7 @@ describe('2. a server-rendered page can show who the actor is', () => {
     snapshot: KernelInputSnapshotV1 = attempt(),
   ): readonly string[] => {
     const probe = { ...snapshot.facts[0]!, actorPersona: ACTOR }
-    return actorIdentityReadsOf(snapshot, probe, reads).map(f => f.exchangeId)
+    return actorIdentityReadsOf(snapshot, probe, new Map(), reads).map(f => f.exchangeId)
   }
 
   test('TP: personas answered different pages for the same request', () => {

@@ -430,6 +430,7 @@ export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
   })
   const facts = new Map(recorded.map(({ row, fact }) => [row.id, fact]))
   return siblingFactIndexOf({
+    identities: new Map(),
     flips: NO_RUN_AUTHORITY.flips,
     rows: recorded.map(({ row }) => row),
     readExchange: id => facts.get(id) ?? null,

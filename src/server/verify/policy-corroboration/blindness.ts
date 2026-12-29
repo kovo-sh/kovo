@@ -224,6 +224,8 @@ export type ReviewerIdentityRead = Pick<
   ReviewerFact,
   | 'method'
   | 'path'
+  | 'query'
+  | 'queryPairs'
   | 'status'
   | 'request'
   | 'response'
@@ -240,6 +242,8 @@ export function reviewerIdentityReadsOf(
   return reads.map(factProjectionOf(snapshot)).map(f => ({
     method: f.method,
     path: f.path,
+    query: f.query,
+    queryPairs: f.queryPairs,
     status: f.status,
     request: f.request,
     response: f.response,

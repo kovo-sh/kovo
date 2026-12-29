@@ -39,6 +39,7 @@ import {
   probeObjectSiblingDenied,
   routedCaseLeadOf,
   shownDenialKeysOf,
+  shownIdentityKeysOf,
   shownSiblingsOf,
   type CaseLead,
   type DefenseCaseDoc,
@@ -116,6 +117,8 @@ export type ReviewIntake =
       readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
       readonly shownDenials: readonly string[]
+      /** The keys of the identity reads the case shows (`shownIdentityKeysOf`). */
+      readonly shownIdentityKeys: readonly string[]
     }
   | {
       readonly kind: 'refused'
@@ -516,6 +519,7 @@ function decideLead(
   return {
     kind: 'review',
     ...reviewRefOf(lead, choice),
+    shownIdentityKeys: shownIdentityKeysOf(shown),
     case: {
       kind: 'sealed_effect',
       doc,
