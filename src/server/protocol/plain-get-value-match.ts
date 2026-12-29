@@ -199,6 +199,9 @@ interface PlacedText {
   readonly place: TextPlace
 }
 
+// @syntactic-regex: lexer WHATWG HTML §13.1.2.3 — one attribute value
+const ATTRIBUTE_VALUE = /=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g
+
 /** The text between the tags and every attribute value. Markup that is no well-formed tag stays text. */
 function pageTexts(page: string): readonly PlacedText[] {
   // @syntactic-regex: lexer WHATWG HTML §13.1.2 — the end of the head, or the start of the body
@@ -211,8 +214,7 @@ function pageTexts(page: string): readonly PlacedText[] {
     // @syntactic-regex: lexer WHATWG HTML §13.1.2 — one well-formed start or end tag
     /<\/?[a-z][a-z0-9:-]*((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi,
     (_, inner: string, at: number) => {
-      // @syntactic-regex: lexer WHATWG HTML §13.1.2.3 — one attribute value
-      for (const [, double, single, bare] of inner.matchAll(/=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g))
+      for (const [, double, single, bare] of inner.matchAll(ATTRIBUTE_VALUE))
         attributes[at < headEnd ? 'head' : 'attribute'].add(double ?? single ?? bare ?? '')
       return ' '
     },

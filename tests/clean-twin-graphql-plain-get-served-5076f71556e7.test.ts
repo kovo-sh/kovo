@@ -137,14 +137,17 @@ const IDE_HEAD =
   '<link rel="stylesheet" href="https://cdn.test/graphiql@3/graphiql.min.css">' +
   '<script src="/static/react-18.3.1.min.js" integrity="sha384-a3b1c8"></script>'
 const pageOf = (head: string, body: string) =>
-  reply('text/html', `<!doctype html><html lang="en"><head>${head}</head><body>${body}</body></html>`)
+  reply(
+    'text/html',
+    `<!doctype html><html lang="en"><head>${head}</head><body>${body}</body></html>`,
+  )
 
 test('FP pin: a page that shows a record of short values keeps the public veto; its markup alone does not', () => {
   const short = corpus.find(c => c.id === 'r305-qa-5804-graphql-short-id-record-shown-fp')!
   assert.deepEqual(replayCase(short), REJECTED)
   const twin = structuredClone(short) as CorpusCase & { exchanges: { id: string; body: string }[] }
   const page = twin.exchanges.find(x => x.id === 'anon_public')!
-  page.body = page.body.replace(/<table>.*<\/table>/, '<div id="graphiql">Loading...</div>')
+  page.body = page.body!.replace(/<table>.*<\/table>/, '<div id="graphiql">Loading...</div>')
   const v = replayCase(twin)
   assert.equal(v.confirmed, true, v.reason)
 })
@@ -152,7 +155,9 @@ test('FP pin: a page that shows a record of short values keeps the public veto; 
 test('TP twin: digits and words inside page markup and longer names show no short value', () => {
   for (const note of ['1', 1, 3, '8', 18, 'read', 'a3'])
     assert.equal(
-      overlaps(pageOf(IDE_HEAD, '<h1>Already 18.3.1</h1><script src="/x@3/y.js"></script>'), { note }),
+      overlaps(pageOf(IDE_HEAD, '<h1>Already 18.3.1</h1><script src="/x@3/y.js"></script>'), {
+        note,
+      }),
       false,
       String(note),
     )
