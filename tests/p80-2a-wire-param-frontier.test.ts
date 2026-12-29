@@ -23,10 +23,7 @@ import {
   frontierItemNamed,
   renderFrontierItem,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import {
   recordProveVerdict,
   RunSurfaceAdapter,
@@ -40,11 +37,11 @@ import {
   withServedIdParams,
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const brokerStore = primedEventStore('p80-2a-wire-param-frontier', after)
@@ -132,23 +129,17 @@ function run() {
     personas: [{ id: 'anonymous', authenticated: false }],
     onAnomaly: () => {},
   })
-  const st: SeamBridgeState = {
-    runId: 'run-p80-2a',
-    seam: {
-      hostRuntime: liveHostRuntime,
-      swarmRuntime: { factLog },
-      v9Transport: createV9BrokerTransport(egressCtx(factLog)),
-    } as unknown as V9Option7ExecutionSeam,
-    counters: new Map(),
-    refusals: new Map(),
-    visited: new Set(),
-    bump: () => {},
-  }
+  const transport = createV9BrokerTransport(egressCtx(factLog))
+  const seam = createTestExecutionSeam({
+    swarmRuntime: { factLog, persistSwarmLead: () => {} },
+    v9Transport: transport,
+  })
+  const st = createTestSeamBridgeState('run-p80-2a', seam)
   const { send, servedIdParamsOf } = createSeamSend(
     st,
     new Set(),
     hop => adapter.recordHop(hop),
-    st.seam.v9Transport!,
+    transport,
   )
   const get = async (path: string): Promise<string> => {
     const round = { kind: 'no_round', reason: 'test' } as const
