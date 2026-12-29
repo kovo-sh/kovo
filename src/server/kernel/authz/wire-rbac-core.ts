@@ -9,7 +9,9 @@
  *     wire `403` just before is served just after (also the member-alive guard).
  *     Any other hop since the assignment refuses, whatever its method: a `GET` of the superior may delegate role
  *     management (an approval link, a settings toggle), and refusing the member that `GET` proves only who may send it.
- *     A capability any anonymous hop of the round was served refuses too: a public read is no unlock.
+ *     A capability any anonymous hop of the round was served refuses too: a public read is no unlock. So does one the
+ *     member is refused again after the unlock, unless the role assignment was served again in between (a clean-up):
+ *     the role was not held. A later refusal of another capability says nothing.
  * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
  * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
  * named only in the body or query, or by an integer id, is never bound (a known miss). The superior's own read of the
@@ -289,16 +291,26 @@ function judgeMutation(
   const sameCapability = [a.unlocked, a.superior].every(x => r.sameRequest(a.refused, x))
   if (!r.reads(a.refused) || !sameCapability || !r.wire403(a.refused) || !r.served(a.unlocked))
     return refuse('wire_rbac_capability_unlock_unproven')
-  // Whatever its headers, spelling or read method (`HEAD`): the member's refusal of a public read was no role boundary.
-  const isPublic = ledger.some(
+  // Whatever its headers, spelling or read method (`HEAD`).
+  const onCapability = ledger.filter(
     x =>
-      x.principal === null &&
       r.maybeReads(x) &&
       x.request.body === a.refused.request.body &&
-      canonicalTarget(x) === canonicalTarget(a.refused) &&
-      r.maybeServed(x),
+      canonicalTarget(x) === canonicalTarget(a.refused),
   )
-  if (isPublic) return refuse('wire_rbac_capability_unlock_unproven')
+  // The member's refusal of a public read was no role boundary.
+  const isPublic = onCapability.some(x => x.principal === null && r.maybeServed(x))
+  // Refused again though nothing took the role back: a stale answer, or a role write that was rolled back.
+  const takenBackBefore = (x: SightingExchange) =>
+    ledger.some(w => r.sameRequest(w, a.assigned) && r.served(w) && r.ordered(a.unlocked, w, x))
+  const relocked = onCapability.some(
+    x =>
+      x.principal === probe.principal &&
+      r.wire403(x) &&
+      view.order(x.ref, unlocked) !== 'before' &&
+      !takenBackBefore(x),
+  )
+  if (isPublic || relocked) return refuse('wire_rbac_capability_unlock_unproven')
   return { kind: 'confirmed', via: 'role_defining_mutation' }
 }
 
