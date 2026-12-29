@@ -71,7 +71,10 @@ async function captureAuthorRequest(
   secrets: { value: string; placeholder: string }[],
 ): Promise<{ reply: string; body: { messages: { role: string; content: unknown }[] } }> {
   const { origin, bodies } = await startProvider(t)
-  const call = makeFreshProviderCall([profileFor(origin)], 'patch-author', { secrets })
+  const call = makeFreshProviderCall([profileFor(origin)], 'patch-author', {
+    spend: undefined,
+    secrets,
+  })
   const reply = await call(prompts)
   assert.equal(bodies.length, 1, 'exactly one provider request')
   return { reply, body: JSON.parse(bodies[0]!) as never }
@@ -108,7 +111,10 @@ test('patch-author prompt keeps credential-shaped code verbatim and scrubs only 
 
 test('oversized patch-author prompt fails closed (typed error, no tail clip, no egress)', async t => {
   const { origin, bodies } = await startProvider(t)
-  const call = makeFreshProviderCall([profileFor(origin)], 'patch-author', { secrets: [] })
+  const call = makeFreshProviderCall([profileFor(origin)], 'patch-author', {
+    spend: undefined,
+    secrets: [],
+  })
   // Past the prose redactor's 4 MiB input bound: the exact-value path never clips, so the provider request ceiling
   // rejects the whole prompt before egress rather than shipping a silently truncated copy.
   const userPrompt = `${'x'.repeat(4 * 1024 * 1024 + 1024)}\nTAIL_MARKER_END_OF_PROMPT`

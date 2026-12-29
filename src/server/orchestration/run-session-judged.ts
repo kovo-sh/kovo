@@ -490,7 +490,7 @@ export async function startTier2JudgedPass(
     const beforeBind = session.graph.storage.run(session.run.id)
     const lanes = attorneyLanesOf({
       caseCount,
-      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd,
+      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd - beforeBind.reservedUsd,
     })
     let binding: Tier2AttorneyBinding
     try {

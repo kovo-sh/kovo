@@ -1,6 +1,7 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
-import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
+import type { LlmJudgeProfile } from '../../core/ports/llm-judge.ts'
+import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -141,7 +142,8 @@ export interface Tier3ApprovalInput {
   profiles?: readonly LlmJudgeProfile[]
   signal?: AbortSignal
   secrets?: readonly NamedSecret[]
-  onUsage?: UsageCallback
+  /** The money meter of the run whose request is judged. */
+  spend?: LlmSpendMeter
   offline?: boolean
 }
 
@@ -605,7 +607,7 @@ export async function evaluateTier3Approval(
           runId: undefined, // this input carries no run id: the judge call stays outside run-scoped provider telemetry
           signal: input.signal,
           ...(input.secrets !== undefined ? { secrets: input.secrets } : {}),
-          ...(input.onUsage !== undefined ? { onUsage: input.onUsage } : {}),
+          ...(input.spend !== undefined ? { spend: input.spend } : {}),
         })
       : undefined)
 

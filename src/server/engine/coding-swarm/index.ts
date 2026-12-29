@@ -39,6 +39,7 @@ import {
   swarmRoleCostOf,
   terminalDispositionOf,
   type SwarmRoleCost,
+  STOP_GATE_TRIPPED_COUNTER_PREFIX,
 } from './types.ts'
 
 export { buildCodingSwarmRuntimeFromSeam }
@@ -145,6 +146,7 @@ function projectSeamRunResult(
     authXRaySummary: null,
     circuitBreakerSnapshot: runProviderCircuitSnapshot(runId),
     turnsExecuted: turnsUsed,
+    usdBudgetReached: measured(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}usd_budget`) > 0,
     notes: [`engine:${engine.id}`],
     swarm: {
       runId,

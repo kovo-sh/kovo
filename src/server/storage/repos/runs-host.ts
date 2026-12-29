@@ -16,6 +16,7 @@ export interface RunsFacadeHost {
   run: R['run']
   updateRun: R['updateRun']
   setStatus: R['setStatus']
+  budgetStillExceeded: R['budgetStillExceeded']
   scopePolicy: R['scopePolicy']
   approvedOriginsFor: R['approvedOriginsFor']
   workerList: R['workerList']

@@ -5,6 +5,7 @@
  */
 import { type ProviderRouting, providerRoutingSchema } from '../../../domain.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { LlmCallRates, LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-options.ts'
 import { redactProviderText } from './provider-stream-scrub.ts'
 import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
@@ -59,13 +60,69 @@ export function withProviderRouting(
   return provider === null ? request : { ...request, provider }
 }
 
+const usdPerMtok = (price: unknown): number => (readFiniteNonNegativeNumber(price) ?? 0) * 1_000_000
+
+/**
+ * The dearest rates OpenRouter lists for `model` over all its upstream providers (`GET /models/<model>/endpoints`): it may
+ * fail over to any of them inside one call. Best effort like the lookup below: `null` leaves the profile's own prices.
+ */
+async function lookUpDearestRates(
+  model: string,
+  apiKey: string,
+  fetchFn: WireFetch,
+): Promise<LlmCallRates | null> {
+  try {
+    const [slug = model] = model.split(':') // a `:variant` routes over the same upstreams
+    const response = await fetchFn(`${OPENROUTER_ORIGIN}/api/v1/models/${slug}/endpoints`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return null
+    }
+    const { data } = (await response.json()) as {
+      data?: { endpoints?: ReadonlyArray<{ pricing?: Record<string, unknown> }> }
+    }
+    const prices = (data?.endpoints ?? []).map(endpoint => endpoint.pricing ?? {})
+    if (prices.length === 0) return null
+    return {
+      inputPerMtok: Math.max(
+        ...prices.flatMap(p => [p.prompt, p.input_cache_read, p.input_cache_write].map(usdPerMtok)),
+      ),
+      outputPerMtok: Math.max(
+        ...prices.flatMap(p => [p.completion, p.internal_reasoning].map(usdPerMtok)),
+      ),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** {@link lookUpDearestRates} of an OpenRouter profile, asked once per run and model; `null` on any other origin. */
+export function dearestListedRates(
+  settings: Pick<ProviderConfig, 'endpoint' | 'model' | 'key'>,
+  known: LlmSpendMeter['listedRates'],
+  fetchFn: WireFetch,
+): Promise<LlmCallRates | null> {
+  if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return Promise.resolve(null)
+  let rates = known.get(settings.model)
+  if (rates === undefined) {
+    rates = lookUpDearestRates(settings.model, settings.key, fetchFn)
+    known.set(settings.model, rates)
+  }
+  return rates
+}
+
 /** What OpenRouter's generation record says of one served response. */
 export interface OpenRouterGenerationMeta {
   readonly upstreamProvider: string
   readonly costUsd?: number
 }
 
-type WireFetch = (url: string, init: RequestInit) => Promise<Response>
+export type WireFetch = (url: string, init: RequestInit) => Promise<Response>
 
 /**
  * The upstream provider (and actual cost) of a finished generation, from `GET /api/v1/generation?id=`. Best effort: any

@@ -279,7 +279,8 @@ Exits 1 if any required check fails.`,
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
 Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings. Run in the repo of a lab Kovo booted, it scans that lab's
+run to finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
+found, which can take as long again; it never spends more than its budget. Run in the repo of a lab Kovo booted, it scans that lab's
 project; the envelope lists the project's test accounts in data.personas. When the run's app is a
 local repo Kovo booted, the readable results (report.md, findings.json, findings.sarif, run.json) go to
 <repo>/.kovo/runs/<run-id>/.

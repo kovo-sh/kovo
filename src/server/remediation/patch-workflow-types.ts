@@ -11,7 +11,7 @@ import type { BrokerHttpRequest, Grant, RequestBroker } from '../boundary/transp
 import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import type { UsageCallback } from '../runtime/llm/provider.ts'
+import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../store.ts'
 
@@ -185,7 +185,8 @@ export interface PatchWorkflowParams {
   labRetest?: PatchLabRetestContext
   signal?: AbortSignal
   secrets?: readonly NamedSecret[]
-  onUsage?: UsageCallback
+  /** The money meter of the run (required whenever `modelProfiles` author the patch). */
+  spend?: LlmSpendMeter
   /** Run-scoped telemetry counter sink (e.g. `remediation.repo_exec.runs`). */
   onCounter?: (name: string) => void
   /** `kovo.repoExec` Tier-2 public-registry dependency install policy (required at every hop; never defaulted). */

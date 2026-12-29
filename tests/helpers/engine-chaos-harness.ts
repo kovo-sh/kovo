@@ -146,6 +146,7 @@ export function seamLlm(
       event: (_runId: string, kind: string, _message: string, detail?: Record<string, unknown>) =>
         void events.push({ kind, detail }),
       recordLlmSpend: () => undefined,
+      reserveLlmSpend: () => ({ kind: 'reserved' }),
     } as never,
     signal: new AbortController().signal,
     run: {

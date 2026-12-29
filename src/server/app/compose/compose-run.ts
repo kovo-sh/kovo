@@ -37,6 +37,7 @@ import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
 import { disposeRunCloneRestores } from '../../engine/coding-swarm/fork-boot-meter.ts'
+import { disposeRunSpendHolds } from '../../engine/llm-spend-ledger.ts'
 import { liveRunScope, registerRunDisposer } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import {
@@ -53,6 +54,7 @@ import { createFindingSink, type FindingSink } from '../../verify/finding-sink.t
 registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
 registerRunDisposer('factor-custody:spent-steps', disposeRunFactorSteps)
 registerRunDisposer('fork-boot-meter:clone-restores', disposeRunCloneRestores)
+registerRunDisposer('llm-spend-ledger:run-holds', disposeRunSpendHolds)
 
 const LAB_RUNNER_FORKS: RunForkSource = Object.freeze({ kind: 'lab_runner' })
 

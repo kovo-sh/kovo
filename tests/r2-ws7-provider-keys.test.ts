@@ -8,6 +8,7 @@
  *            mid-run are immediately scrubbed from outbound provider requests and inbound
  *            provider streams.
  */
+import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -501,6 +502,7 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     const port = (server.address() as AddressInfo).port
 
     const answer = await agentTurn({
+      spend: unlimitedSpend(),
       directory: dir,
       sessionId: 'ws7-live-scrub-session',
       requestId: 'ws7-live-scrub-req',

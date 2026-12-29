@@ -6,12 +6,14 @@ import { isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
+import type { LlmCharge } from '../../core/ports/llm-spend.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
 import {
   BudgetExceededError,
+  LlmCallOverBudgetError,
   ProviderFailureError,
   ProviderRequestMutationError,
   classifyUntypedProviderError,
@@ -34,16 +36,24 @@ import {
   estimateAbortUsage,
   estimateUsageCostUsd,
   isStallAbortReason,
+  maxCallCostUsd,
   maxRequestBytesCeiling,
+  requestedOutputTokens,
   resolveProviderEndpoint,
   resolveProviderTimeouts,
   settleAttemptUsage,
+  type AttemptUsageSettlement,
   type MakeFetchInternalOptions,
   type ProviderConfig,
   type ProviderOptions,
+  type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
-import { attributeOpenRouterUpstream, withProviderRouting } from './provider-routing.ts'
+import {
+  attributeOpenRouterUpstream,
+  type WireFetch,
+  withProviderRouting,
+} from './provider-routing.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -65,6 +75,7 @@ import {
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import {
   prepareOutboundPayload,
+  type OutboundWire,
   withInterleavedToolReplay,
   withoutRejectedKnob,
 } from './provider-wire-capabilities.ts'
@@ -129,6 +140,60 @@ export function classifyProviderFailure(
 
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost']
 
+/** The one way out to a provider: the test seam, else the egress gateway. */
+export function providerWireFetch(
+  options: Pick<ProviderOptions, 'responseLimit'>,
+  { fetch: seamFetch, resolveHost: seamResolveHost }: ProviderTestSeams,
+  timeoutMs: number,
+): WireFetch {
+  const responseLimit = options.responseLimit ?? defaultStreamResponseLimit
+  return (url, init) =>
+    seamFetch
+      ? seamFetch(url, init)
+      : EgressGateway.egressFetchStream(url, init, {
+          allowLocalLab: false,
+          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
+          timeoutMs,
+          maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
+          ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
+        })
+}
+
+/** The connection never opened, or the gateway refused it: the provider got no byte of the request. */
+function neverConnected(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error instanceof EgressDeniedError) return true
+  switch ((error as NodeJS.ErrnoException).code) {
+    case 'ECONNREFUSED':
+    case 'ENOTFOUND':
+    case 'EAI_AGAIN':
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+    case 'UND_ERR_CONNECT_TIMEOUT':
+      return true
+    default:
+      return neverConnected(error.cause)
+  }
+}
+
+/**
+ * What a call whose stream ended is known to cost: the provider's own cost, or its token counts once the reply finished. A
+ * provider that answered with an error frame before any output served nothing beyond the estimate.
+ */
+function chargeOfStream(
+  { usage, reported }: AttemptUsageSettlement,
+  end: { readonly failed: boolean; readonly refusedUnserved: boolean },
+): LlmCharge {
+  const spent = {
+    usd: reported ? usage.costUsd : 0,
+    tokens: reported ? usage.inputTokens + usage.outputTokens : 0,
+  }
+  const final =
+    usage.costSource === 'provider_reported' ||
+    (reported && usage.costSource === 'token_rates' && !end.failed)
+  return { kind: final || end.refusedUnserved ? 'known' : 'unknown', ...spent }
+}
+
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage
  * and telemetry. It sends the turn once (re-sent only to adapt a request knob the provider rejected); retries, failover
@@ -159,7 +224,6 @@ export function makeFetch(
     idleMs: idleTimeoutMs,
     totalMs: totalTimeoutMs,
   } = resolveProviderTimeouts(options.timeouts, candidatePolicy)
-  const { fetch: seamFetch, resolveHost: seamResolveHost } = internal.testSeams
   const responseLimit = options.responseLimit ?? defaultStreamResponseLimit
   const getSecrets = (): readonly NamedSecret[] => resolveSecretSource(options.secrets)
   /** Emit one attempt's telemetry and mark the attempt recorded (no-op without a telemetry sink). */
@@ -169,17 +233,23 @@ export function makeFetch(
     attempt.telemetryRecorded = true
   }
 
-  /** The one way out of this transport: the test seam, else the egress gateway. */
-  const wireFetch = (url: string, init: RequestInit): Promise<Response> =>
-    seamFetch
-      ? seamFetch(url, init)
-      : EgressGateway.egressFetchStream(url, init, {
-          allowLocalLab: false,
-          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
-          timeoutMs: totalTimeoutMs,
-          maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
-          ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
-        })
+  const wireFetch = providerWireFetch(options, internal.testSeams, totalTimeoutMs)
+  const hold = attempt.budget?.hold
+
+  /** Size the hold to the exact body about to be sent; one the budget no longer covers is never sent. */
+  const holdExactly = (wire: OutboundWire): void => {
+    if (!attempt.budget) return
+    const outputTokens = requestedOutputTokens(wire.payload, candidatePolicy.contextWindow)
+    const { listed } = attempt.budget
+    try {
+      attempt.budget.hold.resize(
+        maxCallCostUsd(settings, Buffer.byteLength(wire.body, 'utf8'), outputTokens, listed),
+      )
+    } catch (error) {
+      if (error instanceof LlmCallOverBudgetError) attempt.overBudget = error
+      throw error
+    }
+  }
 
   /** One interleaved grouped tool replay (`GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER`); never counted as a call. */
   const noteGroupedToolReplayInterleaved = (): void =>
@@ -251,6 +321,7 @@ export function makeFetch(
     )
     const emitPreStreamAbortUsage = () => {
       const costUsd = estimateUsageCostUsd(settings, abortUsage)
+      hold?.settle({ kind: 'unknown', usd: costUsd, tokens: abortUsage.inputTokens })
       notifyUsageObserver(options.onUsage, {
         ...abortUsage,
         costUsd,
@@ -319,8 +390,12 @@ export function makeFetch(
       ])
       let handoffToStream = false
       let awaitingResponse = true
+      /** The provider answered with an error status: it charges nothing for it. */
+      let answeredError = false
 
       try {
+        holdExactly(wire)
+        hold?.sent()
         let response = await wireFetch(targetUrl, {
           method: 'POST',
           headers,
@@ -351,6 +426,7 @@ export function makeFetch(
           })
 
         if (!response.ok) {
+          answeredError = true
           clearFirstEventTimer()
           const errorBody = await readProviderErrorBody(response)
           if (errorBody.kind === 'unreadable' && totalSignal.aborted) throw errorBody.cause
@@ -406,6 +482,7 @@ export function makeFetch(
           const message = localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
           const error = JSON.stringify({ error: { message } })
+          hold?.settle({ kind: 'not_charged' })
           recordResponse?.(error)
           return new Response(error, {
             status: effectiveStatus,
@@ -500,14 +577,12 @@ export function makeFetch(
               }
             }
           }
-          if (options.onUsage || emitTelemetry) {
+          if (options.onUsage || emitTelemetry || hold) {
             const failed = stalled !== null || streamAborted || errored || sawErrorFrame
-            const { usage, reported } = settleAttemptUsage(
-              settings,
-              usageAccumulator,
-              abortUsage,
-              failed,
-            )
+            const settlement = settleAttemptUsage(settings, usageAccumulator, abortUsage, failed)
+            const { usage, reported } = settlement
+            const refusedUnserved = sawErrorFrame && !attempt.outputStarted
+            hold?.settle(chargeOfStream(settlement, { failed, refusedUnserved }))
             if (reported) notifyUsageObserver(options.onUsage, { ...usage, profileId })
             if (emitTelemetry) {
               const isStalled = stalled !== null
@@ -757,6 +832,8 @@ export function makeFetch(
         // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
         if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted))
           emitPreStreamAbortUsage()
+        const uncharged = answeredError || attempt.overBudget || neverConnected(error)
+        hold?.settle(uncharged ? { kind: 'not_charged' } : { kind: 'unknown', usd: 0, tokens: 0 })
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
           const stallErr =
             firstEventController.signal.reason instanceof ProviderFailureError

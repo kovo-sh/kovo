@@ -307,6 +307,10 @@ async function* runPoolAttempt(
       return { kind: 'final' }
     }
 
+    if (attempt.overBudget) {
+      box.thrown = attempt.overBudget // the run refused it: no provider failure, no failover
+      throw box.thrown
+    }
     const pastSafeWindow = emitted || attempt.outputStarted
     const typed = settleFailedAttempt(opened, failed.error, {
       emitted: pastSafeWindow,

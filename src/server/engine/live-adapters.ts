@@ -326,6 +326,10 @@ export function buildV9LiveSeam(
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+    if (result?.usdBudgetReached && metrics.terminationReason === 'completed') {
+      metrics.terminationReason = 'budget_exhausted'
+      host.storage.pauseAtUsdBudget(run.id)
+    }
     const failedError = failure?.error,
       turns = result?.turnsExecuted ?? 0,
       reason = metrics.terminationReason

@@ -111,6 +111,9 @@ export class BudgetExceededError extends Error {
   }
 }
 
+/** What is left of the run's budget cannot pay for the most this one call may cost; a smaller call may still fit. */
+export class LlmCallOverBudgetError extends BudgetExceededError {}
+
 export class ProviderRequestMutationError extends Error {
   readonly status = 400
   constructor(message: string) {

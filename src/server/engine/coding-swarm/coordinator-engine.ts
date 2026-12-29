@@ -463,6 +463,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       gate.stop('root_failed')
     }
     await p.drain()
+    // The Root's next call no longer fitted the USD budget (its children, with smaller ones, went on until here).
+    if (rootExit === 'budget' && gate.open()) gate.stop('usd_budget')
     return { accepted: orchestrator.disposition, rootExit }
   } catch (err) {
     gate.stop('engine_error') // never leave sub-workers running behind a propagating failure

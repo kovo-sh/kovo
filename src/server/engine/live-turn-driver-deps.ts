@@ -14,11 +14,8 @@ import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.
 import type { KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import type { InFlightAttempt } from './live-turn-sibling-preempt.ts'
 import type { V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
-import {
-  createLlmSpendLedger,
-  LLM_SPEND_PERSIST_FAILED_COUNTER,
-  type LlmSpendLedger,
-} from './llm-spend-ledger.ts'
+import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
+import { LLM_SPEND_PERSIST_FAILED_COUNTER, runSpendMeter } from './llm-spend-ledger.ts'
 
 export interface V9TurnDriverMetrics {
   costUsd: number
@@ -66,12 +63,12 @@ export interface V9TurnDriverDeps {
   readonly substrate?: TurnDriverSubstrate
 }
 
-/** What concurrent drivers of one pass must agree on: who is in flight, which profiles are dead, and unpersisted spend. */
+/** What concurrent drivers of one pass must agree on: who is in flight, which profiles are dead, and the run's money. */
 export interface TurnDriverSubstrate {
   readonly inFlight: Map<string, Set<InFlightAttempt>>
   /** Auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
   readonly hardFailed: HardFailedProfiles
-  readonly spend: LlmSpendLedger
+  readonly spend: LlmSpendMeter
 }
 
 export function createTurnDriverSubstrate(
@@ -80,9 +77,10 @@ export function createTurnDriverSubstrate(
   return {
     inFlight: new Map(),
     hardFailed: new HardFailedProfiles(deps.runtime),
-    spend: createLlmSpendLedger(deps.storage, deps.run.id, f =>
-      bumpTraceCounter(deps, LLM_SPEND_PERSIST_FAILED_COUNTER, f),
-    ),
+    spend: runSpendMeter(deps.storage, deps.run.id, {
+      turnsPerCall: 1,
+      onPersistFailure: f => bumpTraceCounter(deps, LLM_SPEND_PERSIST_FAILED_COUNTER, f),
+    }),
   }
 }
 
