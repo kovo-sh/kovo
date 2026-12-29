@@ -12,6 +12,7 @@ import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
+import { isMarkedOff, machineHere } from './runtime/own-machine.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
@@ -145,6 +146,7 @@ async function engineRuntime(ctx, config) {
   if (ctx.platform !== 'win32' && !existsSync(setupStatePath(config.home))) return systemDocker()
   let pending = runtimes.get(ctx)
   if (!pending) {
+    if (isMarkedOff(ctx)) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     pending = runtimeFor(ctx, false).ensureRunning().then(async result => {
       if (result.kind === 'ready') {

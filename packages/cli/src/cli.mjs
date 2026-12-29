@@ -126,7 +126,9 @@ Docker Compose without the CLI: \`KOVO_VERSION=<vX.Y.Z> docker compose up -d\` i
     run: (ctx, flags) => agentCommand(ctx, flags, 'down', emit => cmdDown(ctx, flags, emit)),
     help: `Usage: kovo down [--dir <path>] [--volumes] [--json]
 
-Stop the stack. Data volumes (projects, runs, findings) are kept unless --volumes is passed.`,
+Stop the stack, every running lab, and the virtual machine or WSL distro that Kovo made for itself, so
+its memory is free. Data volumes (projects, runs, findings) are kept unless --volumes is passed. The next
+\`kovo setup\` or \`kovo up\` starts the machine again.`,
   },
   setup: {
     options: {
