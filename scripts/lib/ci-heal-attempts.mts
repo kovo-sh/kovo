@@ -214,7 +214,7 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
     event({ type: 'owned_fix_start', ...base, owner, promptFile })
     const settle = (status: SettledFix['status'], outcome: string, extra: JobNote) => {
       const detail = [outcome, extra.reason].filter(Boolean).join(': ')
-      const sha = status === 'enqueued' ? { sha: extra.sha } : {} // healHandoffFate reads the train ticket back
+      const sha = status === 'enqueued' ? { sha: extra.sha } : {} // the head handed over; the ticket may move past it
       rs.ownedFix = { ...owner, status, endedAt: now(), detail: clip(String(detail), 200), ...sha }
       persist()
       event({ type: 'owned_fix', ...base, status, outcome, ...extra })
