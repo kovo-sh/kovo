@@ -413,7 +413,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   }
   const docker: DockerRunner = async (args, signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
-    return (await execFileAsync('docker', [...args], { signal })).stdout
+    return (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
   }
   const uid = process.getuid?.() || 1000
   const user = `${uid}:${process.getgid?.() || 1000}`

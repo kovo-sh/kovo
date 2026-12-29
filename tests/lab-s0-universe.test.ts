@@ -175,7 +175,7 @@ test('real engine: ready only once every port accepts on the bridge', async t =>
     return t.skip('KOVO_REQUIRE_DOCKER_TESTS unset')
   const docker: DockerRunner = async (args, signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
-    return (await execFileAsync('docker', [...args], { signal })).stdout
+    return (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
   }
   const id = `${process.pid}-${Date.now().toString(36)}`
   const network = `kovo-lab-forknet-${id}`
