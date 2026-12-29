@@ -36,6 +36,7 @@ type Ex = PinnedCorpusCase['exchanges'][number]
 const pin = (name: string): string => `r305-own-tenant-grant-${name}-d2c7187f47f6-fp`
 const TP = 'r305-r3k2-tp-own-team-teammate-add'
 const NOISY_TP = pin('noisy-headers-tp')
+const STRUCTURED_COOKIE = 'r305-own-tenant-grant-structured-cookie-org-review-d833de6520a0-fp'
 const load = (id: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
 const edited = (id: string, edit: (x: Ex) => Ex): TenancyCanaryInput => {
@@ -159,6 +160,44 @@ test('FP: a prober refused the target before the write and served it after vetoe
     })
   vetoes('refused before', at(5, 6))
   clears('refused only after', at(6, 5))
+})
+
+test('FP: a structured cookie naming the owner org vetoes in any syntax', () => {
+  vetoes('pin', corpusTenancyInput(load(STRUCTURED_COOKIE)))
+  const spell = (cookie: string) =>
+    edited(STRUCTURED_COOKIE, x =>
+      x.id === 'team_create' || x.id === 'mate_add' ? { ...x, requestHeaders: { cookie } } : x,
+    )
+  for (const cookie of ['ctx=acme|member', 'ctx=org:acme', 'ctx=%2522acme%2522', 'ctx=acme='])
+    vetoes(cookie, spell(cookie))
+  clears('own org', spell('ctx=%7B%22slug%22%3A%22betacorp%22%7D'))
+})
+test('FP: a served member name naming the prober or an unattested id vetoes', () => {
+  for (const seats of [{ principal_a_owner: true }, { u7: true }]) {
+    const body = { team: 'ta1', member: 'principal_a_mate', seats }
+    vetoes(JSON.stringify(seats), edited(TP, only('mate_add', respond(body))))
+  }
+})
+test('FP: a write sent to the owner tenant subdomain vetoes; the prober tenant own one clears', () => {
+  const at = (acme: readonly string[]): TenancyCanaryInput => {
+    const input = corpusTenancyInput(load(TP))
+    const on = <T extends OracleExchangeLike>(x: T): T => ({
+      ...x,
+      origin: `http://${acme.includes(x.exchangeId) ? 'acme' : 'beta'}.app.test`,
+    })
+    return {
+      ...input,
+      victimSetupExchange: on(input.victimSetupExchange!),
+      probeExchange: on(input.probeExchange),
+      transcript: input.transcript?.map(on),
+      anonExchanges: input.anonExchanges?.map(on),
+      priorRunGrants: input.priorRunGrants?.map(on),
+    }
+  }
+  const owner = ['entitled', 'prb', 'denied']
+  clears('own subdomain', at(owner))
+  vetoes('create on the owner subdomain', at([...owner, 'team_create']))
+  vetoes('grant on the owner subdomain', at([...owner, 'mate_add']))
 })
 
 test('family r305_dr_own_tenant_grant_binding: every mutant of a confirming round vetoes', () => {

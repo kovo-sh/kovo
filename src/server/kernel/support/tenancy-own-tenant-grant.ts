@@ -116,16 +116,41 @@ const scalarFieldsOnly = (node: unknown, root = true): boolean =>
     ? (root || Object.keys(node).length > 0) &&
       Object.values(node).every(v => scalarFieldsOnly(v, false))
     : typeof node === 'number' || (typeof node === 'string' && normStr(node) !== '') || root
+/** `raw` percent-decoded until stable: a cookie library encodes a value its writer already encoded. */
+function decodeFully(raw: string): string {
+  let text = raw
+  for (let next = percentDecode(text); next !== text; next = percentDecode(text)) text = next
+  return text
+}
+/** The authority a request selected: its `Host` header (RFC 9110 §7.2), else its origin's. */
+const authorityOf = (f: FactExchange): string =>
+  normStr(wireHeaderValues(f.requestHeaders).values.get('host')?.[0] ?? f.origin.split('//').at(-1))
+/**
+ * R3-05 review: a tenant subdomain is a header binding too. A write sent to an authority the owner side also uses binds
+ * `C` to the owner, unless the whole run shares that one authority (a single-host deployment).
+ */
+function hostReachesOwner(x: Ex, all: readonly Ex[], other: readonly Ex[], ctx: ScopeCtx): boolean {
+  const host = authorityOf(ctx.cv.fact(x)),
+    on = (y: Ex): boolean => authorityOf(ctx.cv.fact(y)) === host
+  return other.some(on) && !all.every(on)
+}
 /** One application header value and the values it spells (`name=` labels, the own origin and JSON literals name nothing). */
 function headerValueTokens(name: string, raw: string, origin: string): string[] {
-  const decoded = percentDecode(raw),
+  const decoded = decodeFully(raw),
     // @syntactic-regex: wire-grammar RFC 9110 §5.6.6 / RFC 3986 §3.4 — value delimiters
     delimiters = /[^\w@.=-]+/
-  const pieces =
+  const spelled = (text: string): string[] =>
+    text.split(delimiters).flatMap(p => {
+      const [label = '', ...rest] = p.split('=')
+      // Base64 padding (`<value>=`) labels nothing.
+      return rest.some(Boolean) ? rest : [label]
+    })
+  // R3-05 review: a structured cookie value (`ctx={"org":"<slug>"}`, `ctx=<slug>|member`) spells values like any header.
+  const pairs = name === 'cookie' ? decoded.split(';').map(c => c.slice(c.indexOf('=') + 1)) : []
+  const values =
     name === 'cookie'
-      ? decoded.split(';')
-      : decoded.replaceAll(origin || ' ', ' ').split(delimiters)
-  const values = pieces.flatMap(p => (p.includes('=') ? p.split('=').slice(1) : [p]))
+      ? [...pairs, ...pairs.flatMap(spelled)]
+      : spelled(decoded.replaceAll(origin || ' ', ' '))
   return [decoded, ...values]
     .map(normStr)
     .filter(v => v !== '' && v !== 'true' && v !== 'false' && v !== 'null')
@@ -133,8 +158,9 @@ function headerValueTokens(name: string, raw: string, origin: string): string[] 
 /**
  * R3-05 P0 14dbdd722d: an application header of the grant or its create (`X-Org: <slug>`, a tenant cookie, a `Location`
  * under the owner's slug) binds `C` to the owner like a path or body value does. `own` holds the write's path segments: a
- * URL-shaped value repeats them, and the path rule compares them. A response pair served identically on every exchange, an anonymous one included, is a
- * deployment constant: it binds only when the owner side carries its value outside its response headers.
+ * URL-shaped value repeats them, and the path rule compares them. A response pair served identically on every exchange,
+ * an anonymous one included, is a deployment constant: it binds only when the owner side carries its value outside its
+ * response headers.
  */
 function headersReachOwner(
   x: Ex,
@@ -289,6 +315,12 @@ export function ownTenantContainerGrant(
   // the teammate, and every served value must be `C`, a teammate or the prober tenant.
   if (![...w.served, ...tail.slice(1)].some(v => mates.has(v) && attested(v))) return false
   if (![...w.served].every(v => v === ctx.proberTenant || attested(v))) return false
+  // R3-05 review: a served member name can hold the seat (`{"seats":{"<persona>":true}}`) that no served value shows.
+  const answer = sealedResponseJsonReadings(cv.fact(ex)),
+    seats = answer.kind === 'cut' ? null : keysOf(answer.readings[0], [])
+  if (seats === null) return false
+  if (seats.map(normStr).some(k => boundedContains(k, ctx.prober) || (idValue(k) && !attested(k))))
+    return false
   // The prober was refused the probe's target and is served it only after this write: the write may be what entitled it.
   const refusedBefore = all.some(y => {
     if (y === ctx.probe || y === ex || !own(y) || cv.before(ex, y)) return false
@@ -328,6 +360,7 @@ export function ownTenantContainerGrant(
   ]
   if (values.some(v => carried(other, otherSide, v))) return false
   if ([ex, born.c].some(x => headersReachOwner(x, w.segs, all, other, otherSide, ctx))) return false
+  if ([ex, born.c].some(x => hostReachesOwner(x, all, other, ctx))) return false
   // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
   const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
     probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
