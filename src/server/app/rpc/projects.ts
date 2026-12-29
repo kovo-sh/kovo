@@ -12,10 +12,11 @@ import type { ActionContext } from '../action-context.ts'
 
 type ProjectsRepo = Store['projectsRepo']
 
-function workspaceData({ store, vcs }: ActionContext) {
+function workspaceData({ store, execution, vcs }: ActionContext) {
   const db = store()
   const githubPatStatus = vcs.authStatus(db.directory)
   const summary = db.workspaceSummary()
+  const exec = execution()
 
   const profiles = listModelProfiles(db)
   const hasModel = modelReady(db)
@@ -29,6 +30,7 @@ function workspaceData({ store, vcs }: ActionContext) {
   return {
     ...summary,
     projects: summary.projects.map(toClientProject),
+    openRuns: db.projectsRepo.openRuns(runId => exec.isRunTrackedActive(runId)),
     hasModel,
     poolHealth,
     hasGithubPat: githubPatStatus.configured,

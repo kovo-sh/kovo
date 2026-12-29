@@ -379,12 +379,16 @@ function serverError(raw) {
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
 // Every helper is a thin wrapper over a real production server function; none invents a route.
 
-/** `workspaceData` -> `{ projects, recentRuns }` (projects carry `latestRun`; recentRuns is newest-first). */
+/**
+ * `workspaceData` -> `{ projects, recentRuns, openRuns }` (projects carry `latestRun`; recentRuns is newest-first). Both hold the
+ * newest runs only; what is open is in `openRuns`, whole (`null`: an older server, which does not say).
+ */
 export async function listWorkspace(ctx, conn) {
   const ws = await rpcCall(ctx, conn, 'workspaceData', undefined)
   return {
     projects: Array.isArray(ws?.projects) ? ws.projects : [],
     recentRuns: Array.isArray(ws?.recentRuns) ? ws.recentRuns : [],
+    openRuns: Array.isArray(ws?.openRuns) ? ws.openRuns : null,
   }
 }
 

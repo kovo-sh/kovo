@@ -16,11 +16,13 @@ import {
   TenantIsolationError,
   isSafePathSegment,
   resolvePageLimit,
+  type OpenRun,
   type Run,
   type WorkspaceProjectLatestRun,
   type WorkspaceRecentRunSummary,
   type WorkspaceSummary,
 } from './store-session.ts'
+import { isActivelyExecutingRunStatus, isTerminalRunStatus } from '../../shared/run-status.ts'
 import { ProjectsRepositoryInventory } from './store-projects-inventory.ts'
 
 export {
@@ -36,6 +38,8 @@ export interface ProjectDeleteLiveRun {
   readonly status: Run['status']
   readonly runningAssignments: number
 }
+
+type RunWorkRow = Omit<OpenRun, 'sendsRequests'> & { tenant: string; hasWorker: number }
 
 /** In-transaction project-delete precondition: throws to abort (roll back) the delete. */
 export type ProjectDeletePrecondition = (liveRuns: readonly ProjectDeleteLiveRun[]) => void
@@ -125,6 +129,34 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
         findings: Number(r.findings),
       })),
     }
+  }
+
+  /**
+   * Every open run, from all runs: whoever decides something by what runs now asks this, never the lists of
+   * {@link workspaceSummary}, which leave out an older run. A queued retest counts as work, because it starts whatever
+   * the status of its run is; other queued work waits for a run that is `running`.
+   * @param hasTasks whether the execution has work of the run under way
+   */
+  openRuns(hasTasks: (runId: string) => boolean): OpenRun[] {
+    const { client, workspace, tenantId } = this.session
+    const rows = client.prepare(`
+      select r.id as id, r.project_id as projectId, p.name as projectName, r.status as status,
+        COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') as tenant,
+        exists (
+          select 1 from assignments a
+          where a.run_id = r.id and (a.status = 'running' or (a.phase = 'retest' and a.status = 'queued'))
+        ) as hasWorker
+      from runs r
+      join projects p on p.id = r.project_id
+      where r.workspace_id = ?
+      order by r.created_at desc, r.rowid desc
+    `).all(workspace.id)
+    return rows.flatMap(row => {
+      const { tenant, hasWorker, ...run } = row as RunWorkRow
+      if (tenantId && tenant !== tenantId) return []
+      const sendsRequests = isActivelyExecutingRunStatus(run.status) || hasWorker === 1 || hasTasks(run.id)
+      return sendsRequests || !isTerminalRunStatus(run.status) ? [{ ...run, sendsRequests }] : []
+    })
   }
 
   /**

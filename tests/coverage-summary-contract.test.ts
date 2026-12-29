@@ -295,11 +295,13 @@ test('a route known with and without its path prefix counts once, by the prefixe
     byRedirect.find('source_attested', path)
   byRedirect.send('/en/users')
   byRedirect.send('/orders', 404) // the wrong address: the route itself was never requested
+  byRedirect.send('/users', 404)
   assert.deepEqual(reported(byRedirect.ledger.snapshot()), {
     kind: 'recorded',
-    found: 4,
-    requested: 2,
+    found: 5,
+    requested: 3,
     proved: 0,
+    // No answer says yet that `/en/orders` is where `/orders` is served, so both are listed: one was requested.
     notRequested: ['GET /en/orders', 'GET /plans'],
   })
 
@@ -307,7 +309,24 @@ test('a route known with and without its path prefix counts once, by the prefixe
   bySpec.ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })
   bySpec.find('served_spec', '/api/users')
   bySpec.find('source_attested', '/users')
-  assert.deepEqual(reported(bySpec.ledger.snapshot()).notRequested, ['GET /api/users'])
+  bySpec.send('/api/users')
+  bySpec.send('/users', 404)
+  const { found, notRequested } = reported(bySpec.ledger.snapshot())
+  assert.deepEqual([found, notRequested], [1, []])
+})
+
+test('a page nobody requested is listed, also where an API route under a prefix has its name', () => {
+  const { ledger, find, send, prove } = surfaceLedger()
+  ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })
+  find('served_spec', '/api/users')
+  find('source_attested', '/users')
+  assert.deepEqual(reported(ledger.snapshot()).notRequested, ['GET /api/users', 'GET /users'])
+  send('/api/users')
+  prove('/api/users', { kind: 'kernel_judged', outcome: 'enforced_control' })
+  assert.deepEqual(reported(ledger.snapshot()), {
+    ...{ kind: 'recorded', found: 2, requested: 1, proved: 1 },
+    notRequested: ['GET /users'],
+  })
 })
 
 test('two routes that only look alike stay two', () => {

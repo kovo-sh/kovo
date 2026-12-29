@@ -18,7 +18,12 @@ import {
 import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG } from './version.mjs'
 
+/**
+ * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
+ * stop every first upgrade from it: there its newest runs must do. A run they leave out is interrupted, never misdirected.
+ */
 function activeRuns(workspace) {
+  if (workspace.openRuns !== null) return workspace.openRuns.map(({ id, status }) => ({ id, status }))
   const seen = new Map()
   for (const run of [...workspace.recentRuns, ...workspace.projects.map(p => p?.latestRun)]) {
     if (run && typeof run.id === 'string' && isNonTerminalRunStatus(run.status)) seen.set(run.id, { id: run.id, status: run.status })

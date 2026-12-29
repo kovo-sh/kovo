@@ -243,7 +243,14 @@ async function computer(t) {
     const project = projects.get(data?.projectId)
     switch (name) {
       case 'workspaceData':
-        return { projects: [...projects.values()], recentRuns: run === null ? [] : [run] }
+        return {
+          projects: [...projects.values()],
+          recentRuns: run === null ? [] : [run],
+          openRuns:
+            run === null || run.status === 'stopped'
+              ? []
+              : [{ ...run, projectName: 'app', sendsRequests: run.status === 'running' }],
+        }
       case 'createProject': {
         const id = `${projects.size + 1}`.repeat(8) + '-1111-4111-8111-111111111111'
         addProject(id, data.seeds)

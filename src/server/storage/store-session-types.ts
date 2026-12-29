@@ -256,6 +256,16 @@ export interface WorkspaceRecentRunSummary {
   findings: number
 }
 
+/** A run that has not ended, or that has ended and still has work under way (a retest, a proof). */
+export interface OpenRun {
+  id: string
+  projectId: string
+  projectName: string
+  status: string
+  /** Whether it can still send a request as it is: it runs, or a worker or task of it does or is about to. */
+  sendsRequests: boolean
+}
+
 export interface WorkspaceSummary {
   workspace: { id: string; name: string }
   projects: WorkspaceProjectSummary[]
