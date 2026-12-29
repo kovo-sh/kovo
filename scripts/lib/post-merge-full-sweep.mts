@@ -13,15 +13,15 @@
  *   - `fast_impact_p0`: the closure suites + FAST_IMPACT_GUARD_SUITES, run through the gate's own
  *     `--shard 1/1 --shard-files-from <list>` (merge-batch-shard-files.mts; shard 1 keeps every static check, tsc,
  *     strict scope, unwired, prod-deps).
- * An admitted tip is marked in `refs/notes/fast-impact-p0` BEFORE it gates (an unwritable note fails closed to the
+ * An admitted tip is marked in the host's `gate` state dir BEFORE it gates (an unwritable mark fails closed to the
  * default gate), so the landing can never lose its sweep.
  *
  * Every other merge gate whose PASS ran a non-full fast lane (graph / scripts selection) or skipped a test unit on an
- * enforced gate unit cache hit is marked `SCOPED_GATE` in the same notes ref after it passes (`markScopedGatePass`, post-merge-full-sweep-mark.mts;
+ * enforced gate unit cache hit is marked `SCOPED_GATE` in the same record dir after it passes (`markScopedGatePass`, post-merge-full-sweep-mark.mts;
  * merge-batch-default-gate.mts), so scoped selection always has this full-suite backstop on the base. A failing file the
  * swept tips' gates skipped on a cache hit latches the gate unit cache consult off (`latchOnSkippedUnitDisagreement`).
  *
- * Sweep (post-merge-full-sweep-owe.mts `scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that note
+ * Sweep (post-merge-full-sweep-owe.mts `scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that mark
  * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended only once the tip
  * is published (the --push `follow` stage after origin accepted it, or a `full` landing once the base moved; a rejected
  * push ledgers nothing). Ledger I/O, missing-object retirement and compaction: post-merge-full-sweep-ledger.mts.
