@@ -222,12 +222,14 @@ On every `kovo lab boot`, Kovo:
 
 ## What Kovo refuses in a lab file
 
-Kovo checks the file before it starts anything, and refuses:
+Kovo checks the file before it starts anything. It stops a lab that still runs when it refuses its file (the data stays). It refuses:
 
 - `privileged`, `cap_add`, `devices`, and `network_mode`, `pid` or `ipc` set to `host`;
 - any mount of the Docker socket (`docker.sock`);
 - `sysctls` that turn IPv6 on (`net.ipv6.conf.….disable_ipv6: 0`): lab networks have no IPv6;
 - bind mounts, build contexts and env files outside the repo;
+- any other file outside the repo that Compose would read for the lab file (`include`, `extends`, `label_file`), also through a link.
+  When the app is one folder of a git repository, such a file or an env file may be anywhere in that repository;
 - `external` volumes or networks (the lab gets its own);
 - a volume that is not a plain one, a folder of the app or `tmpfs` (another `driver`, type or option), and a `security_opt` other than
   `no-new-privileges:true`;

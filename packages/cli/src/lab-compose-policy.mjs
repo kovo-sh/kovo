@@ -5,7 +5,7 @@
 // ports) is refused before anything is built or started. Repo paths are checked twice: as text in the engine's
 // namespace, then in the host repo with every symlink followed, since the runtime follows committed symlinks.
 import { join, posix, win32 } from 'node:path'
-import { fileEntryProblems, mountProblems, tmpfsProblems, volumeProblems } from './lab-mount-policy.mjs'
+import { APP_FOLDER_VOLUME, fileEntryProblems, mountProblems, tmpfsProblems, volumeProblems } from './lab-mount-policy.mjs'
 import { containment } from './path-containment.mjs'
 
 /**
@@ -529,18 +529,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         }
       }
     }
-    for (const entry of list(svc.env_file)) {
-      const file = typeof entry === 'string' ? entry : entry?.path
-      if (typeof file === 'string' && (why = escape(file)) !== null) {
-        add(
-          name,
-          at('env_file'),
-          `reads env file ${file}, ${why}`,
-          `Use an env file inside ${root}.`,
-          [lastSegment(file), 'env_file'],
-        )
-      }
-    }
+    // What Compose reads itself, such as `env_file`, is judged before it does: `lab-file-reads.mjs`.
     for (const hook of LIFECYCLE_HOOKS)
       for (const { path, problem, fix, tokens } of lifecycleHookProblems(hook, svc[hook]))
         add(name, at(path), problem, fix, tokens)
@@ -588,6 +577,8 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
       )
     }
     settings(null, `volumes.${key}`, volumeProblems(vol, escape), [key])
+    if (key === APP_FOLDER_VOLUME)
+      add(null, `volumes.${key}`, `uses the volume name ${key}, which Kovo gives the app's folder`, 'Rename the volume.', [key])
   }
   for (const [key, net] of Object.entries(model?.networks ?? {})) {
     if (

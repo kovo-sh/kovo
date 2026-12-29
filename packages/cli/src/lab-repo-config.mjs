@@ -60,7 +60,7 @@ const GENERATED_NOTE = '# Files Kovo generates for the lab: committed even when 
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
 /** The lab file setup boots (`lab-engine.mjs` `LAB_COMPOSE_FILE`), repo-relative POSIX. */
-const LAB_FILE = '.kovo/lab.compose.yml'
+export const LAB_FILE = '.kovo/lab.compose.yml'
 
 /** The env files compose reads for the lab, repo-relative POSIX, lowest precedence first. */
 export const LAB_ENV_FILES = Object.freeze(['.env.example', '.env', LAB_ENV_FILE])
@@ -191,13 +191,15 @@ function composeSecrets(repo) {
  * raw text: what Kovo reads in it, it reads in here. The lines of a build keep their step (`hidingInBuildLine`), and with the option
  * `model` (the lab file as Compose reads it) the answer says which container Docker refused (`refused`).
  * @param {Pick<import('./lab-network.mjs').LabEngine, 'compose'>} engine
- * @param {BoundLab} lab @returns {import('./lab-egress.mjs').LabCompose}
+ * @param {BoundLab} lab @param {Pick<BoundLab, 'args' | 'env'> & { held: boolean }} call what Compose gets, when that is not the lab file
+ *   itself; `held`: it reads only files that Kovo keeps, so an env file that breaks meanwhile does not matter
+ * @returns {import('./lab-egress.mjs').LabCompose}
  */
-export function labCompose(engine, { repo, project, args, env }) {
+export function labCompose(engine, { repo, project, args, env }, call = { args, env, held: false }) {
   /** @type {(command: string[], options: import('./lab-egress.mjs').LabComposeOptions) => Promise<import('./lab-network.mjs').RunResult>} */
-  const run = (command, { model: _model, ...options }) => engine.compose([...args, ...command], { ...options, env })
+  const run = (command, { model: _model, ...options }) => engine.compose([...call.args, ...command], { ...options, env: call.env })
   return composeHiding(run, {
-    problem: () => labEnvProblem(repo)?.replace(/\.$/, '') ?? null,
+    problem: () => (call.held ? null : (labEnvProblem(repo)?.replace(/\.$/, '') ?? null)),
     secrets: () => composeSecrets(repo),
     hide: (secrets, command) => {
       const whole = labSecretScrub(secrets)
