@@ -319,7 +319,7 @@ test('TP-twin parity: comment-only edits and ranges older than the rule module a
   assert.ok(existsSync(join(REPO_ROOT, TWIN_RULE)), 'the grandfather marker tracks the module path')
 })
 
-test('TP-twin parity: a signed Expedited-kernel-fix only warns; an unsigned one still fails', (t) => {
+test('a retired Expedited-kernel-fix trailer skips nothing, even on a commit signed by a trusted operator', (t) => {
   const { repo, git, commit, gate } = twinRepo(t)
   const operator = 'operator@example.invalid'
   const key = join(repo, '.git', 'operator-key')
@@ -329,14 +329,13 @@ test('TP-twin parity: a signed Expedited-kernel-fix only warns; an unsigned one 
   git('config', 'user.signingkey', key)
   git('config', 'gpg.ssh.allowedSignersFile', `${key}.allowed`)
   commit(`fix(kernel): hotfix\n\nExpedited-kernel-fix: ${operator} critical bypass hotfix`, {
-    [MONITORED]: VETO_SOURCE,
-    ...twinCase('fp', MONITORED),
+    [KERNEL_FILE]: VETO_SOURCE,
+    ...twinCase('fp', KERNEL_FILE),
   })
-  const unsigned = gate()
-  assert.equal(unsigned.status, 1, unsigned.stdout)
-  assert.match(unsigned.stderr, /TP twin beside "veto-fp"/)
   git('commit', '--amend', '--no-edit', '-S')
+  assert.equal(git('log', '-1', '--format=%G?'), 'G')
   const signed = gate()
-  assert.equal(signed.status, 0, signed.stderr)
-  assert.match(signed.stderr, /WARN .*TP twin beside "veto-fp"/)
+  assert.equal(signed.status, 1, signed.stdout)
+  assert.match(signed.stderr, /requires an independent "Reviewed-by:/)
+  assert.match(signed.stderr, /add a confirming TP twin beside "veto-fp"/)
 })

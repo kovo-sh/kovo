@@ -11,10 +11,7 @@
  * All trailers are read from git trailer paragraphs only (`lib/kernel-post-review.ts` `gitTrailerLines`); an
  * indented or body-prose mention of a trailer never counts.
  *
- * When a confirmation-kernel file IS touched (and no valid operator-signed
- * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present — signed means the trailer's commit has
- * git `%G?` = `G` from a key in the verifying host's trust store and `<operator-id>` names that signer
- * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); it lands with no review at all):
+ * When a confirmation-kernel file IS touched:
  *   1. Requires a `Reviewed-by: <reviewer-model-id> <case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
  *      routed family token plus a version digit, e.g. `claude-opus-5-6`; bare family aliases like
@@ -76,16 +73,14 @@ import { gateExits } from './lib/merge-infra-verdict.mts'
 import {
   gitTrailerLines,
   isRejectingFpCase,
-  parseExpeditedOverrideTrailer,
   trailerValues,
 } from './lib/kernel-post-review.ts'
 import {
-  authenticateExpeditedOverride,
   extractModelFamily,
   isConcreteReviewerModelId,
   parseReviewedByTrailers,
 } from './lib/override-attestation.ts'
-import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation, ReviewedByTrailer } from './lib/override-attestation.ts'
+import type { ReviewedByTrailer } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
 import { checkTpTwinRepo, formatTpTwinReport, tpTwinsOfRange } from './lib/kernel-review-tp-twin-range.ts'
@@ -131,8 +126,6 @@ export interface KernelReviewEvalResult {
   sourceLabel: string
   kernelFilesTouched: string[]
   corpusFilesInDiff: string[]
-  /** Set only for an override authenticated by a trusted operator signature (`lib/override-attestation.ts`). */
-  expeditedOverride: AuthenticatedExpeditedOverride | null
   /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
   formatEquivalentFiles?: string[]
   /** Touched kernel files whose emitted JS is token-identical (type-space-only edit); exempt from review. */
@@ -148,8 +141,6 @@ export interface KernelReviewEvalResult {
   sameFamilyReview?: boolean
   bypassCase: BypassCaseValidation | null
   violations: string[]
-  /** Non-blocking findings (a missing TP twin under an authenticated expedited override). */
-  warnings?: string[]
   durationMs: number
 }
 
@@ -166,11 +157,6 @@ export interface EvaluateKernelReviewOptions {
   kernelFilesOverride?: ReadonlySet<string>
   /** Explicit manifest path (fail-closed if missing/corrupt). */
   manifestPath?: string | null
-  /**
-   * git-attested signatures of the commits carrying `Expedited-kernel-fix:` (`readExpeditedSignatureAttestations`).
-   * Absent / empty = no signed override, so any expedited trailer fails closed instead of skipping review.
-   */
-  expeditedSignatures?: readonly ExpeditedSignatureAttestation[]
 }
 
 export interface CheckKernelReviewRepoOptions extends KernelReviewRangeOptions {
@@ -190,7 +176,6 @@ function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: num
     sourceLabel,
     kernelFilesTouched: [],
     corpusFilesInDiff: [],
-    expeditedOverride: null,
     authorModels: [],
     reviewedByTrailers: [],
     acceptedReview: null,
@@ -317,7 +302,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       sourceLabel,
       kernelFilesTouched: [],
       corpusFilesInDiff,
-      expeditedOverride: null,
       ...fmtEq,
       authorModels: [],
       reviewedByTrailers: [],
@@ -331,29 +315,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   // One trailer grammar: the AST-exemption trailers are read from git trailer paragraphs only (never body prose).
   const trailerText = gitTrailerLines(opts.commitMessages).join('\n')
   const authorModels = parseAuthorModels(opts.commitMessages)
-  const expedited = parseExpeditedOverrideTrailer(opts.commitMessages)
-  // K-03: the override skips review only when a trusted operator signature authenticates it; otherwise it is a
-  // violation (fail closed), never a silent fall-through.
-  const expeditedAuth = expedited.valid ? authenticateExpeditedOverride(opts.expeditedSignatures ?? []) : null
-  if (expeditedAuth?.ok) {
-    return {
-      ok: true,
-      required: true,
-      manifestSource: manifest.source,
-      sourceLabel,
-      kernelFilesTouched,
-      corpusFilesInDiff,
-      ...fmtEq,
-      expeditedOverride: expeditedAuth.override,
-      authorModels,
-      reviewedByTrailers: [],
-      acceptedReview: null,
-      bypassCase: null,
-      violations: [],
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
-
   // `Kernel-cosmetic:` only CLAIMS a no-op; format-/emit-equivalent files already left `kernelFilesTouched` above,
   // so a claim over any remaining (behavioral) file is false by construction. The review lane is consulted FIRST:
   // a branch it covers (accepted `Reviewed-by:`) is reviewed in full, so a stray
@@ -370,7 +331,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       kernelFilesTouched,
       corpusFilesInDiff,
       ...fmtEq,
-      expeditedOverride: null,
       authorModels,
       reviewedByTrailers: [],
       acceptedReview: null,
@@ -388,15 +348,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   const violations: string[] = []
-  if (expeditedAuth && !expeditedAuth.ok) {
-    violations.push(`Unauthenticated "Expedited-kernel-fix: ${expedited.valid?.raw}" override: ${expeditedAuth.reason}.`)
-  }
-  if (expedited.malformed) {
-    violations.push(
-      `Malformed "Expedited-kernel-fix:" trailer ("${expedited.malformed}"); expected "Expedited-kernel-fix: <operator-id> <reason (min 6 chars)>".`,
-    )
-  }
-
   const { parsed: reviewedByTrailers, malformed: malformedReviewedBy } = parseReviewedByTrailers(
     opts.commitMessages,
   )
@@ -408,7 +359,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       )
     } else {
       violations.push(
-        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or an operator-signed "Expedited-kernel-fix: <operator-id> <reason>"). A "Post-review: pending" trailer is no review: kernel changes are reviewed before they land.`,
+        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer. A "Post-review: pending" trailer is no review: kernel changes are reviewed before they land.`,
       )
     }
     return settle({
@@ -419,7 +370,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       kernelFilesTouched,
       corpusFilesInDiff,
       ...fmtEq,
-      expeditedOverride: null,
       authorModels,
       reviewedByTrailers,
       acceptedReview: null,
@@ -470,7 +420,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     kernelFilesTouched,
     corpusFilesInDiff,
     ...fmtEq,
-    expeditedOverride: null,
     authorModels,
     reviewedByTrailers,
     acceptedReview,
@@ -499,7 +448,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
       sourceLabel: `committed (0 commits ahead of ${requestedBase})`,
       kernelFilesTouched: [],
       corpusFilesInDiff: [],
-      expeditedOverride: null,
       authorModels: [],
       reviewedByTrailers: [],
       acceptedReview: null,
@@ -531,7 +479,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     sourceLabel: `committed (${range})`,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
-    expeditedSignatures: read.range.expeditedSignatures,
   })
   const twins = tpTwinsOfRange(read.range, () => ({
     behavioral: evalRes.kernelFilesTouched,
@@ -549,7 +496,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     ...evalRes,
     ok: evalRes.ok && chain.length === 0 && twins.violations.length === 0,
     violations: [...evalRes.violations, ...chain, ...twins.violations],
-    ...(twins.warnings.length ? { warnings: twins.warnings } : {}),
     manifestSource: manifest.source,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
@@ -594,11 +540,6 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   if (!result.required) {
     return `check-kernel-review [${result.sourceLabel}]: PASS (0 confirmation-kernel files touched; manifest=${result.manifestSource}; ${result.durationMs}ms)`
   }
-  if (result.ok && result.expeditedOverride) {
-    return `check-kernel-review [${result.sourceLabel}]: PASS — EXPEDITED OVERRIDE (${result.kernelFilesTouched.length} kernel file(s); `
-      + `operator=${result.expeditedOverride.operatorId} `
-      + `(signed ${result.expeditedOverride.commit.slice(0, 12)} by "${result.expeditedOverride.signer}"); no review follows the landing)`
-  }
   if (result.ok && result.acceptedReview) {
     const bypassNote = `${result.acceptedReview.bypassCaseId} (${result.bypassCase?.corpusFile ?? 'corpus'})`
     return acceptedReviewPassLine({ sourceLabel: result.sourceLabel, kernelFileCount: result.kernelFilesTouched.length,
@@ -635,7 +576,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       const twins = checkTpTwinRepo({ rootDir, baseRef: args.baseRef, widen: args.widen })
       const report = json ? JSON.stringify(twins, null, 2) : formatTpTwinReport(twins)
       ;(twins.ok || json ? process.stdout : process.stderr).write(`${report}\n`)
-      if (!json) for (const w of twins.warnings) process.stderr.write(`check-kernel-review: WARN ${w}\n`)
       return twins.ok ? 0 : 1
     }
     const { baseRef, deltaSession, widen } = args
@@ -646,7 +586,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       const report = `${formatKernelReviewReport(result)}\n`
       if (result.ok) process.stdout.write(report)
       else process.stderr.write(report)
-      for (const w of result.warnings ?? []) process.stderr.write(`check-kernel-review: WARN ${w}\n`)
     }
     return result.ok ? 0 : 1
   })
