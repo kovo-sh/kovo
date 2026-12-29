@@ -157,6 +157,7 @@ If the app needs a lab file, write `<repo>/.kovo/lab.compose.yml`, a Docker Comp
 dependencies. Secrets go only in `.kovo/.env`.
 
 - **Before writing the lab file, read** `kovo guide lab-file`
+- When the app's database is neither Postgres nor SQLite, also read `kovo guide databases`
 - Before pointing the app at any third-party service (sign-in, email, payments, other vendor APIs), read
   `kovo guide external-services`
 - For a service that Kovo has nothing for, a small server of your own can answer in the lab:
