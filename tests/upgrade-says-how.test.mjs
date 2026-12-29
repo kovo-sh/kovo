@@ -97,7 +97,12 @@ const installer = {
 const both = line => ({ linux: line, win32: line.replace(/^np[mx]/, '$&.cmd') })
 /** `finish`: the command that ends the move; null when the line itself does it. DIR: `--dir` with the Kovo home of the call. */
 const WAYS = {
-  'the installer': { folder: PLACED, version: RELEASE, line: installer, finish: 'kovo setup --json' },
+  'the installer': {
+    folder: PLACED,
+    version: RELEASE,
+    line: installer,
+    finish: 'kovo setup --json',
+  },
   'npx setup, a prerelease': {
     ...{ folder: PLACED, version: RC, finish: 'kovo setup --json' },
     line: both('npx @kovo-sh/cli@next setup'),
