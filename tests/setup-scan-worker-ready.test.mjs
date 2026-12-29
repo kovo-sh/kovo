@@ -107,6 +107,10 @@ function fakeHost(t, { computer = ALL, session = 'memory pids\n', bus = true, to
       mkdir: async () => {},
       chmod: async () => {},
       writeFile: async (path, text) => void files.set(path, text),
+      rename: async (from, to) => {
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
       rm: async path => void files.delete(path),
     },
     exec: async (cmd, args) => {

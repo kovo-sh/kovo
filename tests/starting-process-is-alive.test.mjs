@@ -17,7 +17,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test, { describe } from 'node:test'
-import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
+import { COMMAND_LINE, linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { nodeVmNet, vmPaths, vmStatus } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { keeperState } from '../packages/cli/src/runtime/wsl-guest.mjs'
 import { sandboxLeft } from '../packages/cli/src/sandbox-left.mjs'
@@ -25,7 +25,7 @@ import { stopNativeDaemon } from '../packages/cli/src/setup-runtime.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/cli-one-command-line-reader.mts'
-import { startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const LOOKS = 1500
 const onLinux = { skip: process.platform === 'linux' ? false : 'only Linux has /proc' }
@@ -247,6 +247,29 @@ describe('setup stops a background engine and looks whether it has ended', onLin
     assert.equal(existsSync(stop.pidfile), true)
   })
 })
+
+test(
+  'a shell script of Kovo reads the command line of a process that is just starting, and none of one that has ended',
+  onLinux,
+  async t => {
+    const home = tempHome(t)
+    const program = join(home, 'again')
+    put(program, '#!/bin/sh\nexec "$0" "$@"\n')
+    const { child } = startForTest(t, program, ['start', 'a b'], { cwd: home })
+    // `true &` has ended, and the shell has not collected it.
+    const script = `${COMMAND_LINE}
+i=0
+while [ $i -lt ${LOOKS} ]; do command_line "$1"; i=$((i + 1)); done | sort -u
+true &
+while readlink "/proc/$!/exe" >/dev/null; do :; done
+command_line $!`
+    const { stdout } = await spawnAsync(t, 'sh', ['-c', script, 'sh', String(child.pid)], {
+      cwd: home,
+      signal: t.signal,
+    })
+    assert.equal(stdout, `/bin/sh ${program} start a b\n\n`)
+  },
+)
 
 test('no other place in the CLI reads a command line by itself', () => {
   const report = runInvariants([invariant], createRepoContext(resolve(import.meta.dirname, '..')))

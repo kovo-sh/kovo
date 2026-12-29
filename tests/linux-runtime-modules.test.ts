@@ -106,6 +106,10 @@ function host(t: TestContext, exec: Exec = () => failed()) {
       mkdir: async () => {},
       chmod: async () => {},
       writeFile: async (path: string, data: string | Uint8Array) => void files.set(path, data),
+      rename: async (from: string, to: string) => {
+        files.set(to, files.get(from) ?? '')
+        files.delete(from)
+      },
       rm: async (path: string) => void files.delete(path),
     },
     exec: async (cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
