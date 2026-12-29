@@ -97,6 +97,7 @@ export type {
   WorkspaceRecentRunSummary,
   WorkspaceRow,
   WorkspaceSummary,
+  OpenRun,
 } from './store-session-types.ts'
 export {
   TenantIsolationError,

@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { cn } from '../../lib/cn.ts'
-import { isNonTerminalRunStatus } from '../../shared/run-status.ts'
 import { Icon } from '../run/icons.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.tsx'
@@ -43,11 +42,6 @@ export const UPGRADE_COMMANDS = [
 ] as const
 
 type CommandId = (typeof UPGRADE_COMMANDS)[number]['id']
-
-/** True when any run in the workspace snapshot is non-terminal (running, queued, waiting, or paused). */
-export function hasActiveScan(runs: ReadonlyArray<{ status: string } | null | undefined>): boolean {
-  return runs.some(run => Boolean(run && isNonTerminalRunStatus(run.status)))
-}
 
 const withV = (version: string) => `v${version.replace(/^v/, '')}`
 

@@ -102,6 +102,8 @@ export interface ShellWorkspaceData {
   workspace: { id: string; name: string }
   projects: ShellProjectItem[]
   recentRuns: ShellRecentRun[]
+  /** Every run that has not ended or still has work under way, however old. */
+  openRuns: readonly { id: string }[]
   hasModel: boolean
   poolHealth: PoolHealth
   /** Cached GitHub release check (null/absent while unknown or disabled). */

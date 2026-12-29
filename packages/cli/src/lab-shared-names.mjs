@@ -14,6 +14,7 @@ import { labRecords } from './lab-record.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { inspected } from './stack-owner.mjs'
 import { kovoCommand } from './user-command.mjs'
+import { isNonTerminalRunStatus } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -106,14 +107,27 @@ function waysOut(ctx, home, { tested, origin }, stop) {
 }
 
 /**
- * The projects with a scan under way, and that scan. @param {any} workspace `workspaceData()`
- * @returns {Map<string, { runId: string, name: string }>} by project id
+ * The runs that can still send a request, as the server says it (`openRuns`): it looks at all of them. `null`: an older server
+ * does not say. Its lists for the dashboard are no answer, because they leave out an older run that still goes on.
+ * @param {any} workspace `workspaceData()`
+ * @returns {{ id: string, projectId: string, projectName: string, status: string }[] | null}
  */
-function scannedNow({ projects = [], recentRuns = [] }) {
-  const latest = projects.flatMap(p => (p?.latestRun ? [{ ...p.latestRun, projectId: p.id }] : []))
-  const running = [...recentRuns, ...latest].filter(run => run?.status === 'running')
-  const nameOf = id => projects.find(p => p?.id === id)?.name ?? id
-  return new Map(running.map(({ id, projectId }) => [projectId, { runId: id, name: nameOf(projectId) }]))
+function sendingNow({ projects = [], openRuns }) {
+  if (projects.length === 0) return [] // a run belongs to a project
+  return Array.isArray(openRuns) ? openRuns.filter(run => run.sendsRequests) : null
+}
+
+/**
+ * What a run under way is, and how it ends: one that has ended before (a retest of its finding, a proof) cannot be stopped.
+ * @param {Ctx} ctx @param {{ id: string, projectName: string, status: string }} run
+ * @returns {{ what: string, text: string, command: string | null }}
+ */
+function endOf(ctx, { id, projectName, status }) {
+  const name = redactText(projectName)
+  if (!isNonTerminalRunStatus(status))
+    return { what: `A finished scan of ${name} still has work under way, such as a retest,`, text: 'Wait until it has ended', command: null }
+  const text = 'Wait until that scan has ended, or stop it (this keeps its findings)'
+  return { what: `A scan of ${name} is running`, text, command: kovoCommand(['runs', 'stop', id, '--json'], ctx) }
 }
 
 /**
@@ -158,13 +172,18 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
         return { kind: 'refused', reason, fixes: command === null ? [] : [{ text, command }] }
       }
     }
-    for (const [scanned, { runId, name }] of scannedNow(workspace)) {
-      const origin = scanned === projectId ? undefined : (await stored(scanned)).find(o => mine.has(hostOf(o)))
+    const sending = sendingNow(workspace)
+    if (sending === null) {
+      const reason = 'The Kovo server is older than this CLI and does not say which scans run, so Kovo did not start this lab.'
+      return { kind: 'refused', reason, fixes: [{ text: 'Update the Kovo server', command: kovoCommand(['upgrade', '--json'], ctx) }] }
+    }
+    for (const run of sending) {
+      const origin = run.projectId === projectId ? undefined : (await stored(run.projectId)).find(o => mine.has(hostOf(o)))
       if (origin === undefined) continue
-      const text = 'Wait until that scan has ended, or stop it (this keeps its findings)'
-      const reason = `A scan of ${redactText(name)} is running and tests ${origin}, and this lab has a container named ` +
-        `${hostOf(origin)} too, so the scan could test the wrong app. Kovo did not start this lab. ${text}.`
-      return { kind: 'refused', reason, fixes: [{ text, command: kovoCommand(['runs', 'stop', runId, '--json'], ctx) }] }
+      const { what, text, command } = endOf(ctx, run)
+      const reason = `${what} and tests ${origin}, and this lab has a container named ${hostOf(origin)} too, so the scan could ` +
+        `test the wrong app. Kovo did not start this lab. ${text}.`
+      return { kind: 'refused', reason, fixes: command === null ? [] : [{ text, command }] }
     }
     return { kind: 'free' }
   } catch (error) {

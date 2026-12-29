@@ -119,7 +119,7 @@ async function appLab(t) {
   const answer = (name, data) => {
     switch (name) {
       case 'workspaceData':
-        return { projects: [{ id: PROJECT, environment: 'local-lab', seeds: [app] }] }
+        return { projects: [{ id: PROJECT, environment: 'local-lab', seeds: [app] }], openRuns: [] }
       case 'projectData':
         return { project: { seeds: [app], defaultScope: [app] }, assets, personas }
       case 'addProjectAsset':

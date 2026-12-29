@@ -15,15 +15,14 @@ import { assertNever } from '../../shared/run-status.ts'
 import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
 import {
   surfaceOutcomeOf,
-  type SurfaceAnswer,
   type SurfaceOperationRecord,
   type SurfacePhase,
 } from '../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
-import { splitLeadOperationKey, surfaceOperationOf } from '../core/url/lead-operation-key.ts'
-import { isMountRedirect, joinMountPath } from '../core/url/mount-prefix.ts'
+import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
+import { mountedSpellingsOf } from '../engine/coding-swarm/mounted-source-spelling.ts'
 import {
   copySurfaceCheckpoint,
   readSurfaceCheckpoint,
@@ -103,58 +102,25 @@ const isFound = ({ sources, answers }: SurfaceOperationRecord): boolean =>
 const isProved = ({ proofs }: SurfaceOperationRecord): boolean =>
   proofs.some(p => isOwnFact(p) && p.verdict.kind !== 'host_unarmed')
 
-/** The template a redirect sent `o` to by only putting a mount in front of it (`null`: any other answer). */
-function mountRedirectOf(
-  { identity: { operation } }: SurfaceOperationRecord,
-  { locationTemplate }: SurfaceAnswer,
-): string | null {
-  if (locationTemplate === null) return null
-  const to = surfaceOperationOf(operation.method, locationTemplate, 'template')
-  return to !== null && isMountRedirect(operation.template, to.template) ? to.template : null
-}
-
 /**
  * Reads the one operation a route counts as. Source spells a route without the prefix the app mounts it under, so
- * `/users` and `/en/users` are one route: the prefixed one, where requests arrive. A prefix is only what the app itself
- * said (the base path of a spec it serves, a redirect of its own), and a spelling the app served as it stands, or that
- * two prefixes complete, stays its own route. The frontier's `mountedSpellingsOf` also waits for a request to the bare
- * spelling, because it decides what to send next; a count would list every such route twice.
+ * `/users` and `/en/users` are one route: the prefixed one, where requests arrive. They are one only when the app's
+ * answers showed it (`mountedSpellingsOf`). A route nobody requested stays its own and is listed: a page and an API
+ * route can have the same name. So does a spelling that a proof judged.
  */
 function countedRouteOf({
   operations,
   mounts,
 }: RestorableSurface): (o: SurfaceOperationRecord) => SurfaceOperationRecord {
-  const byKey = new Map<string, SurfaceOperationRecord>(operations.map(o => [o.identity.key, o]))
-  const prefixes = new Map<CanonicalOrigin, Set<string>>()
-  const observe = (origin: CanonicalOrigin, prefix: string): void => {
-    prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
-  }
-  for (const m of mounts) if (m.kind === 'served_spec') observe(m.origin, m.path)
-  for (const o of operations)
-    for (const answer of o.answers) {
-      const { origin, operation } = o.identity
-      const to = mountRedirectOf(o, answer)
-      if (to !== null) observe(origin, to.slice(0, -operation.template.length))
-    }
-  const mountedOf = (o: SurfaceOperationRecord): SurfaceOperationRecord | null => {
-    const isBareSpelling =
-      o.sources.every(s => s === 'source_attested' || s === 'declared_spec') &&
-      o.answers.every(a => a.status === 404 || mountRedirectOf(o, a) !== null) &&
-      !isProved(o)
-    if (!isBareSpelling) return null
-    const { origin, operation } = o.identity
-    const { method, path } = splitLeadOperationKey(operation.key)
-    const joined = [...(prefixes.get(origin) ?? [])].map(prefix =>
-      byKey.get(`${origin} ${method} ${joinMountPath(prefix, path)}`),
-    )
-    const [only, ...others] = new Set(joined.filter(at => at !== undefined && at !== o))
-    return only === undefined || others.length > 0 ? null : only
-  }
+  const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
   return o => {
     let at = o
     // Each step puts a mount in front, so the path grows until no longer spelling is on record.
-    for (let next = mountedOf(at); next !== null; next = mountedOf(at)) at = next
-    return at
+    for (;;) {
+      const next = isProved(at) ? null : (mountedSpellingOf(at)?.record ?? null)
+      if (next === null) return at
+      at = next
+    }
   }
 }
 

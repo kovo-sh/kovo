@@ -118,7 +118,7 @@ function world(f: F, s: Scenario) {
   }
   const rpc = async (name: string, data: any) => {
     rpcCalls.push(name)
-    if (name === 'workspaceData') return { projects: s.projects ?? [] }
+    if (name === 'workspaceData') return { projects: s.projects ?? [], openRuns: [] }
     if (name === 'projectData') return { assets: [{ origin: f.origin('web', 3000) }] }
     if (name === 'createProject') return { id: NEW_ID }
     if (name === 'addProjectAsset') return { ok: data.projectId }
