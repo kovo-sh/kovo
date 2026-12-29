@@ -23,7 +23,9 @@
  *                                                                       JSON). Code it cherry-picked (`-x`) counts
  *                                                                       as in it. A closed P0 blocks too when <sha>
  *                                                                       holds its code but not its fix
- *                                                                       (fix_not_in_release). One git cannot place still blocks
+ *                                                                       (fix_not_in_release). A commit on `main`
+ *                                                                       excludes nothing: every open P0 blocks it
+ *                                                                       (`onMain`). One git cannot place still blocks
  *                                                                       (unknown_ancestry), and so do review errors,
  *                                                                       pending reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
@@ -87,7 +89,7 @@ import {
 } from './lib/post-merge-review-ledger.mts'
 import {
   type ReleaseScopeVerdict,
-  releaseScope,
+  judgeRelease,
   resolveCommit,
 } from './lib/post-merge-review-release-scope.mts'
 import type { ReviewSpawnFailure, ScopeProbe } from './lib/post-merge-review-spawn.mts'
@@ -224,6 +226,8 @@ interface GateScan extends LedgerScan {
   /** Present only with --commit. `blocking` also names the closed P0s whose fix the release lacks. */
   releaseScope?: {
     commit: string
+    /** The commit is on `main`, so no open P0 is excluded (null: git could not tell, and none is either). */
+    onMain: boolean | null
     blocking: Array<{ id: string } & Exclude<ReleaseScopeVerdict, { kind: 'excluded' }>>
     closedBlockingCount: number
     excludedCount: number
@@ -238,22 +242,24 @@ interface GateScan extends LedgerScan {
 function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read)
   if (!o.commit) return scan
-  const judge = releaseScope(o.root, o.commit)
-  const findings = new Map(foldLedger(read.records).findings.map(f => [f.id, f]))
+  const { findings } = foldLedger(read.records)
+  const closedP0 = findings.filter(f => f.status === 'closed' && f.severity === 'P0')
+  const judged = judgeRelease(o.root, o.commit, {
+    open: findings.filter(isOpenP0),
+    closed: closedP0,
+  })
   const blocking: NonNullable<GateScan['releaseScope']>['blocking'] = []
   const excluded: LedgerScan['openP0'] = []
   for (const p0 of scan.openP0) {
-    const verdict = judge.open(findings.get(p0.id)!)
+    const verdict = judged.open.get(p0.id)!
     if (verdict.kind === 'excluded') excluded.push(p0)
     else blocking.push({ id: p0.id, ...verdict })
   }
   let closedBlockingCount = 0
-  for (const f of findings.values()) {
-    if (f.status !== 'closed' || f.severity !== 'P0') continue
-    const verdict = judge.closed(f)
+  for (const [id, verdict] of judged.closed) {
     if (verdict.kind === 'excluded') continue
     closedBlockingCount += 1
-    blocking.push({ id: f.id, ...verdict })
+    blocking.push({ id, ...verdict })
   }
   const out = new Set(excluded.map(f => f.id))
   const openP0 = scan.openP0.filter(f => !out.has(f.id))
@@ -266,6 +272,7 @@ function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
     open: scan.open.filter(f => !out.has(f.id)),
     releaseScope: {
       commit: o.commit,
+      onMain: judged.onMain,
       blocking,
       closedBlockingCount,
       excludedCount: excluded.length,
@@ -634,6 +641,7 @@ export async function main(
           (f.deferred ? ` deferred=${f.deferred.ticket}` : ''),
       )
     const scope = scan.releaseScope
+    if (scope?.onMain) out(`ON_MAIN ${scope.commit} is on main: every open P0 blocks it`)
     for (const b of scope?.blocking ?? []) out(`BLOCKING ${b.id} ${b.reason}: ${b.detail}`)
     for (const f of scope?.excluded ?? [])
       out(`EXCLUDED ${f.id} head=${f.head} not in release commit ${scope?.commit}`)

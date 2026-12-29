@@ -8,8 +8,8 @@
  * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus, or (fail
  * closed) through a `Supersedes-post-review: <review-id>` follow-up whose own review window contains every commit
  * of its review window, covers every kernel file of it, and whose own pending ids all closed (kernel-post-review-supersession.mts).
- * A full-history scan of a branch that ran `git cherry-pick -x` also owes the reviews registered only on `main` for the
- * commits it copied (kernel-post-review-picked.mts).
+ * A full-history scan of a branch that ran `git cherry-pick -x` after it left `main` also owes the reviews registered
+ * only on `main` for the commits it copied (kernel-post-review-picked.mts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
@@ -368,7 +368,8 @@ interface PickedObligation {
 /**
  * The reviews `main` registered for commits HEAD holds only as cherry-picks, and the closers on `main` that HEAD
  * picked. A closer is read from its original message: `-x` appends its line to the trailer paragraph, which then no
- * longer parses as trailers. Nothing is read from `main` when HEAD has no picks.
+ * longer parses as trailers. Nothing is read from `main` when HEAD has no picks
+ * of its own (made after it left `main`).
  */
 function readPickedObligations(
   rootDir: string,
