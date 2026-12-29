@@ -57,7 +57,7 @@ const applicability = (file: string, cited: string) =>
     repo: 'app',
     diff: `--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-canary = 1\n+canary = 2\n`,
     fixBefore: 'canary = 1',
-    codeLocations: [{ file: cited, startLine: 1, endLine: 1 }],
+    codeLocations: [{ repo: 'app', file: cited, startLine: 1, endLine: 1 }],
     registryPolicy: 'offline_only',
   })
 
@@ -121,7 +121,8 @@ test('repoExec Phase 1 refuses to stage a secret root file and stages each real 
 })
 
 test('a bare dotfile named like a secret extension is withheld by the canonical list', () => {
-  for (const rel of ['.token', '.pem', 'ops/.key']) assert.equal(isSecretWorkspacePath(rel), true, rel)
+  for (const rel of ['.token', '.pem', 'ops/.key'])
+    assert.equal(isSecretWorkspacePath(rel), true, rel)
   assert.equal(isSecretWorkspacePath('src/token.ts'), false)
 })
 

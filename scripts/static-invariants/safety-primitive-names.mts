@@ -31,7 +31,8 @@ function definedName(n: ts.Node): string | null {
 
 export const invariant: RepoInvariant = {
   id: 'safety-primitive-names',
-  description: 'each watched safety primitive (secret-path custody, constant-time compare) is defined only in its authority',
+  description:
+    'each watched safety primitive (secret-path custody, constant-time compare) is defined only in its authority',
   check(ctx) {
     const out: string[] = []
     for (const rel of ctx.files('src/server')) {
