@@ -1,0 +1,89 @@
+name: Build and smoke-test candidate containers
+
+# The one build + smoke sequence of candidate-smoke.yml, release.yml (inline fallback) and release-rehearsal.yml.
+# Images stay in the runner's own Docker daemon (`load: true`): no registry login, no push, no telemetry key, no secrets.
+# Call it after checking out the commit to smoke; the runner's architecture must match `arch`.
+description: Builds kovo-worker:release-candidate + kovo:release-candidate locally and runs the worker and production smoke tests.
+
+inputs:
+  arch:
+    description: 'Image architecture: amd64 or arm64 (native to the runner, never emulated)'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the runner architecture and hash the worker source
+      id: source
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        case "${ARCH}/${RUNNER_ARCH_NAME}" in
+          amd64/X64 | arm64/ARM64) ;;
+          *)
+            echo "::error::arch '${ARCH}' does not match this ${RUNNER_ARCH_NAME} runner (expected amd64 on X64 or arm64 on ARM64)."
+            exit 1
+            ;;
+        esac
+        worker_source_hash="$(git rev-parse --verify HEAD:worker)"
+        echo "worker_source_hash=${worker_source_hash}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build kovo-worker:release-candidate (local only, no push)
+      uses: docker/build-push-action@v6
+      with:
+        context: ./worker
+        file: ./worker/Dockerfile
+        platforms: linux/${{ inputs.arch }}
+        push: false
+        load: true
+        build-args: |
+          KOVO_WORKER_SOURCE_HASH=${{ steps.source.outputs.worker_source_hash }}
+        tags: kovo-worker:release-candidate
+        cache-from: type=gha,scope=kovo-worker-${{ inputs.arch }}
+        sbom: false
+        provenance: false
+
+    - name: Build kovo:release-candidate (local only, no push)
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: ./Dockerfile
+        platforms: linux/${{ inputs.arch }}
+        push: false
+        load: true
+        build-args: |
+          KOVO_WORKER_IMAGE=kovo-worker:release-candidate
+        tags: kovo:release-candidate
+        cache-from: |
+          type=gha,scope=kovo-server
+          type=gha,scope=kovo-${{ inputs.arch }}
+        sbom: false
+        provenance: false
+
+    - name: Smoke-test candidate worker image (UID 10001 + bridge handshake)
+      shell: bash
+      env:
+        KOVO_WORKER_IMAGE: kovo-worker:release-candidate
+      run: bash scripts/docker-smoke.sh
+
+    - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
+      # Ubuntu 23.10+/24.04 defaults kernel.apparmor_restrict_unprivileged_userns=1, which denies
+      # CLONE_NEWUSER even under apparmor=unconfined + docker/chromium-seccomp.json, so the
+      # chromiumSandbox: true browser-sandbox-e2e leg aborts with "No usable sandbox!". Only the
+      # host AppArmor userns gate is relaxed; the seccomp profile and its default-profile negative
+      # control stay intact, so seccomp enforcement is still proven.
+      shell: bash
+      run: |
+        if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+
+    - name: Smoke-test candidate production kovo container (health, SSR + assets, CLI, 0-LLM scan E2E, real worker session)
+      shell: bash
+      run: bash scripts/docker-prod-smoke.sh --kovo-image kovo:release-candidate --worker-image kovo-worker:release-candidate

@@ -71,132 +71,48 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
           INPUT_PROMOTE_FROM: ${{ inputs.promote_from }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
         run: |
           set -euo pipefail
 
-          version="$(printf '%s' "$INPUT_VERSION" | xargs)"
           ref="$(printf '%s' "$INPUT_REF" | xargs)"
-          [[ -n "$ref" ]] || ref="main"
-          promote_from="$(printf '%s' "$INPUT_PROMOTE_FROM" | xargs)"
+          candidate=(--version "$INPUT_VERSION" --ref "${ref:-main}")
+          if [[ -n "${INPUT_PROMOTE_FROM//[[:space:]]/}" ]]; then
+            candidate+=(--promote-from "$INPUT_PROMOTE_FROM")
+          fi
+          resolved="$(bash scripts/release-resolve-candidate.sh "${candidate[@]}")"
+          field() { sed -n "s/^$1=//p" <<<"$resolved"; }
+          version="$(field version)"
+          sha="$(field sha)"
+          short_sha="$(field short_sha)"
+          is_prerelease="$(field is_prerelease)"
+          minor_tag="$(field minor_tag)"
+          promote_mode="$(field promote_mode)"
+          promote_from="$(field promote_from)"
+          verify_url="$(field verify_url)"
+          candidate_smoke_passed="$(field candidate_smoke_passed)"
+          candidate_smoke_url="$(field candidate_smoke_url)"
 
-          if [[ ! "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-            echo "::error::Invalid version '${version}'. Expected strict semver with leading 'v' (e.g. v0.8.0 or v0.8.0-rc.1)."
-            exit 1
+          publish_latest="false"
+          if [[ "$is_prerelease" == "false" && "$INPUT_PUBLISH_LATEST" == "true" ]]; then
+            publish_latest="true"
           fi
 
-          major="${BASH_REMATCH[1]}"
-          minor="${BASH_REMATCH[2]}"
-          prerelease="${BASH_REMATCH[4]}"
-
-          if [[ -n "$prerelease" ]]; then
-            is_prerelease="true"
-            publish_latest="false"
-            minor_tag=""
-          else
-            is_prerelease="false"
-            minor_tag="${major}.${minor}"
-            if [[ "$INPUT_PUBLISH_LATEST" == "true" ]]; then
-              publish_latest="true"
-            else
-              publish_latest="false"
-            fi
+          # Later jobs run these files from the release commit. Refuse a commit older than them here, not after the
+          # tag, images and GitHub Release are out.
+          needed=()
+          if [[ "$INPUT_PUBLISH_NPM" != "false" ]]; then
+            needed+=(scripts/release-cli-verify.sh scripts/cli-package-contents.mts)
           fi
-
-          promote_mode="false"
-          if [[ -n "$promote_from" ]]; then
-            # Promote-by-digest: re-tag the exact, already-smoked prerelease images as the final release.
-            promote_mode="true"
-            if [[ ! "$promote_from" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]]; then
-              echo "::error::Invalid promote_from '${promote_from}'. Expected an existing prerelease tag such as v0.8.0-rc.1."
+          if [[ "$promote_mode" != "true" && "$candidate_smoke_passed" != "true" ]]; then
+            needed+=(.github/actions/build-and-smoke/action.yml)
+          fi
+          for path in "${needed[@]}"; do
+            if ! git cat-file -e "${sha}:${path}"; then
+              echo "::error::Commit ${sha} has no ${path}, which this release would run. Release a newer commit."
               exit 1
             fi
-            if [[ -n "$prerelease" ]]; then
-              echo "::error::promote_from requires a final (non-prerelease) target version such as v0.8.0, got '${version}'."
-              exit 1
-            fi
-            if [[ "${promote_from%%-*}" != "$version" ]]; then
-              echo "::error::promote_from '${promote_from}' must be a prerelease of '${version}' (same MAJOR.MINOR.PATCH)."
-              exit 1
-            fi
-          fi
-
-          git fetch --tags --prune origin
-
-          if [[ "$promote_mode" == "true" ]]; then
-            if ! git rev-parse -q --verify "refs/tags/${promote_from}" >/dev/null 2>&1; then
-              echo "::error::promote_from tag '${promote_from}' does not exist on origin."
-              exit 1
-            fi
-            sha="$(git rev-list -n 1 "refs/tags/${promote_from}")"
-            if [[ "$ref" != "main" ]]; then
-              ref_sha="$(git rev-parse --verify "${ref}^{commit}" 2>/dev/null || git rev-parse --verify "refs/remotes/origin/${ref}^{commit}" 2>/dev/null || true)"
-              if [[ "$ref_sha" != "$sha" ]]; then
-                echo "::error::ref '${ref}' does not resolve to promote_from '${promote_from}' commit ${sha}. Leave ref as 'main' when promoting."
-                exit 1
-              fi
-            fi
-          elif [[ "$ref" != refs/* ]] && git rev-parse --verify "refs/remotes/origin/${ref}^{commit}" >/dev/null 2>&1; then
-            sha="$(git rev-parse --verify "refs/remotes/origin/${ref}^{commit}")"
-          elif git rev-parse --verify "${ref}^{commit}" >/dev/null 2>&1; then
-            sha="$(git rev-parse --verify "${ref}^{commit}")"
-          else
-            echo "::error::Unable to resolve ref '${ref}' to a commit."
-            exit 1
-          fi
-          short_sha="${sha:0:7}"
-
-          if ! git merge-base --is-ancestor "$sha" origin/main; then
-            echo "::error::Commit ${sha} (from ref '${ref}') is not an ancestor of origin/main. Only commits merged to main can be released."
-            exit 1
-          fi
-
-          if git rev-parse -q --verify "refs/tags/${version}" >/dev/null 2>&1 \
-            || git ls-remote --exit-code --tags origin "refs/tags/${version}" >/dev/null 2>&1; then
-            echo "::error::Tag '${version}' already exists on origin. Choose a new semver version."
-            exit 1
-          fi
-
-          verify_url="$(
-            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${sha}&per_page=20" \
-              --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | .[0].html_url // ""'
-          )"
-          if [[ -z "$verify_url" ]]; then
-            # Fallback when GitHub secondary head_sha index lags recent pushes: query recent main runs and match exact head_sha.
-            verify_url="$(
-              gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?per_page=100" \
-                | jq -r --arg sha "$sha" '[.workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success")] | .[0].html_url // ""'
-            )"
-          fi
-          if [[ -z "$verify_url" ]]; then
-            echo "::error::No successful 'Verify Kovo' (verify.yml) run found for commit ${sha}. Wait for main CI to turn green before releasing."
-            exit 1
-          fi
-
-          # Reuse an already-green `Candidate Container Smoke` (candidate-smoke.yml) run on `main` for this
-          # exact SHA so the human approval opens in ~15s. Only main-branch runs count (a feature-branch
-          # dispatch runs that branch's copy of the workflow). Any miss falls back to the inline gate.
-          candidate_smoke_passed="false"
-          candidate_smoke_url=""
-          if [[ "$promote_mode" != "true" ]]; then
-            candidate_smoke_url="$(
-              gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/candidate-smoke.yml/runs?head_sha=${sha}&per_page=20" \
-                --jq '[.workflow_runs[] | select(.head_branch == "main" and .status == "completed" and .conclusion == "success")] | .[0].html_url // ""' \
-                || true
-            )"
-            if [[ -z "$candidate_smoke_url" ]]; then
-              # Fallback when GitHub secondary head_sha index lags recent pushes: query recent main runs and match exact head_sha.
-              candidate_smoke_url="$(
-                { gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/candidate-smoke.yml/runs?per_page=100" || echo '{}'; } \
-                  | jq -r --arg sha "$sha" '[(.workflow_runs // [])[] | select(.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | .[0].html_url // ""'
-              )"
-            fi
-            if [[ -n "$candidate_smoke_url" ]]; then
-              candidate_smoke_passed="true"
-              echo "Reusing green candidate-smoke.yml run for ${sha}: ${candidate_smoke_url}"
-            else
-              echo "No green candidate-smoke.yml run for ${sha} yet; running candidate-smoke inline."
-            fi
-          fi
+          done
 
           owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           subject="$(git show -s --format='%s' "$sha")"
@@ -255,16 +171,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           {
-            echo "version=${version}"
-            echo "sha=${sha}"
-            echo "short_sha=${short_sha}"
-            echo "is_prerelease=${is_prerelease}"
+            printf '%s\n' "$resolved"
             echo "publish_latest=${publish_latest}"
-            echo "minor_tag=${minor_tag}"
-            echo "promote_mode=${promote_mode}"
-            echo "promote_from=${promote_from}"
-            echo "candidate_smoke_passed=${candidate_smoke_passed}"
-            echo "candidate_smoke_url=${candidate_smoke_url}"
           } >> "$GITHUB_OUTPUT"
 
       # FLAKY-TESTS release block: no release while tests/QUARANTINE.json (at the release SHA) has any entry,
@@ -376,61 +284,11 @@ jobs:
             echo "::error::Checked out ${head_sha}, expected validated release SHA ${RELEASE_SHA}."
             exit 1
           fi
-          echo "worker_source_hash=$(git rev-parse --verify HEAD:worker)" >> "$GITHUB_ENV"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build kovo-worker:release-candidate (local only, no push)
-        uses: docker/build-push-action@v6
+      - name: Build and smoke-test candidate containers
+        uses: ./.github/actions/build-and-smoke
         with:
-          context: ./worker
-          file: ./worker/Dockerfile
-          platforms: linux/amd64
-          push: false
-          load: true
-          build-args: |
-            KOVO_WORKER_SOURCE_HASH=${{ env.worker_source_hash }}
-          tags: kovo-worker:release-candidate
-          cache-from: type=gha,scope=kovo-worker-amd64
-          sbom: false
-          provenance: false
-
-      - name: Build kovo:release-candidate (local only, no push)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: false
-          load: true
-          build-args: |
-            KOVO_WORKER_IMAGE=kovo-worker:release-candidate
-          tags: kovo:release-candidate
-          cache-from: |
-            type=gha,scope=kovo-server
-            type=gha,scope=kovo-amd64
-          sbom: false
-          provenance: false
-
-      - name: Smoke-test candidate worker image (UID 10001 + bridge handshake)
-        env:
-          KOVO_WORKER_IMAGE: kovo-worker:release-candidate
-        run: bash scripts/docker-smoke.sh
-
-      - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
-        # Ubuntu 23.10+/24.04 defaults kernel.apparmor_restrict_unprivileged_userns=1, which denies
-        # CLONE_NEWUSER even under apparmor=unconfined + docker/chromium-seccomp.json, so the
-        # chromiumSandbox: true browser-sandbox-e2e leg aborts with "No usable sandbox!". Only the
-        # host AppArmor userns gate is relaxed; the seccomp profile and its default-profile negative
-        # control stay intact, so seccomp enforcement is still proven.
-        run: |
-          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-
-      - name: Smoke-test candidate production kovo container (health, SSR + assets, CLI, 0-LLM scan E2E, real worker session)
-        run: bash scripts/docker-prod-smoke.sh --kovo-image kovo:release-candidate --worker-image kovo-worker:release-candidate
+          arch: amd64
 
       - name: Record candidate smoke result
         env:
@@ -860,62 +718,23 @@ jobs:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Test @kovo-sh/cli (hermetic, zero-dep, asset parity)
-        run: node --test tests/kovo-cli.test.ts
-
-      - name: Stamp version and verify image pin + package hygiene
+      # Shared with release-rehearsal.yml, which runs it every day.
+      - name: Test the CLI, stamp its version and verify image pins + package hygiene
         id: stamp
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.version }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
           PUBLISH_LATEST: ${{ needs.prepare.outputs.publish_latest }}
           MINOR_TAG: ${{ needs.prepare.outputs.minor_tag }}
-        run: |
-          set -euo pipefail
-          VERSION_NO_V="${RELEASE_TAG#v}"
-          if [[ ! "$VERSION_NO_V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tag '${RELEASE_TAG}' is not a v-prefixed semver."
-            exit 1
-          fi
-          npm_version="$(npm --version)"
-          if ! node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$npm_version"; then
-            echo "::error::npm ${npm_version} is too old for OIDC Trusted Publishing (need >= 11.5.1)."
-            exit 1
-          fi
-          (cd packages/cli && npm version "$VERSION_NO_V" --no-git-tag-version --allow-same-version >/dev/null)
-          RELEASE_TAG="$RELEASE_TAG" node --input-type=module -e '
-            import { readFileSync } from "node:fs"
-            const { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE } = await import("./packages/cli/src/version.mjs")
-            const pkg = JSON.parse(readFileSync("packages/cli/package.json", "utf8"))
-            const tag = process.env.RELEASE_TAG
-            const fail = msg => { console.error(`::error::${msg}`); process.exit(1) }
-            if (DEFAULT_IMAGE_TAG !== tag) fail(`DEFAULT_IMAGE_TAG ${DEFAULT_IMAGE_TAG} !== ${tag}`)
-            if (CLI_VERSION !== pkg.version) fail("CLI_VERSION drifted from package.json")
-            if (DEFAULT_KOVO_IMAGE !== `ghcr.io/kovo-sh/kovo:${tag}`) fail("kovo image pin drifted")
-            if (DEFAULT_WORKER_IMAGE !== `ghcr.io/kovo-sh/kovo-worker:${tag}`) fail("kovo-worker image pin drifted")
-            for (const key of ["dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"]) {
-              const v = pkg[key]
-              if (v !== undefined && Object.keys(v).length !== 0) fail(`@kovo-sh/cli must have zero ${key}`)
-            }
-            const lifecycle = ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "prepack", "postpack", "publish", "postpublish"]
-            const bad = lifecycle.filter(s => pkg.scripts?.[s] !== undefined)
-            if (bad.length) fail(`@kovo-sh/cli must have no lifecycle scripts (found ${bad.join(", ")})`)
-            if (pkg.publishConfig?.provenance !== true || pkg.publishConfig?.access !== "public") fail("publishConfig must be { access: public, provenance: true }")
-          '
-          cmp docker-compose.yml packages/cli/assets/docker-compose.yml
-          cmp docker/chromium-seccomp.json packages/cli/assets/chromium-seccomp.json
-          if [[ "$IS_PRERELEASE" == "true" ]]; then
-            NPM_DIST_TAG="next"
-          elif [[ "$PUBLISH_LATEST" == "true" ]]; then
-            NPM_DIST_TAG="latest"
-          else
-            # Maintenance release that must not move `latest` (dist-tags may not parse as semver ranges).
-            NPM_DIST_TAG="release-${MINOR_TAG}"
-          fi
-          {
-            echo "version_no_v=${VERSION_NO_V}"
-            echo "dist_tag=${NPM_DIST_TAG}"
-          } >> "$GITHUB_OUTPUT"
+        run: bash scripts/release-cli-verify.sh
+
+      # The script stamped this version already; stamping again changes nothing and keeps the publish step from ever
+      # shipping a tree without it.
+      - name: Hold the published tree at the release version
+        working-directory: packages/cli
+        env:
+          VERSION_NO_V: ${{ steps.stamp.outputs.version_no_v }}
+        run: npm version "$VERSION_NO_V" --no-git-tag-version --allow-same-version
 
       # The same check runs on every landing (tests/cli-package-contents.test.mjs).
       - name: Verify npm pack contents
