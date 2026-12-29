@@ -54,7 +54,8 @@ export async function sandboxOnDisk(ctx, home) {
     const wanted = [{ ref: kovoImage, bytes: SERVER_IMAGE_BYTES }, { ref: workerImage, bytes: WORKER_IMAGE_BYTES }]
     // Setup prefers a Docker that answers to Kovo's own sandbox, except where Kovo ran in that, and on Linux once the VM is chosen.
     const vm = ctx.platform === 'linux' && selectedLinuxEngine(home) === 'vm'
-    return (vm || lastDocker(ctx, home).kind === 'own' ? null : await answeringDocker(ctx, wanted)) ?? (await ownSandbox(ctx, home, ownData(ctx, vm), wanted))
+    const users = vm || lastDocker(ctx, home).kind === 'own' ? null : await answeringDocker(ctx, wanted)
+    return users ?? (await ownSandbox(ctx, home, ownData(ctx, vm), wanted))
   } catch (error) {
     return { kind: 'unknown', reason: String(error?.message ?? error), folder: null }
   }

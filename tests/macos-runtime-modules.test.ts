@@ -142,7 +142,12 @@ describe('macos-engine', () => {
   test("the user's engine is ready through the user's own client", async t => {
     const m = mac(t, () => ok('29.0.0\n'))
     const ctx = { ...m.ctx, env: { ...m.ctx.env, DOCKER_HOST: HOST } }
-    const found = await engine.probeEngine(ctx, m.p, await engine.availableClis(ctx, m.p), NEVER_RAN)
+    const found = await engine.probeEngine(
+      ctx,
+      m.p,
+      await engine.availableClis(ctx, m.p),
+      NEVER_RAN,
+    )
     assert.equal(found.kind, 'ready')
     assert.deepEqual([found.engine, found.reuse], ['DOCKER_HOST', { kind: 'fresh' }])
     assert.deepEqual(found.composeArgv(['ps']), ['docker', '--host', HOST, 'compose', 'ps'])
@@ -152,7 +157,12 @@ describe('macos-engine', () => {
   test("a client without buildx is what is missing, not the user's engine", async t => {
     const m = mac(t, line => (line.includes('buildx') ? failed('unknown command') : ok('29\n')))
     const ctx = { ...m.ctx, env: { ...m.ctx.env, DOCKER_HOST: HOST } }
-    const { kind, program, why } = await engine.probeEngine(ctx, m.p, [{ kind: 'system' }], NEVER_RAN)
+    const { kind, program, why } = await engine.probeEngine(
+      ctx,
+      m.p,
+      [{ kind: 'system' }],
+      NEVER_RAN,
+    )
     assert.deepEqual([kind, program, why], ['needs_program', 'buildx', 'unknown command'])
   })
 })
