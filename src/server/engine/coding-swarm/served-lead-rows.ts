@@ -4,6 +4,12 @@
  * gates nothing, and a claim, an acquittal or a confirmation removes the row with the lead's `open` state.
  */
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
+import { namesDispatch } from '../../core/coverage/operation-identity.ts'
+import {
+  parseCanonicalOperationKey,
+  splitLeadOperationKey,
+  surfaceOperationOf,
+} from '../../core/url/lead-operation-key.ts'
 import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import { servedPersonasOf, type UnprovedOperationRow } from './unproved-operations.ts'
@@ -24,11 +30,18 @@ export function servedLeadRowsOf(
   const served = operations().filter(o => servedPersonasOf(o.answers).length > 0)
   return anchored.flatMap(({ lead: { seq, origin, route } }) => {
     if (route === null) return []
-    const hit = served.find(({ identity }) =>
-      operationMatchesLeadRoute(
-        { origin, route },
-        { origin: identity.origin, operationKey: identity.operation.key },
-      ),
+    const { method, path } = splitLeadOperationKey(route)
+    const named = surfaceOperationOf(method, path, 'source')
+    const onPath = parseCanonicalOperationKey(route)
+    if (named === null || onPath === null) return []
+    // A ledger row leaves undeclared pairs out, so a lead's page filter still names the bare script's row.
+    const hit = served.find(
+      ({ identity }) =>
+        namesDispatch(named, identity.operation.dispatch) &&
+        operationMatchesLeadRoute(
+          { origin, route: onPath },
+          { origin: identity.origin, operationKey: identity.operation.key },
+        ),
     )
     return hit === undefined
       ? []
