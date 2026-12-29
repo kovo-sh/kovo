@@ -47,6 +47,7 @@ import {
   foldSealedOutcome,
   foldStatus,
   outcomeAdmits,
+  responseMediaType,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -83,8 +84,10 @@ import {
   mayRelate,
   OWNER_AXIS,
   TARGET_AXIS,
+  wholeOkRead,
 } from '../../support/delete-held.ts'
 import { hasNoCredential } from '../../support/request-credentials.ts'
+import { classifySessionBoundary } from '../../support/session-boundary.ts'
 import { idTokens } from '../../support/shared-authz-bedrock.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -587,13 +590,14 @@ function selfServiceGate(
 
 /**
  * Whether `later` no longer serves the read (veto polarity only; `c60-dadd767f2b`, `c60-7737772b48`, `c60-da3d07e7d4`).
- * The very request was served whole at the replay, so the status alone decides, whatever the app words it as:
+ * The very request was served whole at the replay, so a non-`2xx` status alone decides, whatever the app words it as:
  *  - a `3xx` naming a `Location` (any page; a `304` names none and revalidates the served read);
  *  - any `4xx` but a `429`, which throttles the caller and says nothing of the session;
- *  - an answer stating an authentication / authorization refusal, alone or beside a served record.
+ *  - a `2xx` that does not show the read still served ({@link stillServes}): a refusal (alone or beside a record), an
+ *    error the app only words in prose, a sign-in page, an empty or a cut body.
  * A page really deleted after the replay is refused too: that round ends inconclusive.
  */
-function refusesRead(p: FactEvidenceProjection, later: CustodyArm): boolean {
+function refusesRead(p: FactEvidenceProjection, replay: CustodyArm, later: CustodyArm): boolean {
   const wire = foldStatus(p.view.read(p.view.status(later.ref)))
   switch (wire.kind) {
     case 'unauthenticated':
@@ -610,16 +614,29 @@ function refusesRead(p: FactEvidenceProjection, later: CustodyArm): boolean {
       const locs = p.view.wireHeaders(later.ref, 'response', 'location')
       return 'kind' in locs || locs.length > 0
     }
-    case 'ok': {
-      const o = foldSealedOutcome(p.view, later.ref)
-      if (o.kind === 'denied') return true
-      if (o.kind !== 'other' || o.outcome.kind !== 'error') return false
-      const { servedRefusal } = o.outcome
-      return servedRefusal === 'unauthenticated' || servedRefusal === 'forbidden'
-    }
+    case 'ok':
+      return !stillServes(p, replay, later)
     default:
       return assertNever(wire)
   }
+}
+
+/**
+ * Whether the `2xx` answer `later` shows the read still served: a whole sealed body carrying substantive data, stating
+ * no error or refusal, on no session boundary (a sign-in page), in the media type `replay` served the read in (a plain
+ * text or HTML notice in place of a JSON record is no record). Anything the seal cannot read in full is no such proof.
+ */
+function stillServes(p: FactEvidenceProjection, replay: CustodyArm, later: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, later.ref)
+  if (!wholeOkRead(p, later) || !outcomeAdmits(o, 'ok', 'credit') || o.kind !== 'ok') return false
+  if (responseMediaType(p, later) !== responseMediaType(p, replay)) return false
+  const session = classifySessionBoundary({
+    outcome: o.outcome,
+    presentedCredential: later.fact.hasAuthHeaders,
+    responseHeaders: later.fact.responseHeaders,
+    body: sealedBodyText(p.view, later.ref, 'response'),
+  })
+  return session !== 'boundary'
 }
 
 /** Sealed broker custody attests the request carried no credential and withheld none, so it is never G0's read. */
@@ -642,7 +659,7 @@ function deniedAfterReplay(p: FactEvidenceProjection, replay: CustodyArm): boole
   return p.facts.some(f => {
     const later = p.arm(f)
     if (later === null || p.view.order(replay.ref, later.ref) !== 'before') return false
-    if (!refusesRead(p, later)) return false
+    if (!refusesRead(p, replay, later)) return false
     const anonymous =
       foldSealedOutcome(p.view, later.ref).kind === 'denied'
         ? credentialFreeDenial(p, replay, later)

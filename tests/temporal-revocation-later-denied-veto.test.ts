@@ -210,6 +210,18 @@ describe('temporal_revocation: a later denial of the replayed read (@kernel)', (
     }
   })
 
+  test('FP: a later 2xx answers in another media type than the served record, or carries no data', () => {
+    for (const type of ['text/plain', 'text/html'])
+      vetoes(logout({ ...get('/b', 200, 'Welcome'), resHeaders: { 'content-type': type } }))
+    vetoes(logout(get('/b', 200, {})))
+    vetoes(logout(get('/b', 204, null)))
+  })
+  test('TP: a later served record whose values or media type parameters changed', () => {
+    const charset = { 'content-type': 'application/json; charset=utf-8' }
+    confirms(logout({ ...get('/b', 200, PRIVATE), resHeaders: charset }))
+    confirms(logout(get('/b', 200, { ...PRIVATE, displayName: 'Alice Renamed' })))
+  })
+
   test('the code is inconclusive: the round is neither a finding nor a refutation', () => {
     assert.equal(classifyKernelRejectCode(VETO), 'inconclusive')
   })
