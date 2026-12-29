@@ -1670,7 +1670,7 @@ async function retryContendedTimeouts(failed) {
   const out = await contendedMod.retryContendedTimeouts(failed, {
     enabled: flakeRetryEnabled,
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
-    load: { host: hostname(), loadavg1m: loadavg()[0], cores: availableParallelism(),
+    load: { host: hostname(), node: contendedMod.poolNodeOf(process.env), loadavg1m: loadavg()[0], cores: availableParallelism(),
       slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
     rerun: file => runOne(file, 'contended_timeout_retry'),
     nowMs: () => Date.now(),
