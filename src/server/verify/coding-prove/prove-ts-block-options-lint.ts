@@ -12,9 +12,7 @@ import { compiler } from './ts-compiler.ts'
 const INLINE_FUNCTION = (): void => {}
 
 /** The own keys and values of an object literal, or `null` when a spread or a computed key hides some. */
-function literalFieldsOf(
-  literal: ts.ObjectLiteralExpression,
-): ReadonlyMap<string, unknown> | null {
+function literalFieldsOf(literal: ts.ObjectLiteralExpression): ReadonlyMap<string, unknown> | null {
   const ts = compiler()
   const fields = new Map<string, unknown>()
   for (const p of literal.properties) {
