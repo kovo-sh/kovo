@@ -436,7 +436,7 @@ export class LabEbpfSensorCollector {
       return { kind: 'undrained', cause: 'sqlite_uprobe_scan_aborted' }
     return this.#sqliteUprobe.kind === 'attached'
       ? { kind: 'drained' }
-      : { kind: 'undrained', cause: this.#sqliteUprobe.reason }
+      : { kind: 'undrained', cause: `sqlite_uprobe_${this.#sqliteUprobe.kind}` }
   }
 
   /** Attach a uprobe on every prepare entry mapped since the last scan. One refused attach means no log: never a partial one. */

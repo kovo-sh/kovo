@@ -7,7 +7,6 @@
  * loopback daemon stands in for the kernel and, like it, reports a library's statements only once it was asked to hook it.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +19,7 @@ import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'
 
@@ -83,14 +82,11 @@ async function lateLab(t: TestContext) {
   const library = join(dir, 'late-sqlite')
   writeFileSync(library, sqliteElf(), { mode: 0o755 })
   const mapLate = async (): Promise<void> => {
-    const child = spawn(library, { stdio: ['pipe', 'ignore', 'ignore'] })
-    t.after(async () => {
-      const exited = once(child, 'exit')
-      child.kill('SIGKILL')
-      await exited
-    })
+    const { child } = spawnDisposable(t, library, [], { stdio: ['pipe', 'ignore', 'ignore'] })
     await once(child, 'spawn')
-    assert.ok(readFileSync(`/proc/${child.pid}/maps`, 'utf8').includes(library))
+    // `spawn` fires when the exec starts, before the kernel has mapped the new image.
+    while (!readFileSync(`/proc/${child.pid}/maps`, 'utf8').includes(library))
+      await new Promise(resolve => setTimeout(resolve, 2))
   }
   const daemon = await loopbackSensorDaemon(t)
   const attachment = await attachLabEbpfSensors(
@@ -183,53 +179,57 @@ async function prove(t: TestContext, lab: Lab, statementOf: (q: string) => strin
 const INTERPOLATED = (q: string) => `SELECT id FROM items WHERE title = '${q}'`
 const BOUND = () => 'SELECT id FROM items WHERE title = ?'
 
-describe('a SQLite library mapped after the first witnessed statement', { skip: process.platform !== 'linux' }, () => {
-  it('control: mapped before the first statement, its interpolated slot confirms', async t => {
-    const lab = await lateLab(t)
-    await lab.mapLate()
-    lab.prepareEarly('SELECT 1')
-    await lab.log()
-    const out = await prove(t, lab, INTERPOLATED)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
+describe(
+  'a SQLite library mapped after the first witnessed statement',
+  { skip: process.platform !== 'linux' },
+  () => {
+    it('control: mapped before the first statement, its interpolated slot confirms', async t => {
+      const lab = await lateLab(t)
+      await lab.mapLate()
+      lab.prepareEarly('SELECT 1')
+      await lab.log()
+      const out = await prove(t, lab, INTERPOLATED)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
 
-  it('TP twin: mapped after it, its interpolated slot confirms', async t => {
-    const lab = await lateLab(t)
-    lab.prepareEarly('SELECT 1')
-    await lab.log()
-    await lab.mapLate()
-    const out = await prove(t, lab, INTERPOLATED)
-    assert.equal(lab.hooked(), true)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
+    it('TP twin: mapped after it, its interpolated slot confirms', async t => {
+      const lab = await lateLab(t)
+      lab.prepareEarly('SELECT 1')
+      await lab.log()
+      await lab.mapLate()
+      const out = await prove(t, lab, INTERPOLATED)
+      assert.equal(lab.hooked(), true)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
 
-  it('clean twin: mapped after it, its bound slot never confirms', async t => {
-    const lab = await lateLab(t)
-    lab.prepareEarly('SELECT 1')
-    await lab.log()
-    await lab.mapLate()
-    const out = await prove(t, lab, BOUND)
-    assert.equal(lab.hooked(), true)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-  })
+    it('clean twin: mapped after it, its bound slot never confirms', async t => {
+      const lab = await lateLab(t)
+      lab.prepareEarly('SELECT 1')
+      await lab.log()
+      await lab.mapLate()
+      const out = await prove(t, lab, BOUND)
+      assert.equal(lab.hooked(), true)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+    })
 
-  it('mapped inside a bracket, that bracket reads truncated and the next one complete', async t => {
-    const lab = await lateLab(t)
-    lab.prepareEarly('SELECT 1')
-    const log = await lab.log()
-    const during = await log.open(signal())
-    await lab.mapLate()
-    lab.prepareLate('SELECT 2')
-    const missed = await during.close(signal())
-    assert.equal(missed.kind === 'truncated' && missed.cause, 'sqlite_uprobe_attached_late')
+    it('mapped inside a bracket, that bracket reads truncated and the next one complete', async t => {
+      const lab = await lateLab(t)
+      lab.prepareEarly('SELECT 1')
+      const log = await lab.log()
+      const during = await log.open(signal())
+      await lab.mapLate()
+      lab.prepareLate('SELECT 2')
+      const missed = await during.close(signal())
+      assert.equal(missed.kind === 'truncated' && missed.cause, 'sqlite_uprobe_attached_late')
 
-    const after = await log.open(signal())
-    lab.prepareLate('SELECT 3')
-    const read = await after.close(signal())
-    assert.ok(read.kind === 'complete', JSON.stringify(read))
-    assert.deepEqual(
-      read.statements.map(s => s.sql),
-      ['SELECT 3'],
-    )
-  })
-})
+      const after = await log.open(signal())
+      lab.prepareLate('SELECT 3')
+      const read = await after.close(signal())
+      assert.ok(read.kind === 'complete', JSON.stringify(read))
+      assert.deepEqual(
+        read.statements.map(s => s.sql),
+        ['SELECT 3'],
+      )
+    })
+  },
+)
