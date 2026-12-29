@@ -59,12 +59,11 @@ const READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> = [
   ['whole_failure', { errors: [{ status: '403', code: 'invalid_factor', title: 'Forbidden' }] }],
   ['partial_data', { errors: [{ index: 0 }], results: [null] }],
   ['ambiguous', { Success: false, Message: 'step-up required' }],
-  // The shared REST envelope decoder reads these as errors, the exact grammar does not: two readings.
-  ['ambiguous', { code: 40081, msg: 'limit reached' }],
-  ['ambiguous', { status: 'error', message: 'limit reached' }],
-  ['ambiguous', [{ id: 1 }, { code: 40081, msg: 'limit reached' }]],
-  ['ambiguous', { results: [{ code: 40081, msg: 'limit reached' }] }],
-  // A non-zero numeric code is no failure by itself.
+  // A bare `code` / `status` member is the application's own data, in any slot: never a second reading.
+  ['clean', { code: 40081, msg: 'limit reached' }],
+  ['clean', { status: 'rejected' }],
+  ['clean', [{ id: 1 }, { code: 40081, msg: 'limit reached' }]],
+  ['clean', { steps: [{ status: 'failed', message: 'disk full' }] }],
   ['clean', { code: 200, data: { id: 'o1' } }],
   ['clean', { code: 1, created: true }],
   ['clean', { code: 0, msg: 'ok' }],

@@ -1,8 +1,11 @@
 /**
- * The protocol-state family reads an HTTP-200 JSON body through one polarity-typed envelope reading (`readEnvelope`), built
- * on the shared REST envelope decoder. A bare error-family code (`{"code":40081,"msg":".."}`) has two readings: it never
- * earns success credit, and it is never proof of a refusal, so a serial twin that admitted every request cannot hide a
- * success behind it. A non-zero success code (`{"code":200,"data":..}`, `{"code":1,"created":true}`) stays a success.
+ * The protocol-state family reads an HTTP-200 JSON body through one polarity-typed envelope reading (`readEnvelope`). A body
+ * with two readings (`{"Success":false,"msg":".."}`) never earns success credit, and it is never proof of a refusal, so a
+ * serial twin that admitted every request cannot hide a success behind it.
+ *
+ * A bare `code` / `status` member is the application's own data, never a second reading: a decision answers
+ * `{"status":"rejected"}` and a readback lists a failed step. Where the wire shows the effect, such a body loses no real
+ * violation; where a compliant app answers it to a refused repeat, the unmoved state still rejects.
  *
  * Each rejecting clean twin is one edit away from a serial-twin race that confirms (@kernel).
  */
@@ -52,7 +55,9 @@ function confirms(input: SerialTwinRaceInput): void {
 }
 
 const ok = (responseJson: unknown): Answer => ({ status: 200, responseJson })
-const AMBIGUOUS = { code: 40081, msg: 'limit reached' }
+const AMBIGUOUS = { Success: false, msg: 'limit reached' }
+/** Bodies only the application's own vocabulary reads as a failure. */
+const OWN_DATA = [{ code: 40081, msg: 'limit reached' }, { status: 'rejected' }]
 const SUCCESS_CODES = [
   { code: 200, data: { redeemed: true } },
   { code: 1, created: true },
@@ -82,6 +87,23 @@ describe('serial twin: a numeric code in a 200 body never hides a serial success
     rejects(answered('serialControlTwin', 0, ok(AMBIGUOUS)), 'serial_never_succeeded'))
   test('clean twin: parallel repeats answered by ambiguous bodies are no extra successes', () =>
     rejects(answered('parallelBatch', 1, ok(AMBIGUOUS)), 'parallel_within_limit'))
+  for (const body of OWN_DATA) {
+    const label = JSON.stringify(body)
+    test(`clean twin: every serial request answered ${label} counts toward the limit`, () =>
+      rejects(answered('serialControlTwin', 0, ok(body)), 'serial_also_exceeds_limit'))
+    test(`clean twin: refused parallel repeats answered ${label} moved no extra state`, () => {
+      const twin = answered('parallelBatch', 1, ok(body))
+      const { stateBefore, stateAfter } = twin.serialControlTwin!
+      const parallelBatch = { ...twin.parallelBatch!, stateBefore, stateAfter }
+      rejects({ ...twin, parallelBatch }, 'parallel_delta_not_exceeding')
+    })
+    test(`TP twin: a race whose every success answers ${label} still confirms`, () => {
+      const first = racy().serialControlTwin!.exchanges.findIndex(x => x.status === 200)
+      const serial = racy()
+      Object.assign(serial.serialControlTwin!.exchanges[first]!, ok(body))
+      confirms(answered('parallelBatch', 0, ok(body), serial))
+    })
+  }
   test('TP twin: an exact refusal envelope on HTTP 200 still enforces the serial limit', () =>
     confirms(
       answered('serialControlTwin', 1, ok({ success: false, code: 40081, msg: 'limit reached' })),
@@ -89,7 +111,7 @@ describe('serial twin: a numeric code in a 200 body never hides a serial success
 })
 
 describe('helpers: one envelope reading, two polarities (@kernel)', () => {
-  test('an ambiguous numeric-code body earns no credit and proves no refusal', () => {
+  test('a two-reading body earns no credit and proves no refusal', () => {
     for (const body of [AMBIGUOUS, [{ id: 1 }, AMBIGUOUS], { results: [AMBIGUOUS] }]) {
       const [x, label] = [ex(200, body), JSON.stringify(body)]
       assert.equal(H.accepted(x, 'credit'), false, label)
@@ -107,7 +129,7 @@ describe('helpers: one envelope reading, two polarities (@kernel)', () => {
       assert.equal(H.isExplicitDenial(ex(200, body)), false, JSON.stringify(body))
     }
   })
-  test('a redirect write with an ambiguous body earns no credit but may still have been accepted', () => {
+  test('a redirect write is credited beside a listed row error, never beside an exact failure', () => {
     const prg = (body: unknown): H.ProtocolExchange => ({
       exchangeId: 'prg',
       seq: 1,
@@ -122,7 +144,10 @@ describe('helpers: one envelope reading, two polarities (@kernel)', () => {
       },
     })
     assert.equal(writeAccepted(prg({ id: 1 }), 'credit'), true)
-    assert.equal(writeAccepted(prg(AMBIGUOUS), 'credit'), false)
+    const listed = { items: [{ id: 1, error: 'late' }] }
+    assert.equal(writeAccepted(prg(listed), 'credit'), true)
+    assert.equal(writeAccepted(prg({ ok: false, items: [{ id: 1 }] }), 'credit'), false)
+    assert.equal(writeAccepted(prg({ ok: false }), 'credit'), false)
     assert.equal(writeAccepted(prg(AMBIGUOUS), 'veto'), true)
     assert.equal(writeAccepted(prg({ ok: false }), 'veto'), false)
   })
@@ -154,10 +179,12 @@ describe('mixed-op race: an ambiguous body is neither an effect nor "no effect" 
   const TWIN = 'mixed-race-serial-control-raw-wire-twin'
   const serialRedemption: Pick = i => i.serial.arms[1]!.redemption
 
-  test('clean twin: a serial redemption with an ambiguous answer still vetoes', () => {
-    const v = judged(LEAKED, serialRedemption, AMBIGUOUS)
-    assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'mixed_op_race_serial_effect_unattested')
+  test('clean twin: a serial redemption with an answer that proves no refusal still vetoes', () => {
+    for (const body of [AMBIGUOUS, ...OWN_DATA]) {
+      const v = judged(LEAKED, serialRedemption, body)
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.rejectedBy, 'mixed_op_race_serial_effect_unattested', JSON.stringify(body))
+    }
   })
   test('TP twin: a serial redemption refused by an exact envelope is no effect', () => {
     const v = judged(LEAKED, serialRedemption, { ok: false, error: 'unknown voucher' })
@@ -172,5 +199,74 @@ describe('mixed-op race: an ambiguous body is neither an effect nor "no effect" 
       i.witness.kind === 'redeemed_artifact' ? i.witness.forgedControls[0]!.exchange : null
     const v = judged(TWIN, forged, AMBIGUOUS)
     assert.equal(v.rejectedBy, 'mixed_op_race_forged_redemption_accepted', v.reason)
+  })
+})
+
+describe('a readback row or a decision naming a failure is data, so no real violation is lost (@kernel)', () => {
+  type Rec = Record<string, unknown>
+  type Case = { readonly oracle: string; readonly input: Rec }
+  const seed = (file: string): Case =>
+    (
+      JSON.parse(
+        readFileSync(new URL(`./parity/corpus/${file}.json`, import.meta.url), 'utf8'),
+      ) as { readonly c13Pins: readonly (Case & { readonly side: string })[] }
+    ).c13Pins.find(p => p.side === 'tp')!
+  /** The case with the JSON answers of `arms` edited, on the wire, in the record and in the transcript copy alike. */
+  const judged = (
+    c: Case,
+    arms: readonly string[],
+    edit: (body: unknown, arm: string) => unknown,
+  ) => {
+    const input = structuredClone(c.input)
+    const round = input.transcript as Rec[]
+    for (const arm of arms) {
+      const x = input[arm] as Rec
+      const was = typeof x.responseBody === 'string' ? JSON.parse(x.responseBody) : x.responseJson
+      const body = edit(was, arm)
+      const answer = { responseJson: body, responseBody: JSON.stringify(body) }
+      Object.assign(x, answer)
+      for (const t of round) if (t.exchangeId === x.exchangeId) Object.assign(t, answer)
+    }
+    return evaluateProtocolStateOracle({ oracle: c.oracle, input } as unknown as Parameters<
+      typeof evaluateProtocolStateOracle
+    >[0])
+  }
+  const CSRF = seed('tp-backfill-browser-csrf-json-write-tp')
+  const MASS = seed('c13-fp-protocol-mass-assign-server-ignored')
+  const ROWS = [
+    { steps: [{ status: 'rejected' }] },
+    { checks: [{ status: 'failed', message: 'disk full' }] },
+    { log: [{ code: 404, message: 'Not found', path: '/x' }] },
+  ]
+  for (const row of ROWS) {
+    const label = JSON.stringify(row)
+    test(`TP twin: mass-assignment readbacks beside ${label}`, () => {
+      const reads = ['beforeReadback', 'cleanTwinReadback', 'afterReadback']
+      const v = judged(MASS, reads, b => ({ ...(b as Rec), ...row }))
+      assert.equal(v.confirmed, true, v.reason)
+    })
+    test(`TP twin: CSRF readbacks beside ${label}`, () => {
+      const v = judged(CSRF, ['beforeReadback', 'afterReadback'], b => ({ ...(b as Rec), ...row }))
+      assert.equal(v.confirmed, true, v.reason)
+    })
+  }
+  const listed = (nested: Rec) =>
+    judged(CSRF, ['beforeReadback', 'afterReadback'], (b, arm) => {
+      const other = { id: 'set-1', import: nested }
+      return arm === 'afterReadback' ? [other, b] : [other]
+    })
+  test('TP twin: a list readback whose other row nests an errors map', () => {
+    const v = listed({ errors: { name: ['blank'] } })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  test('clean twin: a list readback nesting an exact failure envelope is no credited read', () =>
+    assert.equal(listed({ success: false }).rejectedBy, 'csrf_bypass_readback_failed'))
+  test('TP twin: a cross-site decision that answers its new state', () => {
+    const v = judged(CSRF, ['validCsrfControl', 'crossOriginProbe'], () => ({ status: 'rejected' }))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  test('clean twin: a write answered by an exact refusal is never credited', () => {
+    const v = judged(CSRF, ['crossOriginProbe'], () => ({ ok: false, error: 'refused' }))
+    assert.equal(v.rejectedBy, 'csrf_bypass_probe_rejected')
   })
 })

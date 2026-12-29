@@ -10,7 +10,7 @@
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import { classifyErrorEnvelope, isBatchOperation } from '../../protocol/operation-ir.ts'
+import { isBatchOperation } from '../../protocol/operation-ir.ts'
 import type {
   EvidenceView,
   ProtocolStateSealExchange,
@@ -98,6 +98,21 @@ function statesFailure(json: unknown): boolean {
   if (e !== undefined && e !== null && e !== false && e !== '') return true
   return Array.isArray(json.errors) && json.errors.length > 0
 }
+/**
+ * K3: no object anywhere in `json` states a failure in the exact grammar (`{"success":false}`, a nested `error`, ...),
+ * walked with an explicit stack so the whole decoded tree is read (no depth ceiling: a parsed document is finite). A
+ * nested record is a row's own data, so the wider two-reading shapes ({@link readEnvelope}) are not read here.
+ */
+export function failureFree(json: unknown): boolean {
+  const stack: unknown[] = [json]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (statesFailure(node)) return false
+    for (const v of Object.values(node)) stack.push(v)
+  }
+  return true
+}
 /** `k: v` alone reads as a structured failure: the member carries the failure, so it is no data beside it. */
 const isFailureMember = (k: string, v: unknown): boolean => statesFailure({ [k]: v })
 /** A structured (object / array) value holding a non-null child: it served something (`{}`, `[]`, all-null do not). */
@@ -164,40 +179,30 @@ function caseVariantAmbiguous(rec: Obj): boolean {
     return signals ? !exact : exact && (canon === 'ok' || canon === 'success') && v === true
   })
 }
-/**
- * A record with two readings: a case variant ({@link caseVariantAmbiguous}), or a failure only the shared REST envelope
- * decoder reads (`{"code":40081,"msg":".."}`, `{"status":"error","message":".."}`), which the exact grammar misses. The
- * shared decoder alone decides which numeric codes are error-shaped, so `{"code":200,"data":..}` and
- * `{"code":1,"created":true}` stay clean: a non-zero code is never a failure by itself.
- */
-const recordAmbiguous = (rec: Obj): boolean =>
-  caseVariantAmbiguous(rec) || (!statesFailure(rec) && classifyErrorEnvelope(rec) !== null)
-/** An item of an operation's batch carrying a failure under any reading. */
-const itemSignalsFailure = (it: unknown): boolean =>
-  statesFailure(it) || (isRecord(it) && recordAmbiguous(it))
-/** A row slot (or a nested record) of a single read carrying a failure under either spelling. */
+/** A batch slot, a row slot or a nested record carrying a failure under either spelling. */
 const slotSignalsFailure = (it: unknown): boolean =>
   statesFailure(it) || (isRecord(it) && caseVariantAmbiguous(it))
 /**
- * The two-reading envelope shapes: a two-reading record ({@link recordAmbiguous}: top level or a top-level batch slot), or an
+ * The two-reading envelope shapes: a case-variant failure member (top level or a top-level batch slot), or an
  * object-wrapped batch (`{"results":[{"error":..}, {..}]}`) whose slot carries a failure while the wrapper does not.
  */
 function envelopeAmbiguous(json: unknown): boolean {
-  if (Array.isArray(json)) return json.some(it => isRecord(it) && recordAmbiguous(it))
+  if (Array.isArray(json)) return json.some(it => isRecord(it) && caseVariantAmbiguous(it))
   if (!isRecord(json)) return false
-  if (recordAmbiguous(json)) return true
+  if (caseVariantAmbiguous(json)) return true
   return (
     !statesFailure(json) &&
-    Object.values(json).some(v => Array.isArray(v) && v.some(itemSignalsFailure))
+    Object.values(json).some(v => Array.isArray(v) && v.some(slotSignalsFailure))
   )
 }
 /**
  * c60-94843e8634 / c60-dc4b0b2759 (Leak 8): THE protocol-state family's one sealed envelope reading of a whole-`2xx`
  * JSON body. `clean` carries no structured failure under any reading; `whole_failure` is an exact, data-free refusal;
  * `partial_data` is a failure serving data beside it ({@link servesPartialData}); `ambiguous` has two readings
- * (a case-variant failure member, a variant contradicting the exact failure, an `errors` map, a failure only the shared
- * REST decoder reads such as a bare error-family numeric `code`, or an object-wrapped batch holding a failure slot). A
- * caller never reads it as a bare boolean: it states its polarity through {@link envelopeReadingAdmits}.
+ * (a case-variant failure member, a variant contradicting the exact failure, an `errors` map, or an object-wrapped
+ * batch holding a failure slot). A bare `status` / `code` member is the application's own data (a decision that answers
+ * `{"status":"rejected"}`, a failed step a readback lists), so it is no second reading. A caller never reads the envelope
+ * as a bare boolean: it states its polarity through {@link envelopeReadingAdmits}.
  */
 export type EnvelopeReading = 'clean' | 'whole_failure' | 'partial_data' | 'ambiguous'
 /**
@@ -276,7 +281,7 @@ function readSingleReadEnvelope(json: unknown): EnvelopeReading {
     return rows === 'clean' && wrapsFailure(json) ? 'ambiguous' : rows
   }
   if (!isRecord(json)) return 'clean'
-  if (recordAmbiguous(json)) return 'ambiguous'
+  if (caseVariantAmbiguous(json)) return 'ambiguous'
   if (statesFailure(json)) return servesPartialData(json) ? 'partial_data' : 'whole_failure'
   return wrapsFailure(json) ? 'ambiguous' : 'clean'
 }
@@ -308,6 +313,21 @@ export function envelopeReadingAdmits(r: EnvelopeReading, polarity: OutcomePolar
       return false
     default:
       throw new TypeError(`unhandled envelope reading: ${String(r satisfies never)}`)
+  }
+}
+
+/**
+ * The JSON body beside a redirect leaves the write accepted: its status and `Location` are the answer, so `credit` refuses
+ * only a body stating an exact failure (a listed row's own `error` is data). `veto` reads as {@link envelopeReadingAdmits}.
+ */
+export function redirectBodyAdmits(json: unknown, polarity: OutcomePolarity): boolean {
+  switch (polarity) {
+    case 'credit':
+      return !statesFailure(json)
+    case 'veto':
+      return envelopeReadingAdmits(readEnvelope(json), 'veto')
+    default:
+      return assertNeverReading(polarity)
   }
 }
 
