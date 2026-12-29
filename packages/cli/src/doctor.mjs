@@ -573,9 +573,9 @@ async function doctorWhileOff(ctx, flags) {
 }
 
 export async function runDoctor(ctx, flags) {
-  if (!flags.url && (await offSinceDown(ctx))) return doctorWhileOff(ctx, flags)
-  const started = ctx.now()
   const home = resolveHome(ctx, flags.dir)
+  if (!flags.url && (await offSinceDown(ctx, home))) return doctorWhileOff(ctx, flags)
+  const started = ctx.now()
   const config = resolveStackConfig(ctx, home, flags)
   const paths = stackPaths(home)
   const haveCompose = existsSync(paths.compose)
