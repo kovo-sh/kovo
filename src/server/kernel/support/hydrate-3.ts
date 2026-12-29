@@ -21,6 +21,7 @@ import {
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import {
   isCents,
+  isIdSpelling,
   parseStrictAmount,
   readMoneyObject,
   settledOrderCeiling,
@@ -141,7 +142,7 @@ import {
 } from './hydrate-2.ts'
 
 export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
-  settledOrderOperands(root, ECON_KEYS, SETTLED_CEILING_KEYS)
+  settledOrderOperands(root, ECON_KEYS, UNDERPAID_CEILING_KEYS)
 /** `over_refund`: all that one read shows as paid, in cents; `undefined` when it cannot be read. */
 export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
   settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
@@ -392,6 +393,12 @@ const SETTLED_CEILING_KEYS: SettledCeilingKeys = {
   refunds: [...ECON_KEYS.refTotal, ...ECON_KEYS.refundRecords],
 }
 /**
+ * R3-05 review of 25409e24bc28: a paid amount may be net of refunds (`{ amount_paid: 40, amount_refunded: 60 }`). For
+ * `underpaid_fulfillment` money that went back was collected first, so every refund counts on the paid side.
+ * Stated limit (recall): beside a gross paid amount the refund counts twice, which only ever refuses a claim.
+ */
+const UNDERPAID_CEILING_KEYS: SettledCeilingKeys = { ...SETTLED_CEILING_KEYS, refunds: [] }
+/**
  * R3-05 review: the paid ceiling folds every paid number of both reads, so it is in cents only when each object holding
  * one shows cents, and an unlabelled amount beside it is that same amount (in cents, or in major units). A tender row or
  * an invoice without cents, or a cents column that disagrees with its twin, leaves the ceiling's unit unknown.
@@ -479,24 +486,46 @@ function agreedCents(
     others.every(n => n === cents) && plain.every(n => n === cents || Math.round(n * 100) === cents)
   return agrees ? cents : undefined
 }
+/** Whether `n` is one of the amounts `cents`, written in major units. */
+const isMajorTwin = (n: number, cents: readonly number[]): boolean =>
+  cents.includes(Math.round(n * 100))
+/** A money object under a refund total key. */
+interface RefundMoney {
+  /** The amounts it states as its own in cents (`cents`, `amount_cents`, or `amount` under a cents key). */
+  readonly total: readonly number[]
+  /** Every amount labelled in cents, `total` included. Another one (`requested_cents`) need not be the total. */
+  readonly cents: readonly number[]
+  readonly plain: readonly number[]
+}
+const MONEY_CENTS = ['cents', ...ECON_KEYS.actRefundCents]
 /**
- * c60-3b17094b16: the amounts of the money objects `o` itself holds under its refund total keys. One under a cents key is
- * in cents throughout. `undefined` when one of them states a total nobody can read.
+ * c60-3b17094b16: the money objects `o` itself holds under its refund total keys. `undefined` when one of them states a
+ * total nobody can read. One without an amount of its own may show the total under any key, so all its numbers count.
  */
-function refundMoneyObjects(
-  o: object,
-): { readonly cents: readonly number[]; readonly plain: readonly number[] } | undefined {
-  const cents: number[] = [],
-    plain: number[] = []
+function refundMoneyObjects(o: object): readonly RefundMoney[] | undefined {
+  const found: RefundMoney[] = []
   for (const [k, v] of Object.entries(o)) {
     if (!isPlainRec(v) || !ECON_KEYS.refTotal.includes(k.toLowerCase())) continue
     const money = readMoneyObject(v, ECON_KEYS.actRefund)
     if (money.kind === 'unreadable') return undefined
     if (money.kind === 'none') continue
-    cents.push(...money.cents)
-    ;(isCents(k) ? cents : plain).push(...money.plain)
+    const own = Object.entries(v).flatMap(([key, x]) => {
+        const n = typeof x === 'string' ? parseStrictAmount(x) : x
+        return typeof n === 'number' && Number.isFinite(n) && !isIdSpelling(key)
+          ? [{ key: key.toLowerCase(), n }]
+          : []
+      }),
+      under = (keys: readonly string[]) => own.filter(a => keys.includes(a.key)).map(a => a.n),
+      amounts = under([...MONEY_CENTS, ...ECON_KEYS.actRefundUnlabelled]),
+      others = amounts.length > 0 ? [] : own.filter(a => !isCents(a.key)).map(a => a.n),
+      plain = [...money.plain, ...others]
+    found.push(
+      isCents(k)
+        ? { total: amounts, cents: [...money.cents, ...plain], plain: [] }
+        : { total: under(MONEY_CENTS), cents: money.cents, plain },
+    )
   }
-  return { cents, plain }
+  return found
 }
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
@@ -510,6 +539,8 @@ export interface RefundReadTotals {
  * either no refund total, or one the order owns (`ownsRefundTotal`) that is labelled in cents. An unlabelled total, or
  * one of another record only, may contradict the echoed refund amounts, so it refuses the window.
  * c60-3b17094b16: a total written as a money object is read the same way, and one nobody can read refuses the window.
+ * R3-05 review of 25409e24bc28: a money object never stands in for a total written as a number, at any depth. It must
+ * agree with that total and with every other money object the order owns, or the window is refused.
  */
 export function refundTotalReader(
   baseJson: unknown,
@@ -517,10 +548,9 @@ export function refundTotalReader(
 ): RefundReadTotals | undefined {
   if (!paidShownInCents([baseJson, finJson])) return undefined
   const isTotal = (v: unknown): boolean =>
-    isPlainRec(v)
-      ? readMoneyObject(v, ECON_KEYS.actRefund).kind !== 'none'
-      : Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
-  const totalOf = (root: unknown): number | 'ambiguous' | undefined => {
+    Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
+  type Total = number | 'ambiguous' | undefined
+  const numberOf = (root: unknown): Total => {
     const nodeWhere = (accept: (n: object) => boolean) =>
       findBfsField(
         root,
@@ -529,14 +559,33 @@ export function refundTotalReader(
         true,
       )
     const own = nodeWhere(n => ownsRefundTotal(root, n))
-    if (own !== undefined) {
-      const money = refundMoneyObjects(own)
-      if (money === undefined) return 'ambiguous'
-      const cents = [...heldUnder(own, ECON_KEYS.refundedCents), ...money.cents],
-        plain = [...heldUnder(own, ECON_KEYS.refunded), ...money.plain]
-      return agreedCents(cents, plain) ?? 'ambiguous'
-    }
+    if (own !== undefined)
+      return labelledCents(own, ECON_KEYS.refundedCents, ECON_KEYS.refunded) ?? 'ambiguous'
     return nodeWhere(() => true) === undefined ? undefined : 'ambiguous'
+  }
+  const totalOf = (root: unknown): Total => {
+    const written = numberOf(root),
+      anchor = typeof written === 'number' ? [written] : []
+    let total = written
+    const onObjectEnd = (o: object): void => {
+      const money = refundMoneyObjects(o)
+      if (money?.length === 0) return
+      if (!ownsRefundTotal(root, o)) {
+        if (written === undefined) total = 'ambiguous'
+        return
+      }
+      if (money === undefined) total = 'ambiguous'
+      for (const m of money ?? []) {
+        const stated = [...anchor, ...m.total],
+          cents = stated.length > 0 ? agreedCents([...stated, ...m.cents], m.plain) : undefined
+        total = cents !== undefined && (total ?? cents) === cents ? cents : 'ambiguous'
+      }
+    }
+    const walk = walkJsonBounded(
+      root,
+      leafVisitor(() => undefined, { onObjectEnd }),
+    )
+    return walk.kind === 'complete' ? total : 'ambiguous'
   }
   const baseline = totalOf(baseJson),
     final = totalOf(finJson)
@@ -803,21 +852,24 @@ export function requestedRefund(e: HEntry | undefined): number | undefined {
  * The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit.
  * c60-4c7a535f2d: decimal text counts as its number; any other text is a total nobody can read, so it caps them at 0.
  * c60-3b17094b16: a money object counts as the amounts it shows, and one that nobody can read caps them at 0 too.
+ * R3-05 review of 25409e24bc28: an amount without a cents label is left out only as the major-unit twin of the cents
+ * total beside it, so no other amount (`requested_cents`) ever raises the cap.
  */
 export function responseRefundTotal(response: unknown): number | undefined {
   const shown: number[] = []
-  const totalsUnder = (o: object, keys: readonly string[]): readonly number[] =>
+  const totalsUnder = (o: object, keys: readonly string[]): readonly (number | undefined)[] =>
     Object.entries(o).flatMap(([k, v]) => {
       if (!keys.includes(k.toLowerCase())) return []
-      if (typeof v === 'string') return [parseStrictAmount(v) ?? 0]
+      if (typeof v === 'string') return [parseStrictAmount(v)]
       return typeof v === 'number' && Number.isFinite(v) ? [v] : []
     })
   const onObjectEnd = (o: object): void => {
-    const money = refundMoneyObjects(o) ?? { cents: [0], plain: [] },
-      cents = [...totalsUnder(o, ECON_KEYS.refundedCents), ...money.cents]
-    shown.push(
-      ...(cents.length > 0 ? cents : [...totalsUnder(o, ECON_KEYS.refunded), ...money.plain]),
-    )
+    const cents = totalsUnder(o, ECON_KEYS.refundedCents).map(n => n ?? 0),
+      // Text nobody can read is a total only where no cents total stands beside it.
+      plain = totalsUnder(o, ECON_KEYS.refunded).flatMap(n => n ?? (cents.length > 0 ? [] : [0]))
+    shown.push(...cents, ...plain.filter(n => !isMajorTwin(n, cents)))
+    for (const m of refundMoneyObjects(o) ?? [{ total: [], cents: [0], plain: [] }])
+      shown.push(...m.cents, ...m.plain.filter(n => !isMajorTwin(n, [...cents, ...m.total])))
   }
   walkJsonBounded(
     response,
