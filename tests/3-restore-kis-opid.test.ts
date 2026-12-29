@@ -6,11 +6,13 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { rejectTuplesFromSnapshots } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { liveKisSink, resolvedOpIdOf } from '../src/server/verify/replay/live-kis-sink.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -134,7 +136,7 @@ test('a rejected round no kernel judged is stored under the operation of its pro
   )
 })
 
-test('a causal capsule, whose arms live outside its facts, is stored under its probe too', () => {
+test('a causal capsule, whose arms live outside its facts, is stored under its probe too', async () => {
   const stored: (string | null)[] = []
   const storage = withKisReadBack({
     insertKernelInputSnapshot: insert => {
@@ -149,10 +151,11 @@ test('a causal capsule, whose arms live outside its facts, is stored under its p
     persistSwarmLead: () => assert.fail('the KIS tap never persists a swarm lead'),
   }
   const seam = createTestExecutionSeam({ storage, swarmRuntime })
-  const { port } = seamKernelSnapshotPort(seam, 'run', () => {}, 1024 * 1024)
+  const { port, close } = seamKernelSnapshotPort(seam, 'run', () => {}, 1024 * 1024)
   assert.ok(port.kind === 'bound')
   const request = createdRecordDisclosure()
   port.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request))
+  await close()
   assert.equal(stored.length, 1)
   assert.match(stored[0] ?? '', /^[A-Z]+ \/\S+$/)
 })
@@ -171,7 +174,7 @@ describe('resolvedOpIdOf', () => {
       canaries: [],
     })
 
-  test('names the protocol operation of a multiplexed endpoint, and reaches the sink', () => {
+  test('names the protocol operation of a multiplexed endpoint, and reaches the stored row', async () => {
     const graphql = fact({
       ...{ method: 'POST', path: '/graphql' },
       requestHeaders: { 'content-type': 'application/json' },
@@ -179,11 +182,21 @@ describe('resolvedOpIdOf', () => {
     })
     const opId = resolvedOpIdOf(gap(graphql))
     assert.equal(opId, 'POST /graphql#gql:query:report')
+    const stored: (string | null)[] = []
     const store = withKisReadBack({
-      insertKernelInputSnapshot: () => assert.fail('nothing is stored here'),
+      insertKernelInputSnapshot: insert => {
+        stored.push(insert.opId)
+        return { ...insert, id: 'kis-1', attemptIndex: 0, createdAt: '' }
+      },
       event: () => {},
     })
-    assert.equal(liveKisSink(store, 'run', opId)?.opId, opId)
+    const saves = createKisSaveThread(liveHostRuntime)
+    await saves.save({
+      ...{ oracle: 'cross_tenant_read', operation: 'probe', capture: gap(graphql) },
+      sink: () => liveKisSink(store, 'run'),
+    })
+    await saves.close()
+    assert.deepEqual(stored, [opId])
   })
 
   test('a capsule that cannot be captured resolves none and never throws', () => {

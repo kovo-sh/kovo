@@ -28,14 +28,12 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { isHostFreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   hydrateTenancyCanaryInput,
   type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -43,7 +41,7 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
@@ -648,7 +646,7 @@ describe('C10V14-P0-2 forgery: an attestation outside the host boundary is ignor
 })
 
 /** The live KIS tap (production wiring) into an in-memory store; returns the persisted capsule. */
-function persistLive(i: TenancyCanaryInput) {
+async function persistLive(i: TenancyCanaryInput) {
   const rows: string[] = []
   const store: KisStoreLike & { event(): void } = {
     insertKernelInputSnapshot: row => {
@@ -662,12 +660,10 @@ function persistLive(i: TenancyCanaryInput) {
     },
     event: () => undefined,
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'qa-run'),
-    new Map<string, ResolvedPersona>(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const verdict = judgeRecordedTenancy(i)
   taps.onTenancyCanaryEvaluated(i, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+  await settled()
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')
@@ -675,8 +671,8 @@ function persistLive(i: TenancyCanaryInput) {
 }
 
 describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay never re-seals it', () => {
-  it('an unattested veto persists no claim and replays the same veto', () => {
-    const live = persistLive(input())
+  it('an unattested veto persists no claim and replays the same veto', async () => {
+    const live = await persistLive(input())
     assert.equal(Object.hasOwn(live.parsed.claims, 'freshTenantsAttested'), false)
     const replay = evaluateSnapshot(live.parsed)
     assert.deepEqual(
@@ -684,8 +680,8 @@ describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay nev
       { confirmed: false, rejectedBy: live.verdict.rejectedBy },
     )
   })
-  it('a legacy capsule JSON flag never mints the host seal (fail closed)', () => {
-    const live = persistLive(input())
+  it('a legacy capsule JSON flag never mints the host seal (fail closed)', async () => {
+    const live = await persistLive(input())
     const legacy = { ...live.parsed, claims: { ...live.parsed.claims, freshTenantsAttested: true } }
     const hydrated = hydrateTenancyCanaryInput(legacy)
     assert.equal(isHostFreshTenantAttestation(hydrated.freshTenantAttestation), false)

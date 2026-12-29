@@ -10,8 +10,6 @@ import { describe, test } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import type {
@@ -27,7 +25,7 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
@@ -163,7 +161,7 @@ async function recordRound(
   custody: { readonly kind: 'owner_canary_veto' | 'standalone' } = OWNER_CANARY_VETO,
 ) {
   const store = memoryStore()
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-causal'), new Map())
+  const { taps, settled } = liveKisTapsOver(store)
   const kernelSnapshots: ProveKernelSnapshotPort = {
     kind: 'bound',
     ...taps,
@@ -196,6 +194,7 @@ async function recordRound(
   const armed = await armCausalTenancyDelta(core, state, claim, custody)
   assert.ok(armed.kind === 'armed', JSON.stringify(armed))
   const live = evaluateCausalProofWithKis(core, armed.request)
+  await settled()
   assert.equal(store.rows.length, 1)
   return { live, json: inlineInsertedSnapshotJson(store.rows[0]!), row: store.rows[0]! }
 }

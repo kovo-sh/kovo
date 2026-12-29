@@ -35,8 +35,6 @@ import {
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { createKernel, type TemporalRevocationCausalRequest } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
@@ -47,7 +45,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -463,7 +461,7 @@ const missOf = (u: object): string =>
     : String((u as { readonly reason?: unknown }).reason)
 
 /** Settles one request live through the production KIS tap; returns the verdict and the persisted capsule (if any). */
-function settleWithKis(request: TemporalRevocationCausalRequest) {
+async function settleWithKis(request: TemporalRevocationCausalRequest) {
   const rows: Array<KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>> = []
   const store = {
     insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -472,16 +470,14 @@ function settleWithKis(request: TemporalRevocationCausalRequest) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'run-temporal'),
-    new Map(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
     onCounter: () => undefined,
   } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
   const live = evaluateCausalProofWithKis(core, request)
+  await settled()
   assert.equal(rows.length, 1, 'every settlement persists one capsule')
   return { live, row: rows[0]! }
 }
@@ -504,8 +500,8 @@ describe('P2-2B-Pre-4k2: revocation scope + read replay through the sealer and t
   })
 
   for (const pin of sealerCorpus.causalSealerPins)
-    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
-      const { live, row } = settleWithKis(pin.request)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, async () => {
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
       if (!live.ok) {
         assert.equal(live.rejectCode, pin.expected.rejectCode)
@@ -528,9 +524,9 @@ describe('P2-2B-Pre-4k2: revocation scope + read replay through the sealer and t
       assert.equal(replayed.reasonCode, live.ok ? null : live.rejectCode)
     })
 
-  test('a capsule naming an unknown revocation scope or effect shape is refused whole', () => {
+  test('a capsule naming an unknown revocation scope or effect shape is refused whole', async () => {
     const tp = sealerCorpus.causalSealerPins[0]!
-    const json = inlineInsertedSnapshotJson(settleWithKis(tp.request).row)
+    const json = inlineInsertedSnapshotJson((await settleWithKis(tp.request)).row)
     assert.ok(parseKernelInputSnapshot(json))
     for (const patch of [
       {
@@ -595,13 +591,13 @@ describe('R3-05 P0 41ef695507e5: grant revocation replay bound to the pre-grant 
   })
 
   for (const pin of sibling)
-    test(`fp ${pin.id}: a benign sibling-route write after an enforced revoke rejects (live == KIS)`, () => {
+    test(`fp ${pin.id}: a benign sibling-route write after an enforced revoke rejects (live == KIS)`, async () => {
       const { revocationScope: scope, postRevokeReplay } = pin.request
       assert.equal(scope.kind, 'grant_or_share_revoke')
       const pre = pin.request.ledger.find(x => x.exchangeId === scope.preGrantControl)
       const replay = pin.request.ledger.find(x => x.exchangeId === postRevokeReplay)
       assert.notEqual(pre?.pathAndQuery, replay?.pathAndQuery, 'the replay is a sibling route')
-      const { live, row } = settleWithKis(pin.request)
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, false, JSON.stringify(live))
       if (live.ok) return
       assert.equal(live.rejectCode, 'causal_boundary_uncontrolled')
@@ -636,8 +632,8 @@ describe('R3-05 review: grant revoke pre-grant control must be the replay reques
   })
 
   for (const pin of corpus.causalSealerPins)
-    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
-      const { live, row } = settleWithKis(pin.request)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, async () => {
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
       if (!live.ok) {
         assert.equal(live.rejectCode, pin.expected.rejectCode)
@@ -694,8 +690,8 @@ describe('P2-2B-Pre-4k3: 204 / 302 logouts and self-logout parity through the se
   })
 
   for (const pin of corpus.causalSealerPins)
-    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
-      const { live, row } = settleWithKis(pin.request)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, async () => {
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
       if (!live.ok) {
         assert.equal(live.rejectCode, pin.expected.rejectCode)

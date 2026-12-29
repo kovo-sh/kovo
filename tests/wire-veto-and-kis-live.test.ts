@@ -1,5 +1,5 @@
 /**
- * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId, opId }`
+ * Live KIS wiring (strictly outside the confirmation kernel): `liveKisSink` yields a `kisSink { store, runId, onResult }`
  * only for a run store that can insert `kernel_input_snapshots` (the store allocates per-run attempt indices in SQL),
  * and persist failures surface as a structured event.
  */
@@ -20,9 +20,8 @@ test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist fai
       events.push({ kind, ...(detail ? { detail } : {}) })
     },
   }
-  const a = liveKisSink(store, 'run_kis_unit', 'GET /api/x/{id}')!, b = liveKisSink(store, 'run_kis_unit')!
-  assert.equal(a.opId, 'GET /api/x/{id}')
-  assert.equal(b.opId, undefined)
+  const a = liveKisSink(store, 'run_kis_unit')!
+  assert.ok(!('opId' in a), 'a row takes its operation from its own capsule, never from the sink')
   assert.ok(!('attemptIndex' in a), 'attempt indices are allocated by the store insert, never a process-memory counter')
   a.onResult({ saved: false, oracle: 'flow_canary', probe: null, reason: 'persist_failed', errorName: 'Error' })
   const readBack = { probe: null, parity: { kind: 'match' } } as const

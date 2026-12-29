@@ -10,7 +10,7 @@ import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-a
 import { operationKeyOf } from '../policy-corroboration/wire-facts.ts'
 import { sanitizedProbeFactOf, type KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import type { KisReadBackStore } from './kis-live-parity.ts'
-import { DIRECT_TEXT_WORK, kisTextMemo, type KisTextWork } from './kis-text-work.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 /** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
 const KIS_TELEMETRY_COUNTER_KIND = 'v11.kis.telemetry_counter'
@@ -52,16 +52,8 @@ export function resolvedOpIdOf(
   }
 }
 
-/**
- * KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots.
- * `texts`: the run's capsule-independent work memo, shared by the sinks of one run and never by two runs.
- */
-export function liveKisSink(
-  store: unknown,
-  runId: string,
-  opId?: string | null,
-  texts: KisTextWork = kisTextMemo(),
-): V11KisSink | undefined {
+/** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots. */
+export function liveKisSink(store: unknown, runId: string): V11KisSink | undefined {
   if (!hasKisStore(store)) return undefined
   const countRecord = liveTelemetryCounterSink(store, runId, KIS_TELEMETRY_COUNTER_KIND)
   const onResult = (r: V11KisPersistResult): void => {
@@ -86,13 +78,7 @@ export function liveKisSink(
       )
     }
   }
-  return {
-    store,
-    runId,
-    texts,
-    ...(opId ? { opId } : {}),
-    onResult,
-  }
+  return { store, runId, onResult }
 }
 
 /**

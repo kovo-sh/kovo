@@ -102,10 +102,14 @@ function seamOver(
     events,
     count: (name: string) => counters.get(`kis.${name}`) ?? 0,
     rows: () => store.listKernelInputSnapshots(runId),
+    /** One tapped evaluation, awaited as the verdict that settles on it is. */
     settle: (
       input: TenancyCanaryInput,
       verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
-    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map()),
+    ): Promise<void> => {
+      port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+      return kis.saved()
+    },
   }
 }
 
@@ -114,9 +118,9 @@ describe('live KIS replay parity', () => {
     const scope = enforce()
     await withContractScope(scope, async () => {
       const s = seamOver(t)
-      s.settle(anonymousItemRead('leak', true))
-      s.settle(anonymousItemRead('large', true, 'x y '.repeat(4096))) // its bodies live in `kis_exchanges`
-      s.settle(anonymousItemRead('denied', false))
+      await s.settle(anonymousItemRead('leak', true))
+      await s.settle(anonymousItemRead('large', true, 'x y '.repeat(4096))) // its bodies live in `kis_exchanges`
+      await s.settle(anonymousItemRead('denied', false))
       assert.deepEqual(
         s.rows().map(r => r.outcome),
         ['confirmed', 'confirmed', 'rejected'],
@@ -127,12 +131,12 @@ describe('live KIS replay parity', () => {
     scope.assertClean()
   })
 
-  it('a confirmation lost in storage is recorded; the finding keeps its linked capsule', t => {
+  it('a confirmation lost in storage is recorded; the finding keeps its linked capsule', async t => {
     const scope = enforce()
     const s = seamOver(t, {
       stored: json => json.replaceAll('"actorTenant":"tenant-b"', '"actorTenant":"tenant-a"'),
     })
-    withContractScope(scope, () => s.settle(anonymousItemRead('leak', true)))
+    await withContractScope(scope, () => s.settle(anonymousItemRead('leak', true)))
     assert.deepEqual(
       scope.trips().map(({ first }) => [first.id, first.severity]),
       [[PARITY, 'diagnostic']],
@@ -142,12 +146,12 @@ describe('live KIS replay parity', () => {
     assert.ok(!s.events.includes('v11.kis.persist_failed'), 'the row did persist')
   })
 
-  it('an unreadable row trips for a confirmation, never for a rejection', t => {
+  it('an unreadable row trips for a confirmation, never for a rejection', async t => {
     const large = 'x y '.repeat(4096)
     for (const leaks of [true, false]) {
       const scope = enforce()
       const s = seamOver(t, { dropBodies: true })
-      withContractScope(scope, () => s.settle(anonymousItemRead('probe', leaks, large)))
+      await withContractScope(scope, () => s.settle(anonymousItemRead('probe', leaks, large)))
       assert.equal(s.count('parity.unreadable'), 1)
       assert.equal(s.count('snapshot_probe_unreadable'), 1)
       assert.deepEqual(
@@ -157,14 +161,14 @@ describe('live KIS replay parity', () => {
     }
   })
 
-  it('a rejection whose saved copy confirms throws out of the persist path, after the row was reported', t => {
+  it('a rejection whose saved copy confirms throws out of the persist path, after the row was reported', async t => {
     const scope = enforce()
     const s = seamOver(t)
     const input = anonymousItemRead('leak', true)
     const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
     assert.equal(denied.confirmed, false)
-    withContractScope(scope, () =>
-      assert.throws(
+    await withContractScope(scope, () =>
+      assert.rejects(
         () => s.settle(input, denied),
         (err: unknown) =>
           err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
@@ -175,19 +179,19 @@ describe('live KIS replay parity', () => {
     assert.equal(s.count('parity.diverged'), 1)
   })
 
-  it('it still throws at once when the run already read back every body of the capsule', t => {
+  it('it still throws at once when the run already read back every body of the capsule', async t => {
     const scope = enforce()
     const reads: string[] = []
     const s = seamOver(t, { onRead: sha256 => void reads.push(sha256) })
     const input = anonymousItemRead('leak', true, 'x y '.repeat(4096))
     const denied = judgeRecordedTenancy(anonymousItemRead('denied', false))
-    withContractScope(scope, () => {
-      s.settle(input)
+    await withContractScope(scope, async () => {
+      await s.settle(input)
       const first = reads.length
       assert.ok(first > 0, 'its bodies live in `kis_exchanges`')
-      s.settle(input)
+      await s.settle(input)
       assert.equal(reads.length, first, 'a verified body is read back once')
-      assert.throws(
+      await assert.rejects(
         () => s.settle(input, denied),
         (err: unknown) =>
           err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,

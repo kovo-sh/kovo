@@ -20,14 +20,26 @@ const tagged = (tag: string, body: Record<string, unknown>): Record<string, unkn
   ...body,
 })
 
+/** The `$kis` tag of a value the reader already holds: `kis-save-delta.ts` messages alone, never a persisted capsule. */
+const KIS_KNOWN_TAG = 'known'
+/** A reference to the value the reader holds as `id`. */
+export const kisKnownRef = (id: number): unknown => tagged(KIS_KNOWN_TAG, { id })
+/** What a value is recorded as: its own encoding, or a {@link kisKnownRef} to an equal one. */
+export type KisIntern = (value: string | object, encode: () => unknown) => unknown
+const NO_INTERN: KisIntern = (_value, encode) => encode()
+
 /**
  * Encode a kernel-call value as plain JSON: `Map` / `Set` / byte arrays become `$kis`-tagged records (nested at any depth),
  * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics). Cycles throw.
  */
-export function recordKernelCall(value: unknown): unknown {
+export function recordKernelCall(value: unknown, intern: KisIntern = NO_INTERN): unknown {
   const open = new Set<object>()
-  const enc = (v: unknown): unknown => {
-    if (v === null || typeof v !== 'object') return v
+  const enc = (v: unknown): unknown =>
+    typeof v === 'string' || (typeof v === 'object' && v !== null)
+      ? intern(v, () => encodeOne(v))
+      : v
+  const encodeOne = (v: string | object): unknown => {
+    if (typeof v === 'string') return v
     if (open.has(v)) throw new TypeError('kis: cyclic kernel record')
     open.add(v)
     try {
@@ -56,7 +68,7 @@ export function recordKernelCall(value: unknown): unknown {
 }
 
 /** A `kis-tagged/v1` (v2) record never carries a content-addressed reference: one there is malformed. */
-const inlineOnlyExchange = (): never => {
+export const inlineOnlyExchange = (): never => {
   throw new TypeError(`kis: ${KIS_TAG}:${KIS_EXCHANGE_TAG} reference outside ${KIS_CAS_CODEC}`)
 }
 
@@ -64,9 +76,21 @@ const inlineOnlyExchange = (): never => {
 export const replayKernelRecord = (value: unknown): unknown =>
   replayRecordWith(value, inlineOnlyExchange)
 
-/** `replayKernelRecord` with `kis-cas/v3` exchange / subtree references hydrated by `deref` (digest-verified by caller). */
-export function replayRecordWith(value: unknown, deref: (sha256: unknown) => string): unknown {
-  const replay = (x: unknown): unknown => replayRecordWith(x, deref)
+/** Everything but a delta message holds no value yet: a `known` reference there is malformed. */
+const nothingKnown = (): never => {
+  throw new TypeError(`kis: ${KIS_TAG}:${KIS_KNOWN_TAG} reference outside a save delta`)
+}
+
+/**
+ * `replayKernelRecord` with `kis-cas/v3` exchange / subtree references hydrated by `deref` (digest-verified by caller),
+ * and those of a save delta answered by `known`.
+ */
+export function replayRecordWith(
+  value: unknown,
+  deref: (sha256: unknown) => string,
+  known: (id: unknown) => unknown = nothingKnown,
+): unknown {
+  const replay = (x: unknown): unknown => replayRecordWith(x, deref, known)
   const fields = (o: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(o).map(([k, x]) => [k, replay(x)]))
   if (value === null || typeof value !== 'object') return value
@@ -87,6 +111,7 @@ export function replayRecordWith(value: unknown, deref: (sha256: unknown) => str
   if (tag === 'bytes' && typeof rec.latin1 === 'string')
     return Uint8Array.from(Buffer.from(rec.latin1, 'latin1'))
   if (tag === 'object' && isRec(rec.value)) return fields(rec.value)
+  if (tag === KIS_KNOWN_TAG && Object.keys(rec).length === 2) return known(rec.id)
   if (tag === KIS_EXCHANGE_TAG && Object.keys(rec).length === 2) return deref(rec.sha256)
   if (tag === KIS_SUBTREE_TAG && Object.keys(rec).length === 2)
     return replay(parseKisSubtree(deref(rec.sha256)))

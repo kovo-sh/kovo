@@ -746,17 +746,21 @@ export const sanitizedProbeFactOf = (
         sanitizeKisArmsWith(kernelMaskedCredential, s, texts, isWanted),
       )
 
+/** One capsule as its store row, or the bytes that put it over the per-capsule ceiling. */
+type PreparedKernelInputSnapshot =
+  | { readonly kind: 'prepared'; readonly insert: KernelInputSnapshotInsert }
+  | { readonly kind: 'over_cap'; readonly bytes: number }
+
 /**
- * Sanitize + persist one capsule. An over-cap capsule is refused whole with a structured `snapshot_over_cap` reason:
+ * Sanitize + encode one capsule for its store. An over-cap capsule is refused whole with a structured `snapshot_over_cap` reason:
  * never truncated, never body-elided (a persisted capsule is the verbatim kernel input, so replay never judges a
  * rewritten fact the live kernel did not see).
  */
-export function saveKernelInputSnapshot(
-  store: KisStoreLike,
+export function prepareKernelInputSnapshot(
   snapshot: KernelInputSnapshotV1,
   at: { readonly runId: string },
-  texts: KisTextWork = DIRECT_TEXT_WORK,
-): SaveKernelInputSnapshotResult {
+  texts: KisTextWork,
+): PreparedKernelInputSnapshot {
   const clean = sanitizeKernelInputSnapshot(snapshot, texts)
   // c111 W0-B: every capsule persists as `kis-cas/v3` (large bodies once per run in `kis_exchanges`), so the per-capsule
   // ceiling bounds the persisted post-CAS `snapshot_json` bytes; the run store admits the capsule's full persisted bytes
@@ -767,8 +771,8 @@ export function saveKernelInputSnapshot(
     codec: KIS_CAS_CODEC,
   })
   const bytes = Buffer.byteLength(snapshotJson, 'utf8')
-  if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { saved: false, reason: 'snapshot_over_cap', bytes }
-  const row = store.insertKernelInputSnapshot({
+  if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { kind: 'over_cap', bytes }
+  const insert = {
     runId: at.runId,
     oracle: clean.oracle,
     opId: clean.opId,
@@ -776,7 +780,21 @@ export function saveKernelInputSnapshot(
     reasonCode: clean.reasonCode,
     snapshotJson,
     exchanges,
-  })
+  }
+  return { kind: 'prepared', insert }
+}
+
+/** {@link prepareKernelInputSnapshot} + insert, on the calling thread (a live run saves through `kis-save-thread.ts`). */
+export function saveKernelInputSnapshot(
+  store: KisStoreLike,
+  snapshot: KernelInputSnapshotV1,
+  at: { readonly runId: string },
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): SaveKernelInputSnapshotResult {
+  const prepared = prepareKernelInputSnapshot(snapshot, at, texts)
+  if (prepared.kind === 'over_cap')
+    return { saved: false, reason: 'snapshot_over_cap', bytes: prepared.bytes }
+  const row = store.insertKernelInputSnapshot(prepared.insert)
   if ('refused' in row) return { saved: false, reason: row.refused, bytes: row.incomingBytes }
   return { saved: true, row }
 }

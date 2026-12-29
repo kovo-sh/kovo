@@ -114,7 +114,7 @@ export function kisParityOf(live: KernelInputSnapshotV1, read: KisReadResult): K
  * digest-verified is reused from `texts` (`KisTextWork.storedBody`); every other one, so every new row, is read now.
  */
 export function readBackPersistedKis(
-  store: KisReadBackStore,
+  store: Pick<KisReadBackStore, 'readKisExchange'>,
   row: { readonly runId: string; readonly snapshotJson: string },
   live: KernelInputSnapshotV1,
   texts: KisTextWork,

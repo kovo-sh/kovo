@@ -561,7 +561,8 @@ export function buildCodingSwarmRuntimeFromSeam(
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
       // In-flight proofs settle (FindingSink confirm, verdict + ledger taps) BEFORE the final snapshot / report.
-      await runtime.kernel.drainProofs()
+      // A failed drain (a proof capsule broke a contract) fails the close, but never costs the teardown behind it.
+      const [drained] = await Promise.allSettled([runtime.kernel.drainProofs()])
       checkpoint.dispose() // the terminal event reports the final counters; no timer outlives the bridge
       // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
       try {
@@ -580,6 +581,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       counters.clear()
       st.refusals.clear()
       st.visited.clear()
+      if (drained.status === 'rejected') throw drained.reason
       return final
     })())
   return { runtime, config, snapshot, close }
