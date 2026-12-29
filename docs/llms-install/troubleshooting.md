@@ -199,6 +199,19 @@ A `scan_worker_unchecked` warning means that the running server is older than th
 `kovo status --json` starts no worker: when the engine, the server or the worker image changed since setup's check, it says
 that setup is not complete and `next.command` is `kovo setup --json`.
 
+## The user's own Docker is too old
+
+On a Docker that the user already had, Kovo runs that Docker's own programs. It needs these versions or newer:
+
+- Docker Engine 26.0.
+- Docker Compose 2.24.4.
+- buildx 0.13.0, or 0.17.0 when Docker Compose is 2.40.1 or newer, because such a Compose refuses an older buildx.
+
+The `docker-api`, `compose` and `buildx` rows of `kovo doctor --json` check them, and `kovo lab boot --json` stops with
+`data.fixBy` `this_computer` when Compose or buildx is too old. Tell the user what `message` says. There are two ways out:
+the user updates Docker with its plugins, or Kovo uses its own Docker in a small VM (`kovo setup --runtime vm --json`, on
+Linux with KVM). On macOS, `kovo setup --json` installs Kovo's own Compose and buildx and leaves the user's as they are.
+
 ## Kovo's Docker engine runs in the background
 
 On Linux without the Kovo VM, Kovo's own Docker engine normally runs as a systemd user service. When that is not possible,

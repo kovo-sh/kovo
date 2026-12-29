@@ -29,7 +29,8 @@ npm i -g @kovo-sh/cli
 kovo doctor                # check Node, Docker, compose, stack files, health, and isolation
 ```
 
-This needs Node.js >= 20.11 and Docker with the Compose v2 plugin.
+This needs Node.js >= 20.11, Docker Engine 26.0 or newer, and its plugins Docker Compose 2.24.4 or newer and buildx 0.13.0 or
+newer (0.17.0 with Docker Compose 2.40.1 or newer).
 
 ## Commands
 
