@@ -109,7 +109,9 @@ const [ASKED, OTHER] = ['/wiki?page=team-notes', '/wiki?page=release-log']
 
 for (const method of ['POST', 'PUT', 'DELETE'] as const) {
   test(`TP: ${method} on a slug whose own read shows a member's seed reaches the reviewer`, async t => {
-    assert.deepEqual(await decided(t, { method, written: SLUG, shown: SLUG, serves: 'record' }), ['review'])
+    assert.deepEqual(await decided(t, { method, written: SLUG, shown: SLUG, serves: 'record' }), [
+      'review',
+    ])
   })
 }
 
