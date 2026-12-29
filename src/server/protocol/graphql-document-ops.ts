@@ -71,10 +71,9 @@ export function isReadOnlyGraphqlPost(
 /**
  * c60-dcb4c49ebf: the state effect of one `POST` over the whole wire request. A verified read-only GraphQL request
  * (`isReadOnlyGraphqlPost`) reads; a read-only GraphQL body the whole request does not keep a read (a conflicting URL
- * carrier, a codec truncation) is `unknown`; a GraphQL decode writes only through an untruncated mutation / subscription
- * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`). c60-59a598eac0: a body that repeats a
- * key (`json_duplicate_key`) may carry a GraphQL read whatever transport it decoded as, so it is `unknown`; a body past
- * the codec's parse bound is read whole (`oversizedPostStateEffect`); any other `POST` writes.
+ * carrier, a codec truncation) is `unknown`, and so is a body that repeats a key (c60-59a598eac0: it may carry a GraphQL
+ * read whatever transport it decoded as). Length never decides: a body past the codec's parse bound, or a document past
+ * the parser's, is typed from its whole wire value (`wholeValueEffect`).
  */
 export function graphqlPostStateEffect(
   req: Omit<ProtocolRequestInput, 'method' | 'body'> & { readonly body: string },
@@ -85,9 +84,12 @@ export function graphqlPostStateEffect(
   const { fidelity } = decodeProtocolRequest(wire)
   if (fidelity.kind === 'opaque') {
     if (fidelity.reason === 'json_duplicate_key') return 'unknown'
-    if (fidelity.reason === 'oversized_body') return oversizedPostStateEffect(wire, req.body)
+    if (fidelity.reason === 'oversized_body') return oversizedPostEffect(wire, req.body)
   }
-  return decodedPostEffect(wire)
+  const effect = decodedPostEffect(wire)
+  if (effect !== 'unknown') return effect
+  const whole = parseWireJsonText(req.body.trim())
+  return whole.kind === 'unique' ? wholeValueEffect(wire, whole.value) : 'unknown'
 }
 
 /** A `POST` that is no verified read: only a GraphQL decode without a proven write slot leaves its effect open. */
@@ -100,28 +102,31 @@ function decodedPostEffect(wire: ProtocolRequestInput): RequestStateEffect {
 }
 
 /**
- * pmr-4b2c1d9debb5: padding never changes what a `POST` does. `unknown` is not fail-closed for every caller (a read
- * veto keeps it, a write credit drops it), so a JSON body past the codec's parse bound is decoded from its
- * whole wire value, as the same body without its padding is: a REST write or a GraphQL mutation still writes. A GraphQL
- * read, or a text no reader here can type, stays `unknown`, never `read`. A document past the parser's own bound is typed
- * by its outline (`documentOutline`).
+ * A body past the codec's parse bound. Text no reader here can type (past the wire-JSON ceiling, no JSON) stays `unknown`,
+ * never `read`, and no caller may credit it: it is no proven write, no readback, and no proof that a create added no row.
  */
-function oversizedPostStateEffect(wire: ProtocolRequestInput, text: string): RequestStateEffect {
+function oversizedPostEffect(wire: ProtocolRequestInput, text: string): RequestStateEffect {
   const whole = parseWireJsonText(text.trim())
   switch (whole.kind) {
-    case 'unique': {
-      const { value } = whole
-      if (jsonIsRead(value)) return 'unknown'
-      const effect = decodedPostEffect({ ...wire, body: value })
-      if (effect !== 'unknown') return effect
-      const outlined = Array.isArray(value) ? value.map(outlinedEnv) : outlinedEnv(value)
-      return decodedPostEffect({ ...wire, body: outlined })
-    }
+    case 'unique':
+      return wholeValueEffect(wire, whole.value)
     case 'duplicate_key':
       return 'unknown'
     case 'invalid_or_truncated':
       return whole.reason !== 'budget_exceeded' && opensAsJson(text) ? 'write' : 'unknown'
   }
+}
+
+/**
+ * pmr-4b2c1d9debb5: the whole JSON value is typed as its short twin is: a REST write or a GraphQL mutation still writes,
+ * and a GraphQL read stays `unknown`. A document past the parser's own bound is typed by its outline (`documentOutline`).
+ */
+function wholeValueEffect(wire: ProtocolRequestInput, value: unknown): RequestStateEffect {
+  if (jsonIsRead(value)) return 'unknown'
+  const effect = decodedPostEffect({ ...wire, body: value })
+  if (effect !== 'unknown') return effect
+  const outlined = Array.isArray(value) ? value.map(outlinedEnv) : outlinedEnv(value)
+  return decodedPostEffect({ ...wire, body: outlined })
 }
 
 const outlinedEnv = (env: unknown): unknown =>
@@ -142,12 +147,31 @@ function stringEnd(source: string, at: number): number {
   return -1
 }
 
+const isDigit = (c: string): boolean => c >= '0' && c <= '9'
+const isNameChar = (c: string): boolean =>
+  isDigit(c) || c === '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+const isIgnored = (c: string): boolean => c === ',' || c === '\ufeff' || c.trim() === ''
+
 /**
- * R3-05: padding inside a document past the parser's own bound hid its operations too. The outline keeps every
- * definition head (kind, name, order) and empties each selection set, argument list, string and comment, so the ONE
- * parser still types and selects the operation. A run of ignored characters (GraphQL 2.1.7: whitespace, line ends, BOM,
- * commas) and comments between tokens is one space. Text with an open string or bracket, or without a selection set, is no
- * executable document (`''`): a long REST `query` term.
+ * Whether `c` may follow `prev` (the last significant character) directly inside a selection set, outside any argument
+ * list. GraphQL 2.8 writes only names, `:` before a name, `...`, `@`, `(` and nested sets there: a string, list, number,
+ * variable or operator, an empty set, or an alias of a set (`{status:{...}}`) is a structured filter, no document.
+ */
+function selectionAdmits(prev: string, c: string, startsToken: boolean): boolean {
+  if (prev === ':' || prev === '@') return isNameChar(c) && !isDigit(c)
+  if (c === '{' || c === '(') return prev !== '{' && (c === '{' || isNameChar(prev))
+  if (c === '}') return prev !== '{'
+  if (isNameChar(c)) return !(startsToken && isDigit(c))
+  return c === ':' ? isNameChar(prev) : c === '.' || c === '@'
+}
+
+/**
+ * R3-05: a document past the parser's own bound hid its operations. The outline keeps every definition head (kind, name,
+ * order) and empties each selection set, argument list, string and comment, so the ONE parser still types and selects the
+ * operation. A run of ignored characters (GraphQL 2.1.7: whitespace, line ends, BOM, commas) and comments between tokens
+ * is one space. Text the grammar never admits is no executable document (`''`), as the parser finds at any smaller size:
+ * an open string or bracket, no selection set, or a selection set that holds anything else (`selectionAdmits`), so a long
+ * REST `query` term or filter object stays REST.
  */
 function documentOutline(source: string): string {
   let out = ''
@@ -158,29 +182,46 @@ function documentOutline(source: string): string {
     out += text
     spaced = text.endsWith(' ')
   }
-  let depth = 0
+  // Open selection sets, and the brackets open inside the current argument list (it holds any value).
+  let sets = 0
+  let args = 0
+  let prev = ''
   let i = 0
   while (i < source.length) {
     const c = source[i]!
+    if (c === '#') {
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i += 1
+      if (sets + args === 0) add(' ')
+      continue
+    }
+    if (isIgnored(c)) {
+      if (sets + args === 0) add(' ')
+      i += 1
+      continue
+    }
+    const startsToken = i === 0 || !isNameChar(source[i - 1]!)
+    if (sets > 0 && args === 0 && !selectionAdmits(prev, c, startsToken)) return ''
+    prev = c
     if (c === '"') {
       i = stringEnd(source, i)
       if (i < 0) return ''
-      if (depth === 0) add('"" ')
+      if (sets + args === 0) add('"" ')
       continue
     }
-    if (c === '#') {
-      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i += 1
-      if (depth === 0) add(' ')
-      continue
-    }
-    if (c === '{' || c === '(' || c === '[') {
-      if (depth === 0) add(c === '{' ? '{ a }' : ' ')
-      depth += 1
-    } else if (c === '}' || c === ')' || c === ']') {
-      depth -= 1
-      if (depth < 0) return ''
-    } else if (depth === 0) add(c === ',' || c.trim() === '' ? ' ' : c)
+    if (args > 0) {
+      if (c === '(' || c === '[' || c === '{') args += 1
+      else if (c === ')' || c === ']' || c === '}') args -= 1
+    } else if (c === '(') {
+      if (sets === 0) add(' ')
+      args = 1
+    } else if (c === '{') {
+      if (sets === 0) add('{ a }')
+      sets += 1
+    } else if (c === '}') {
+      if (sets === 0) return ''
+      sets -= 1
+    } else if (sets === 0) add(c)
     i += 1
   }
-  return depth === 0 && out.includes('{') ? out : ''
+  return sets + args === 0 && out.includes('{') ? out : ''
 }
