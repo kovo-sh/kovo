@@ -14,7 +14,10 @@
  *     only when it passes them all. A test or check that head no longer has cannot fail there.
  *   - A test failing N/N on one host re-runs on a second one, as before it locks (`confirmOnSecondHost`): it is green when
  *     every run there passes.
- *   - Still red: the lock stays, one `RED_LOCK_KEPT` line, and that head is not proven again.
+ *   - Still red: the lock stays, one `RED_LOCK_KEPT` line, and that head is not proven again. When a test the lock was
+ *     stamped with passes there and another it names is confirmed red, the lock is re-stamped on that head: the confirmed
+ *     ones red, the rest held (`narrowToHead`). So the red-revert lane, which searches once per red set, turns to a held
+ *     red once the newest one is gone.
  *   - No verdict (an infra fault), or a red no second host could judge: the lock stays and the same head is proven again
  *     after the red-revert's infra backoff (`infraBackoffMs`). The attempt is recorded before it runs, so a killed one backs
  *     off too; an attempt that cannot be recorded is not made.
@@ -27,14 +30,21 @@ import { dirname, join } from 'node:path'
 import { isKernelOrCriticalTestFileWithTags } from '../test-tiers.ts'
 import { writeFileAtomic } from './atomic-write.mts'
 import { readFileTextOrNull } from './file-lock.mts'
-import { type RedLock, clearOwnedRedLock, readRedLock } from './main-red-lock-ownership.mts'
+import {
+  type RedLock,
+  clearOwnedRedLock,
+  readRedLock,
+  rewriteRedLock,
+} from './main-red-lock-ownership.mts'
 import {
   BASE_CONFIRM_RUNS,
+  MAIN_RED_LOCK_SOURCE,
   type RerunOnBase,
   confirmOnSecondHost,
+  mainRedLockBody,
 } from './merge-batch-main-red.mts'
 import type { RerunChecksOnBase } from './merge-batch-main-red-checks.mts'
-import { parseRedLock, redCheckLabels } from './merge-train-red-lock.mts'
+import { namedReds, parseRedLock, redCheckLabels } from './merge-train-red-lock.mts'
 import { infraBackoffMs } from './merge-train-red-revert-record.mts'
 
 const PROOF_FILE = 'main-red-proof.json'
@@ -51,10 +61,20 @@ export interface RedLockProofIo {
   readonly now: () => string
 }
 
+interface StillRed {
+  readonly kind: 'still_red'
+  /** The verdict stands for this head; else no second host could tell a red test from a bad host. */
+  readonly settled: boolean
+  /** Tests confirmed red on this head. */
+  readonly confirmed: readonly string[]
+  /** Every test that did not pass there: `confirmed`, and those left undecided. */
+  readonly open: readonly string[]
+  readonly detail: string
+}
+
 type Proof =
   | { readonly kind: 'green' }
-  /** `settled`: the verdict stands for this head; else no second host could tell a red test from a bad host. */
-  | { readonly kind: 'still_red'; readonly settled: boolean; readonly detail: string }
+  | StillRed
   | { readonly kind: 'unproven'; readonly detail: string }
 
 async function proveTests(
@@ -80,8 +100,11 @@ async function proveTests(
     }
     pending = pending.filter(f => Object.hasOwn(r.value, f))
     const red = strict.filter(f => Object.hasOwn(r.value, f))
-    if (red.length)
-      return { kind: 'still_red', settled: true, detail: `tests=${[...red, ...pending].join(',')}` }
+    if (red.length) {
+      const open = [...strict, ...pending]
+      const detail = `tests=${[...red, ...pending].join(',')}`
+      return { kind: 'still_red', settled: true, confirmed: red, open, detail }
+    }
   }
   // A strict suite owes every run: one lost to a fault leaves it open.
   if (fault && strict.length)
@@ -89,12 +112,11 @@ async function proveTests(
   if (!pending.length) return { kind: 'green' }
   // Red is every confirm run failing: a run lost to a fault leaves the verdict open, never a settled red.
   if (fault) return { kind: 'unproven', detail: `tests=${pending.join(',')} ${fault}` }
-  const stillRed = (tests: readonly string[], settled: boolean): Proof => ({
-    kind: 'still_red',
-    settled,
-    detail: `tests=${tests.join(',')}${settled ? '' : ' (no second host confirmed it)'}`,
+  const stillRed = (open: readonly string[], confirmed: readonly string[]): Proof => ({
+    ...{ kind: 'still_red', settled: confirmed.length > 0, confirmed, open },
+    detail: `tests=${open.join(',')}${confirmed.length ? '' : ' (no second host confirmed it)'}`,
   })
-  if (hosts.size > 1) return stillRed(pending, true) // every run failed, and they ran on two hosts
+  if (hosts.size > 1) return stillRed(pending, pending) // every run failed, and they ran on two hosts
   const second = await confirmOnSecondHost({
     repo: io.repo,
     baseSha: sha,
@@ -107,7 +129,7 @@ async function proveTests(
   if (!red.length) return { kind: 'green' }
   return stillRed(
     red,
-    red.some(f => second.get(f)?.kind === 'confirmed_two_hosts'),
+    red.filter(f => second.get(f)?.kind === 'confirmed_two_hosts'),
   )
 }
 
@@ -120,15 +142,40 @@ async function proveChecks(io: RedLockProofIo, sha: string, lockText: string): P
   if (r.kind === 'inconclusive')
     return { kind: 'unproven', detail: `checks ${r.fault}: ${r.detail}` }
   const red = [...r.value.failing].filter(([, failing]) => failing).map(([label]) => label)
+  const detail = `checks=${red.join(' | ')}`
   return red.length
-    ? { kind: 'still_red', settled: true, detail: `checks=${red.join(' | ')}` }
+    ? { kind: 'still_red', settled: true, confirmed: [], open: [], detail }
     : { kind: 'green' }
 }
 
 async function prove(io: RedLockProofIo, sha: string, lock: RedLock): Promise<Proof> {
-  const named = parseRedLock(lock.text)
-  const tests = await proveTests(io, sha, [...new Set(named.failedTests)])
-  return tests.kind === 'green' && named.failedJobs.length ? proveChecks(io, sha, lock.text) : tests
+  const named = namedReds(parseRedLock(lock.text)) // held or not: only a pass of all of them clears
+  const tests = await proveTests(io, sha, named.tests)
+  return tests.kind === 'green' && named.jobs.length ? proveChecks(io, sha, lock.text) : tests
+}
+
+/**
+ * The lock after a `still_red` proof on `sha`. While every test it was stamped with is still red, it stays as it is: the
+ * red-revert lane's one attempt (or its pending retry) on that red set stands. Once one of them passed there (or it was
+ * stamped with checks only), it is re-stamped on `sha`: the tests confirmed red, and everything else it named as held.
+ */
+function narrowToHead(
+  io: RedLockProofIo,
+  sha: string,
+  lock: RedLock,
+  owns: (cur: RedLock) => boolean,
+  proof: StillRed,
+): RedLock {
+  const was = parseRedLock(lock.text)
+  if (lock.source !== MAIN_RED_LOCK_SOURCE || !proof.confirmed.length) return lock
+  if (was.failedTests.length && was.failedTests.every(f => proof.open.includes(f))) return lock
+  const at = was.locked_at ?? io.now() // main has been locked since then: a re-stamp never hides how long
+  const stamp = { base: was.base ?? '', baseSha: sha, at, tests: proof.confirmed, checks: [] }
+  if (!rewriteRedLock(io.lockFile, lock, owns, mainRedLockBody(stamp, lock.text))) return lock
+  io.say(
+    `RED_LOCK_NARROWED lock=${lock.token} sha=${sha.slice(0, 12)} red=${stamp.tests.join(',')}`,
+  )
+  return readRedLock(io.lockFile) ?? lock
 }
 
 /** The last proof of one exact lock (inode + text: a re-stamped lock has none yet). */
@@ -195,12 +242,11 @@ export async function clearProvenRedLock(
   try {
     const lock = readRedLock(io.lockFile)
     if (!lock || !owns(lock)) return false
-    const { text, ino } = lock
     token = lock.token
     const last = lastRedLockProof(io.lockFile, lock)
     const attempt = (last?.sha === sha ? last.attempt : 0) + 1
     const delayMs = infraBackoffMs(attempt)
-    const record = (settled: boolean) => {
+    const record = (settled: boolean, { ino, text } = lock) => {
       const retryAt = settled ? null : new Date(Date.parse(io.now()) + delayMs).toISOString()
       const p: RedLockProofRecord = { schema: PROOF_SCHEMA, ino, text, sha, attempt, retryAt }
       writeFileAtomic(proofFile(io.lockFile), `${JSON.stringify(p, null, 2)}\n`, 0o644)
@@ -213,11 +259,16 @@ export async function clearProvenRedLock(
       return kept(proof.kind, `${proof.detail} ${again}`)
     }
     if (proof.kind === 'still_red') {
-      record(proof.settled)
+      record(proof.settled, narrowToHead(io, sha, lock, owns, proof))
       const next = proof.settled ? '(until main moves, or an operator clears the lock)' : again
       return kept(proof.kind, `${proof.detail} ${next}`)
     }
-    if (!clearOwnedRedLock(io.lockFile, cur => owns(cur) && cur.ino === ino && cur.text === text))
+    if (
+      !clearOwnedRedLock(
+        io.lockFile,
+        cur => owns(cur) && cur.ino === lock.ino && cur.text === lock.text,
+      )
+    )
       return kept('lock_changed', 'the lock or main changed during the re-run')
     rmSync(proofFile(io.lockFile), { force: true })
     io.say(`RED_LOCK_CLEARED lock=${token} ${at}`)

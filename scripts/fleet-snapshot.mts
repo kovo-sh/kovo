@@ -103,6 +103,9 @@ export type RedLockSection =
       reason: string | null
       failedJobs: readonly string[]
       failedTests: readonly string[]
+      /** Named by an older stamp, not proven green since, unknown on `sha`. */
+      heldJobs: readonly string[]
+      heldTests: readonly string[]
     }
 export interface PoolNodeSummary {
   name: string
@@ -272,6 +275,8 @@ function collectRedLock(file: string, readFile: ReadFile): RedLockSection {
     reason: l.reason || text.trim().split('\n')[0] || null,
     failedJobs: l.failedJobs,
     failedTests: l.failedTests,
+    heldJobs: l.heldJobs,
+    heldTests: l.heldTests,
   }
 }
 
@@ -562,6 +567,8 @@ export function formatFleetSnapshot(s: FleetSnapshot): string {
     const extra = [
       r.failedJobs.length ? `failed_jobs=${r.failedJobs.join(',')}` : '',
       r.failedTests.length ? `failed_tests=${r.failedTests.join(',')}` : '',
+      r.heldJobs.length ? `held_jobs=${r.heldJobs.join(',')}` : '',
+      r.heldTests.length ? `held_tests=${r.heldTests.join(',')}` : '',
     ].filter(Boolean)
     lines.push(
       `red-lock  RED since ${r.lockedAt ?? '?'} sha=${r.sha ?? '?'} source=${r.source ?? 'manual'} · ` +
