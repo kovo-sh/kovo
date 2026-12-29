@@ -21,12 +21,12 @@ import {
   type SpilloverLadderDeps,
   settingReviewer,
 } from './kernel-review-spillover-fallback.mts'
+import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { type DeltaReviewEligibility, deltaReviewScopeLines } from './kernel-reviewer-sessions.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import { fixesProvenanceLines, KERNEL_REVIEW_REJECT } from './kovo-dispatch-repair-brief.mts'
 import {
   coverageGapSection,
-  REVIEW_VERDICT_MARKER,
   reviewerPreExitChecklist,
   verifiedStaticGuardsSection,
 } from './kovo-dispatch-review-commit.mts'

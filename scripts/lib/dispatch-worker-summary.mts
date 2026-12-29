@@ -6,13 +6,14 @@
  * file OUTSIDE the repo (`$KOVO_DISPATCH_LOG_DIR`, default the `worker-logs` dir of the state root;
  * `<branch>-<timestamp>-<pid>-<salt>.log`; `--log <path>`). stdout gets `[dispatch-worker] PROGRESS` heartbeats, then a
  * compact (<= ~25 line) summary whose first line is machine-readable
- * (`[dispatch-worker] DONE status=... exit=... log=...`). `--stream` restores full passthrough.
+ * (`[dispatch-worker] DONE status=... exit=... log=...`). `--stream` restores full passthrough. A kernel reviewer's
+ * verdict line is data for the dispatcher (the host runs the scripts in it), so it is always the last line, never cut.
  */
 import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { AUTH_MISSING } from './dispatch-claude-auth.mts'
-import { DISPATCH_DONE_MARKER } from './dispatch-summary-marker.mts'
+import { DISPATCH_DONE_MARKER, REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import {
   CLEAN_FALLBACK_STATUS,
   type Env,
@@ -272,7 +273,11 @@ export function formatDispatchSummary({
     lines.push(`handoff: ${res.handoffPath} reason=${String(res.reason ?? '').slice(0, 300)}`)
   else if (res.reason && res.action !== 'claude' && !res.oom)
     lines.push(`reason: ${String(res.reason).slice(0, 300)}`)
-  const body = truncateResultText(resultText, { maxLines: SUMMARY_MAX_LINES - lines.length - 1 })
-  if (body) lines.push('--- result ---', ...body.split('\n'))
-  return `${lines.slice(0, SUMMARY_MAX_LINES).join('\n')}\n`
+  const result = String(resultText ?? '').split(/\r\n?|\n/)
+  const at = result.findLastIndex(l => l.trimStart().startsWith(`${REVIEW_VERDICT_MARKER} `))
+  const verdict = at < 0 ? [] : result.splice(at, 1)
+  const maxLines = SUMMARY_MAX_LINES - verdict.length
+  const body = truncateResultText(result.join('\n'), { maxLines: maxLines - lines.length - 1 })
+  if (body || verdict.length) lines.push('--- result ---', ...(body ? body.split('\n') : []))
+  return `${[...lines.slice(0, maxLines), ...verdict].join('\n')}\n`
 }

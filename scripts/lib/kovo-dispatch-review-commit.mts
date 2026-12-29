@@ -23,6 +23,7 @@ import type { SpawnSyncOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
+import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { isRejectingFpCase } from './kernel-post-review.ts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -37,8 +38,6 @@ import { poolTestCommand } from '../pool-test.mts'
 /** `git commit`: 0 written, 1 refused (a hook, nothing to commit); 128 (fatal: index.lock, ENOSPC) names no verdict. */
 const COMMIT_EXITS = verdictExits({ 0: 0, 1: 1 })
 
-/** The verdict line marker in the reviewer's final message (single-line JSON follows it). */
-export const REVIEW_VERDICT_MARKER = 'KERNEL_REVIEW_VERDICT'
 export const CORPUS_DIR_REL = 'tests/parity/corpus'
 export const PIN_SIGNATURES_DIR_REL = 'tests/parity/pin-signatures'
 /** Case ids name files under the corpus dirs: one path segment, no traversal. */
