@@ -4,7 +4,8 @@
  *   (1) an image the guest's engine loads under another ref than the host's: every guest container runs the loaded one;
  *   (2) a named volume holding `0600` entries of another uid: one reader may be root, in exactly one shape;
  *   (3) a live peer the operator's sensors descriptor attests: relayed only to its own bridge address and ports, and only
- *       where a guest is routed to its relays.
+ *       where a guest is routed to its relays;
+ *   (4) a SQLite app without any client of its own: the helper image is staged, and run by the ref the guest loaded.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -28,10 +29,14 @@ import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import { SQLITE_HELPER_IMAGE } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
+import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import {
+  guestConnectionsOf,
   runOnGuestImage,
+  snapshotPodOf,
   volumeReaderArgv,
 } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
@@ -44,10 +49,11 @@ import {
 } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import type { ClonePeerTarget } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import { guestImageOf, stageImagesIntoGuest } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { NO_RUN_RELAYS } from './helpers/vm-host-artifacts.ts'
+import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
 const HOST_ID = `sha256:${'a'.repeat(64)}`
@@ -60,8 +66,15 @@ function scratch(t: TestContext, base = tmpdir()): string {
 }
 
 describe('an image the guest loads under a ref of its own', () => {
-  /** Two engines behind one `docker` shim: `save` writes the ref it was asked for, `load` prints `answers[ref]`. */
-  async function staged(t: TestContext, answers: Readonly<Record<string, string>>) {
+  /**
+   * Two engines behind one `docker` shim: `save` writes the ref it was asked for, `load` prints `answers[ref]`. The host
+   * has the images of `answers` alone.
+   */
+  async function staged(
+    t: TestContext,
+    answers: Readonly<Record<string, string>>,
+    asked: { readonly images?: readonly string[]; readonly cachedImages?: readonly string[] } = {},
+  ) {
     // Image archives may not live under the RAM-backed /tmp.
     const dir = scratch(t, '/var/tmp')
     const [bin, log] = [join(dir, 'bin'), join(dir, 'log')]
@@ -72,8 +85,10 @@ describe('an image the guest loads under a ref of its own', () => {
       `#!${process.execPath}
 const fs = require('fs'), [, verb, , archive, ...images] = process.argv.slice(2)
 fs.appendFileSync(${JSON.stringify(log)}, process.env.DOCKER_HOST + ' ' + [verb, ...images].join(' ') + '\\n')
-if (verb === 'save') fs.writeFileSync(archive, images.join('\\n'))
-else process.stdout.write(JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 'answers.json'))}))[fs.readFileSync(archive, 'utf8')])
+const answers = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 'answers.json'))}))
+if (verb !== 'save') process.stdout.write(answers[fs.readFileSync(archive, 'utf8')])
+else if (images.every(image => image in answers)) fs.writeFileSync(archive, images.join('\\n'))
+else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
 `,
       { mode: 0o755 },
     )
@@ -81,9 +96,15 @@ else process.stdout.write(JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 
       PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
       DOCKER_HOST: `unix:///run/${engine}.sock`,
     })
-    const images = [...Object.keys(answers), ...Object.keys(answers)]
+    const { images = [...Object.keys(answers), ...Object.keys(answers)], cachedImages = [] } = asked
     const map = await stageImagesIntoGuest({
-      ...{ images, guest: { env: env('guest') }, hostEnv: env('host'), scratchDir: dir },
+      ...{
+        images,
+        cachedImages,
+        guest: { env: env('guest') },
+        hostEnv: env('host'),
+        scratchDir: dir,
+      },
       signal: AbortSignal.timeout(30_000),
     })
     assert.equal(existsSync(join(dir, 'image.tar')), false)
@@ -135,6 +156,123 @@ else process.stdout.write(JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 
     assert.deepEqual(runOnGuestImage(run(HOST_ID), HOST_ID, images), run(GUEST_ID))
     assert.throws(() => runOnGuestImage(run('app-2:1'), HOST_ID, images), /runs app-2:1/)
     assert.throws(() => runOnGuestImage(run(HOST_ID), HOST_ID, new Map()), /never staged/)
+  })
+
+  /** The candidate of an attached run whose database is a SQLite file, as its coordinator makes it. */
+  async function sqliteCandidate(t: TestContext): Promise<SnapshotCandidate> {
+    const seen: SnapshotCandidate[] = []
+    const lab = await attachedSqliteLab(t, 'run-helper', (_req, res) => void res.end('ok'), {
+      engine: { capture: () => assert.fail('no VM'), restore: () => assert.fail('no VM') },
+      eligibilityOf: async candidate => {
+        seen.push(candidate)
+        return { kind: 'cold_docker_only', detail: 'scripted' }
+      },
+    })
+    assert.equal((await lab.port.fork(AbortSignal.timeout(10_000), FRESH_STATE)).kind, 'forked')
+    return seen[0] ?? assert.fail('the coordinator asked for no eligibility')
+  }
+  const GUEST = {
+    ...{ shape: { cpus: 1, memoryMiB: 1024 }, agentPort: 7000, appPort: 8080 },
+    agentKey: Buffer.alloc(32),
+  }
+
+  it('stages the SQLite helper for a SQLite database, and for no server', async t => {
+    const candidate = await sqliteCandidate(t)
+    assert.deepEqual(snapshotPodOf(candidate, GUEST, []).cachedImages, [SQLITE_HELPER_IMAGE])
+    const pg = { kind: 'frozen', servers: [{ spec: { image: 'app-1-db:16' } }] }
+    const s0 = { kind: 'cloned_server', pg } as unknown as SnapshotCandidate['s0']
+    const served = snapshotPodOf({ ...candidate, s0 }, GUEST, [])
+    assert.deepEqual(served.cachedImages, [])
+    assert.ok(served.images.includes('app-1-db:16'))
+    assert.equal(served.images.includes(SQLITE_HELPER_IMAGE), false)
+  })
+
+  it('runs the helper beside distroless-sqlite-app by the id the guest loaded it under', async t => {
+    const answers = {
+      'distroless-sqlite-app:1': 'Loaded image: distroless-sqlite-app:1\n',
+      [SQLITE_HELPER_IMAGE]: `Loaded image ID: ${GUEST_ID}\n`,
+    }
+    const { map } = await staged(t, answers, {
+      images: ['distroless-sqlite-app:1'],
+      cachedImages: [SQLITE_HELPER_IMAGE],
+    })
+    assert.equal(guestImageOf(map, SQLITE_HELPER_IMAGE), GUEST_ID)
+    const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
+    const [conn] = guestConnectionsOf([live], map)
+    const runs: string[][] = []
+    const plant = createDbPlant(conn, {
+      run: async argv => {
+        assertSandboxRuleArgv(argv, 'lab')
+        if (argv[0] !== 'run') throw new Error('executable file not found')
+        runs.push([...argv])
+        if (runs.length > 1) throw new Error('scripted: the statement was reached')
+        return '1000:1000\n'
+      },
+      readSession: HERMETIC_READS,
+    })
+    await assert.rejects(plant.introspect(t.signal), /the statement was reached/)
+    assert.ok(runs.length > 1, 'the probe, then a statement')
+    for (const run of runs) {
+      assert.equal(run[run.indexOf('--volumes-from') + 2], GUEST_ID)
+      assert.equal(run.includes(SQLITE_HELPER_IMAGE), false)
+    }
+  })
+
+  it('goes without a cached image the host does not have, and says so; a needed one still throws', async t => {
+    const left = published(t, 'lab.fork.snapshot_cached_image_not_staged')
+    const app = { 'app-1:1': 'Loaded image: app-1:1\n' }
+    const cachedImages = [SQLITE_HELPER_IMAGE]
+    const { map } = await staged(t, app, { images: ['app-1:1'], cachedImages })
+    assert.deepEqual([...map.keys()], ['app-1:1'])
+    const [told, ...others] = left as { image: string; detail: string }[]
+    assert.deepEqual([told?.image, others], [SQLITE_HELPER_IMAGE, []])
+    assert.match(told?.detail ?? '', /No such image/)
+    const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
+    assert.deepEqual(guestConnectionsOf([live], map), [live])
+    await assert.rejects(staged(t, app, { images: cachedImages, cachedImages }), /No such image/)
+  })
+
+  it('reads a real SQLite volume through the helper a real engine loaded', async t => {
+    const image = 'alpine:3.24.0'
+    try {
+      await exec('docker', ['image', 'inspect', image, SQLITE_HELPER_IMAGE])
+    } catch {
+      return t.skip(`no Docker engine with ${image} and the helper image`)
+    }
+    const [app, volume] = [`kvc-nosqlite-${process.pid}`, `kvc-nosqlite-data-${process.pid}`]
+    t.after(async () => {
+      await exec('docker', ['rm', '--force', app])
+      await exec('docker', ['volume', 'rm', '--force', volume])
+    })
+    const env = {
+      ...process.env,
+      DOCKER_HOST: process.env.DOCKER_HOST ?? 'unix:///var/run/docker.sock',
+    }
+    const hardened = ['--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges']
+    const mount = ['--mount', `type=volume,source=${volume},target=/data`]
+    const seed =
+      "import os, sqlite3; c = sqlite3.connect('/data/app.db'); c.execute('CREATE TABLE notes (id INTEGER PRIMARY KEY)'); c.close(); os.chmod('/data', 0o777); os.chmod('/data/app.db', 0o666)"
+    await exec('docker', [
+      ...['run', '--rm', ...hardened, '--user', '0:0', ...mount],
+      ...[SQLITE_HELPER_IMAGE, 'python3', '-c', seed],
+    ])
+    await exec('docker', [
+      ...['run', '--detach', '--name', app, ...hardened, '--user', '1000:1000', ...mount],
+      ...[image, 'sleep', '300'],
+    ])
+    const map = await stageImagesIntoGuest({
+      ...{ images: [], cachedImages: [SQLITE_HELPER_IMAGE], guest: { env }, hostEnv: env },
+      ...{ scratchDir: scratch(t, '/var/tmp'), signal: t.signal },
+    })
+    const live = { engine: 'sqlite', container: app, file: '/data/app.db' } as const
+    const [conn] = guestConnectionsOf([live], map)
+    assert.ok(conn.engine === 'sqlite')
+    assert.match(conn.helperImage ?? '', /^sha256:[0-9a-f]{64}$/)
+    const plant = createDbPlant(conn, {
+      run: async argv => (await exec('docker', [...argv], { env })).stdout,
+      readSession: HERMETIC_READS,
+    })
+    assert.deepEqual([...(await plant.introspect(t.signal)).tables.keys()], ['notes'])
   })
 })
 

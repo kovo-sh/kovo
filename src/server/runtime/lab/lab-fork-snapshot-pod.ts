@@ -29,6 +29,8 @@ import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
 import { spawnEngineArgv } from './container-engine-runner.ts'
+import { SQLITE_HELPER_IMAGE } from './db-plant-sqlite-client.ts'
+import type { DbConnection } from './db-plant.ts'
 import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkVolumeClone,
@@ -44,6 +46,7 @@ import { bindClonedServers, bindVolumeClone, copySqliteS0 } from './lab-fork-lau
 import type { BoundForkDb, ForkDb } from './lab-fork-launch-pipeline.ts'
 import { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
+import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { admissionMounts } from './lab-fork-shared-mounts.ts'
 import type { RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
 import {
@@ -170,6 +173,18 @@ export function runOnGuestImage(
   const at = sandboxRuleRunImageIndex(argv, 'lab')
   if (argv[at] !== image) throw new Error(`the pod runs ${argv[at]}, not its target's ${image}`)
   return argv.with(at, guestImageOf(images, image))
+}
+
+/** The pod's connections, each SQLite one with the helper image as the guest loaded it, where it was staged. */
+export function guestConnectionsOf(
+  [first, ...rest]: LabUniverseMembers,
+  images: GuestImages,
+): LabUniverseMembers {
+  if (!images.has(SQLITE_HELPER_IMAGE)) return [first, ...rest]
+  const helperImage = guestImageOf(images, SQLITE_HELPER_IMAGE)
+  const known = (conn: DbConnection): DbConnection =>
+    conn.engine === 'sqlite' ? { ...conn, helperImage } : conn
+  return [known(first), ...rest.map(known)]
 }
 
 class PodTransfer {
@@ -358,7 +373,10 @@ async function startPod(
     signal,
   )
   const beside = [...isolation.clones.map(c => c.container), ...peers.map(({ name }) => name)]
-  return { containers: [containerName, ...beside], connections }
+  return {
+    containers: [containerName, ...beside],
+    connections: guestConnectionsOf(connections, images),
+  }
 }
 
 /** Stand in for `peer` on the pod's `network`: its names answer there, and each of its ports leads to a clone's relay. */
@@ -525,6 +543,8 @@ export function snapshotPodOf(
   return {
     guest,
     images: [...new Set([target.image, ...servers, relayImage])],
+    // Freezing `S_0` ran the same client ladder on the same image: a host without the helper never needed it.
+    cachedImages: s0.kind === 'sqlite' ? [SQLITE_HELPER_IMAGE] : [],
     start: (engine, signal, images) => startPod(candidate, engine, signal, images, peers),
   }
 }

@@ -22,6 +22,7 @@ import {
   SQLITE_HELPER_IMAGE,
   sqliteClientArgv,
   sqliteClientProbeArgv,
+  sqliteSessionArgv,
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import {
   describeSqliteClientResolution,
@@ -62,14 +63,18 @@ function spawnClient(cmd: string, args: readonly string[], env: Record<string, s
  * A lab engine whose app container ships only `present` clients: an `exec` of an absent client fails as the engine
  * does (exit 127), a present one runs on the host with exactly the argv's `--env` values; `run` is the helper image.
  */
-function engine(present: ReadonlySet<Client>, log: string[][]): DbPlantExecutor {
+function engine(
+  present: ReadonlySet<Client>,
+  log: string[][],
+  helperImage = SQLITE_HELPER_IMAGE,
+): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       log.push([...argv])
       if (argv[0] === 'run') {
         if (!present.has('helper')) throw new Error('Docker command failed (run): pull denied')
-        const image = argv.indexOf(SQLITE_HELPER_IMAGE)
+        const image = argv.indexOf(helperImage)
         assert.ok(image > 0, JSON.stringify(argv))
         const [cmd, ...args] = argv.slice(image + 1)
         assert.equal(cmd, 'python3')
@@ -120,11 +125,19 @@ const request = {
 } as const
 
 /** Introspect, insert one owned row and read it back through the port; asserts the canary landed in the file. */
-async function plantsThrough(present: ReadonlySet<Client>, name: string): Promise<string[][]> {
+async function plantsThrough(
+  present: ReadonlySet<Client>,
+  name: string,
+  helperImage?: string,
+): Promise<string[][]> {
   const file = join(dir, `${name}.sqlite`)
   seed(file)
   const log: string[][] = []
-  const plant = createDbPlant({ engine: 'sqlite', container: 'app', file }, engine(present, log))
+  const conn: DbConnection = {
+    ...{ engine: 'sqlite', container: 'app', file },
+    ...(helperImage === undefined ? {} : { helperImage }),
+  }
+  const plant = createDbPlant(conn, engine(present, log, helperImage))
   const graph = await plant.introspect(signal)
   assert.deepEqual([...graph.tables.keys()].sort(), ['notes', 'tenants'])
   const [out] = await plant.insertOwned([request], signal)
@@ -186,6 +199,17 @@ describe(
         assert.equal(run[run.indexOf('--network') + 1], 'none')
         assert.equal(run[run.indexOf('--volumes-from') + 1], 'app')
         assert.ok(run.includes('--rm') && run.includes('--read-only'))
+      }
+    })
+
+    it("runs the helper by the connection's own ref of it, never by the pinned one", async () => {
+      const loaded = `sha256:${'b'.repeat(64)}`
+      const log = await plantsThrough(new Set(['helper']), 'helper-loaded', loaded)
+      const runs = log.filter(a => a[0] === 'run')
+      assert.ok(runs.length >= 3, 'the probe plus every read / write ride the helper')
+      for (const run of runs) {
+        assert.equal(run[run.indexOf('--volumes-from') + 2], loaded)
+        assert.equal(run.includes(SQLITE_HELPER_IMAGE), false)
       }
     })
 
@@ -296,6 +320,23 @@ describe('SANDBOX-RULE --volumes-from admission', () => {
     it(`refuses --volumes-from with ${what}`, () => {
       assert.throws(() => assertSandboxRuleArgv(argv, 'lab'), /SANDBOX-RULE violation/)
     })
+
+  it('names the image of a session, a statement and a probe by the ref of the connection', () => {
+    const helperImage = `sha256:${'b'.repeat(64)}`
+    const client = { kind: 'helper_container', user: '1000:1000' } as const
+    for (const [at, image] of [
+      [conn, SQLITE_HELPER_IMAGE],
+      [{ ...conn, helperImage }, helperImage],
+    ] as const)
+      for (const argv of [
+        sqliteSessionArgv(at, client),
+        sqliteClientArgv(at, client, 'SELECT 1', 'read'),
+        sqliteClientProbeArgv(at, 'helper_container'),
+      ]) {
+        assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'run')
+        assert.equal(argv[argv.indexOf('--volumes-from') + 2], image)
+      }
+  })
 
   it('refuses --volumes-from outside the lab role and on create', () => {
     assert.throws(() => assertSandboxRuleArgv(helper, 'relay'), /SANDBOX-RULE violation/)

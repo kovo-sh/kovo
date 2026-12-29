@@ -7,7 +7,8 @@
  *   3. `node_sqlite`: in-container `node` with the built-in `node:sqlite` module (Node >= 22.5);
  *   4. `helper_container`: a digest-pinned helper image (rung 2's script) sharing the app container's volumes through
  *      `--volumes-from`, run `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges` as a
- *      non-root numeric user (SANDBOX-RULE admits `--volumes-from` only in that hardened shape).
+ *      non-root numeric user (SANDBOX-RULE admits `--volumes-from` only in that hardened shape). A guest's engine knows
+ *      the image by the ref it loaded it under (`DbConnection.helperImage`).
  *
  * Rungs 2-4 never splice anything into code: the file, the access mode and the SQL text ride as positional arguments
  * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Every rung keeps the CLI's semantics: a `read` opens the file read-only
@@ -126,7 +127,11 @@ const scriptArgs = (conn: SqliteConnection, sql: string, access: SqliteAccess): 
 ]
 
 /** The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). */
-function helperRun(container: string, user: string, stdin: 'closed' | 'open' = 'closed'): string[] {
+function helperRun(
+  { container, helperImage = SQLITE_HELPER_IMAGE }: SqliteConnection,
+  user: string,
+  stdin: 'closed' | 'open' = 'closed',
+): string[] {
   return [
     'run',
     ...(stdin === 'open' ? ['-i'] : []),
@@ -144,7 +149,7 @@ function helperRun(container: string, user: string, stdin: 'closed' | 'open' = '
     'missing',
     '--volumes-from',
     container,
-    SQLITE_HELPER_IMAGE,
+    helperImage,
   ]
 }
 
@@ -193,7 +198,7 @@ export function sqliteClientArgv(
       ]
     case 'helper_container':
       return [
-        ...helperRun(conn.container, client.user),
+        ...helperRun(conn, client.user),
         'python3',
         '-I',
         '-c',
@@ -221,7 +226,7 @@ export function sqliteSessionArgv(conn: SqliteConnection, client: SqliteClient):
         ...['node', '--experimental-sqlite', '-e', NODE_SESSION_SCRIPT, '--', conn.file],
       ]
     case 'helper_container':
-      return [...helperRun(conn.container, client.user, 'open'), ...python]
+      return [...helperRun(conn, client.user, 'open'), ...python]
     default:
       return assertNever(client)
   }
@@ -254,7 +259,7 @@ export function sqliteClientProbeArgv(conn: SqliteConnection, rung: SqliteClient
       ]
     case 'helper_container':
       return [
-        ...helperRun(conn.container, SQLITE_HELPER_PROBE_USER),
+        ...helperRun(conn, SQLITE_HELPER_PROBE_USER),
         'python3',
         '-I',
         '-c',

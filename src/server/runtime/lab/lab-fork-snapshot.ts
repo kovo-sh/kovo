@@ -63,6 +63,8 @@ export interface SnapshotPod {
   readonly guest: VmGuestContract
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
+  /** Images the stack may need, staged where the host's engine has them. */
+  readonly cachedImages: readonly string[]
   /**
    * Start it from the run's `S_0`, each of {@link images} by its ref in `guestImages`, and resolve once it is healthy;
    * nothing may write to its databases afterwards.
@@ -294,7 +296,8 @@ export class RunForkTemplate {
     const { pod } = plan
     let running: RunningPod | null = null
     const captured = await this.#input.engine.capture({
-      ...{ ports: this.#portsOf(plan), guest: pod.guest, s0Epoch, images: pod.images },
+      ...{ ports: this.#portsOf(plan), guest: pod.guest, s0Epoch },
+      ...{ images: pod.images, cachedImages: pod.cachedImages },
       target: { healthTimeoutMs: target.healthTimeoutMs },
       bringUpS0: async (engine, signal, guestImages) => {
         running = await pod.start(engine, signal, guestImages)
