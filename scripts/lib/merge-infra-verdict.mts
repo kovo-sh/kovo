@@ -27,6 +27,13 @@ export const INFRA_FAULT_EXIT = 75
 export const RESULT_STRANDED_EXIT = 76
 
 /**
+ * A Docker landing suite was started and ran out of its own time (merge-docker-suite.mts). Its own code, never 124: that
+ * also reads from a wait that ended before the suite began. No gate lists it as a verdict: only merge-stream.sh
+ * `run_docker_suite`, which knows whether the diff changes the suite, makes it a failure (1) or no verdict (75).
+ */
+export const SUITE_TIMED_OUT_EXIT = 79
+
+/**
  * How a remote job ended, as its exit (pool-scheduler remote-exec / remote-gate). The ONE producer vocabulary that
  * gateVerdict classifies: `not_run` (launch / node lost: retry elsewhere), `stranded` (ran, commits kept on the node),
  * `status` (the job's own read-back status, which may be 0).

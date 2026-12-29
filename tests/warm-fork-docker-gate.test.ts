@@ -4,7 +4,8 @@
  * the kovo-worker image, hands one to a pool node when this host lacks what it needs (a Docker daemon, an image, KVM;
  * its exit is the verdict, 75 none), and costs an unrelated diff nothing. A suite tagged for KVM always runs with
  * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
- * when this host's worker image is missing or stale.
+ * when this host's worker image is missing or stale. A suite that hangs is ended on its node with every process it
+ * started, before the wait for it is over; hung on two nodes, it fails the diff that changes it and no other.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon). The cases run side by side: the shims and the
  * base commit are shared and only read; each case owns its repo, script dir, HOME and call log (`newCase`).
@@ -28,6 +29,13 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
+import { RUN_SUITE, runSuiteOnTwoNodes } from '../scripts/lib/merge-docker-suite.mts'
+import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
+import {
+  ROW_TOOL_DEADLINE_ENV,
+  type RowToolOutcome,
+} from '../scripts/lib/merge-train-manifest-conflict.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const MS = resolve(import.meta.dirname, '../scripts/merge-stream.sh')
@@ -123,18 +131,29 @@ const workerHash = baseGit('rev-parse', 'HEAD:worker')
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
 mkdirSync(tools)
-for (const tool of ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir']) {
+const onPath = (tool: string): string => {
   const found = (process.env.PATH ?? '')
     .split(delimiter)
     .map(dir => join(dir, tool))
     .find(path => existsSync(path))
   assert.ok(found, `${tool} is on PATH`)
-  symlinkSync(found, join(tools, tool))
+  return found
 }
+const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir']
+for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'timeout'])
+  symlinkSync(onPath(tool), join(tools, tool))
 put(
   join(tools, 'node'),
   `#!/usr/bin/env bash
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
+if [[ -n "\${HANG:-}" ]]; then
+  [[ -z "\${IGNORES_TERM:-}" ]] || trap '' TERM
+  echo 'the output so far'
+  sleep 1000 & echo $! >>"$HANG"
+  setsid sleep 1000 & echo $! >>"$HANG"
+  echo $$ >>"$HANG"
+  wait
+fi
 [[ "$*" == *"${WARM_SUITE}" && -n "$WARM_OUT" ]] && printf '%s\\n' "$WARM_OUT"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
 [[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
@@ -336,6 +355,147 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       }
     })
   }
+
+  test('a suite that ran out of time on two nodes fails the diff that changes it, and is no verdict on another', async t => {
+    const { gate } = newCase(t)
+    const hung = SUITE_TIMED_OUT_EXIT
+    const edited = { [WARM_SUITE]: `${tagged(PG_IMAGES)}// edited\n` }
+    const own = await gate([], { docker: 'down', warmRc: hung }, [], edited)
+    assert.deepEqual([own.rc, own.failed], [1, WARM_SUITE], own.err)
+    assert.match(own.err, /^merge-stream: \S+ ran out of time on two nodes .*; failing closed$/m)
+    const others = await gate([WARM_FILES[0]!], { docker: 'down', warmRc: hung })
+    assert.deepEqual([others.rc, others.failed], [INFRA_FAULT_EXIT, ''], others.err)
+    assert.match(others.err, /^merge-stream: \S+ ran out of time on two nodes .*; no verdict$/m)
+    // Another suite that hangs beside the edited one is not the diff's.
+    const beside = await gate([], { docker: 'down', mysqlRc: hung }, [], edited)
+    assert.deepEqual([beside.rc, beside.failed], [INFRA_FAULT_EXIT, ''], beside.err)
+    // The two suites that run by path answer the same way.
+    const wipe = await gate([POOL_SUITE], { docker: 'down', poolRc: hung })
+    assert.deepEqual([wipe.rc, wipe.failed], [1, POOL_SUITE], wipe.err)
+    for (const [file, rc] of [
+      [FIDELITY_SUITE, 1],
+      [`${LAB}/other.ts`, INFRA_FAULT_EXIT],
+    ] as const) {
+      const boundary = await gate([file], { docker: 'down', fidelityRc: hung })
+      assert.equal(boundary.rc, rc, boundary.err)
+    }
+  })
+
+  test('a suite that timed out runs once more, on another node, whose answer stands; nothing else is repeated', () => {
+    const exited = (code: number, node: string | null): RowToolOutcome => ({
+      ...{ kind: 'failed', detail: `exited ${code}`, node },
+      exit: { kind: 'exited', code },
+    })
+    const lost: RowToolOutcome = { kind: 'unplaced', detail: 'no node', cause: 'routing' }
+    const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
+    for (const [runs, kind, avoided] of [
+      [[hung('a'), hung('b')], 'suite_timed_out', [null, 'a']],
+      [[hung('a'), { kind: 'passed' }], 'passed', [null, 'a']],
+      [[hung('a'), exited(1, 'b')], 'failed', [null, 'a']],
+      [[hung('a'), lost], 'no_verdict', [null, 'a']],
+      [[hung('a'), exited(INFRA_FAULT_EXIT, 'b')], 'no_verdict', [null, 'a']],
+      [[lost], 'no_verdict', [null]],
+      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null]],
+      // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
+      [
+        [{ kind: 'failed', detail: '', node: 'a', exit: { kind: 'timed_out', detail: '' } }],
+        'no_verdict',
+        [null],
+      ],
+      [[hung(null)], 'no_verdict', [null]],
+      [[exited(1, 'a')], 'failed', [null]],
+      [[{ kind: 'passed' }], 'passed', [null]],
+    ] as const satisfies readonly (readonly [readonly RowToolOutcome[], string, unknown])[]) {
+      const asked: (string | null)[] = []
+      const got = runSuiteOnTwoNodes(
+        avoid => runs[asked.push(avoid) - 1] ?? assert.fail('a third run'),
+        () => {},
+      )
+      assert.deepEqual([got.kind, asked], [kind, avoided])
+    }
+  })
+
+  /** Which of the processes a hung suite recorded in `pids` still run; they are ended here. */
+  const outlived = (pids: string): number[] => {
+    const started = readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number)
+    assert.equal(started.length, 3, 'the suite, a child, and a child in a session of its own')
+    const alive = started.filter(pid => {
+      try {
+        // An ended child nobody reaped yet is no running process.
+        return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'))
+      } catch {
+        return false
+      }
+    })
+    for (const pid of alive) process.kill(pid, 'SIGKILL')
+    return alive
+  }
+
+  test('the node ends a hung suite before the wait for it is over, with every process it started', async t => {
+    const { home, repo, calls, exec } = newCase(t)
+    // The real `timeout`, its limit cut to a second: the limit it was given is the case's evidence.
+    const bin = join(home, 'bin')
+    const [limits, pids] = [join(home, 'limits'), join(home, 'pids')] as const
+    const cut = `#!/usr/bin/env bash\necho "$1 $2 $3" >>"$LIMITS"\nexec "$REAL" "$1" "$2" 1 "\${@:4}"\n`
+    put(join(bin, 'timeout'), cut, 0o755)
+    const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--test', WARM_SUITE]
+    const r = await exec(process.execPath, [SUITE_RUNNER, ...argv], {
+      ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
+      PATH: [bin, dockerBin, tools].join(delimiter),
+      ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+      ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', HANG: pids },
+      ...{ LIMITS: limits, REAL: onPath('timeout') },
+    })
+    assert.deepEqual(outlived(pids), [])
+    assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
+    assert.match(r.stderr, new RegExp(`exited ${SUITE_TIMED_OUT_EXIT}: .*the output so far`))
+    const asked = readFileSync(limits, 'utf8').trim()
+    const given = /^--signal=TERM --kill-after=(\d+) (\d+)$/.exec(asked)
+    const [killAfter, limit] = [Number(given?.[1]), Number(given?.[2])]
+    assert.ok(limit > 0 && killAfter > 0, asked)
+    assert.ok((limit + killAfter) * 1000 < KERNEL_REVIEW_CHILD_TIMEOUT_MS, asked)
+  })
+
+  test('a suite the node left too little time is ended without a verdict; an abort ends its processes too', async t => {
+    const { home, repo, calls, exec } = newCase(t)
+    const pids = join(home, 'pids')
+    const bin = join(home, 'bin')
+    // KILL follows TERM within a second.
+    const cut = `#!/usr/bin/env bash\nexec "$REAL" "$1" --kill-after=1 "\${@:3}"\n`
+    put(join(bin, 'timeout'), cut, 0o755)
+    const abortOnceStarted = `"$@" & run=$!
+until [[ "$(grep -c . "$HANG")" == 3 ]]; do sleep 0.05; done
+kill -s TERM "$run"; wait "$run"`
+    const run = async (leftSec: number, on: { abort?: true; ignoresTerm?: true } = {}) => {
+      writeFileSync(calls, '')
+      writeFileSync(pids, '')
+      const script = ['bash', '-c', RUN_SUITE, 'suite', WARM_SUITE, '0', '0', 'postgres:16-alpine']
+      const [cmd, ...args] = on.abort
+        ? ['bash', '-c', abortOnceStarted, 'abort', ...script]
+        : script
+      const deadline = Math.floor(Date.now() / 1000) + leftSec
+      const r = await exec('env', ['-C', repo, cmd!, ...args], {
+        PATH: [bin, dockerBin, tools].join(delimiter),
+        ...{ HOME: home, CALLS: calls, REAL: onPath('timeout'), INFO_RC: '0', IMAGE: 'stale' },
+        ...{ HANG: pids, IGNORES_TERM: on.ignoresTerm ? '1' : '', WARM_RC: '0' },
+        [ROW_TOOL_DEADLINE_ENV]: String(deadline),
+      })
+      return { rc: r.status, err: r.stderr }
+    }
+    const reserve = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000 / 10
+    for (const on of [{}, { ignoresTerm: true }] as const) {
+      const squeezed = await run(reserve + 2, on)
+      assert.deepEqual(outlived(pids), [], squeezed.err)
+      assert.equal(squeezed.rc, INFRA_FAULT_EXIT, squeezed.err)
+      assert.match(squeezed.err, /the suite was ended after its \d s/)
+    }
+    const aborted = await run(2 * reserve, { abort: true })
+    assert.deepEqual(outlived(pids), [], aborted.err)
+    assert.equal(aborted.rc, 143, aborted.err)
+    const late = await run(reserve)
+    assert.deepEqual([late.rc, readFileSync(pids, 'utf8')], [INFRA_FAULT_EXIT, ''], late.err)
+    assert.match(late.err, /no time left to run the suite/)
+  })
 
   test('no Docker daemon and no pool runner beside the script: no verdict (75)', async t => {
     const { runner, gate } = newCase(t)
