@@ -190,7 +190,7 @@ function dirtyPaths(c: ReviewCommitInput): string[] | null {
 }
 
 /** The git seam of the branch worktree. */
-export type WorktreeGit = Pick<ReviewCommitInput, 'worktree' | 'spawnSync' | 'env'>
+type WorktreeGit = Pick<ReviewCommitInput, 'worktree' | 'spawnSync' | 'env'>
 
 function git(c: WorktreeGit, args: readonly string[]): SpawnResult {
   return c.spawnSync('git', ['-C', c.worktree, ...args], {

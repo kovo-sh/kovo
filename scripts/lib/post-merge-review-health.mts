@@ -13,7 +13,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
-import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { p0LogPath } from './post-merge-review-ledger.mts'
 
@@ -47,14 +46,6 @@ export type ReviewerHealth =
 type Say = (line: string) => void
 
 const healthPath = (stateDir: string): string => join(stateDir, HEALTH_FILE)
-
-/** True when a failed review's exit / output is the reviewer CLI's own unauthenticated outcome. */
-export function isReviewerAuthFailure(r: {
-  readonly exit: unknown
-  readonly text: string
-}): boolean {
-  return r.exit === AUTH_MISSING_EXIT_CODE || isClaudeLoginPrompt(r.text)
-}
 
 /** The reviewer's current health (missing = ok; unreadable / off-schema fails closed to an outage). */
 function readReviewerHealth(stateDir: string): ReviewerHealth {
