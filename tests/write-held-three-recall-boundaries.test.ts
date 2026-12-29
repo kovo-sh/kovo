@@ -164,6 +164,22 @@ describe('a POST at an address that was not found after a delete', () => {
     assert.equal(recreates(html(AT, '<h1>kept</h1>')), false)
     assert.equal(recreates(json(AT, { items: [{ id: 'n-2', title: 'kept' }] })), false)
   })
+  test('TP: a list of scalars, or an envelope around the record, adds no row', () => {
+    assert.equal(recreates(json(AT, { id: 'n-1', tags: ['a', 'b'] })), true)
+    assert.equal(recreates(json(AT, { note: { id: 'n-1', title: 'kept' } })), true)
+  })
+  test('REJECT: a list of child rows beside or inside the object may have gained one', () => {
+    const note = { id: 'n-1', title: 'kept' }
+    const comments = [{ id: 'c-1', noteId: 'n-1' }]
+    assert.equal(recreates(json(AT, { note, comments })), false)
+    assert.equal(recreates(json(AT, { note, comments: [] })), false)
+    assert.equal(recreates(json(AT, { ...note, comments })), false)
+  })
+  test('REJECT: the segment is only a parent id, a type name or a nested record', () => {
+    assert.equal(recreates(json(AT, { id: 'c-1', noteId: 'n-1' })), false)
+    assert.equal(recreates(json(AT, { id: 'c-1', type: 'n-1' })), false)
+    assert.equal(recreates(json(AT, { id: 'c-1', note: { id: 'n-1' } })), false)
+  })
   test('REJECT: the address held a list, or the POST was refused', () => {
     assert.equal(recreates(json(AT, [{ id: 'n-1' }, { id: 'n-2' }])), false)
     assert.equal(recreates(json(AT, { id: 'n-1', title: 'kept' }), 403), false)

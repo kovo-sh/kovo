@@ -413,6 +413,19 @@ export const soleRowShowing = (readback: FactExchange, canary: string): string |
   return rows?.length === 1 ? rows[0]! : null
 }
 
+/** The own ids of the outermost records of `root`: an object nested in a record never counts (`null`: the walk was cut). */
+function outermostOwnIds(root: unknown): ReadonlySet<string> | null {
+  const ids = new Set<string>()
+  const visitor = leafVisitor(() => undefined, {
+    skipObject: record => {
+      const own = ownIdsOf(record)
+      for (const id of own) ids.add(id)
+      return own.length > 0
+    },
+  })
+  return walkJsonBounded(root, visitor).kind === 'complete' ? ids : null
+}
+
 /**
  * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
  * (an object nested in a record, such as its parent, never counts) that the readback shows and the read before the probe
@@ -425,15 +438,9 @@ function createdRowId(
 ): string | null {
   const [made, was, now] = [probe, before, readback].map(jsonReadingsOf)
   if (!made || !was || !now) return null
-  const ids = new Set<string>()
-  const ownIds = leafVisitor(() => undefined, {
-    skipObject: record => {
-      const own = ownIdsOf(record)
-      for (const id of own) ids.add(id)
-      return own.length > 0
-    },
-  })
-  if (!made.every(r => walkJsonBounded(r, ownIds).kind === 'complete')) return null
+  const madeIds = made.map(outermostOwnIds)
+  if (madeIds.some(own => own === null)) return null
+  const ids = new Set(madeIds.flatMap(own => [...(own ?? [])]))
   const fresh = [...ids].filter(
     id =>
       was.every(r => leafSpellings(r, id)?.size === 0) &&
@@ -621,15 +628,29 @@ const commitsWrite = (w: FactExchange): boolean =>
   everyHeader(w.responseHeaders, 'preference-applied', committedWritePreferences) &&
   everyHeader(w.responseHeaders, 'content-range', countsSomeRow)
 
+/** `root` holds, at any depth, a list a row may be added to: an empty one, or one of more than scalars (`true` when cut). */
+function mayListRows(root: unknown): boolean {
+  let listed = false
+  const visitor = leafVisitor(() => undefined, {
+    onEntry: (_key, value) => {
+      if (Array.isArray(value) && (value.length === 0 || value.some(x => typeof x === 'object')))
+        listed = true
+      return 'descend'
+    },
+  })
+  return Array.isArray(root) || walkJsonBounded(root, visitor).kind !== 'complete' || listed
+}
+
 /**
- * The address of `read` names the one object it serves: its last path segment is the spelling of a value in the served JSON
- * record. A listing, or a page, names none, so a `POST` there may add a row beside the others.
+ * The address of `read` names the one object it serves: its last path segment is an own id of an outermost JSON record, and
+ * no list of rows is served with it ({@link mayListRows}), so a `POST` there adds no row the read would show. The same text
+ * in another field (a child's parent id, a type name) names nothing (P0 `pmr-88cc4156a84e`).
  */
 const namesServedObject = (read: FactExchange): boolean => {
   const last = segmentsOf(read).at(-1)
   const served = jsonReadingsOf(read)
   if (last === undefined || served === null) return false
-  return served.every(r => !Array.isArray(r) && leafSpellings(r, last)?.has(last) === true)
+  return served.every(r => !mayListRows(r) && outermostOwnIds(r)?.has(last) === true)
 }
 
 /**
