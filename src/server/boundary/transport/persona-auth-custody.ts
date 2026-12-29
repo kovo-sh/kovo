@@ -93,7 +93,7 @@ import {
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
-import { sameLivenessRequest } from './persona-liveness-request.ts'
+import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -154,9 +154,9 @@ export class PersonaAuthCustody {
   private readonly quarantined = new Set<string>()
   readonly lastAliveProbeAt = new Map<string, number>()
   private readonly lastRemintAt = new Map<string, number>()
-  /** `personaKey\0template` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
+  /** `livenessKey` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
   readonly okGets = new Map<string, CarriedLivenessTemplate>()
-  /** `personaKey\0template` of liveness templates a promotion superseded (never death-corroboration witnesses). */
+  /** `livenessKey` of liveness templates a promotion superseded (never death-corroboration witnesses). */
   private readonly demotedLiveness = new Set<string>()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
@@ -291,7 +291,7 @@ export class PersonaAuthCustody {
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
-      if (evidence && !this.liveness.has(pk) && !this.gate.isPublic(pk, x.template))
+      if (evidence && !this.liveness.has(pk) && !this.gate.isPublic(pk, x))
         this.liveness.set(pk, livenessOf(x))
       if (evidence) this.noteOkGet(x, host)
     }
@@ -354,7 +354,7 @@ export class PersonaAuthCustody {
         : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
-    const knownOk = this.okGets.get(`${pk}\0${x.template}`)
+    const knownOk = this.okGets.get(livenessKey(pk, x))
     if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
       promoteLiveness({ liveness: this.liveness, demotedLiveness: this.demotedLiveness }, x, host)
     const liveness = await this.gatedLiveness(x, host)
@@ -608,7 +608,7 @@ export class PersonaAuthCustody {
 
   /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */
   private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
-    const key = `${x.personaKey}\0${x.template}`
+    const key = livenessKey(x.personaKey, x)
     if (this.okGets.has(key)) return
     if (this.okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) {
       this.okGetsOmitted += 1

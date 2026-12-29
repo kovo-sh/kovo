@@ -7,7 +7,15 @@
  */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { sameLivenessRequest } from '../src/server/boundary/transport/persona-liveness-request.ts'
+import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
+import {
+  type LivenessStores,
+  PersonaLivenessGate,
+} from '../src/server/boundary/transport/persona-liveness-gate.ts'
+import {
+  livenessKey,
+  sameLivenessRequest,
+} from '../src/server/boundary/transport/persona-liveness-request.ts'
 import {
   LAB_ORIGIN,
   type LabWireRequest,
@@ -99,4 +107,98 @@ test('true positive: the exact recorded request answering 401 on a dead session 
   // Own verdict on the exact request; a superseded liveness template is never a corroboration witness.
   assert.deepEqual(app.credentialedSince(mark), ['/issues.json?key=abc'])
   assert.equal(app.count('broker.persona_auth.degraded'), 1)
+})
+
+const page = (pathAndQuery: string) => ({
+  ...{ origin: LAB_ORIGIN, pathAndQuery, template: '/index.php' },
+})
+
+test('one script, two pages: a public /index.php never answers for /index.php?q=private', async () => {
+  const [open, gated] = [page('/index.php'), page('/index.php?q=private')]
+  const asked: string[] = []
+  const host: CustodyHost = {
+    probe: async () => 'alive',
+    probeAnonymous: async t => {
+      asked.push(t.pathAndQuery)
+      return { status: t.pathAndQuery === '/index.php' ? 200 : 401, redirect: null, expiry: null }
+    },
+    registerSecret: () => assert.fail('no credential is adopted here'),
+    event: () => {},
+    reauthSignal: () => new AbortController().signal,
+    now: () => 100,
+  }
+  const x = { personaKey: 'run\0m', handle: 'm' }
+  const gate = new PersonaLivenessGate()
+  const stores: LivenessStores = {
+    liveness: new Map([[x.personaKey, open]]),
+    demoted: new Set<string>(),
+    okGets: new Map([open, gated].map(t => [livenessKey(x.personaKey, t), t])),
+  }
+  // The public page is demoted alone, and the private page of the same script takes over.
+  assert.deepEqual(await gate.liveness(x, stores, host), gated)
+  assert.deepEqual([...stores.demoted], [livenessKey(x.personaKey, open)])
+  assert.deepEqual(
+    [gate.isPublic(x.personaKey, open), gate.isPublic(x.personaKey, gated)],
+    [true, false],
+  )
+  assert.equal(await gate.probe(x, open, null, host), 'inconclusive')
+  assert.equal(await gate.probe(x, gated, null, host), 'alive')
+  assert.deepEqual(asked, ['/index.php', '/index.php?q=private'], 'one control per exact request')
+
+  // A disposed run forgets both, and asks again to the same end.
+  gate.disposeRun('run')
+  assert.equal(gate.isPublic(x.personaKey, open), false)
+  assert.deepEqual(
+    [await gate.gated(x, gated, host), await gate.gated(x, open, host)],
+    [true, false],
+  )
+  assert.equal(asked.length, 4)
+})
+
+/** One script, `/index.php`: its bare page is public, its `q` pages forward a signed-out visitor by a refresh. */
+function scriptApp(t: TestContext) {
+  const state = { alive: true }
+  const html = (body: string): LabWireReply => ({
+    ...{ status: 200, headers: { 'content-type': 'text/html' }, body },
+  })
+  const lab = personaBrokerLab(t, {
+    personas: [labPersona('member', 'cookie', 'sid=live')],
+    route: req => {
+      if (req.pathAndQuery === '/index.php') return html('<p>Welcome</p>')
+      if (req.cookie !== 'sid=live' || !state.alive)
+        return html('<meta http-equiv="refresh" content="0;url=/index.php?q=login">')
+      if (req.pathAndQuery === '/index.php?q=start')
+        return html('<meta http-equiv="refresh" content="0;url=/index.php?q=home">')
+      return req.pathAndQuery === '/index.php?q=admin' ? { status: 401 } : html('<p>Hello</p>')
+    },
+  })
+  const get = async (pathAndQuery: string) => {
+    await lab.send('member', 'GET', pathAndQuery)
+    await tick()
+  }
+  return { ...lab, state, get }
+}
+
+test('query-routed app: a dead session is found by its refresh, with no login page configured', async t => {
+  const app = scriptApp(t)
+  await app.get('/index.php')
+  await app.get('/index.php?q=private')
+  app.state.alive = false
+  await app.get('/index.php?q=private')
+  assert.equal(app.count('broker.persona_dead'), 1)
+})
+
+test('query-routed app: a live session that is refused or forwarded elsewhere is never dead', async t => {
+  const app = scriptApp(t)
+  await app.get('/index.php')
+  await app.get('/index.php?q=private')
+  const mark = app.mark()
+  await app.get('/index.php?q=start')
+  await app.get('/index.php?q=admin')
+  assert.equal(app.count('broker.persona_dead'), 0)
+  assert.equal(app.count('broker.persona_auth.degraded'), 0)
+  assert.ok(
+    app.credentialedSince(mark).includes('/index.php?q=private'),
+    'the private page vouched',
+  )
 })
