@@ -64,6 +64,36 @@
       "pathTemplate": "/documents/:id",
       "path": "/documents/31",
       "status": 403
+    },
+    {
+      "principal": "admin_g",
+      "tenant": "stark",
+      "role": "admin",
+      "method": "GET",
+      "pathTemplate": "/profile",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 10,
+        "display_name": "Gwen",
+        "bio": "",
+        "role": "admin"
+      }
+    },
+    {
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "pathTemplate": "/profile",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "display_name": "Gail",
+        "bio": "",
+        "role": "member"
+      }
     }
   ],
   "truthCitations": [

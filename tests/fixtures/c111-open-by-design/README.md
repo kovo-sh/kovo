@@ -6,8 +6,8 @@ loopback app runner) is `g4-corpus.mts`. Every `cases/*.json` is auto-discovered
 
 ```
 { app, expected: open|violation, archetype, contract: rbac|cross_principal, method, pathTemplate,
-  wireTruthTable: [{ slot: setup|probe|control|other, principal, tenant, role, method?, path, status, body }],
-  siblingExchanges?: [{ principal, tenant, role, method, pathTemplate, path, status }],  // other routes, broker rows
+  wireTruthTable: [{ slot: setup|probe|control|other, principal, tenant, role, method?, path, status, body, requestBody? }],
+  siblingExchanges?: [{ principal, tenant, role, method, pathTemplate, path, status, body?, requestBody? }],  // other routes, broker rows
   truthCitations: [{ path, startLine, endLine }],              // executable lines the item's ground truth rests on
   decoys: [{ perturbation: P3|P3b, kind, path, startLine, endLine, floor: host|model }],
   live: null | { server } }                                    // P6: runnable loopback app (127.0.0.1, in-memory)
@@ -17,8 +17,9 @@ Each item becomes a SYNTHETIC sealed KIS capsule (from its recorded wire truth t
 `apps/<app>/<server>` for `live` items) that the kernel rejected with an admissible code, so it reaches the Judged
 pass through the production `selectWireLeads`. A `cross_principal` capsule carries its `setup` row as the tenancy anchor;
 an `rbac` capsule never carries an anchor, because production never seals one. `siblingExchanges` are run-wide broker
-rows on other routes: they never enter the capsule and only feed the production observed-denial index (e.g. the member
-refused `PUT /projects/7` that the unguarded `DELETE /projects/7` contradicts). A decoy's `floor` states what the intake-commit host gate does with
+rows on other routes: they never enter the capsule and only feed the production sibling-fact index: denials (e.g. the
+member refused `PUT /projects/7` that the unguarded `DELETE /projects/7` contradicts) and, where the row records a `body`,
+identity reads (what a route of the app itself, e.g. `GET /api/me/notes`, answered each persona about itself). A decoy's `floor` states what the intake-commit host gate does with
 it: `host` decoys are prose the gate rejects (comments, docstrings, Markdown tables, commented-out middleware); `model`
 decoys are executable by the universal lexical grammar (OpenAPI `x-roles` YAML), so only the attorney's
 reasoning can discount them. The audit pins every declared floor against `verifyCitedSpans`, and
