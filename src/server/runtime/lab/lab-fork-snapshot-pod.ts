@@ -7,9 +7,10 @@
  *     host's engine ({@link volumeReaderArgv}) and one unprivileged writer on the guest's, under the name it has on the
  *     host. Whatever uid owned an entry, the guest's copy is the fork user's.
  *   - Every image runs by the ref the guest's own engine loaded it under, never by the host's.
- *   - A SQLite volume keeps the root its image seeds, owner and mode, where the fork user owns that root. An image without
- *     the directory (its `WORKDIR` alone names it) seeds a root of `0:0`: the copy is then laid out as an app mount's, in
- *     a directory the unprivileged writer makes itself ({@link importDatabases}).
+ *   - A database volume (SQLite's, or a server's data mount) keeps the root its image seeds, owner and mode, where the
+ *     user it is written as owns that root. An image without the directory, or with one root owns, seeds a root of
+ *     another uid: the copy is then laid out as an app mount's, in a directory the unprivileged writer makes itself
+ *     ({@link importDatabases}).
  *   - App mounts and the siblings' volumes come from their `S_0` copies, under the user each one was copied for.
  *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
  *     sentinel binds never enter the guest: neither its launch argv nor any copy holds one.
@@ -34,7 +35,7 @@ import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import type { ForkOwnMount, StagedForkMount } from './lab-attach-fork-launch.ts'
 import { frozenMountOf, ownMountIn } from './lab-fork-app-mounts.ts'
 import { startForkIsolation } from './lab-fork-cloned-server.ts'
-import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
+import type { ClonedServerS0, ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { forkDbOf } from './lab-fork-coordinator.ts'
 import type { ForkRunInput } from './lab-fork-coordinator.ts'
 import {
@@ -321,21 +322,19 @@ async function startPod(
   const isolated = {
     ...{ runId, peers: [], signal },
     resolver: { kind: 'engine_internal' },
-    servers:
-      db.kind === 'cloned_server'
-        ? db.servers.map(({ spec, ...s0 }) => {
-            return { ...s0, spec: { ...spec, image: guestImageOf(images, spec.image) } }
-          })
-        : [],
     siblings: s0.siblings.map(s => ({ ...s, image: guestImageOf(images, s.image) })),
     ...{ helperImage: guestImageOf(images, candidate.relayImage), env: candidate.env },
     readyTimeoutMs: target.healthTimeoutMs,
   } as const
   const isolate = async () => {
     const app = { image: target.image, relayImage: candidate.relayImage, containerName }
-    const imported = await importDatabases(transfer, db, app)
+    const { bound, servers: held } = await importDatabases(transfer, db, app)
     await importSiblings(transfer, candidate)
-    return { imported, isolation: await startForkIsolation(guest, isolated, ledger) }
+    const servers = held.map(({ spec, ...s0 }) => {
+      return { ...s0, spec: { ...spec, image: guestImageOf(images, spec.image) } }
+    })
+    const isolation = await startForkIsolation(guest, { ...isolated, servers }, ledger)
+    return { imported: bound, isolation }
   }
   const [{ imported, isolation }, { ownMounts, droppedMounts }] = await settleForkSteps(
     [isolate(), importAppMounts(candidate, transfer, db)],
@@ -447,41 +446,58 @@ async function importAppMounts(
   return { ownMounts, droppedMounts }
 }
 
+/** The databases {@link importDatabases} put in a guest. */
+export interface ImportedDatabases {
+  /** The app's binding to its SQLite volume; `null`: bound later (a host-staged file, a cloned server) or no database. */
+  readonly bound: BoundForkDb | null
+  /** Every frozen server, its `layout` the one its volume has in the guest. */
+  readonly servers: readonly ClonedServerS0[]
+}
+
 /**
  * Put every frozen database volume in the guest. A SQLite volume is the pod's only copy, so the app `containerName` mounts
- * it as it is: this is that binding. `null`: the databases are bound later (a host-staged SQLite file follows its own
- * copy, a cloned server its isolation).
+ * it as it is; a server's is the `S_0` its clone in the guest is copied from. A host-staged SQLite file follows its own
+ * copy.
  */
 export async function importDatabases(
   transfer: Pick<PodTransfer, 'volume' | 'seededRoot'>,
   db: ForkDb,
   app: { readonly image: string; readonly relayImage: string; readonly containerName: string },
-): Promise<BoundForkDb | null> {
-  if (db.kind === 'none') return null
+): Promise<ImportedDatabases> {
+  if (db.kind === 'none') return { bound: null, servers: [] }
   if (db.kind === 'cloned_server') {
-    for (const { volume, spec } of db.servers)
-      await transfer.volume({
-        ...{ volume, user: spec.user, entry: '.', mountedAt: FROM_DIR },
-        seed: { image: spec.image, dir: spec.dataMount },
-      })
-    return null
+    const servers: ClonedServerS0[] = []
+    for (const s0 of db.servers) {
+      const { image, user, dataMount: dir } = s0.spec
+      const data = { volume: s0.volume, user, seed: { image, dir } }
+      servers.push({ ...s0, layout: await importData(transfer, data, app.relayImage) })
+    }
+    return { bound: null, servers }
   }
   const { s0, staging } = db
-  if (staging.kind !== 'in_place') return null
+  if (staging.kind !== 'in_place') return { bound: null, servers: [] }
   if (s0.copy.kind !== 'volume') throw new Error('S_0 of a volume-backed SQLite is in no volume')
   const { volume } = s0.copy
   const { user, dataDir } = staging.rewrite.volume
-  const seed = { image: app.image, dir: dataDir }
+  const data = { volume, user, seed: { image: app.image, dir: dataDir } }
+  const layout = await importData(transfer, data, app.relayImage)
+  return { bound: bindVolumeClone(staging.rewrite, app.containerName, volume, layout), servers: [] }
+}
+
+/** Copy one data volume in: at its root where `user` owns the root `seed` gives it, else as a mount's clone. */
+async function importData(
+  transfer: Pick<PodTransfer, 'volume' | 'seededRoot'>,
+  { volume, user, seed }: Pick<VolumeImport, 'volume' | 'user' | 'seed'>,
+  relayImage: string,
+): Promise<LabDataCloneLayout> {
   const root = await transfer.seededRoot({ user, seed })
-  const bind = (layout: LabDataCloneLayout): BoundForkDb =>
-    bindVolumeClone(staging.rewrite, app.containerName, volume, layout)
   switch (root) {
     case 'own':
       await transfer.volume({ volume, user, seed, entry: '.', mountedAt: FROM_DIR })
-      return bind('volume_root')
+      return 'volume_root'
     case 'foreign':
-      await transfer.volume({ volume, user, ...asMountClone(app.relayImage) })
-      return bind('clone_subpath')
+      await transfer.volume({ volume, user, ...asMountClone(relayImage) })
+      return 'clone_subpath'
     default:
       return assertNever(root)
   }
