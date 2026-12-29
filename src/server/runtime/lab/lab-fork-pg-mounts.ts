@@ -51,7 +51,7 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 export const PACKAGED_PG_SOCKET_DIRS: readonly string[] = ['/var/run/postgresql', '/run/postgresql']
 
 /** Whether absolute path `outer` is `inner` or one of its ancestors. */
-const covers = (outer: string, inner: string): boolean =>
+export const covers = (outer: string, inner: string): boolean =>
   outer === '/' || inner === outer || inner.startsWith(`${outer}/`)
 /** Whether one of two absolute paths is the other or holds it. */
 export const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
