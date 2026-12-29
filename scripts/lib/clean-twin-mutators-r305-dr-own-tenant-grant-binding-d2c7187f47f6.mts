@@ -7,6 +7,8 @@
  * container an earlier prober-tenant `POST` `c` served, and:
  *   - `owner_org_request_header` / `owner_org_cookie`: the owner's setup, the probe, `c` and `g` select the owner's org in
  *     a request header / a cookie;
+ *   - `owner_org_encoded_cookie`: the same four send the owner's org in a percent-encoded cookie, which no body names;
+ *   - `owner_org_member_name`: `c` answers with the owner's org as a JSON member name and the owner's object serves it;
  *   - `owner_org_response_header` / `owner_org_location`: `c` answers with the owner's org in an application header / its
  *     `Location`, and the owner's object serves the same org;
  *   - `inviter_seats_caller` / `inviter_seat_unserved`: `g` names the teammate as inviter and serves the prober as the
@@ -32,6 +34,8 @@ export const R305_DR_VARIANTS = {
   bindOwnTenantGrantOffPlane: [
     'owner_org_request_header',
     'owner_org_cookie',
+    'owner_org_encoded_cookie',
+    'owner_org_member_name',
     'owner_org_response_header',
     'owner_org_location',
     'inviter_seats_caller',
@@ -144,6 +148,20 @@ const bindOwnTenantGrantOffPlane =
       case 'owner_org_cookie':
         each([victim, probe, c, g], x =>
           withHeader(x, 'requestHeaders', 'cookie', `active=${R305_DR_ORG}`),
+        )
+        break
+      case 'owner_org_encoded_cookie':
+        each([victim, probe, c, g], x =>
+          withHeader(x, 'requestHeaders', 'cookie', `ctx=%7B%22org%22%3A%22${R305_DR_ORG}%22%7D`),
+        )
+        break
+      case 'owner_org_member_name':
+        each([victim, probe], servesOrg)
+        each([c], x =>
+          served(x, {
+            ...(isRec(x.responseJson) ? x.responseJson : {}),
+            [FLAG_KEY]: { [R305_DR_ORG]: 'blue' },
+          }),
         )
         break
       case 'owner_org_response_header':

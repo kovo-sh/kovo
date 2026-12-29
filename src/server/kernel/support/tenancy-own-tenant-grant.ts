@@ -12,9 +12,9 @@
  * 3. no prober self-target: every request value and every other path id is `C` or the persona of an attested non-prober
  *    prober-tenant teammate (an unattested string, role name, token, flag or null never clears), the server confirms that
  *    teammate as the recipient and serves no unattested value, and the prober was not refused the probe before the grant;
- * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create (path, body, served JSON, headers)
- *    appears on any non-prober-tenant exchange or the probe, no run exchange links one of them to the probe's ids or
- *    served values, and the grant was never redeemed by another prober-side hop.
+ * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create (path, body, served JSON, member
+ *    names, headers, hosts) appears on any non-prober-tenant exchange or the probe, no run exchange links one of them to
+ *    the probe's ids or served values, and the grant was never redeemed by another prober-side hop.
  */
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -62,6 +62,8 @@ interface CleanWrite {
   readonly sent: ReadonlySet<string>
   /** Served JSON scalars. */
   readonly served: ReadonlySet<string>
+  /** Member names of the request and served JSON. */
+  readonly names: ReadonlySet<string>
 }
 
 /** Conjunct 1 (also every create `C` is born from): a complete, unambiguous prober-tenant REST write, else `null`. */
@@ -98,8 +100,10 @@ function cleanWrite(x: Ex, ctx: ScopeCtx): CleanWrite | null {
   const [json, ...more] = sealed.readings
   if (more.some(r => stableJson(r) !== stableJson(json))) return null
   if (text.trim() !== '' && (json === null || typeof json !== 'object')) return null
-  const served = servedLeaves([json])
-  return served === null ? null : { segs, sent, served }
+  const served = servedLeaves([json]),
+    names = keysOf([req.json, json], [])
+  if (served === null || names === null) return null
+  return { segs, sent, served, names: new Set(names.map(normStr)) }
 }
 /** Scalars of every reading (`null` when too deep to enumerate). */
 function servedLeaves(readings: readonly unknown[]): ReadonlySet<string> | null {
@@ -122,17 +126,62 @@ function decodeFully(raw: string): string {
   for (let next = percentDecode(text); next !== text; next = percentDecode(text)) text = next
   return text
 }
+/**
+ * R3-05 review: `sideOf` that also reads application headers decoded. An encoded cookie (`ctx=%7B%22org%22…`) hides its
+ * slug behind the bounded-match id characters of the escape, so two sides sending the same cookie never matched.
+ */
+function decodedSideOf(xs: readonly Ex[], ctx: ScopeCtx): ReturnType<typeof sideOf> {
+  const side = sideOf(xs, ctx.cv)
+  for (const y of xs) {
+    const f = ctx.cv.fact(y)
+    const heads = [
+      ...[...wireHeaderValues(f.requestHeaders).values].filter(h =>
+        isNonTransportRequestHeader(h[0]),
+      ),
+      ...[...wireHeaderValues(f.responseHeaders).values].filter(
+        h => !isTransportResponseHeaderKey(h[0]),
+      ),
+    ]
+    for (const raw of heads.flatMap(h => h[1])) {
+      const text = decodeFully(raw)
+      if (text !== raw) side.texts.push(normStr(text))
+    }
+  }
+  return side
+}
 /** The authority a request selected: its `Host` header (RFC 9110 §7.2), else its origin's. */
 const authorityOf = (f: FactExchange): string =>
   normStr(wireHeaderValues(f.requestHeaders).values.get('host')?.[0] ?? f.origin.split('//').at(-1))
+/** The authority of a request's `Origin` header (RFC 6454 §7), `''` when it sent none. */
+const callerAuthorityOf = (f: FactExchange): string =>
+  normStr(wireHeaderValues(f.requestHeaders).values.get('origin')?.[0]?.split('//').at(-1))
 /**
- * R3-05 review: a tenant subdomain is a header binding too. A write sent to an authority the owner side also uses binds
- * `C` to the owner, unless the whole run shares that one authority (a single-host deployment).
+ * R3-05 review: a tenant subdomain is a header binding too, as the target host or as the `Origin` a shared API host reads.
+ * A write naming an authority the owner side also uses, or one whose label the owner side carries, binds `C` to the
+ * owner, unless every exchange naming an authority names that same one (a single-host deployment).
  */
-function hostReachesOwner(x: Ex, all: readonly Ex[], other: readonly Ex[], ctx: ScopeCtx): boolean {
-  const host = authorityOf(ctx.cv.fact(x)),
-    on = (y: Ex): boolean => authorityOf(ctx.cv.fact(y)) === host
-  return other.some(on) && !all.every(on)
+function hostReachesOwner(
+  x: Ex,
+  all: readonly Ex[],
+  other: readonly Ex[],
+  otherSide: ReturnType<typeof sideOf>,
+  ctx: ScopeCtx,
+): boolean {
+  return [authorityOf, callerAuthorityOf].some(read => {
+    const of = (y: Ex): string => read(ctx.cv.fact(y)),
+      host = of(x)
+    if (host === '' || all.every(y => ['', host].includes(of(y)))) return false
+    const labels = (host.split(':')[0] ?? '').split('.').filter(Boolean)
+    return (
+      other.some(y => of(y) === host) ||
+      // A label every authority of the run shares (`app`, `test`) names no tenant.
+      labels.some(
+        l =>
+          !all.every(y => of(y) === '' || boundedContains(of(y), l)) &&
+          carried(other, otherSide, l),
+      )
+    )
+  })
 }
 /** One application header value and the values it spells (`name=` labels, the own origin and JSON literals name nothing). */
 function headerValueTokens(name: string, raw: string, origin: string): string[] {
@@ -270,7 +319,7 @@ export function ownTenantContainerGrant(
     const cw = cleanWrite(c, ctx)
     if (cw === null || cw.segs.some(idSeg)) continue
     const prior = all.filter(y => y !== c && !cv.before(c, y)),
-      priorSide = sideOf(prior, cv)
+      priorSide = decodedSideOf(prior, ctx)
     for (const v of cw.served) {
       if (!idValue(v) || cw.sent.has(v) || cw.segs.includes(v) || carried(prior, priorSide, v))
         continue
@@ -342,7 +391,7 @@ export function ownTenantContainerGrant(
   const other = all.filter(
     y => y === ctx.probe || normStr(y.actorTenant) !== ctx.proberTenant || isAnonExchange(y),
   )
-  const otherSide = sideOf(other, cv)
+  const otherSide = decodedSideOf(other, ctx)
   const values = [
     ...new Set([
       C,
@@ -359,8 +408,11 @@ export function ownTenantContainerGrant(
     ]),
   ]
   if (values.some(v => carried(other, otherSide, v))) return false
+  // R3-05 review: a member name (`{"access":{"<slug>":"write"}}`) binds like a value. Schema names recur as names on
+  // every side, so only a name the owner side spells as a value or a path segment counts.
+  if ([w, born.w].some(x => [...x.names].some(k => otherSide.leaves.vals.has(k)))) return false
   if ([ex, born.c].some(x => headersReachOwner(x, w.segs, all, other, otherSide, ctx))) return false
-  if ([ex, born.c].some(x => hostReachesOwner(x, all, other, ctx))) return false
+  if ([ex, born.c].some(x => hostReachesOwner(x, all, other, otherSide, ctx))) return false
   // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
   const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
     probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
@@ -370,7 +422,7 @@ export function ownTenantContainerGrant(
   ]
   const coLinked = all.some(y => {
     if (y === ctx.probe) return false
-    const s = sideOf([y], cv)
+    const s = decodedSideOf([y], ctx)
     return values.some(v => carried([y], s, v)) && anchors.some(a => carried([y], s, a))
   })
   if (coLinked) return false

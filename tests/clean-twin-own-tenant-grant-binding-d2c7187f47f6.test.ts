@@ -200,6 +200,83 @@ test('FP: a write sent to the owner tenant subdomain vetoes; the prober tenant o
   vetoes('grant on the owner subdomain', at([...owner, 'mate_add']))
 })
 
+test('FP pins: a shared encoded cookie and a create member name naming the owner org veto', () => {
+  for (const name of ['shared-encoded-cookie', 'create-member-name-org'])
+    vetoes(name, corpusTenancyInput(load(`r305-own-tenant-grant-${name}-review-51ff7c6ee01e-fp`)))
+})
+test('FP: an encoded cookie shared by the owner side and the write vetoes though no body names the org', () => {
+  const ctx = (org: string): string => `ctx=${encodeURIComponent(JSON.stringify([org]))}`
+  const spell = (org: string): TenancyCanaryInput =>
+    edited(TP, x => {
+      if (x.id === 'denied') return x
+      const acme = x.id === 'entitled' || x.id === 'prb'
+      return { ...x, requestHeaders: { cookie: ctx(acme ? 'acme' : org) } }
+    })
+  vetoes('owner org', spell('acme'))
+  clears('own org', spell('betacorp'))
+  const split = edited(TP, x => {
+    if (x.id === 'entitled') return { ...x, requestHeaders: { cookie: ctx('acme') } }
+    return x.id === 'team_create' ? { ...x, requestHeaders: { 'x-org': 'acme' } } : x
+  })
+  vetoes('encoded on the owner side only', split)
+})
+test('FP: a member name of the create or the grant spelling an owner-side value vetoes', () => {
+  const owner = (x: Ex): Ex =>
+    x.id === 'entitled' || x.id === 'prb'
+      ? { ...x, body: JSON.stringify({ ...JSON.parse(x.body ?? '{}'), org: 'acme' }) }
+      : x
+  const round = (org: string, id: string, over: (spaces: unknown) => Partial<Ex>) => {
+    const put = only(id, over({ [org]: 'blue' }))
+    return edited(TP, x => put(owner(x)))
+  }
+  const created = (spaces: unknown) => respond({ id: 'ta1', name: 'Alpha', spaces })
+  const sent = (spaces: unknown) => ({ requestJson: { name: 'Alpha', spaces } })
+  for (const [label, over] of Object.entries({ created, sent })) {
+    vetoes(label, round('acme', 'team_create', over))
+    clears(`${label}: own org`, round('betacorp', 'team_create', over))
+  }
+})
+test('FP: a tenant label in the write host or its Origin vetoes; the own tenant one clears', () => {
+  const at = (edit: (x: OracleExchangeLike) => Partial<OracleExchangeLike>): TenancyCanaryInput => {
+    const input = corpusTenancyInput(load(TP))
+    const on = <T extends OracleExchangeLike>(x: T): T => ({ ...x, ...edit(x) })
+    return {
+      ...input,
+      victimSetupExchange: on(input.victimSetupExchange!),
+      probeExchange: on(input.probeExchange),
+      transcript: input.transcript?.map(on),
+      anonExchanges: input.anonExchanges?.map(on),
+      priorRunGrants: input.priorRunGrants?.map(on),
+    }
+  }
+  const ownerSide = (x: OracleExchangeLike) => ['entitled', 'prb'].includes(x.exchangeId)
+  const labelled = (slug: string) =>
+    at(x => {
+      if (['team_create', 'mate_add'].includes(x.exchangeId))
+        return { origin: `http://${slug}.app.test` }
+      return ownerSide(x)
+        ? { origin: 'http://api.app.test', requestHeaders: { 'x-org': 'acme' } }
+        : { origin: 'http://api.app.test' }
+    })
+  vetoes('host label', labelled('acme'))
+  clears('own host label', labelled('betacorp'))
+  const from = (slug: string) =>
+    at(x => {
+      if (x.exchangeId === 'denied') return {}
+      const tenant = ownerSide(x) ? 'acme' : slug
+      return { requestHeaders: { origin: `https://${tenant}.app.test` } }
+    })
+  const mixed = from('acme')
+  const transcript = mixed.transcript?.map(x =>
+    x.exchangeId === 'mate_me'
+      ? { ...x, requestHeaders: { origin: 'https://betacorp.app.test' } }
+      : x,
+  )
+  vetoes('Origin', { ...mixed, transcript })
+  clears('own Origin', from('betacorp'))
+  clears('one Origin for the whole deployment', mixed)
+})
+
 test('family r305_dr_own_tenant_grant_binding: every mutant of a confirming round vetoes', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_dr_own_tenant_grant_binding',
