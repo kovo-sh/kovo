@@ -177,6 +177,29 @@ test('clean twin: a 401 of another object of the same route that leaks its recor
 })
 
 test('TP twin: a 401 of a different route shows the envelope, whatever ids either path holds', () => {
-  for (const denied of ['/users/1', '/users/2', '/items', '/items/1/owners'])
+  for (const denied of ['/users/1', '/users/2', '/users', '/users/1/owners'])
     assert.equal(vetoOfLeak('/items/1', denied), null, denied)
+})
+
+test('clean twin: a 401 below, above or at an alias of the page may show the same record', () => {
+  for (const denied of ['/items/1/owners', '/items', '/v1/items/1'])
+    assert.equal(vetoOfLeak('/items/1', denied), 'public_access_veto', denied)
+})
+
+test('clean twin: a 401 of another object whose dotted name the probe was served proves no envelope', () => {
+  for (const [probe, denied, name] of [
+    ['/sites/acme.com', '/sites/globex.com', 'acme.com'],
+    ['/sites/acme.com.json', '/sites/globex.com.json', 'acme.com'],
+    ['/members/ann@acme.test', '/members/bob@acme.test', 'ann@acme.test'],
+  ] as const)
+    assert.equal(vetoOfLeak(probe, denied, { ...RECORD, name }), 'public_access_veto', denied)
+})
+
+test('clean twin: a 403 of a signed-in caller may show their own record, so it proves no envelope', () => {
+  const body = { ...REFUSED, org: { plan: RECORD.plan } }
+  const own = { success: true, data: RECORD, org: { plan: RECORD.plan } }
+  for (const who of ['alice', 'bob']) {
+    const forbidden = { ...read(3, who, '/api/admin/users', body), status: 403 }
+    assert.equal(vetoBeside(body, own, forbidden), 'public_access_veto', who)
+  }
 })

@@ -8,9 +8,10 @@
  * a timestamp) repeats nothing. Any one repeated scalar counts, and a body that cannot be read whole repeats (fail closed).
  *
  * Two repeats are not the record: the path the anonymous caller itself requested, and a scalar the app also puts, at the
- * same place and with the same value, in a 401/403 refusal of a different route (envelope metadata). A 401/403 of the same
- * route, for this object or another, may leak the record too, and a 2xx reply on another path may hold a sibling record:
- * neither proves an envelope. With no such 401/403 in the graph the repeat stands (fail closed).
+ * same place and with the same value, in an anonymous 401/403 refusal of a different route (envelope metadata). A 401/403
+ * of the same route or of a page below it, for this object or another, may leak the record too, a signed-in caller's
+ * may show that caller's own record, and a 2xx reply on another path may hold a sibling record: none proves an envelope.
+ * With no such 401/403 in the graph the repeat stands (fail closed).
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { ENVELOPE_SLOT_FOLD, isErrorMember } from '../../protocol/operation-ir.ts'
@@ -53,18 +54,23 @@ const besideError = (json: unknown): object =>
         ),
       )
 
-/** A request path's segments, decoded and case-folded, less any `;` parameter or `.` format suffix; `null`: ambiguous. */
-function routeSegments(f: FactExchange): readonly string[] | null {
+/** Every name a path segment may spell, shortest first: cut at each `;` parameter or `.` suffix, then whole. */
+const segmentNames = (s: string): readonly string[] =>
+  Array.from(`${s}.`, (c, i) => (c === '.' || c === ';' ? [s.slice(0, i)] : [])).flat()
+
+/** A request path's segments, decoded and case-folded, each as its {@link segmentNames}; `null`: ambiguous. */
+function routeSegments(f: FactExchange): readonly (readonly string[])[] | null {
   const segments = requestPathSegments(f.pathAndQuery)
   const ambiguous = (s: string): boolean =>
     s === '.' || s === '..' || s.includes('/') || s.includes('\\') || s.includes('%')
   if (segments === null || segments.some(ambiguous)) return null
-  return segments.map(s => s.split(';', 1)[0]!.split('.', 1)[0]!.toLowerCase())
+  return segments.map(s => segmentNames(s.toLowerCase()))
 }
 
 /**
- * Whether two requests provably address different routes: some segment differs and neither spelling of it is an object id
- * (by shape, or one the graph or the probe's own answer names). A path that cannot be read proves nothing.
+ * Whether two requests provably address different routes: at one position both paths hold a segment, the two differ, and
+ * neither is an object id (by shape, or one the graph or the probe's own answer names: `acme.com` whole, `acme.json` cut).
+ * A path that only extends the other may show the same object, and one that cannot be read proves nothing.
  */
 function differentRoute(
   a: FactExchange,
@@ -73,9 +79,12 @@ function differentRoute(
 ): boolean {
   const [x, y] = [routeSegments(a), routeSegments(b)]
   if (x === null || y === null) return false
-  const isId = (s: string): boolean =>
-    normalizePathTemplate(`/${s}`) === '/:id' || isIdSegment(s) || isObjectName(s)
-  return x.length !== y.length || x.some((s, i) => s !== y[i] && !isId(s) && !isId(y[i]!))
+  const isId = (names: readonly string[]): boolean =>
+    names.some(s => normalizePathTemplate(`/${s}`) === '/:id' || isIdSegment(s) || isObjectName(s))
+  return x.some((names, i) => {
+    const other = y[i]
+    return other !== undefined && names[0] !== other[0] && !isId(names) && !isId(other)
+  })
 }
 
 interface AuthRefusal {
@@ -83,15 +92,16 @@ interface AuthRefusal {
   /** Every scalar of the reply by full member path. */
   readonly leaves: ReadonlySet<string>
 }
-/** The 401/403 refusals of a route other than the probe's; one that cannot be read whole says nothing. */
+/** The anonymous 401/403 refusals of a route other than the probe's; one that cannot be read whole says nothing. */
 function otherRouteRefusals(
   graph: EvidenceFactGraph,
   probe: FactExchange,
+  anonymous: (f: FactExchange) => boolean,
   isObjectName: (segment: string) => boolean,
 ): readonly AuthRefusal[] {
   return graph.exchanges.flatMap(f => {
     if (f.origin !== probe.origin || f.status === null || !isAuthRefusal(f.status)) return []
-    if (!differentRoute(f, probe, isObjectName)) return []
+    if (!anonymous(f) || !differentRoute(f, probe, isObjectName)) return []
     const sealed = sealedResponseJsonReadings(f)
     if (sealed.kind === 'cut') return []
     const leaves = new Set<string>()
@@ -154,7 +164,7 @@ export function declaredRefusalSightings(
   const servedValues = new Set(served?.values())
   const isObjectName = (segment: string): boolean =>
     graph.objectIds.has(segment) || servedValues.has(segment)
-  const refused = otherRouteRefusals(graph, probe, isObjectName)
+  const refused = otherRouteRefusals(graph, probe, anonymous, isObjectName)
   return refusals.flatMap(f => {
     if (minted.has(f.exchangeId)) return []
     // The sighting may name the record from its own route: a 401/403 of that route proves no envelope either.
