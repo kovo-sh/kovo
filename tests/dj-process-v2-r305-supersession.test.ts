@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -328,8 +328,8 @@ test('a rejected review whose fix closed nothing is reviewed once more, on main 
   const fixed = (id: string, min: number): LedgerRecord => ({
     ...{ kind: 'close', id, by: tip, verdict: { kind: 'fix' }, ts: at(min) },
   })
-  const next = async () => {
-    const o = { repoDir: r.repo, stateDir: join(r.repo, '..', 'orch'), landingSha: tip }
+  const next = async (landingSha = tip) => {
+    const o = { repoDir: r.repo, stateDir: join(r.repo, '..', 'orch'), landingSha }
     const [out] = await dispatchKernelPostReviews({ ...o, dryRun: true, env: r.env, say: () => {} })
     return out?.kind
   }
@@ -337,6 +337,11 @@ test('a rejected review whose fix closed nothing is reviewed once more, on main 
   assert.equal(await next(), 'awaiting_fix')
   appendLedger(ledger, [fixed('f1', 2)])
   assert.equal(await next(), 'dispatched', 'the fix landed and nothing closed the id')
+  // A later landing deleted the file: no window shows the change, so nothing is dispatched and the id stays open.
+  git('rm', '-q', KA)
+  git('commit', '-q', '-m', 'refactor(kernel): drop a')
+  assert.equal(await next(git('rev-parse', 'HEAD')), 'error', 'a refused window')
+  git('reset', '-q', '--hard', tip)
   // The second review dies on the pool, then rejects again, is fixed, and ends advisory: then a person decides.
   appendLedger(ledger, [
     start(3),
@@ -352,11 +357,104 @@ test('a rejected review whose fix closed nothing is reviewed once more, on main 
   assert.equal(await next(), 'findings_filed', 'an advisory second verdict never loops')
 
   const w = currentFormWindow({ repoDir: r.repo, env: r.env, id: 'old-rev', landed, tip })
+  assert.ok(w.kind === 'window', JSON.stringify(w))
   assert.equal(git('rev-parse', `${w.head}^{tree}`), git('rev-parse', `${tip}^{tree}`))
   assert.equal(git('diff', '--name-only', w.base, w.head), KA, 'only the files of the change')
   assert.equal(git('show', `${w.base}:${KA}`), before)
   assert.equal(git('merge-base', pending, w.base), pending, 'a closer on top still closes the id')
   assert.equal(git('status', '--porcelain'), '', 'the checkout and its index are untouched')
+})
+
+test('pmr-b4855ff7caf7: the current-form window follows moved kernel code, or refuses', t => {
+  const KC = 'src/server/kernel/c.ts'
+  const KD = 'src/server/kernel/d.ts'
+  const KE = 'src/server/kernel/e.ts'
+  const MANIFEST = 'scripts/kernel-manifest.json'
+  const logic = (name: string) =>
+    Array.from({ length: 12 }, (_, i) => `export const ${name}${i} = ${i} * 7\n`).join('')
+  const setup = (existing: boolean) => {
+    const r = makeRepo(t)
+    const git = (...a: string[]) => {
+      const args = ['-c', 'commit.gpgsign=false', ...a]
+      const run = spawnSync('git', args, { cwd: r.repo, encoding: 'utf8', env: r.env })
+      assert.equal(run.status, 0, `git ${a.join(' ')}: ${run.stderr}`)
+      return run.stdout.trim()
+    }
+    /** One landing: write (or, on null, delete) kernel files; the manifest lists what is left. */
+    const land = (files: Record<string, string | null>) => {
+      for (const [f, body] of Object.entries(files)) {
+        if (body === null) rmSync(join(r.repo, f))
+        else writeFileSync(join(r.repo, f), body)
+      }
+      const left = [KA, KB, KC, KD, KE].filter(f => existsSync(join(r.repo, f)))
+      writeFileSync(join(r.repo, MANIFEST), JSON.stringify({ version: 1, files: left }))
+      git('add', '-A')
+      git('commit', '-q', '-m', 'landing')
+      return git('rev-parse', 'HEAD')
+    }
+    // The change under review: it adds KC, or edits it when `existing`.
+    const base = existing ? land({ [KC]: logic('kept') }) : git('rev-parse', 'HEAD')
+    const landed = { base, head: land({ [KC]: logic('kept') + logic('change') }) }
+    const window = () => {
+      const o = { repoDir: r.repo, env: r.env, id: 'old-rev', landed }
+      return currentFormWindow({ ...o, tip: git('rev-parse', 'HEAD') })
+    }
+    const shown = () => {
+      const w = window()
+      assert.ok(w.kind === 'window', JSON.stringify(w))
+      return git('diff', '--no-renames', w.base, w.head)
+    }
+    const put = (f: string, text: string) => {
+      mkdirSync(dirname(join(r.repo, f)), { recursive: true })
+      writeFileSync(join(r.repo, f), text)
+    }
+    return { land, window, shown, put }
+  }
+  const body = logic('kept') + logic('change')
+
+  for (const existing of [false, true]) {
+    const moved = setup(existing)
+    moved.land({ [KC]: null, [KD]: body })
+    assert.match(moved.shown(), /^\+export const change3 /m, `moved once, existing=${existing}`)
+    moved.land({ [KD]: null, [KE]: body })
+    assert.match(moved.shown(), /^\+export const change3 /m, `moved twice, existing=${existing}`)
+  }
+
+  const inPlace = setup(true)
+  inPlace.land({ [KC]: logic('kept'), [KD]: logic('change') })
+  assert.match(inPlace.shown(), /^\+export const change3 /m, 'split out of a file that stayed')
+
+  const split = setup(true)
+  split.land({ [KC]: null, [KD]: logic('kept'), [KE]: logic('change') })
+  assert.match(split.shown(), /^\+export const kept3 /m, 'first half')
+  assert.match(split.shown(), /^\+export const change3 /m, 'second half')
+
+  const copied = setup(true)
+  copied.land({ [KD]: body })
+  copied.land({ [KC]: null })
+  assert.match(
+    copied.shown(),
+    /^\+export const change3 /m,
+    'copied out, deleted by a later landing',
+  )
+
+  // Rewritten into a file git cannot pair: only the path-move ledger names the successor.
+  const rewritten = { [KC]: null, [KB]: 'export const other = 1\n' }
+  const ledger = setup(true)
+  const move = { from: KC, to: KB, wave: 'W1', shimExpiresWave: 'W1', kind: 'move' }
+  ledger.put('scripts/path-moves.d/x.json', JSON.stringify({ version: 1, moves: [move] }))
+  ledger.land(rewritten)
+  assert.match(ledger.shown(), /^\+export const other /m, 'named by the ledger')
+
+  const gone = setup(true)
+  gone.land(rewritten)
+  const refused = gone.window()
+  assert.ok(refused.kind === 'refused' && refused.reason.includes(KC), JSON.stringify(refused))
+
+  const reverted = setup(true)
+  reverted.land({ [KC]: logic('kept') })
+  const empty = reverted.window()
+  assert.ok(empty.kind === 'refused' && /empty diff/.test(empty.reason), JSON.stringify(empty))
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({
