@@ -4,6 +4,7 @@
  * addresses (a fork reaches its own databases by network isolation, never by `/etc/hosts` pins), link-local
  * `169.254.0.0/16` (cloud metadata), any public or other special-purpose IPv4, any IPv6 form, and any non-canonical
  * spelling. `network connect --alias` admits plain host aliases only ({@link checkNetworkAlias}).
+ * `--hostname` / `--domainname` name the container itself, in the same plain spelling ({@link checkHostName}).
  * {@link isRfc1918Ipv4} attests that an engine-reported endpoint is a private bridge address.
  */
 import { parseDottedQuad } from './sandbox-rule-dns.ts'
@@ -53,4 +54,9 @@ export function checkLabAddHost(value: string, role: SandboxRuleRole): string | 
 /** `network connect --alias` value check: `null` for a plain host alias, else why it is refused. */
 export function checkNetworkAlias(value: string): string | null {
   return isPlainHostAlias(value) ? null : `--alias "${value}" must be a plain host alias`
+}
+
+/** `--hostname` / `--domainname` value check: the engine writes it into `/etc/hosts`, so whitespace could add an entry. */
+export function checkHostName(value: string): string | null {
+  return isPlainHostAlias(value) ? null : `host name "${value}" must be a plain host name`
 }
