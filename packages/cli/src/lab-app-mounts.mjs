@@ -13,7 +13,8 @@
 //            folder stays as it is. Where the engine has a copy of the app (the `kovo` WSL distro, the Kovo VM) it is every path:
 //            the check on this computer sees the app, not the copy
 //   once     the containers of a start say what Kovo did with each mount: whatever is below the volume stays there, and a start
-//            chooses what the next look at its containers expects. So nothing is mounted anew while the lab file stays the same
+//            chooses what the next look at its containers expects. So nothing is mounted anew while the lab file stays the same.
+//            A seed that runs once and has finished says nothing here: no start makes its container anew
 //
 // `kovo lab down` removes the volume like the lab's others. That removes no file of the app.
 import { mkdirSync, rmSync } from 'node:fs'
@@ -24,6 +25,7 @@ import { mountArg } from './lab-file-reads.mjs'
 import { heldFolder } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { completedOneShot, onceSeeds } from './lab-oneshot.mjs'
 import { getGateImage } from './lab-own-images.mjs'
 import { labCompose } from './lab-repo-config.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
@@ -141,6 +143,13 @@ function boundFolder(volume) {
     : null
 }
 
+/** Where a service has what one entry of its `volumes`, `secrets` or `configs` mounts. @param {AppMount['origin']} origin @param {any} entry */
+function targetOf(origin, entry) {
+  if (origin === 'volumes') return entry.target
+  const { source = entry, target = source } = typeof entry === 'string' ? {} : entry
+  return posix.resolve(origin === 'secrets' ? '/run/secrets' : '/', target)
+}
+
 /**
  * Every path of the app that a service mounts, also in the services that Kovo adds. An entry of the override replaces the one the
  * lab file has at the same place.
@@ -155,9 +164,8 @@ function appMounts(model, added, { root, hostRoot }) {
     const byTarget = new Map([...list(own.volumes), ...list(added.services?.[service]?.volumes)].map(mount => [mount.target, mount]))
     const files = /** @type {const} */ (['secrets', 'configs']).flatMap(origin =>
       list(own[origin]).map(used => {
-        const { source = used, target = source } = typeof used === 'string' ? {} : used
-        const at = posix.resolve(origin === 'secrets' ? '/run/secrets' : '/', target)
-        return { origin, source: model[origin]?.[source]?.file, target: at, readOnly: true, make: false, nocopy: true }
+        const file = model[origin]?.[used?.source ?? used]?.file
+        return { origin, source: file, target: targetOf(origin, used), readOnly: true, make: false, nocopy: true }
       }))
     const paths = [...byTarget.values()].map(({ type, source, target, read_only: readOnly = false, bind, volume }) => {
       const at = { origin: /** @type {const} */ ('volumes'), target, readOnly }
@@ -180,11 +188,13 @@ function appMounts(model, added, { root, hostRoot }) {
   return { kind: 'read', mounts }
 }
 
-const CONTAINER = `[{{json (index .Config.Labels "${SERVICE_LABEL}")}},{{json .Mounts}}]`
+const CONTAINER =
+  `[{{json (index .Config.Labels "${SERVICE_LABEL}")}},{{json .Mounts}},{{json .Config.Labels}},{{json .State.Status}},{{json .State.ExitCode}}]`
 
 /**
  * What the containers of the last start mount. @param {LabEngine} engine @param {string} project
- * @returns {Promise<{ kind: 'read', containers: { service: string, mounts: any[] }[] } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<{ kind: 'read', containers: { service: string, mounts: any[], isOver: boolean }[] } | { kind: 'failed', reason: string }>}
+ *   `isOver`: a seed that runs once and has finished, so no start mounts anything for this container again
  */
 async function lastMounts(engine, project) {
   const failed = (/** @type {string} */ why) => ({ kind: /** @type {const} */ ('failed'), reason: `Kovo could not read what the lab mounts now: ${redactText(why)}.` })
@@ -195,7 +205,11 @@ async function lastMounts(engine, project) {
   const read = await engine.docker(['inspect', '--type', 'container', '--format', CONTAINER, ...ids])
   if (read.code !== 0) return failed(lastLine(read))
   const rows = read.stdout.split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line))
-  return { kind: 'read', containers: rows.map(([service, mounts]) => ({ service, mounts: list(mounts) })) }
+  const containers = rows.map(([service, mounts, labels, state, exitCode]) => {
+    const isOver = completedOneShot({ service, state, exitCode }, onceSeeds({ services: { [service]: { labels } } }))
+    return { service, mounts: list(mounts), isOver }
+  })
+  return { kind: 'read', containers }
 }
 
 /**
@@ -243,8 +257,8 @@ function belowVolume(mounts, written, isThere, platform) {
   return first.some(mount => !mount.readOnly) ? choose(['']) : first
 }
 
-/** @param {any} entry of `volumes` @param {AppMount} mount */
-const isAt = (entry, mount) => posix.resolve('/', plain(entry.target)) === mount.target
+/** @param {any} entry of the service's `mount.origin` @param {AppMount} mount */
+const isAt = (entry, mount) => posix.resolve('/', plain(targetOf(mount.origin, entry))) === mount.target
 
 /** The volume entry for one mount. @param {AppMount} mount */
 const volumeMount = ({ target, path, readOnly, nocopy }) => ({
@@ -344,8 +358,8 @@ export async function mountAppPaths(engine, held, { home, project, model, overri
   const moved = readsCopy(home, place) ? read.mounts : belowVolume(read.mounts, written, isThere, place.platform)
   const isMoved = (/** @type {string} */ service, /** @type {string} */ target) => moved.some(m => m.service === service && m.target === target)
   const isNow = new Set(read.mounts.map(mount => mount.service))
-  const remade = last.containers.some(({ service, mounts }) =>
-    isNow.has(service) && mounts.some(mount => (mount.Name === name) !== isMoved(service, String(mount.Destination))))
+  const remade = last.containers.some(({ service, mounts, isOver }) =>
+    !isOver && isNow.has(service) && mounts.some(mount => (mount.Name === name) !== isMoved(service, String(mount.Destination))))
   const services = [...new Set(moved.map(mount => mount.service))]
   if (moved.length === 0) return { kind: 'mounted', override, remade, services }
 
@@ -389,7 +403,8 @@ export async function mountsAsBefore(engine, { home, project, services, place })
   const last = await lastMounts(engine, project)
   if (last.kind === 'failed') return false
   const written = writtenBefore(last.containers, {}, `${project}_${APP_FOLDER_VOLUME}`, place)
-  const bound = last.containers.filter(({ service }) => services.includes(service)).flatMap(({ mounts }) => mounts).flatMap(mount => {
+  const again = last.containers.filter(({ service, isOver }) => !isOver && services.includes(service))
+  const bound = again.flatMap(({ mounts }) => mounts).flatMap(mount => {
     const rel = mount.Type === 'bind' ? below(place.root, String(mount.Source)) : null
     return rel === null ? [] : [rel]
   })
@@ -405,13 +420,9 @@ function withVolume(model, moved, name) {
   for (const mount of moved) {
     const own = next.services?.[mount.service]
     if (own === undefined) continue
-    if (mount.origin === 'volumes') own.volumes = own.volumes.filter((/** @type {any} */ entry) => !isAt(entry, mount))
+    own[mount.origin] = list(own[mount.origin]).filter((/** @type {any} */ entry) => !isAt(entry, mount))
     own.volumes = [...list(own.volumes), volumeMount(mount)]
   }
-  for (const origin of ['secrets', 'configs'])
-    for (const [service, own] of Object.entries(next.services ?? {}))
-      if (moved.some(mount => mount.service === service && mount.origin === origin))
-        own[origin] = own[origin].filter((/** @type {any} */ used) => next[origin]?.[used?.source ?? used]?.file === undefined)
   next.volumes = { ...next.volumes, [APP_FOLDER_VOLUME]: { external: true, name } }
   return next
 }

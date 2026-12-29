@@ -110,7 +110,7 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null 
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter') && cmd.endsWith(`project=${project}`))
         return ok(state.ran === null ? '' : `${LAB_ID}\n`)
-      if (cmd.startsWith('inspect --type container') && cmd.includes('.Mounts}}]'))
+      if (cmd.startsWith('inspect --type container') && cmd.includes('{{json .Mounts}}'))
         return ok(`${JSON.stringify(state.ran ?? ['web', []])}\n`)
       if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
         return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')

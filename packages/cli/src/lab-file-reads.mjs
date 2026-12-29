@@ -11,8 +11,11 @@
 //            saves does that too, so when every file is still one of the app Kovo reads all of it once more. Nothing of the lab
 //            starts meanwhile. Other files may come and go in the same folders. When they did, nobody can tell whether a folder was
 //            away for a moment, so then Compose reads copies of what Kovo opened and judged instead (`lab-read-copies.mjs`)
+//   text     every file is UTF-8, so that Kovo and Compose read the same text. A byte-order mark at the start, which Windows programs
+//            write, is fine
 //   copy     Kovo's WSL distro reads a copy of the app, so there a container of Kovo's looks at the same files too
 //            (`judgeCopiedReads`)
+import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -98,11 +101,19 @@ export async function readBorder(repo) {
   return pathWithin(real.path, home.path, process.platform) ? repo : top
 }
 
+/** UTF-16 without a mark is valid UTF-8 too, with a NUL in every other place. No text has one. @param {Buffer} bytes */
+const isPlainUtf8 = bytes => isUtf8(bytes) && !bytes.includes(0)
+const NOT_UTF8 =
+  'is not saved as UTF-8, and Kovo reads only that. Save it as UTF-8: in an editor with "Save with Encoding", or in PowerShell by ' +
+  'writing it with `Set-Content -Encoding utf8` (`>` in Windows PowerShell writes UTF-16).'
+const MARK = '\uFEFF'
+
 /** The files of the lab that Kovo itself reads, and writes anew from what they say. */
 const KOVO_READS = ['.kovo/.gitignore', '.kovo/lab.json', '.kovo/emulate.config.json', ...generatedEmulateFiles()]
 
 /**
- * Why Kovo reads nothing of this lab: one of its files leads out of the app. Asked before Kovo reads or writes any of them.
+ * Why Kovo reads nothing of this lab: one of its files leads out of the app, or one that Compose always reads is not UTF-8. Asked before
+ * Kovo reads or writes any of them.
  * @param {string} repo @param {string} composeFile relative to it @returns {Promise<string | null>}
  */
 export async function labFilesOutside(repo, composeFile) {
@@ -110,6 +121,10 @@ export async function labFilesOutside(repo, composeFile) {
   for (const file of [composeFile, ...LAB_ENV_FILES, ...KOVO_READS]) {
     const at = containment(border, resolve(repo, file), process.platform)
     if (at.kind === 'outside') return `Kovo refuses this lab: ${file} leads to ${at.real}, outside the app. Use a file inside ${border}.`
+  }
+  for (const file of [composeFile, ...LAB_ENV_FILES]) {
+    const read = readOpened(border, resolve(repo, file))
+    if (read.kind === 'read' && !isPlainUtf8(read.bytes)) return `Kovo refuses this lab: ${file} ${NOT_UTF8}`
   }
   return null
 }
@@ -173,9 +188,13 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
     }
     return at.kind === 'outside' ? `which leads to ${at.real}, outside the app` : `which cannot be resolved (${at.reason}: ${at.path})`
   }
+  /** @param {string} path @param {string} reason @returns {RefusedRead} for what the file itself says */
+  const refusedText = (path, reason) => ({ kind: 'refused', service: null, where: shown(path), reason })
+  const isOtherText = (/** @type {string} */ path) => !isPlainUtf8(opened.get(path) ?? Buffer.alloc(0))
   for (const path of [composePath, ...envFiles]) {
     const why = open(path)
-    if (why !== null) return { kind: 'refused', service: null, where: shown(path), reason: `Docker Compose would read it, ${why}. ${use}` }
+    if (why !== null) return refusedText(path, `Docker Compose would read it, ${why}. ${use}`)
+    if (isOtherText(path)) return refusedText(path, `The file ${NOT_UTF8}`)
   }
   /** @type {Record<string, string>} */
   const texts = {}
@@ -187,12 +206,20 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
   // The list grows while it is read. A file that leads back to itself ends there: Compose refuses it.
   for (const { path: file, base, env, trail } of files) {
     const key = JSON.stringify([file, base, env])
-    const yaml = opened.get(file) ?? null
-    if (seen.has(key) || trail.includes(file) || yaml === null) continue
+    const bytes = opened.get(file) ?? null
+    if (seen.has(key) || trail.includes(file) || bytes === null) continue
     seen.add(key)
-    texts[file] = createHash('sha256').update(yaml).digest('hex')
-    if (!MAY_NAME_FILES.test(yaml.toString('utf8'))) continue
-    const parsed = await parse(asNotes(yaml.toString('utf8')), env)
+    texts[file] = createHash('sha256').update(bytes).digest('hex')
+    const yaml = bytes.toString('utf8')
+    if (!MAY_NAME_FILES.test(yaml)) continue
+    // YAML parsers do not agree on what a mark further on means.
+    const mark = yaml.lastIndexOf(MARK)
+    if (mark > 0) {
+      const line = yaml.slice(0, mark).split(LINE_END).length
+      const what = `Line ${line} has a byte-order mark (the invisible character U+FEFF), and a file may have only one, at its very start`
+      return refusedText(file, `${what}. Delete it there.`)
+    }
+    const parsed = await parse(asNotes(yaml), env)
     const documents = parsed.code === 0 ? documentsOf(parsed.stdout) : null
     if (documents === null) {
       const reason = `Docker Compose could not read ${shown(file)}: ${redactText(lastLine(parsed))}`
@@ -203,11 +230,12 @@ export async function judgeLabReads(parse, { repo, border, composePath, envFiles
       const why = ADDRESS.test(given) || given.startsWith('~') ? 'which is not a path in the app' : open(path)
       if (why !== null) {
         const section = service === null ? [setting] : ['services', service]
-        const line = locateLine(yaml.toString('utf8'), section, [given, setting])
+        const line = locateLine(yaml, section, [given, setting])
         const at = service === null ? setting : `services.${service}.${setting}`
         const where = `${shown(file)}${line === null ? '' : ` line ${line}`} (${at})`
         return { kind: 'refused', service, where, reason: `Docker Compose would read ${given}, ${why}. ${use}` }
       }
+      if (isOtherText(path)) return refusedText(path, `The file ${NOT_UTF8}`)
       if (fixed) absolute ??= shown(file)
       if (then === null) continue
       const next = { path, trail: [...trail, file] }
