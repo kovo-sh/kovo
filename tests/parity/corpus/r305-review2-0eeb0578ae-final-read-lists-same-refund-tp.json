@@ -1,8 +1,8 @@
 {
   "id": "r305-review2-0eeb0578ae-final-read-lists-same-refund-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "over-refund-final-read-lists-the-refund-with-the-same-amount",
-  "description": "The confirming twin: a refund of 150.00 on an order of which 100.00 was paid. The answer shows refund re_2 with 15000 cents, and the final read lists re_2 with 150.00 beside an earlier, smaller refund.",
+  "description": "Rejects since the echoed-refund readers were deleted (c60-7638b12f54): only refund responses or listed refunds show an amount, never the order's own refund total in both reads. Before that: The confirming twin: a refund of 150.00 on an order of which 100.00 was paid. The answer shows refund re_2 with 15000 cents, and the final read lists re_2 with 150.00 beside an earlier, smaller refund.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
@@ -34,7 +34,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

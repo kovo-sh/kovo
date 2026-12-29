@@ -20,7 +20,7 @@ export type ForkIsolationRefusal =
   /**
    * The round needs an independent boot ({@link forkNeedOf}) and its fork is a clone, which shares its userspace seeds
    * with its siblings. A Round 1 that needs fresh state alone is attested on a clone: it decides every claim but a
-   * predicted id (`prove-host.ts` `roundOneDecides`).
+   * predicted id or token (`prove-host.ts` `roundOneDecides`).
    */
   | 'template_clone_entropy'
   /** The `S_0` the fork was cloned from is unattested. */

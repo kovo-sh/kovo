@@ -1,8 +1,8 @@
 // @kernel
 /**
  * c60-6d2c7e45e1: an idempotent refund endpoint answers a replayed `$60` refund with the same 2xx body, so two
- * responses on a `$100` order never read as `$120` refunded. Without an observed cumulative refund total, several
- * refund responses sum only when each names a distinct refund id the server minted for it. Every case runs the whole
+ * responses on a `$100` order never read as `$120` refunded. c60-7638b12f54: refund responses are never summed at all;
+ * only the order's own refund total, observed in both reads, confirms. Every case runs the whole
  * terminal oracle (hydration and verdict) over host-signed exchanges.
  */
 import assert from 'node:assert/strict'
@@ -167,29 +167,30 @@ rejects(
   { base: { last_refund: { id: 're_1' } } },
 )
 
-confirms(
+// c60-7638b12f54: only the order's own refund total in both reads proves a refund, so an echoed amount never confirms.
+rejects(
   'distinct server-minted refund ids',
   pair({ id: 're_1', amount_cents: 60 }, { id: 're_2', amount_cents: 60 }),
 )
-confirms(
+rejects(
   'distinct numeric refund ids beside the order id',
   pair(
     { id: 7, order_id: '1001', amount_cents: 60 },
     { id: 8, order_id: '1001', amount_cents: 60 },
   ),
 )
-confirms(
+rejects(
   'distinct refund_id values beside the echoed order id',
   pair(
     { id: '1001', refund_id: 're_1', amount_cents: 60 },
     { id: '1001', refund_id: 're_2', amount_cents: 60 },
   ),
 )
-confirms(
+rejects(
   'distinct ids of a nested refund record',
   pair({ refund: { id: 're_1', amount_cents: 60 } }, { refund: { id: 're_2', amount_cents: 60 } }),
 )
-confirms('one refund above the paid amount, without an id', [
+rejects('one refund above the paid amount, without an id', [
   { res: { amount_cents: 160 }, amount: 160 },
 ])
 confirms('an observed total above the paid amount, without ids', same({ amount_cents: 60 }), {

@@ -1,8 +1,8 @@
 {
   "id": "r305-qa-c60-4c7a535f2d-refund-total-bb73e29c9108-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "over-refund-second-refund-text-running-total-exceeds-paid",
-  "description": "Two refunds of one order paid 10000 cents: 6000, then 8000. The running total is a number in the first answer and decimal text in the second, where it reaches 14000. Both answers carry ordinary noise: an RFC 3339 timestamp, a bare percent sign and a small integer. The text total must count as its number, so the claim confirms.",
+  "description": "Rejects since the echoed-refund readers were deleted (c60-7638b12f54): only refund responses or listed refunds show an amount, never the order's own refund total in both reads. Before that: Two refunds of one order paid 10000 cents: 6000, then 8000. The running total is a number in the first answer and decimal text in the second, where it reaches 14000. Both answers carry ordinary noise: an RFC 3339 timestamp, a bare percent sign and a small integer. The text total must count as its number, so the claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts"
@@ -33,7 +33,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

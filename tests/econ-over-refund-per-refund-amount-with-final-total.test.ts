@@ -1,7 +1,7 @@
 // @kernel
 /**
- * recall-a19104ea21: `refunded_amount` that repeats each refund's own amount caps nothing once the final read's total
- * equals the summed amounts; every other reading keeps it as a cumulative cap (c60-808531afcc).
+ * A response field `refunded_amount` may be a refund's own amount or a running total. c60-7638b12f54: neither is read. A
+ * total that only the final read shows may count earlier refunds, so it proves nothing without the baseline's.
  * Every case runs the whole terminal oracle (hydration and verdict) over host-signed exchanges.
  */
 import assert from 'node:assert/strict'
@@ -110,15 +110,18 @@ const own = (id: string, amount = 60): Record<string, unknown> => ({
 })
 const two = pair(own('re_1'), own('re_2'))
 const fin = (refunded_total_cents: number): Reads => ({ fin: { refunded_total_cents } })
+const both = (total: number): Reads => ({ base: { refunded_total_cents: 0 }, ...fin(total) })
 
-confirms('two distinct refunds the final total adds up', two, fin(120))
+confirms('two distinct refunds the total of both reads adds up', two, both(120))
+rejects('two distinct refunds a total of the final read alone adds up', two, fin(120))
 confirms(
   'two distinct refunds, only one repeating its own amount',
   pair(own('re_1'), { refund_id: 're_2', amount_cents: 60 }),
-  fin(120),
+  both(120),
 )
 
 rejects('a final total of one refund', two, fin(60))
+rejects('a total of one refund in both reads', two, both(60))
 rejects('no final total', two)
 rejects('a final total above the summed amounts', two, fin(180))
 rejects('a final total in another unit', two, fin(12000))

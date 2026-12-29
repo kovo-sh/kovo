@@ -61,8 +61,46 @@ const PAGES: Readonly<Record<string, unknown>> = {
   '/api/late': { id: 'late-object' },
 }
 
+/** SYNTHETIC ids no JSON body ever names: only a `Location`, a served path, or a page's links and forms do. */
+const MOVED = '70311'
+const MOVED_TOO = '5e0c2f4a-91b7-4d3e-8a66-0f1d2c3b4a59'
+const LINKED = '81422'
+const SUBMITTED = '9b3e77aa10c4'
+const BASED = '60233'
+const FOREIGN = '33019'
+const FOREIGN_TOO = '44128'
+const FOREIGN_MOVED = '55237'
+const REDIRECTS: Readonly<Record<string, string>> = {
+  '/go/first': `/items/${MOVED}/edit`,
+  '/go/second': `../items/${MOVED_TOO}/edit?tab=1`,
+  '/go/away': `http://elsewhere.test/items/${FOREIGN_MOVED}/edit`,
+}
+const HTML_PAGES: Readonly<Record<string, string>> = {
+  '/items': `<!doctype html><a href="/items/${LINKED}">one</a>
+    <form action="&#47;teams/${SUBMITTED}/edit" method="post"></form><a href="/items/:id">template</a>
+    <a href="http://elsewhere.test/items/${FOREIGN}">away</a>
+    <form action="//elsewhere.test/teams/${FOREIGN_TOO}/edit"></form><!-- <a href="/items/12345"> -->`,
+  '/based': `<base href="/teams/"><area href="${BASED}/edit">`,
+  '/based-away': `<base href="http://elsewhere.test/"><a href="/items/${FOREIGN}">away</a>`,
+  '/view': '<!doctype html><p>one shared page</p>',
+}
+
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url ?? '/', 'http://app.test')
+  const location = REDIRECTS[pathname]
+  if (location !== undefined) {
+    res.writeHead(302, { location, 'content-type': 'text/plain' })
+    return void res.end('moved')
+  }
+  const page = HTML_PAGES[pathname]
+  if (page !== undefined) {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    return void res.end(page)
+  }
+  if (pathname === '/gone/77401') {
+    res.writeHead(404, { 'content-type': 'text/html' })
+    return void res.end('<a href="/items/77402">none</a>')
+  }
   res.writeHead(200, { 'content-type': 'application/json' })
   res.end(JSON.stringify(PAGES[pathname] ?? { ok: true }))
 })
@@ -141,10 +179,12 @@ function run() {
     hop => adapter.recordHop(hop),
     transport,
   )
-  const get = async (path: string): Promise<string> => {
+  const get = async (path: string, status = 200): Promise<string> => {
     const round = { kind: 'no_round', reason: 'test' } as const
-    const res = await send('anonymous', { method: 'GET', url: `${origin}${path}`, round })
-    assert.equal(res.status, 200)
+    // One hop per exchange, as a prove-host hop goes out: a redirect answer is recorded itself, never its landing page.
+    const single = { method: 'GET', url: `${origin}${path}`, round, followRedirects: false }
+    const res = await send('anonymous', single)
+    assert.equal(res.status, status)
     return res.headers[EXCHANGE_ID_HEADER]!
   }
   /** Settle every family on the exchange a probe of its own drew. */
@@ -298,6 +338,52 @@ describe('the open work of one route', () => {
     const resumed = run()
     resumed.ledger.restore(read.surface)
     assert.deepEqual(resumed.open(), [BETA])
+  })
+})
+
+describe('an app that answers with pages and redirects', () => {
+  const VIEW_ALPHA = 'GET /view?alpha=:id'
+  const VIEW_BETA = 'GET /view?beta=:id'
+
+  /** Two selectors of one HTML route stay two rows, and each proof closes its own. */
+  async function assertSplit(s: ReturnType<typeof run>, first: string, second: string) {
+    await s.get(`/view?alpha=${first}`)
+    await s.get(`/view?beta=${second}`)
+    assert.deepEqual(s.open('/view'), [VIEW_ALPHA, VIEW_BETA])
+    await s.prove(`/view?alpha=${first}`)
+    assert.deepEqual(s.open('/view'), [VIEW_BETA], 'proving alpha closes alpha alone')
+    await s.prove(`/view?beta=${second}`)
+    assert.deepEqual(s.open('/view'), [])
+  }
+
+  it('keeps two parameters apart when only a redirect Location served their ids', async () => {
+    const s = run()
+    await s.get('/go/first', 302)
+    await s.get('/go/second', 302)
+    await assertSplit(s, MOVED, MOVED_TOO)
+  })
+
+  it('keeps two parameters apart when only a link and a form action served their ids', async () => {
+    const s = run()
+    await s.get('/items')
+    await assertSplit(s, LINKED, SUBMITTED)
+  })
+
+  it('reads a link through <base href>, and the path of a 2xx answer itself', async () => {
+    const s = run()
+    await s.get('/based')
+    await s.get('/api/things/20846')
+    await assertSplit(s, BASED, '20846')
+  })
+
+  it('never splits on an id another origin, a comment, a template or a refusal named', async () => {
+    const s = run()
+    await s.get('/go/away', 302)
+    for (const page of ['/items', '/based-away']) await s.get(page)
+    await s.get('/gone/77401', 404)
+    const unserved = [FOREIGN, FOREIGN_TOO, FOREIGN_MOVED, '12345', ':id', '77401', '77402']
+    for (const value of [...unserved, '2', 'active']) await s.get(`/view?alpha=${value}`)
+    assert.deepEqual(s.open('/view'), ['GET /view'])
   })
 })
 

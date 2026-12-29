@@ -68,8 +68,9 @@ for (const [name, answer] of Object.entries(ANSWERS)) {
   })
 }
 
-test('TP twin: one refund labelled in cents above the net paid amount still confirms', () => {
-  assert.equal(confirmed([10_000, 0], { amount_cents: 12_000 }, 18_000), true)
+test('FP: an amount the refund echoes never stands in for a paid amount that moved', () => {
+  assert.equal(confirmed([10_000, 0], { amount_cents: 12_000 }, 18_000), false)
+  assert.equal(confirmed([10_000, 10_000], { amount_cents: 12_000 }, 18_000), true, 'TP twin')
 })
 
 /** 80.00 back after 60.00, no amount in the answer; `shown` is what both reads show beside `refunded_cents`. */

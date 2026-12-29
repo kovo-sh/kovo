@@ -3,7 +3,8 @@
  * A mount is only what the app itself said: the base path of a spec it serves, or a redirect of its own that added one.
  * No prefix is guessed from the shape of the live paths, and no ledger record is re-keyed: only the open-work lists read this.
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
- * one only once the live target said it is not served as spelled.
+ * one only once the app said it is not served as spelled. The live target and each lab fork of it speak for the app, but
+ * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
  */
 import { isQueryVariant } from '../../core/coverage/operation-identity.ts'
 import type {
@@ -12,6 +13,7 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
@@ -34,20 +36,35 @@ export const isRedirect = (status: number): boolean =>
 const keepsMethod = (status: number, method: string): boolean =>
   isRedirect(status) && (!isStateChangingMethod(method) || status === 307 || status === 308)
 
-/** An answer the live target itself gave this session (never a lab fork's, nor one of an unknown universe). */
-const isLiveTarget = (a: SurfaceAnswer): boolean =>
-  a.phase === 'live' && a.universe.kind === 'canonical'
+/**
+ * The universe that gave an answer this session: the live target or one lab fork. `null` for an earlier session's answer and
+ * for one no tapped hop attests: neither pairs with anything.
+ */
+const witnessOf = (a: SurfaceAnswer): string | null =>
+  a.phase === 'live' && a.universe.kind !== 'unattested' ? exchangeUniverseIdOf(a.universe) : null
 
-/** Whether the live target answered with anything but `404`. */
+/** Whether the app, live or on a fork, answered with anything but `404`. */
 const isHit = (answers: readonly SurfaceAnswer[]): boolean =>
-  answers.some(a => isLiveTarget(a) && a.status !== 404)
+  answers.some(a => witnessOf(a) !== null && a.status !== 404)
+
+/** Whether one universe answered both on the spelling and, with anything but `404`, on its mounted twin. */
+function isObservedPair(
+  spelled: readonly SurfaceAnswer[],
+  mounted: readonly SurfaceAnswer[],
+): boolean {
+  const asked = new Set(spelled.map(witnessOf))
+  return mounted.some(a => {
+    const witness = witnessOf(a)
+    return witness !== null && a.status !== 404 && asked.has(witness)
+  })
+}
 
 const isBare = ({ dispatch, opId }: SurfaceOperation): boolean => dispatch === '' && opId === ''
 
 /**
- * The mounted operation the app redirects every request of `o` to (`/admin/users` -> `/en/admin/users`), once the live
- * target answered there with anything but `404`. `null` for a spelling nobody sent, one answered any other way even
- * once, and one whose redirect does more than add a mount: each stays its own row.
+ * The mounted operation the app redirects every request of `o` to (`/admin/users` -> `/en/admin/users`), once a
+ * universe that redirected it answered there with anything but `404`. `null` for a spelling nobody sent, one
+ * answered any other way even once, and one whose redirect does more than add a mount: each stays its own row.
  */
 function redirectedRecordOf(
   o: SurfaceOperationRecord,
@@ -55,7 +72,7 @@ function redirectedRecordOf(
 ): SurfaceOperationRecord | null {
   const { origin, operation } = o.identity
   const { method, template } = operation
-  if (!isBare(operation) || !o.answers.some(isLiveTarget)) return null
+  if (!isBare(operation)) return null
   const [target, ...others] = new Set(
     o.answers.map(a => (keepsMethod(a.status, method) ? a.locationTemplate : null)),
   )
@@ -64,7 +81,7 @@ function redirectedRecordOf(
   const to = surfaceOperationOf(method, target, 'template')
   if (to === null || !isMountRedirect(template, to.template)) return null
   const mounted = byKey.get(placeOf(origin, to.key))
-  return mounted !== undefined && isHit(mounted.answers) ? mounted : null
+  return mounted !== undefined && isObservedPair(o.answers, mounted.answers) ? mounted : null
 }
 
 /** Whether only source (or the repo's own spec) spells `o`, and no request with its method found a route there. */
@@ -81,8 +98,9 @@ const withCollection = (template: string): string[] =>
 
 /**
  * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling the app does
- * not serve as spelled, the one operation an observed mount of its origin joins it to, where the live target answered with
- * any method. `null`: it stands as spelled (no such operation, several, or no word yet that the path is not served there).
+ * not serve as spelled, the one operation an observed mount of its origin joins it to, where a universe that was asked
+ * for the spelling answered with any method. `null`: it stands as spelled (no such operation, several, or no word
+ * yet that the path is not served there).
  */
 export function mountedSpellingsOf(
   operations: readonly SurfaceOperationRecord[],
@@ -101,9 +119,8 @@ export function mountedSpellingsOf(
   }
   const answersOn = (origin: CanonicalOrigin, template: string): readonly SurfaceAnswer[] =>
     answersAt.get(placeOf(origin, template)) ?? []
-  /** The live target answered on `template`, and it and its collection only ever drew `404` or a redirect to `prefix`. */
+  /** `template` and its collection only ever drew `404` or a redirect to `prefix`, in any universe. */
   const isOnlyUnder = (origin: CanonicalOrigin, prefix: string, template: string): boolean =>
-    answersOn(origin, template).some(isLiveTarget) &&
     withCollection(template).every(path =>
       answersOn(origin, path).every(
         a =>
@@ -143,7 +160,10 @@ export function mountedSpellingsOf(
     }
     const [only, ...others] = matches.values()
     if (only === undefined || others.length > 0) return null
-    if (!isOnlyUnder(origin, only.prefix, operation.template)) return null
+    const { template } = operation
+    if (!isObservedPair(answersOn(origin, template), answersOn(origin, only.at.template)))
+      return null
+    if (!isOnlyUnder(origin, only.prefix, template)) return null
     return { operation: only.at, record: byKey.get(placeOf(origin, only.at.key)) ?? null }
   }
 }

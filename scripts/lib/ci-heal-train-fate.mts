@@ -5,7 +5,8 @@
  *
  * Landed means the heal branch landed on `origin/<branch>` past the failed head (`landedOnMain`, the one landing
  * primitive: own commits, revert-aware, or the train's MERGED record of that exact tip). Otherwise the train's ticket
- * for the heal branch decides: a live ticket (queued / in_flight, or `landed` on the train with the push not fetched
+ * for the heal branch decides, at whatever head it stands: the enqueue's formatting commit and the train's sibling
+ * rebase both move a ticket past the head that was handed over (2026-12-29). A live ticket (queued / in_flight, or `landed` on the train with the push not fetched
  * yet) is still in flight; any other state, or no ticket at all, is rejected and the run heals on. An unreadable queue
  * is a fault: no verdict, never a second dispatch over a heal that may still land.
  */
@@ -23,21 +24,15 @@ type Exec = (cmd: string, args: string[], opts?: { cwd: string; maxBuffer?: numb
 interface HandedAttempt {
   readonly outcome: string
   readonly stream?: unknown
-  readonly sha?: unknown
 }
 interface HandedRun {
   readonly attempts?: readonly HandedAttempt[]
-  readonly ownedFix?: { readonly status: string; readonly stream: string; readonly sha?: unknown }
-}
-
-/** One handed-off heal: its branch and (when recorded) the exact sha handed to the train. */
-interface Handoff {
-  readonly branch: string
-  readonly sha: string | null
+  readonly ownedFix?: { readonly status: string; readonly stream: string }
 }
 
 export interface TrainTicketFate {
   readonly branch: string
+  /** The head the train's ticket stands at now; null: no ticket. */
   readonly sha: string | null
   readonly state: string | null
   readonly status: string | null
@@ -58,20 +53,21 @@ const inTrain = (t: TrainTicketFate): boolean =>
 
 const shaOf = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null)
 
+/** The branch a heal of `rs` merged, if any, and every branch one handed to the train. */
 function handoffsOf(rs: HandedRun | undefined): {
-  merged: string | null
-  enqueued: Handoff[]
+  readonly merged: string | null
+  readonly enqueued: ReadonlySet<string>
 } {
   let merged: string | null = null
-  const enqueued: Handoff[] = []
-  const add = (outcome: string, stream: unknown, sha: unknown) => {
+  const enqueued = new Set<string>()
+  const add = (outcome: string, stream: unknown) => {
     if (typeof stream !== 'string' || !stream) return
     const branch = `agents/${stream}`
     if (outcome === 'merged' || outcome === HEAL_ALREADY_ON_MAIN) merged ??= branch
-    else if (outcome === 'enqueued') enqueued.push({ branch, sha: shaOf(sha) })
+    else if (outcome === 'enqueued') enqueued.add(branch)
   }
-  for (const a of rs?.attempts ?? []) add(a.outcome, a.stream, a.sha)
-  if (rs?.ownedFix) add(rs.ownedFix.status, rs.ownedFix.stream, rs.ownedFix.sha)
+  for (const a of rs?.attempts ?? []) add(a.outcome, a.stream)
+  if (rs?.ownedFix) add(rs.ownedFix.status, rs.ownedFix.stream)
   return { merged, enqueued }
 }
 
@@ -109,11 +105,11 @@ const landingRecordsOf = (entries: readonly QueueEntry[]): LandingRecord[] =>
       : [],
   )
 
-function ticketFor(entries: readonly QueueEntry[], h: Handoff): TrainTicketFate {
-  const mine = entries.filter(e => e?.branch === h.branch && (h.sha === null || e.sha === h.sha))
-  const e = mine.at(-1)
+/** The train holds one ticket per branch: the newest entry is the heal's, wherever its head moved since. */
+function ticketFor(entries: readonly QueueEntry[], branch: string): TrainTicketFate {
+  const e = entries.findLast(x => x?.branch === branch)
   const str = (v: unknown) => (typeof v === 'string' ? v : null)
-  return { branch: h.branch, sha: h.sha, state: str(e?.state), status: str(e?.status) }
+  return { branch, sha: shaOf(e?.sha), state: str(e?.state), status: str(e?.status) }
 }
 
 /**
@@ -135,7 +131,7 @@ export function healHandoffFate({
 }): HealHandoffFate {
   const { merged, enqueued } = handoffsOf(rs)
   if (merged) return { kind: 'landed', via: 'merged', branch: merged }
-  if (enqueued.length === 0) return { kind: 'none' }
+  if (enqueued.size === 0) return { kind: 'none' }
   // The train's own document, unbounded: it grows with every ticket, and past 8 MiB a cut read made every tick a fault.
   const read = readEntries(
     exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
@@ -143,7 +139,7 @@ export function healHandoffFate({
   if (typeof read === 'string') return { kind: 'fault', detail: read }
   if (SHA_RE.test(failedHead)) {
     const landingRecords = landingRecordsOf(read)
-    for (const b of new Set(enqueued.map(h => h.branch))) {
+    for (const b of enqueued) {
       let v: ReturnType<typeof landedOnMain>
       try {
         v = landedOnMain(
@@ -164,7 +160,7 @@ export function healHandoffFate({
       if (v.kind === 'landed') return { kind: 'landed', via: v.via, branch: b }
     }
   }
-  const tickets = enqueued.map(h => ticketFor(read, h))
+  const tickets = [...enqueued].map(b => ticketFor(read, b))
   const live = tickets.find(inTrain)
   return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
 }

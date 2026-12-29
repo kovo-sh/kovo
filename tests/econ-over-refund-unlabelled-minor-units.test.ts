@@ -2,8 +2,8 @@
 /**
  * c60-23d9a73d48: `over_refund` on a clean shop that shows an order in dollars and its refunds in cents, with no unit
  * label: 4.00 goes back on 100.00, and every number the wire shows is 100 and 400. The same bytes are a real over-refund
- * in a one-unit shop, so only amounts labelled in cents on both sides ever prove one. pmr-e49efb34cd8b: once they are, an
- * unrelated amount in cents (a fee) never blocks the proof. c60-c2a9b0e7b3: a line price is on the wire the same as a second
+ * in a one-unit shop, so only the order's own totals, labelled in cents in both reads, ever prove one. pmr-e49efb34cd8b: once they are, an
+ * unrelated amount in cents that both reads show (a fee) never blocks the proof. c60-c2a9b0e7b3: a line price is on the wire the same as a second
  * tender (`gift_card: { amount_cents }`), so it raises the paid ceiling, and only a refund above both confirms.
  */
 import assert from 'node:assert/strict'
@@ -118,7 +118,7 @@ const centsOf = (amount_cents: number): Sent => [
 ]
 const cents = centsOf(14_000)
 for (const [n, before, after, over] of [
-  ['a new processing fee', {}, fee, 14_000],
+  ['an unchanged processing fee', fee, fee, 17_000],
   ['an unchanged line price', line, line, 24_000],
 ] as const) {
   const base = { ...orderCents(0), ...before },
@@ -127,10 +127,15 @@ for (const [n, before, after, over] of [
     ...orderCents(over),
     ...after,
   })
-  yes(`${dollars} back beside ${n}, amount in cents`, { ...paidCents, ...before }, centsOf(over), {
-    ...paidCents,
-    ...after,
-  })
+  no(
+    `${dollars} echoed in cents beside ${n}, no total`,
+    { ...paidCents, ...before },
+    centsOf(over),
+    {
+      ...paidCents,
+      ...after,
+    },
+  )
   no(`$100 back beside ${n}`, base, plain(10_000), { ...orderCents(10_000), ...after })
   no(`$140 back beside ${n}, nothing labelled`, { ...order(0), ...before }, plain(140), {
     ...order(140),
@@ -141,12 +146,15 @@ no('$140 back beside an unchanged line price', { ...orderCents(0), ...line }, pl
   ...orderCents(14_000),
   ...line,
 })
-yes(
-  'a fee inside the refund response',
-  paidCents,
-  [[14_000, { ...cents[0]![1], ...fee }]],
-  paidCents,
-)
+// Stated limit (c60-7638b12f54, fail closed): an amount only the final read shows may be another tender, so the paid
+// ceiling moved and the total proves nothing.
+no('$140 back beside a new processing fee', orderCents(0), plain(14_000), {
+  ...orderCents(14_000),
+  ...fee,
+})
+const withFee: Sent = [[14_000, { ...cents[0]![1], ...fee }]]
+yes('a fee inside the refund response', orderCents(0), withFee, orderCents(14_000))
+no('a fee inside the refund response, no total', paidCents, withFee, paidCents)
 
 // The second refund of a fully refunded order was clamped to nothing; each answer shows the payment, not the refund.
 const twice = (sent: number, answer: (id: string) => Rec): Sent => [
@@ -172,8 +180,11 @@ for (const [n, answer] of Object.entries({
     payment: PAYMENT,
     data: { refund_id, amount_cents: 6000 },
   }),
-}))
-  yes(`two refunds that show their own amount in ${n}`, paidCents, twice(6000, answer), paidCents)
+})) {
+  const sent = twice(6000, answer)
+  yes(`two refunds that show their own amount in ${n}`, orderCents(0), sent, orderCents(12_000))
+  no(`two refunds that show their own amount in ${n}, no total`, paidCents, sent, paidCents)
+}
 
 // $60 went back before the window. One more refund counts together with it only through the order's own total in cents.
 const one = (amount_cents: number): Sent => [[amount_cents, { refund_id: 're_1', amount_cents }]]
@@ -186,12 +197,8 @@ no('$40 back after $60', orderCents(6000), one(4000), orderCents(10_000))
 no('$80 asked after $60, clamped to $40', orderCents(6000), one(8000), orderCents(10_000))
 no('$40 back after $60, sent twice, paid once', orderCents(6000), again(4000), orderCents(10_000))
 no('$80 back after $60, no total afterwards', orderCents(6000), one(8000), paidCents)
-no(
-  '$40 back after $60, a total it does not explain',
-  orderCents(6000),
-  one(4000),
-  orderCents(14_000),
-)
+// c60-7638b12f54: the order says 140.00 went back on 100.00 paid; what the answer echoes does not take that away.
+yes('$40 echoed after $60, a total of $140', orderCents(6000), one(4000), orderCents(14_000))
 no('$80 back after $60 of $160, paid shown net of refunds', orderCents(6000), one(8000), {
   paid_cents: 2000,
   refunded_cents: 14_000,
@@ -205,11 +212,11 @@ no(
   { ...paid, refunded_cents: 14_000 },
 )
 
-test('the corpus pins hold: the unlabelled refund rejects and refunds in cents confirm', () => {
+test('the corpus pins hold: the unlabelled refund and echoed cents reject, a total in cents confirms', () => {
   const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
   for (const [id, confirmed] of [
     ['r305-c60-23d9a73d48-unlabelled-minor-unit-refund-fp', false],
-    ['r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp', true],
+    ['r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp', false],
     ['r305-c60-23d9a73d48-prewindow-cents-refund-tp', true],
   ] as const) {
     const found = corpus.find(c => c.id === id)
