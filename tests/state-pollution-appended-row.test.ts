@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 import type { DbLinkCatalogFact, DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { withRowUniverses } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
+import { withRowUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   inlineKernelInputSnapshot,
@@ -140,7 +140,8 @@ function settledOf(o: BracketScenario) {
     KIS_INLINE_ONLY,
   )
   assert.ok(read.ok, JSON.stringify(read))
-  const snapshot: KernelInputSnapshotV1 = withRowUniverses(read.snapshot, () => CANONICAL_UNIVERSE)
+  const facts = read.snapshot.facts.map(f => withRowUniverse(f, () => CANONICAL_UNIVERSE))
+  const snapshot: KernelInputSnapshotV1 = { ...read.snapshot, facts }
   assert.equal(snapshot.failedStage, FRONTIER_CODE)
   return thinWireEffectOf(snapshot, WIRE_ONLY)
 }

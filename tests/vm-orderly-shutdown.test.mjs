@@ -19,12 +19,16 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { removeVm, startVm, stopVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
+import { shutdownWarning } from '../packages/cli/src/lab-shutdown-warning.mjs'
 import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
+import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const SCOPE = 'kovo-vm.scope'
 const POWEROFF = 'kovo-vm-poweroff.service'
+const DELAY = 'kovo-vm-delay.service'
 const LAB = 'kovo-lab-shop-1a2b'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const no = (stderr = '', code = 1) => ({ code, stdout: '', stderr })
@@ -53,7 +57,10 @@ function transientUnit(args) {
   return { name, properties }
 }
 
-function computer(t, { systemd = true, takesUnit = true } = {}) {
+/**
+ * `stopTime`: what systemd says it gives a user's services at a shutdown; `delays`: may a user delay a shutdown?
+ */
+function computer(t, { systemd = true, takesUnit = true, stopTime = '2min', delays = true } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-vm-off-'))
   const p = vmPaths(home)
   const [bin, guest] = [join(home, 'fake-bin'), join(home, 'guest')]
@@ -65,6 +72,7 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
     join(bin, 'docker'),
     `#!/bin/sh
 while [ "$1" = start ] && [ -e '${home}/hold' ]; do sleep 0.02; done
+while [ "$1" = compose ] && [ -e '${home}/hold-stop' ]; do sleep 0.02; done
 [ "$1" != compose ] || cp '${guest}/labs-to-start' '${guest}/run-labs-stopping' '${guest}/synced' '${home}/'
 exec '${bin}/docker.cjs' "$@"
 `,
@@ -166,12 +174,15 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
     const unit = transientUnit(args)
     if ('refused' in unit) return no(unit.refused)
     if (unit.name !== SCOPE && !world.takesUnit) return no('Call failed: Access denied')
+    // Type=notify: it is active only once its program said so, which here it can only do with the lock.
+    if (unit.properties.Type === 'notify' && !delays) return ok()
     units.set(unit.name, unit.properties)
     if (unit.name === SCOPE) qemu.cgroup = `/user@1000.service/app.slice/${SCOPE}`
     return ok()
   }
   const systemctl = args => {
     if (!systemd) return no('Failed to connect to bus')
+    if (args[0] === 'show') return ok(`${stopTime}\n`)
     if (args.includes('is-active')) return units.has(args.at(-1)) ? ok('active\n') : no('', 3)
     return ok()
   }
@@ -226,13 +237,60 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
   const save = list => writeFileSync(containersFile, JSON.stringify(list))
   save([])
   /** Run the stop command of the unit as systemd does: with the unit's environment only. */
-  const stopUnit = async unit => {
-    const [{ path, argv }] = unit.ExecStop
+  const runUnit = async (unit, [{ path, argv }]) => {
     const variables = Object.fromEntries(unit.Environment.map(line => line.split(/=(.*)/s, 2)))
-    return execute(path, argv.slice(1), { ...variables, FAKE_DOCKER: guest })
+    return execute(path, argv.slice(1), {
+      ...{ ...variables, FAKE_DOCKER: guest },
+      NOTIFY_SOCKET: '/run/user/1000/systemd/notify',
+    })
   }
+  const stopUnit = unit => runUnit(unit, unit.ExecStop)
+  // logind and systemd as the delay unit sees them.
+  const shim = (name, script) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  shim(
+    'systemd-inhibit',
+    `echo "lock: $1 $2" >>'${home}/delay'
+shift 4
+unset NOTIFY_SOCKET
+"$@"
+code=$?
+echo 'lock: let go' >>'${home}/delay'
+exit $code`,
+  )
+  shim('systemd-notify', `echo "ready: $1 $NOTIFY_SOCKET" >>'${home}/delay'`)
+  shim('busctl', `[ -e '${home}/shutdown-comes' ] && echo 'b true' || echo 'b false'`)
   return {
     ...{ home, p, world, units, containers, save, stopUnit },
+    /** What the delay unit did with its lock. */
+    delayLog: () => readFileSync(join(home, 'delay'), 'utf8').trim().split('\n'),
+    /**
+     * logind is told to shut down: it says so, and waits for the delay unit. `patience`: how long that is, in ms; then systemd ends
+     * the user's services. @returns {Promise<string[]>} what happened, in order
+     */
+    async delayedShutdown(patience) {
+      writeFileSync(log, '')
+      writeFileSync(join(guest, 'power-off'), guestPowerOff())
+      const unit = units.get(DELAY)
+      const delayed = runUnit(unit, unit.ExecStart)
+      await delay(300)
+      appendFileSync(log, 'a shutdown comes\n')
+      writeFileSync(join(home, 'shutdown-comes'), '')
+      const inTime = await Promise.race([
+        delayed.then(() => true),
+        delay(patience, false, { ref: false }),
+      ])
+      appendFileSync(log, inTime ? 'the shutdown begins\n' : 'the shutdown begins early\n')
+      const poweroff = units.get(POWEROFF)
+      if (qemu !== null) {
+        // By now the ssh server of the guest has stopped.
+        rmSync(join(guest, 'power-off'), { force: true })
+        await stopUnit(poweroff ?? unit)
+        if (qemu !== null) appendFileSync(log, 'power cut\n')
+      }
+      await delayed
+      return readFileSync(log, 'utf8').trim().split('\n')
+    },
     /** A file of the guest as it was when the first lab was told to stop. */
     atFirstStop: name => readFileSync(join(home, name), 'utf8').trim().split('\n'),
     leftInGuest: name => existsSync(join(guest, name)),
@@ -252,6 +310,11 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
     /** The guest is done with its list of containers to start. */
     async labsStarted() {
       for (let i = 0; i < 1_000 && existsSync(join(guest, 'labs-to-start')); i++) await delay(10)
+    },
+    /** While this is held, the guest does not get done with stopping its labs. @returns {() => void} lets go */
+    holdStop() {
+      writeFileSync(join(home, 'hold-stop'), '')
+      return () => rmSync(join(home, 'hold-stop'))
     },
     /** While this is held, `docker start` in the guest does not get done. @returns {() => void} lets go */
     holdLabs() {
@@ -424,6 +487,95 @@ test('when systemd does not take the unit the VM runs as before, and setup.log s
     pc.setupLog()[0],
     /power_off=failed vm=background reason="Call failed: Access denied"$/,
   )
+})
+
+// ---- A system that gives the user's services little time, such as Ubuntu 24.04
+
+test('a system that gives little time is delayed: the guest is off before the shutdown begins', async t => {
+  const pc = computer(t, { stopTime: '5s' })
+  await pc.start()
+  const unit = pc.units.get(DELAY)
+  assert.deepEqual([unit.BindsTo, unit.After, unit.Type], [[SCOPE], [SCOPE], 'notify'])
+  pc.save(LAB_AND_KOVO)
+  assert.deepEqual(await pc.delayedShutdown(30_000), [
+    'a shutdown comes',
+    ...IN_ORDER,
+    'the shutdown begins',
+  ])
+  assert.deepEqual(pc.delayLog(), [
+    'lock: --what=shutdown --mode=delay',
+    'ready: --ready /run/user/1000/systemd/notify',
+    'lock: let go',
+  ])
+  assert.equal(pc.asked().split('\n').filter(Boolean).length, 1)
+})
+
+test('when the delay is too short, systemd goes on waiting for the same power-off, and asks nobody twice', async t => {
+  const pc = computer(t, { stopTime: '5s' })
+  await pc.start()
+  pc.save(LAB_AND_KOVO)
+  const letGo = pc.holdStop()
+  const off = pc.delayedShutdown(1_500)
+  await delay(2_500)
+  letGo()
+  assert.deepEqual(await off, ['a shutdown comes', 'the shutdown begins early', ...IN_ORDER])
+  assert.equal(pc.asked().split('\n').filter(Boolean).length, 1)
+})
+
+test('a system that gives as much time as systemd does, or does not say, is not delayed', async t => {
+  for (const stopTime of ['2min', '2min 30s', '1h', 'infinity', '']) {
+    const pc = computer(t, { stopTime })
+    await pc.start()
+    assert.ok(pc.units.has(POWEROFF) && !pc.units.has(DELAY), stopTime)
+  }
+  const pc = computer(t, { stopTime: '1min 30s' })
+  await pc.start()
+  assert.ok(pc.units.has(DELAY))
+})
+
+test('a system that lets no user delay a shutdown: the VM runs as before, and setup.log says why', async t => {
+  const pc = computer(t, { stopTime: '5s', delays: false })
+  await pc.start()
+  assert.match(pc.setupLog()[0], /shutdown_delay=failed .*did not start kovo-vm-delay\.service/)
+  pc.save(LAB_AND_KOVO)
+  assert.deepEqual(await pc.shutdown(), IN_ORDER)
+})
+
+test('there the user hears once to run kovo down first, and only when a lab with data runs', async t => {
+  const said = async ({
+    stopTime = '5s',
+    delays = false,
+    volumes = 'shop_db\n',
+    vm = true,
+    calls = 1,
+  }) => {
+    const homedir = mkdtempSync(join(tmpdir(), 'kovo-vm-told-'))
+    t.after(() => rmSync(homedir, { recursive: true, force: true }))
+    const home = join(homedir, '.kovo')
+    const runtime = vm ? { setting: 'vm', engine: 'vm' } : { setting: 'native', engine: 'native' }
+    saveSetupState(home, { ...initialSetupState(0), runtime })
+    const ctx = createContext({
+      ...{ homedir, platform: 'linux', env: {} },
+      runner: async (cmd, args) => {
+        if (cmd === 'id') return ok('1000\n')
+        if (args[0] === 'show') return ok(`${stopTime}\n`)
+        assert.deepEqual(args, ['--user', 'is-active', DELAY])
+        return delays ? ok('active\n') : no('', 3)
+      },
+    })
+    const engine = { docker: async () => ok(volumes) }
+    const all = []
+    for (let i = 0; i < calls; i++) all.push(...(await shutdownWarning(ctx, engine, home, LAB)))
+    return all
+  }
+  const [warning, ...more] = await said({ calls: 3 })
+  assert.deepEqual(more, [])
+  assert.match(warning.message, /gives Kovo only 5 seconds to stop/)
+  assert.match(warning.message, /run `kovo down` before you shut down or restart this computer\.$/)
+  assert.deepEqual(await said({ stopTime: '2min' }), [])
+  assert.deepEqual(await said({ delays: true }), [])
+  assert.deepEqual(await said({ volumes: '' }), [])
+  assert.deepEqual(await said({ vm: false }), [])
 })
 
 test('without systemd nothing changes: the VM starts, and nothing asks for a unit', async t => {

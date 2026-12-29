@@ -155,6 +155,7 @@ function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
         twins: ['atomic-transaction'],
       }
     case 'query_differential':
+    case 'field_scope_rls':
       return unmapped('defect')
     default:
       return assertNever(c)

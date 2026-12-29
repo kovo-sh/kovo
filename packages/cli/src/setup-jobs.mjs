@@ -18,6 +18,7 @@ import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts
 import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
+import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
@@ -25,7 +26,7 @@ import { removeOlderImages } from './older-images.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
-import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
+import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
@@ -334,10 +335,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   switch (task.kind) {
     case 'lab_boot': {
       forgetStanding(home, task.repo)
-      if (serverOutdated(ctx, home)) {
+      // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
+      const off = await offSinceDown(ctx, home)
+      if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))
-        const moving = () => say('moving Kovo to the server image this CLI pins', null)
+        const moving = () => say(off ? 'starting Kovo again, which `kovo down` stopped' : 'moving Kovo to the server image this CLI pins', null)
         moving()
         const local = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
         const moved = await enableLocalLabAnswering(local, home, deps)
@@ -370,7 +373,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         fetch: (url, init) => fetch(url, init),
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
-      return booted
+      return withShutdownWarning(ctx, home, task.repo, deps, booted)
     }
     case 'lab_restore': {
       const restored = await deps.labRestore(ctx, {
@@ -382,7 +385,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         onProgress,
         fetch: (url, init) => fetch(url, init),
       })
-      return withHostPorts(ctx, home, task.repo, deps, restored)
+      return withShutdownWarning(ctx, home, task.repo, deps, await withHostPorts(ctx, home, task.repo, deps, restored))
     }
     case 'runtime': {
       onProgress({ label: 'preparing the sandbox', step: 1, total: RUNTIME_STEPS })
@@ -512,6 +515,25 @@ async function withHostPorts(ctx, home, repo, deps, result) {
   const forwarded = hostPorts.kind === 'ports' ? hostPorts.ports.filter(p => p.kind === 'forwarded').map(p => p.port) : []
   recordLabHostPorts(home, labProjectName(repo), forwarded)
   return { ...result, hostPorts }
+}
+
+/**
+ * A lab that runs, with what the user has to know about a shutdown of this computer. Not a part of how the lab stands
+ * (`recordStanding`): it is said once.
+ * @template {{ kind: string }} R @param {JobCtx} ctx @param {string} home @param {string} repo @param {JobDeps} deps @param {R} result
+ * @returns {Promise<R>}
+ */
+async function withShutdownWarning(ctx, home, repo, deps, result) {
+  if (result.kind !== 'ready' || !('warnings' in result)) return result
+  try {
+    const more = await shutdownWarning(ctx, deps.labEngine(ctx, home), home, labProjectName(repo))
+    return more.length === 0 ? result : { ...result, warnings: [.../** @type {object[]} */ (result.warnings), ...more] }
+  } catch (error) {
+    // The lab runs, whatever this computer says about its shutdown.
+    const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
+    appendSetupLog(home, `short_shutdown=error reason=${JSON.stringify(reason)}`)
+    return result
+  }
 }
 
 /** Production job spawner: this module as a detached process with the caller's environment. */

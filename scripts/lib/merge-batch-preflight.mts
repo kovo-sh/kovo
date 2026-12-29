@@ -143,7 +143,7 @@ export function createPreflight(d: {
         }
         const review = reviewOutcome(
           await timing.timeAsync(timing.shared, 'preflight_review', () =>
-            kernelReview({ repo, worktree: wt, base: pre, branch: b.name }),
+            kernelReview({ repo, worktree: wt, base: pre, branch: b.name, stop: null }),
           ),
         )
         if (review.kind !== 'pass') {

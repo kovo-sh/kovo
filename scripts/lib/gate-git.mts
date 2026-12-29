@@ -38,13 +38,14 @@ function describeGitFailure(err: unknown): string {
   return typeof e.message === 'string' && e.message ? e.message : String(err)
 }
 
-/** Verdict-bearing git read: full stdout or `GateGitReadError`. */
-export function gateGitRead(rootDir: string, args: readonly string[]): string {
+/** Verdict-bearing git read: full stdout or `GateGitReadError`. `input` is what git reads on stdin. */
+export function gateGitRead(rootDir: string, args: readonly string[], input = ''): string {
   try {
     return execFileSync('git', args, {
       cwd: rootDir,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input,
+      stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: GATE_GIT_MAX_BUFFER_BYTES,
     })
   } catch (err) {
@@ -63,6 +64,22 @@ export function gateGitProbe(
     if (err instanceof GateGitReadError) return { ok: false, stdout: '' }
     throw err
   }
+}
+
+/**
+ * The full commit sha behind each of `shas` (hex object names), read by one `git cat-file --batch-check`. A sha that is
+ * missing, ambiguous or not a commit has no entry.
+ */
+export function gateGitCommits(rootDir: string, shas: Iterable<string>): Map<string, string> {
+  const asked = [...new Set(shas)]
+  if (asked.length === 0) return new Map()
+  const args = ['cat-file', '--batch-check=%(objectname)']
+  const lines = gateGitRead(rootDir, args, asked.map(s => `${s}^{commit}\n`).join('')).split('\n')
+  if (lines.length !== asked.length + 1)
+    throw new GateGitReadError(args, `${lines.length - 1} answers for ${asked.length} objects`)
+  return new Map(
+    asked.flatMap((sha, i) => (/^[0-9a-f]+$/.test(lines[i]!) ? [[sha, lines[i]!] as const] : [])),
+  )
 }
 
 /** Runs a gate CLI body; a `GateGitReadError` becomes a clear FAIL line + `GATE_GIT_READ_FAILED_EXIT`. */

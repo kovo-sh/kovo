@@ -45,13 +45,34 @@ interface Unanswered {
 }
 const UNANSWERED: Unanswered = { kind: 'unanswered' }
 
-/** Where a place comes from: the page made that very request, the app was asked, or nobody knows and both are sent. */
+/**
+ * Where a place comes from: the page made that very request, the app was asked, the operator declared the token and it goes
+ * everywhere, or nobody knows and both are sent.
+ */
 export interface KnownPlace {
   readonly place: CredentialPlace
-  readonly from: 'page' | 'app' | 'nowhere'
+  readonly from: 'page' | 'app' | 'declared' | 'nowhere'
 }
 
 const UNKNOWN_PLACE: KnownPlace = { place: 'both', from: 'nowhere' }
+const DECLARED_PLACE: KnownPlace = { place: 'both', from: 'declared' }
+
+/**
+ * Whether a refusal of a request sent this way is worth asking the app about. What the page did or the operator said stands;
+ * what the app said may be of the pages beside this one, so a page that refuses it is asked about by itself.
+ */
+export function mayAskAfter({ from }: KnownPlace): boolean {
+  switch (from) {
+    case 'page':
+    case 'declared':
+      return false
+    case 'app':
+    case 'nowhere':
+      return true
+    default:
+      return assertNever(from)
+  }
+}
 
 /** What the app takes on one path, as its reads showed. */
 type AskedUse = Omit<CredentialUse, 'method'>
@@ -189,7 +210,7 @@ export class CredentialPlaces {
 
   /** What a `method` request of `persona` to `url` carries. */
   at(runKey: string, persona: ResolvedPersona, method: string, url: URL): KnownPlace {
-    if (!sendsOwnToken(persona)) return UNKNOWN_PLACE
+    if (!sendsOwnToken(persona)) return DECLARED_PLACE
     const learned = this.#byRun.get(runKey)?.get(persona.id)?.uses.values() ?? []
     return placeAt(method, url, pageUses(persona), [...learned])
   }
@@ -198,6 +219,7 @@ export class CredentialPlaces {
    * Ask the app once per page and sign-in; whoever is refused there meanwhile waits for the same answer, until its own
    * `deadline`. The question runs in the hold of the request that asks it, so when that one is gone, the next that waits
    * asks: one question at a time, and none once nobody is left. Only the one that asks gets the error of its question.
+   * Nothing is asked or remembered where the operator declared the token: {@link at} would not follow the answer.
    */
   async learn(
     at: { readonly runKey: string; readonly persona: ResolvedPersona; readonly url: URL },
@@ -205,6 +227,7 @@ export class CredentialPlaces {
     deadline: AbortSignal,
     ask: () => Promise<LearnedPlace | AskerGone>,
   ): Promise<LearnedPlace | Unanswered> {
+    if (!sendsOwnToken(at.persona)) return { kind: 'undecided', answers: [] }
     const { uses, asked } = this.#of(at.runKey, at.persona.id)
     const key = pageKey(at.url)
     for (;;) {

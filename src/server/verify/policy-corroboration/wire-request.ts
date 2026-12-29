@@ -214,11 +214,11 @@ export function graphqlDocumentsOf(f: KisFact): readonly string[] | null {
 }
 
 /** The request names no object at all: no path id, and no decoded argument (a GraphQL inline literal is one). */
-export function namesNoObject(f: KisFact): boolean {
+export const namesNoObject: (f: KisFact) => boolean = perFact(f => {
   const decoded = decodedRequestOf(f)
   const args = objectArgsOf(f, decoded)
   return decoded.argSlots.length === 0 && args !== null && Object.keys(args).length === 0
-}
+})
 
 /** Percent-decoded text (a malformed escape stays verbatim: it is still the recorded value). */
 function percentDecoded(text: string): string {

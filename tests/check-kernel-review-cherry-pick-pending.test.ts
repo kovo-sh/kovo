@@ -18,9 +18,13 @@ const PENDING = `Post-review: pending ${ID}`
 /**
  * `main` lands branch `kernel` (kernel commit, then a test commit) after `release/v1` was cut. `marker` says where the
  * pending trailer sits: on the merge, on the empty commit the dispatcher adds on top of the branch, or on that commit
- * when the branch lands as a fast-forward.
+ * when the branch lands as a fast-forward. `beforeCut` adds commits to `main` that the release branch starts with.
  */
-function fixture(t: TestContext, marker: 'merge' | 'branch-tip' | 'fast-forward') {
+function fixture(
+  t: TestContext,
+  marker: 'merge' | 'branch-tip' | 'fast-forward',
+  beforeCut: (git: (...args: string[]) => string) => void = () => {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-r305-picked-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const [repo, release] = [join(dir, 'repo'), join(dir, 'release')]
@@ -48,6 +52,7 @@ function fixture(t: TestContext, marker: 'merge' | 'branch-tip' | 'fast-forward'
   }
   git('init', '-q', '-b', 'main')
   commit('README.md', 'init')
+  beforeCut(git)
   git('worktree', 'add', '-q', '-b', 'release/v1', release)
   const unrelated = commit('docs.md', 'docs')
   git('checkout', '-q', '-b', 'kernel')
@@ -141,4 +146,14 @@ test('a landing git cannot bound blocks a branch with picks and names the reason
   const { code, open } = f.check()
   assert.equal(code, 1)
   assert.match(open[0]!.closeFailures.join(), /cannot rule out a cherry-pick.*fast-forward landing/)
+})
+
+test('picks made on main before the cut are not traced', t => {
+  const f = fixture(t, 'fast-forward', git => {
+    for (const source of ['f'.repeat(40), git('rev-parse', 'HEAD')])
+      git('commit', '-q', '--allow-empty', '-m', `old\n\n(cherry picked from commit ${source})`)
+  })
+  assert.deepEqual([f.check().code, f.check().open], [0, []])
+  f.pick(f.kernel)
+  assert.deepEqual([f.check().code, f.check().open.length], [1, 1], 'a pick after the cut is')
 })

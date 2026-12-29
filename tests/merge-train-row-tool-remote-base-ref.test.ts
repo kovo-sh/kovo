@@ -5,7 +5,8 @@
  * snapshot the remote job script pins: a raised shrink-only baseline returns the check's real verdict (exit 1), a
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
- * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route.
+ * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, and one whose landing
+ * check is stopped ends on its node.
  *
  * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
  * keeps only its prunes, and a raised count or a new key is the batch's growth. A carried copy that is not JSON is a
@@ -17,10 +18,20 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-generated-reset.mts'
 import {
@@ -31,6 +42,10 @@ import {
 } from '../scripts/lib/ratchet-regen-fence.mts'
 import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
+import {
+  runTrainChild,
+  TRAIN_CHILD_KILL_AFTER_MS,
+} from '../scripts/lib/merge-train-kernel-review-child.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
@@ -160,33 +175,68 @@ function sandbox(t: TestContext, tipCount: number) {
     return { out, stderr: r.stderr }
   }
   /** The Docker suite runner over the same route, on the pool of `nodes`; `cmd` stands in for its script. */
-  const suite = (nodes: readonly string[], cmd: string) => {
+  const suiteRun = (nodes: readonly string[], cmd: string) => {
     const pool = nodes.map(name => ({ name, repoDir: remote }))
-    const argv = ['--root', local, '--images', 'x', '--test', 'tests/x.test.ts']
-    const r = spawnSync(
-      process.execPath,
-      [join(ROOT, 'scripts/lib/merge-docker-suite.mts'), ...argv],
-      {
-        cwd: local,
-        env: {
-          ...env,
-          KOVO_COMPUTE_POOL: JSON.stringify({
-            nodes: [{ name: 'local', disabled: true }, ...pool],
-          }),
-          KOVO_POOL_PROBE_FIXTURE: probeFixture({
-            local: null,
-            ...Object.fromEntries(nodes.map(name => [name, IDLE_PROBE])),
-          }),
-          KOVO_MERGE_DOCKER_SUITE_CMD: JSON.stringify(['sh', '-c', cmd]),
-        },
-        encoding: 'utf8',
+    const args = ['--root', local, '--images', 'x', '--test', 'tests/x.test.ts']
+    return {
+      argv: [process.execPath, join(ROOT, 'scripts/lib/merge-docker-suite.mts'), ...args],
+      cwd: local,
+      env: {
+        ...env,
+        KOVO_COMPUTE_POOL: JSON.stringify({
+          nodes: [{ name: 'local', disabled: true }, ...pool],
+        }),
+        KOVO_POOL_PROBE_FIXTURE: probeFixture({
+          local: null,
+          ...Object.fromEntries(nodes.map(name => [name, IDLE_PROBE])),
+        }),
+        KOVO_MERGE_DOCKER_SUITE_CMD: JSON.stringify(['sh', '-c', cmd]),
       },
-    )
+    }
+  }
+  const suite = (nodes: readonly string[], cmd: string) => {
+    const { argv, cwd, env } = suiteRun(nodes, cmd)
+    const r = spawnSync(argv[0]!, argv.slice(1), { cwd, env, encoding: 'utf8' })
     const ranOn = [...r.stderr.matchAll(/^POST_JOB_OFFLOAD host=(\S+) /gm)].map(m => m[1])
     return { status: r.status, stderr: r.stderr, ranOn }
   }
-  return { run, suite, mainSha }
+  return { dir, run, suite, suiteRun, mainSha }
 }
+
+test('a stopped landing check ends its suite on the node, with the pool run that waits for it', async t => {
+  const { dir, suiteRun } = sandbox(t, 1)
+  const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
+  // The suite's own cleanup runs: it is told to end, not cut off with the transport.
+  const suite = `trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wait`
+  const ctl = new AbortController()
+  const lines: string[] = []
+  const call = suiteRun([NODE], suite)
+  const say = (line: string) => void lines.push(line)
+  // The landing shell outlives its suite runner, as it does while another suite runs.
+  const argv = ['bash', '-c', '"$@"; exec sleep 1000', 'landing', ...call.argv]
+  const run = runTrainChild({ ...call, argv, say, stop: ctl.signal })
+  for (let i = 0; i < 400 && !existsSync(pids); i++) await delay(25)
+  await delay(50) // the pids are written whole
+  assert.ok(existsSync(pids), lines.join('\n'))
+  const started = readFileSync(pids, 'utf8').trim().split(' ').map(Number)
+  const alive = (pid: number) => existsSync(`/proc/${pid}`)
+  assert.deepEqual(started.map(alive), [true, true], lines.join('\n'))
+  // The suite runner reads the pool run's output; it dies on the same SIGTERM, often before the pool run looks at its own.
+  const [runner] = readdirSync('/proc').filter(pid => {
+    if (!/^\d+$/.test(pid) || !existsSync(`/proc/${pid}/cmdline`)) return false
+    const [exe, script, , root] = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+    return exe === call.argv[0] && script === call.argv[1] && root === call.cwd
+  })
+  process.kill(Number(runner), 'SIGKILL')
+  while (alive(Number(runner))) await delay(1)
+  const at = Date.now()
+  ctl.abort()
+  await assert.rejects(run, { name: 'AbortError' })
+  assert.ok(Date.now() - at < TRAIN_CHILD_KILL_AFTER_MS, 'ended by SIGTERM, before SIGKILL was due')
+  assert.equal(readFileSync(ended, 'utf8'), 'yes\n')
+  assert.deepEqual(started.map(alive), [false, false])
+  assert.ok(!lines.some(l => l.startsWith('merge-docker-suite: ')), lines.join('\n'))
+})
 
 test('a Docker suite that timed out on its node runs once more on another; with no other node it is no verdict', t => {
   const { suite } = sandbox(t, 1)

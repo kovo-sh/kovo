@@ -1,14 +1,16 @@
 // Adapt the CLI host context to each platform's runtime ports.
+import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
 import { resolveHome } from '../rpc.mjs'
-import { selectedLinuxEngine } from '../setup-state.mjs'
+import { recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { CliError } from '../util.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
+import { clearMachineOff, isMarkedOff } from './own-machine.mjs'
 import * as windows from './windows.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
@@ -60,8 +62,23 @@ function hostFor(ctx, interactive) {
   }
 }
 
-/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+/**
+ * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`).
+ * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ */
 export function runtimeFor(ctx, interactive) {
+  const runtime = systemRuntime(ctx, interactive)
+  /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
+  const starting = start => /** @type {F} */ (async () => {
+    const result = await start()
+    if (result.kind === 'ready') clearMachineOff(ctx)
+    return result
+  })
+  return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
+}
+
+/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
   switch (ctx.platform) {
@@ -155,6 +172,62 @@ export function stopLinuxVm(ctx) {
 }
 
 /**
+ * Stop the machine Kovo's own Docker runs in, in order, and keep it (`kovo down`). Whether it may stop is the caller's to know
+ * (`../sandbox-stop.mjs`).
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function stopMachine(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux': {
+      const stopped = await stopLinuxVm(ctx)
+      return stopped.kind === 'failed' ? stopped : { kind: 'stopped' }
+    }
+    case 'darwin':
+      return macos.stop({ ...host, homedir })
+    case 'win32':
+      return windows.stop({ ...host, homedir, arch: arch() })
+    default:
+      throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
+  }
+}
+
+/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean>} */
+async function machineRuns(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return ['running', 'degraded'].includes((await linuxVmStatus(ctx)).kind)
+    case 'darwin':
+      return macos.vmRuns({ ...host, homedir })
+    case 'win32':
+      return windows.distroRuns({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
+export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
+
+/** Does the stack of this home run in Kovo's machine? The same choice as `engineRuntime` (`../stack-engine.mjs`) makes. */
+function inMachine(ctx, home) {
+  if (onSystemDocker(ctx, home)) return false
+  if (ctx.platform !== 'linux') return true
+  const sandbox = recordedSandbox(resolveHome(ctx), 0)
+  return sandbox.kind === 'recorded' && sandbox.engine === 'vm'
+}
+
+/**
+ * Is the stack of this Kovo home off because `kovo down` stopped the machine it runs in, and nothing has started that since? It
+ * starts nothing. The mark is the user's, not the home's: a home on another Docker may run while the machine is off.
+ * @param {string} home
+ */
+export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(ctx, home) && !(await machineRuns(ctx))
+
+/**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
  * install uses again.
  * @returns {Promise<{ kind: 'stopped', packages?: import('./linux.mjs').KeptPackage[] } | { kind: 'failed', reason: string }>}
@@ -167,7 +240,7 @@ export async function retireSandbox(ctx) {
     case 'linux':
       return retireLinux(ctx)
     case 'darwin':
-      return macos.retire({ ...host, homedir })
+      return macos.stop({ ...host, homedir })
     case 'win32':
       return windows.retire({ ...host, homedir, arch: arch() })
     default:

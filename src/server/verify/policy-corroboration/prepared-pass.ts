@@ -184,6 +184,7 @@ export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
             denials: sealedCase.doc.observedDenials.length,
             identityReads: sealedCase.doc.actorIdentity.length,
             ownerReads: sealedCase.doc.ownerIdentity.length,
+            suspectedGrants: sealedCase.doc.suspectedGrants.length,
           },
           brief,
           review: { kind: 'sealed_effect', probe },

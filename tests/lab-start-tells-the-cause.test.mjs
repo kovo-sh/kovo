@@ -385,6 +385,72 @@ test('so is one that has the label of an account as its value', () => {
   assert.deepEqual(notes, [])
 })
 
+/** An account of an app whose first page has everything about it in one text; `also`: other texts there, equal for all. */
+const onPage = (handle, privilege, text, also = [], tenantRef = 'acme') => ({
+  ...answer(handle, tenantRef, privilege, [null, text, true], ...also.map(more => [null, more])),
+})
+
+test('name, role and company in one text: each account shows its own label, so nothing is said', () => {
+  for (const [admin, member] of [
+    [
+      ['admin-acme', 'admin-acme (admin, Acme)'],
+      ['member-acme', 'member-acme (member, Acme)'],
+    ],
+    [
+      ['ada', 'Ada Miller (Admin, Acme)'],
+      ['bob', 'Bob Stone (Member, Acme)'],
+    ],
+    [
+      ['admin', 'admin (admin)'],
+      ['member', 'member (member)'],
+    ],
+    [
+      ['ada', 'ada, admin'],
+      ['bob', 'bob, member'],
+    ],
+  ]) {
+    const { notes, fixes } = report([
+      onPage(admin[0], 'admin', admin[1], ['Orders']),
+      onPage(member[0], 'member', member[1], ['Orders']),
+    ])
+    assert.deepEqual([notes, fixes], [[], []], admin[1])
+  }
+  const tenants = [
+    onPage('ada', 'member', 'ada (member, Acme)'),
+    onPage('bob', 'member', 'bob (member, Globex)', [], 'globex'),
+  ]
+  assert.deepEqual(report(tenants).notes, [])
+})
+
+test('a text that does not show the label the account was added with is still warned about', () => {
+  for (const [admin, member, also] of [
+    // The test data made both members.
+    ['admin-acme (member, Acme)', 'member-acme (member, Acme)'],
+    // The label is in the name of the account only.
+    ['Hi admin-acme', 'Hi member-acme'],
+    // Swapped.
+    ['admin-acme (member)', 'member-acme (admin)'],
+    // A display name with the label in it, beside the role that both have.
+    ['Acme Admin <admin-acme>', 'Acme Member <member-acme>', ['member']],
+  ]) {
+    const { notes } = report([
+      onPage('admin-acme', 'admin', admin, also),
+      onPage('member-acme', 'member', member, also),
+    ])
+    assert.match(notes[0] ?? '', SAME, admin)
+  }
+  // Only those that do not show it are named.
+  const { notes } = report([
+    onPage('ada', 'admin', 'ada (admin)'),
+    onPage('bob', 'member', 'bob (member)'),
+    onPage('cy', 'admin', 'cy (member)'),
+  ])
+  assert.match(
+    notes[0],
+    /^bob \(added as acme, member\) and cy \(added as acme, admin\) get the same/,
+  )
+})
+
 test('two ordinary users of an app without tenants are no fault', () => {
   const as = (handle, tenant) =>
     answer(handle, tenant, 'member', ['id', `u-${handle}`, true], ['role', 'USER'])

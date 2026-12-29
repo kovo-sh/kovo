@@ -42,7 +42,8 @@ import {
   streamOfBranch,
 } from './main-landing-bus.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
-import { assertNever } from './merge-infra-verdict.mts'
+import { assertNever, exitStatus } from './merge-infra-verdict.mts'
+import { runTrainChild } from './merge-train-kernel-review-child.mts'
 import { mergeLogFileName } from './merge-log-clock.mts'
 import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
 import {
@@ -85,6 +86,8 @@ export interface LandingCheckRequest {
   integration: boolean
   /** merge-batch state dir; the early Layer-1 run logs under `<stateDir>/merge-logs`. */
   stateDir: string
+  /** The tip can no longer land: end the lanes (null: they run to their end). */
+  stop: AbortSignal | null
 }
 
 /**
@@ -304,9 +307,12 @@ echo OK`
  * boundary fidelity lane (fail-closed on a Docker host with a fresh image; notice-only otherwise) and, for an
  * integration promotion (`integration`, or a `refs` entry matching `agents/c*-cutover`) touching engine/budgets,
  * the early Layer-1 flip gate. Resolves `{ ok, reason }`; any lane failure or a broken lane loader is `ok: false`.
+ * An aborted `stop` ends every process of the lanes, on the pool nodes too (`runTrainChild`), and rejects: a stopped lane
+ * is no verdict, so nothing about it is logged or kept.
  */
 export async function runLandingChecks(req: LandingCheckRequest): Promise<LandingCheckResult> {
-  const { repo, baseSha, tipSha, refs, integration, stateDir } = req
+  const { repo, baseSha, tipSha, refs, integration, stateDir, stop } = req
+  stop?.throwIfAborted()
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-landing-'))
   rmSync(wt, { recursive: true, force: true })
   const added = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
@@ -322,7 +328,8 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       if (existsSync(src) && existsSync(dirname(join(wt, rel))) && !existsSync(join(wt, rel)))
         symlinkSync(realpathSync(src), join(wt, rel))
     }
-    const args = [
+    const argv = [
+      'bash',
       '-c',
       LANDING_SH,
       'merge-batch-landing',
@@ -334,34 +341,27 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       integration ? '1' : '0',
       ...refs,
     ]
-    const { code, out, log } = await new Promise<{ code: number; out: string; log: string }>(
-      done => {
-        let buf = ''
-        let log = ''
-        const child = spawn('bash', args, {
-          cwd: wt,
-          env: ensureKovoTmpEnv({
-            ...process.env,
-            STATE_DIR: stateDir,
-            LOCAL_GATE_DISABLED: layer1LocalDisabled() ? '1' : '0',
-          }),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-        child.stdout.setEncoding('utf8').on('data', (d: string) => {
-          buf += d
-          log += d
-        })
-        child.stderr.setEncoding('utf8').on('data', (d: string) => {
-          process.stderr.write(d)
-          log += d
-        })
-        child.on('error', err =>
-          done({ code: 127, out: `BROKEN could not start: ${err.message}`, log }),
-        )
-        child.on('close', c => done({ code: c ?? 1, out: buf, log }))
+    let log = ''
+    const { exit, stdout } = await runTrainChild({
+      argv,
+      cwd: wt,
+      env: {
+        ...process.env,
+        STATE_DIR: stateDir,
+        LOCAL_GATE_DISABLED: layer1LocalDisabled() ? '1' : '0',
       },
-    )
-    const last = out.trim().split('\n').pop() || ''
+      say: line => {
+        process.stderr.write(`${line}\n`)
+        log += `${line}\n`
+      },
+      stop,
+    })
+    log += stdout
+    const code = exitStatus(exit)
+    const last =
+      exit.kind === 'spawn_error'
+        ? `BROKEN could not start: ${exit.message}`
+        : stdout.trim().split('\n').pop() || ''
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
     mkdirSync(logDir, { recursive: true })
     writeFileSync(logPath, log)

@@ -5,7 +5,8 @@
  * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
  * the kernel's veto timeline) and that no other claim field cites is left out (a run can seal hundreds of them per
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
- * active grant that explains the access, so it is shown under the neutral slot `prior`. Every exchange any other claim field
+ * active grant that explains the access, so it is shown under the neutral slot `prior`. So is a grant only the round's
+ * window ties to the probe (`SuspectedGrantFact`), which the document also lists for the reviewer to weigh. Every exchange any other claim field
  * cites is shown. No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
@@ -113,6 +114,8 @@ export interface DefenseCaseDoc {
   readonly preWriteOwner: CasePreWriteOwner | 'none'
   /** The recorded personas the application itself ranks above and below the actor: a wire order, never a config role. */
   readonly actorOrder: CaseActorOrder
+  /** The case file's own tokens (`x<n>`) of the grants only the round's window ties to the probe. */
+  readonly suspectedGrants: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
@@ -217,12 +220,14 @@ const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>)
 /**
  * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
  * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
+ * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside.
  */
 export const defenseCaseDocOf = (
   { snapshot, ...context }: DefenseCaseInput,
   shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
+  suspectedGrants: readonly string[] = [],
 ): DefenseCaseDoc =>
-  caseDocOf(reviewerFactsOf(snapshot), context, blindedSiblingsOf(snapshot, shown))
+  caseDocOf(reviewerFactsOf(snapshot, suspectedGrants), context, blindedSiblingsOf(snapshot, shown))
 
 /** The selected sibling facts, their recorded reads already under the reviewer's projection. */
 interface BlindedSiblings {
@@ -387,6 +392,7 @@ function caseDocOf(
       value: redact(value, secrets),
     }))
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
+  const suspected = new Set(reviewed.suspectedGrants)
   // A multiplexed lead's route already ends in its `#<opId>`.
   const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
   const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
@@ -430,6 +436,7 @@ function caseDocOf(
       above: shuffled(rank.above.map(partyOfPersona), draw),
       below: shuffled(rank.below.map(partyOfPersona), draw),
     },
+    suspectedGrants: facts.flatMap((f, i) => (suspected.has(f.exchangeId) ? [`x${i + 1}`] : [])),
     siblingSpans: NO_SIBLING_SPANS,
   }
 }

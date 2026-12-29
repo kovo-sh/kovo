@@ -161,6 +161,22 @@ export async function ensureDistroDockerd(ctx) {
 }
 
 /**
+ * Ends dockerd as a shutdown would, and puts what it wrote on the disk. A launcher that is starting it goes first: it has the lock.
+ * dockerd gives the containers their own stop times, so there is no limit here.
+ */
+const DOCKERD_STOP = `exec 9>${DOCKERD_LOCK}
+flock 9
+pid=$(cat /run/docker.pid 2>/dev/null) && kill "$pid" 2>/dev/null && while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+sync
+`
+
+/** Stop the distro's Docker, before the distro stops. A failure is logged: ending the distro ends it too. @param {RuntimeCtx} ctx */
+export async function stopDistroDockerd(ctx) {
+  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh'], { input: DOCKERD_STOP })
+  if (r.code !== 0) ctx.log(`windows: dockerd did not stop in order (code ${r.code}): ${wslFailure(r)}`)
+}
+
+/**
  * A distro provisioned before Kovo installed buildx gets Alpine's signed `docker-cli-buildx` package (compose builds
  * through buildx; without it compose falls back to the classic builder). A failure is logged, never fatal.
  */

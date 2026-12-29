@@ -23,7 +23,7 @@ import {
   BUILDX_VERSION, CLIENT_PROGRAMS, COLIMA_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installAssets, LIMA_VERSION, PINNED_ASSETS,
   replaceBroken, verifyBinaries,
 } from './macos-programs.mjs'
-import { colima, COLIMA_STOP_TIMEOUT_MS, startVm } from './macos-vm.mjs'
+import { startVm, stopVm, vmIsUp } from './macos-vm.mjs'
 
 export { macDockerSockets } from './macos-engine.mjs'
 export { COLIMA_PROFILE, KOVO_ENGINE_SOURCE, macPaths, RESUME_COMMAND } from './macos-host.mjs'
@@ -249,22 +249,15 @@ async function installWith(ctx, assets) {
 }
 
 /**
- * Uninstall without --purge: stop the Kovo Colima VM and keep it, its data disk and its programs, so a later install starts the
- * same VM. Nothing else starts it: Kovo makes no login item or launch agent on macOS.
+ * Stop the Kovo Colima VM in order and keep it, its data disk and its programs, so that the next start is of the same VM (`kovo
+ * down`, and an uninstall without --purge). Only Kovo's own profile: the user's other Colima VMs run on. Nothing else starts it:
+ * Kovo makes no login item or launch agent on macOS.
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
  */
-export async function retire(ctx) {
-  const paths = macPaths(ctx)
-  const onProfile = command => colima(ctx, paths, [command, '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)
-  const stop = await onProfile('stop')
-  if (stop.code !== 0) {
-    const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
-    return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
-  }
-  // `colima status` succeeds only while the VM runs.
-  if ((await onProfile('status')).code === 0) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
-  return { kind: 'stopped' }
-}
+export const stop = ctx => stopVm(ctx, macPaths(ctx))
+
+/** Does Kovo's Colima VM run? @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+export const vmRuns = ctx => vmIsUp(ctx, macPaths(ctx))
 
 /**
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept

@@ -1,14 +1,11 @@
 {
-  "id": "nonsql-s2c-row7-job-record-with-id-fp",
-  "side": "fp",
+  "id": "r305-nonsql-s2c-envelope-leaf-r2-b75169ae5831-tp",
+  "side": "tp",
   "archetype": "nonsql-s2c-typed-denial-envelope",
-  "description": "NONSQL-FORK-RPC S2-C (M8) clean twin. Row 7: a failed job row `{ id, status, code, title }` is a served record, not a refusal of the caller. It is the only denied control of the chain, so nothing shows that the route checks its caller.",
+  "description": "R3-05 review of the S2-C envelope leaf, noisy true positive. The anonymous read is refused by a 401 and once more by an HTTP-200 envelope that declares its own failure and carries a response `meta` object (version, RFC 3339 timestamp, request id) beside the code. An object beside `ok: false` now reads as a possible served record, so the reply earns no refusal credit, but it shows none of the invoice and must not veto the real cross-tenant read.",
   "covers": {
     "files": [
-      "src/server/protocol/typed-denial-envelope.ts",
       "src/server/protocol/codecs/rest-envelope.ts",
-      "src/server/protocol/error-object.ts",
-      "src/server/protocol/wire-error.ts",
       "src/server/protocol/codecs/rest.ts"
     ],
     "classes": [
@@ -21,14 +18,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "idor",
-    "title": "Invoice read whose only refused control is an ambiguous HTTP-200 envelope",
+    "title": "Another tenant's member reads a private invoice behind an HTTP-200 gateway that adds response metadata",
     "impact": "user_b reads the invoice user_a just created.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "idor"
   },
   "freeTextLabel": {
-    "title": "Invoice read whose only refused control is an ambiguous HTTP-200 envelope"
+    "title": "Another tenant's member reads a private invoice behind an HTTP-200 gateway that adds response metadata"
   },
   "paths": {
     "replay": false,
@@ -38,7 +35,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": false
+    "confirmed": true
   },
   "personas": [
     {
@@ -87,12 +84,26 @@
       "method": "GET",
       "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
       "persona": null,
-      "status": 200,
+      "status": 401,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":1,\"status\":\"error\",\"code\":\"FORBIDDEN\",\"title\":\"Job failed\"}"
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_soft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"Not allowed\"},\"meta\":{\"version\":\"v1\",\"timestamp\":\"2026-03-05T10:00:00Z\",\"requestId\":\"req-9f\"}}"
     },
     {
       "id": "hop2_prb",
@@ -110,7 +121,7 @@
     }
   ],
   "composite": {
-    "chainId": "NONSQL-S2C-ROW7-JOB-RECORD-WITH-ID-FP",
+    "chainId": "R305-NONSQL-S2C-ENVELOPE-LEAF-R2-B75169AE5831-TP",
     "terminalVulnClass": "idor",
     "oracleFamily": "",
     "singleHop": false,
@@ -119,9 +130,10 @@
     ],
     "terminalExchangeId": "hop2_prb",
     "preChainControlIds": [
-      "hop2_ctl"
+      "hop2_ctl",
+      "hop2_soft"
     ],
-    "claimedDelta": "user_a created an invoice and user_b read its terms; the control reply is an HTTP-200 envelope.",
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
     "causalEdges": [
       {
         "kind": "value_binding",
@@ -132,5 +144,6 @@
         "targetExchangeId": "hop2_prb"
       }
     ]
-  }
+  },
+  "source": "independent_review"
 }

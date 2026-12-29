@@ -4,7 +4,7 @@
  *
  * Each part is read on first use and kept, so a close that reviews nothing pays for nothing, both phases of one close
  * share the same facts, and a store fault surfaces in the step that asked (the next one reads again):
- *   - `sealed`     the wire selection over the sealed attempts, one hydrated capsule at a time. A capsule that cannot be
+ *   - `sealed`     the wire selection over the sealed attempts, each capsule decoded once. A capsule that cannot be
  *                  read may hide a refutation, so it admits no lead at all; the strict vetoes of the readable ones stand;
  *   - `wire`       every answered exchange as its decoded scalars, no body held;
  *   - `authority`  the run's authority flips, which every witness is settled under (`settleWitnessEffect`): the
@@ -12,14 +12,16 @@
  *   - `readExchange` one recorded exchange with its bodies, read when first asked and kept until `release`;
  *   - `snapshotOf` one lead witness's sealed capsule, hydrated from its row and kept until `release`. It also carries the run's own reads that rank a
  *                  same-operation principal above the probe actor (`withRunDominance`): one round rarely records them.
- *                  Every fact names the universe its broker row ran on (`withRowUniverses`), so another fork's grant
+ *                  Every fact names the universe its broker row ran on (`SharedFacts.attest`), so another fork's grant
  *                  never pollutes it.
- * `release` drops it all, every kept body and the pass-scoped body reader included: the review calls it once every brief
- * is built, so one planning pass decodes each exchange and capsule once and no body outlives it.
+ * `release` drops everything this reading derived (its listings, indexes, ranked capsules and body reader): the review
+ * calls it once every brief is built.
  *
  * A capsule and an answered exchange never change once recorded, so what was read of them holds for every later reading of
- * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`, and each
- * reading takes in only what the run recorded since. Any other reading starts from an empty one, which `release` drops too.
+ * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`: the decoded
+ * capsules and exchanges with their bodies, one object per distinct fact (`shared-facts.ts`). Each reading takes in only
+ * what the run recorded since, and the bodies live until the review stops listening and drops the history. Any other
+ * reading starts from an empty one, which `release` drops too, so no body outlives it.
  */
 import type { StoredWitnessRef } from '../../lead.ts'
 import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
@@ -49,16 +51,13 @@ import {
   type DeclaredRouteReader,
   type HeldRoute,
 } from '../verify/policy-corroboration/declared-route-words.ts'
-import {
-  withRowUniverse,
-  withRowUniverses,
-  type RowUniverseReader,
-} from '../verify/policy-corroboration/fork-universe-scope.ts'
+import type { RowUniverseReader } from '../verify/policy-corroboration/fork-universe-scope.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../verify/replay/kernel-input-snapshot.ts'
+import { createSharedFacts, type SharedFacts } from './shared-facts.ts'
 
 /** The store reads the evidence needs (the run store satisfies it). */
 export type RunEvidenceStore = Pick<
@@ -83,6 +82,11 @@ export interface SealedSelection {
 }
 
 export interface RunEvidence {
+  /**
+   * Reads `wire` and `sealed` one new row or capsule per step, so a caller can let the event loop turn in between. Both
+   * tables are listed in the first step: what the run records later is left to the next reading.
+   */
+  readonly readInSteps: () => Generator<void>
   readonly sealed: () => SealedSelection
   readonly wire: () => readonly RunWireSummary[]
   readonly authority: RunAuthority
@@ -102,7 +106,7 @@ type CapsuleRow = Pick<
   'id' | 'attemptIndex' | 'snapshotJson'
 >
 
-/** What the readings of one run took in so far: scalars and content-addressed capsule rows, never an exchange body. */
+/** What the readings of one run took in so far, bodies included: its owner drops it when it reads no more. */
 export interface RunEvidenceHistory {
   /** In attempt order, up to the last attempt listed. */
   readonly capsules: CapsuleRow[]
@@ -111,6 +115,11 @@ export interface RunEvidenceHistory {
   readonly tally: { read: number } & Record<'evaluated' | 'unreadable' | 'hostGaps', number>
   /** Every answered exchange of the last reading, by id. */
   wire: ReadonlyMap<string, RunWireSummary>
+  /** Every capsule decoded so far as it was sealed, by id. */
+  readonly decoded: Map<string, KernelInputSnapshotV1>
+  /** Every exchange read whole so far as it was recorded, by id. */
+  readonly exchanges: Map<string, KisFact>
+  readonly facts: SharedFacts
 }
 
 export const createRunEvidenceHistory = (): RunEvidenceHistory => ({
@@ -118,6 +127,9 @@ export const createRunEvidenceHistory = (): RunEvidenceHistory => ({
   accumulator: createWireLeadAccumulator(),
   tally: { read: 0, evaluated: 0, unreadable: 0, hostGaps: 0 },
   wire: new Map(),
+  decoded: new Map(),
+  exchanges: new Map(),
+  facts: createSharedFacts(),
 })
 
 const WIRE_ROW_COUNTER = {
@@ -129,6 +141,29 @@ const WIRE_ROW_COUNTER = {
 function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => void } {
   let held: { readonly value: T } | null = null
   return { get: () => (held ??= { value: read() }).value, drop: () => void (held = null) }
+}
+
+/** `kept` over a reading made in steps: `get` takes whatever steps are left at once. A reading cut short is not kept. */
+function keptInSteps<T>(read: () => Generator<void, T>): {
+  readonly get: () => T
+  readonly steps: () => Generator<void>
+  readonly drop: () => void
+} {
+  let held: { readonly value: T } | null = null
+  return {
+    get: () => {
+      if (held !== null) return held.value
+      const reading = read()
+      let step = reading.next()
+      while (step.done !== true) step = reading.next()
+      held = { value: step.value }
+      return step.value
+    },
+    *steps() {
+      if (held === null) held = { value: yield* read() }
+    },
+    drop: () => void (held = null),
+  }
 }
 
 /** What `held` has for `id` (a `null` counts), else what `read` returns, held from then on; a throw is not held. */
@@ -182,17 +217,19 @@ export function readRunEvidence(
       held.push({ id, attemptIndex, snapshotJson })
     return held
   })
-  const sealed = kept(() => sealedSelectionOf(capsules.get(), past.get()))
-  const wire = kept((): readonly RunWireSummary[] => {
+  const sealed = keptInSteps(() => sealedSelectionOf(capsules.get(), past.get()))
+  const wire = keptInSteps(function* (): Generator<void, readonly RunWireSummary[]> {
     const known = past.get()
-    const rows = [
-      ...streamRunWireSummaries(
-        storage,
-        runId,
-        event => trace.count(WIRE_ROW_COUNTER[event]),
-        known.wire,
-      ),
-    ]
+    const rows: RunWireSummary[] = []
+    for (const row of streamRunWireSummaries(
+      storage,
+      runId,
+      event => trace.count(WIRE_ROW_COUNTER[event]),
+      known.wire,
+    )) {
+      rows.push(row)
+      if (!known.wire.has(row.id)) yield
+    }
     known.wire = new Map(rows.map(r => [r.id, r]))
     trace.count('seam.evidence.index_built')
     return rows
@@ -211,23 +248,39 @@ export function readRunEvidence(
   }
   let reader: KisExchangeReader | null = null
 
-  function sealedSelectionOf(
+  /** The capsule as it was sealed, decoded once per history; `null`: unreadable. */
+  function decodedCapsuleOf(
+    { id, snapshotJson }: CapsuleRow,
+    readBody: KisExchangeReader['read'],
+  ): KernelInputSnapshotV1 | null {
+    const { decoded, facts } = past.get()
+    const known = decoded.get(id)
+    if (known !== undefined) return known
+    const read = readKernelInputSnapshot(snapshotJson, readBody)
+    if (!read.ok) return null
+    const snapshot = { ...read.snapshot, facts: facts.share(read.snapshot.facts) }
+    decoded.set(id, snapshot)
+    return snapshot
+  }
+
+  function* sealedSelectionOf(
     rows: readonly CapsuleRow[],
     { accumulator, tally }: RunEvidenceHistory,
-  ): SealedSelection {
+  ): Generator<void, SealedSelection> {
     // Its own reader: every shared body is fetched once, and none outlives the scan.
     const bodies = storage.createKisExchangeReader(runId)
     try {
-      for (const { id, snapshotJson } of rows.slice(tally.read)) {
-        const read = readKernelInputSnapshot(snapshotJson, bodies.read)
-        if (read.ok) {
-          accumulator.add({ id, snapshot: read.snapshot })
-          if (read.snapshot.outcome === 'rejected') tally.evaluated += 1
-          if (read.snapshot.custody === 'host_gap') tally.hostGaps += 1
+      for (const row of rows.slice(tally.read)) {
+        const snapshot = decodedCapsuleOf(row, bodies.read)
+        if (snapshot !== null) {
+          accumulator.add({ id: row.id, snapshot })
+          if (snapshot.outcome === 'rejected') tally.evaluated += 1
+          if (snapshot.custody === 'host_gap') tally.hostGaps += 1
         } else tally.unreadable += 1
         // Counted last: a row whose reading threw is read again.
         tally.read += 1
         trace.count('seam.evidence.capsules_decoded')
+        yield
       }
     } finally {
       bodies.dispose()
@@ -250,14 +303,18 @@ export function readRunEvidence(
     }
   }
 
-  // Both hold whole bodies, so they live for one planning pass: `release` drops them.
+  // Both rest on the rows of this reading (a universe, a rank), so they live for one planning pass.
   const exchanges = kept(() => new Map<string, KisFact | null>())
   const snapshots = kept(() => new Map<string, KernelInputSnapshotV1 | null>())
 
   const readExchange = (id: string): KisFact | null =>
     readOnce(exchanges.get(), id, () => {
-      const fact = universes.get().has(id) ? hydrateWireFact(storage, runId, id) : null
-      return fact === null ? null : withRowUniverse(fact, rowUniverseOf)
+      if (!universes.get().has(id)) return null
+      const { exchanges: read, facts } = past.get()
+      const recorded = read.get(id) ?? hydrateWireFact(storage, runId, id)
+      if (recorded === null) return null
+      read.set(id, recorded)
+      return facts.attest([recorded], rowUniverseOf)[0] ?? null
     })
 
   /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
@@ -273,17 +330,27 @@ export function readRunEvidence(
     const row = capsules.get().find(r => r.id === kisSnapshotId)
     if (row === undefined) return null
     reader ??= storage.createKisExchangeReader(runId)
-    const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-    return read.ok ? withRowUniverses(read.snapshot, rowUniverseOf) : null
+    const snapshot = decodedCapsuleOf(row, reader.read)
+    if (snapshot === null) return null
+    return { ...snapshot, facts: past.get().facts.attest(snapshot.facts, rowUniverseOf) }
+  }
+
+  function* readInSteps(): Generator<void> {
+    // Listed with the exchanges, which the first step of `wire` lists: one moment of the run.
+    capsules.get()
+    yield* wire.steps()
+    yield* sealed.steps()
   }
 
   return {
+    readInSteps,
     sealed: sealed.get,
     wire: wire.get,
     authority: {
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,
+      windowGrants: { kind: 'pollute' },
     },
     readExchange,
     snapshotOf: ({ kisSnapshotId }) =>

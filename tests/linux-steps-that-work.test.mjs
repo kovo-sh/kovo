@@ -100,7 +100,8 @@ test('read-only /usr that rpm-ostree runs: the script layers the package with rp
     script,
     /^rpm-ostree install --idempotent --allow-inactive --assumeyes --apply-live nftables$/m,
   )
-  assert.doesNotMatch(script, /dnf/)
+  // The random name of the home can spell the word; `dnf5` has to be found too, so no `\b`.
+  assert.doesNotMatch(script.replaceAll(FAKE_HOME, '~'), /dnf/)
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
   const undo = 'run `sudo rpm-ostree uninstall nftables` if nothing else needs it, then restart'
   assert.equal(result.script.changes[0].undo, undo)

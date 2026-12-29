@@ -1,11 +1,19 @@
 /**
  * `check-post-merge-review.mts --fail-on-open --commit <sha>`: a release cut from a `release/v*` branch is blocked by
  * every open P0 whose code it may hold (by ancestry or `git cherry-pick -x`), by every closed P0 whose code it may hold
- * without the fix, and by nothing else. Real CLI, real git history, real ledger.
+ * without the fix, and by nothing else. A release commit on `main` is blocked by every open P0. Real CLI, real git history, real ledger.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -41,11 +49,21 @@ function fixture(t: TestContext) {
   const release = commit('fix')
   git('checkout', '-q', 'main')
   const ledger = join(state, 'post-merge-reviews.jsonl')
-  const check = (root: string, ...args: string[]) => {
+  const checkWith = (over: NodeJS.ProcessEnv, root: string, ...args: string[]) => {
     const argv = [CLI, '--fail-on-open', '--json', '--root', root, '--state-dir', state, ...args]
-    const env = { ...ENV, HOME: dir, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
+    const env = { ...ENV, HOME: dir, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state, ...over }
     const done = spawnSync(process.execPath, argv, { cwd: dir, env, encoding: 'utf8' })
     return { code: done.status, stderr: done.stderr, json: JSON.parse(done.stdout || 'null') }
+  }
+  const check = (root: string, ...args: string[]) => checkWith({}, root, ...args)
+  /** Commits `file` with `body` on `branch`; returns the new tip. */
+  const write = (branch: string, file: string, body: string, message: string): string => {
+    git('checkout', '-q', branch)
+    writeFileSync(join(repo, file), body)
+    git('add', '-A')
+    const tip = commit(message)
+    git('checkout', '-q', 'main')
+    return tip
   }
   /** Copies commits onto `release/v1` with `git cherry-pick -x`; returns its new tip. */
   const pick = (...args: string[]): string => {
@@ -56,11 +74,12 @@ function fixture(t: TestContext) {
     return tip
   }
   return {
-    ...{ dir, repo, m, release, ledger, git, commit, pick },
+    ...{ dir, repo, m, release, ledger, git, commit, pick, write },
     file: (...records: LedgerRecord[]) =>
       appendFileSync(ledger, records.map(r => `${JSON.stringify(r)}\n`).join('')),
     check: (...args: string[]) => check(repo, ...args),
     checkIn: check,
+    checkWith,
   }
 }
 
@@ -263,6 +282,33 @@ test('a closed P0 passes once the release holds its fix, by ancestry or cherry-p
   assert.deepEqual([code, json.ok, json.releaseScope.blocking], [0, true, []], stderr)
 })
 
+test('a closed P0 passes on a picked merge only when the pick carries what the merge brought to main', t => {
+  /** `release/v1` holds the defect; main merges `agents/fix`, whose commit closes the P0, beside other work. */
+  const merged = () => {
+    const f = fixture(t)
+    const defect = f.write('release/v1', 'a.txt', 'defect', 'defect')
+    f.git('checkout', '-q', '-B', 'main', defect)
+    f.git('checkout', '-q', '-b', 'agents/fix')
+    f.git('checkout', '-q', 'main')
+    const fix = f.write('agents/fix', 'a.txt', 'fixed', 'fix')
+    f.write('main', 'b.txt', 'other work', 'other work')
+    f.git('merge', '-q', '--no-ff', '-m', 'Merge agents/fix', 'agents/fix')
+    f.file(p0('p0', f.git('rev-parse', `${defect}^`), defect), closed('p0', fix))
+    return { ...f, merge: f.git('rev-parse', 'main') }
+  }
+  const verdict = (f: ReturnType<typeof merged>, tip: string) => {
+    const { code, json } = f.check('--commit', tip)
+    return [f.git('show', `${tip}:a.txt`), code, reasons(json)]
+  }
+  const blocked = [['p0', 'fix_not_in_release']]
+  const right = merged()
+  assert.deepEqual(verdict(right, right.git('rev-parse', 'release/v1')), ['defect', 1, blocked])
+  assert.deepEqual(verdict(right, right.pick('-m', '1', right.merge)), ['fixed', 0, []])
+  const wrongSide = merged()
+  const tip = wrongSide.pick('-m', '2', wrongSide.merge)
+  assert.deepEqual(verdict(wrongSide, tip), ['defect', 1, blocked], 'the pick names the merge')
+})
+
 test('a cherry-pick whose source is not in the repo leaves nothing excluded', t => {
   const f = fixture(t)
   f.file(p0('after-cut', f.m[3], f.m[4]))
@@ -271,4 +317,108 @@ test('a cherry-pick whose source is not in the repo leaves nothing excluded', t 
   const { code, json } = f.check('--commit', tip)
   assert.deepEqual([code, json.ok, reasons(json)], [1, false, [['after-cut', 'unknown_ancestry']]])
   assert.match(json.releaseScope.blocking[0].detail, new RegExp(ABSENT))
+})
+
+test('a pick already on main when the release left it is not traced, whatever sha it names', t => {
+  const f = fixture(t)
+  const fork = f.commit(`old\n\n(cherry picked from commit ${ABSENT})`)
+  f.git('checkout', '-q', '-b', 'release/v2')
+  const tip = f.commit('release only')
+  f.git('checkout', '-q', 'main')
+  const after = f.commit('after the cut')
+  f.file(p0('after-cut', fork, after))
+  const { code, json, stderr } = f.check('--commit', tip)
+  assert.deepEqual([code, reasons(json), json.releaseScope.excludedCount], [0, [], 1], stderr)
+  f.git('checkout', '-q', 'release/v2')
+  const picked = f.commit(`new\n\n(cherry picked from commit ${ABSENT})`)
+  assert.deepEqual(reasons(f.check('--commit', picked).json), [['after-cut', 'unknown_ancestry']])
+})
+
+test('a closed P0 whose closing commit was rebased away passes on a Fixes-post-merge line', t => {
+  const f = fixture(t)
+  const [id, other] = ['pmr-0123456789ab', 'pmr-ba9876543210']
+  f.file(p0(id, f.m[0], f.m[1]), p0(other, f.m[0], f.m[1]), closed(id, ABSENT))
+  f.file(closed(other, ABSENT))
+  assert.deepEqual(reasons(f.check('--commit', f.release).json), [
+    [id, 'fix_not_in_release'],
+    [other, 'fix_not_in_release'],
+  ])
+  f.git('checkout', '-q', 'release/v1')
+  const tip = f.commit(`fix: a\n\nFixes-post-merge: ${id}\n\nCo-Authored-By: t <t@t.local>`)
+  assert.deepEqual(reasons(f.check('--commit', tip).json), [[other, 'fix_not_in_release']])
+})
+
+test('a closed P0 passes when the release holds the exact patch of its closing commit', t => {
+  const f = fixture(t)
+  f.git('branch', 'pre-rebase', f.m[0])
+  const fix = f.write('pre-rebase', 'a.ts', 'fixed\n', 'fix a')
+  const wrong = f.write('pre-rebase', 'b.ts', 'fixed\n', 'fix b')
+  f.file(p0('same', f.m[0], f.m[1]), p0('differs', f.m[0], f.m[1]))
+  f.file(closed('same', fix), closed('differs', wrong))
+  const both = [
+    ['same', 'fix_not_in_release'],
+    ['differs', 'fix_not_in_release'],
+  ]
+  assert.deepEqual(reasons(f.check('--commit', f.release).json), both)
+  f.write('release/v1', 'b.ts', 'fixed another way\n', 'fix b')
+  const tip = f.write('release/v1', 'a.ts', 'fixed\n', 'fix a, rebased')
+  const { code, json } = f.check('--commit', tip)
+  assert.deepEqual([code, reasons(json)], [1, [['differs', 'fix_not_in_release']]])
+})
+
+test('a release commit on main is blocked by every open P0', t => {
+  const f = fixture(t)
+  f.file(p0('held', f.m[0], f.m[1]), p0('after-cut', f.m[3], f.m[4]))
+  const judge = (root: string, commit: string) => {
+    const { code, json } = f.checkIn(root, '--commit', commit)
+    return [code, json.openP0Count, json.releaseScope.onMain, json.releaseScope.excludedCount]
+  }
+  assert.deepEqual(judge(f.repo, f.m[2]), [1, 2, true, 0], 'an older main commit')
+  assert.deepEqual(judge(f.repo, f.m[4]), [1, 2, true, 0], 'the main tip')
+  assert.deepEqual(reasons(f.check('--commit', f.m[2]).json), [
+    ['held', 'on_main'],
+    ['after-cut', 'on_main'],
+  ])
+  assert.deepEqual(judge(f.repo, f.release), [1, 1, false, 1], 'a release branch')
+  f.git('update-ref', 'refs/remotes/origin/main', f.m[0])
+  assert.deepEqual(judge(f.repo, f.m[2]), [1, 2, true, 0], 'a stale origin/main relaxes nothing')
+  f.git('update-ref', 'refs/remotes/origin/main', f.m[4])
+  f.git('checkout', '-q', '--detach')
+  f.git('branch', '-q', '-D', 'main')
+  assert.deepEqual(judge(f.repo, f.m[2]), [1, 2, true, 0], 'only origin/main')
+  f.git('update-ref', '-d', 'refs/remotes/origin/main')
+  assert.deepEqual(judge(f.repo, f.release), [1, 2, null, 0], 'no main to compare with')
+})
+
+test('the number of git processes does not grow with the closed P0s of the same reviewed ranges', t => {
+  const f = fixture(t)
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const [bin, log] = [join(f.dir, 'bin'), join(f.dir, 'git.log')]
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho x >> '${log}'\nexec '${real}' "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  f.git('branch', 'pre-rebase', f.m[0])
+  const lost = f.write('pre-rebase', 'a.ts', 'fixed\n', 'fix a')
+  const file = (from: number, to: number) => {
+    for (let i = from; i < to; i += 1) {
+      f.file(p0(`fixed-${i}`, f.m[0], f.m[1]), closed(`fixed-${i}`, f.m[2]))
+      f.file(p0(`after-${i}`, f.m[2], f.m[3]), closed(`after-${i}`, f.m[4]))
+      f.file(p0(`lost-${i}`, f.m[0], f.m[1]), closed(`lost-${i}`, lost))
+    }
+  }
+  const spawns = () => {
+    writeFileSync(log, '')
+    const PATH = `${bin}:${process.env.PATH}`
+    const { json } = f.checkWith({ PATH }, f.repo, '--commit', f.release)
+    return {
+      git: readFileSync(log, 'utf8').length / 2,
+      blocking: json.releaseScope.blocking.length,
+    }
+  }
+  file(0, 1)
+  const one = spawns()
+  assert.ok(one.git > 0, 'the shim is in use')
+  assert.equal(one.blocking, 1)
+  file(1, 100)
+  assert.deepEqual(spawns(), { git: one.git, blocking: 100 })
 })

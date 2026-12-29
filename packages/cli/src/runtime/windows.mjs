@@ -9,7 +9,7 @@ import { knownAmount } from '../terminal-progress.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
 import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
-import { ensureDistroBuildx, ensureDistroDockerd, wslRuntime } from './windows-engine.mjs'
+import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, wslRuntime } from './windows-engine.mjs'
 import {
   elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
 } from './windows-features.mjs'
@@ -221,6 +221,24 @@ export async function install(ctx) {
   return createDistro(ctx)
 }
 
+/** Does the `kovo` distro run? No other `wsl` command can tell: each starts it. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+export async function distroRuns(ctx) {
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  return running.code === 0 && listsKovo(running)
+}
+
+/**
+ * Stop the `kovo` distro and keep it with its disk, so that the next start is of the same distro (`kovo down`, and an uninstall
+ * without --purge). Its Docker ends first, in order: `wsl --terminate` is a power cut for what still runs. Only this distro: never
+ * `wsl --shutdown`, which would end the user's own distros too.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function stop(ctx) {
+  if (await distroRuns(ctx)) await stopDistroDockerd(ctx)
+  const runs = await terminateDistro(ctx)
+  return runs === null ? { kind: 'stopped' } : { kind: 'failed', reason: `Kovo could not stop its WSL distro "${DISTRO}": ${runs}` }
+}
+
 /** Why the `kovo` distro still runs after Kovo stopped it; null when it does not. @param {RuntimeCtx} ctx */
 async function terminateDistro(ctx) {
   const end = await run(ctx, 'wsl', ['--terminate', DISTRO], { timeoutMs: TERMINATE_TIMEOUT_MS })
@@ -229,13 +247,11 @@ async function terminateDistro(ctx) {
     const distros = await registeredDistros(ctx)
     return distros !== null && !distros.includes(DISTRO) ? null : wslFailure(end)
   }
-  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
-  return running.code === 0 && listsKovo(running) ? 'it is still running.' : null
+  return (await distroRuns(ctx)) ? 'it is still running.' : null
 }
 
 /**
- * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then stop the `kovo`
- * distro. The distro and its disk stay, so a later install starts it again.
+ * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then {@link stop}.
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
  */
 export async function retire(ctx) {
@@ -244,8 +260,7 @@ export async function retire(ctx) {
     return { kind: 'failed', reason: `Kovo could not delete its scheduled task "${RESUME_TASK}", which opens setup when you sign in.` }
   }
   await removeStartMenu(ctx)
-  const runs = await terminateDistro(ctx)
-  return runs === null ? { kind: 'stopped' } : { kind: 'failed', reason: `Kovo could not stop its WSL distro "${DISTRO}": ${runs}` }
+  return stop(ctx)
 }
 
 /**
