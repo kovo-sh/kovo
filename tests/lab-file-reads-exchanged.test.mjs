@@ -138,13 +138,18 @@ test('Compose reads the app itself while nothing happens in its folders', async 
   assert.ok(!existsSync(join(app.home, 'labs')))
 })
 
-test('a file that is named by its absolute path has no copy, so an exchange is refused', async t => {
+test('a file that is named by its absolute path is read from its copy too, so an exchange changes nothing', async t => {
   const app = lab(t, { text: LAB.replace('${CONF}', 'REPO/conf') })
   assert.equal((await app.read()).kind, 'read')
+  app.state.read.length = 0
   app.state.while = exchanged(app, 'conf')
   const read = await app.read()
-  assert.deepEqual([read.kind, read.fixBy], ['refused', 'kovo'])
-  assert.match(read.hint, /lab\.compose\.yml changed while Kovo read it/)
+  assert.equal(read.kind, 'read', read.hint)
+  assert.deepEqual(JSON.parse(read.normalized.stdout), app.model)
+  assert.deepEqual(app.state.read, [
+    { isApp: true, mark: 'beside' },
+    { isApp: false, mark: 'app' },
+  ])
 })
 
 test('an opened file is judged by where it is, not by its name', t => {

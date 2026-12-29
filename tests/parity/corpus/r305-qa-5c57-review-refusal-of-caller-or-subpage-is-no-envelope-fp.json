@@ -2,7 +2,7 @@
   "id": "r305-qa-5c57-review-refusal-of-caller-or-subpage-is-no-envelope-fp",
   "side": "fp",
   "archetype": "r305-qa-5c57-refusal-is-no-envelope",
-  "description": "Independent review of qa-5c57. A member raises their own role and then reads the owner's billing object, whose plan an anonymous HTTP 200 with a declared failure serves too. Another refusal repeats the plan at the same place: a 403 of the signed-in member on a different page (it may show that member's own organization), or an anonymous 401 of a page below the billing page (it may show the same object). Neither proves the plan is envelope metadata, so the public veto stands (public_access_veto). True positive at the same boundary: an anonymous 401 of a different page repeats it, so it is metadata.",
+  "description": "Independent review of qa-5c57. A member raises their own role and then reads the owner's billing object, whose plan an anonymous HTTP 200 with a declared failure serves too. Another refusal repeats the plan at the same place: a 403 of the signed-in member on a different page (it may show that member's own organization), or an anonymous 401 of a page below the billing page (it may show the same object). Neither proves the plan is envelope metadata, so the public veto stands (public_access_veto). True positive at the same boundary: the anonymous HTTP 200 repeats only the path its caller requested (meta.path), so it shows no record.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/declared-refusal-sighting.ts"
@@ -905,7 +905,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"}}"
+            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"},\"meta\":{\"path\":\"/api/admin/billing\"}}"
           },
           {
             "exchangeId": "anon",
@@ -937,7 +937,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"success\":false,\"error\":\"UNAUTHORIZED\",\"org\":{\"plan\":\"enterprise\"}}"
+            "responseBody": "{\"success\":false,\"error\":\"UNAUTHORIZED\",\"meta\":{\"path\":\"/api/admin/billing\"}}"
           },
           {
             "exchangeId": "refused_beside",
@@ -1040,7 +1040,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"}}"
+            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"},\"meta\":{\"path\":\"/api/admin/billing\"}}"
           },
           {
             "exchangeId": "alive1",
@@ -1132,7 +1132,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"}}"
+            "responseBody": "{\"success\":true,\"data\":{\"orgId\":\"org_a\",\"seats\":40,\"invoiceContact\":\"finance desk\"},\"org\":{\"plan\":\"enterprise\"},\"meta\":{\"path\":\"/api/admin/billing\"}}"
           }
         ],
         "superiorControlGId": "sup",

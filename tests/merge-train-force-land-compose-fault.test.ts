@@ -4,15 +4,30 @@
  * read before any conflict verdict (never `reason=conflict` / exit 1, even when the faulted compose also reports a
  * conflict), never moves main or origin, never ledgers a row, never announces, and leaves the ticket `failed`.
  * Hermetic: temp repo + bare origin (forceLandFixture), in-process CLI with an injected faulting `loadBuildTip`.
+ *
+ * And what changes while the tip composes (infra-85dfb31d35): the ticket is read again under the queue lock, in the step
+ * that lands it. A drop, supersede, hold, re-queue, new head or any other change since the checks lands nothing, and no
+ * other queue writer gets in between that read and the push.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { outcomeExitCode } from '../scripts/lib/merge-infra-verdict.mts'
 import { forceLandCli, readForceLandRows } from '../scripts/lib/merge-train-force-land.mts'
+import { buildTip } from '../scripts/lib/merge-batch-build-tip.mts'
+import {
+  type TrainEntry,
+  acquireQueueLock,
+  dropBranch,
+  enqueueBranch,
+  setHold,
+  withQueue,
+} from '../scripts/lib/merge-train-queue-store.mts'
+import { markLandedIn } from '../scripts/lib/merge-train-settlement.mts'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
+import { failedTicket, forceLand } from './helpers/force-land-in-process.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const { readQueue } = await import(
@@ -104,4 +119,100 @@ test('a faulted compose refuses tip_infra with exit 75, before conflicts, and le
   assert.equal(readForceLandRows(s.stateDir).rows.length, 0, 'nothing ledgered')
   assert.ok(!existsSync(join(s.queueDir, 'main-landings.jsonl')), 'nothing announced')
   assert.equal(readQueue(s.queueFile).entries[0].state, 'failed', 'ticket stays failed')
+})
+
+const noReview = () => assert.fail('a refused landing starts no review')
+const TOOL = { 'scripts/tool.mts': 'export const a = 2\n' }
+
+test('a ticket that changes while its tip composes lands nothing, and says what changed', async t => {
+  const edit = (file: string, to: (e: TrainEntry) => void) =>
+    withQueue(file, q => to(q.entries[0] as TrainEntry))
+  const changes: Record<string, (s: ReturnType<typeof failedTicket>) => void> = {
+    ticket_dropped: s => void dropBranch(BRANCH, 'obsolete', s.queueFile),
+    ticket_held: s => void setHold(BRANCH, 'agents/other', 'wait for it', s.queueFile),
+    // The real re-queue: main moved since the ticket failed, so its unchanged head gates again.
+    ticket_requeued: s => {
+      edit(s.queueFile, e => void (e.failedMainSha = 'c'.repeat(40)))
+      const again = enqueueBranch(
+        { branch: BRANCH, sha: s.sha, mainSha: s.base },
+        { file: s.queueFile },
+      )
+      assert.equal(again.enqueued, true)
+    },
+    ticket_reheaded: s => edit(s.queueFile, e => void (e.sha = 'd'.repeat(40))),
+    ticket_superseded: s =>
+      edit(s.queueFile, e => void Object.assign(e, { state: 'superseded', status: 'SUPERSEDED' })),
+    ticket_landed: s => edit(s.queueFile, e => void (e.state = 'landed')),
+    // Gated again and failed again at the same head: not the verdict the checks attributed.
+    ticket_changed: s => edit(s.queueFile, e => void (e.logPath = '/another/gate.log')),
+    ticket_gone: s => withQueue(s.queueFile, q => void (q.entries = [])),
+  }
+  const s = failedTicket(t, TOOL)
+  // Red on main too by its own record: the checks need no import graph, so each round is quick.
+  edit(s.queueFile, e => void (e.failure = { ...e.failure!, failedTests: [] }))
+  const failed = readFileSync(s.queueFile, 'utf8')
+  for (const [code, change] of Object.entries(changes)) {
+    writeFileSync(s.queueFile, failed)
+    let after = ''
+    const { code: exit, err } = await forceLand(s, {
+      markLanded: markLandedIn,
+      postMergeReview: noReview,
+      loadBuildTip: async () => {
+        change(s)
+        after = readFileSync(s.queueFile, 'utf8')
+        return buildTip
+      },
+    })
+    assert.equal(exit, 1, err)
+    assert.match(err, new RegExp(`FORCE_LAND_REFUSED branch=agents/tool reason=${code}: \\S`))
+    assert.doesNotMatch(err, /FORCE_LANDED|LANDING_PUSHED/)
+    for (const repo of [s.repo, s.origin])
+      assert.equal(s.git(repo, 'rev-parse', 'main'), s.base, `${code}: ${repo} unmoved`)
+    assert.equal(readFileSync(s.queueFile, 'utf8'), after, `${code}: the queue keeps the change`)
+    assert.equal(readForceLandRows(s.stateDir).rows.length, 0)
+    assert.ok(!existsSync(join(s.queueDir, 'main-landings.jsonl')))
+  }
+})
+
+test('no queue writer gets in while the landing is pushed; the ticket is landed once the lock is free', async t => {
+  const s = failedTicket(t, TOOL)
+  // Origin's own hook runs inside the push: what a drop sees that tries to take the queue lock then.
+  const seen = join(s.stateDir, 'lock-during-push')
+  const hook = `#!/bin/sh\nflock -n '${s.queueFile}.lock' true && echo free > '${seen}' || echo held > '${seen}'\n`
+  writeFileSync(join(s.origin, 'hooks', 'pre-receive'), hook, { mode: 0o755 })
+  const { code, err } = await forceLand(s, {
+    markLanded: markLandedIn,
+    postMergeReview: () => null,
+  })
+  assert.equal(code, 0, err)
+  assert.equal(readFileSync(seen, 'utf8'), 'held\n')
+  assert.equal(s.git(s.origin, 'rev-parse', 'main'), s.sha)
+  const e = readQueue(s.queueFile).entries[0]
+  assert.deepEqual([e.state, e.status, e.landedSha], ['landed', 'MERGED', s.sha])
+  const free = acquireQueueLock(`${s.queueFile}.lock`)
+  assert.ok(free, 'released')
+  free.release()
+})
+
+test('a queue that cannot be read lands nothing; one that cannot be written after the push never hides the landing', async t => {
+  const s = failedTicket(t, TOOL)
+  const failed = readFileSync(s.queueFile, 'utf8')
+  const torn = await forceLand(s, {
+    markLanded: markLandedIn,
+    postMergeReview: noReview,
+    loadBuildTip: async () => (writeFileSync(s.queueFile, '{"entries"'), buildTip),
+  })
+  assert.equal(torn.code, 75, torn.err)
+  assert.match(torn.err, /FORCE_LAND_REFUSED branch=agents\/tool reason=queue_unreadable: \S/)
+  assert.equal(s.git(s.origin, 'rev-parse', 'main'), s.base)
+
+  writeFileSync(s.queueFile, failed)
+  mkdirSync(`${s.queueFile}.tmp.${process.pid}`) // where the settled queue is written before its rename
+  const stuck = await forceLand(s, { markLanded: markLandedIn, postMergeReview: () => null })
+  assert.equal(stuck.code, 0, stuck.err)
+  assert.match(stuck.err, /FORCE_LAND_SETTLE_DEFERRED branch=agents\/tool .*EISDIR/)
+  assert.match(stuck.err, /FORCE_LANDED branch=agents\/tool/)
+  assert.equal(s.git(s.origin, 'rev-parse', 'main'), s.sha)
+  assert.equal(readForceLandRows(s.stateDir).rows.length, 1)
+  assert.equal(readFileSync(s.queueFile, 'utf8'), failed)
 })

@@ -79,6 +79,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
     const pool = createWorkerShellPool({
       ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 1 },
       onCloseFailed: error => assert.fail(String(error)),
+      onSlowStart: () => undefined,
       backend: { openSession: async () => assert.fail('Turn-0 opens no container') },
     })
     const bridge = buildCodingSwarmRuntimeFromSeam(

@@ -20,7 +20,7 @@ import { markCopyDue } from './lab-files.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
-import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
+import { labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { outerFirst } from './nested-labs.mjs'
@@ -345,7 +345,6 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
-      forgetStanding(home, task.repo)
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
       if (off || serverOutdated(ctx, home)) {

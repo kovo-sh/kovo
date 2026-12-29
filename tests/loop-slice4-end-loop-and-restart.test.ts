@@ -113,6 +113,7 @@ async function runLoop(t: TestContext, o: RunOptions) {
   const pool = createWorkerShellPool({
     ...{ assignmentId: 'a1', runId, reposDir: null, capacity: 6 },
     onCloseFailed: error => assert.fail(String(error)),
+    onSlowStart: () => undefined,
     backend: {
       openSession: async (_assignment, _signal, { scratchDir }) => ({
         shellExec: hostShell(t, scratchDir),

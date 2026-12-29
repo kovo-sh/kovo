@@ -34,6 +34,7 @@ const BOM = '\ufeff'
 /** An engine with the one container of the lab `project`. */
 function engineWith(project, homedir) {
   const lab = { running: true, there: true }
+  const networks = { default: { NetworkID: 'n1' } }
   const docker = async args => {
     const cmd = args.join(' ')
     if (args[0] === 'stop') lab.running = false
@@ -41,11 +42,13 @@ function engineWith(project, homedir) {
     if (args[0] === 'ps' && cmd.includes(`com.docker.compose.project=${project}`))
       return ok(lab.there && (lab.running || args[1].includes('a')) ? 'web-1\n' : '')
     if (cmd.startsWith('inspect') && cmd.includes('.State.Status')) return ok('web-1 no running\n')
+    if (args[0] === 'network' && args[1] === 'connect') networks[args[2]] = { NetworkID: '' }
+    if (args[0] === 'network' && args[1] === 'disconnect') delete networks[args[3]]
     if (args[0] === 'container') {
       const State = { Status: lab.running ? 'running' : 'exited', ExitCode: 0, Error: '' }
       const state = { ...State, StartedAt: '2026-01-01T00:00:00Z' }
       const policy = { Name: 'no', MaximumRetryCount: 0 }
-      return ok(`${JSON.stringify({ id: 'web-1', policy, state })}\n`)
+      return ok(`${JSON.stringify({ id: 'web-1', policy, state, mode: 'default', networks })}\n`)
     }
     return ok()
   }
@@ -53,7 +56,9 @@ function engineWith(project, homedir) {
     ...{ homedir, env: {}, now: () => 0, sleep: async () => {}, err: () => {} },
     runner: async () => ok(),
   }
-  return { lab, engine: { docker, compose: async () => ok(), sandbox } }
+  /** Whether Docker has every network of the container, without which it starts nothing. */
+  const canStart = () => Object.values(networks).every(({ NetworkID }) => NetworkID !== '')
+  return { lab, canStart, engine: { docker, compose: async () => ok(), sandbox } }
 }
 
 function writeLab(repo, name = LAB_COMPOSE_FILE) {
@@ -136,7 +141,7 @@ async function finished(t) {
   const h = harness(t)
   writeLab(h.repo)
   const project = labProjectName(h.repo)
-  const { lab, engine } = engineWith(project, h.home)
+  const { lab, engine, canStart } = engineWith(project, h.home)
   const world = { restores: 0, boots: 0 }
   const start = async kind => {
     world[kind]++
@@ -160,7 +165,7 @@ async function finished(t) {
   const done = await cli('setup', '--skip-model-key', '--app-current')
   assert.equal(done.data.complete, true, done.stdout)
   Object.assign(world, { restores: 0, boots: 0 })
-  return { ...h, h, quiet, cli, lab, world, project }
+  return { ...h, h, quiet, cli, lab, world, project, canStart }
 }
 
 /** The answer says that the lab was stopped on purpose, and how to start it. */
@@ -179,6 +184,7 @@ function saysStopped(answer, status) {
 test('setup and a new start of Kovo leave a lab alone that the user stopped, until a boot', async t => {
   const pc = await finished(t)
   assert.equal((await pc.cli('lab', 'stop')).data.lab.kind, 'stopped')
+  assert.equal(pc.canStart(), false)
   const status = await pc.cli('status')
   saysStopped(status, 'ok')
   assert.deepEqual(status.data.live, { kind: 'lab_stopped' })
@@ -197,7 +203,7 @@ test('setup and a new start of Kovo leave a lab alone that the user stopped, unt
   assert.deepEqual([pc.lab.running, pc.world], [false, { restores: 0, boots: 0 }])
 
   assert.equal((await pc.cli('lab', 'boot')).envelope.status, 'ok')
-  assert.equal(pc.world.boots, 1)
+  assert.deepEqual([pc.world.boots, pc.canStart()], [1, true])
   assert.equal((await pc.cli('status')).data.complete, true)
   // From here on it is a lab like any other: one that a restart took away comes back.
   pc.lab.running = false

@@ -8,6 +8,7 @@ import {
   splitLeadOperationKey,
   surfaceOperationOf,
   type CanonicalOperationKey,
+  type OperationParts,
   type SurfaceOperation,
 } from '../url/lead-operation-key.ts'
 import { isScriptEntry, mayDispatch } from '../http/request-dispatch-identity.ts'
@@ -40,7 +41,7 @@ export type OperationIdentityResult =
  * Whether the operation is told apart by a query that names one only where declared: the literal pairs of a page script or
  * REST action (`declarableQueryOf`), or the bare parameter its source branches on (`declaredBranchNamesOf`).
  */
-export const isQueryVariant = ({ method, dispatch, template }: SurfaceOperation): boolean =>
+export const isQueryVariant = ({ method, dispatch, template }: OperationParts): boolean =>
   dispatch !== '' && !mayDispatch(method, template)
 
 /** Whether every pair of the dispatch query `part` is one of `whole`'s (`''` holds none). */
@@ -58,6 +59,15 @@ export const namesDispatch = (named: SurfaceOperation, rowDispatch: string): boo
   named.dispatch === '' ||
   named.dispatch === rowDispatch ||
   (isQueryVariant(named) && isScriptEntry(named.template) && isWithin(rowDispatch, named.dispatch))
+
+/**
+ * Whether a request that sent the dispatch query `sentDispatch` is on the operation `named`: the bare path takes every
+ * request, a variant each one that sent all its pairs (whatever filters beside them), any other dispatch only itself.
+ */
+export const takesSentDispatch = (named: OperationParts, sentDispatch: string): boolean =>
+  named.dispatch === '' ||
+  named.dispatch === sentDispatch ||
+  (isQueryVariant(named) && isWithin(named.dispatch, sentDispatch))
 
 /**
  * The named templates holding a literal segment that reads as an id on the wire (`/rpc/getUserByIdV2`), by the key such a

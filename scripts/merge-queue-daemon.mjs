@@ -54,6 +54,7 @@ import { formatMergeLogClockLine } from './lib/merge-log-clock.mts'
 import { liveStandingConsumer } from './lib/merge-train-standing-consumer.mts'
 import { queueStandingConsumerPath } from './lib/merge-train-dag-train.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
+import { resolveBatchPush } from './lib/merge-batch-ticket-landing.mts'
 import { trainPush } from './lib/merge-train-git-facts.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 import { runRollingTrain } from './lib/merge-train-queue.mjs'
@@ -370,7 +371,8 @@ export async function main(argv, stdout = (text) => process.stdout.write(text)) 
     defaultRedFixForwardDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal }))
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
     codeFreshness: processCodeFreshness, runCycle: runConsumeCycle,
-    settleOwedReopen: () => settleOwedReopen({ stateDir: p.dir, queueFile: queuePath(), log, now: () => new Date().toISOString() }) }
+    settleOwedReopen: () => settleOwedReopen({ repo: opts.repo, base: opts.base, push: resolveBatchPush(trainPush(opts), process.env),
+      stateDir: p.dir, queueFile: queuePath(), log, now: () => new Date().toISOString() }) }
   if (opts.mode === 'daemon') {
     // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once a green run covers main).
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')

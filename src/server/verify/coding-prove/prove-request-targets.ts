@@ -5,7 +5,11 @@
  * the host-recorded exchanges; the kernel still judges every binding these targets feed.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import {
+  declarableQueryOf,
+  dispatchQueryOf,
+  effectiveMethodOf,
+} from '../../core/http/request-dispatch-identity.ts'
 import {
   decodeProtocolRequest,
   decodeRequestArgsMeta,
@@ -85,6 +89,25 @@ export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispa
     script = ''
   }
   return { method, dispatch: sent === script ? sent : '' }
+}
+
+/**
+ * The pairs a recorded exchange sent that name its operation once declared (`declarableQueryOf`; `''`: none), under its
+ * effective `method`. Only a pair the script itself spelled is kept: one the host's egress substitution wrote never leaves.
+ */
+function sentDeclarableQueryOf(method: string, ex: DispatchRequest): string {
+  const script = URL.parse(ex.rawRequestUrl, ex.origin)
+  if (script === null) return ''
+  const pairsOf = (url: URL) => declarableQueryOf(method, url).slice(1).split('&').filter(Boolean)
+  const spelled = new Set(pairsOf(script))
+  const kept = pairsOf(new URL(`${ex.origin}${ex.pathAndQuery}`)).filter(pair => spelled.has(pair))
+  return kept.length === 0 ? '' : `?${kept.join('&')}`
+}
+
+/** {@link dispatchIdentityOf}, its `dispatch` falling back to the declarable pairs when the request has no dispatch query. */
+export function variantIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
+  const { method, dispatch } = dispatchIdentityOf(ex)
+  return { method, dispatch: dispatch || sentDeclarableQueryOf(method, ex) }
 }
 
 /** URI-decoded path segments (a malformed escape keeps its raw segment). */

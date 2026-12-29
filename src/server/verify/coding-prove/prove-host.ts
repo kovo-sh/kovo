@@ -86,7 +86,7 @@ import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
 } from './projector/builders/file-boundary.ts'
-import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
+import { protocolOpOf, variantIdentityOf } from './prove-request-targets.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
@@ -700,7 +700,7 @@ export class CodingProveHost {
     const receiptProbe = attempt.exchanges.find(e => e.exchangeId === decisive.probe)
     const resolvedPath = result.pathTemplate ?? first.result.pathTemplate
     // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
-    const identity = receiptProbe === undefined ? null : dispatchIdentityOf(receiptProbe)
+    const identity = receiptProbe === undefined ? null : variantIdentityOf(receiptProbe)
     const candidateRejects = rounds.flatMap(r => candidateRejectsOf(r.result, r.record, onCounter))
     const receiptExchangeIds = rounds.flatMap(r => [...receiptExchangeIdsOf(r.result.receipt)])
     return {

@@ -80,6 +80,7 @@ function lab(t: TestContext): Lab {
     reposDir: repo,
     capacity: 1,
     onCloseFailed: err => assert.fail(String(err)),
+    onSlowStart: () => undefined,
   })
   const sandbox = createAttorneySandbox(
     pool,

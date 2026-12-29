@@ -51,7 +51,7 @@ export function jarSessionPairStamp(jar: CsrfPairJar, url: URL, now = Date.now()
   return createHash('sha256').update(lines.sort().join('\n')).digest('hex')
 }
 
-/** Origin URL of a CSRF map key (`origin\0pathPrefix[\0form_field | \0form_action]`), or `null` when the key is not origin-shaped. */
+/** Origin URL of a CSRF map key (`origin\0pathPrefix[\0form_field | \0generic_meta | \0form_action]`), or `null` when the key is not origin-shaped. */
 export function csrfKeyOriginUrl(mapKey: string): URL | null {
   const origin = mapKey.split('\0', 1)[0] ?? ''
   return URL.canParse(origin) ? new URL(origin) : null
@@ -151,14 +151,19 @@ export const newerCsrf = (a: StoredCsrfToken | undefined, b: StoredCsrfToken): b
 /**
  * CSRF custody slot of a jar token: `header` carriers (cookie / `<meta>` / response header / JSON) vs the hidden
  * `<input>` `form_field` a urlencoded submit echoes, so a `<meta>` token never shadows the form field's name or value.
- * A third class, one `<form>`'s own field under its action path, is read by exact path only ({@link formActionCsrfOf}).
+ * A generic `<meta name="*token">` keeps its own `generic_meta` slot, so an unrelated page token never overwrites or
+ * shadows a real header carrier. One more class, one `<form>`'s own field under its action path, is read by exact path only ({@link formActionCsrfOf}).
  */
-export type CsrfCustody = 'header' | 'form_field'
-const FORM_FIELD_CUSTODY_SUFFIX = '\0form_field'
+export type CsrfCustody = 'header' | 'form_field' | 'generic_meta'
+const CUSTODY_SUFFIX = {
+  header: '',
+  form_field: '\0form_field',
+  generic_meta: '\0generic_meta',
+} as const satisfies Record<CsrfCustody, string>
 
 /** Map key of an `(origin, pathPrefix)` CSRF key in `custody` (header keys stay the bare `origin\0path`). */
 export function csrfCustodyKey(mapKey: string, custody: CsrfCustody): string {
-  return custody === 'header' ? mapKey : `${mapKey}${FORM_FIELD_CUSTODY_SUFFIX}`
+  return `${mapKey}${CUSTODY_SUFFIX[custody]}`
 }
 
 const FORM_ACTION_CUSTODY_SUFFIX = '\0form_action'
@@ -170,9 +175,11 @@ export const formActionCsrfKey = (on: URL, actionPath: string): string =>
 export const isFormActionCsrfKey = (mapKey: string): boolean =>
   mapKey.endsWith(FORM_ACTION_CUSTODY_SUFFIX)
 
-const inCsrfCustody = (key: string, custody: CsrfCustody): boolean =>
-  !isFormActionCsrfKey(key) &&
-  key.endsWith(FORM_FIELD_CUSTODY_SUFFIX) === (custody === 'form_field')
+/** `key` is `origin\0path` plus exactly `custody`'s suffix (a URL path never holds a NUL). */
+const inCsrfCustody = (key: string, custody: CsrfCustody): boolean => {
+  const [origin, path] = key.split('\0', 2)
+  return key === csrfCustodyKey(`${origin}\0${path}`, custody)
+}
 
 /**
  * Newest accepted `(origin, pathPrefix)` token across `maps` (longest prefix first), else the newest accepted
@@ -352,7 +359,7 @@ const headerEntry = (headers: HeaderBag, lower: string) =>
 /**
  * CSRF token to bind on a same-origin hop: the configured cookie, else the jar's stored header-custody token (a hidden
  * `<input>` there yields to `formAction`, the field of the form that submits to this hop), else a double-submit cookie
- * supplied by the Persona Vault.
+ * supplied by the Persona Vault, else a generic `<meta name="*token">`.
  */
 function resolveHopCsrfToken(
   jar: SessionJar,
@@ -395,7 +402,9 @@ function resolveHopCsrfToken(
   const doubleSubmit = jarCookieToken(name => csrfCookieNameRegex.test(name))
   if (doubleSubmit) return doubleSubmit
   if (formAction) return { ...formAction, value: decodeToken(formAction.value) }
-  if (stored) return stored
+  // A generic `<meta>` token newer than the stored hidden field replaces it, but never a double-submit cookie.
+  const generic = lookupCsrfCustody(jar, url, 'generic_meta')
+  if (stored && !(generic && newerCsrf(stored, generic))) return stored
   for (const [name, value] of vaultCookies)
     if (csrfCookieNameRegex.test(name) && value)
       return {
@@ -404,7 +413,7 @@ function resolveHopCsrfToken(
         detectedName: name,
         updatedAt: now,
       }
-  return undefined
+  return generic
 }
 
 /**

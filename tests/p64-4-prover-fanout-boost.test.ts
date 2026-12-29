@@ -33,7 +33,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
@@ -61,14 +61,13 @@ function sharedPoolRoot(slots: number) {
   let running = 0
   const counters: string[] = []
   const host: RootOrchestrationHost = {
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     launch: () => void (running += 1),
     isRunning: () => true,
     stopWorker: () => 'not_running',
     activeChildren: () => running,
     workerLeases: () => ({ containerless: running, opensIn: 'lazy_shared_pool' }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,

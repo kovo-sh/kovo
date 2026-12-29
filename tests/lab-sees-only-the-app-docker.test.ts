@@ -434,7 +434,12 @@ const WHOLE_FILES: Record<string, string> = {
  * A lab that the real boot, restore and liveness check of Kovo start and ask, with a stand-in for its server: `web` has the whole app
  * folder, `db` a folder and a file of it, and Docker starts `db` again whenever it ends. `inWeb` runs a line as the app's own code.
  */
-async function wholeLab(t: TestContext, labFile = WHOLE, files = WHOLE_FILES) {
+async function wholeLab(
+  t: TestContext,
+  labFile = WHOLE,
+  files = WHOLE_FILES,
+  now: () => number = Date.now,
+) {
   const lab = appLab(t, labFile, files)
   const { repo, home } = lab
   const project = labProjectName(repo)
@@ -470,7 +475,7 @@ async function wholeLab(t: TestContext, labFile = WHOLE, files = WHOLE_FILES) {
     registerLabVendorRoutes: { hosts: [] },
   }
   const ctx = {
-    ...{ cwd: repo, env: {}, platform: process.platform, now: Date.now, sleep: pause },
+    ...{ cwd: repo, env: {}, platform: process.platform, now, sleep: pause },
     runner: async () => assert.fail('a plain folder never runs git'),
   }
   const withServer = { ...engine, kovoProject: server }
@@ -574,6 +579,58 @@ test('a whole lab: a refused boot stops what an earlier start left running', it,
     isReady(await lab.boot())
   }
 })
+
+test(
+  'a whole lab: a file that is saved all the time ends one start, and what runs goes on',
+  it,
+  async t => {
+    let passed = 0
+    const file = WHOLE.replace(
+      "'./seed.sql:/seed.sql:ro']",
+      "'./seed.sql:/seed.sql:ro', 'db-data:/db']",
+    )
+    const lab = await wholeLab(
+      t,
+      `${file.replace('echo here >> /data/written', 'echo row >> /db/rows')}volumes: { db-data: }\n`,
+      WHOLE_FILES,
+      () => Date.now() + passed,
+    )
+    isReady(await lab.boot())
+    const web = async () =>
+      (await docker(['inspect', '--format', '{{.Id}} {{.State.StartedAt}}', lab.container('web')]))
+        .stdout
+    const rows = async () => {
+      const volume = ['-v', `${lab.project}_db-data:/db:ro`, '--entrypoint', 'cat', GATE_IMAGE]
+      return (await docker(['run', '--rm', '--network', 'none', ...volume, '/db/rows'])).stdout
+    }
+    const [webBefore, rowsBefore] = [await web(), await rows()]
+    assert.equal(rowsBefore, 'row\n')
+    const seed = join(lab.repo, '.kovo/seed.sql')
+    const save = () => {
+      writeFileSync(`${seed}.new`, 'seed 2;')
+      renameSync(`${seed}.new`, seed)
+    }
+    // The start sees a changed file, so it starts db again, and then the saves are faster than any engine mounts a file.
+    save()
+    const saving = setInterval(save, 2)
+    // The time of the start is over while Docker still refuses.
+    const late = setTimeout(() => (passed = 3_600_000), 20_000)
+    let failed
+    try {
+      failed = await lab.boot()
+    } finally {
+      clearInterval(saving)
+      clearTimeout(late)
+    }
+    assert.equal(failed.kind, 'failed')
+    assert.match(failed.hint, /seed\.sql was saved again each time Docker started db/)
+    assert.doesNotMatch(failed.hint, /Kovo stopped the lab/)
+    assert.equal(await web(), webBefore, 'web was never stopped')
+    assert.equal(await rows(), rowsBefore, 'the data is what it was')
+    isReady(await lab.boot())
+    assert.equal(await rows(), 'row\nrow\n')
+  },
+)
 
 test(
   'a whole lab: one that an older Kovo started gets the mounts at its next start',
@@ -949,9 +1006,13 @@ for (const [what, [files, itself, refused]] of Object.entries(TEXTS))
     assert.ok(read.hint.includes(`: ${refused}: The file is not saved as UTF-8`), read.hint)
   })
 
-for (const reads of ['the app', 'a copy'] as const)
+for (const [reads, named] of [
+  ['the app', 'relative'],
+  ['a copy', 'relative'],
+  ['the app', 'absolute'],
+] as const)
   test(
-    `Compose gets the files that Kovo judged while the app is worked on: ${reads}`,
+    `Compose gets the files that Kovo judged while the app is worked on: ${reads}, by ${named} paths`,
     it,
     async t => {
       const labFile = `include: [{ path: ../more/lab.yml, project_directory: .. }]
@@ -970,6 +1031,16 @@ services:
       }
       const lab = appLab(t, labFile, files, reads)
       const { bound, onDownload, root, repo, home } = lab
+      if (named === 'absolute') {
+        const more = `services: { more: { image: b, env_file: ${repo}/conf/app.env } }`
+        const extended = `{ image: c, extends: { file: ${repo}/conf/base.yml, service: base } }`
+        lab.write(SHOWN, `${labFile.replaceAll('../', `${repo}/`)}  extended: ${extended}\n`)
+        lab.write('more/lab.yml', more)
+        const base = "services: { base: { environment: { IN: '${HERE}/x:${HERE}/y' } } }"
+        lab.write('conf/base.yml', base)
+        cpSync(join(repo, 'conf/base.yml'), join(lab.beside, 'base.yml'))
+        lab.write('.kovo/.env', `OWN=1\nHERE=${repo}\n`)
+      }
       const exchanged = { on: false, seen: 0 }
       /** While Compose reads the app, its folder `conf` is another one. Then it is back, and a file is saved in it. */
       const compose = async (args: string[], options?: Options) => {

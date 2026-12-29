@@ -136,6 +136,23 @@ test('a body token outranks the double-submit cookie value on the paired header'
   assert.equal(lowerKeys(seen.headers)['x-csrftoken'], 'masked-tok')
 })
 
+test('a generic <meta> token never outranks a double-submit cookie or response header, but rides alone', async () => {
+  const page = {
+    headers: { 'content-type': 'text/html' },
+    body: '<meta name="api-token" content="map-key-1a">',
+  }
+  const beside = lowerKeys(
+    (await login({ ...page, cookies: ['XSRF-TOKEN=cookie-tok; Path=/'] })).headers,
+  )
+  assert.equal(beside['x-xsrf-token'], 'cookie-tok')
+  assert.equal(beside['x-csrf-token'], undefined)
+  const header = { ...page.headers, 'x-csrftoken': 'hdr-tok' }
+  const besideHeader = lowerKeys((await login({ ...page, headers: header })).headers)
+  assert.equal(besideHeader['x-csrftoken'], 'hdr-tok')
+  assert.equal(besideHeader['x-csrf-token'], undefined)
+  assert.equal(lowerKeys((await login(page)).headers)['x-csrf-token'], 'map-key-1a')
+})
+
 test('an HttpOnly CSRF-named cookie is never replayed as a request header', async () => {
   const seen = await login({ cookies: ['XSRF-TOKEN=server-secret; Path=/; HttpOnly'] })
   const headers = lowerKeys(seen.headers)

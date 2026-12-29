@@ -185,6 +185,7 @@ async function diagnose(
       return assert.fail(args.join(' '))
     },
     up: await failedUpAnswer(stderr, PROJECT, model),
+    saved: null,
     boot: { project: PROJECT, before: { kind: 'known', rows: [] } },
     secrets: { lab: [], clerk: [], clerkFrom: '' },
     signIn: { kind: signIn },

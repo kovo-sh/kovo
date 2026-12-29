@@ -14,6 +14,7 @@ import {
   kovoContainer,
   lastLine,
   probeOrigin,
+  serviceRunning,
 } from './lab-network.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -128,13 +129,14 @@ const HOST_PORT_TIMEOUT_MS = 2_000
  * How long a recorded lab origin may stay unanswered before `labLive` calls it down. Mirror of the registered server
  * budget for the same question (`resolveOriginRestartGraceMs()` default, `src/server/run-safety-budgets.ts`), pinned
  * equal by `tests/cli-lab-boot.test.ts`. One slow `docker exec node` on a busy VM is not a down lab; a lab whose entry
- * service has no running container (e.g. after a reboot) is called down after its first unanswered probe.
+ * service has no running container (e.g. after a reboot) is down without a probe.
  */
 export const LAB_LIVENESS_GRACE_MS = 60_000
 
 /**
  * Probe the registered lab origin from inside the Kovo server (retrying within {@link LAB_LIVENESS_GRACE_MS} while its
- * entry service runs, and never past the calling command's `deadline`: an agent's call must not block for a minute),
+ * entry service runs, and never past the calling command's `deadline`: an agent's call must not block for a minute;
+ * while no container of that service runs, nothing is probed),
  * then one connect to each recorded host port, then whether data its seeds wrote to memory is still there and the app's folders are
  * mounted as this Kovo does it. No side effects. A lab still unanswered at the deadline is down, and
  * setup restores it in a background job.
@@ -151,6 +153,9 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
     record.restore === null
       ? { kind: 'none' }
       : { kind: 'service', project: labProjectName(repo), service: record.restore.service }
+  // Nothing can answer for a container that does not run, and Docker's name server may take many seconds to say that it has no such name.
+  if (watch.kind === 'service' && (await serviceRunning(engine, watch.project, watch.service)).kind === 'gone')
+    return { kind: 'down', reason: `The ${watch.service} container of the lab does not run.` }
   const until = Math.min(ctx.now() + LAB_LIVENESS_GRACE_MS, deadline)
   let probe = await probeOrigin(ctx, engine, kovo.id, record.origin, Math.min(ctx.now(), until), watch)
   if (probe.kind !== 'answered' && record.restore !== null && (await isApart(engine, kovo.id, record.restore.network)))
@@ -418,21 +423,22 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null || mounted.remade, seeded: seeded.done,
+          place,
         }))
   // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
   await onceSeeds()
   if (started.kind === 'failed') {
-    const { up } = started
+    const { up, saved } = started
     const why = await diagnoseFailedUp(ctx, engine, {
-      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
+      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, boot,
       secrets, signIn, supabase,
     })
     const result = { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
-    return refusedMount(up, mounted.services) ? refuse(result) : result
+    return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   // Another lab may have started meanwhile: `kovo up` brings all of them back at once. Asked before Kovo joins, so that this

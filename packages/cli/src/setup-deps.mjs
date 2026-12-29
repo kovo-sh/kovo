@@ -4,7 +4,7 @@ import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown } from './lab-boot.mjs'
 import { stopLabJob } from './lab-lock.mjs'
-import { stopLab } from './lab-stop.mjs'
+import { restLab } from './lab-stop.mjs'
 import { crlfScripts } from './line-endings.mjs'
 import { askLabVendors } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
@@ -133,7 +133,7 @@ export const setupDeps = {
   gitTopLevel,
   labDown,
   stopLabJob,
-  stopLab,
+  restLab,
   askLabVendors: repo => askLabVendors(repo, process.stderr),
   bootId,
   ask,

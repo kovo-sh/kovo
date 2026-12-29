@@ -34,7 +34,7 @@ import {
   recordPhase0TransportDead,
   transportDeadOrigins,
 } from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const PERSONAS = [
@@ -58,7 +58,6 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: state.proves, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -69,7 +68,7 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => state.spend,
     elapsedSec: () => 120,
     counter: name => void counters.push(name),

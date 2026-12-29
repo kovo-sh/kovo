@@ -34,6 +34,7 @@ import {
   csrfCookieNameRegex,
   doubleSubmitHeaderNameOf,
   extractCsrfFromBody,
+  isGenericMetaToken,
 } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe, JsonLoginSessionResult } from './persona-auth-json-bundle.ts'
 import { cookiePathMatches, recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
@@ -330,7 +331,8 @@ function rejectBlockedCredentialResponse(
  * header name; a body token rides `DEFAULT_CSRF_REQUEST_HEADER` and, when it came from a JSON key, is echoed back in
  * the login body under that same key; a readable (non-`HttpOnly`) double-submit cookie pairs with its canonical
  * reader header, carrying the body token when the page rendered one (a masked form of the cookie secret) and else
- * the decoded cookie value. An undecodable or non-printable cookie value fails closed.
+ * the decoded cookie value. A generic `<meta name="*token">` counts only when neither a response header nor such a
+ * cookie carries a token. An undecodable or non-printable cookie value fails closed.
  */
 function detectCsrfDelivery(
   headers: Headers,
@@ -342,14 +344,17 @@ function detectCsrfDelivery(
     name => [name, headers.get(name)] as const,
   ).find(([, value]) => value)
   if (responseHeader?.[1]) delivery.headers.set(responseHeader[0], responseHeader[1])
-  const bodyToken = extractCsrfFromBody(headers.get('content-type') ?? '', text)
+  const echoCookie = cookies.find(c => !c.httpOnly && c.value && csrfCookieNameRegex.test(c.name))
+  const harvested = extractCsrfFromBody(headers.get('content-type') ?? '', text)
+  const outranked =
+    harvested && isGenericMetaToken(harvested) && (echoCookie || responseHeader?.[1])
+  const bodyToken = outranked ? null : harvested
   if (bodyToken) {
     if (!delivery.headers.has(DEFAULT_CSRF_REQUEST_HEADER))
       delivery.headers.set(DEFAULT_CSRF_REQUEST_HEADER, bodyToken.value)
     if (bodyToken.sourceKind === 'json')
       delivery.bodyField = { name: bodyToken.detectedName, token: bodyToken.value }
   }
-  const echoCookie = cookies.find(c => !c.httpOnly && c.value && csrfCookieNameRegex.test(c.name))
   if (echoCookie) {
     const header = doubleSubmitHeaderNameOf(echoCookie.name)
     delivery.headers.set(

@@ -21,6 +21,8 @@ import { takeJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { labsToBringBack } from '../packages/cli/src/lab-folders.mjs'
+import { stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -28,6 +30,7 @@ import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ca11'
 const NEVER = '0001-01-01T00:00:00Z'
+const NOT_THERE = 'kovo:start-this-lab-with-kovo-lab-boot'
 const PROJECT_LABEL = 'com.docker.compose.project'
 const clock = { now: () => 0, sleep: async () => {}, platform: 'linux' }
 
@@ -49,13 +52,27 @@ function computer(t, home, top) {
   /** @type {Map<string, any>} one container per lab */
   const containers = new Map()
   const calls = []
+  /** The networks that Docker has beside those of the labs. */
+  const networks = new Set()
   let seconds = 0
   const tick = () => new Date(Date.UTC(2026, 0, 1) + ++seconds * 1000).toISOString()
   const end = container =>
     Object.assign(container.State, { Status: 'exited', ExitCode: 137, FinishedAt: tick() })
   const run = container =>
-    Object.assign(container.State, { Status: 'running', ExitCode: 0, StartedAt: tick() })
+    Object.assign(container.State, {
+      ...{ Status: 'running', ExitCode: 0, Error: '', StartedAt: tick() },
+    })
   const isRunning = project => containers.get(project)?.State.Status === 'running'
+  /** `docker start`: Docker first looks for each network of the container. */
+  const start = container => {
+    const missing = Object.keys(container.NetworkSettings.Networks).find(
+      name => name === NOT_THERE && !networks.has(name),
+    )
+    if (missing === undefined) return ok(run(container).Status)
+    const Error = `network ${missing} not found`
+    Object.assign(container.State, { Error, ExitCode: container.State.ExitCode || 128 })
+    return { code: 1, stdout: '', stderr: `Error response from daemon: ${Error}` }
+  }
   const model = project => ({
     name: project,
     services: { web: { image: 'web:1', networks: { default: null }, expose: ['3000'] } },
@@ -72,11 +89,16 @@ function computer(t, home, top) {
         const Labels = { 'com.docker.compose.service': 'web', [PROJECT_LABEL]: project }
         const fresh = {
           ...{ Id: `web-of-${project}`, Created: tick(), Mounts: [], Config: { Labels } },
-          HostConfig: { RestartPolicy: { Name: 'no', MaximumRetryCount: 0 } },
+          HostConfig: {
+            RestartPolicy: { Name: 'no', MaximumRetryCount: 0 },
+            NetworkMode: `${project}_default`,
+          },
+          NetworkSettings: { Networks: { [`${project}_default`]: { NetworkID: 'n1' } } },
           State: { Status: 'created', ExitCode: 0, StartedAt: NEVER, FinishedAt: NEVER, Error: '' },
         }
         if (!containers.has(project)) containers.set(project, fresh)
-        if (!isRunning(project)) run(containers.get(project))
+        const started = isRunning(project) ? ok() : start(containers.get(project))
+        if (started.code !== 0) return started
       }
       if (['stop', 'down'].includes(verb) && isRunning(project)) end(containers.get(project))
       const one = containers.get(project)
@@ -89,6 +111,8 @@ function computer(t, home, top) {
       const cmd = args.join(' ')
       const asked = [...containers.values()].filter(({ Id }) => args.includes(Id))
       const label = new RegExp(`label=${PROJECT_LABEL}=(kovo-lab-\\S+)`).exec(cmd)?.[1]
+      if (cmd === `ps --filter label=${PROJECT_LABEL} --format {{.Label "${PROJECT_LABEL}"}}`)
+        return ok([...containers.keys()].filter(isRunning).join('\n'))
       if (args[0] === 'ps' && label !== undefined) {
         const isListed = args[1].includes('a') ? containers.has(label) : isRunning(label)
         return ok(isListed ? `${containers.get(label).Id}\n` : '')
@@ -111,6 +135,11 @@ function computer(t, home, top) {
       if (args.includes('inspect') && asked.length > 0) {
         const format = args[args.indexOf('--format') + 1]
         return ok(asked.map(container => `${print(format, container)}\n`).join(''))
+      }
+      if (args[0] === 'network' && asked.length === 1 && args.includes(NOT_THERE)) {
+        const { Networks } = asked[0].NetworkSettings
+        if (args[1] === 'disconnect') delete Networks[NOT_THERE]
+        else Networks[NOT_THERE] = { NetworkID: networks.has(NOT_THERE) ? 'n2' : '' }
       }
       if (args[0] === 'update') {
         const [Name, retries = '0'] = args[2].split(':')
@@ -167,11 +196,15 @@ function computer(t, home, top) {
         }),
       stops: () => end(containers.get(project)),
       runs: () => run(containers.get(project)),
+      /** `docker start`, or the start button of Docker Desktop. */
+      startByHand: () => start(containers.get(project)),
+      /** It was stopped by something that leaves it as it was: an older Kovo, or the user. */
+      isOpen: () => delete containers.get(project).NetworkSettings.Networks[NOT_THERE],
       /** An older Kovo started it: it wrote down no folder. */
       isOlder: () => rmSync(join(home, 'labs', `${project}.started-in`), { force: true }),
     }
   }
-  return { app, calls, containers, engine, home, homedir, top }
+  return { app, calls, containers, engine, home, homedir, networks, top }
 }
 
 function apps(t) {
@@ -231,6 +264,7 @@ test('a stopped lab counts when Docker or the start list of Kovo starts it by it
   const [outer, inner] = await both(pc, 'shop', 'shop/api')
   for (const policy of ['always', 'on-failure']) {
     outer.policy(policy)
+    outer.isOpen()
     isRefusedFor(pc, await inner.boot(), outer)
   }
   outer.container().State.ExitCode = 0
@@ -477,3 +511,162 @@ test('status only says that two nested labs run, and the next setup stops the in
   assert.equal(inner.isRunning(), false)
   assert.doesNotMatch((await setup()).data.message, /Kovo stopped/)
 })
+
+const isHeld = lab => {
+  const byHand = lab.startByHand()
+  assert.deepEqual([byHand.code, lab.isRunning()], [1, false])
+  assert.match(byHand.stderr, /start-this-lab-with-kovo-lab-boot not found/)
+}
+
+for (const [how, rest] of Object.entries({
+  'kovo lab stop': pc => inner => pc.lab('lab', 'stop', '--app-folder', inner.repo),
+  'kovo down, with restart: always': pc => async inner => {
+    inner.policy('always')
+    await stopRunningLabs(clock, pc.engine, pc.home, true)
+  },
+  'kovo down, with restart: unless-stopped': pc => async inner => {
+    inner.policy('unless-stopped')
+    await stopRunningLabs(clock, pc.engine, pc.home, true)
+  },
+  'the user, with a lab of an older Kovo': () => inner => {
+    inner.stops()
+    inner.isOlder()
+  },
+}))
+  test(`a resting nested lab that was stopped by ${how} starts only through Kovo`, async t => {
+    const pc = withCli(t)
+    const [outer, inner] = await both(pc, 'shop', 'shop/api')
+    const before = structuredClone(inner.container())
+    inner.runs()
+    await rest(pc)(inner)
+    const { Id, HostConfig } = structuredClone(inner.container())
+    for (const start of ['boot', 'restore']) {
+      isReady(await outer[start]())
+      isHeld(inner)
+      // The failed start leaves an error on the container, and the lab still rests.
+      outer.stops()
+    }
+    // It stays so after the outer lab has stopped, until Kovo starts it: with the same container and networks.
+    isHeld(inner)
+    for (const start of ['restore', 'boot']) {
+      isReady(await inner[start]())
+      assert.deepEqual([inner.container().Id, inner.isRunning()], [Id, true])
+      assert.deepEqual(inner.container().NetworkSettings, before.NetworkSettings)
+      if (how.startsWith('kovo down')) assert.deepEqual(inner.container().HostConfig, HostConfig)
+      await rest(pc)(inner)
+      isReady(await outer.boot())
+      isHeld(inner)
+      outer.stops()
+    }
+  })
+
+test('a nested lab that Kovo stops because both run starts only through Kovo', async t => {
+  const pc = apps(t)
+  const [outer, inner] = await bothRun(pc)
+  isRefusedFor(pc, await inner.restore(), outer)
+  isHeld(inner)
+  assert.equal(outer.isRunning(), true)
+})
+
+test('after a switch into a nested app, the lab around it starts only through Kovo', async t => {
+  const pc = apps(t)
+  const [outer, inner] = await both(pc, 'shop', 'shop/api')
+  for (const start of ['boot', 'restore']) {
+    isReady(await inner[start]())
+    isHeld(outer)
+    inner.stops()
+    isReady(await outer[start]())
+    isHeld(inner)
+    outer.stops()
+  }
+})
+
+test('beside a lab that runs already, setup holds the one that an older Kovo stopped', async t => {
+  const pc = withCli(t)
+  const setup = () => pc.lab('setup', '--skip-model-key', '--app-folder', pc.h.repo)
+  assert.equal((await setup()).data.complete, true)
+  const [outer, inner] = await bothRun(pc, ['repo', 'repo/api'])
+  inner.stops()
+  inner.policy('unless-stopped')
+  const next = await setup()
+  assert.equal(next.data.complete, true, JSON.stringify(next))
+  assert.deepEqual([outer.isRunning(), pc.calls], [true, []])
+  isHeld(inner)
+})
+
+test('two labs of one folder: the one that rests starts only through Kovo', async t => {
+  const pc = apps(t)
+  symlinkSync(join(pc.top, 'shop'), join(pc.top, 'by-link'))
+  const [shop, linked] = await both(pc, 'shop', 'by-link')
+  isReady(await shop.boot())
+  isHeld(linked)
+})
+
+test('a lab that is not nested keeps its networks as they are', async t => {
+  const pc = apps(t)
+  const [web, desk] = await both(pc, 'mono/web', 'desk')
+  const ask = pc.engine.docker
+  const changed = []
+  pc.engine.docker = async (args, ...rest) => {
+    if (args.includes(NOT_THERE)) changed.push(args)
+    return ask(args, ...rest)
+  }
+  for (const name of ['mono/api', 'other']) isReady(await pc.app(name).boot())
+  assert.deepEqual(changed, [])
+  for (const lab of [web, desk]) assert.equal(lab.startByHand().code, 0)
+})
+
+test('the outer lab does not start when Kovo cannot hold the resting one', async t => {
+  const pc = apps(t)
+  const [outer, inner] = await both(pc, 'shop', 'shop/api')
+  // Somebody has made a network of that name.
+  pc.networks.add(NOT_THERE)
+  for (const start of ['boot', 'restore']) {
+    const result = await outer[start]()
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    for (const part of [inner.repo, inner.project, NOT_THERE, 'did not start this lab'])
+      assert.ok(result.hint.includes(part), `${part} is not in: ${result.hint}`)
+  }
+  assert.deepEqual([outer.isRunning(), pc.calls], [false, []])
+})
+
+test('a lab does not start when Docker keeps it from starting', async t => {
+  const pc = apps(t)
+  const [outer, inner] = await both(pc, 'shop', 'shop/api')
+  isReady(await outer.boot())
+  outer.stops()
+  pc.calls.length = 0
+  const ask = pc.engine.docker
+  pc.engine.docker = async (args, ...rest) =>
+    args.includes('disconnect') && args.includes(NOT_THERE)
+      ? { code: 1, stdout: '', stderr: 'Error response from daemon: no answer' }
+      : ask(args, ...rest)
+  const result = await inner.boot()
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  assert.match(result.hint, /cannot start the lab's containers yet: .*no answer/)
+  assert.deepEqual(pc.calls, [])
+})
+
+for (const policy of ['always', 'unless-stopped'])
+  test(`kovo down with restart: ${policy}: Kovo's next start brings the lab back, and nothing else does`, async t => {
+    const pc = apps(t)
+    const lab = pc.app('shop')
+    isReady(await lab.boot())
+    lab.policy(policy)
+    const down = await stopRunningLabs(clock, pc.engine, pc.home, true)
+    assert.deepEqual(down.labs, [{ name: lab.repo, stop: { kind: 'stopped' }, returns: true }])
+    isHeld(lab)
+    assert.deepEqual(labsToBringBack(pc.home), [{ project: lab.project, repo: lab.repo }])
+    // The start looks at the folder first: with another one there, the lab stays as it is.
+    renameSync(lab.repo, `${lab.repo}-before`)
+    pc.app('shop')
+    assert.match((await lab.restore()).hint, /not the one the lab was started with/)
+    isHeld(lab)
+    rmSync(lab.repo, { recursive: true })
+    renameSync(`${lab.repo}-before`, lab.repo)
+    isReady(await lab.restore())
+    assert.deepEqual(
+      [lab.isRunning(), lab.container().HostConfig.RestartPolicy.Name],
+      [true, policy],
+    )
+  })
