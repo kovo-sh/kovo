@@ -44,7 +44,7 @@ import {
   type ProfileStreamCall,
 } from './provider-core-stream.ts'
 import { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
-import { classifyProviderFailure } from './provider-fetch-transport.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
 import { resolveSecretSource } from './provider-stream.ts'
 import { HardFailedProfiles, PoolExhaustionFailure } from './pool-hard-failures.ts'
 import { planSiblingCooldownWait } from './retry-backoff.ts'

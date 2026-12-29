@@ -23,14 +23,14 @@ import {
   testProviderConnection,
   withTypedPoolFailures,
 } from './provider-core-pool.ts'
-import { classifyProviderFailure } from './provider-fetch-transport.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
 
 export type { SecretSource } from './provider-stream.ts'
 export { orderProfiles, type PoolAffinityState } from './model-pool.ts'
 
 export type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 export { SseToolCallArgTracker, TOOL_CALL_ARGS_ERROR_PREFIX } from './provider-core-tool-args.ts'
-export { classifyProviderFailure } from './provider-fetch-transport.ts'
+export { classifyProviderFailure } from './provider-failure-classifier.ts'
 export {
   BudgetExceededError,
   LlmCallOverBudgetError,

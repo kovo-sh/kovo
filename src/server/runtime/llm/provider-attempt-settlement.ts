@@ -12,7 +12,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import type { OpenProfileStream } from './provider-core-stream.ts'
-import { classifyProviderFailure } from './provider-fetch-transport.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
 
 /**
  * The typed failure of an attempt that ended in `error`: the transport's own typing first, else the classified error
