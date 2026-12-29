@@ -109,6 +109,8 @@
  * forced_session_invalidation, the rest of its spec byte-identical.
  * The batch_partial_authz example whose denied control is the batch request narrowed to the foreign id (c60-6278ec4627)
  * re-pinned dual_tenant_abac.
+ * The `predictsTargetIds` declaration (no template clone decides a predicted id) re-pinned tenancy_handle_squat, the rest
+ * of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -130,7 +132,7 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', '9c829082c8e3a9e6'],
   ['route:cross_tenant_write', '5fe0b6187e5b8730'],
-  ['route:tenancy_handle_squat', 'ef2cf35a9b34bf06'],
+  ['route:tenancy_handle_squat', '399bd909bc027352'],
   ['route:intra_tenant_rbac', 'dfd4a0ebb258a126'],
   ['route:field_scope_rls', 'bccda1b099421978'],
   ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
@@ -165,7 +167,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '353959eb496e8b7229cacea9fab62b2e0fb9d84ffffbfb40c1f31dd7e200597a'
+const PRE_SPLIT_REGISTRY_SHA256 = '8062ea43623495a2e4eb0dd5fa360b8dacd9c95de64bdcf3082e9fc64cbeb50c'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

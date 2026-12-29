@@ -130,6 +130,11 @@ export interface RouteRow {
    * what `nonAuthz` implies (see {@link PublicServeBearing}).
    */
   readonly publicServe?: PublicServeDeclaration
+  /**
+   * The route claims the attacker predicted an id. Every template clone of one VM snapshot draws the same ids, so such a
+   * claim is decided on an independent boot.
+   */
+  readonly predictsTargetIds?: true
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
   /** The oracle name a single-hop `control` + `probe` round of the route is judged and sealed under, when another's. */

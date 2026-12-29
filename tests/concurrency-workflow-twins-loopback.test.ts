@@ -443,8 +443,9 @@ describe('TP-2: refusal / omission / control runs of named kovo.control slots ->
       DRAFT_PERSONAS,
     )
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    // The three runs share their round's one fork; the confirming round and its re-run each boot their own.
-    assert.equal(forks.ledger.checkouts.length, 2)
+    // The three runs share the one fork of the round that decides the proof.
+    assert.equal(out.round, 1)
+    assert.equal(forks.ledger.checkouts.length, 1)
   })
 
   it('the quick-publish clean twin (no approval gate at all) never confirms (0 FP)', async t => {

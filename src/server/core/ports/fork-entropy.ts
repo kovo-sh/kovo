@@ -3,7 +3,7 @@
  * OpenSSL's) before a VM snapshot replays the same draws in every clone of it, even once the guest kernel reseeded. Two
  * clones of one template then mint equal "random" ids and tokens, which proves nothing about how the target draws them.
  *
- * So Round 2, which decides, runs only on {@link DecisiveRound2Entropy}. The grade sits on the fork a checkout RETURNS:
+ * So Round 2, which decides whatever Round 1 may not decide alone, runs only on {@link DecisiveRound2Entropy}. The grade sits on the fork a checkout RETURNS:
  * a wrapper that drops its {@link ForkNeed} argument and answers with any fork fails `tsc`, where a dropped argument
  * alone would not.
  */

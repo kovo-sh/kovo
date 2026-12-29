@@ -198,7 +198,7 @@ export interface ProofScriptOutcome {
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true
   readonly receipt?: Readonly<Record<string, unknown>>
-  /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
+  /** Host-minted id of the confirmed receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
   /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */
   readonly trace?: readonly string[]
@@ -290,12 +290,12 @@ export interface RejectWitness {
 }
 
 /**
- * c85 W0: closed 4-arm prove outcome. A confirmation exists only with its host-minted 2-round `receiptId`, a rejection
+ * c85 W0: closed 4-arm prove outcome. A confirmation exists only with its host-minted `receiptId`, a rejection
  * only with a reason code + `RejectWitness`; `preflight_refused` ran no round and sent zero requests. `Code` is the
  * closed reject registry (`verify` binds it; `core` cannot import it). Additive until W3-DEL-a retires the flat record.
  */
 export type ProofScriptOutcomeAdt<Code extends string> = Readonly<
-  | { kind: 'confirmed'; oracle: string; round: 2; receiptId: string }
+  | { kind: 'confirmed'; oracle: string; round: 1 | 2; receiptId: string }
   | { kind: 'rejected'; oracle: string; reasonCode: Code; witness: RejectWitness }
   | { kind: 'preflight_refused'; oracle: string; reasonCode: Code }
   | { kind: 'errored'; oracle: string; round: 1 | 2; errorClass: ProofScriptErrorClass }

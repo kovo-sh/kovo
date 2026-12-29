@@ -20,6 +20,7 @@ import {
   type RbacPremiseQuery,
   type RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { isDecisiveEntropy } from '../../core/ports/fork-entropy.ts'
 import { type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { queryRbacPremiseOnHost } from './choreography/families/rbac.choreography.ts'
@@ -33,6 +34,7 @@ import {
   roundRejection,
   type CodingProveRejection,
   type RejectedProofRounds,
+  type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
 import { capabilityLinesOf } from './prove-dry-run-capabilities.ts'
 import { runHostExploreScript } from './prove-explore-script.ts'
@@ -336,6 +338,25 @@ async function runRoundScriptPhase(
   }
 }
 
+/** One confirmed round of a proof, and what the host recorded of it. */
+interface ConfirmedRound {
+  readonly result: RoundExecutionResult
+  readonly attempt: ProveRoundAttempt
+  readonly record: RejectedRoundRecord
+}
+
+/**
+ * Whether a confirmed Round 1 is the verdict: its whole wire ran on one clean `S_0` fork, so no other traffic or stale
+ * state could have made it confirm. On a template clone a predicted id still needs Round 2: the clone draws the same ids
+ * as its siblings, whatever the target's own scheme. A verdict no route names is not known to be free of that claim.
+ */
+function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): boolean {
+  if (attempt.out.forkIsolation === null) return false
+  if (attempt.out.served.every(isDecisiveEntropy)) return true
+  const settled = resolveOracleRoute(verdictOracleOf(oracle, result))
+  return settled !== null && settled.spec.predictsTargetIds !== true
+}
+
 export class CodingProveHost {
   private readonly core: ProveHostCore
   private readonly defaultRoundTimeoutMs: number
@@ -491,8 +512,8 @@ export class CodingProveHost {
   }
 
   /**
-   * Execute a verification script in two strictly isolated rounds.
-   * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
+   * Execute a verification script in strictly isolated rounds. Confirmed ONLY when the confirmation kernel confirms
+   * Round 1 on an attested clean fork ({@link roundOneDecides}), or else BOTH Round 1 and Round 2 independently.
    * `{ dryRun: true }` stops after the static preflight and returns the oracle's registry contract instead.
    */
   async runProofScript(
@@ -633,6 +654,13 @@ export class CodingProveHost {
       return withCleanupWarnings(re, [...cleanupRows(attempt1), ...(re.cleanupWarnings ?? [])])
     }
 
+    const first: ConfirmedRound = { result: r1, attempt: attempt1, record: round1 }
+    if (roundOneDecides(input.oracle, first))
+      return withCleanupWarnings(
+        this.confirmedOutcome(input, decisive, first, null),
+        cleanupRows(attempt1),
+      )
+
     const attempt2 = await runRoundInQuietWindow(
       rounds,
       { round: 2, priorRound1: attempt1 },
@@ -649,41 +677,53 @@ export class CodingProveHost {
         cleanupRows(attempt1, attempt2),
       )
     }
-    this.core.onCounter?.('coding_prove.confirmed')
-    decisive.probe = receiptProbeExchangeIdOf(round2, r2.receipt)
-    const receiptProbe = attempt2.exchanges.find(e => e.exchangeId === decisive.probe)
-    const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
+    const second: ConfirmedRound = { result: r2, attempt: attempt2, record: round2 }
+    return withCleanupWarnings(
+      this.confirmedOutcome(input, decisive, first, second),
+      cleanupRows(attempt1, attempt2),
+    )
+  }
+
+  /** The verdict of a confirmed proof: Round 2 decides it, or Round 1 alone (`second`: `null`). */
+  private confirmedOutcome(
+    input: ProofScriptInput,
+    decisive: DecisiveSlot,
+    first: ConfirmedRound,
+    second: ConfirmedRound | null,
+  ): ProofScriptOutcome {
+    const { onCounter } = this.core
+    onCounter?.('coding_prove.confirmed')
+    const { result, attempt, record } = second ?? first
+    const rounds = second === null ? [first] : [first, second]
+    decisive.probe = receiptProbeExchangeIdOf(record, result.receipt)
+    const receiptProbe = attempt.exchanges.find(e => e.exchangeId === decisive.probe)
+    const resolvedPath = result.pathTemplate ?? first.result.pathTemplate
     // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
     const identity = receiptProbe === undefined ? null : dispatchIdentityOf(receiptProbe)
-    const { onCounter } = this.core
-    const candidateRejects = [
-      ...candidateRejectsOf(r1, round1, onCounter),
-      ...candidateRejectsOf(r2, round2, onCounter),
-    ]
-    const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => [...receiptExchangeIdsOf(r)])
-    const confirmed: ProofScriptOutcome = {
-      confirmed: r1.confirmed && r2.confirmed,
-      oracle: verdictOracleOf(input.oracle, r2),
-      round: 2,
+    const candidateRejects = rounds.flatMap(r => candidateRejectsOf(r.result, r.record, onCounter))
+    const receiptExchangeIds = rounds.flatMap(r => [...receiptExchangeIdsOf(r.result.receipt)])
+    return {
+      confirmed: rounds.every(r => r.result.confirmed),
+      oracle: verdictOracleOf(input.oracle, result),
+      round: second === null ? 1 : 2,
       ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
       probeMethod: identity?.method ?? null,
       probeDispatch: identity?.dispatch ?? null,
       probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
       attestedOwners: attestedOwnersOf(
-        attempt2.exchanges,
+        attempt.exchanges,
         receiptProbe?.actorPersona,
-        attempt2.out.victimHandles,
+        attempt.out.victimHandles,
       ),
-      reasonCode: r2.reasonCode,
+      reasonCode: result.reasonCode,
       // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
       receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
       receipt: {
-        round1: r1.receipt ?? null,
-        round2: r2.receipt ?? null,
+        round1: first.result.receipt ?? null,
+        round2: second?.result.receipt ?? null,
       },
       ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     }
-    return withCleanupWarnings(confirmed, cleanupRows(attempt1, attempt2))
   }
 }
 

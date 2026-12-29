@@ -3,8 +3,7 @@
  * host settlement, cleanups, quiesce release) and its quiet-window replay. Split out of
  * `prove-host.ts`, which owns preflight, the two-round verdict and explore mode.
  *
- * C96 M3 fail-fast short-circuits (Round-1 rejections only; a confirmation still needs both rounds to confirm on
- * their own quiesced wire through the untouched kernel):
+ * C96 M3 fail-fast short-circuits (Round-1 rejections only; they never confirm anything):
  *   - SC-1 `lazy_quiesce_unacquired`: a quiet-window round arms its target-origin lease at round open and takes it on
  *     its first target-origin hop (`armQuietWindowAtRoundOpen`), so a script that fails before any traffic never
  *     holds `OriginQuiesceBarrier`.
@@ -68,7 +67,7 @@ import {
 import { pinCanonicalRound } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
-import { countForkIsolation } from './prove-fork-isolation.ts'
+import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
@@ -163,6 +162,8 @@ export interface ProveRoundOut {
   canonicalDemanded: boolean
   /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
   served: readonly CheckedOutForkEntropy[]
+  /** The seal of a settled round whose whole wire ran on one clean `S_0` fork (`null`: live, on twins, or refused). */
+  forkIsolation: AttestedForkIsolation | null
   /** What the round had come to need of its forks when it ended. */
   forkNeed: ForkNeed
   /** A race met on the round's own fork needs the whole-round replay on two fresh forks (`prove-twin-race.ts`). */
@@ -203,6 +204,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   cleanupWarnings: [],
   canonicalDemanded: false,
   served: [],
+  forkIsolation: null,
   forkNeed: { kind: 'fresh_state' },
   raceTwinsDemanded: false,
   attempts: [],
@@ -355,7 +357,7 @@ async function runIsolatedRound(
         const result = await withSettlementPacing(() =>
           runner.settle(core, state, input, usedPlaintexts),
         )
-        countForkIsolation(state, core.onCounter)
+        roundOut.forkIsolation = countForkIsolation(state, core.onCounter)
         return close(result)
       }),
     ).catch(async (err: unknown): Promise<RoundExecutionResult> => {

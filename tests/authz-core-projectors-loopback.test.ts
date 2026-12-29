@@ -115,7 +115,7 @@ describe('effect and scope cores on an attested fork', () => {
   })
 })
 
-describe('Round 1 on a template clone, Round 2 on an independent boot', () => {
+describe('Round 1 on a template clone decides alone', () => {
   const universe = 'clones' as const
   const CLONED = 'coding_prove.fork.r1_snapshot_clone'
   const rbac = { oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, universe }
@@ -139,9 +139,10 @@ describe('Round 1 on a template clone, Round 2 on an independent boot', () => {
       const { out, counters, why } = await prove({ ...round, guard })
       assert.equal(out.confirmed, true, why)
       assert.equal(counters[CLONED], 1, why)
-      assert.equal(counters['coding_prove.fork.r2_independent_boot'], 1, why)
-      // The cores read both rounds, the cloned one included.
-      assert.equal(counters['coding_prove.authz.hermetic_universe_sealed'], 2, why)
+      assert.equal(out.round, 1, why)
+      assert.equal(out.receipt?.['round2'], null, why)
+      assert.equal(counters['coding_prove.fork.r2_independent_boot'], undefined, why)
+      assert.equal(counters['coding_prove.authz.hermetic_universe_sealed'], 1, why)
     })
 
     test(`clean twin: ${name} is refused by a guard on the decoded path`, async () => {
