@@ -128,7 +128,7 @@ yes(
   [[140, { data: CENTS }]],
   { data: { id: '1001', ...orderCents(14_000) } },
 )
-yes('an echoed refund with no total in the final read', paidCents, [echoedCents(14_000)], paidCents)
+no('an echoed refund with no total in either read', paidCents, [echoedCents(14_000)], paidCents)
 no('the same without labels', paid, [echoed(140)], paid)
 no('a first refund of $40, echoed, nested in the final read', paid, [echoed(40)], {
   ...paid,
@@ -163,15 +163,20 @@ for (const [final, refunded_cents] of [
 
 // A total only the final read shows.
 const ledger = (extra: Rec): Rec => ({ payment: { ...paidCents, ...extra } })
-yes('a total beside the paid amount in its own record', ledger({}), [echoedCents(14_000)], {
-  ...ledger({ refunded_cents: 14_000 }),
-})
-yes(
-  'two distinct refunds that sum to that total',
-  ledger({}),
-  [echoedCents(6000), echoedCents(8000, 're_2')],
-  ledger({ refunded_cents: 14_000 }),
-)
+const TWO = [echoedCents(6000), echoedCents(8000, 're_2')]
+for (const [n, sent] of [
+  ['one refund', [echoedCents(14_000)]],
+  ['two distinct refunds', TWO],
+] as const) {
+  const after = ledger({ refunded_cents: 14_000 })
+  yes(
+    `${n}, a total beside the paid amount in both reads`,
+    ledger({ refunded_cents: 0 }),
+    sent,
+    after,
+  )
+  no(`${n}, that total in the final read only`, ledger({}), sent, after)
+}
 no('a clamped refund beside that total', ledger({}), [echoedCents(14_000)], {
   ...ledger({ refunded_cents: 10_000 }),
 })
@@ -252,7 +257,7 @@ test('the corpus pins hold', () => {
   const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
   for (const [id, confirmed] of [
     ['r305-recall-b1efc6a474-enveloped-cents-response-tp', true],
-    ['r305-recall-b1efc6a474-first-refund-nested-final-tp', true],
+    ['r305-recall-b1efc6a474-first-refund-nested-final-tp', false],
     ['r305-recall-b1efc6a474-nested-final-customer-mismatch-fp', false],
   ] as const) {
     const found = corpus.find(c => c.id === id)

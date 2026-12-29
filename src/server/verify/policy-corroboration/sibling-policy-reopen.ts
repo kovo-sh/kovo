@@ -1,16 +1,17 @@
 /**
  * The second wave of the post-loop review: what the FIRST reviews of one resource read, pooled, and the one question the
- * host asks of an acquittal before it is sealed: did its reviewer read all of it?
+ * host asks of a decided one before it is recorded: did its reviewer read all of it?
  *
  *   - The pool is verdict-blind by construction. It is built from the verified citations of EVERY answered first review on
  *     the resource, the held one's own included, so convictions, acquittals and undecided answers count alike and it is never
  *     the lines of convictions alone. It keeps a path and a line range, no label, role, basis, author or count, and is sorted
  *     by those three fields.
- *   - An acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review, which is shown the
- *     pool, whatever its siblings concluded. What that review answers settles the case; there is no third.
+ *   - A conviction or an acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review,
+ *     which is shown the pool, whatever it or its siblings concluded. What that review answers settles the case; there is no
+ *     third. An undecided answer settles at once: `attorney-conversation.ts` already asked it again.
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
- *   - A second review that answered nothing leaves the first acquittal standing, but unsealed: a resumed run asks again.
+ *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
  *
  * Only a `SettledTier2Outcome` can be recorded or sealed (`acquittal-cache.ts`, `attorney-runner.ts`); a
  * `WaveOneReviewOutcome` is another type, so doing either too early does not compile. Pure: no I/O, clock or draw.
@@ -35,7 +36,7 @@ export interface AssessedReview {
   readonly inspected: readonly CommittedSpanCoord[]
 }
 
-/** A first review. Its acquittal may still be reopened, so nothing may be recorded of it yet. */
+/** A first review. Its answer may still be reopened, so nothing may be recorded of it yet. */
 export interface WaveOneReviewOutcome {
   readonly kind: 'wave_one'
   readonly review: AssessedReview
@@ -93,9 +94,12 @@ function isInspected(span: CommittedSpanCoord, inspected: readonly CommittedSpan
   return next > span.endLine
 }
 
-/** An acquittal whose siblings may still show it lines it never read. */
 export const isAcquittal = ({ review: { verdict } }: WaveOneReviewOutcome): boolean =>
   verdict.tier === 'abstain' && verdict.reason === 'label_intentionally_open'
+
+/** A conviction or an acquittal: its siblings may still show it lines it never read. */
+export const isDecided = (first: WaveOneReviewOutcome): boolean =>
+  first.review.verdict.tier === 'judged' || isAcquittal(first)
 
 /**
  * Settle a first review beside what its siblings' first reviews read, or name the pool its one second review is shown.
@@ -108,7 +112,7 @@ export function settleWaveOne(
 ): SettledTier2Outcome | { readonly kind: 'reopen'; readonly pool: SymmetricSiblingSpanPool } {
   const { review } = first
   const pool = symmetricSiblingSpanPoolOf([review.inspected, ...siblings])
-  return isAcquittal(first) &&
+  return isDecided(first) &&
     (factsAdded || !pool.every(span => isInspected(span, review.inspected)))
     ? { kind: 'reopen', pool }
     : { kind: 'settled', review, siblingSpans: 'covered' }

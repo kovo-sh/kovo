@@ -73,13 +73,17 @@ const LOG_LINE = /^[\w.-]+-\d+ +\| /
 
 /**
  * Tells what Compose said on this call, with no value of these secrets in it. A word of a value is everywhere in what a program in a
- * container printed (`exec`, `logs`), so only whole values go out of that.
- * @param {StackCall} call @param {import('./lab-secret-scrub.mjs').NamedSecret[]} secrets @returns {(text: string) => string}
+ * container printed (`exec`, `logs`), so only whole values go out of that. Without a terminal in the container (`exec -T`) stdout is
+ * the program's alone. On stderr nothing tells its words from those of Compose, which reads its files before it runs the program:
+ * there all of it counts as Compose's.
+ * @param {StackCall} call @param {import('./lab-secret-scrub.mjs').NamedSecret[]} secrets
+ * @returns {(text: string, stream?: 'stdout') => string}
  */
 export function stackErrorTeller(call, secrets) {
   const whole = labSecretScrub(secrets)
-  if (call.command[0] === 'exec') return text => whole(String(text ?? ''))
   const tell = (/** @type {string} */ text) => composeErrorTeller(composeCall(call, text), secrets)(text)
+  if (call.command[0] === 'exec' && call.command[1] === '-T')
+    return (text, stream) => (stream === 'stdout' ? whole(String(text ?? '')) : tell(text))
   if (call.command[0] !== 'logs') return tell
   return text => {
     const lines = String(text ?? '').split('\n')

@@ -182,7 +182,13 @@ test('R2-C-8/C-4: deletes *FieldPath selectors, enforces economic/temporal/crypt
   const econLog = HostFactLog.fromTranscript({ entries: [base, act, fin, otherWallet] })
 
   // (a) *FieldPath selector pointing paidAmount at smallNumber=1 MUST fail closed
-  const fpRes = defaultTerminalOracleRegistry.evaluate(econLog, {
+  // The wallet balance is steady here: beside one that moves, no refund total is read at all (c60-7638b12f54).
+  const steadyFin = signedEntry('ec-fin', makeStep({
+    id: 'ec-fin', arm: 'control', method: 'GET', status: 200, pathAndQuery: '/api/orders/ord-1',
+    json: { id: 'ord-1', paidAmountCents: 100, refundedTotalCents: 40, balance: 500, smallNumber: 1 },
+  }), { seq: 3, timestampMs: 1200 })
+  const steadyLog = HostFactLog.fromTranscript({ entries: [base, act, steadyFin] })
+  const fpRes = defaultTerminalOracleRegistry.evaluate(steadyLog, {
     kind: 'v8_family', family: 'economic_conservation',
     rawInput: {
       equation: 'over_refund', baselineReadback: 'ec-base', actions: ['ec-act'], finalReadback: 'ec-fin',

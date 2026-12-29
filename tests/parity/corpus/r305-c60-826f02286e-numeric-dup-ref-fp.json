@@ -5,7 +5,7 @@
   "description": "Refund 41 gives 60.00 back on an order of 100.00. The second response repeats it under a fresh id and names it in a joined reference, duplicate_of 1001.41 (order 1001, refund 41), which is spelled like a decimal. The order read showed the id 1001, so the reference is a mention of refund 41, and the claim rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/support/refund-mint.ts"
+      "src/server/kernel/support/hydrate-5.ts"
     ],
     "classes": [
       "economic_conservation",

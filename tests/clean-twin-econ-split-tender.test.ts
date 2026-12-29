@@ -1,8 +1,7 @@
-// @kernel @fixes c60-c2a9b0e7b3 c60-aa4059e055 c60-826f02286e
+// @kernel @fixes c60-c2a9b0e7b3 c60-aa4059e055
 /**
  * R3-05 closed loop for family DH: an order paid with several tenders is neither over-refunded by one full refund nor
- * underpaid, and a duplicate refund that names the first one as `1001.41` or `10:41` is one refund. Each rejecting pin
- * stands beside a confirming twin of the same shape.
+ * underpaid. Each rejecting pin stands beside a confirming twin of the same shape.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -75,19 +74,6 @@ test('a refund total meets a paid side that moved only to prove the ledger conse
   assert.equal(round(read(8000, 0), read(4000, 4000)).confirmed, false)
   // TP twin: the same total beside tenders that did not move.
   assert.equal(round(read(6000, 2000), read(6000, 14_000)).confirmed, true)
-})
-
-test('TP twin: two numeric refunds beside a date, a time with an offset and a price still confirm', () => {
-  const round = (extra: Json): boolean =>
-    replayCase(
-      withBodies(pin('r305-c60-826f02286e-numeric-dup-ref-fp'), {
-        r_a2: { refund_id: 42, amount_cents: 6000, ...extra },
-      }),
-    ).confirmed
-  assert.equal(round({}), true)
-  assert.equal(round({ created_at: '2026-12-28T08:41:42.41Z', fee: '1.41' }), true)
-  assert.equal(round({ created_at: '2026-12-28T08:41:42+10:41' }), true)
-  assert.equal(round({ duplicate_of: '10:41' }), false)
 })
 
 const keys = {

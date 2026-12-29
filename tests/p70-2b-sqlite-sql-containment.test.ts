@@ -263,8 +263,8 @@ describe('SQLite prepare entry: ELF symbol resolution', () => {
       assert.deepEqual(await sqliteUprobeTargetsIn([mappedFile(hostPath)], new Set()), {
         kind: 'resolved',
         targets: [
-          { hostPath, symbol: V2.name, fileOffset: 0x280n },
-          { hostPath, symbol: V3.name, fileOffset: 0x2c0n },
+          { fileId: hostPath, hostPath, symbol: V2.name, fileOffset: 0x280n },
+          { fileId: hostPath, hostPath, symbol: V3.name, fileOffset: 0x2c0n },
         ],
       })
     }

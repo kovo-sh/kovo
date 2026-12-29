@@ -86,7 +86,13 @@ export type DbConnection =
       readonly database: string
       readonly auth: DbClientAuth
     }
-  | { readonly engine: 'sqlite'; readonly container: string; readonly file: string }
+  | {
+      readonly engine: 'sqlite'
+      readonly container: string
+      readonly file: string
+      /** The helper image as `container`'s own engine loaded it; absent: that engine takes the pinned ref. */
+      readonly helperImage?: string
+    }
 
 /**
  * Runs one admitted engine argv (`exec <container> <client> ...`) and resolves the client's stdout; rejects on a

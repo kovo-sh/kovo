@@ -1,9 +1,9 @@
 /**
  * BH61 economic_conservation readback object binding (adapter boundary):
- *  1. over_refund sums only refund actions addressing the concrete object the baseline / final readbacks read.
+ *  1. over_refund reads the order's own refund total from a baseline and a final read, and only where every exchange
+ *     between them addresses the concrete object they read (c60-7638b12f54: no echoed refund amount is ever summed).
  *  2. A conserving benign control counts only when the readbacks around it are the final readback's exact read and
  *     observe the control's object whenever they observe a probe's (an aggregate read observes every object).
- * Two refunds sum only under distinct server-minted refund ids (c60-6d2c7e45e1), so every refund here carries its own.
  * Clean twins (refunds on the readback order, a control on the readback wallet, an aggregate balance read) still pass.
  */
 import assert from 'node:assert/strict'
@@ -51,6 +51,7 @@ const index = (es: HydratableEntry[]) => ({ entriesById: new Map(es.map(e => [e.
 function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
   const base = entry('r-base', 'control', 'GET', readback, {
     paid_cents: 100,
+    refunded_cents: 0,
     state: 'paid',
   })
   const a1 = entry(
@@ -61,8 +62,6 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
     { refund_id: 're_1', amount_cents: 60 },
     {},
   )
-  const fin = entry('r-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
-  // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = entry(
     'r-a2',
     'probe',
@@ -71,6 +70,11 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
     { refund_id: 're_2', amount_cents: 60 },
     {},
   )
+  const fin = entry('r-fin', 'control', 'GET', readback, {
+    paid_cents: 100,
+    refunded_cents: 120,
+    state: 'part',
+  })
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -84,14 +88,14 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
   )
 }
 
-test('over_refund: a refund on another order never sums against the readback order', () => {
+test('over_refund: a refund on another order between the reads leaves the window unbound', () => {
   const out = refunds('ord_k2vz')
-  assert.equal(out.paidAmount, 100)
-  assert.deepEqual(out.refundedAmounts, [60])
+  assert.equal(out.paidAmount, undefined)
+  assert.equal(out.refundedAmounts, undefined)
 })
 
-test('over_refund clean twin: refunds on the readback order all count', () => {
-  assert.deepEqual(refunds('ord_q7mx').refundedAmounts, [60, 60])
+test('over_refund clean twin: refunds on the readback order bind its own refund total', () => {
+  assert.deepEqual(refunds('ord_q7mx').refundedAmounts, [120])
 })
 
 test('over_refund: a parent collection or query readback binds no refund, even on the order it names', () => {
@@ -101,12 +105,12 @@ test('over_refund: a parent collection or query readback binds no refund, even o
 })
 
 test('over_refund: a refund on a sub-object nested past the readback order never sums against it', () => {
-  assert.deepEqual(refunds('ord_q7mx/reorders/42').refundedAmounts, [60])
+  assert.equal(refunds('ord_q7mx/reorders/42').refundedAmounts, undefined)
 })
 
 function echoedRefunds(readback: string, first: string, second: string) {
-  const order = (id: string, state: string) =>
-    entry(id, 'control', 'GET', readback, { id: '1001', paid_cents: 100, state })
+  const order = (id: string, state: string, refunded_cents: number) =>
+    entry(id, 'control', 'GET', readback, { id: '1001', paid_cents: 100, refunded_cents, state })
   const refund = (id: string, pq: string) =>
     entry(
       id,
@@ -125,10 +129,10 @@ function echoedRefunds(readback: string, first: string, second: string) {
       finalReadback: 's-fin',
     },
     index([
-      order('s-base', 'paid'),
+      order('s-base', 'paid', 0),
       refund('s-a1', first),
-      order('s-fin', 'part'),
       refund('s-a2', second),
+      order('s-fin', 'part', 120),
     ]),
     SIG,
   ).refundedAmounts
@@ -136,18 +140,18 @@ function echoedRefunds(readback: string, first: string, second: string) {
 
 test('over_refund: the same id under another parent scope or collection never sums against the readback order', () => {
   const store = '/v1/stores/sto_m4kx/orders/1001'
-  assert.deepEqual(
+  assert.equal(
     echoedRefunds(store, `${store}/refund`, '/v1/stores/sto_p9wr/orders/1001/refund'),
-    [60],
+    undefined,
   )
-  assert.deepEqual(
+  assert.equal(
     echoedRefunds('/v1/orders/1001', '/v1/orders/1001/refund', '/v1/invoices/1001/refund'),
-    [60],
+    undefined,
   )
   const short = '/v1/stores/12/orders/1001'
-  assert.deepEqual(
+  assert.equal(
     echoedRefunds(short, `${short}/refund`, '/v1/stores/34/orders/1001/refund'),
-    [60],
+    undefined,
   )
 })
 
@@ -162,17 +166,15 @@ function scopedRefunds(o: {
   const rb = o.rb ?? '/v1/orders/ord_Q7mxK2'
   const hdr = (e: HydratableEntry, h?: Record<string, string>) =>
     h ? { ...e, step: { ...e.step, requestHeaders: { ...e.step.requestHeaders, ...h } } } : e
-  const order = (id: string, state: string) =>
-    hdr(entry(id, 'control', 'GET', rb, { paid_cents: 100, state }), o.rbHdr)
+  const order = (id: string, state: string, refunded_cents: number) =>
+    hdr(entry(id, 'control', 'GET', rb, { paid_cents: 100, refunded_cents, state }), o.rbHdr)
   const [path, query] = rb.split('?')
   const refundOf = `${path}/refund${query ? `?${query}` : ''}`
-  const base = order('h-base', 'paid')
+  const base = order('h-base', 'paid', 0)
   const a1 = hdr(
     entry('h-a1', 'probe', 'POST', refundOf, { refund_id: 're_1', amount_cents: 60 }, {}),
     o.rbHdr,
   )
-  const fin = order('h-fin', 'part')
-  // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = hdr(
     entry(
       'h-a2',
@@ -185,6 +187,7 @@ function scopedRefunds(o: {
     o.a2Hdr ?? o.rbHdr,
   )
   if (o.a2Actor) a2.step.actor = { ...a2.step.actor, handle: o.a2Actor }
+  const fin = order('h-fin', 'part', 120)
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -199,87 +202,89 @@ function scopedRefunds(o: {
 }
 
 test('over_refund: an order of another scope by query, header or body, or whose id differs only in case, never sums', () => {
-  assert.deepEqual(scopedRefunds({ a2: '/v1/orders/ord_q7MXk2/refund' }), [60])
-  assert.deepEqual(
+  assert.equal(scopedRefunds({ a2: '/v1/orders/ord_q7MXk2/refund' }), undefined)
+  assert.equal(
     scopedRefunds({
       rb: '/v1/orders/1001?store=sto_m4kx',
       a2: '/v1/orders/1001/refund?store=sto_p9wr',
     }),
-    [60],
+    undefined,
   )
-  assert.deepEqual(
+  assert.equal(
     scopedRefunds({ rbHdr: { 'x-store-id': 'sto_m4kx' }, a2Hdr: { 'x-store-id': 'sto_p9wr' } }),
-    [60],
+    undefined,
   )
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, store_id: 'sto_p9wr' } }), [60])
+  assert.equal(scopedRefunds({ a2Body: { amount: 60, store_id: 'sto_p9wr' } }), undefined)
 })
 
 test('over_refund: a slug, short-number, cookie or credential scope, a body slug, a nested body or another actor never binds', () => {
-  assert.deepEqual(
+  assert.equal(
     scopedRefunds({ rbHdr: { 'x-store-id': 'acme' }, a2Hdr: { 'x-store-id': 'globex' } }),
-    [60],
+    undefined,
   )
-  assert.deepEqual(
+  assert.equal(
     scopedRefunds({ rbHdr: { 'x-store-id': '7' }, a2Hdr: { 'x-store-id': '9' } }),
-    [60],
+    undefined,
   )
-  assert.deepEqual(scopedRefunds({ rbHdr: { 'x-store-id': 'acme' }, a2Hdr: {} }), [60])
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, store: 'globex' } }), [60])
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, store: { globex: true } } }), [60])
-  assert.deepEqual(scopedRefunds({ a2Actor: 'member_b' }), [60])
+  assert.equal(scopedRefunds({ rbHdr: { 'x-store-id': 'acme' }, a2Hdr: {} }), undefined)
+  assert.equal(scopedRefunds({ a2Body: { amount: 60, store: 'globex' } }), undefined)
+  assert.equal(scopedRefunds({ a2Body: { amount: 60, store: { globex: true } } }), undefined)
+  assert.equal(scopedRefunds({ a2Actor: 'member_b' }), undefined)
   // C60: a repeated query key has no single reading, so the readbacks never pair and no refund sums at all
   const dup = '/v1/orders/1001?store=sto_m4kx&store=sto_p9wr'
   assert.equal(
     scopedRefunds({ rb: dup, a2: '/v1/orders/1001/refund?store=sto_p9wr&store=sto_m4kx' }),
     undefined,
   )
-  assert.deepEqual(scopedRefunds({ a2Hdr: { forwarded: 'host=shop-p9wr.example' } }), [60])
+  assert.equal(scopedRefunds({ a2Hdr: { forwarded: 'host=shop-p9wr.example' } }), undefined)
   const ref = '/v1/orders/1001?ref=globex'
-  assert.deepEqual(scopedRefunds({ rb: ref, a2Body: { amount: 60, store: 'globex' } }), [60])
-  assert.deepEqual(
+  assert.equal(scopedRefunds({ rb: ref, a2Body: { amount: 60, store: 'globex' } }), undefined)
+  assert.equal(
     scopedRefunds({ rb: '/v1/users/usr_p3kq/orders/1001', a2Body: { owner: 'usr_p3kq' } }),
-    [60],
+    undefined,
   )
-  assert.deepEqual(scopedRefunds({ a2Body: 'store=globex&amount=60' }), [60])
+  assert.equal(scopedRefunds({ a2Body: 'store=globex&amount=60' }), undefined)
   const multipart =
     '--kovoB\r\nContent-Disposition: form-data; name="store"\r\n\r\nglobex\r\n--kovoB--\r\n'
   const junk = `/v1/orders/1001?${new URLSearchParams(multipart).toString()}`
   const mp = { 'content-type': 'multipart/form-data; boundary=kovoB' }
-  assert.deepEqual(scopedRefunds({ rb: junk, a2Body: multipart, a2Hdr: mp }), [60])
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, store: null } }), [60])
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, order_id: 'ord_Q7mxK2' } }), [60])
+  assert.equal(scopedRefunds({ rb: junk, a2Body: multipart, a2Hdr: mp }), undefined)
+  assert.equal(scopedRefunds({ a2Body: { amount: 60, store: null } }), undefined)
+  assert.equal(scopedRefunds({ a2Body: { amount: 60, order_id: 'ord_Q7mxK2' } }), undefined)
   const same = '/v1/orders/1001?store=globex'
-  assert.deepEqual(scopedRefunds({ rb: same, a2Body: { amount: 60, store: 'globex' } }), [60])
+  assert.equal(scopedRefunds({ rb: same, a2Body: { amount: 60, store: 'globex' } }), undefined)
   const both = '/v1/orders/1001?store=sto_m4kx&store=sto_p9wr'
   const formHdr = { 'content-type': 'application/x-www-form-urlencoded' }
   assert.equal(
     scopedRefunds({ rb: both, a2Body: 'amount=60&store=sto_p9wr', a2Hdr: formHdr }),
     undefined,
   )
-  assert.deepEqual(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/refund;store=globex' }), [60])
-  assert.deepEqual(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/..%2Ford_k2vz%2Frefund' }), [60])
-  assert.deepEqual(scopedRefunds({ a2Hdr: { authorization: 'Bearer tok_9f8e7d6c' } }), [60])
-  assert.deepEqual(
+  assert.equal(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/refund;store=globex' }), undefined)
+  assert.equal(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/..%2Ford_k2vz%2Frefund' }), undefined)
+  assert.equal(scopedRefunds({ a2Hdr: { authorization: 'Bearer tok_9f8e7d6c' } }), undefined)
+  assert.equal(
     scopedRefunds({ rbHdr: { cookie: 'store=sto_m4kx' }, a2Hdr: { cookie: 'store=sto_p9wr' } }),
-    [60],
+    undefined,
   )
 })
 
 test('over_refund clean twins: the same scope by query or header, an anti-forgery token and a numeric form body still bind', () => {
   const form = { 'content-type': 'application/x-www-form-urlencoded' }
-  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60', a2Hdr: form }), [60, 60])
-  assert.deepEqual(scopedRefunds({}), [60, 60])
-  assert.deepEqual(scopedRefunds({ rb: '/v1/orders/1001?store=sto_m4kx' }), [60, 60])
-  assert.deepEqual(scopedRefunds({ rbHdr: { 'x-store-id': 'sto_m4kx' } }), [60, 60])
-  assert.deepEqual(scopedRefunds({ a2Hdr: { 'x-csrf-token': 'csrf_9f8e7d6c' } }), [60, 60])
+  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60', a2Hdr: form }), [120])
+  assert.deepEqual(scopedRefunds({}), [120])
+  assert.deepEqual(scopedRefunds({ rb: '/v1/orders/1001?store=sto_m4kx' }), [120])
+  assert.deepEqual(scopedRefunds({ rbHdr: { 'x-store-id': 'sto_m4kx' } }), [120])
+  assert.deepEqual(scopedRefunds({ a2Hdr: { 'x-csrf-token': 'csrf_9f8e7d6c' } }), [120])
 })
 
 test('over_refund clean twin: echoed refunds on the readback order itself all count', () => {
   const store = '/v1/stores/sto_m4kx/orders/1001'
-  assert.deepEqual(echoedRefunds(store, `${store}/refund`, `${store}/refund`), [60, 60])
+  assert.deepEqual(echoedRefunds(store, `${store}/refund`, `${store}/refund`), [120])
 })
-function refundsUnder(prefix: string, readback: string) {
-  const base = entry('n-base', 'control', 'GET', readback, { paid_cents: 100, state: 'paid' })
+function refundsUnder(prefix: string, readback: string, second = 'ord_k2vz') {
+  const read = (id: string, refunded_cents: number) =>
+    entry(id, 'control', 'GET', readback, { paid_cents: 100, refunded_cents })
+  const base = read('n-base', 0)
   const a1 = entry(
     'n-a1',
     'probe',
@@ -288,16 +293,15 @@ function refundsUnder(prefix: string, readback: string) {
     { refund_id: 're_1', amount_cents: 60 },
     {},
   )
-  const fin = entry('n-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
-  // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = entry(
     'n-a2',
     'probe',
     'POST',
-    `${prefix}/ord_k2vz/refund`,
+    `${prefix}/${second}/refund`,
     { refund_id: 're_2', amount_cents: 60 },
     {},
   )
+  const fin = read('n-fin', 120)
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -456,7 +460,13 @@ test('over_refund: a batch readback naming two orders binds no refund', () => {
 
 test('over_refund: a shared parent-scope id never binds a refund on another object', () => {
   const out = refundsUnder('/v1/stores/sto_m4kx/orders', '/v1/stores/sto_m4kx/orders/ord_q7mx')
-  assert.deepEqual(out.refundedAmounts, [60])
+  assert.equal(out.refundedAmounts, undefined)
+  const own = refundsUnder(
+    '/v1/stores/sto_m4kx/orders',
+    '/v1/stores/sto_m4kx/orders/ord_q7mx',
+    'ord_q7mx',
+  )
+  assert.deepEqual(own.refundedAmounts, [120], 'TP twin: both refunds on the order that is read')
   const query = refundsUnder('/v1/stores/sto_m4kx/orders', '/v1/stores/sto_m4kx/orders?id=ord_q7mx')
   assert.equal(query.refundedAmounts, undefined)
 })
@@ -631,7 +641,9 @@ test('balance_minting: a credit sent before the reads that lands between them ne
 })
 
 function refundsAround(between: (n: string) => HydratableEntry, order = '/v1/orders/ord_q7mx') {
-  const base = entry('x-base', 'control', 'GET', order, { paid_cents: 100, state: 'paid' })
+  const read = (id: string, refunded_cents: number) =>
+    entry(id, 'control', 'GET', order, { paid_cents: 100, refunded_cents })
+  const base = read('x-base', 0)
   const a1 = entry(
     'x-a1',
     'probe',
@@ -649,7 +661,7 @@ function refundsAround(between: (n: string) => HydratableEntry, order = '/v1/ord
     { refund_id: 're_2', amount_cents: 60 },
     {},
   )
-  const fin = entry('x-fin', 'control', 'GET', order, { paid_cents: 100, state: 'part' })
+  const fin = read('x-fin', 120)
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -676,16 +688,16 @@ test('over_refund: a scope switched between the reads by another exchange binds 
 test('over_refund clean twin: a readback-exact read between the refunds keeps both bound', () => {
   const read = (n: string) =>
     entry(n, 'control', 'GET', '/v1/orders/ord_q7mx', { paid_cents: 100, state: 'part' })
-  assert.deepEqual(refundsAround(read), [60, 60])
+  assert.deepEqual(refundsAround(read), [120])
 })
 
 test('over_refund: a vendor, negotiation or content-named header scope, or a digit-bearing sub-id, never binds', () => {
   const hdr = (name: string) => ({ rbHdr: { [name]: 'sto_m4kx' }, a2Hdr: { [name]: 'sto_p9wr' } })
   for (const name of ['stripe-account', 'accept-language', 'content-store', 'sec-store'])
-    assert.deepEqual(scopedRefunds(hdr(name)), [60], name)
-  assert.deepEqual(refunds('ord_q7mx/42').refundedAmounts, [60])
+    assert.equal(scopedRefunds(hdr(name)), undefined, name)
+  assert.equal(refunds('ord_q7mx/42').refundedAmounts, undefined)
   const typed = { a2Hdr: { authorization: 'Bearer member-a', 'content-type': 'application/json' } }
-  assert.deepEqual(scopedRefunds(typed), [60, 60], 'a framing header is no scope')
+  assert.deepEqual(scopedRefunds(typed), [120], 'a framing header is no scope')
 })
 
 test('balance_minting: a baseline read in another account scope never pairs with a verified control', () => {
@@ -700,13 +712,13 @@ test('balance_minting: a baseline read in another account scope never pairs with
   assert.equal(conservingControl(landed).reason, 'conserving_benign_control_verified')
 })
 
-function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; finRef?: number }) {
+function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown }) {
   const read = (n: string, json: unknown, h?: Record<string, string>) => {
     const e = entry(n, 'control', 'GET', '/v1/orders/1001', json, o.rbBody)
     if (h) e.step.requestHeaders = { ...e.step.requestHeaders, ...h }
     return e
   }
-  const base = read('p-base', { paid_cents: 100, state: 'paid' }, o.baseHdr)
+  const base = read('p-base', { paid_cents: 100, refunded_cents: 0, state: 'paid' }, o.baseHdr)
   const a1 = entry(
     'p-a1',
     'probe',
@@ -723,7 +735,7 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
     { refund_id: 're_2', amount_cents: 60 },
     {},
   )
-  const fin = read('p-fin', { paid_cents: 100, state: 'part', refunded_cents: o.finRef })
+  const fin = read('p-fin', { paid_cents: 100, state: 'part', refunded_cents: 120 })
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -738,28 +750,28 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
 }
 
 test('over_refund: a baseline in another scope, or readbacks selecting a store by body, hydrate nothing', () => {
-  const other = pairedRefunds({ baseHdr: { 'x-store-id': 'sto_m4kx' }, finRef: 120 })
+  const other = pairedRefunds({ baseHdr: { 'x-store-id': 'sto_m4kx' } })
   assert.equal(other.paidAmount, undefined, 'no paid amount from an unpaired baseline')
   assert.equal(other.refundedAmounts, undefined, 'no fallback to the final refund total')
   const body = pairedRefunds({ rbBody: { store: 'sto_m4kx' } })
   assert.equal(body.refundedAmounts, undefined)
-  const twin = pairedRefunds({ finRef: 120 })
+  const twin = pairedRefunds({})
   assert.equal(twin.paidAmount, 100)
-  assert.deepEqual(twin.refundedAmounts, [60, 60])
+  assert.deepEqual(twin.refundedAmounts, [120])
 })
 
 test('over_refund: a content-type parameter is a scope; a bare or charset content-type is framing', () => {
   const ct = (v: string) =>
     scopedRefunds({ a2Hdr: { authorization: 'Bearer member-a', 'content-type': v } })
-  assert.deepEqual(ct('application/json; store=sto_p9wr'), [60])
-  assert.deepEqual(ct('application/json; charset=utf-8'), [60, 60])
+  assert.equal(ct('application/json; store=sto_p9wr'), undefined)
+  assert.deepEqual(ct('application/json; charset=utf-8'), [120])
 })
 
 test('over_refund: a request target carrying a fragment addresses no object', () => {
-  assert.deepEqual(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/refund#?store=sto_p9wr' }), [60])
-  assert.deepEqual(
+  assert.equal(scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/refund#?store=sto_p9wr' }), undefined)
+  assert.equal(
     scopedRefunds({ a2: '/v1/orders/ord_Q7mxK2/refund#/../../ord_k2vz/refund' }),
-    [60],
+    undefined,
   )
   assert.equal(scopedRefunds({ rb: '/v1/orders/ord_Q7mxK2#x' }), undefined)
 })
@@ -902,11 +914,14 @@ test('balance_minting: a form or bodiless control never admits a listed form swi
   assert.equal(run('code=A', 'code=C').reason, 'conserving_benign_control_verified')
 })
 
-test('over_refund: a numeric body id is a selector; only the counted amount, or a flag, rides a bound body', () => {
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, payment_id: 2002 } }), [60])
+// c60-7638b12f54: a number in a refund body no longer has to be the echoed amount. Whatever payment it selects, the total
+// comes from the order's own reads. A read that sends a number still selects its object by it, so it binds nothing.
+test('over_refund: numbers and flags ride a refund body; a string selector or a read with a body does not', () => {
   const form = { 'content-type': 'application/x-www-form-urlencoded' }
-  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&payment_id=2002', a2Hdr: form }), [60])
+  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, payment_id: 2002 } }), [120])
+  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&payment_id=2002', a2Hdr: form }), [120])
+  assert.equal(scopedRefunds({ a2Body: 'amount=60&payment_id=pay_9', a2Hdr: form }), undefined)
   assert.equal(pairedRefunds({ rbBody: { store: 7 } }).refundedAmounts, undefined)
-  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, full: false } }), [60, 60])
-  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&notify=true', a2Hdr: form }), [60, 60])
+  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, full: false } }), [120])
+  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&notify=true', a2Hdr: form }), [120])
 })

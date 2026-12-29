@@ -82,6 +82,7 @@ const HTML_PAGES: Readonly<Record<string, string>> = {
     <form action="//elsewhere.test/teams/${FOREIGN_TOO}/edit"></form><!-- <a href="/items/12345"> -->`,
   '/based': `<base href="/teams/"><area href="${BASED}/edit">`,
   '/based-away': `<base href="http://elsewhere.test/"><a href="/items/${FOREIGN}">away</a>`,
+  '/late-links': '<!doctype html><a href="/api/late?alpha=late-object&amp;page=2">late</a>',
   '/view': '<!doctype html><p>one shared page</p>',
 }
 
@@ -283,6 +284,16 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open('/api/late'), ['GET /api/late', 'GET /api/late?alpha=:id'])
   })
 
+  it('reads a linked parameter as served on the first request, once its answer shows that id', async () => {
+    const s = run()
+    await s.get('/late-links')
+    const linked = '/api/late?alpha=late-object&page=2'
+    const first = await s.get(linked)
+    assert.deepEqual(s.servedIdParamsOf(first), ['alpha'], 'the linked page number names no object')
+    await s.get(linked)
+    assert.deepEqual(s.open('/api/late'), ['GET /api/late?alpha=:id'], 'a replay is the same row')
+  })
+
   it('is claimed by the name each row prints; a bare path never picks one of several', async () => {
     const s = run()
     await s.get('/api/catalog')
@@ -307,7 +318,8 @@ describe('the open work of one route', () => {
     await get('/api/catalog')
     const readback = await get(`/api/items?alpha=${FIRST}`)
     assert.deepEqual(servedIdParamsOf(readback), ['alpha'])
-    const navigatedTarget = { origin, method: 'POST', path: '/api/email', persona: null }
+    const request = { origin, method: 'POST', path: '/api/email' }
+    const navigatedTarget = { ...request, protocolOp: null, persona: null }
     const receipt = { exchangeIds: [readback], navigatedTarget }
     recordProveVerdict(
       { ledger, factLog, servedIdParamsOf, bump: () => {} },

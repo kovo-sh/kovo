@@ -28,6 +28,7 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { requestMethodOf } from '../../core/http/request-method.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { mintOperationKey } from '../../protocol/operation-key.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
   buildConfirmedProbeReplaySpec,
@@ -383,7 +384,11 @@ function resolveReceiptTarget(
             method: t.target.method,
             actor: { kind: 'unattested' },
             probeTenant: null,
-            operationKey: undefined,
+            operationKey: mintOperationKey({
+              method: t.target.method,
+              endpoint: t.target.path,
+              opId: t.target.protocolOp,
+            }),
           }
         : null
     case 'unattributed':

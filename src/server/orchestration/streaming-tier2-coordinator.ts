@@ -10,8 +10,8 @@
  *          confirmation cuts the review of its operation, queued or open, and voids an answer it already gave;
  *   close  `drainAndFinalize` hands the pin, the reviewer and the early reviews to the one close pass
  *          (`startPostLoopReview` -> `startTier2JudgedPass`). It plans on the final evidence, waits for the early reviews still
- *          open, argues the leads that have none on the probe they now argue, and reopens an early acquittal only when its
- *          resource gained a sibling fact or citation since (`first-review.ts`).
+ *          open, argues the leads that have none on the probe they now argue, and reopens an early answer only when its
+ *          resource gained a sibling citation since, or, for an acquittal, a sibling fact (`first-review.ts`).
  *
  * An early answer is held in memory and never recorded before the close: what the run refuted, polluted or confirmed later
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.

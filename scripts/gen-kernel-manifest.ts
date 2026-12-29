@@ -159,7 +159,7 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/fact-graph/predicates.ts', symbols: ['hasPublicAccessVeto'] },
   // BH61: economic_conservation readback object binding, called from `hydrateV8OracleInput` (the registry stores
   // `defaultV8FamilyHandler` as a value, so the call-graph walk never descends into v8 hydration).
-  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['refundOn', 'rbPair', 'ctlRead', 'ctlBound'] },
+  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['ranBetweenReads', 'rbPair', 'ctlRead', 'ctlBound'] },
   // QA-6BADE8AAD: the underpaid_fulfillment observed baseline, also called from `hydrateV8OracleInput`.
   { file: 'src/server/kernel/support/observed-baseline.ts', symbols: ['baselineSettlement', 'observedShortfall'] },
 ])

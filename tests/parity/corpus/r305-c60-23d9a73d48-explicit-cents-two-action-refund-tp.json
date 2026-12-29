@@ -1,13 +1,12 @@
 {
   "id": "r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "over-refund-two-explicit-cents-amounts-without-total",
-  "description": "Two distinct refunds of amount_cents 6000 on an order of paid_cents 10000. No read and no response shows a refund total; the two refund ids are minted by the server and neither response names the other. Both sides are labelled in cents and 12000 exceeds 10000, so the claim confirms.",
+  "description": "Rejects since the echoed-refund readers were deleted (c60-7638b12f54): only refund responses or listed refunds show an amount, never the order's own refund total in both reads. Before that: Two distinct refunds of amount_cents 6000 on an order of paid_cents 10000. No read and no response shows a refund total; the two refund ids are minted by the server and neither response names the other. Both sides are labelled in cents and 12000 exceeds 10000, so the claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
-      "src/server/kernel/support/hydrate-5.ts",
-      "src/server/kernel/support/refund-mint.ts"
+      "src/server/kernel/support/hydrate-5.ts"
     ],
     "classes": [
       "economic_conservation",
@@ -35,7 +34,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

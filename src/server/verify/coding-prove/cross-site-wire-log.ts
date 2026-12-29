@@ -1,11 +1,13 @@
 /**
- * The three readings of one browser context's wire log (`layer: verify`). `wireLog()` is a page session's only wire
- * accessor, so every reader says here what a log that is not whole means to it.
+ * The three readings of one browser context's wire log, and the one of a request in it (`layer: verify`). `wireLog()` is
+ * a page session's only wire accessor, so every reader says here what a log that is not whole means to it.
  */
 import type {
   CrossSiteRecordedWireExchange,
+  CrossSiteWireExchange,
   CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
+import type { OperationStampInput } from '../../protocol/operation-stamp.ts'
 import { assertNever } from '../../run-status.ts'
 
 /**
@@ -55,5 +57,32 @@ export function unseenSinceOf(log: CrossSiteWireLog): number {
       )
     default:
       return assertNever(log, 'CrossSiteWireLog')
+  }
+}
+
+type LosslessWireRequest = OperationStampInput & {
+  readonly requestHeaders: NonNullable<OperationStampInput['requestHeaders']>
+}
+
+/**
+ * The request `wire` put on the wire (`null`: a plane was not recorded losslessly, or a header name repeats and so has two
+ * readings: fail closed).
+ */
+export function losslessRequestOf(wire: CrossSiteWireExchange): LosslessWireRequest | null {
+  const url = URL.parse(wire.url)
+  const { requestHeaders: plane, requestEntity: entity } = wire
+  if (url === null || plane.kind !== 'lossless' || entity.kind !== 'lossless') return null
+  const byName = new Map<string, string>()
+  for (const line of plane.lines) {
+    const name = line.name.toLowerCase()
+    if (byName.has(name)) return null
+    byName.set(name, line.value)
+  }
+  return {
+    origin: url.origin,
+    method: wire.method,
+    pathAndQuery: `${url.pathname}${url.search}`,
+    requestHeaders: Object.fromEntries(byName),
+    rawRequestBody: entity.text.length > 0 ? entity.text : null,
   }
 }

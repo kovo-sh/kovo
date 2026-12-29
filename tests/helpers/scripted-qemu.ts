@@ -256,7 +256,7 @@ export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
       plan: {
         ...{ kind: 'kvm_snapshot', relayed: { kind: 'none' }, ...ports },
         pod: {
-          ...{ guest: template.guest, images: [] },
+          ...{ guest: template.guest, images: [], cachedImages: [] },
           start: async () => ({
             containers: ['guest-app'],
             connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],

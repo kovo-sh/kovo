@@ -1,7 +1,7 @@
 /**
  * SDK v2 topic docs (`layer: verify`): eleven short, deterministic Markdown pages materialized read-only at
  * `/kovo-shared/docs/*.md` beside `/kovo-shared/kovo.d.ts` (`seam-workspace.ts`). Each page is one topic a worker
- * reads with `cat` / `rg` instead of a `--docs` flag. This module only renders: the page text is `sdk-docs-pages.ts`,
+ * reads with `cat` / `rg` instead of a `--docs` flag. This module only renders: the pages are `sdk-docs-pages.ts`,
  * the minimal scripts a page ends with are `prove-sdk-hints.ts`.
  */
 import { renderV2MinimalSnippet } from './prove-sdk-hints.ts'

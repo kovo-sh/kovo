@@ -306,6 +306,9 @@ it('no updated hint or doc names a retired SDK member', () => {
     'oob/trigger-lineage.ts',
     'prove-page-policy.ts',
     'sdk-docs-pages.ts',
+    'sdk-docs-page-kit.ts',
+    'sdk-docs-request-topics.ts',
+    'sdk-docs-browser-topics.ts',
   ]
   for (const file of rendered) {
     // Comments may still tell the history; only code and string literals reach a script author.

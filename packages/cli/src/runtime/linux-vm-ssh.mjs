@@ -83,8 +83,9 @@ export function sshOptions(p, sshPort) {
   ]
 }
 
-export function ssh(ctx, p, sshPort, remote, timeoutMs = SSH_TIMEOUT_MS) {
-  return ctx.exec('ssh', [...sshOptions(p, sshPort), `${GUEST_USER}@127.0.0.1`, ...remote], { timeoutMs })
+/** `talk`: how Kovo answers what the command prints, for one that asks (`reply` of the runner). */
+export function ssh(ctx, p, sshPort, remote, timeoutMs = SSH_TIMEOUT_MS, talk = {}) {
+  return ctx.exec('ssh', [...sshOptions(p, sshPort), `${GUEST_USER}@127.0.0.1`, ...remote], { timeoutMs, ...talk })
 }
 
 /** @param {import('./linux-vm.mjs').ExecResult} r */

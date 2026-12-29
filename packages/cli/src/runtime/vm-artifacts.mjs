@@ -7,7 +7,7 @@
 // downloads in `vm-download.mjs`. Every download and file write goes through the injected `ctx`.
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { arch as osArch } from 'node:os'
+import { arch as osArch, platform as osPlatform } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { tarEntries, writeEntries } from './vm-archive.mjs'
@@ -35,11 +35,12 @@ const STAMP_FILE = '.kovo-vm-artifacts.json'
  * @typedef {VmArtifactsReady | VmArtifactsFailed} VmArtifactsResult
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string,
  *   launchers: Record<string, string> }} SnapshotHostReady `launchers`: absolute wrapper path by name
- * @typedef {'unsupported_arch' | 'kvm_absent' | 'kvm_denied' | 'bundle_missing' | 'executable_missing'
+ * @typedef {'unsupported_arch' | 'unsupported_platform' | 'hvf_not_enabled' | 'kvm_absent' | 'kvm_denied' | 'bundle_missing' | 'executable_missing'
  *   | 'executable_sha256_mismatch' | 'launcher_invalid' | 'guest_image_missing' | 'guest_image_sha256_mismatch'} SnapshotGapReason
  * @typedef {{ reason: SnapshotGapReason, detail: string }} SnapshotGap
  * @typedef {{ kind: 'kvm_snapshot', host: SnapshotHostReady }
  *   | { kind: 'cold_docker_only', reason: SnapshotGapReason, gaps: SnapshotGap[] }} SnapshotHostReadiness
+ * @typedef {{ kind: 'pinned', arch: VmArch } | { kind: 'unsupported', gap: SnapshotGap }} SnapshotHostTarget
  */
 
 /** @param {string} nodeArch @returns {VmArch | null} */
@@ -47,6 +48,21 @@ export function vmArch(nodeArch) {
   if (nodeArch === 'x64') return 'x86_64'
   if (nodeArch === 'arm64') return 'aarch64'
   return null
+}
+
+/**
+ * Which snapshot-host bundle a host of this kind runs. Every one is a musl build that runs on Linux KVM alone, so macOS
+ * gets none: on Apple Silicon, cloning under HVF stays off until it is proven on that hardware.
+ * @param {string} platform `process.platform` @param {string} nodeArch `process.arch` @returns {SnapshotHostTarget}
+ */
+export function snapshotHostTarget(platform, nodeArch) {
+  const unsupported = (reason, detail) => ({ kind: 'unsupported', gap: { reason, detail } })
+  const arch = vmArch(nodeArch)
+  if (platform === 'darwin' && arch === 'aarch64') {
+    return unsupported('hvf_not_enabled', 'VM snapshots under HVF are not enabled on Apple Silicon; it uses cold Docker.')
+  }
+  if (platform !== 'linux') return unsupported('unsupported_platform', `VM snapshots need a Linux host; this one is ${platform}.`)
+  return arch === null ? unsupported('unsupported_arch', unsupportedArch(nodeArch)) : { kind: 'pinned', arch }
 }
 
 /**
@@ -58,7 +74,7 @@ export function vmArch(nodeArch) {
 export function ensureVmArtifacts(ctx, opts) {
   const arch = vmArch(osArch())
   if (arch === null) {
-    return Promise.resolve(failed(unsupportedArch()))
+    return Promise.resolve(failed(unsupportedArch(osArch())))
   }
   return ensureVmArtifactsFor(ctx, opts, VM_MANIFESTS[arch])
 }
@@ -79,9 +95,9 @@ export async function ensureVmArtifactsFor(ctx, opts, manifest) {
  * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @returns {Promise<SnapshotHostReady | VmArtifactsFailed>}
  */
 export function ensureSnapshotHost(ctx, opts) {
-  const arch = vmArch(osArch())
-  if (arch === null) return Promise.resolve(failed(unsupportedArch()))
-  return ensureSnapshotHostFor(ctx, opts, SNAPSHOT_HOST_MANIFESTS[arch])
+  const target = snapshotHostTarget(osPlatform(), osArch())
+  if (target.kind === 'unsupported') return Promise.resolve(failed(target.gap.detail))
+  return ensureSnapshotHostFor(ctx, opts, SNAPSHOT_HOST_MANIFESTS[target.arch])
 }
 
 /**
@@ -99,9 +115,9 @@ export async function ensureSnapshotHostFor(ctx, opts, manifest) {
  * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string }} opts @returns {Promise<SnapshotHostReadiness>}
  */
 export function checkSnapshotHost(ctx, { kovoHome }) {
-  const arch = vmArch(osArch())
-  if (arch === null) return Promise.resolve(coldDockerOnly([{ reason: 'unsupported_arch', detail: unsupportedArch() }]))
-  return checkSnapshotHostFor(ctx, { kovoHome, kvmPath: '/dev/kvm' }, SNAPSHOT_HOST_MANIFESTS[arch])
+  const target = snapshotHostTarget(osPlatform(), osArch())
+  if (target.kind === 'unsupported') return Promise.resolve(coldDockerOnly([target.gap]))
+  return checkSnapshotHostFor(ctx, { kovoHome, kvmPath: '/dev/kvm' }, SNAPSHOT_HOST_MANIFESTS[target.arch])
 }
 
 /**
@@ -109,9 +125,9 @@ export function checkSnapshotHost(ctx, { kovoHome }) {
  * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string }} opts @returns {Promise<SnapshotGap[]>}
  */
 export async function snapshotBundleGaps(ctx, { kovoHome }) {
-  const arch = vmArch(osArch())
-  if (arch === null) return [{ reason: 'unsupported_arch', detail: unsupportedArch() }]
-  const manifest = SNAPSHOT_HOST_MANIFESTS[arch]
+  const target = snapshotHostTarget(osPlatform(), osArch())
+  if (target.kind === 'unsupported') return [target.gap]
+  const manifest = SNAPSHOT_HOST_MANIFESTS[target.arch]
   return bundleGaps(ctx, snapshotHostRoot(kovoHome, manifest), manifest, manifest.launchers)
 }
 
@@ -142,8 +158,9 @@ function coldDockerOnly(gaps) {
   return { kind: 'cold_docker_only', reason: gaps[0].reason, gaps }
 }
 
-function unsupportedArch() {
-  return `The Kovo VM supports x86_64 and aarch64 Linux hosts; this CPU is ${osArch()}.`
+/** @param {string} nodeArch */
+function unsupportedArch(nodeArch) {
+  return `The Kovo VM supports x86_64 and aarch64 Linux hosts; this CPU is ${nodeArch}.`
 }
 
 /** @param {string} kovoHome @param {VmManifest} manifest */

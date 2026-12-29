@@ -161,9 +161,15 @@ const refundEx = (
       ...extra,
     },
   })
-/** Each refund answers with its own server-minted id: without one, two refunds never sum (c60-6d2c7e45e1). */
+/** Both reads show the order's own refund total, which grows from 0 to 120 of 100 paid (c60-7638b12f54). */
 const refundChain = (a2: Record<string, unknown>, a2Top: Record<string, unknown> = {}) => [
-  refundEx('r_base', 1, 'GET', '/v1/orders/1001', '{"id":"1001","paid_cents":100,"state":"paid"}'),
+  refundEx(
+    'r_base',
+    1,
+    'GET',
+    '/v1/orders/1001',
+    '{"id":"1001","paid_cents":100,"refunded_cents":0}',
+  ),
   refundEx('r_a1', 2, 'POST', '/v1/orders/1001/refund', '{"id":"re_1","amount_cents":60}', {
     requestJson: { amount: 60 },
   }),
@@ -181,7 +187,7 @@ const refundChain = (a2: Record<string, unknown>, a2Top: Record<string, unknown>
     4,
     'GET',
     '/v1/orders/1001',
-    '{"id":"1001","paid_cents":100,"state":"partially_refunded"}',
+    '{"id":"1001","paid_cents":100,"refunded_cents":120}',
   ),
 ]
 const OVER_REFUND: TerminalOraclePointerRef = {

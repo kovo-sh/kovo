@@ -129,20 +129,25 @@ function flipByte(path: string): void {
 }
 
 /** A temp `~/.kovo` with a fake CDN; `served` lists the files downloaded, `tamper` rewrites a file after a rename. */
-function host(t: TestContext) {
+function host(t: TestContext, arch: Manifest['arch'] = 'x86_64') {
   const dir = mkdtempSync(join(tmpdir(), "kovo-vm-artifacts-it's-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const cdn = new Map<string, Buffer>([['guest.qcow2', IMAGE]])
-  const apks = Object.entries(FILES).map(([name, files]) => {
+  /** {@link FILES} as `arch` names them. */
+  const tree = Object.entries(FILES).map(([name, files]) => {
+    const named = Object.entries(files).map(([p, text]) => [p.replace('x86_64', arch), text])
+    return [name, Object.fromEntries(named) as Record<string, string>] as const
+  })
+  const apks = tree.map(([name, files]) => {
     const bytes = fakeApk(files)
     cdn.set(`${name}-1.apk`, bytes)
     return { name, version: '1', repo: 'main', size: bytes.length, sha256: hash('sha256', bytes) }
   })
-  const executables = Object.values(FILES).flatMap(files =>
+  const executables = tree.flatMap(([, files]) =>
     Object.entries(files).map(([path, text]) => ({ path, sha256: hash('sha256', text) })),
   )
   const manifest: SnapshotManifest = {
-    arch: 'x86_64',
+    arch,
     qemuVersion: 'test',
     apks,
     executables,
@@ -152,14 +157,16 @@ function host(t: TestContext) {
       sha256: hash('sha256', IMAGE),
       sha512: hash('sha512', IMAGE),
     },
-    launchers: vm.SNAPSHOT_HOST_MANIFESTS.x86_64.launchers,
+    launchers: vm.SNAPSHOT_HOST_MANIFESTS[arch].launchers,
   }
   const served: string[] = []
+  const urls: string[] = []
   const tamper = { renamedTo: '' }
   const ctx: Ctx = {
     fetch: url => {
       const file = url.split('/').at(-1)!
       served.push(file)
+      urls.push(url)
       return Promise.resolve(new Response(new Uint8Array(cdn.get(file)!)))
     },
     fs: {
@@ -180,6 +187,7 @@ function host(t: TestContext) {
     kvmPath,
     manifest,
     served,
+    urls,
     tamper,
     cache: join(kovoHome, 'cache', 'vm'),
     image: join(kovoHome, 'vm', 'images', 'guest.qcow2'),
@@ -268,6 +276,13 @@ describe('snapshot-host manifest', () => {
         '7c3e7f5b26c9235f71135371db3139afc4faa7e75a27dee92e9e05e4e1e72042',
       ],
     )
+    assert.deepEqual(
+      [digest(vm.SNAPSHOT_HOST_MANIFESTS.x86_64), digest(vm.SNAPSHOT_HOST_MANIFESTS.aarch64)],
+      [
+        '2bf8f480a5a134e162c9258acfeb8af00c6354aa16d57481d28e847e1791dd13',
+        'f88abe9e338b9c5f2065f8f331e83c13caecc9ff5da3a5a96219b14d47dc3229',
+      ],
+    )
     // The formula above is the one the installer stamps.
     const h = host(t)
     await h.ensure()
@@ -313,6 +328,27 @@ describe('snapshot-host manifest', () => {
       'EXEC:a b',
     ])
     assert.ok(!existsSync(h.qemuRoot), 'the CLI root is untouched')
+  })
+
+  test('an aarch64 host gets, runs and checks the aarch64 bundle', async t => {
+    const h = host(t, 'aarch64')
+    const r = await h.ensureSnapshot()
+    assert.ok(r.kind === 'ready')
+    for (const url of h.urls.filter(u => u.endsWith('.apk'))) assert.match(url, /\/main\/aarch64\//)
+    const loader = join(h.snapshotRoot, 'lib/ld-musl-aarch64.so.1')
+    assert.equal(r.qemu.argv[0], loader)
+    assert.equal(r.qemu.argv.at(-1), join(h.snapshotRoot, 'usr/bin/qemu-system-aarch64'))
+    assert.ok(
+      readFileSync(r.launchers.socat!, 'utf8').includes(`exec '${loader.replace("'", "'\\''")}'`),
+    )
+    assert.equal((await h.check()).kind, 'kvm_snapshot')
+    flipByte(loader)
+    const tampered = await h.check()
+    assert.ok(tampered.kind === 'cold_docker_only')
+    assert.deepEqual(
+      tampered.gaps.map(({ reason, detail }) => [reason, detail]),
+      [['executable_sha256_mismatch', loader]],
+    )
   })
 
   test('the check is kvm_snapshot only when every artifact matches; each gap has its own reason', async t => {
