@@ -176,8 +176,11 @@ test('real ids still fold in lead keys', () => {
     'cm1234567890abcdefghijklm',
     'xk4t-9mzq-h2vw-p8dk',
     'authorization-42',
-    // A separate number part of an opaque-length segment is an id; a static route of that shape folds with it.
+    // A separate number part is an id at any length; a static route of that shape folds with it.
     'sales-order-1042',
+    'sales-order-7',
+    'prj-owner-77',
+    'prj_owner_77',
     'sales_order_1042',
     'export-report-2024',
   ])
@@ -192,4 +195,26 @@ test('a confirmed numbered object covers the lead on its sibling object', () => 
     confirmed: ledger.operations(),
   })
   assert.deepEqual(leads, [])
+})
+
+test('a confirmed short multi-word id covers its sibling object, never another collection or a sub-route', () => {
+  const ledger = createConfirmedOperationLedger()
+  ledger.observe(ORIGIN, 'GET', '/api/orders/sales-order-7', undefined, 'bfla')
+  const admitted = (path: string) =>
+    selectWireLeads({ rows: [row('kis-next', path)], confirmed: ledger.operations() }).leads.map(
+      l => l.operationKey,
+    )
+  assert.deepEqual(admitted('/api/orders/sales-order-8'), [])
+  assert.deepEqual(admitted('/api/invoices/sales-order-8'), ['GET /api/invoices/:id'])
+  assert.deepEqual(admitted('/api/orders/sales-order-8/notes'), ['GET /api/orders/:id/notes'])
+  // A digit inside a word is no separate number part, whatever the word count.
+  for (const word of [
+    'bulk-login-2fa',
+    'top-search-v2',
+    'my-upload-s3',
+    'sales-order',
+    '-order-7',
+    'a--7',
+  ])
+    assert.equal(canonicalLeadOperationKey('GET', `/api/${word}`), `GET /api/${word}`, word)
 })
