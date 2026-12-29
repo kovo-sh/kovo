@@ -1402,7 +1402,7 @@ export async function runShardedRemoteGate(
           ? local.spawn(shardGateCmd(req, s), s.logPath)
           : deps.spawnShard(deps.shardArgv(req, s), s.logPath),
       )
-    // Cross-host retry host: a held node other than the failed one, one without a running shard first (a retry beside
+    // Cross-host retry host: a held node other than the failed one, one running no shard or retry first (a retry beside
     // a live gate runs while its siblings do), else a fresh pick. A last try's node runs nothing else of this gate.
     const crossHost: CrossHostRetry = {
       host: async (failed, busy, closed) => {

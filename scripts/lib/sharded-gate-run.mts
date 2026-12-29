@@ -87,7 +87,7 @@ import {
   timedOutShard,
   type TimedOutShard,
 } from './sharded-gate-cross-host-retry.mts'
-import { formatHostTimeoutCleared } from './merge-batch-gate-log-lines.mts'
+import { formatHostTimeoutCleared, SINGLE_NODE_GATE_LINE } from './merge-batch-gate-log-lines.mts'
 import type {
   Shard,
   ShardHandle,
@@ -598,7 +598,8 @@ export async function runShardSet(run: ShardRun): Promise<ShardRunOutcome> {
       : shardVerdict(lost, codes[first], outputs[first], label)
     if (v.kind === 'inconclusive' && v.fault === 'setup') {
       const msg = `[sharded-gate] shard ${s.spec} node ${s.node.name} unreachable (${v.detail}); siblings cancelled\n`
-      appendFileSync(req.logPath, msg + body)
+      // The single-node gate appends to this log next, and re-runs the cleared files too.
+      appendFileSync(req.logPath, `${msg}${clearedLines}${body}\n${SINGLE_NODE_GATE_LINE}\n`)
       return { kind: 'unreachable', node: s.node.name }
     }
     if (v.kind === 'inconclusive') {

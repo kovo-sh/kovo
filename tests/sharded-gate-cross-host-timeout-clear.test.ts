@@ -73,8 +73,12 @@ interface NodeCfg {
   readonly aloneOk?: boolean
   /** Files that time out here in a retry or a last try only. */
   readonly timeoutAgain?: readonly string[]
-  /** The last try on this node ends only once a file of this name is in the gate's directory. */
-  readonly holdLast?: string
+  /** A re-run on this node ends only once a file of this name is in the gate's directory. */
+  readonly hold?: string
+  /** Its first run ends as a node that was never reached. */
+  readonly unreachable?: boolean
+  /** Its timed-out files are handed off (`CONTENDED_RETRY_CROSS_HOST`), and its manifest ends in a cut line. */
+  readonly corrupt?: boolean
   /** A failed run prints no `GATE_FILE_FAIL_CAUSE` line, or names this cause for its timeouts. */
   readonly cause?: 'none' | 'failure'
   /** Non-retry runs start only once a file of this name is in the gate's directory. */
@@ -110,6 +114,8 @@ process.on('exit', () => {
 })
 const verdict = (file, v) => say('GATE_FILE_VERDICT ' + JSON.stringify({ file, verdict: v }))
 const until = async path => { while (!existsSync(path)) await new Promise(r => setTimeout(r, 10)) }
+// A file one of the gate's processes wrote, and time for the coordinator to see its exit.
+const settled = async name => { await until(dir + '/' + name); await new Promise(r => setTimeout(r, 200)) }
 const passed = [], failed = []
 function run(list) {
   const pick = k => list.filter(f => (cfg[k] ?? []).includes(f))
@@ -131,6 +137,10 @@ function run(list) {
       if (!cfg.noManifest) verdict(f, 'pass')
     }
   }
+  if (cfg.corrupt && bad.size) {
+    for (const f of timeout) say('CONTENDED_RETRY_CROSS_HOST file=' + f + ' host=h node=' + node)
+    say('GATE_FILE_VERDICT {"file":"tests/a.te')
+  }
   for (const f of cfg.cause === 'none' ? [] : bad)
     say('GATE_FILE_FAIL_CAUSE ' + JSON.stringify({ file: f, cause: timeout.includes(f) ? (cfg.cause ?? 'timeout') : 'failure' }))
   for (const f of timeout) {
@@ -148,7 +158,8 @@ function run(list) {
     say('OPEN_HANDLE_HANG ' + f + ': all 3 test(s) passed but process stayed alive past 60s — unclosed timer')
 }
 async function main() {
-  if (cfg.waitFor && kind === 'first') await until(dir + '/' + cfg.waitFor)
+  if (cfg.waitFor && kind === 'first') await settled(cfg.waitFor)
+  if (cfg.unreachable && kind === 'first') return void (process.exitCode = 75)
   if (cfg.afterRetry && kind === 'first') {
     await until(dir + '/retried')
     say('SIBLING_ALIVE_DURING_RETRY')
@@ -184,10 +195,7 @@ async function main() {
     passed.length + '/' + total + ' cases passed, ' + failed.length + ' unlisted fail, 0 quarantined fail, 0 skipped)')
   if (retry) writeFileSync(dir + '/retried', '')
   if (last) writeFileSync(dir + '/last-ran', '')
-  if (last && cfg.holdLast) {
-    await until(dir + '/' + cfg.holdLast)
-    await new Promise(r => setTimeout(r, 200)) // the coordinator saw it too
-  }
+  if (kind !== 'first' && cfg.hold) await settled(cfg.hold)
   if (retry && cfg.awaitSibling) await until(dir + '/sibling-alive')
   if (failed.length > 0) {
     say('worker-gate: FAILED_PHASES=fast behavioral suites / quarantine / orphan check')
@@ -700,7 +708,7 @@ test('no node is idle: the last try waits for one, and no other shard or retry j
       'kovo-worker-1': {
         timeout: [TIMED[0]],
         aloneOk: true,
-        holdLast: 'first-ended-kovo-worker-2',
+        hold: 'first-ended-kovo-worker-2',
       },
       'kovo-worker-2': { timeout: [TIMED[0], TIMED[1]], waitFor: 'last-ran' },
     },
@@ -736,6 +744,49 @@ test('one failure that is no timeout, or evidence without its typed cause, gets 
     )
     assert.match(log, /decides=fail_stands$/m)
   }
+})
+
+test('a node is lost after another shard was cleared: the fallback log does not blame the cleared files', async t => {
+  const { r, log } = await gate(t, {
+    'kovo-worker-1': { timeout: [TIMED[0], TIMED[1]] },
+    'kovo-worker-2': { unreachable: true, waitFor: 'retry-ended-kovo-worker-2' },
+  })
+  assert.equal(r, null, 'the single-node gate runs, and appends to this log')
+  assert.match(log, /decides=host_cleared/)
+  assert.deepEqual(failingTestFilesFromGateLog(log), [])
+  // What the single-node gate itself fails is its own evidence, a file another host had passed before included.
+  const own = `${log}\n  FAIL ${B} (1 unlisted / 2 cases, 9ms) — x — boom\n  FAIL ${TIMED[1]} (1 unlisted / 2 cases, 9ms) — y — boom\n`
+  assert.deepEqual(failingTestFilesFromGateLog(own), [B, TIMED[1]])
+})
+
+test('a second timed-out shard re-runs on the idle node, not beside the retry of the first', async t => {
+  const plan: Plan = { ...TWO, heads: [[B], [TIMED[1]], [TIMED[0]]], nodes: 3 }
+  const { r, runs, log } = await gate(
+    t,
+    {
+      'kovo-worker-1': { hold: 'first-ended-kovo-worker-2' },
+      'kovo-worker-2': { timeout: [TIMED[1]], waitFor: 'retried' },
+      'kovo-worker-3': { timeout: [TIMED[0]], waitFor: 'first-ended-kovo-worker-1' },
+    },
+    plan,
+  )
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.deepEqual(
+    runs.slice(3).map(x => [x.node, x.files]),
+    [
+      ['kovo-worker-1', [TIMED[0]]],
+      ['kovo-worker-3', [TIMED[1]]],
+    ],
+  )
+})
+
+test('a corrupt manifest line beside handed-off timeouts cancels the siblings and never PASSes', async t => {
+  const { r, log } = await gate(t, {
+    'kovo-worker-1': { timeout: [TIMED[0]], corrupt: true },
+    'kovo-worker-2': { afterRetry: 'hang' },
+  })
+  assert.deepEqual([r?.ok, r?.unavailable], [false, true], log)
+  assert.match(log, /^==== shard 2\/2 @ kovo-worker-2 \(exit \d+, cancelled\)$/m)
 })
 
 test('a continued shard that times out twice as well gets no second last try', async t => {
@@ -904,7 +955,7 @@ for (const [where, cfg, once, ran] of [
   [
     'a last try runs',
     {
-      'kovo-worker-1': { timeout: [TIMED[0]], aloneOk: true, holdLast: 'never' },
+      'kovo-worker-1': { timeout: [TIMED[0]], aloneOk: true, hold: 'never' },
       'kovo-worker-2': { timeout: [TIMED[0]] },
     },
     (dir: string) => existsSync(join(dir, 'last-ran')),

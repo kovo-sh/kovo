@@ -49,7 +49,7 @@ import {
   shardLossText,
 } from './gate-batch-dispatch.mts'
 import { timeoutCausedFiles } from './flake-ledger-sink.mts'
-import { readGateFileManifest } from './gate-file-manifest.mts'
+import { type GateFileManifest, readGateFileManifest } from './gate-file-manifest.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import {
@@ -77,8 +77,8 @@ const { parseGateShardOutput } = createRequire(import.meta.url)('./remote-sharde
 
 /** Where a failed shard's files re-run. Node sets are names. */
 export interface CrossHostRetry {
-  /** A pool host other than `failed`, never one in `closed`, one not in `busy` first when the gate holds one, or null
-   *  (none free). */
+  /** A pool host other than `failed`, never one in `closed`, one not in `busy` (it runs a shard or a retry) first when
+   *  the gate holds one, or null (none free). */
   host(
     failed: ShardNode,
     busy: ReadonlySet<string>,
@@ -123,7 +123,7 @@ export function createRetryNodes(o: {
   return {
     async first(i, failed) {
       for (;;) {
-        const node = await o.crossHost.host(failed, new Set(o.running()), closed())
+        const node = await o.crossHost.host(failed, busy(), closed())
         const shut = closed() // read again: a last try may have taken the node during the await
         if (node && !shut.has(node.name)) {
           retries.set(i, { node: node.name, alone: false })
@@ -392,6 +392,16 @@ function onlyTimeouts(output: string, files: readonly string[]): boolean {
   return files.some(timing) && files.every(f => timing(f) || flakyPassed.has(f))
 }
 
+/** The gate `output`'s manifest, or null when it is corrupt (it proves nothing then; a hand-off line names its files
+ *  without it, so `onlyTimeouts` alone does not rule that out). */
+function readableManifest(output: string): GateFileManifest | null {
+  try {
+    return readGateFileManifest(output)
+  } catch {
+    return null
+  }
+}
+
 /**
  * What a failed shard settled of `handed` (its head and every batch it was given), when timeouts are its ONLY failure
  * and its log says so completely, else null (the gate fails fast). All of:
@@ -407,8 +417,8 @@ export function timedOutShard(output: string, handed: readonly string[]): TimedO
   if (!onlyTimeouts(output, failing)) return null
   if (parseFailedPhases(output).length === 0 || nonTestGatePhases(output).length > 0) return null
   if (unnamedGateFailures(output).length > 0 || runCoverageGap(output, true) !== null) return null
-  // onlyTimeouts read this manifest already: a corrupt one is no timeout evidence.
-  const m = readGateFileManifest(output)
+  const m = readableManifest(output)
+  if (m === null) return null
   const red = [...m.fail, ...m.timeout]
   const known = new Set(handed)
   const named = new Set(failing)

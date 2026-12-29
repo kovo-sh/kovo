@@ -37,7 +37,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { readGateLog } from './merge-batch-gate-log.mts'
-import { hostTimeoutClearedFiles } from './merge-batch-gate-log-lines.mts'
+import { hostTimeoutClearedFiles, SINGLE_NODE_GATE_LINE } from './merge-batch-gate-log-lines.mts'
 import {
   type GitRun,
   probeBaseFiles,
@@ -87,9 +87,10 @@ const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 /** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
 export function failingTestFilesFromGateLog(text: string): string[] {
   const log = String(text || '')
-  const cleared = hostTimeoutClearedFiles(log)
+  let cleared = hostTimeoutClearedFiles(log)
   const files = new Set<string>()
   for (const raw of log.split('\n')) {
+    if (raw === SINGLE_NODE_GATE_LINE) cleared = new Set()
     const file = gateFailFile(raw)
     if (file && !cleared.has(file)) files.add(file)
   }
