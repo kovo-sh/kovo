@@ -311,7 +311,9 @@ export function worstOutcome(outcomes: readonly TargetOutcome[]): TargetOutcome 
 
 /**
  * Classify one structured error object (`{ code, message, extensions: { code }, data: { code, httpStatus } }`):
- * structured codes win over status hints, which win over message phrasing; `null` when nothing is recognized.
+ * structured codes win over status hints, which win over message phrasing; `null` when nothing is recognized. When the
+ * winning slot is a denial, an `unauthenticated` one in any other code or status slot wins over it, whatever the order
+ * (`{ extensions: { code: 'FORBIDDEN', http: { status: 401 } } }` names a dead session, never an authorization refusal).
  */
 export function classifyErrorObject(input: unknown): EnvelopeHit | null {
   if (typeof input === 'string') return messageHit(input)
@@ -324,11 +326,12 @@ export function classifyErrorObject(input: unknown): EnvelopeHit | null {
   if (!isRecord(err)) return null
   const ext = isRecord(err.extensions) ? err.extensions : undefined
   const data = isRecord(err.data) ? err.data : undefined
+  const hits: EnvelopeHit[] = []
   for (const code of [ext?.code, ext?.classification, data?.code, err.code, err.type, err.error]) {
     const o = classifyErrorCode(code)
     if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
-    if (o === 'denied') return { outcome: o, denial: codeDenial(code), basis: 'code' }
-    return { outcome: o, basis: 'code' }
+    if (o === 'denied') hits.push({ outcome: o, denial: codeDenial(code), basis: 'code' })
+    else hits.push({ outcome: o, basis: 'code' })
   }
   for (const st of [
     data?.httpStatus,
@@ -340,10 +343,20 @@ export function classifyErrorObject(input: unknown): EnvelopeHit | null {
     const code = typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st
     const o = classifyErrorCode(code)
     if (o === null || (typeof code !== 'string' && typeof code !== 'number')) continue
-    if (o !== 'denied') return { outcome: o, basis: 'code' }
+    if (o !== 'denied') {
+      hits.push({ outcome: o, basis: 'code' })
+      continue
+    }
     const kind = typeof code === 'number' ? statusKind(code) : codeDenial(code).kind
-    return { outcome: o, denial: statusHintDenial(kind, `status_${String(st)}`), basis: 'code' }
+    const denial = statusHintDenial(kind, `status_${String(st)}`)
+    hits.push({ outcome: o, denial, basis: 'code' })
   }
+  const [first] = hits
+  if (first?.outcome === 'denied') {
+    const denied = hits.filter(h => h.outcome === 'denied')
+    return isNonEmpty(denied) ? mergeDenials(denied) : first
+  }
+  if (first) return first
   return (
     messageHit(err.message) ??
     messageHit(err.error) ??
