@@ -507,6 +507,7 @@ test('a locked sandbox disk is explained without the advice to report it to the 
   assert.equal(result.kind, 'blocked', JSON.stringify(result))
   assert.match(result.reason, /being used by another process/)
   assert.match(result.reason, /ERROR_SHARING_VIOLATION\. Setup left it as it is/)
-  assert.doesNotMatch(result.reason, /issue|github/)
+  // The random name of the home can spell the word.
+  assert.doesNotMatch(result.reason.replaceAll(home, '~'), /issue|github/)
   assert.match(result.reason, /restart Windows first/)
 })

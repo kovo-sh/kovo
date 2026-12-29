@@ -67,7 +67,9 @@ async function told(
     join(repo, '.kovo/.env'),
   ]
   const answer = await labCompose(engine, { repo, project, args, env: {} })(command, options)
-  assert.ok(!PIECES.test(JSON.stringify(answer)), 'the answer shows a piece of a value')
+  // The random name of the repo, which the project has too, can spell a piece.
+  const said = JSON.stringify(answer).replaceAll(repo, '<repo>').replaceAll(project, '<project>')
+  assert.ok(!PIECES.test(said), 'the answer shows a piece of a value')
   return { answer, repo, project }
 }
 
