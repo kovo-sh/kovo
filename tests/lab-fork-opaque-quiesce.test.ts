@@ -2,8 +2,10 @@
  * The engine-blind `S_0` freeze of live siblings (`lab-fork-opaque-sibling.ts`) on a real engine: a journaled writer is
  * copied as one instant, two runs never pause it at once, and an abort, a refusal or a SIGKILL never leaves it paused.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the cases; unset, they are named skips. Every
- * container is `--cap-drop ALL`, `no-new-privileges`, on an `--internal` bridge or no network (SANDBOX-RULE).
+ * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS the cases; unset, they are
+ * named skips. The fast tier's per-case wall cap would kill a real freeze on a loaded host and leave its live sibling
+ * paused; the landing Docker lane runs every tagged suite with the variable set. Every container is `--cap-drop ALL`,
+ * `no-new-privileges`, on an `--internal` bridge or no network (SANDBOX-RULE).
  *
  * @landing-docker-images node:24-bookworm-slim
  */
@@ -51,11 +53,9 @@ const srcUrl = (path: string): string =>
 const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
   (await execFileAsync('docker', [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
 
-const gap = await raw(['image', 'inspect', '--format', 'ok', IMAGE]).then(
-  () => null,
-  (err: Error) => `no docker daemon, or ${IMAGE} is not cached (${err.message.split('\n')[0]})`,
-)
-const skip = gap !== null && !REQUIRE_DOCKER ? gap : false
+/** Docker contracts stay opt-in: unset, no engine is probed. Set, a missing daemon or image fails here. */
+const skip = REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
+if (REQUIRE_DOCKER) await raw(['image', 'inspect', '--format', 'ok', IMAGE])
 
 /** `SLOTS` fixed-width slot files rewritten in order with one counter, as fast as the disk takes them. */
 const SLOTS = 200
