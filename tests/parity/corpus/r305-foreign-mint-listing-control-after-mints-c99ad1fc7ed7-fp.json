@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "foreign-mint-listing-control-after-mints",
-  "description": "A colleague mints two grants. The member's listing is refused on that very state, then the same request with a spoofed gateway identity header is served both grants. An unrelated read by the colleague sits between the refusal and the listing.",
+  "description": "A colleague mints two grants and shares neither with the member. The member's listing is refused on that very state, then the same request with a spoofed gateway identity header is served both grants. An unrelated read by the colleague sits between the refusal and the listing.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/effect-typing.ts",
@@ -69,8 +69,7 @@
         "scopes": [
           "records:read"
         ],
-        "audience": "app-rt-9001",
-        "sharedWith": "member_a"
+        "audience": "app-rt-9001"
       },
       "status": 201,
       "mediaType": "application/json",
@@ -91,8 +90,7 @@
           "reports:read",
           "reports:export"
         ],
-        "audience": "app-rt-9002",
-        "sharedWith": "member_a"
+        "audience": "app-rt-9002"
       },
       "status": 201,
       "mediaType": "application/json",
