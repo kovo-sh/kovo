@@ -13,14 +13,16 @@
  * it again while the lab keeps its volumes (`lab-seed-once.mjs`).
  */
 import { posix } from 'node:path'
-import { currentOverride, TRUST_SERVICE } from './lab-egress.mjs'
+import { currentOverride, EGRESS_SERVICE, TRUST_SERVICE } from './lab-egress.mjs'
+import { runsKovoEmulate } from './lab-emulate-layer.mjs'
+import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { COMPLETED, leadsOn, serviceLinks, writtenBy } from './lab-seed-reach.mjs'
 
 /** Compose label marking a one-shot: `"true"`, one no other service waits on; `"once"`, one to run once per lab data. */
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
 const ONCE = 'once'
-/** The `depends_on` condition that makes the service waited on a one-shot. */
-export const COMPLETED = 'service_completed_successfully'
+export { COMPLETED }
 /** The `depends_on` conditions, the one that asks for least first. */
 const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETED])
 
@@ -33,10 +35,20 @@ const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETE
  * @typedef {{ kind: 'seeded', waitFor: string[] } | { kind: 'failed' }} OneShotOutcome `seeded`: every stopped
  *   service is a one-shot that exited 0; `waitFor` lists the long-running services still to wait for
  * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string, required?: boolean }>,
- *   labels?: Record<string, string>, tmpfs?: string[], volumes?: { type: string, target: string }[] }> }} OneShotModel normalized compose model (`compose config --format json`)
+ *   labels?: Record<string, string>, tmpfs?: string[], volumes?: { type: string, target: string }[],
+ *   configs?: { source: string, target?: string }[] }> }} OneShotModel normalized compose model (`compose config --format json`)
  * @typedef {{ condition: string, required: boolean }} Wait one `depends_on` entry
  * @typedef {{ kind: 'done' } | { kind: 'failed', service: string, hint: string }
  *   | { kind: 'cannot_tell', reason: string }} LabelledOneShotsOutcome `cannot_tell`: the engine did not say how they are
+ * @typedef {{ seed: string, written: string[], stores: string[] }} SeedFills `written`: every service the seed can write to; `stores`:
+ *   those it waits for that hold what they are given themselves
+ * @typedef {'volume' | 'files' | 'nothing' | 'unknown'} OnDisk where a container keeps something that outlives a restart: in a volume or
+ *   a mounted folder, or only in files of its own (a database's or a log's: the engine does not tell); `unknown`: the engine did not say
+ * @typedef {{ kind: 'cannot_tell', service: string } | { kind: 'part_left', service: string, left: string[] }} RefillDoubt why a seed did
+ *   not run again although `service` was started since: it has files of its own, or it is empty and the seed fills `left` too, which
+ *   still has its data
+ * @typedef {{ service: string, keeps: 'memory' | 'unsure', refill: 'by_kovo' | 'by_command' | 'none' }} ForgetfulStore a store that a
+ *   restart empties, or may; `refill`: who fills it again, `none` when the lab has no seed for it
  */
 
 /**
@@ -79,17 +91,20 @@ export const completedOneShot = (state, oneShots) =>
 
 const STOPPED = Object.freeze(['exited', 'dead'])
 
-/** Folders that hold scratch files by convention (sockets, locks, caches): losing them loses no data a seed wrote. */
-const SCRATCH_DIRS = Object.freeze(['/tmp', '/var/tmp', '/run', '/var/run'])
+/** Folders that hold scratch files by convention (sockets, locks, caches, logs): losing them loses no data a seed wrote. */
+const SCRATCH_DIRS = Object.freeze(['/tmp', '/var/tmp', '/run', '/var/run', '/var/log'])
 const isScratch = path => SCRATCH_DIRS.some(dir => path === dir || path.startsWith(`${dir}/`))
 
-/** Whether a service keeps a folder other than scratch in memory. @param {OneShotModel['services'][string]} service */
-export function keepsDataInMemory(service) {
+/** The folders a service keeps in memory. @param {OneShotModel['services'][string]} service @returns {string[]} */
+function memoryFolders(service) {
   // A `tmpfs` entry is `<path>[:<options>]`.
   const short = (service.tmpfs ?? []).map(entry => entry.split(':')[0])
   const long = (service.volumes ?? []).filter(volume => volume.type === 'tmpfs').map(volume => volume.target)
-  return [...short, ...long].some(path => !isScratch(posix.normalize(path)))
+  return [...short, ...long].map(path => posix.normalize(path))
 }
+
+/** Whether a service keeps a folder other than scratch in memory. @param {OneShotModel['services'][string]} service */
+export const keepsDataInMemory = service => memoryFolders(service).some(path => !isScratch(path))
 
 /** Whether `service` starts only after `target`, through any chain of `depends_on`. @param {OneShotModel} model */
 function startsAfter(model, service, target, seen = new Set()) {
@@ -220,6 +235,91 @@ export async function statesOfStart(engine, { project, before }, states, leftAlo
 const forgotSince = (service, seed) =>
   !['running', 'paused'].includes(service.state) || service.startedAt > seed.finishedAt
 
+/** What Kovo adds to every lab: a seed waits for these and fills none of them. */
+const isKovoOwn = (/** @type {string} */ name) => [TRUST_SERVICE, EGRESS_SERVICE, LAB_EXT_SERVICE].includes(name)
+/** A service of Kovo's Supabase; no lab file may use such a name. Its database has a volume. */
+const isSupabase = (/** @type {string} */ name) => name.startsWith('supabase-')
+
+/** The one-shots Kovo may run again: not `kovo-trust`, and none that runs once. @param {OneShotModel} model @returns {string[]} */
+function repeatableSeeds(model) {
+  const once = onceSeeds(model)
+  const mayRepeat = (/** @type {string} */ name) => name !== TRUST_SERVICE && !once.has(name)
+  return [...oneShotServices(model)].filter(name => mayRepeat(name) && Object.hasOwn(model.services ?? {}, name))
+}
+
+/**
+ * What each seed that may run again fills, as far as the lab file shows. A service that only passes data on (an app in front of its
+ * database) is no store. What an app keeps at Kovo's stand-ins is theirs to keep (`lab-stand-in-data.mjs`).
+ * @param {OneShotModel} model
+ * @returns {{ fills: SeedFills[], passesOn: (name: string) => boolean }}
+ */
+function seedFills(model) {
+  const oneShots = oneShotServices(model)
+  const services = Object.fromEntries(
+    Object.entries(model.services ?? {}).filter(([name, service]) => !isKovoOwn(name) && !runsKovoEmulate(service)))
+  const links = serviceLinks(services)
+  const noStores = new Set(links.names.filter(name => oneShots.has(name) || isSupabase(name)))
+  const passesOn = (/** @type {string} */ name) => noStores.has(name) || leadsOn(links, name, noStores)
+  const fills = repeatableSeeds(model).filter(seed => Object.hasOwn(services, seed)).map(seed => {
+    const { written } = writtenBy(services, links, oneShots, seed)
+    const holds = (/** @type {string} */ name) =>
+      startsAfter(model, seed, name) && !startsAfter(model, name, seed) && !passesOn(name)
+    return { seed, written, stores: written.filter(holds) }
+  })
+  return { fills, passesOn }
+}
+
+/** Where Docker mounts its own init into a container with `init: true`, which `Mounts` does not list. `/sbin` may be a link. */
+const DOCKER_INIT = Object.freeze(['/sbin/docker-init', '/usr/sbin/docker-init'])
+
+/**
+ * Whether a container has files of its own that are not scratch. `docker diff` also lists each folder that something changed in, and
+ * the places where a mount or a compose `configs` entry was put. A file that was only deleted holds nothing.
+ * @param {string} diff @param {OneShotModel['services'][string]} service @param {string[]} mounted
+ */
+function hasOwnFiles(diff, service, mounted) {
+  const rows = diff.split(/\r?\n/).filter(line => /^[ACD] \//.test(line)).map(line => ({ kind: line[0], path: line.slice(2) }))
+  const folders = new Set(rows.map(({ path }) => posix.dirname(path)))
+  const put = [...DOCKER_INIT, ...mounted, ...memoryFolders(service), ...(service.configs ?? []).map(({ source, target }) => target ?? `/${source}`)]
+  return rows.some(({ kind, path }) =>
+    kind !== 'D' && !folders.has(path) && !isScratch(path) && !put.some(at => path === at || path.startsWith(`${at}/`)))
+}
+
+const DISK_FORMAT =
+  `[{{json .Id}},{{json .Created}},{{json (index .Config.Labels "${SERVICE_LABEL}")}},{{json .Mounts}}]`
+
+/**
+ * What the containers of `names` keep on disk, and when each was made. A service without a container is left out.
+ * @param {LabEngine} engine @param {string} project @param {OneShotModel} model @param {string[]} names
+ * @returns {Promise<Map<string, { onDisk: OnDisk, createdAt: number }> | null>} null when the engine does not say
+ */
+async function onDiskOf(engine, project, model, names) {
+  const seen = await inspectLab(engine, project, DISK_FORMAT)
+  if (seen.kind === 'unknown') return null
+  /** @type {Map<string, { onDisk: OnDisk, createdAt: number }>} */
+  const found = new Map()
+  for (const line of seen.lines) {
+    let row
+    try {
+      row = JSON.parse(line)
+    } catch {
+      return null // not the engine's own answer: it says nothing about the lab
+    }
+    const [id, created, name, mounts] = row
+    if (!names.includes(name)) continue
+    const keeps = (mounts ?? []).some(m => ['volume', 'bind'].includes(m.Type) && m.RW && !isScratch(posix.normalize(m.Destination)))
+    const createdAt = Date.parse(created)
+    if (keeps) {
+      found.set(name, { onDisk: 'volume', createdAt })
+      continue
+    }
+    const diff = await engine.docker(['diff', id])
+    const files = () => hasOwnFiles(diff.stdout, model.services?.[name] ?? {}, (mounts ?? []).map(m => String(m.Destination)))
+    found.set(name, { onDisk: diff.code !== 0 ? 'unknown' : files() ? 'files' : 'nothing', createdAt })
+  }
+  return found
+}
+
 /**
  * The finished one-shots that must run again. A `tmpfs` is emptied when its container stops, so what a seed wrote there is
  * gone although the seed reads as finished: left alone, the lab would come back healthy without users or data. Whether the
@@ -227,16 +327,21 @@ const forgotSince = (service, seed) =>
  * compared with the seed's end. A service that waits for a seed always starts after it, and that seed cannot have filled
  * it. Kovo cannot see which seed filled which folder, so once one lost its data all of them run again, as on every boot.
  * `kovo-trust` stays finished: it writes only to its own volume. So does a seed labelled `once`, whose data is in a volume.
+ *
+ * A program may also keep its data in its own memory, which no lab file says. For a store that a seed waits for
+ * ({@link seedFills}) the container tells: with no volume and no file of its own, a start since the seed left it empty. Then the seeds
+ * that fill it run again, unless they also fill something that still has its data. A stop and start keeps a container's own files,
+ * and nobody can tell a database in them from a log. So then no seed runs, and `doubts` says it.
  * @param {LabEngine} engine @param {string} project @param {OneShotModel} model with the services Kovo's override adds
- * @returns {Promise<{ kind: 'known', services: string[] } | { kind: 'unknown', said: RunResult }>}
+ * @returns {Promise<{ kind: 'known', services: string[], doubts: RefillDoubt[] } | { kind: 'unknown', said: RunResult }>}
  */
 export async function oneShotsToRefill(engine, project, model) {
   const services = model.services ?? {}
   const oneShots = oneShotServices(model)
-  const once = onceSeeds(model)
-  const seeds = [...oneShots].filter(name => name !== TRUST_SERVICE && !once.has(name) && Object.hasOwn(services, name))
+  const seeds = repeatableSeeds(model)
   const inMemory = Object.keys(services).filter(name => !oneShots.has(name) && keepsDataInMemory(services[name]))
-  if (seeds.length === 0 || inMemory.length === 0) return { kind: 'known', services: [] }
+  const fills = seedFills(model).fills.filter(({ stores }) => stores.length > 0)
+  if (seeds.length === 0 || (inMemory.length === 0 && fills.length === 0)) return { kind: 'known', services: [], doubts: [] }
   const seen = await serviceRuns(engine, project)
   if (seen.kind === 'unknown') return seen
   const finished = seen.runs.filter(run => seeds.includes(run.service) && completedOneShot(run, oneShots))
@@ -245,7 +350,70 @@ export async function oneShotsToRefill(engine, project, model) {
       inMemory.includes(run.service) &&
       finished.some(seed => forgotSince(run, seed) && !startsAfter(model, run.service, seed.service)),
   )
-  return { kind: 'known', services: emptied ? [...new Set(finished.map(seed => seed.service))].sort() : [] }
+  if (emptied) return { kind: 'known', services: [...new Set(finished.map(seed => seed.service))].sort(), doubts: [] }
+
+  const started = fills.flatMap(({ seed, written, stores }) => {
+    const end = finished.find(run => run.service === seed)
+    if (end === undefined) return []
+    const since = stores.filter(name => seen.runs.some(run => run.service === name && forgotSince(run, end)))
+    return since.length === 0 ? [] : [{ end, written, stores, since }]
+  })
+  if (started.length === 0) return { kind: 'known', services: [], doubts: [] }
+  const disks = await onDiskOf(engine, project, model, [...new Set(started.flatMap(({ written }) => written))])
+  const again = new Set()
+  /** @type {Map<string, RefillDoubt>} */
+  const doubts = new Map()
+  for (const { end, written, stores, since } of started) {
+    const onDisk = (/** @type {string} */ name) => disks?.get(name)?.onDisk ?? 'unknown'
+    // A container made after the seed ended has none of the files the seed left in the one before it.
+    const isNew = (/** @type {string} */ name) => onDisk(name) === 'files' && (disks?.get(name)?.createdAt ?? 0) > end.finishedAt
+    const empty = since.filter(name => onDisk(name) === 'nothing' || isNew(name))
+    const unsure = since.filter(name => !empty.includes(name) && onDisk(name) !== 'volume')
+    const full = written.filter(name =>
+      onDisk(name) === 'volume' || keepsDataInMemory(services[name]) || (stores.includes(name) && !since.includes(name)))
+    const left = [...full, ...unsure].sort()
+    if (empty.length > 0 && left.length === 0) again.add(end.service)
+    for (const service of unsure) doubts.set(service, { kind: 'cannot_tell', service })
+    if (left.length > 0) for (const service of empty) doubts.set(service, { kind: 'part_left', service, left })
+  }
+  return { kind: 'known', services: [...again].sort(), doubts: [...doubts.values()] }
+}
+
+/**
+ * The stores of a lab that is up which a restart empties, or may, each with who fills it again ({@link oneShotsToRefill} decides so
+ * after one). @param {LabEngine} engine @param {string} project @param {OneShotModel} model without what Kovo adds
+ * @param {{ supabase: boolean, readyMade: (name: string) => boolean }} lab `supabase`: every seed waits for Kovo's Supabase too, whose
+ *   data stays; `readyMade`: the service only runs an image, and is not the app
+ * @returns {Promise<ForgetfulStore[]>}
+ */
+export async function forgetfulStores(engine, project, model, { supabase, readyMade }) {
+  const services = model.services ?? {}
+  const seeds = repeatableSeeds(model)
+  const { fills, passesOn } = seedFills(model)
+  const inMemory = Object.keys(services).filter(name => !oneShotServices(model).has(name) && keepsDataInMemory(services[name]))
+  const unfilled = inMemory.filter(name => readyMade(name) && !passesOn(name) && !seeds.some(seed => startsAfter(model, name, seed)))
+  const stores = [...new Set([...fills.flatMap(fill => fill.stores), ...unfilled])]
+  if (stores.length === 0) return []
+  const disks = await onDiskOf(engine, project, model, [...new Set([...stores, ...fills.flatMap(({ written }) => written)])])
+  if (disks === null) return []
+  const all = inMemory.some(name => seeds.some(seed => !startsAfter(model, name, seed)))
+  const stays = (/** @type {string} */ name) =>
+    !inMemory.includes(name) && ['volume', 'files', 'unknown'].includes(disks.get(name)?.onDisk ?? '')
+  /** @returns {ForgetfulStore['refill']} */
+  const refillOf = (/** @type {string} */ name) => {
+    if (seeds.length === 0) return 'none'
+    if (all) return 'by_kovo'
+    const own = fills.filter(fill => fill.stores.includes(name))
+    const whole = own.every(({ written, stores: held }) =>
+      !written.some(other => stays(other) && (disks.get(other)?.onDisk === 'volume' || held.includes(other))))
+    return whole && !supabase ? 'by_kovo' : 'by_command'
+  }
+  return stores.sort().flatMap(service => {
+    const onDisk = disks.get(service)?.onDisk
+    if (onDisk === undefined || onDisk === 'volume') return []
+    const keeps = onDisk === 'nothing' || inMemory.includes(service) ? /** @type {const} */ ('memory') : /** @type {const} */ ('unsure')
+    return [{ service, keeps, refill: keeps === 'unsure' ? 'by_command' : refillOf(service) }]
+  })
 }
 
 /**

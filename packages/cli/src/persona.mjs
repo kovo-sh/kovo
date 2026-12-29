@@ -19,7 +19,7 @@ import {
 } from './persona-context.mjs'
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
 import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
-import { checkInTurn, checkSignIn, knownRepeat, markDuplicates } from './persona-sign-in-check.mjs'
+import { checkInTurn, checkSignIn, knownRepeat, lostAccountsAdvice, markDuplicates } from './persona-sign-in-check.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
 import { verifyTarget } from './persona-verify-request.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
@@ -244,6 +244,11 @@ export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
     const after = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
     const done = markDuplicates(before, after, checked, project.projectId)
     const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
-    return emit(report.status, report.message, report.data, report.fixes)
+    const home = resolveHome(ctx, flags.dir)
+    const lab = report.status === 'error' ? await personaLab(ctx, home, project) : null
+    const record = lab === null ? null : readLabRecord(home, lab.name)
+    const lost = lab === null || record === null ? null : lostAccountsAdvice(after, checked, record.database, lab.repo, ctx)
+    if (lost === null) return emit(report.status, report.message, report.data, report.fixes)
+    return emit(report.status, `${lost.message} ${report.message}`, report.data, [lost.fix, ...report.fixes])
   })
 }

@@ -69,7 +69,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
-import { labDatabase } from './lab-database.mjs'
+import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
@@ -514,7 +514,7 @@ async function bootLab(ctx, input, secrets, egress) {
     // The sign-in browser loads scripts, styles and fonts from the outside hosts the lab lists.
     listedHosts: externalServices.map(s => s.host),
     // A scan tells its agent; a server that does not know the field ignores it.
-    dataStores: database.kind === 'found' ? database.places : [],
+    dataStores: labDataPlaces(database),
   }
   const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
