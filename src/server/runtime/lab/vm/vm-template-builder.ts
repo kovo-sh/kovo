@@ -58,6 +58,8 @@ export interface CaptureTemplateInput {
   readonly target: VmHealthBudget
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
+  /** Images the stack may need, staged where the host's engine has them. */
+  readonly cachedImages: readonly string[]
   /**
    * Start the stack on the guest's engine, each image by its ref in `guestImages`, and resolve once it is healthy, with
    * the digest of its databases. Nothing may write to them afterwards: the machine stops as soon as this resolves.
@@ -144,9 +146,9 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
         ...{ cloneId: templateId, agent, appHostPort },
         ...{ socketDir: relays.socketDir, env: ports.env },
       })
-      const { images } = input
+      const { images, cachedImages } = input
       const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
-      const staged = { images, guest: engine, hostEnv, scratchDir, signal }
+      const staged = { images, cachedImages, guest: engine, hostEnv, scratchDir, signal }
       const guestImages = await stageImagesIntoGuest(staged)
       return input.bringUpS0(engine, healthy(), guestImages)
     }, input.signal)

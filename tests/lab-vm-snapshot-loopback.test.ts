@@ -192,7 +192,7 @@ test(
     const target = { healthTimeoutMs: 180_000 }
     const captureStartedAt = performance.now()
     const captured = await captureTemplate({
-      ...{ ports, s0Epoch: 'epoch-1', images: [DB_IMAGE], bringUpS0, signal },
+      ...{ ports, s0Epoch: 'epoch-1', images: [DB_IMAGE], cachedImages: [], bringUpS0, signal },
       guest: {
         ...{ shape: { cpus: 2, memoryMiB: 1536 }, ...VM_GUEST_PORTS },
         agentKey,
@@ -285,7 +285,7 @@ test(
       ...{ shape: { cpus: 1, memoryMiB: 512 }, ...VM_GUEST_PORTS },
       agentKey: randomBytes(32), // not the guest's: its replies never verify
     }
-    const input = { ports, guest, s0Epoch: 'epoch-1', images: [], bringUpS0 }
+    const input = { ports, guest, s0Epoch: 'epoch-1', images: [], cachedImages: [], bringUpS0 }
     const target = { healthTimeoutMs: 3_000 }
     const failed = await captureTemplate({ ...input, target, signal: scope.signal })
     assert.ok(failed.kind === 'cold_docker_only')

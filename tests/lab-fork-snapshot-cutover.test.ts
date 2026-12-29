@@ -226,6 +226,7 @@ function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity)
         agentKey: Buffer.alloc(32),
       },
       images: ['app-a:1'],
+      cachedImages: [],
       start: async () => ({ containers: ['guest-app'], connections: pod }),
     },
   }
