@@ -24,7 +24,8 @@ test('a lab job started detached runs from setup-jobs.mjs and hands its end to t
   // An empty PATH: the job can start no engine.
   const env = { PATH: bin, HOME: user, KOVO_HOME: home }
   const ctx = createContext({ env, stdout: () => {}, stderr: () => {} })
-  const task = revival.setupLabBoot({ app: null, steps: { lab_boot: { status: 'pending' } } }, repo)
+  const state = { app: null, steps: { lab_boot: { status: 'pending' } } }
+  const task = revival.setupLabBoot(home, state, repo)
   const end = await poll.pollLabTask(ctx, home, task, jobs.jobDeps, Date.now() + 30_000, 'agent')
   assert.equal(end.kind, 'finished', JSON.stringify(end))
   assert.equal(end.result.kind, 'lab_file_missing')

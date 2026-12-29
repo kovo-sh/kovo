@@ -2,7 +2,7 @@
 // committed lab, the lab that ran before `kovo lab down`). A file in `.kovo/` that changed since setup last had a reason
 // to trust it is somebody's work in progress: only an explicit `kovo lab boot` says it is ready.
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { advance, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
@@ -32,10 +32,11 @@ function trustedSince(state) {
 
 /**
  * No lab file yet is `boot`: the boot itself reports that it is missing.
- * @param {import('./setup-state.mjs').SetupState} state @param {string} repo @returns {LabBootConsent}
+ * @param {import('./setup-state.mjs').SetupState} state @param {string} repo
+ * @param {string} [composeFile] the lab file that setup would boot @returns {LabBootConsent}
  */
-export function labBootConsent(state, repo) {
-  if (!existsSync(join(repo, LAB_COMPOSE_FILE))) return { kind: 'boot' }
+export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
+  if (!existsSync(resolve(repo, composeFile))) return { kind: 'boot' }
   const dir = join(repo, '.kovo')
   const since = Date.parse(trustedSince(state))
   // Subfolders hold what Kovo writes (`runs/`, `emulate/`).

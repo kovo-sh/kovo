@@ -2,11 +2,14 @@
 // `<kovoHome>/labs/<project>.entry.json`. It is written as soon as the choice names one entry, so a boot that fails later
 // never asks again, and it outlives `kovo lab down`. Only an explicit choice is kept: an entry Kovo picked by probing
 // is probed again on the next boot.
-// Also where the answer of the last start is kept (`lab-standing.mjs`).
+// Also where the answer of the last start is kept (`lab-standing.mjs`), and in `<project>.lab-file` which lab file the last
+// `kovo lab boot` was asked to start: a command that Kovo prints about this lab names it when it is not the usual one.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { labEntryCandidates } from './lab-compose-policy.mjs'
+import { LAB_COMPOSE_FILE, labProjectName } from './lab-engine.mjs'
+import { startedLabFile } from './lab-folders.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
@@ -23,6 +26,25 @@ export const standingFile = (home, project) => join(home, 'labs', `${project}.st
  * nothing, and the lab stands as it did. @param {string} home @param {string} project
  */
 export const forgetStanding = (home, project) => rmSync(standingFile(home, project), { force: true })
+
+const labFilePath = (home, repo) => join(home, 'labs', `${labProjectName(repo)}.lab-file`)
+
+/** Somebody asks for a boot with this lab file. @param {string} home @param {string} repo @param {string} composeFile */
+export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labFilePath(home, repo), composeFile, 0o600)
+
+/**
+ * The lab file of this app: the one of the last boot somebody asked for, else of the last start, while it is there; else the usual one,
+ * there or not. @param {string} home @param {string} repo @returns {string} as given, relative to `repo`
+ */
+export function labFileOf(home, repo) {
+  const path = labFilePath(home, repo)
+  const known = [existsSync(path) ? readFileSync(path, 'utf8') : null, startedLabFile(home, labProjectName(repo))]
+  return known.find(file => file !== null && existsSync(resolve(repo, file))) ?? LAB_COMPOSE_FILE
+}
+
+/** What `kovo lab boot` has to name to read this lab file; null for the usual one. @param {string} repo @param {string} composeFile */
+export const unusualLabFile = (repo, composeFile) =>
+  (resolve(repo, composeFile) === resolve(repo, LAB_COMPOSE_FILE) ? null : composeFile)
 
 /** @param {string} home @param {string} project @param {LabEntryCandidate} entry */
 export function saveLabEntry(home, project, { service, port }) {

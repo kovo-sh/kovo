@@ -1,21 +1,21 @@
 // `kovo lab boot`, `kovo lab stop` and `kovo lab down`.
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { dropRead, isStop, markRead } from './background-job.mjs'
+import { resolve } from 'node:path'
+import { dropRead, isStop, markRead, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, startedLabFile, wasStarted } from './lab-folders.mjs'
+import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
 import { refusedElsewhere, settleBefore } from './nested-labs.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
-import { saveLabEntry } from './lab-state.mjs'
+import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -82,8 +82,8 @@ function openHereText(result) {
  */
 function labFileInstead(home, repo, composeFile) {
   if (existsSync(resolve(repo, composeFile))) return null
-  const known = [startedLabFile(home, labProjectName(repo)), LAB_COMPOSE_FILE]
-  return known.find(file => file !== null && existsSync(join(repo, file))) ?? null
+  const known = labFileOf(home, repo)
+  return existsSync(resolve(repo, known)) ? known : null
 }
 
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
@@ -95,9 +95,13 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const { repo, selectedRepo } = lab
     /** What had to stop before this lab may run. @type {string[]} */
     let settled = []
-    const scoped = labScopedEmit(plainEmit, lab)
+    const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
+    /** The lab file that the commands in the answer are about. @type {string | null} */
+    let labFile = flags['compose-file'] === undefined ? lab.labFile : unusualLabFile(repo, composeFile)
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      scoped(status, message, data, fixes, [...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text }))])
+      labScopedEmit(plainEmit, { ...lab, labFile })(status, message, data, fixes, [
+        ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
+      ])
     // Before anything of the lab is read, changed or started: it is the lab of another app.
     const elsewhere = refusedElsewhere(ctx, home, repo)
     if (elsewhere !== null) {
@@ -117,20 +121,30 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
-    const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
-    // Before anything is stopped, dropped or started: a slip in the name changes nothing.
-    const instead = labFileInstead(home, repo, composeFile)
-    if (instead !== null) {
-      const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
-      const named = instead === LAB_COMPOSE_FILE ? [] : ['--compose-file', instead]
-      const again = kovoCommand(['lab', 'boot', '--json', ...named], ctx)
-      return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, again)])
+    /** A job at work, or an end nobody has read, is what this call is about, whatever lab file it names. */
+    const isAboutJob = () => {
+      const job = readJob(home, labJobName(repo))
+      return job !== null && job.read !== true
     }
-
     const deadline = ctx.now() + JOB_WAIT_MS
-    // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
-    dropRead(home, labJobName(repo), ctx.now(), () => true)
-    await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, 'lab_boot')
+    // Before anything is stopped, dropped or started: a slip in the name changes nothing.
+    let instead = isAboutJob() ? null : labFileInstead(home, repo, composeFile)
+    if (instead === null) {
+      // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
+      dropRead(home, labJobName(repo), ctx.now(), () => true)
+      await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, 'lab_boot')
+      if (!isAboutJob()) instead = labFileInstead(home, repo, composeFile)
+    }
+    if (instead !== null) {
+      labFile = unusualLabFile(repo, instead)
+      const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
+      return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, LAB_BOOT)])
+    }
+    if (isAboutJob()) labFile = lab.labFile
+    else {
+      labFile = unusualLabFile(repo, composeFile)
+      saveLabFile(home, repo, composeFile)
+    }
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
       await deps.askLabVendors(repo)
