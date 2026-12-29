@@ -724,7 +724,7 @@ NODE_MIN_MINOR="${NODE_MIN_REST%%.*}"
 NODE_MIN_PATCH="${NODE_MIN_REST#*.}"
 {
   printf '%s\n' '#!/bin/sh' \
-    '# Kovo CLI shim (written by install.sh): runs the CLI in ~/.kovo with the private Node runtime when present,' \
+    '# Kovo CLI shim (written by the Kovo installer): runs the CLI in ~/.kovo with the private Node runtime when present,' \
     '# otherwise with the system Node the installer found (empty when it downloaded the private runtime), otherwise with' \
     '# the `node` on PATH: a system update can remove the folder the found Node was in.'
   printf 'SYSTEM_NODE=%s\n' "$(sh_quote "$SYSTEM_NODE")"

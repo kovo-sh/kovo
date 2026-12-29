@@ -173,6 +173,9 @@ export function serverPin(source) {
 /** The CLI's own directory, which the installers replace on every run (it holds `install.json`). */
 export const INSTALL_DIR = fileURLToPath(new URL('..', import.meta.url))
 
+/** Whether this CLI is one that `npx` runs: it is in npm's cache, which can be emptied at any time. @param {string} [dir] */
+export const isNpxRun = (dir = INSTALL_DIR) => dir.split(/[\\/]/).includes('_npx')
+
 function readBeside(dir, name) {
   try {
     return readFileSync(join(dir, name), 'utf8')

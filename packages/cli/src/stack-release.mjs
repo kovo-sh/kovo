@@ -12,13 +12,27 @@ const RETRY_PAUSES_MS = [2_000, 4_000, 8_000]
 export { UPGRADE_COMMAND } from './install-behind.mjs'
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
-/** `-1 | 0 | 1` with SemVer prerelease ordering at the core-version tie (`0.0.7-rc.1 < 0.0.7`). */
+/** `-1 | 0 | 1` in SemVer order: `0.0.7-rc.2 < 0.0.7-rc.10 < 0.0.7`. @param {string} a @param {string} b @returns {-1 | 0 | 1} */
 export function compareReleaseTags(a, b) {
   const core = compareVersions(a, b)
   if (core !== 0) return core
-  const preA = String(a).includes('-')
-  const preB = String(b).includes('-')
-  return preA === preB ? 0 : preA ? -1 : 1
+  const [x, y] = [a, b].map(tag => /-([^+]*)/.exec(String(tag))?.[1].split('.') ?? null)
+  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    const order = comparePrereleasePart(x[i], y[i])
+    if (order !== 0) return order
+  }
+  return 0
+}
+
+/** A missing part is older than any, a number older than a word. @param {string | undefined} a @param {string | undefined} b @returns {-1 | 0 | 1} */
+function comparePrereleasePart(a, b) {
+  if (a === b) return 0
+  if (a === undefined || b === undefined) return a === undefined ? -1 : 1
+  const [numA, numB] = [/^\d+$/.test(a), /^\d+$/.test(b)]
+  if (numA !== numB) return numA ? -1 : 1
+  const older = numA ? Number(a) < Number(b) : a < b
+  return older ? -1 : 1
 }
 
 /**
@@ -136,7 +150,7 @@ function updateHintEnabled(ctx, flags) {
  */
 export async function maybePrintUpdateHint(ctx, flags, currentTag) {
   if (!updateHintEnabled(ctx, flags)) return null
-  const update = updateCommand(ctx)
+  const update = updateCommand(ctx, 'release')
   if (update.kind === 'pinned' || (ctx.installSource ?? installSource)().kind !== 'package') return null
   let latest = null
   try {

@@ -4,8 +4,8 @@
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 /** install/install.sh MARK_BEGIN / MARK_END: the Kovo PATH block the installer writes into rc files. */
-const MARK_BEGIN = '# >>> kovo >>>'
-const MARK_END = '# <<< kovo <<<'
+export const MARK_BEGIN = '# >>> kovo >>>'
+export const MARK_END = '# <<< kovo <<<'
 
 /**
  * @typedef {{ kind: 'reload', shell: 'bash' | 'zsh' | 'fish', command: string }
@@ -115,6 +115,9 @@ function hasKovoBlock(ctx, file) {
   return begin !== -1 && lines.indexOf(MARK_END, begin + 1) !== -1
 }
 
+/** The installed `kovo` by its full path, as a terminal takes it. It works before `~/.kovo/bin` is on the PATH. @param {{ platform: string }} ctx */
+export const fullPathKovo = ctx => (ctx.platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd"' : '~/.kovo/bin/kovo')
+
 /**
  * The kovo command the user types in their own terminal, shaped for their login shell (`SHELL` on this machine).
  * @param {{ env: Record<string, string | undefined>, homedir: string, platform: string,
@@ -124,8 +127,8 @@ function hasKovoBlock(ctx, file) {
  */
 export function userKovoCommand(ctx, args) {
   const command = kovoCommand(args, ctx)
-  if (ctx.platform === 'win32') return { kind: 'absolute', command: `& "$HOME\\.kovo\\bin\\kovo.cmd"${command.slice('kovo'.length)}` }
-  const absolute = /** @type {UserCommand} */ ({ kind: 'absolute', command: `~/.kovo/bin/${command}` })
+  const absolute = /** @type {UserCommand} */ ({ kind: 'absolute', command: `${fullPathKovo(ctx)}${command.slice('kovo'.length)}` })
+  if (ctx.platform === 'win32') return absolute
   const shell = String(ctx.env.SHELL ?? '').split('/').pop()
   const home = ctx.homedir
   switch (shell) {

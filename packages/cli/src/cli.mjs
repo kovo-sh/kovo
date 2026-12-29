@@ -11,6 +11,7 @@ import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
 } from './run-control.mjs'
 import { agentCommand, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
+import { installThenSetup, needsInstall } from './self-install.mjs'
 import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
 import { cmdSetupStatus } from './setup-status.mjs'
@@ -122,10 +123,11 @@ Stop the stack. Data volumes (projects, runs, findings) are kept unless --volume
       'skip-model-key': bool, 'model-key': bool, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
-    run: (ctx, flags, overrides) => cmdSetup(ctx, flags, overrides.setup),
+    run: (ctx, flags, overrides, argv) => (needsInstall() ? installThenSetup(ctx, flags, argv) : cmdSetup(ctx, flags, overrides.setup)),
     help: `Usage: kovo setup [--json] [--full] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
+\`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
 Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
 Setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
 re-run \`kovo setup --json\` to check on it.
@@ -543,9 +545,10 @@ export async function runCli(argv, overrides = {}) {
       ctx.out(spec.help)
       return 0
     }
-    // One shape for every command: (ctx, flags, overrides); entries that need a seam read it from overrides.
+    // One shape for every command: (ctx, flags, overrides, argv); entries that need a seam read it from overrides, and one that
+    // hands its call on needs the options as they were typed.
     running = true
-    return await spec.run(ctx, normalizeFlags(values), overrides)
+    return await spec.run(ctx, normalizeFlags(values), overrides, rest)
   } catch (error) {
     if (json) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
