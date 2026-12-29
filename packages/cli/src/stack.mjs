@@ -14,6 +14,7 @@ import {
 } from './stack-files.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
+import { pullProxyImage, pullStackImages } from './stack-pull.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -52,6 +53,7 @@ export {
   MIN_DOCKER_API_VERSION, assertChromiumSandbox, assertDockerPreflights, checkChromiumSandbox, checkDockerApiVersion,
   evaluateDockerApiVersion,
 } from './stack-preflight.mjs'
+export { pullProxyImage, pullStackImages }
 
 /**
  * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
@@ -70,19 +72,6 @@ export async function enableLocalLab(ctx, home) {
     const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
-}
-
-/** Pull the pinned server and worker images on the selected engine. */
-export async function pullStackImages(ctx, config, { pull = false, json = false } = {}) {
-  const pulled = []
-  for (const image of [config.kovoImage, config.workerImage]) {
-    if (!pull && (await runStackDocker(ctx, config, ['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
-    if (!json) ctx.err(`[kovo] Pulling ${image} ...`)
-    const res = await runStackDocker(ctx, config, ['pull', image], { stdio: json ? 'pipe' : 'inherit' })
-    if (res.code !== 0) throw dockerFailure(`docker pull ${image}`, res)
-    pulled.push(image)
-  }
-  return pulled
 }
 
 /** Read the owner session token from the running `kovo` container (`/data/local-session`). */
@@ -168,6 +157,7 @@ export async function startStack(ctx, flags) {
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
+  await pullProxyImage(ctx, config, flags)
 
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)

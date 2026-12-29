@@ -16,6 +16,8 @@ import {
   loadPrefetchedImages,
   pullFollower,
 } from '../packages/cli/src/image-prefetch.mjs'
+import { runCli } from '../packages/cli/src/cli.mjs'
+import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-images.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { diagnoseRegistryFault } from '../packages/cli/src/lab-boot-diagnostics.mjs'
 import { BUILDKIT_IMAGE } from '../packages/cli/src/lab-build.mjs'
@@ -223,6 +225,151 @@ test("the image of Kovo's builder is downloaded before `docker buildx create`, w
   assert.match(result.hint, /^Kovo could not download Kovo's image builder from Docker Hub: /)
   assert.ok(labels.includes("downloading Kovo's image builder (1 of 1)"), labels.join('\n'))
   assert.ok(!calls.some(args => args[0] === 'buildx' && args[1] === 'create'))
+})
+
+// ---- The images of `kovo up`, and what a Dockerfile builds on
+
+const { version } = JSON.parse(readFileSync(join(ROOT, 'packages/cli/package.json'), 'utf8'))
+const PROXY = 'docker.io/tecnativa/docker-socket-proxy:0.3'
+
+/**
+ * `kovo up` on a Docker without images. `answers`: how the downloads of the image whose name has `name` end, one by one, the last
+ * one again and again; every other download works.
+ */
+async function firstUp(t, name, answers, flags = ['--json']) {
+  const home = join(tempDir(t), 'kovo')
+  const left = [...answers]
+  const seen = { pulls: 0, pauses: [], started: false, stdio: new Set() }
+  const here = new Set()
+  const runner = async (_command, args, options) => {
+    if (args[0] === 'pull') {
+      const image = args.at(-1)
+      const mine = image.includes(name)
+      seen.stdio.add(options.stdio)
+      if (mine) seen.pulls += 1
+      const answer = !mine ? ok() : left.length > 1 ? left.shift() : left[0]
+      if (answer.code === 0) here.add(image)
+      return answer
+    }
+    if (args.includes('{{json .Config.Labels}}'))
+      return ok(JSON.stringify({ 'org.opencontainers.image.version': `v${version}` }))
+    if (args[0] === 'image' && args[1] === 'inspect')
+      return here.has(args.at(-1)) ? ok('sha256:1\n') : failed('No such image')
+    if (args[0] === 'version')
+      return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.47' } }))
+    if (args[0] !== 'compose') return ok()
+    if (args.includes('version')) return ok('2.30.0')
+    if (args.includes('config'))
+      return ok(JSON.stringify({ services: { 'docker-proxy': { image: PROXY }, kovo: {} } }))
+    if (args.includes('-q')) return ok('kovo-kovo-1\n')
+    if (args.includes('up')) {
+      assert.ok(here.has(PROXY), 'Compose would download the proxy without a word')
+      seen.started = true
+    }
+    return ok()
+  }
+  let said = ''
+  const code = await runCli(['up', '--no-wait', '--dir', home, ...flags], {
+    ...{
+      env: { KOVO_DISABLE_UPDATE_CHECK: '1' },
+      homedir: tempDir(t),
+      cwd: tempDir(t),
+      platform: 'darwin',
+    },
+    ...{ runner, sleep: async ms => void seen.pauses.push(ms) },
+    stackRuntime: {
+      ...{ kind: 'ready', engine: 'system', dockerHost: null },
+      dockerArgv: args => ['docker', ...args],
+      composeArgv: args => ['docker', 'compose', ...args],
+    },
+    stdout: text => (said += text),
+    stderr: text => (said += text),
+  })
+  return { code, said, ...seen }
+}
+
+for (const [what, name] of [
+  ['server image', 'kovo-sh/kovo:'],
+  ['scan worker image', 'kovo-worker:'],
+  ['Docker proxy image', 'docker-socket-proxy'],
+]) {
+  test(`kovo up tries the download of the ${what} again after a connection that failed`, async t => {
+    for (const fault of [TIMED_OUT, NO_NETWORK]) {
+      const up = await firstUp(t, name, [fault, fault, ok()])
+      assert.equal(up.code, 0, up.said)
+      assert.deepEqual([up.pulls, up.pauses], [3, RETRY_PAUSES_MS.slice(0, 2)])
+      assert.equal(up.started, true)
+    }
+    const never = await firstUp(t, name, [TIMED_OUT])
+    assert.equal(never.code, 1)
+    assert.match(never.said, /docker pull .* failed .*i\/o timeout/)
+    assert.deepEqual(
+      [never.pulls, never.pauses],
+      [1 + RETRY_PAUSES_MS.length, [...RETRY_PAUSES_MS]],
+    )
+    assert.equal(never.started, false)
+  })
+
+  test(`kovo up asks once for the ${what} when the registry wants no more requests, and says so`, async t => {
+    const up = await firstUp(t, name, [LIMITED])
+    assert.deepEqual([up.code, up.pulls, up.pauses, up.started], [1, 1, [], false])
+    assert.match(up.said, /has had too many requests from this network.*Wait, then try again\./)
+  })
+}
+
+test('kovo up in a terminal shows the download, says that it tries again, and names an error once', async t => {
+  const up = await firstUp(t, 'docker-socket-proxy', [TIMED_OUT, ok()], [])
+  assert.equal(up.code, 0, up.said)
+  // Docker draws its progress on stdout; Kovo has to read its error.
+  assert.deepEqual([...up.stdio], ['inherit-stdout'])
+  assert.match(
+    up.said,
+    /The connection failed while downloading .*docker-socket-proxy.*Trying again \.\.\./,
+  )
+  const full = await firstUp(t, 'docker-socket-proxy', [failed('no space left on device')], [])
+  assert.deepEqual([full.code, full.pulls], [1, 1])
+  assert.equal(full.said.split('no space left on device').length, 2, full.said)
+})
+
+test("a lab's base image is downloaded again after a connection that failed, and not when the registry wants no more", async t => {
+  const stage = async (dockerfile, answers) => {
+    const seen = { pulls: 0, pauses: [], retried: [] }
+    const left = [...answers]
+    const engine = {
+      docker: async args => {
+        if (args[0] === 'image') return failed('No such image: x')
+        // The export after the download is not what this looks at.
+        if (args[0] !== 'pull') return failed('no export here')
+        seen.pulls += 1
+        return left.length > 1 ? left.shift() : left[0]
+      },
+      sandbox: { sleep: async ms => void seen.pauses.push(ms) },
+    }
+    const model = { services: { web: { build: { dockerfile_inline: dockerfile } } } }
+    const plan = planBaseImages(model, { root: '/repo', hostRoot: '/repo', secrets: [] })
+    assert.equal(plan.kind, 'planned', JSON.stringify(plan))
+    const where = { home: tempDir(t), project: 'kovo-lab-app-a', plan }
+    const onRetry = ref => seen.retried.push(ref)
+    const { reason } = await stageBaseImages(engine, where, () => {}, onRetry)
+    return { reason, ...seen }
+  }
+  const plain = 'FROM registry.app-a.test/base:1\n'
+  const once = await stage(plain, [TIMED_OUT, ok()])
+  assert.deepEqual([once.pulls, once.pauses], [2, [RETRY_PAUSES_MS[0]]])
+  assert.deepEqual(once.retried, ['registry.app-a.test/base:1'])
+  assert.match(once.reason, /no export here/, 'the download worked')
+
+  const never = await stage(plain, [TIMED_OUT])
+  assert.deepEqual(never.pauses, [...RETRY_PAUSES_MS])
+  assert.match(never.reason, /could not pull .*i\/o timeout/)
+  // A mistyped registry looks like this. Kovo's own image has no typing mistake.
+  assert.equal((await stage(plain, [NO_NETWORK])).pulls, 1)
+  assert.equal(
+    (await stage(`FROM ${GATE_IMAGE}\n`, [NO_NETWORK])).pulls,
+    1 + RETRY_PAUSES_MS.length,
+  )
+  const limited = await stage(plain, [LIMITED])
+  assert.deepEqual([limited.pulls, limited.pauses], [1, []])
 })
 
 // ---- Text through a pipe

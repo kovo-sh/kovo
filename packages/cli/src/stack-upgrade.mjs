@@ -11,8 +11,8 @@ import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
-  assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages,
-  readContainerSessionToken,
+  assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
+  pullStackImages, readContainerSessionToken,
   recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, stoppedDistroError, waitForHealth, writeAtomic,
   writeState,
 } from './stack.mjs'
@@ -252,6 +252,7 @@ async function upgradeStack(ctx, flags) {
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
+  await pullProxyImage(ctx, config, flags)
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build'])
