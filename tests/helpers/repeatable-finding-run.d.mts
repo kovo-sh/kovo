@@ -29,3 +29,10 @@ export function repeatableRun(
   readonly judge: (exchangeIds: readonly string[], violationCase: string) => { readonly id: string }
   readonly reproductionOf: (findingId: string) => ReproductionSteps
 }>
+
+/** Every text about the findings `ids` that leaves the server, by the way it takes. */
+export function everyWayOut(
+  t: { after(done: () => void): void },
+  run: Awaited<ReturnType<typeof repeatableRun>>,
+  ids: readonly string[],
+): Promise<Readonly<Record<string, string>>>

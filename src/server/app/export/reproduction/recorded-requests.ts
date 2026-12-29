@@ -1,6 +1,7 @@
 /** The recorded requests a finding cites, in the order they were sent, reduced to one round of its proof. */
 import { hasMediaType } from '../../../core/http/header-read.ts'
 import { CANONICAL_UNIVERSE } from '../../../core/ids/exchange-universe.ts'
+import { type JsonPlace, placeNumbers } from '../../../core/json/json-walk.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
 import {
   decodeMultipartEnvelope,
@@ -9,13 +10,19 @@ import {
 import { decodeFormFields } from '../../../protocol/operation-ir.ts'
 import type { Store } from '../../../store.ts'
 import { queryPairsOfPathAndQuery } from '../../../verify/coding-prove/prove-exchange-views.ts'
-import { isDigit, isWordCharacter, jsonLeavesOf } from './answer-clue.ts'
+import {
+  isDigit,
+  isWordCharacter,
+  jsonLeavesOf,
+  parsedJson,
+  type ValueName,
+} from './answer-clue.ts'
 
 /** One value a request carries, by the name a reader finds it under. */
 export interface SentValue {
   /** `text`: a body without names, as a whole. */
   readonly place: 'query' | 'form' | 'json' | 'text' | 'header'
-  readonly name: string
+  readonly name: ValueName
   readonly value: string
 }
 
@@ -49,14 +56,6 @@ export type RequestLoad =
 
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1] ?? null
-
-const parsedJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
 
 export type SentBody =
   | { readonly kind: 'form' }
@@ -162,12 +161,22 @@ export const isCutInRecord = ({ pathAndQuery, body }: RecordedRequest): boolean 
 /** Whether a value is hidden for its name. The reader cannot see how two of them differ, so they count as they were sent. */
 type Hides = (value: SentValue) => boolean
 
-const shapeOf = (r: RecordedRequest, hides: Hides): string =>
+/** The name of a value for comparing it with others. Two names are the same when `numberOf` gives their places one number. */
+export const nameKeyOf = (
+  { name }: SentValue,
+  numberOf: (place: JsonPlace) => number,
+): string | number => (typeof name === 'string' ? name : numberOf(name))
+
+const shapeOf = (
+  r: RecordedRequest,
+  hides: Hides,
+  numberOf: (place: JsonPlace) => number,
+): string =>
   JSON.stringify([
     r.account,
     r.method,
     normalizeRouteTemplate(r.pathname),
-    r.sent.map(v => [v.place, v.name, hides(v) ? v.value : maskedValue(v.value)]),
+    r.sent.map(v => [v.place, nameKeyOf(v, numberOf), hides(v) ? v.value : maskedValue(v.value)]),
     r.status,
   ])
 
@@ -192,8 +201,9 @@ export function lastRoundOf(
   const half = parts.length / 2
   if (!Number.isInteger(half)) return requests
   // Requests sent at once are answered in any order, so a part is compared by which requests it holds.
+  const numberOf = placeNumbers()
   const shapesOf = (part: readonly RecordedRequest[]): string =>
-    JSON.stringify([...new Set(part.map(r => shapeOf(r, hides)))].sort())
+    JSON.stringify([...new Set(part.map(r => shapeOf(r, hides, numberOf)))].sort())
   const second = parts.slice(half)
   const isOnlyControls = (side: readonly (readonly RecordedRequest[])[]): boolean =>
     side.flat().every(r => r.isControl)
