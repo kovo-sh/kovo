@@ -12,6 +12,7 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { attestedOperationOf } from './prove-rejection-disposition.ts'
+import type { ServedIdParamsOf } from './served-id-params.ts'
 
 /**
  * Record one final prove verdict on the operation its decisive exchange attests, as the persona that sent it. A verdict no
@@ -22,10 +23,12 @@ export function recordProveVerdict(
   {
     ledger,
     factLog,
+    servedIdParamsOf,
     bump,
   }: {
     readonly ledger: RunSurfaceLedger
     readonly factLog: Pick<HostFactLog, 'getExchange'>
+    readonly servedIdParamsOf: ServedIdParamsOf
     readonly bump: (name: string) => void
   },
   outcome: ProofScriptOutcome,
@@ -42,6 +45,7 @@ export function recordProveVerdict(
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona: fact.actor ?? ANONYMOUS_PERSONA,
     attestedOwners: outcome.attestedOwners ?? [],
+    wireObservedServedIdParams: servedIdParamsOf(fact.exchangeId),
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,
   })

@@ -27,6 +27,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
@@ -102,7 +103,8 @@ function harness(t: TestContext) {
       const failed = { confirmed: false, round: 1, failedStage: 'kernel_prove' } as const
       const oracle = { oracle: 'intra_tenant_rbac', reasonCode: 'public_operation_veto' }
       const bumps: string[] = []
-      const deps = { ledger, factLog, bump: (name: string) => void bumps.push(name) }
+      const servedIdParamsOf = servedIdParamsReader(factLog)
+      const deps = { ledger, factLog, servedIdParamsOf, bump: (name: string) => void bumps.push(name) }
       recordProveVerdict(deps, { ...failed, ...oracle, decisive: { probe } }, id)
       assert.match(bumps.join(), /^surface\.prove_outcome\./)
     },

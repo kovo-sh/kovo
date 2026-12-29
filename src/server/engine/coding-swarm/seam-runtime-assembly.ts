@@ -68,6 +68,7 @@ import {
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
+import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
 import { type RouteHop, routeHopOf } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
 import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
@@ -268,14 +269,16 @@ function resolveSendPersona(
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
- * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see).
+ * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see). `servedIdParamsOf`: the run's one
+ * reader of served-id parameters, which the verdict intake shares with the tap.
  */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
   observe: (hop: RouteHop) => void,
   transport: V9BrokerHttpTransport,
-): { send: SeamSend; proveSend: SeamProveSend } {
+): { send: SeamSend; proveSend: SeamProveSend; servedIdParamsOf: ServedIdParamsOf } {
+  const servedIdParamsOf = servedIdParamsReader(st.seam.swarmRuntime?.factLog)
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId, st.seam.hostRuntime)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
@@ -382,11 +385,12 @@ export function createSeamSend(
       st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
-    const hop = routeHopOf({ ...answered, ...page, operationKeyOf }, st.bump)
+    const hop = routeHopOf({ ...answered, ...page, operationKeyOf, servedIdParamsOf }, st.bump)
     if (hop !== null) observe(hop)
     return toRuntimeResponse(st, res)
   }
   return {
+    servedIdParamsOf,
     send: (persona, req) => dispatch(persona, req, false, 'shared_explore'),
     proveSend: (
       persona: string,

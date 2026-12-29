@@ -162,11 +162,16 @@ const fullFacts: RootFooterFacts = {
       rows: {
         partlyJudged: [],
         open: [],
-        sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({ op, origin })),
+        sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({
+          op,
+          origin,
+          wireObservedServedIdParams: [],
+        })),
         crossPersona2xx: [
           {
             op: 'GET /a',
             origin,
+            wireObservedServedIdParams: [],
             access: 'read',
             personas: ['alice', 'bob'],
             refusedElsewhere: [],
@@ -174,6 +179,7 @@ const fullFacts: RootFooterFacts = {
           {
             op: 'GET /b',
             origin,
+            wireObservedServedIdParams: [],
             access: 'read',
             personas: ['alice', 'bob'],
             refusedElsewhere: [],
@@ -181,6 +187,7 @@ const fullFacts: RootFooterFacts = {
           {
             op: 'POST /c',
             origin,
+            wireObservedServedIdParams: [],
             access: 'write',
             personas: ['alice', 'bob'],
             refusedElsewhere: [],
@@ -190,6 +197,7 @@ const fullFacts: RootFooterFacts = {
           {
             op: 'GET /f',
             origin,
+            wireObservedServedIdParams: [],
             access: 'read',
             personas: ['alice'],
             otherPersonas: [],
@@ -197,12 +205,13 @@ const fullFacts: RootFooterFacts = {
           },
         ],
         redirectOnly: [
-          { op: 'POST /g', origin, access: 'write', personas: ['alice'], locations: ['/g/:id'] },
+          { op: 'POST /g', origin, wireObservedServedIdParams: [], access: 'write', personas: ['alice'], locations: ['/g/:id'] },
         ],
         deleteBesideCollection403: [
           {
             op: 'DELETE /d/:id',
             origin,
+            wireObservedServedIdParams: [],
             collection: '/d',
             refusedPersonas: ['bob'],
           },

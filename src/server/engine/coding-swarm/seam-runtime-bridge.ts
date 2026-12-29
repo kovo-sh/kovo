@@ -428,7 +428,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const surfaceLedger = openSurfaceLedger(st)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
-  const { send, proveSend } = createSeamSend(
+  const { send, proveSend, servedIdParamsOf } = createSeamSend(
     st,
     personaIds,
     hop => hopTap.record(hop),
@@ -508,7 +508,7 @@ export function buildCodingSwarmRuntimeFromSeam(
           personas.prove,
           (outcome, probeExchangeId) =>
             recordProveVerdict(
-              { ledger: surfaceLedger, factLog, bump: st.bump },
+              { ledger: surfaceLedger, factLog, servedIdParamsOf, bump: st.bump },
               outcome,
               probeExchangeId,
             ),

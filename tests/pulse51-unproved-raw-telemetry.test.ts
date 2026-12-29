@@ -32,7 +32,7 @@ function surface() {
       persona,
       authenticated: true,
       status,
-      locationTemplate: null,
+      locationTemplate: null, wireObservedServedIdParams: [],
     }
     const universe = { kind: 'canonical' } as const
     const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
@@ -92,16 +92,24 @@ describe('unproved_* footer segments', () => {
       'unproved_delete_beside_collection_403=1 [DELETE /keys/:id]',
     ])
     const coverage = adapter.coverage()
-    const personas = ['alice', 'bob']
-    assert.deepEqual(coverage.unproved_source_routes, [{ op: 'DELETE /keys/:id', origin: A }])
+    const both = {
+      origin: A,
+      wireObservedServedIdParams: [],
+      personas: ['alice', 'bob'],
+      refusedElsewhere: ['bob'],
+    }
+    assert.deepEqual(coverage.unproved_source_routes, [
+      { op: 'DELETE /keys/:id', origin: A, wireObservedServedIdParams: [] },
+    ])
     assert.deepEqual(coverage.unproved_cross_persona_2xx, [
-      { op: 'GET /orders/:id', origin: A, access: 'read', personas, refusedElsewhere: ['bob'] },
-      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas, refusedElsewhere: ['bob'] },
+      { op: 'GET /orders/:id', access: 'read', ...both },
+      { op: 'PATCH /orders/:id', access: 'write', ...both },
     ])
     assert.deepEqual(coverage.unproved_delete_beside_collection_403, [
       {
         op: 'DELETE /keys/:id',
         origin: A,
+        wireObservedServedIdParams: [],
         collection: '/keys',
         refusedPersonas: ['bob', 'carol'],
       },

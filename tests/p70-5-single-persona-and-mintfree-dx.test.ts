@@ -64,7 +64,7 @@ function surface() {
       universe: SurfaceSighting['universe'] = CANONICAL,
     ) => {
       const id = `x${++n}`
-      const by = { persona, authenticated: true, status, locationTemplate: null, universe }
+      const by = { persona, authenticated: true, status, locationTemplate: null, wireObservedServedIdParams: [], universe }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
@@ -72,7 +72,7 @@ function surface() {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
       const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], ...spelled(op), ...proof }).kind,
+        ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], ...spelled(op), ...proof }).kind,
         'recorded',
       )
     },

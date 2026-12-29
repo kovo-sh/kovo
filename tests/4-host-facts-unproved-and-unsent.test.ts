@@ -43,7 +43,7 @@ function rootOver(dirs: readonly string[] = []) {
   const answer = (op: string, persona: string, status: number, universe = LIVE): void => {
     const [method, path] = op.split(' ') as [string, string]
     const id = `ex-${++n}`
-    const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: null }
+    const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: null , wireObservedServedIdParams: []}
     const round = { workerId: 'w1', roundId: id, liveExemplar: null, universe }
     assert.equal(
       ledger.recordExchange({ origin: A, method, path, ...by, ...round }).kind,
@@ -55,7 +55,7 @@ function rootOver(dirs: readonly string[] = []) {
     const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
     const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode }
     assert.equal(
-      ledger.recordProve({ attestedOwners: [], origin: A, method, path, ...by }).kind,
+      ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], origin: A, method, path, ...by }).kind,
       'recorded',
     )
   }
@@ -134,6 +134,7 @@ describe('unproved_single_persona_2xx', () => {
       {
         op: 'GET /reports',
         origin: A,
+        wireObservedServedIdParams: [],
         access: 'read',
         personas: ['mia'],
         otherPersonas: ['max'],
@@ -142,6 +143,7 @@ describe('unproved_single_persona_2xx', () => {
       {
         op: 'PATCH /orders/:id',
         origin: A,
+        wireObservedServedIdParams: [],
         access: 'write',
         personas: ['ada'],
         otherPersonas: [],

@@ -5,6 +5,7 @@ import type {
   RuntimeHttpRequest,
   RuntimeRoundCaller,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ServedIdParamsOf } from '../../src/server/engine/coding-swarm/served-id-params.ts'
 import { type RouteHop, routeHopOf } from '../../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 
 export const rootCaller = (workerId = 'root'): RuntimeRoundCaller => ({
@@ -37,6 +38,8 @@ export interface HopSpec {
   readonly proveHop?: boolean
   /** The fact log's stamped operation key (default: none recorded). */
   readonly operationKey?: string
+  /** The run's served-id parameter reader (default: no parameter carried a served id). */
+  readonly servedIdParamsOf?: ServedIdParamsOf
 }
 
 /** One prove-host hop as the seam send taps it (`null`: host-internal or unscrubbable). */
@@ -66,6 +69,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       responseBody: h.html ?? '',
       exchangeId,
       operationKeyOf: () => h.operationKey ?? null,
+      servedIdParamsOf: h.servedIdParamsOf ?? (() => []),
     },
     bump,
   )

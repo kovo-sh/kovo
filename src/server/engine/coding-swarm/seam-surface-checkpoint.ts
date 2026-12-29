@@ -25,6 +25,8 @@ const CHECKPOINT_ITEM_KEY = 'surface-checkpoint'
 
 const text = z.string().min(1)
 const phase = z.enum(['live', 'resumed', 'prior_run'])
+/** A row saved before it named its served-id parameters attests none. */
+const wireObservedServedIdParams = z.array(text).readonly().default([])
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -34,6 +36,7 @@ const legacyAnswerFields = {
   locationTemplate: z.string().nullable(),
   workerId: z.string(),
   roundId: z.string(),
+  wireObservedServedIdParams,
 }
 const universeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('canonical') }),
@@ -52,6 +55,7 @@ const proofFields = {
   persona: z.string(),
   reasonCode: z.string().nullable(),
   attempts: z.number().int().positive(),
+  wireObservedServedIdParams,
 }
 const verdictSchema = z.discriminatedUnion('kind', [
   // A confirmation without its host receipt would settle work no kernel confirmed.

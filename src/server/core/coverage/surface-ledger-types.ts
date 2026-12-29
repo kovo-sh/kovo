@@ -36,6 +36,11 @@ export interface SurfaceSighting {
   readonly status: number
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
+  /**
+   * The query parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
+   * only; `[]`: none, or no tapped hop shows the query).
+   */
+  readonly wireObservedServedIdParams: readonly string[]
   readonly workerId: string
   readonly roundId: string
 }
@@ -77,6 +82,8 @@ export interface SurfaceProve extends OperationSpelling {
    * word, and no proof that the probe selected their object: it settles nothing.
    */
   readonly attestedOwners: readonly string[]
+  /** `SurfaceSighting.wireObservedServedIdParams` of the decisive probe: the round settles that set alone. */
+  readonly wireObservedServedIdParams: readonly string[]
   readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
 }
@@ -107,7 +114,7 @@ export interface ObservedMountFact {
   readonly path: string
 }
 
-/** One distinct `(universe, persona, status, redirect target)` answer and the first exchange that showed it. */
+/** One distinct `(universe, persona, status, redirect target, served-id parameters)` answer and the first exchange that showed it. */
 export interface SurfaceAnswer extends SurfaceSighting {
   readonly phase: SurfacePhase
 }

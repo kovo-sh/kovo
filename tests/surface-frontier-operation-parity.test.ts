@@ -11,6 +11,7 @@ import {
   recordProveVerdict,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { splitOperationSuffix } from '../src/server/protocol/operation-key.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -56,7 +57,7 @@ function harness() {
       }),
     )
     recordProveVerdict(
-      { ledger, factLog, bump: () => {} },
+      { ledger, factLog, servedIdParamsOf: servedIdParamsReader(factLog), bump: () => {} },
       {
         confirmed: false,
         oracle: 'cross_tenant_write',

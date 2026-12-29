@@ -87,7 +87,7 @@ async function harness(t: TestContext, records: Records) {
       getExchange: () => ({ origin, actor }) as Partial<HostExchangeFact>,
     } as unknown as Pick<HostFactLog, 'getExchange'>
     const out = await host.runProofScript({ oracle: 'cross_tenant_read', script })
-    recordProveVerdict({ ledger, factLog, bump: () => {} }, out, 'probe')
+    recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump: () => {} }, out, 'probe')
     return out
   }
   const proofs = () => ledger.snapshot().operations.flatMap(o => o.proofs)
@@ -193,7 +193,7 @@ describe('the pairs in a surface checkpoint', () => {
     for (const attestedOwners of [['owner_1'], ['owner_2', 'owner_1'], ['owner_1', 'owner_2']])
       ledger.recordProve({
         ...{ origin: TARGET, method: 'GET', path: '/api/records/7', oracle: 'cross_tenant_read' },
-        ...{ persona: PROBER, attestedOwners, reasonCode: null },
+        ...{ persona: PROBER, attestedOwners, wireObservedServedIdParams: [], reasonCode: null },
         verdict: { kind: 'kernel_judged', outcome: 'open' },
       })
     return ledger

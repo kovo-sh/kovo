@@ -76,7 +76,7 @@ function surface() {
     adapter,
     answer: (method: string, path: string, persona: string, status: number, origin = TARGET) => {
       const exchangeId = `ex-${++n}`
-      const by = { exchangeId, persona, authenticated: true, status, locationTemplate: null }
+      const by = { exchangeId, persona, authenticated: true, status, locationTemplate: null , wireObservedServedIdParams: []}
       const universe = { kind: 'canonical' } as const
       const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
       const out = ledger.recordExchange({ origin, method, path, ...by, ...round })
@@ -91,7 +91,7 @@ function surface() {
         reasonCode: 'public_operation_veto',
       }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], origin: TARGET, method, path, ...by }).kind,
+        ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], origin: TARGET, method, path, ...by }).kind,
         'recorded',
       )
     },
@@ -109,7 +109,7 @@ describe('the unproved facts', () => {
     assert.equal(adapter.tally().unproved.sourceRoutes, 2)
     prove('GET', '/orders/7')
     assert.deepEqual(adapter.coverage().unproved_source_routes, [
-      { op: 'POST /orders', origin: TARGET },
+      { op: 'POST /orders', origin: TARGET, wireObservedServedIdParams: [] },
     ])
   })
 
@@ -122,7 +122,12 @@ describe('the unproved facts', () => {
     }
     answer('GET', '/mine', 'alice', 200)
     answer('GET', '/mine', 'bob', 403)
-    const both = { origin: TARGET, personas: ['alice', 'bob'], refusedElsewhere: ['bob'] }
+    const both = {
+      origin: TARGET,
+      wireObservedServedIdParams: [],
+      personas: ['alice', 'bob'],
+      refusedElsewhere: ['bob'],
+    }
     assert.deepEqual(adapter.coverage().unproved_cross_persona_2xx, [
       { op: 'GET /orders/:id', access: 'read', ...both },
       { op: 'PATCH /orders/:id', access: 'write', ...both },
@@ -152,6 +157,7 @@ describe('the unproved facts', () => {
       {
         op: 'DELETE /teams/:id/keys/:id',
         origin: TARGET,
+        wireObservedServedIdParams: [],
         collection: '/teams/:id/keys',
         refusedPersonas: ['bob'],
       },
