@@ -76,10 +76,7 @@ function sqliteElf(): Buffer {
 const signal = () => AbortSignal.timeout(10_000)
 
 /** A collector over this process's cgroup; `mapLate` starts the process that maps the second SQLite library. */
-async function lateLab(
-  t: TestContext,
-  mapped: 'before_attach' | 'on_demand' = 'on_demand',
-) {
+async function lateLab(t: TestContext, mapped: 'before_attach' | 'on_demand' = 'on_demand') {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-late-sqlite-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const library = join(dir, 'late-sqlite')
