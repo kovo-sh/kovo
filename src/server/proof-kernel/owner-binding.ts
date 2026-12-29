@@ -93,14 +93,15 @@ export function leaves(json: unknown): LeafReading {
 const rawTokens = (text: string): string[] => text.split(/[/?&=#;]/)
 
 /**
- * What an exchange carried on the wire, normalized: `exact` holds whole decoded values, `textHaystacks` the texts with no
- * value boundaries (plain text, rendered markup), where a value counts when it stands as a delimited token.
+ * What an exchange carried on the wire, normalized: `exact` holds whole decoded values, `texts` the texts with no value
+ * boundaries (plain text, rendered markup), where a value counts when it stands as a delimited token. Each text maps to
+ * the numbers it spells ({@link numbersIn}), so none is ever held in its sent spelling alone.
  */
 interface CarriedValues {
   readonly exact: Set<string>
-  readonly textHaystacks: Set<string>
+  readonly texts: Map<string, ReadonlySet<string>>
 }
-const noValues = (): CarriedValues => ({ exact: new Set(), textHaystacks: new Set() })
+const noValues = (): CarriedValues => ({ exact: new Set(), texts: new Map() })
 
 // @syntactic-regex: wire-grammar Unicode letter / digit, the word boundary of `namesToken`
 const wordAt = (text: string, at: number): boolean => /^[\p{L}\p{N}]/u.test(text.slice(at, at + 2))
@@ -113,17 +114,56 @@ function endsAsToken(text: string, token: string): boolean {
 }
 
 /**
- * Whether the exchange may have carried `v`. A text does not say which grammar its backslashes follow, so `v` also counts
- * folded as {@link addText} folds the text, alone and as the end of a path (`C:\vault` holds `vault`, though its `\v` folds
- * to one character). A value that is nothing but backslashes tells nothing.
+ * The numerals of JSON and ECMA-262 source standing as tokens. Zero padding counts only before a fraction (`0012.50`):
+ * the `07` of a date is no number. A minifier writes `return.5`, so a leading point may follow a letter.
+ */
+const NUMERALS =
+  // @syntactic-regex: wire-grammar RFC 8259 §6 number and ECMA-262 NumericLiteral
+  /(?<![\p{L}\p{N}])(?:(?<bigint>0x[\da-f]+|0o[0-7]+|0b[01]+|0|[1-9]\d*)n|0x[\da-f]+|0o[0-7]+|0b[01]+|(?:0|[1-9]\d*|\d+(?=\.\d))(?:\.\d*)?(?:e[+-]?\d+)?)(?![\p{L}\p{N}])|(?<![\p{N}.])\.\d+(?:e[+-]?\d+)?(?![\p{L}\p{N}])/giu
+
+/**
+ * Every number a text spells, as the double a JSON leaf reads (`1240.50` and `1.2405e3` are `1240.5`). An ECMA-262 BigInt
+ * literal also counts in full: `9007199254740993n` is the ID a JSON writer sends as a string, not the double beside it.
+ * A `-` before a number may be a sign or a dash, so both readings count.
+ */
+function numbersIn(text: string): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const m of text.matchAll(NUMERALS)) {
+    const bigint = m.groups?.bigint,
+      numbers = [normVal(String(Number(bigint ?? m[0])))]
+    if (bigint !== undefined) numbers.push(BigInt(bigint).toString())
+    for (const number of numbers) {
+      out.add(number)
+      if (text[m.index - 1] === '-') out.add(`-${number}`)
+    }
+  }
+  return out
+}
+
+/**
+ * The number a written string spells with a fraction or an exponent (`"1240.50"`), as {@link numbersIn} reads it, else
+ * `null`. A plain integer has one spelling; as a double, a long ID would equal its neighbours.
+ */
+const writtenNumber = (v: string): string | null =>
+  // @syntactic-regex: wire-grammar RFC 8259 §6 number with a fraction or an exponent
+  /^-?(?:\d+\.\d*|\.\d+|\d+(?=e))(?:e[+-]?\d+)?$/i.test(v) ? normVal(String(Number(v))) : null
+
+/**
+ * Whether the exchange may have carried `v`. A number counts in any spelling: a text keeps a column's fixed scale, a
+ * JSON leaf does not. A text does not say which grammar its backslashes follow, so `v` also counts folded as
+ * {@link addText} folds the text, alone and as the end of a path (`C:\vault` holds `vault`, though its `\v` folds to one
+ * character). A value that is nothing but backslashes tells nothing.
  */
 function carries(c: CarriedValues, v: string): boolean {
-  if (c.exact.has(v)) return true
+  const number = writtenNumber(v)
+  if (c.exact.has(v) || (number !== null && c.exact.has(number))) return true
   const folded = foldBackslashes(v).toLowerCase(),
     pathEnd = foldBackslashes(`\\${v}`).toLowerCase()
   if (folded === '') return true
-  return [...c.textHaystacks].some(
-    h =>
+  return [...c.texts].some(
+    ([h, numbers]) =>
+      numbers.has(v) ||
+      (number !== null && numbers.has(number)) ||
       (h.includes(v) && namesToken(h, v)) ||
       (h.includes(folded) && namesToken(h, folded)) ||
       endsAsToken(h, pathEnd),
@@ -143,8 +183,10 @@ const addRendered = (out: CarriedValues, text: string): void => {
   // @syntactic-regex: wire-grammar WHATWG inter-element white space, rendered as one space
   const spaced = decodeHtmlCharRefs(runs.join(' '), 'text').replace(/\s+/g, ' ')
   // Untrimmed: a folded escape may open the text.
-  for (const t of [text, htmlVetoText(text), spaced])
-    out.textHaystacks.add(deRedactIdentityValue(t))
+  for (const t of [text, htmlVetoText(text), spaced]) {
+    const read = deRedactIdentityValue(t)
+    if (!out.texts.has(read)) out.texts.set(read, numbersIn(read))
+  }
 }
 
 /** The one-character backslash escapes of JSON, JavaScript and GraphQL strings. */
@@ -708,7 +750,7 @@ export function victimWrittenValues(args: {
         for (const [, v] of sent.seen) if (isContentValue(v) && !carries(prior, v)) out.add(v)
     }
     for (const v of seen.exact) prior.exact.add(v)
-    for (const h of seen.textHaystacks) prior.textHaystacks.add(h)
+    for (const [text, numbers] of seen.texts) prior.texts.set(text, numbers)
   }
   for (const st of steps) {
     if (st === probe) continue
