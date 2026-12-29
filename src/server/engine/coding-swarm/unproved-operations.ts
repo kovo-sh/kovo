@@ -6,8 +6,8 @@
  * {@link ProofFamily} only, and only for the persona its probe was sent as: a rejected header proof retires none of these
  * rows, nor does a round as one persona while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
  * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
- * last parameter, on the same origin, and a source route is listed under its mounted spelling only on a mount the app
- * itself named (`mountedSpellingsOf`).
+ * last parameter, on the same origin, and a source route is listed under its mounted spellings, one row each, only on
+ * mounts the app itself named (`mountedSpellingsOf`).
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
  * query parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
@@ -436,7 +436,7 @@ export function unprovedOperationsOf(
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
   const refusedSomewhere = refusedPersonasOf(operations)
-  const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
+  const spellingsOf = mountedSpellingsOf(operations, mounts)
   // Keyed by `rowKeyOf`: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
@@ -449,16 +449,19 @@ export function unprovedOperationsOf(
   const open = new Map<string, OpenOperationRow>()
   for (const o of operations) {
     const { origin, operation } = o.identity
-    const mounted = mountedSpellingOf(o)
+    const mounted = spellingsOf(o)
     const own = servedIdVariantsOf(o)
-    // What the spelling stands for: the mounted operation's own variants, unless the row stands as spelled.
-    const named = mounted === null ? own : servedIdVariantsOf(mounted.record)
-    const { key, method, template } = mounted?.operation ?? operation
+    // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
+    const named =
+      mounted.length === 0
+        ? [{ operation, variants: own }]
+        : mounted.map(m => ({ operation: m.operation, variants: servedIdVariantsOf(m.record) }))
     if (o.sources.length > 0 || isServed(o))
-      for (const variant of named) {
-        const openRow = openRowOf(origin, key, variant)
-        if (openRow !== null) open.set(rowKeyOf({ op: key, ...openRow }), openRow)
-      }
+      for (const { operation: at, variants } of named)
+        for (const variant of variants) {
+          const openRow = openRowOf(origin, at.key, variant)
+          if (openRow !== null) open.set(rowKeyOf({ op: at.key, ...openRow }), openRow)
+        }
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     for (const { wireObservedServedIdParams, answers, settled } of own) {
       const row = { op: operation.key, origin, wireObservedServedIdParams }
@@ -480,24 +483,26 @@ export function unprovedOperationsOf(
         const otherPersonas = personasAnswered(answers, () => true).filter(p => !served.includes(p))
         const rows = isCrossPersonaSignal(answers, served) ? signalled : oneSided
         rows.push({ ...row, access, personas: served, otherPersonas, refusedElsewhere })
-      } else if (personaCoverageOf(live) === 'redirect_only' && mounted === null)
+      } else if (personaCoverageOf(live) === 'redirect_only' && mounted.length === 0)
         redirectOnly.push({
           ...{ ...row, access, personas: personasDrawing(live, isRedirect) },
           locations: locationsOf(live),
         })
     }
     if (!own.some(isAuthzOpen)) continue
-    const collection = template.slice(0, -ITEM_SUFFIX.length) || '/'
-    const refused =
-      method === 'DELETE' && template.endsWith(ITEM_SUFFIX)
-        ? refusals.get(placeOf(origin, collection))
-        : undefined
-    for (const { wireObservedServedIdParams } of named.filter(isAuthzOpen)) {
-      const listed = { op: key, origin, wireObservedServedIdParams }
-      if (o.sources.includes('source_attested')) sourceRoutes.set(rowKeyOf(listed), listed)
-      if (refused === undefined) continue
-      const refusedPersonas = [...refused]
-      deleteBesideCollection403.set(rowKeyOf(listed), { ...listed, collection, refusedPersonas })
+    for (const { operation: at, variants } of named) {
+      const collection = at.template.slice(0, -ITEM_SUFFIX.length) || '/'
+      const refused =
+        at.method === 'DELETE' && at.template.endsWith(ITEM_SUFFIX)
+          ? refusals.get(placeOf(origin, collection))
+          : undefined
+      for (const { wireObservedServedIdParams } of variants.filter(isAuthzOpen)) {
+        const listed = { op: at.key, origin, wireObservedServedIdParams }
+        if (o.sources.includes('source_attested')) sourceRoutes.set(rowKeyOf(listed), listed)
+        if (refused === undefined) continue
+        const refusedPersonas = [...refused]
+        deleteBesideCollection403.set(rowKeyOf(listed), { ...listed, collection, refusedPersonas })
+      }
     }
   }
   return {

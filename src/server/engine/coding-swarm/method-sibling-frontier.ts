@@ -34,7 +34,7 @@ interface SurfacePath {
 
 /**
  * A state-changing operation something named and no request reached, spelled as its `operations` row spells it, or under
- * the mount the app serves that path at (`mountedSpellingsOf`).
+ * a mount the app serves that path at (`mountedSpellingsOf`), one row per mount it was not sent under.
  */
 export interface UnsentMutatingRow {
   readonly op: string
@@ -241,7 +241,7 @@ export class MethodSiblingFrontier {
     operations: readonly SurfaceOperationRecord[],
     mounts: readonly ObservedMountFact[],
   ): MethodSiblings {
-    const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
+    const spellingsOf = mountedSpellingsOf(operations, mounts)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const sibling2xxOf = this.sibling2xxOf(operations)
@@ -250,12 +250,13 @@ export class MethodSiblingFrontier {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
         if (!isStateChangingMethod(operation.method)) continue
-        const mounted = mountedSpellingOf(o)
-        if (mounted !== null && mounted.record !== null && wasSent(mounted.record)) continue
-        const at = mounted?.operation ?? operation
-        const key = `${origin} ${at.key}`
-        const spelled = o.spelledInSource || unsent.get(key)?.spelled === true
-        unsent.set(key, { origin, operation: at, spelled })
+        const mounted = spellingsOf(o)
+        for (const at of mounted.length === 0 ? [{ operation, record: o }] : mounted) {
+          if (at.record !== null && wasSent(at.record)) continue
+          const key = `${origin} ${at.operation.key}`
+          const spelled = o.spelledInSource || unsent.get(key)?.spelled === true
+          unsent.set(key, { origin, operation: at.operation, spelled })
+        }
         continue
       }
       const place = placeOf(o.identity)

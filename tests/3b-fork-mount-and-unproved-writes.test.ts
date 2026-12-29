@@ -139,20 +139,25 @@ describe('(a) a mount pair a lab fork answered', () => {
     assert.deepEqual(guessed, [AS_SPELLED])
   })
 
-  it('joins nothing when a fork also serves the spelling, or a second mount', () => {
+  it('joins nothing when a fork also serves the spelling', () => {
     const served = spelledAs(({ answer }) => {
       answer('GET /items/7', 404, FORK)
       answer('GET /api/items/7', 200, FORK)
       answer('GET /items/7', 200, OTHER_FORK)
     })
     assert.deepEqual(served, [AS_SPELLED])
-    const twoMounts = spelledAs(({ ledger, answer }) => {
-      ledger.recordMount({ kind: 'served_spec', origin: A, path: '/v2' })
-      answer('GET /items/7', 404, LIVE)
-      answer('GET /api/items/7', 200, LIVE)
-      answer('GET /v2/items/7', 200, FORK)
-    })
-    assert.deepEqual(twoMounts, [AS_SPELLED])
+  })
+
+  it('joins each of two mounts only where one universe answered both halves', () => {
+    const twoMounts = (alsoAsked: readonly SightingUniverse[]) =>
+      spelledAs(({ ledger, answer }) => {
+        ledger.recordMount({ kind: 'served_spec', origin: A, path: '/v2' })
+        for (const universe of [LIVE, ...alsoAsked]) answer('GET /items/7', 404, universe)
+        answer('GET /api/items/7', 200, LIVE)
+        answer('GET /v2/items/7', 200, FORK)
+      })
+    assert.deepEqual(twoMounts([]), [MOUNTED])
+    assert.deepEqual(twoMounts([FORK]), [MOUNTED, 'DELETE /v2/items/:id'])
   })
 })
 
