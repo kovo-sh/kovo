@@ -14,16 +14,10 @@
  */
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type {
-  BrowserNavigation,
-  BrowserSinkCustody,
-} from '../../kernel/causal/adapters/browser-exec-parity.ts'
-import type { MessageReceipt } from '../../kernel/causal/adapters/browser-message-parity.ts'
 import { carrierLine } from '../../kernel/causal/adapters/jwt-forgery-gate.ts'
 import { isRequestSlot } from '../../kernel/support/jwt-wire-carrier.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
-import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type {
   BindingLedgerEntry,
@@ -40,6 +34,8 @@ import {
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { type KisArm, kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import { type ClosedTags, closedTagOf } from './kis-closed-tags.ts'
+import { sanitizeCausalLeaves, wireCopyRecordsOf } from './kis-causal-leaves.ts'
 import {
   capsuleShieldedCanariesOf,
   recordedBodyBytes,
@@ -220,58 +216,6 @@ function sanitizeCredentialFingerprint(v: string): string {
   return norm ? fingerprintOf(norm) : v
 }
 
-/**
- * `browser_exec` causal sink custody: each executing context's host-read frame URL runs through canary-shielded
- * `redact()` (the sink nonce stays verbatim). The gate reads only the frame's origin and path, which redaction of a
- * query never changes; `about:srcdoc` passes through.
- */
-function sanitizeSinkCustody(
-  c: BrowserSinkCustody,
-  str: (v: string) => string,
-): BrowserSinkCustody {
-  // Recorded custody is untyped JSON: a malformed (absent / non-array) context set stays malformed for the kernel.
-  const nav = (n: BrowserNavigation): BrowserNavigation => {
-    const ctx: unknown = n.executingContexts
-    if (typeof ctx !== 'object' || ctx === null || !Array.isArray(n.executingContexts.tuples))
-      return n
-    const tuples = n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) }))
-    return { ...n, executingContexts: { ...n.executingContexts, tuples } }
-  }
-  return {
-    ...c,
-    execution: sanitizeExecution(c.execution, str),
-    probe: nav(c.probe),
-    twin: nav(c.twin),
-  }
-}
-
-/**
- * DJ-CBR-1a: a message delivery's receiver URL and `window.name` run through the same canary-shielded `redact()` (the
- * sink nonce stays verbatim, so the kernel's off-channel check reads the same verdict on replay); every other arm and
- * a malformed receipt pass through untouched.
- */
-function sanitizeExecution(
-  x: BrowserSinkCustody['execution'],
-  str: (v: string) => string,
-): BrowserSinkCustody['execution'] {
-  if (typeof x !== 'object' || x === null || x.kind !== 'cross_origin_message') return x
-  const m: unknown = x.message
-  if (typeof m !== 'object' || m === null) return x
-  const receipt = (r: MessageReceipt): MessageReceipt =>
-    typeof r === 'object' &&
-    r !== null &&
-    typeof r.receiverUrl === 'string' &&
-    typeof r.windowName === 'string'
-      ? { ...r, receiverUrl: str(r.receiverUrl), windowName: str(r.windowName) }
-      : r
-  const message = {
-    ...x.message,
-    probeReceipt: receipt(x.message.probeReceipt),
-    twinReceipt: receipt(x.message.twinReceipt),
-  }
-  return { ...x, message }
-}
-
 function sanitizeWireHeaders(h: WireHeadersLike, shield: CapsuleValueSeal): WireHeadersLike {
   const one = (k: string, v: string) =>
     isSensitiveHttpHeaderName(k)
@@ -312,27 +256,31 @@ interface ExchangePlanes {
 const targetsOf = ({ path, pathAndQuery }: ExchangePlanes): string[] =>
   [path, pathAndQuery].filter(t => typeof t === 'string')
 
-/** An arm without the planes {@link sanitizeExchangePlanes} rewrites: its ids, actors, order stamps and custody. */
-function ownFieldsOf(arm: ExchangePlanes): object {
-  const {
-    path: _path,
-    pathAndQuery: _pathAndQuery,
-    query: _query,
-    queryPairs: _queryPairs,
-    requestHeaders: _requestHeaders,
-    requestBody: _requestBody,
-    requestJson: _requestJson,
-    responseHeaders: _responseHeaders,
-    responseBody: _responseBody,
-    responseJson: _responseJson,
-    responseBinary: _responseBinary,
-    responseBodyBase64: _responseBodyBase64,
-    credentialFingerprint: _credentialFingerprint,
-    absentAnonControls: _absentAnonControls,
-    ...own
-  } = arm
-  return own
+/** The planes {@link sanitizeExchangePlanes} keeps as they are. */
+type OwnPlane = 'responseBodyTruncated'
+/** Every plane it rewrites: one added to {@link ExchangePlanes} compiles only once it is listed here or as an own one. */
+const SANITIZED_PLANES: ClosedTags<Exclude<keyof ExchangePlanes, OwnPlane>> = {
+  path: true,
+  pathAndQuery: true,
+  query: true,
+  queryPairs: true,
+  requestHeaders: true,
+  requestBody: true,
+  requestJson: true,
+  responseHeaders: true,
+  responseBody: true,
+  responseJson: true,
+  responseBinary: true,
+  responseBodyBase64: true,
+  credentialFingerprint: true,
+  absentAnonControls: true,
 }
+
+/** An arm without the planes {@link sanitizeExchangePlanes} rewrites: its ids, actors, order stamps and custody. */
+const ownFieldsOf = (arm: ExchangePlanes): object =>
+  Object.fromEntries(
+    Object.entries(arm).filter(([k]) => closedTagOf(SANITIZED_PLANES, k) === 'unrecognized'),
+  )
 
 /**
  * Every host record kept as it is beside the sanitized wire planes: claims, personas, canaries, each arm's own fields and
@@ -347,6 +295,10 @@ function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
   const seen = new Set<object>(arms)
   // The AuthZ core input repeats raw request planes: only its host-signed DB bracket is kept as it is.
   if (core !== undefined) seen.add(core)
+  const payload = kisPayloadOf(s)
+  // A causal leaf's copies of the wire planes are rewritten with them, so they keep no value as it is.
+  if (payload.kind === 'causal')
+    for (const copies of wireCopyRecordsOf(payload.capsule.causal)) seen.add(copies)
   const add = (v: unknown): void => {
     if (typeof v === 'string') out.add(v)
     if (v === null || typeof v !== 'object' || v instanceof Uint8Array || seen.has(v)) return
@@ -476,45 +428,6 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
   }
 }
 
-/**
- * The leaf evidence a causal request carries beside its (already sanitized) ledger arms: a browser sink's host-read
- * frame URLs, and a blind-exec leaf's recorded request planes, which are copies of sealed planes, so each maps through
- * its exchange's sanitized plane. Cited ids and codec paths are verbatim.
- */
-function sanitizeCausalLeaves(
-  raw: KisCausalProofInput,
-  c: KisCausalProofInput,
-  str: (v: string) => string,
-): KisCausalProofInput {
-  if (c.family === 'browser_exec')
-    return { ...c, sinkCustody: sanitizeSinkCustody(c.sinkCustody, str) }
-  if (c.family !== 'blind_exec') return c
-  const sealed = new Map<string, string>()
-  raw.ledger.forEach((e, i) => {
-    const s = c.ledger[i]!
-    const pairs: [string | undefined | null, string | undefined | null][] = [
-      [e.pathAndQuery, s.pathAndQuery],
-      [e.requestBody, s.requestBody],
-      ...Object.entries(e.requestHeaders ?? {}).map(([k, v]): [string, string | undefined] => [
-        v,
-        s.requestHeaders?.[k],
-      ]),
-    ]
-    for (const [from, to] of pairs)
-      if (typeof from === 'string' && typeof to === 'string' && !sealed.has(from))
-        sealed.set(from, to)
-  })
-  const planes = (r: RecordedPlanes): RecordedPlanes =>
-    r.kind === 'whole' ? { kind: 'whole', planes: r.planes.map(x => sealed.get(x) ?? str(x)) } : r
-  const ctl = c.exec.control
-  const exec = {
-    ...c.exec,
-    probe: { ...c.exec.probe, request: planes(c.exec.probe.request) },
-    control: ctl.kind === 'observed' ? { ...ctl, request: planes(ctl.request) } : ctl,
-  }
-  return { ...c, exec }
-}
-
 /** The exact credential header value of a host-forged jwt contract-violation probe (`null`: no host forgery). */
 function forgedCredentialLine(c: KisCausalProofInput): string | null {
   if (c.family !== 'jwt_oauth_bypass' || c.forgery.kind !== 'host_forged') return null
@@ -566,6 +479,37 @@ function sanitizePrincipalKey(key: string, str: (v: string) => string): string {
   return at < 0 ? kept : `${kept}\0${fingerprintOf(key.slice(at + 1))}`
 }
 
+type AuthzUniverse = KisAuthzCoreCapsule['universe']
+type AuthzRbacClaim = Extract<KisAuthzCoreCapsule, { readonly family: 'wire_rbac' }>['claim']
+
+function sanitizeUniverse(u: AuthzUniverse, str: (v: string) => string): AuthzUniverse {
+  switch (u.kind) {
+    case 'hermetic_s0_fork':
+      return u
+    case 'canonical_live': {
+      const { mutations: m, dispatches } = u.exclusiveWindowQuiesce
+      const mutations = m.kind === 'unquiesced' ? { ...m, reason: str(m.reason) } : m
+      return { ...u, exclusiveWindowQuiesce: { mutations, dispatches } }
+    }
+    default:
+      return assertNever(u, 'StateUniverse')
+  }
+}
+
+function sanitizeRbacClaim(claim: AuthzRbacClaim, str: (v: string) => string): AuthzRbacClaim {
+  switch (claim.kind) {
+    case 'canonical_refusal':
+      return claim
+    case 'role_defining_mutation': {
+      const roles = { member: str(claim.roles.member), superior: str(claim.roles.superior) }
+      const principal = sanitizePrincipalKey(claim.subject.principal, str)
+      return { ...claim, roles, subject: { principal, id: str(claim.subject.id) } }
+    }
+    default:
+      return assertNever(claim, 'WireRbacClaim')
+  }
+}
+
 /**
  * The AuthZ core input beside the facts. Its ledger rows are request planes like any arm's; exchange ids, tags, host
  * canaries and the signed DB bracket are verbatim. A prober identity redaction would rewrite is withheld whole
@@ -600,30 +544,26 @@ function sanitizeAuthzCore(
     }
   }
   const ledger = core.ledger.map(row)
-  const universe = ((u: KisAuthzCoreCapsule['universe']) => {
-    if (u.kind !== 'canonical_live') return u
-    const { mutations: m, dispatches } = u.exclusiveWindowQuiesce
-    const mutations = m.kind === 'unquiesced' ? { ...m, reason: str(m.reason) } : m
-    return { ...u, exclusiveWindowQuiesce: { mutations, dispatches } }
-  })(core.universe)
-  if (core.family === 'wire_rbac') {
-    const { claim } = core
-    if (claim.kind !== 'role_defining_mutation') return { ...core, universe, ledger }
-    const roles = { member: str(claim.roles.member), superior: str(claim.roles.superior) }
-    const subject = { principal: principal(claim.subject.principal), id: str(claim.subject.id) }
-    return { ...core, universe, ledger, claim: { ...claim, roles, subject } }
-  }
-  const { identity: i } = core
-  const persona = principal(i.persona)
-  return {
-    ...core,
-    universe,
-    ledger,
-    bornInRoundAddressAtoms: core.bornInRoundAddressAtoms.map(str),
-    identity:
-      i.kind === 'attested' && i.identities.some(v => str(v) !== v)
-        ? { kind: 'unattested', persona, reason: 'identity_redacted' }
-        : { ...i, persona },
+  const universe = sanitizeUniverse(core.universe, str)
+  switch (core.family) {
+    case 'wire_rbac':
+      return { ...core, universe, ledger, claim: sanitizeRbacClaim(core.claim, str) }
+    case 'authz_effect': {
+      const { identity: i } = core
+      const persona = principal(i.persona)
+      return {
+        ...core,
+        universe,
+        ledger,
+        bornInRoundAddressAtoms: core.bornInRoundAddressAtoms.map(str),
+        identity:
+          i.kind === 'attested' && i.identities.some(v => str(v) !== v)
+            ? { kind: 'unattested', persona, reason: 'identity_redacted' }
+            : { ...i, persona },
+      }
+    }
+    default:
+      return assertNever(core, 'KisAuthzCoreCapsule')
   }
 }
 
@@ -760,7 +700,15 @@ export function sanitizeKernelInputSnapshotWith(
     // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
     ...(s.runGrantCustody ? { runGrantCustody: sanitizeCustodyPlane(s.runGrantCustody, str) } : {}),
     ...(payload.kind === 'causal' && arms.causal !== undefined
-      ? { causal: sanitizeCausalLeaves(payload.capsule.causal, arms.causal, str) }
+      ? {
+          causal: sanitizeCausalLeaves(payload.capsule.causal.ledger, arms.causal, {
+            text: str,
+            url: v => redactUrlText(v, shield),
+            body: v => sanitizeBodyText(v, undefined, shield),
+            value: v => sanitizeValue(v, shield),
+            slot: shield.sealSlot,
+          }),
+        }
       : {}),
   } as KernelInputSnapshotV1
 }
