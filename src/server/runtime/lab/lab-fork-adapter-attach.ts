@@ -5,7 +5,8 @@
  *
  *   - Template: one `inspect` of the container publishing the origin's port (`lab-attach-fork-template.ts`). A root
  *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled. A stack
+ *   - Databases: the stack's live databases, each server expanded to its siblings, without a SQLite file private to a
+ *     sibling (`lab-fork-private-sqlite.ts`); a discovery gap is unsettled. A stack
  *     no database is found in forks without one, but is never refused for good over its own mounts or networks: no label
  *     lists an attached stack whole, so a database may have been missed.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
@@ -49,6 +50,7 @@ import { InstalledLabCopies, LAB_COPY_GATE_ENV } from './lab-fork-adapter-instal
 import type { InstalledLab } from './lab-fork-adapter-installed.ts'
 import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
 import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
+import { withoutPrivateSiblingSqlite } from './lab-fork-private-sqlite.ts'
 import { attachSqliteData } from './lab-fork-sibling-sqlite.ts'
 import type { AttachSqliteData } from './lab-fork-sibling-sqlite.ts'
 import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
@@ -287,9 +289,11 @@ export class AttachLabForks {
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const primary =
       read.kind === 'template' ? read.template.primaryContainer : read.primaryContainer
-    const selected = selectForkDbConnections(discovery.conns)
+    const candidates = { primary, conns: discovery.conns, signal }
+    const live = await withoutPrivateSiblingSqlite(exec, candidates)
+    const selected = selectForkDbConnections(live)
     if (selected.kind === 'unavailable') {
-      const holders = discovery.conns.map(conn => conn.container)
+      const holders = live.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
     const { sql } = selected
