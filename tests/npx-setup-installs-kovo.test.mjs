@@ -1,0 +1,629 @@
+/**
+ * `npx @kovo-sh/cli setup` installs Kovo for good, then the installed copy does the setup. The CLI is packed with `npm pack` and
+ * run by the real npx from that file, offline, in temp homes whose name has a space, an accent and an apostrophe.
+ *
+ * What it leaves is compared, file by file, with what the real install/install.sh leaves for the same release (from a 127.0.0.1
+ * registry); the Windows launcher is compared with the one in install/install.ps1.
+ *
+ * No setup step ever runs: each call either has two options that exclude each other (exit 8, which also proves that the options
+ * arrived), or finds the setup lock held by this test (exit 3). Never touches Docker, the network or the real home.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join, resolve } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+
+import { addToPath, windowsLauncher } from '../packages/cli/src/install-layout.mjs'
+import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { compareReleaseTags } from '../packages/cli/src/stack-release.mjs'
+import { fullPathKovo } from '../packages/cli/src/user-command.mjs'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const INSTALL_SH = join(ROOT, 'install', 'install.sh')
+const CLI_PKG = join(ROOT, 'packages', 'cli')
+const NODE = realpathSync(process.execPath)
+const [RELEASE, NEWER] = ['0.0.7', '0.0.9']
+const [RC2, RC10] = ['0.0.8-rc.2', '0.0.8-rc.10']
+/** Two options that exclude each other: setup refuses them before its first step. */
+const REFUSED = ['--restart-now', '--restart-later']
+const FULL = '~/.kovo/bin/kovo'
+const COMMIT = 'a1'.repeat(20)
+
+const npmBin = join(dirname(NODE), '..', 'lib', 'node_modules', 'npm', 'bin')
+const skip =
+  process.platform === 'win32'
+    ? 'install.sh is POSIX-only'
+    : process.getuid?.() === 0
+      ? 'Kovo is never installed for root'
+      : existsSync(join(npmBin, 'npx-cli.js'))
+        ? false
+        : 'no npm beside this Node'
+
+const sh = s => `'${s.replaceAll("'", `'\\''`)}'`
+
+let dir
+let base
+const packs = new Map()
+const server = createServer((req, res) => {
+  const path = decodeURIComponent(req.url ?? '/')
+  const tags = { latest: RELEASE }
+  if (path === '/-/package/@kovo-sh/cli/dist-tags') return res.end(JSON.stringify(tags))
+  if (path === '/cli.tgz') return res.end(readFileSync(packs.get(RELEASE)))
+  if (path !== '/@kovo-sh/cli') return res.writeHead(404).end('{}')
+  const integrity = `sha512-${createHash('sha512')
+    .update(readFileSync(packs.get(RELEASE)))
+    .digest('base64')}`
+  const manifest = JSON.parse(readFileSync(join(CLI_PKG, 'package.json'), 'utf8'))
+  const version = {
+    ...manifest,
+    version: RELEASE,
+    dist: { tarball: `${base}/cli.tgz`, integrity },
+  }
+  const time = { [RELEASE]: '2026-01-01T00:00:00.000Z' }
+  return res.end(
+    JSON.stringify({
+      name: '@kovo-sh/cli',
+      'dist-tags': tags,
+      time,
+      versions: { [RELEASE]: version },
+    }),
+  )
+})
+
+/** `npm pack` of this checkout's CLI, stamped with `version` like the release workflow does. */
+async function pack(version) {
+  const from = join(dir, `src-${version}`)
+  cpSync(CLI_PKG, from, { recursive: true })
+  const file = join(from, 'package.json')
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), version }, null, 2)}\n`,
+  )
+  const out = join(dir, `pack-${version}`)
+  mkdirSync(out)
+  const args = [join(npmBin, 'npm-cli.js'), 'pack', '--ignore-scripts', '--pack-destination', out]
+  await promisify(execFile)(NODE, args, { cwd: from, env: env(join(dir, 'pack-home')) })
+  packs.set(version, join(out, readdirSync(out)[0]))
+}
+
+/** This computer's environment without what npm and Kovo read from it. */
+function env(home, extra = {}) {
+  const clean = Object.entries(process.env).filter(
+    ([name]) => !/^(npm_|kovo_|zdotdir$|node_test_context$)/i.test(name),
+  )
+  return {
+    ...Object.fromEntries(clean),
+    HOME: home,
+    SHELL: '/bin/sh',
+    PATH: `${join(dir, 'bin')}${delimiter}/usr/bin${delimiter}/bin`,
+    ...extra,
+  }
+}
+
+let homes = 0
+function newHome() {
+  const home = join(dir, `Zoë's home ${(homes += 1)}`)
+  mkdirSync(home)
+  return home
+}
+
+/** `npx @kovo-sh/cli@<version> <args>`, from the packed file and without a network. */
+const npx = (t, home, version, args, extra = {}) =>
+  spawnAsync(
+    t,
+    NODE,
+    [join(npmBin, 'npx-cli.js'), '--yes', `file:${packs.get(version)}`, ...args],
+    { cwd: home, env: env(home, { npm_config_offline: 'true', ...extra }), signal: t.signal },
+  )
+const kovo = (t, home, args, extra = {}) =>
+  spawnAsync(t, join(home, '.kovo', 'bin', 'kovo'), args, {
+    cwd: home,
+    env: env(home, extra),
+    signal: t.signal,
+  })
+
+/** The one envelope on stdout, whose exit code is that of the process. */
+function envelope(res) {
+  assert.match(res.stdout, /^\{.*\}\n$/, `${res.stdout}\n${res.stderr}`)
+  const answer = JSON.parse(res.stdout)
+  assert.equal(answer.exitCode, res.status)
+  return answer
+}
+/** A `setup --json` through npx that the installed Kovo refused for its options. */
+async function refusedSetup(t, home, version, extra) {
+  const answer = envelope(await npx(t, home, version, ['setup', '--json', ...REFUSED], extra))
+  assert.equal(answer.exitCode, 8)
+  assert.equal(answer.data.message, 'Choose one restart option.')
+  return answer
+}
+
+const installedVersion = home =>
+  JSON.parse(readFileSync(join(home, '.kovo', 'cli', 'package.json'), 'utf8')).version
+
+/** Everything under `root` but npm's cache: kind, mode and contents, with `names` replaced in the contents. */
+function snapshot(root, names = {}) {
+  const found = {}
+  const walk = under => {
+    for (const name of readdirSync(join(root, under)).sort()) {
+      const path = join(under, name)
+      if (path === '.npm') continue
+      const stat = lstatSync(join(root, path))
+      const mode = (stat.mode & 0o777).toString(8)
+      if (stat.isSymbolicLink()) found[path] = `link ${readlinkSync(join(root, path))}`
+      else if (stat.isDirectory()) {
+        found[path] = `dir ${mode}`
+        walk(path)
+      } else {
+        let text = readFileSync(join(root, path), 'latin1')
+        for (const [from, to] of Object.entries(names)) {
+          text = text.replaceAll(Buffer.from(from).toString('latin1'), to)
+        }
+        found[path] = `file ${mode} ${text}`
+      }
+    }
+  }
+  walk('')
+  return found
+}
+
+const GUARD = 'case $- in *i*) ;; *) return;; esac\nalias ll="ls -l"'
+const BLOCK = '# >>> kovo >>>\nold line\n# <<< kovo <<<'
+/** Homes as they are before Kovo comes: the login shell, and the shell files that are there. */
+const HOMES = {
+  'an empty home': { shell: '/bin/sh', files: {} },
+  'bash, with files that end without a line break': {
+    shell: '/usr/bin/bash',
+    files: { '.bashrc': GUARD, '.bash_profile': 'export A=1', '.profile': '' },
+  },
+  'bash, with a block an older Kovo appended, and bytes that are no UTF-8': {
+    shell: '/usr/bin/bash',
+    files: { '.bashrc': `# caf\xe9\n${GUARD}\n\n${BLOCK}\nexport B=2\n`, '.profile': `${BLOCK}\n` },
+  },
+  'zsh, with its files in a folder of their own': {
+    shell: '/bin/zsh',
+    zdotdir: 'z dir',
+    files: { 'z dir/.zshrc': 'export C=3\n', '.bashrc': `${BLOCK}\n${GUARD}\n` },
+  },
+  'fish, with a .bashrc whose block has no end': {
+    shell: '/usr/bin/fish',
+    files: { '.bashrc': '# mine\n# >>> kovo >>>\nold line\n' },
+  },
+}
+
+describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
+  before(async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-npx-')))
+    mkdirSync(join(dir, 'bin'))
+    symlinkSync(NODE, join(dir, 'bin', 'node'))
+    mkdirSync(join(dir, 'pack-home'))
+    await Promise.all([RELEASE, NEWER, RC2, RC10].map(version => pack(version)))
+    await new Promise(ok => server.listen(0, '127.0.0.1', () => ok(undefined)))
+    const address = server.address()
+    assert.ok(address && typeof address === 'object')
+    base = `http://127.0.0.1:${address.port}`
+    // The installer checks npm's signatures online: this npm says yes to that and is the real one for the rest. The Node.js
+    // beside it names itself, so the installer takes both.
+    const tools = join(dir, 'installer-bin')
+    mkdirSync(tools)
+    writeFileSync(
+      join(tools, 'npm'),
+      `#!/bin/sh\n[ "$1" = audit ] && exit 0\nexec ${sh(NODE)} ${sh(join(npmBin, 'npm-cli.js'))} "$@"\n`,
+    )
+    writeFileSync(
+      join(tools, 'node'),
+      `#!/bin/sh\n[ "$*" = '-p process.execPath' ] && { echo ${sh(join(tools, 'node'))}; exit; }\nexec ${sh(NODE)} "$@"\n`,
+    )
+    for (const tool of ['npm', 'node']) chmodSync(join(tools, tool), 0o755)
+  })
+  after(async () => {
+    server.closeAllConnections()
+    await new Promise(ok => server.close(ok))
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  for (const [name, { shell, zdotdir, files }] of Object.entries(HOMES)) {
+    test(`leaves the same files as install.sh: ${name}`, async t => {
+      const [byNpx, byInstaller] = [newHome(), newHome()]
+      const shellEnv = home => ({
+        SHELL: shell,
+        ...(zdotdir === undefined ? {} : { ZDOTDIR: join(home, zdotdir) }),
+      })
+      for (const home of [byNpx, byInstaller]) {
+        for (const [file, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(home, file)), { recursive: true })
+          writeFileSync(join(home, file), text, 'latin1')
+        }
+      }
+      const tools = join(dir, 'installer-bin')
+      const [, installer] = await Promise.all([
+        refusedSetup(t, byNpx, RELEASE, shellEnv(byNpx)),
+        spawnAsync(t, 'sh', [INSTALL_SH, '--no-setup'], {
+          cwd: byInstaller,
+          env: env(byInstaller, {
+            ...shellEnv(byInstaller),
+            PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`,
+            KOVO_INSTALL_TEST_NPM_REGISTRY_URL: base,
+          }),
+          signal: t.signal,
+        }),
+      ])
+      assert.equal(installer.status, 0, installer.stderr)
+      const expected = snapshot(byInstaller, {
+        [byInstaller]: '<home>',
+        [join(tools, 'node')]: NODE,
+      })
+      assert.ok(expected['.kovo/bin/kovo']?.includes(NODE), 'the installer took the same Node.js')
+      assert.deepEqual(snapshot(byNpx, { [byNpx]: '<home>' }), expected)
+    })
+  }
+
+  test('one call installs Kovo, sets it up with the same options, and answers with one envelope', async t => {
+    const home = newHome()
+    const { data, warnings } = await refusedSetup(t, home, RELEASE)
+    assert.deepEqual(data.cli, { kind: 'installed', version: RELEASE, command: FULL })
+    assert.match(data.guide, /\/v0\.0\.7\/docs\/llms-install\.md$/)
+    assert.equal(warnings[0].code, 'npx_setup')
+    assert.match(warnings[0].message, /^Kovo 0\.0\.7 is now installed in ~\/\.kovo/)
+    assert.ok(warnings[0].message.includes(`run every \`kovo\` command here as \`${FULL}\``))
+
+    // Another setup runs: the answer names a command, which has to work in this terminal.
+    const kovoDir = join(home, '.kovo')
+    const lock = acquireSetupLock(kovoDir, Date.now())
+    assert.equal(lock.kind, 'acquired')
+    const known = { PATH: `${join(kovoDir, 'bin')}${delimiter}${env(home).PATH}` }
+    const busy = envelope(await npx(t, home, RELEASE, ['setup', '--json']))
+    const busyOnPath = envelope(await npx(t, home, RELEASE, ['setup', '--json'], known))
+    lock.release()
+    assert.equal(busy.exitCode, 3)
+    assert.equal(busy.remediation[0].command, `${FULL} status --json`)
+    assert.equal(busy.data.cli.kind, 'unchanged')
+    assert.equal(busyOnPath.remediation[0].command, 'kovo status --json')
+    assert.deepEqual(busyOnPath.warnings, [], 'nothing was done and nothing is to be said')
+
+    // npm empties its cache; a new terminal finds `kovo`.
+    rmSync(join(home, '.npm'), { recursive: true })
+    const status = envelope(await kovo(t, home, ['status', '--json']))
+    assert.equal(status.exitCode, 0)
+    const login = await spawnAsync(t, 'sh', ['-c', '. "$HOME/.profile"; kovo --version'], {
+      env: env(home),
+      signal: t.signal,
+    })
+    assert.equal(login.stdout, `${RELEASE}\n`, login.stderr)
+  })
+
+  test('without --json the user reads what was done, and the exit code is that of the setup', async t => {
+    const home = newHome()
+    const res = await npx(t, home, RELEASE, ['setup', ...REFUSED])
+    assert.equal(res.status, 8, res.stderr)
+    assert.equal(res.stdout, '')
+    const said = ['is now installed in ~/.kovo', 'Choose one restart option.', `as \`${FULL}\`.`]
+    const at = said.map(text => res.stderr.indexOf(text))
+    assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], res.stderr)
+  })
+
+  test('the same version again changes nothing; one with a damaged file is repaired', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const [first, inode] = [snapshot(home), lstatSync(join(home, '.kovo', 'cli')).ino]
+    const again = await refusedSetup(t, home, RELEASE)
+    assert.equal(again.data.cli.kind, 'unchanged')
+    assert.deepEqual(snapshot(home), first)
+    assert.equal(
+      lstatSync(join(home, '.kovo', 'cli')).ino,
+      inode,
+      'a job that runs from it goes on',
+    )
+
+    rmSync(join(home, '.kovo', 'cli', 'src', 'doctor.mjs'))
+    assert.equal((await refusedSetup(t, home, RELEASE)).data.cli.kind, 'repaired')
+    assert.deepEqual(snapshot(home), first)
+  })
+
+  test('an older Kovo is updated, a newer one is kept, and the data of the user stays', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const data = { 'kovo-cli.json': '{"port":8123}\n', '.env': 'A=1\n', 'apps/app-a/x': 'mine\n' }
+    for (const [file, text] of Object.entries(data)) {
+      mkdirSync(dirname(join(home, '.kovo', file)), { recursive: true })
+      writeFileSync(join(home, '.kovo', file), text)
+    }
+    const updated = await refusedSetup(t, home, NEWER)
+    assert.deepEqual(updated.data.cli, {
+      kind: 'updated',
+      version: NEWER,
+      from: RELEASE,
+      command: FULL,
+    })
+    assert.match(updated.warnings[0].message, /went from 0\.0\.7 to 0\.0\.9\./)
+    assert.equal(installedVersion(home), NEWER)
+
+    const before = snapshot(home)
+    const kept = await refusedSetup(t, home, RELEASE)
+    assert.deepEqual(kept.data.cli, {
+      kind: 'kept_newer',
+      version: NEWER,
+      offered: RELEASE,
+      command: FULL,
+    })
+    assert.match(kept.warnings[0].message, /0\.0\.9 is already installed .* newer than the 0\.0\.7/)
+    assert.match(kept.data.guide, /\/v0\.0\.9\//, 'the kept Kovo did the setup')
+    assert.deepEqual(snapshot(home), before)
+    for (const [file, text] of Object.entries(data)) {
+      assert.equal(readFileSync(join(home, '.kovo', file), 'utf8'), text)
+    }
+  })
+
+  test('an install from a git branch is kept, and the answer has the command that replaces it', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const server = { kind: 'exact', imageTag: `sha-${COMMIT}` }
+    writeFileSync(
+      join(home, '.kovo', 'cli', 'install.json'),
+      JSON.stringify({ ref: 'some-branch', commit: COMMIT, server }),
+    )
+    const before = snapshot(home)
+    const { data, warnings } = await refusedSetup(t, home, NEWER)
+    assert.equal(data.cli.kind, 'kept_git')
+    assert.match(data.guide, new RegExp(`/${COMMIT}/`), 'the kept Kovo did the setup')
+    assert.match(
+      warnings[0].message,
+      /installed from git \(some-branch @ a1a1a1a1a1a1\), so it was kept/,
+    )
+    assert.match(
+      warnings[0].message,
+      /`(curl|wget) .*\/main\/install\/install\.sh \| sh -s -- --no-setup`/,
+    )
+    assert.deepEqual(snapshot(home), before)
+  })
+
+  test('a prerelease stays on prereleases until its release is out', async t => {
+    const home = newHome()
+    assert.equal((await refusedSetup(t, home, RC2)).data.cli.version, RC2)
+    const { data } = await refusedSetup(t, home, RC10)
+    assert.deepEqual([data.cli.kind, data.cli.from], ['updated', RC2])
+    assert.equal((await refusedSetup(t, home, RELEASE)).data.cli.kind, 'kept_newer')
+
+    const launcher = readFileSync(join(home, '.kovo', 'bin', 'kovo'), 'utf8')
+    const tag = `v${RC10}`
+    assert.ok(
+      launcher.includes(`/${tag}/install/install.sh | KOVO_INSTALL_REF=${tag} sh'`),
+      launcher,
+    )
+    const installed = join(home, '.kovo', 'cli', 'src', 'install-behind.mjs')
+    const { updateCommand } = await import(pathToFileURL(installed).href)
+    const ctx = { platform: 'linux', env: {} }
+    assert.equal(updateCommand(ctx).command, 'npx @kovo-sh/cli@next setup')
+    assert.match(updateCommand(ctx, 'release').command, /\/main\/install\/install\.sh \| sh -s/)
+  })
+
+  test('when the Node.js of the install is gone, Kovo runs on another one, and npx puts that in its place', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const launcher = join(home, '.kovo', 'bin', 'kovo')
+    const good = readFileSync(launcher, 'utf8')
+    assert.ok(good.includes(`SYSTEM_NODE=${sh(NODE)}\n`), 'the real path, not the link on the PATH')
+    writeFileSync(launcher, good.replace(sh(NODE), sh(join(dir, 'removed', 'node'))))
+
+    const tools = join(dir, 'no-node')
+    mkdirSync(tools)
+    for (const tool of ['sh', 'dirname', 'curl']) {
+      const path = ['/usr/bin', '/bin'].map(bin => join(bin, tool)).find(p => existsSync(p))
+      if (path !== undefined) symlinkSync(path, join(tools, tool))
+    }
+    const other = await kovo(t, home, ['--version'])
+    assert.equal(other.stdout, `${RELEASE}\n`, other.stderr)
+    const none = envelope(await kovo(t, home, ['status', '--json'], { PATH: tools }))
+    assert.equal(none.status, 'env_missing')
+    assert.match(none.remediation[0].command, /install\.sh \| sh -s -- --no-setup$/)
+
+    await refusedSetup(t, home, RELEASE)
+    assert.equal(readFileSync(launcher, 'utf8'), good)
+    assert.equal((await kovo(t, home, ['--version'], { PATH: tools })).stdout, `${RELEASE}\n`)
+  })
+
+  test("Kovo's own Node.js stays when it works, and goes when it does not", async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const own = join(home, '.kovo', 'runtime', 'node', 'bin', 'node')
+    mkdirSync(dirname(own), { recursive: true })
+    writeFileSync(own, `#!/bin/sh\necho used >> ${sh(join(home, 'used'))}\nexec ${sh(NODE)} "$@"\n`)
+    chmodSync(own, 0o755)
+    await refusedSetup(t, home, NEWER)
+    assert.equal(readFileSync(join(home, 'used'), 'utf8'), 'used\nused\n', 'asked, then used')
+    writeFileSync(own, '#!/bin/sh\nexit 1\n')
+    await refusedSetup(t, home, NEWER)
+    assert.ok(!existsSync(own))
+  })
+
+  test('npx on a Node.js that is too old installs nothing and names the installer', async t => {
+    const home = newHome()
+    await npx(t, home, RELEASE, ['--version'])
+    const cache = join(home, '.npm', '_npx')
+    const cli = join(
+      cache,
+      readdirSync(cache)[0],
+      'node_modules',
+      '@kovo-sh',
+      'cli',
+      'src',
+      'cli.mjs',
+    )
+    const { runCli } = await import(pathToFileURL(cli).href)
+    let stdout = ''
+    const code = await runCli(['setup', '--json'], {
+      ...{ homedir: home, env: env(home), nodeVersion: '18.20.0', stderr: () => {} },
+      stdout: text => (stdout += text),
+    })
+    assert.equal(code, 4)
+    assert.match(JSON.parse(stdout).remediation[0].command, /install\.sh \| sh -s -- --no-setup$/)
+    assert.deepEqual(snapshot(home), {})
+  })
+
+  test('a shell file that cannot be changed does not stop the install, and the answer says so', async t => {
+    const home = newHome()
+    writeFileSync(join(home, '.profile'), 'export A=1\n', { mode: 0o444 })
+    const { data, warnings } = await refusedSetup(t, home, RELEASE)
+    assert.equal(data.cli.kind, 'installed')
+    assert.ok(
+      warnings[0].message.includes(`could not put itself on the PATH (${join(home, '.profile')})`),
+      warnings[0].message,
+    )
+    assert.equal((await kovo(t, home, ['--version'])).stdout, `${RELEASE}\n`)
+  })
+
+  test('every other command works as before and installs nothing', async t => {
+    const home = newHome()
+    for (const args of [
+      ['status', '--json'],
+      ['setup', '--help'],
+      ['up', '--help'],
+      ['scan', '--help'],
+      ['doctor', '--help'],
+      ['mcp'],
+    ]) {
+      const res = await npx(t, home, RELEASE, args)
+      assert.equal(res.status, 0, `${args}: ${res.stderr}`)
+      assert.ok(!existsSync(join(home, '.kovo', 'cli')), `${args}`)
+      assert.ok(!existsSync(join(home, '.profile')), `${args}`)
+    }
+  })
+})
+
+/**
+ * The value of a PowerShell expression in install.ps1 that only joins strings: 'literal', "with $variables", $variable, +.
+ * @param {string} source @param {Record<string, string>} vars also by the text of a `$(…)` in a string
+ */
+function powerShellString(source, vars) {
+  const look = name =>
+    vars[name] ?? assert.fail(`install.ps1 uses $${name}, which this test does not know`)
+  let value = ''
+  let rest = source.trim()
+  while (rest !== '') {
+    const part = /^(?:'((?:[^']|'')*)'|"((?:`[\s\S]|[^"`])*)"|\$(\w+))\s*\+?\s*/.exec(rest)
+    assert.ok(part, `install.ps1 has an expression this test cannot read: ${rest.slice(0, 80)}`)
+    const [all, single, double, name] = part
+    if (single !== undefined) value += single.replaceAll("''", "'")
+    else if (double !== undefined) {
+      value += double.replace(
+        /`([\s\S])|\$\(((?:[^()]|\([^()]*\))*)\)|\$\{(\w+)\}|\$(\w+)/g,
+        (_, escaped, sub, braced, plain) =>
+          escaped !== undefined ? escaped : look(sub ?? braced ?? plain),
+      )
+    } else value += look(name)
+    rest = rest.slice(all.length)
+  }
+  return value
+}
+
+/** The `kovo.cmd` that install.ps1 writes. `ref`: a git ref, else the release `version`. */
+function installerCmd(systemNode, version, ref) {
+  const ps1 = readFileSync(join(ROOT, 'install', 'install.ps1'), 'utf8').replaceAll('\r\n', '\n')
+  const constant = name => new RegExp(`\\$${name} = '([^']+)'`).exec(ps1)?.[1] ?? assert.fail(name)
+  const vars = {
+    ...{ NodeMinVersion: constant('NodeMinVersion'), GithubRepo: constant('GithubRepo') },
+    ...{ ref: ref ?? '', reinstallRef: ref ?? `v${version}` },
+    "$systemNode.Replace('%', '%%')": systemNode.replaceAll('%', '%%'),
+  }
+  vars["$minParts -join ','"] = vars.NodeMinVersion.replaceAll('.', ',')
+  for (const name of ['nodeOk', 'reinstall', 'setRef', 'fixRef', 'fix', 'noNode']) {
+    const from = ps1.indexOf(`\n    $${name} = `)
+    assert.ok(from > 0, name)
+    // A statement ends where the next line at its own depth starts.
+    const statement = ps1.slice(from + `\n    $${name} = `.length).split(/\n {4}(?! |\})/)[0]
+    const choice = /^if \(\$ref\) \{\s*([\s\S]*?)\s*\} else \{\s*([\s\S]*?)\s*\}$/.exec(statement)
+    vars[name] = powerShellString(choice === null ? statement : choice[ref === null ? 2 : 1], vars)
+  }
+  const lines =
+    /\n {4}\$shim = @\(\n([\s\S]*?)\n {4}\) -join "`r`n"/.exec(ps1)?.[1] ?? assert.fail('$shim')
+  const values = lines
+    .split('\n')
+    .map(line => line.trim().replace(/,$/, ''))
+    .filter(line => !line.startsWith('#'))
+  return `${values.map(line => powerShellString(line, vars)).join('\r\n')}\r\n`
+}
+
+test('the Windows launcher is the one install.ps1 writes', () => {
+  const node = 'C:\\Program Files\\100%\\nodejs\\node.exe'
+  const home = 'C:\\Users\\Zoë Löwe'
+  assert.equal(
+    windowsLauncher({ systemNode: node, version: RELEASE }, home),
+    installerCmd(node, RELEASE, null),
+  )
+  // A prerelease names the installer the way an install of its tag does.
+  assert.equal(
+    windowsLauncher({ systemNode: '', version: RC2 }, home),
+    installerCmd('', RC2, `v${RC2}`),
+  )
+})
+
+test('the Windows launcher holds a Node.js in a home folder with an accent, and only ASCII', () => {
+  const home = 'C:\\Users\\Zoë Löwe'
+  const saved = systemNode => {
+    const text = windowsLauncher({ systemNode, version: RELEASE }, home)
+    assert.match(text, /^[\x00-\x7f]*$/)
+    return /set "SYSTEM_NODE=(.*)"/.exec(text)?.[1]
+  }
+  assert.equal(
+    saved(`${home}\\AppData\\Roaming\\nvm\\v24.1.0\\node.exe`),
+    '%USERPROFILE%\\AppData\\Roaming\\nvm\\v24.1.0\\node.exe',
+  )
+  assert.equal(
+    saved('D:\\Zoë\\node.exe'),
+    '',
+    'no batch file can hold it: the one on the PATH is used',
+  )
+  assert.equal(fullPathKovo({ platform: 'win32' }), '& "$HOME\\.kovo\\bin\\kovo.cmd"')
+})
+
+test('on Windows the folder goes on the PATH of the user, and a refusal is reported', async () => {
+  const calls = []
+  const ctx = code => ({
+    ...{ platform: 'win32', env: {}, homedir: 'C:\\Users\\Zoë', err: () => {} },
+    runner: async (command, args, options) => {
+      calls.push({ command, script: args.at(-1), bin: options.env.KOVO_ADD_BIN })
+      return { code, stdout: '', stderr: 'refused' }
+    },
+  })
+  assert.deepEqual(await addToPath(ctx(0), 'kovo-dir'), [])
+  assert.deepEqual(await addToPath(ctx(1), 'kovo-dir'), ['the user PATH of Windows'])
+  assert.equal(calls[0].command, 'powershell')
+  assert.equal(calls[0].bin, join('kovo-dir', 'bin'))
+  assert.match(calls[0].script, /SetEnvironmentVariable\("Path", .*, "User"\)/)
+})
+
+test('releases and prereleases are in the order of SemVer', () => {
+  const order = [
+    '0.0.7',
+    '0.0.8-alpha',
+    '0.0.8-rc',
+    '0.0.8-rc.2',
+    '0.0.8-rc.10',
+    '0.0.8-rc.x',
+    '0.0.8',
+    'v0.0.9',
+  ]
+  for (const [i, a] of order.entries())
+    for (const [j, b] of order.entries())
+      assert.equal(compareReleaseTags(a, b), Math.sign(i - j), `${a} ${b}`)
+})

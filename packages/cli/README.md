@@ -5,13 +5,27 @@ terminal or CI. The CLI starts the hardened Docker Compose stack (the `kovo` ser
 `docker-socket-proxy` sidecar with `EXEC=0`) and drives scans through the server's Web-RPC.
 
 ```sh
+npx @kovo-sh/cli setup     # install Kovo, its sandbox and your app's lab, step by step
+```
+
+This needs Node.js >= 20.11 and no Docker: setup brings its own sandbox where it needs one. It first installs Kovo into
+`~/.kovo` and puts a `kovo` command on the PATH of new terminals, so Kovo keeps working when npm empties its cache or you
+switch Node.js versions. Then it goes on with the setup in the same call. In the terminal that is already open, call it as
+`~/.kovo/bin/kovo` (PowerShell: `& "$HOME\.kovo\bin\kovo.cmd"`).
+
+A newer Kovo, or one installed from a git branch, is kept, and setup says so. `npx @kovo-sh/cli@next setup` installs the
+newest prerelease.
+
+To run Kovo on your own Docker without installing it:
+
+```sh
 npx @kovo-sh/cli up        # start Kovo and print a one-time sign-in link
 # or install it globally
 npm i -g @kovo-sh/cli
 kovo doctor                # check Node, Docker, compose, stack files, health, and isolation
 ```
 
-Requirements: Node.js >= 20.11 and Docker with the Compose v2 plugin.
+This needs Node.js >= 20.11 and Docker with the Compose v2 plugin.
 
 ## Commands
 
@@ -112,7 +126,8 @@ KOVO_VERSION=<vX.Y.Z> docker compose up -d    # Compose-only installs (run in th
 ```
 
 If you used the install script, run its line again instead, then `kovo setup`: it replaces the CLI, and setup moves
-the server along.
+the server along. If you used `npx @kovo-sh/cli setup`, run `npx @kovo-sh/cli@latest setup` again (`@next` for a
+prerelease): it does both.
 
 `kovo upgrade` targets the release that matches the CLI version, so update the CLI first. It checks
 the running server for active scans first and stops with exit code 1 if any are running or queued.

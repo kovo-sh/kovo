@@ -5,13 +5,15 @@
 import { writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { commandOnPath } from './util.mjs'
-import { INSTALL_DIR, installSource } from './version.mjs'
+import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
 
 /** Moves the server to the newest release without installing a CLI: right for a CLI that `npx` runs. */
 export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
 const GLOBAL_NPM_COMMAND = 'npm install -g @kovo-sh/cli@latest'
+/** `latest` is older than a prerelease until its release is out. This puts the newest prerelease in the place of the installed one. */
+const PRERELEASE_COMMAND = 'npx @kovo-sh/cli@next setup'
 const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /**
@@ -50,18 +52,22 @@ function pinnedTo(source) {
  * The command that updates this install, CLI included. `kovo upgrade` is never it: on a release it only moves the server to
  * the release of the CLI that runs it, and on a git install it changes nothing and prints this command.
  * The next `kovo setup` or `kovo lab boot` of the new CLI moves the server along. Asks no network whether there is a newer Kovo.
- * @param {InstallCtx} ctx @returns {UpdateCommand}
+ * @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] `release`: a release newer than this Kovo is out, so a
+ *   prerelease moves on to it @returns {UpdateCommand}
  */
-export function updateCommand(ctx) {
+export function updateCommand(ctx, newer = 'unknown') {
   const source = (ctx.installSource ?? installSource)()
   const what = pinnedTo(source)
   if (what !== null) return { kind: 'pinned', what }
   if (source.kind === 'installed') return { kind: 'command', command: reinstallCommand(ctx, source.ref) }
-  // The installer puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves the server back.
+  // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
+  // the server back.
   const dir = ctx.installDir ?? INSTALL_DIR
-  if (basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo') return { kind: 'command', command: reinstallCommand(ctx, null) }
-  const segments = dir.split(/[\\/]/)
-  const global = segments.includes('node_modules') && !segments.includes('_npx')
+  if (basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo') {
+    const stay = newer === 'unknown' && CLI_VERSION.includes('-')
+    return { kind: 'command', command: stay ? PRERELEASE_COMMAND : reinstallCommand(ctx, null) }
+  }
+  const global = dir.split(/[\\/]/).includes('node_modules') && !isNpxRun(dir)
   return { kind: 'command', command: global ? GLOBAL_NPM_COMMAND : UPGRADE_COMMAND }
 }
 

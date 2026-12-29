@@ -33,7 +33,9 @@ export async function installUpdate(ctx, patience) {
     case 'package': {
       const latest = offline ? switchedOff : await fetchLatestReleaseTag(ctx, patience)
       if (latest.kind === 'unanswered') return { kind: 'unknown', reason: latest.reason, command }
-      return compared(`Kovo ${latest.value}`, compareReleaseTags(latest.value, DEFAULT_IMAGE_TAG) <= 0, command)
+      const release = updateCommand(ctx, 'release')
+      if (release.kind === 'pinned') return release
+      return compared(`Kovo ${latest.value}`, compareReleaseTags(latest.value, DEFAULT_IMAGE_TAG) <= 0, release.command)
     }
     case 'installed': {
       const newest = offline ? switchedOff : await fetchNewestCommit(ctx, source.ref, patience)

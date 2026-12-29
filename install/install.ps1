@@ -565,7 +565,7 @@ if (picked === tip) {
       '"}],"telemetry":{"durationMs":0,"runId":null}}'
     $shim = @(
       '@echo off',
-      'rem Kovo CLI shim (written by install.ps1): runs the CLI in %USERPROFILE%\.kovo with the private Node runtime',
+      'rem Kovo CLI shim (written by the Kovo installer): runs the CLI in %USERPROFILE%\.kovo with the private Node runtime',
       'rem when present, otherwise with the system Node the installer found (empty when it downloaded the runtime),',
       'rem otherwise with the node.exe on PATH: an update can remove the folder the found Node was in.',
       'setlocal',
