@@ -11,6 +11,7 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   createProjectPersona,
@@ -65,6 +66,8 @@ interface AppA {
     sends: 'token' | 'no_token',
     method?: 'GET' | 'POST',
   ])[]
+  /** Runs before the app answers a request; `cut`: the connection ends without an answer. */
+  readonly before?: (one: Asked) => Promise<'answer' | 'cut'>
 }
 
 const show = ({ cookie, token }: Asked) =>
@@ -72,13 +75,14 @@ const show = ({ cookie, token }: Asked) =>
     .filter(Boolean)
     .join(' + ') || 'nothing'
 
-async function appA(t: TestContext, { parts, page }: AppA) {
+async function appA(t: TestContext, { parts, page, before }: AppA) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   let signIns = 0
   let sessionIsDead = false
   const asked: Asked[] = []
   const elsewhere: IncomingHttpHeaders[] = []
+  let answersSeen = 0
   const seenOf = ({ cookie, authorization }: IncomingHttpHeaders) => {
     const good = !sessionIsDead
     const token = `Bearer ${tokenOf(signIns)}`
@@ -100,6 +104,7 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     if (path === '/') return void res.writeHead(200).end('<div id="app"></div>')
     const seen: Asked = { method: req.method!, path, ...seenOf(req.headers) }
     asked.push(seen)
+    if ((await before?.(seen)) === 'cut') return void req.socket.destroy()
     const rule = Object.entries(parts).find(([part]) => path.startsWith(part))?.[1]
     if (rule === undefined) return void reply(404)
     if (!rule(seen.cookie, seen.token, seen.method))
@@ -163,11 +168,28 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     const personas = resolveRunPersonas(storage, projectId, [personaId])
     return {
       ...{ origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },
-      ...{ secrets: personaSecrets(personas), canRead: () => true, audit: () => {} },
+      ...{ secrets: personaSecrets(personas), canRead: () => true },
+      audit: (kind: string) => void (answersSeen += kind === 'observed' ? 1 : 0),
     }
   }
   return {
     elsewhere,
+    /** Everything the app was asked so far. */
+    asked,
+    /** Until the broker has read `count` answers of the app and acted on the last one. */
+    answersRead: async (count: number) => {
+      while (answersSeen < count) await nextTurn()
+      await nextTurn()
+    },
+    /** A hold of `worker` on the app, and how it ends. */
+    hold: async (worker: string) => {
+      const scope = { runId: RUN, assignmentId: worker, origin }
+      const leaseToken = await broker.acquireQuiesceLease(scope, null)
+      return {
+        request: { assignmentId: worker, leaseToken },
+        end: () => void broker.releaseQuiesceLease(RUN, leaseToken),
+      }
+    },
     signIns: () => signIns,
     /** The sessions Kovo holds outside any run. */
     held: () => brokerRunStateCounts(broker, 'default').sessionJars,
@@ -176,7 +198,11 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     check: (path: string) =>
       during(() => testPersonaAuth(storage, broker, { projectId, personaId, path }, manager)),
     /** One request of a scan as ada. */
-    send: (path: string, over: Partial<BrokerHttpRequest> = {}) =>
+    send: (
+      path: string,
+      over: Partial<BrokerHttpRequest> = {},
+      signal: AbortSignal = AbortSignal.timeout(5_000),
+    ) =>
       during(() =>
         broker.executeHttp(
           {
@@ -186,7 +212,7 @@ async function appA(t: TestContext, { parts, page }: AppA) {
             ...over,
           },
           grant(),
-          AbortSignal.timeout(5_000),
+          signal,
         ),
       ),
     openSocket: (path: string) =>
@@ -496,4 +522,111 @@ test('a socket opens with the credentials that part of the app takes', async t =
   assert.deepEqual((await app.openSocket('/social/live')).asked.map(show), [
     'good cookie + good token',
   ])
+})
+
+/**
+ * Three requests of a scan refused at one page: the first asks the app about it, and the other two wait for its answer.
+ * The app holds its answer to the first `holds` reads that carry the cookie alone until `answer` is called for them.
+ */
+async function threeRefused(t: TestContext, ofSecond: Partial<BrokerHttpRequest> = {}, holds = 1) {
+  const questions = Array.from({ length: holds }, () => ({
+    came: Promise.withResolvers<void>(),
+    answer: Promise.withResolvers<'answer' | 'cut'>(),
+  }))
+  let came = 0
+  const app = await appA(t, {
+    ...ONE_TOKEN_PART,
+    page: [['/social/v1/feed', 'token']],
+    before: async one => {
+      const question = show(one) === 'good cookie' ? questions[came++] : undefined
+      question?.came.resolve()
+      return question === undefined ? 'answer' : await question.answer.promise
+    },
+  })
+  t.after(() => questions.forEach(({ answer }) => answer.resolve('answer')))
+  await app.signIn()
+  const hold = await app.hold('w1')
+  const from = app.asked.length
+  const send = (request: Partial<BrokerHttpRequest> = {}) => {
+    const caller = new AbortController()
+    const signal = AbortSignal.any([caller.signal, AbortSignal.timeout(5_000)])
+    const status = app.send('/admin/api/me', request, signal).then(({ result }) => result.status)
+    // Each test reads it later; a rejection before that is no unhandled one.
+    status.catch(() => {})
+    return { status, cancel: () => caller.abort(new Error('this caller left')) }
+  }
+  const first = send(hold.request)
+  await questions[0]!.came.promise
+  const second = send(ofSecond)
+  const third = send()
+  await app.answersRead(3)
+  return {
+    ...{ first, second, third, questions, endFirstHold: hold.end, send },
+    asked: () => app.asked.slice(from).map(show),
+  }
+}
+const BOTH = 'good cookie + good token'
+const REFUSED = [BOTH, BOTH, BOTH]
+
+test('the first of three that wait for one answer is cancelled: the others still get it, asked once more', async t => {
+  const { first, second, third, questions, asked } = await threeRefused(t)
+  first.cancel()
+  assert.equal(await first.status, 401, 'its own refusal, already there')
+  assert.deepEqual(await Promise.all([second.status, third.status]), [200, 200])
+  questions[0]!.answer.resolve('answer')
+  assert.deepEqual(asked().sort(), [
+    // The read that was cancelled, the one that asked again, and the two requests themselves.
+    ...['good cookie', 'good cookie', ...REFUSED, 'good cookie', 'good cookie'].sort(),
+    'nothing',
+  ])
+})
+
+test('nobody asks the app once all that wait for the answer are cancelled, and a later request may', async t => {
+  const { first, second, third, asked, send } = await threeRefused(t)
+  for (const one of [first, second, third]) one.cancel()
+  assert.deepEqual(await Promise.all([first.status, second.status, third.status]), [401, 401, 401])
+  assert.deepEqual(asked(), [BOTH, 'good cookie', BOTH, BOTH])
+  assert.equal(await send().status, 200)
+})
+
+test('a cancelled request that waits settles as its own refusal, and the question goes on', async t => {
+  const { first, second, third, questions, asked } = await threeRefused(t)
+  second.cancel()
+  assert.equal(await second.status, 401, 'while the app still thinks')
+  questions[0]!.answer.resolve('answer')
+  assert.deepEqual(await Promise.all([first.status, third.status]), [200, 200])
+  assert.equal(asked().filter(one => one === 'nothing').length, 1, 'asked once')
+})
+
+test('a request that waits longer than its own time limit settles as its own refusal', async t => {
+  const refused = await threeRefused(t, { timeoutMs: 1_500 })
+  const { first, second, third, questions, asked } = refused
+  assert.equal(await second.status, 401, 'while the app still thinks')
+  questions[0]!.answer.resolve('answer')
+  assert.deepEqual(await Promise.all([first.status, third.status]), [200, 200])
+  assert.equal(asked().filter(one => one === 'nothing').length, 1, 'asked once')
+})
+
+test('an app that fails during the question leaves every request its own refusal, asked once', async t => {
+  const { first, second, third, questions, asked } = await threeRefused(t)
+  questions[0]!.answer.resolve('cut')
+  assert.deepEqual(await Promise.all([first.status, second.status, third.status]), [401, 401, 401])
+  assert.deepEqual(asked(), [BOTH, 'good cookie', BOTH, BOTH])
+})
+
+test('an app that fails when the next one asks leaves the rest their own refusals', async t => {
+  const { first, second, third, questions, asked } = await threeRefused(t, {}, 2)
+  first.cancel()
+  // Or the second one settles before it asked: then this fails at once.
+  await Promise.race([questions[1]!.came.promise, second.status])
+  questions[1]!.answer.resolve('cut')
+  assert.deepEqual(await Promise.all([first.status, second.status, third.status]), [401, 401, 401])
+  assert.deepEqual(asked(), [BOTH, 'good cookie', BOTH, BOTH, 'good cookie'])
+})
+
+test('a hold that ends during the question costs only the request that had it', async t => {
+  const { first, second, third, questions, endFirstHold } = await threeRefused(t)
+  endFirstHold()
+  questions[0]!.answer.resolve('answer')
+  assert.deepEqual(await Promise.all([first.status, second.status, third.status]), [401, 200, 200])
 })
