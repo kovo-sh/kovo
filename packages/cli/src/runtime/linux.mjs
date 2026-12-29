@@ -37,6 +37,7 @@ import {
   userBusFix,
 } from './linux-root-fixes.mjs'
 import { engineCgroups, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT, userBus } from './linux-session.mjs'
+import { startStoppedDocker } from './linux-system-docker.mjs'
 
 export {
   BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
@@ -87,7 +88,8 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[],
- *   reuse?: import('./macos.mjs').Reuse }} Ready `reuse`: only an install says it; `reused` is a Docker the user already had
+ *   reuse?: import('./macos.mjs').Reuse }} Ready `reuse`: only an install says it; `reused` is a Docker the user already had, and
+ *   `beside_stopped` Kovo's own, because the user's is not running
  * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
  * @typedef {import('./linux-clients.mjs').PinTable} PinTable
  * @typedef {import('./last-docker.mjs').LastDocker} LastDocker
@@ -270,8 +272,23 @@ async function installWith(ctx, pinTable, last) {
     const [command, ...argv] = result.dockerArgv(args)
     return run(ctx, command, argv, env)
   }
-  const notice = await reusedDockerNote(docker, ctx.homedir)
-  return { ...result, reuse: notice === null ? { kind: 'fresh' } : { kind: 'reused', notice } }
+  const reused = await reusedDockerNote(docker, ctx.homedir)
+  if (reused !== null) return { ...result, reuse: { kind: 'reused', notice: reused } }
+  const stopped = result.engine === 'docker' ? null : await besideStopped(ctx, last, 'run `kovo down`, ',
+    'kovo setup --reset --runtime native')
+  return { ...result, reuse: stopped === null ? { kind: 'fresh' } : { kind: 'beside_stopped', notice: stopped } }
+}
+
+/**
+ * The sentence of a first setup, the only one that looks for a Docker to reuse, when the one of this computer is off; else null.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last @param {string} first what the user does before they start that Docker
+ * @param {string} setup the command that then takes it @returns {Promise<string | null>}
+ */
+async function besideStopped(ctx, last, first, setup) {
+  const start = last.kind === 'none' ? await startStoppedDocker(ctx, (await identity(ctx)).user) : null
+  if (start === null) return null
+  return `The Docker of this computer is not running, so Kovo uses its own; to use that one instead, ${first}${start}, then run ` +
+    `\`${setup}\`.`
 }
 
 /**
@@ -354,7 +371,11 @@ async function prepareEngine(ctx, pinTable, last) {
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
   if (fixes.kind === 'blocked') return blockedWithScript(ctx, fixes)
-  if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
+  if (fixes.steps.length > 0) {
+    const asked = await needsHuman(ctx, fixes.reasons, fixes.steps)
+    const stopped = await besideStopped(ctx, last, '', RESUME_COMMAND)
+    return stopped === null ? asked : { ...asked, reason: `${asked.reason} ${stopped}` }
+  }
 
   if (found.kind === 'absent') {
     const hasData = await exists(ctx, p.dataRoot)

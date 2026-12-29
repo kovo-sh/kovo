@@ -1,6 +1,7 @@
 // Finding a Docker engine on a Mac (`macos.mjs`): the endpoints and docker clients to try, in order, and which pair is ready
 // (engine, compose and buildx all answer). It only asks: nothing here installs, starts or changes an engine.
 import { join } from 'node:path'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 import { checkBuildx, checkCompose } from './docker-tools.mjs'
 import { COLIMA_PROFILE, exists, firstLine, KOVO_ENGINE_SOURCE, log, macPaths, run } from './macos-host.mjs'
@@ -130,8 +131,9 @@ export async function probeEngine(ctx, paths, clis, last) {
     }
     for (const cli of clis) {
       const [cmd, ...base] = cliArgv(cli, endpoint.host)
-      const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'])
-      if (info.code !== 0 || info.stdout.trim() === '') {
+      const info = await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS])
+      const engine = engineAnswer(info)
+      if (engine.kind === 'silent') {
         if (await clientRuns(ctx, cmd, base)) asked = true
         else if (lacks === null) needs('docker', info)
         continue
@@ -139,24 +141,24 @@ export async function probeEngine(ctx, paths, clis, last) {
       asked = true
       const composeVersion = await run(ctx, cmd, [...base, 'compose', 'version', '--short'])
       if (composeVersion.code !== 0) {
-        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but docker compose is unavailable via ${cli.kind} CLI`)
+        log(ctx, `${endpoint.source}: engine ${engine.version} answers but docker compose is unavailable via ${cli.kind} CLI`)
         if (lacks?.program !== 'buildx') needs('compose', composeVersion)
         continue
       }
       const buildx = await run(ctx, cmd, [...base, 'buildx', 'version'])
       if (buildx.code !== 0) {
-        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but docker buildx does not run via ${cli.kind} CLI`)
+        log(ctx, `${endpoint.source}: engine ${engine.version} answers but docker buildx does not run via ${cli.kind} CLI`)
         needs('buildx', buildx)
         continue
       }
       // The repair of buildx puts Kovo's compose beside it.
       const old = [checkCompose(composeVersion.stdout), checkBuildx(buildx.stdout, composeVersion.stdout)].find(c => c.kind === 'too_old')
       if (old?.kind === 'too_old') {
-        log(ctx, `${endpoint.source}: engine ${info.stdout.trim()} answers but the ${cli.kind} CLI is too old for a lab: ${old.reason}`)
+        log(ctx, `${endpoint.source}: engine ${engine.version} answers but the ${cli.kind} CLI is too old for a lab: ${old.reason}`)
         needs('buildx', { stdout: old.reason, stderr: '', code: 0 })
         continue
       }
-      log(ctx, `using ${endpoint.source} (${endpoint.host}) via ${cli.kind} CLI, engine ${info.stdout.trim()}, ` +
+      log(ctx, `using ${endpoint.source} (${endpoint.host}) via ${cli.kind} CLI, engine ${engine.version}, ` +
         `compose ${composeVersion.stdout.trim()}, ${firstLine(buildx.stdout)}`)
       const reuse = endpoint.source === KOVO_ENGINE_SOURCE ? reusedVm(paths, 'is already running') : FRESH
       return readyFor(endpoint, cli, reuse)

@@ -14,6 +14,7 @@
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { repairClient } from './macos-client-repair.mjs'
@@ -324,9 +325,9 @@ async function installWith(ctx, assets, last) {
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
   // The folders of an earlier VM go once its labs have stopped (`../sandbox-folders.mjs`): they may still read the app there.
   const started = await startVm(ctx, paths, reuse.kind === 'reused' ? VM_ARGS : COLIMA_START_ARGS, async () => {
-    const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env: kovoEnv(ctx, paths) })
-    if (info.code !== 0) return { kind: 'silent', reason: firstLine(info.stderr) || `exit ${info.code}` }
-    return { kind: 'answers', version: info.stdout.trim() }
+    const info = await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS], { env: kovoEnv(ctx, paths) })
+    const engine = engineAnswer(info)
+    return engine.kind === 'answers' ? engine : { ...engine, reason: firstLine(info.stderr) || `exit ${info.code}` }
   })
   if (started.kind === 'blocked') return started
   log(ctx, `ready: Docker ${started.engine.version} at ${paths.kovoSocket}`)

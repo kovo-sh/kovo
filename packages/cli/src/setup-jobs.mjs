@@ -417,11 +417,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const result = await deps.runtime(host, false).install()
       if (result.kind !== 'ready') return result
       const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted }
-      // Kovo's VM says when it was restarted or ends with the login, and native Docker when it is the user's own.
+      // Kovo's VM says when it was restarted or ends with the login, and native Docker when it is the user's own, or
+      // Kovo's because the user's is not running.
       const notice = joinNotices([
         restartNotice(result),
         'session' in result && result.session.kind === 'ends_at_logout' ? result.session.notice : null,
-        'reuse' in result && result.reuse?.kind === 'reused' ? result.reuse.notice : null,
+        'reuse' in result && result.reuse && result.reuse.kind !== 'fresh' ? result.reuse.notice : null,
       ])
       return notice === undefined ? ready : { ...ready, notice }
     }
