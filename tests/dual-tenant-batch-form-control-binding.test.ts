@@ -108,7 +108,10 @@ describe('a form batch narrowed to the foreign id confirms', () => {
       'note=50%25+off&action=read',
       'action=read&note=50%25%20off',
     ),
-    'identical repeated key': alike('tag=a&tag=b&action=read'),
+    'repeated form ids beside a scalar query': [
+      { path: `${PATH}?op=read`, body: `ids=${FOREIGN}` },
+      { path: `${PATH}?op=read`, body: `ids=${OWN}&ids=${FOREIGN}` },
+    ],
     'repeated form ids': [{ body: `action=read&ids=${FOREIGN}` }, { body: both }],
     'bracketed form ids beside other members': [
       { body: `ids[]=${FOREIGN}&action=read&view[mode]=full` },
@@ -228,6 +231,34 @@ describe('a form control that is another request, or has no single reading, neve
     'record list in the query': [
       { path: `${PATH}?r[][id]=${FOREIGN}&r[][op]=delete`, body: '' },
       { path: `${PATH}?r[][id]=${OWN}&r[][op]=delete&r[][id]=${FOREIGN}`, body: '' },
+    ],
+    // Lists zipped across the query and the body: narrowing the ids gives the foreign record the own record's operation.
+    'query ids beside a repeated form key': alike('tag=a&tag=b&action=read'),
+    'query ids beside a comma-joined form list': alike('ops=delete,read'),
+    'query ids beside a form list item': alike('op[]=delete'),
+    'query ids beside a form record list': alike('r[][op]=delete&r[][n]=1&r[][op]=read&r[][n]=1'),
+    'query ids beside a JSON list': alike('{"ops":["delete","read"]}', 'application/json'),
+    'query ids beside a nested JSON list': alike(
+      '{"with":{"ops":["delete","read"]}}',
+      'application/json',
+    ),
+    ...Object.fromEntries(
+      ['ops=delete,read', 'op=delete&op=read', 'op[0]=delete'].map(ops => [
+        `form ids beside the query ${ops}`,
+        [
+          { path: `${PATH}?${ops}`, body: `ids=${FOREIGN}` },
+          { path: `${PATH}?${ops}`, body: `ids=${OWN}&ids=${FOREIGN}` },
+        ] as const,
+      ]),
+    ),
+    // The id list repeats its key or joins its items; the operation list beside it is comma-joined.
+    'repeated form ids beside a comma-joined list': [
+      { body: `id=${FOREIGN}&ops=delete,read` },
+      { body: `id=${OWN}&id=${FOREIGN}&ops=delete,read` },
+    ],
+    'comma-joined form ids beside a comma-joined list': [
+      { body: `ids=${FOREIGN}&ops=delete,read` },
+      { body: `ids=${OWN},${FOREIGN}&ops=delete,read` },
     ],
     // A record-list decoder reads the control as a delete of the foreign record and the batch as its read.
     'record list re-paired by narrowing': [

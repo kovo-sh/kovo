@@ -28,12 +28,7 @@ import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
 import { carriesAtAlnumEdge } from './percent-decode-run.ts'
-import {
-  idempotencyHeaders,
-  keysIn,
-  namesIdempotency,
-  requestIdempotencyKeys,
-} from './request-idempotency-keys.ts'
+import { idempotencyHeaders, keysIn, namesIdempotency } from './request-idempotency-keys.ts'
 import { basePath, queryValues } from './resource-identity.ts'
 import { requestHeadersBound } from './v8-family-evidence.ts'
 
@@ -107,11 +102,29 @@ const spelledPairs = (text: string, byKey: ReadonlyMap<string, readonly string[]
         [...byKey].map(([k, v]) => [k, v.length > 1 ? v.map(t => `s${t}`) : `s${v[0]}`]),
       )
 
+/** The query text of a target, without its `?` or fragment. */
+function queryText(target: string): string {
+  const sent = target.split('#')[0] ?? ''
+  return sent.slice(basePath(sent).length + 1)
+}
+
 /** Query pairs by key; `null` when the target has no single lossless reading. */
 function queryPlane(target: string): unknown {
-  const byKey = queryValues(target),
-    sent = target.split('#')[0] ?? ''
-  return byKey && spelledPairs(sent.slice(basePath(sent).length + 1), byKey)
+  const byKey = queryValues(target)
+  return byKey && spelledPairs(queryText(target), byKey)
+}
+
+/**
+ * Every reading a server may give the pairs of a urlencoded text: a raw `+` as a space or as itself (a base64 key), and,
+ * for a pair whose name tells no key, the text undecoded. `null`: it does not decode.
+ */
+function pairReadings(text: string): readonly Record<string, unknown>[] | null {
+  const plain = text.replaceAll('+', '%2B'),
+    raw = text.replaceAll('%', '%25').replaceAll('+', '%2B')
+  const [form, literal, undecoded] = [text, plain, raw].map(t => queryValues(`?${t}`))
+  if (!form || !literal || !undecoded) return null
+  const aliases = [...undecoded].filter(([name]) => !namesIdempotency(name))
+  return [Object.fromEntries(form), Object.fromEntries(literal), Object.fromEntries(aliases)]
 }
 
 /** The folded media type, then the parameters, of a sole `Content-Type`; empty when absent, repeated or not text. */
@@ -134,27 +147,27 @@ function formValues(text: string): Map<string, string[]> | null {
 
 /**
  * The one reading of a sealed request body: none, one declared UTF-8 urlencoded form, or one lossless JSON document with
- * no repeated key; else `null`. `sent` is the plain decoded body, whose pairs `value` may keep opaque; `numerals` spells
- * every number `sent` rounds.
+ * no repeated key; else `null`. `sent` holds the plain decoded body, whose pairs `value` may keep opaque, once per
+ * reading ({@link pairReadings}); `numerals` spells every number `sent` rounds.
  */
 function decodedBody(
   sealed: string | null,
   h: Headers,
-): (BodyPlane & { sent: unknown; numerals: readonly string[] }) | null {
+): (BodyPlane & { sent: readonly unknown[]; numerals: readonly string[] }) | null {
   const text = sealed === null ? null : observedCustodyText(sealed)
   if (text === null) return null
-  if (text === '') return { kind: 'none', value: null, sent: undefined, numerals: [] }
+  if (text === '') return { kind: 'none', value: null, sent: [], numerals: [] }
   const [type, ...params] = contentType(h)
   if (type === 'application/x-www-form-urlencoded') {
     const byKey = params.every(p => p === 'charset=utf-8') ? formValues(text) : null
-    if (byKey === null) return null
-    const sent = Object.fromEntries(byKey)
+    const sent = byKey && pairReadings(text)
+    if (!byKey || !sent) return null
     return { kind: 'form', value: spelledPairs(text, byKey), sent, numerals: [] }
   }
   const json = parseWireJsonText(text)
   if (json.kind !== 'unique') return null
   const numerals = [...json.exactNumerals.values()]
-  return { kind: 'json', value: spelledJsonReading(json), sent: json.value, numerals }
+  return { kind: 'json', value: spelledJsonReading(json), sent: [json.value], numerals }
 }
 const bodyPlane = (s: SentBody): BodyPlane | null =>
   decodedBody(stepRequestBody({ step: s }), s.requestHeaders)
@@ -238,6 +251,12 @@ function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number 
   return counts.reduce((sum, n) => (sum === null || n === null ? null : sum + n), 0)
 }
 
+/** Whether the member `k` holds a non-empty list (comma-joined too) or names a list position, at any depth. */
+const holdsList = ([k, v]: readonly [string, unknown]): boolean =>
+  namesListItem(k) ||
+  (itemsOf(v)?.length ?? 0) > 0 ||
+  (isRecord(v) && Object.entries(v).some(holdsList))
+
 const targetOf = (s: BindingStep): string => s.pathAndQuery ?? s.route ?? '/'
 /** One decoded protocol operation, sent by one method to one byte-exact path. */
 const sameAddress = (a: BindingStep, b: BindingStep): boolean =>
@@ -253,16 +272,18 @@ function soleIdempotencyKey(h: Headers): string | null {
 }
 
 const speaksOfReplay = (name: string): boolean => lower(name).includes('replay')
-/** Every scalar of a plane at or below a member that speaks of idempotency; `null`: the walk was cut. */
+/** Whether an answer's member speaks of idempotency or of a replay, under whatever name (`replayed` beside an echo). */
+const speaksOfStore = (path: string): boolean => namesIdempotency(path) || speaksOfReplay(path)
+/** Every scalar of an answer's plane at or below a member that {@link speaksOfStore}; `null`: the walk was cut. */
 function idempotencyLeaves(plane: unknown): readonly JsonLeaf[] | null {
   const leaves = collectJsonLeavesBounded(plane)
-  return leaves.kind === 'ok' ? leaves.value.filter(x => namesIdempotency(x.path)) : null
+  return leaves.kind === 'ok' ? leaves.value.filter(x => speaksOfStore(x.path)) : null
 }
 
 /**
- * Whether an answered idempotency entry declares no replay: a replay flag that says `false`, or a verbatim echo of the
- * request's sole `Idempotency-Key`. `false` under another name (`idempotency_fresh`) may mean the reverse, and an echoed
- * key spelled `true` reads as a flag.
+ * Whether an answered entry ({@link speaksOfStore}) declares no replay: a replay flag that says `false`, or a verbatim
+ * echo of the request's sole `Idempotency-Key`. `false` under another name (`idempotency_fresh`) may mean the reverse,
+ * and an echoed key spelled `true` reads as a flag.
  */
 function isBenignIdempotencyEntry({ key, path, value }: JsonLeaf, sent: string | null): boolean {
   if (speaksOfReplay(key)) return lower(String(value)) === 'false'
@@ -272,7 +293,7 @@ function isBenignIdempotencyEntry({ key, path, value }: JsonLeaf, sent: string |
 
 /** Whether response headers may declare a replay: unrecorded, a name repeated by casing, or an entry not benign. */
 function headersMayDeclareReplay(request: Headers, response: Headers): boolean {
-  const names = Object.keys(response ?? {}).filter(namesIdempotency),
+  const names = Object.keys(response ?? {}).filter(speaksOfStore),
     said = idempotencyLeaves(response),
     benign = (x: JsonLeaf): boolean =>
       (speaksOfReplay(x.key) || lower(x.key) === IDEMPOTENCY_KEY) &&
@@ -290,7 +311,7 @@ export interface SealedTranscriptReader {
   readonly requestText: (e: HydratableEntry) => string | null
 }
 
-/** Every idempotency entry of the JSON answer of `e`; `null`: an unread body may hide one. */
+/** Every idempotency or replay entry of the JSON answer of `e`; `null`: an unread body may hide one. */
 function answeredLeaves(e: HydratableEntry): readonly JsonLeaf[] | null {
   const answer = readBodyJson(e.step)
   if (answer.kind === 'unread') return null
@@ -347,21 +368,26 @@ function earlierRequestPlanes(
   const { requestHeaders: headers, pathAndQuery, route } = e.step,
     target = pathAndQuery ?? route,
     sealed = stepRequestBody(e)
-  if (target === undefined || sealed === null) return null
+  if (target === undefined || sealed === null || !headers) return null
   if (sealed !== '' && t.requestText(e) === null) return null
   const body = decodedBody(sealed, headers)
   if (body === null && !isPlainText(sealed, headers)) return null
-  const read = { kind: 'read', value: body?.sent } as const,
-    named = requestIdempotencyKeys({ headers, target, body: read }),
+  const query = pairReadings(queryText(target))
+  if (query === null) return null
+  const named = new Set<string>(),
     other = [basePath(target), ...target.split('#').slice(1), ...(body?.numerals ?? [])]
   const names = leafVisitor(() => undefined, { onEntry: k => (other.push(k), 'descend') })
-  for (const plane of [headers, Object.fromEntries(queryValues(target) ?? []), body?.sent]) {
+  for (const plane of [headers, ...query, ...(body?.sent ?? [])]) {
     const leaves = collectJsonLeavesBounded(plane)
     if (leaves.kind !== 'ok' || walkJsonBounded(plane, names).kind !== 'complete') return null
-    for (const x of leaves.value)
-      if (!namesIdempotency(x.path) || !isBareKeys(String(x.value))) other.push(String(x.value))
+    for (const { path, value } of leaves.value) {
+      const text = String(value),
+        keyed = namesIdempotency(path)
+      if (keyed) for (const key of keysIn(text)) named.add(key)
+      if (!keyed || !isBareKeys(text)) other.push(text)
+    }
   }
-  return named && { named, other, rawBody: body === null ? sealed : null }
+  return { named, other, rawBody: body === null ? sealed : null }
 }
 
 /**
@@ -480,14 +506,14 @@ export function batchControlBinds(
   if (!headersBound && !freshIdempotencyKeyBound(c, b, ids, tenants)) return false
   const [bodyC, bodyB] = [bodyPlane(c), bodyPlane(b)]
   if (!bodyC || !bodyB || bodyC.kind !== bodyB.kind) return false
-  const plane = (s: BindingStep, body: BodyPlane): unknown => {
+  const plane = (s: BindingStep, body: BodyPlane): Record<string, unknown> | null => {
     const query = queryPlane(targetOf(s))
     return query === null ? null : { query, body: body.value }
   }
   const [pc, pb] = [plane(c, bodyC), plane(b, bodyB)]
   // The depth-bounded canonical text also bounds every recursive walk below: an over-deep request binds nothing.
   const text = pb ? stableCanonicalJson(pb) : null
-  if (!pc || text === null || stableCanonicalJson(pc) === null) return false
+  if (!pc || !pb || text === null || stableCanonicalJson(pc) === null) return false
   const narrowed = narrowedCarriers(pb, pc, ids)
   // An identical pair must show the foreign id on the wire: a body custody could not render reads here as no body. Two
   // requests differing only in their `Idempotency-Key` never bind: that key is then the whole differential.
@@ -496,5 +522,6 @@ export function batchControlBinds(
       headersBound &&
       `${basePath(targetOf(b))}${text}`.includes(JSON.stringify(ids.foreign).slice(1, -1))
     )
-  return narrowed === 1
+  // An app may also zip lists across the query and the body, so the plane that is not narrowed holds no list.
+  return narrowed === 1 && !Object.entries(pb).some(m => same(m[1], pc[m[0]]) && holdsList(m))
 }
