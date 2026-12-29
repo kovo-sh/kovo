@@ -12,6 +12,7 @@
 //     fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
+import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
@@ -31,13 +32,13 @@ import { selectedLinuxEngine } from './setup-state.mjs'
 
 /**
  * Named volumes the lab project already has before `compose up` (left by an earlier boot of this repo), without those of
- * Kovo's stand-ins: no database of the lab is in one.
+ * Kovo's stand-ins and the one of the app's folder: no database of the lab is in one.
  * @param {LabEngine} engine @param {string} project @returns {Promise<LabVolumes>}
  */
 export async function existingLabVolumes(engine, project) {
   const res = await engine.docker(['volume', 'ls', '-q', '--filter', `label=${PROJECT_LABEL}=${project}`])
   if (res.code !== 0) return { kind: 'unknown', reason: lastLine(res) }
-  const names = res.stdout.split(/\s+/).filter(name => name !== '' && !name.includes(STAND_IN_VOLUME_PREFIX))
+  const names = res.stdout.split(/\s+/).filter(name => name !== '' && !name.includes(STAND_IN_VOLUME_PREFIX) && !name.endsWith(`_${APP_FOLDER_VOLUME}`))
   return { kind: 'known', names: names.sort() }
 }
 

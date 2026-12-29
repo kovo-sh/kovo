@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, type TestContext } from 'node:test'
 
+import type { GateLane } from '../../scripts/lib/dynamic-test-slots.mts'
 import { createTestSlotCustody, type HostSlotPool } from '../../scripts/lib/test-slot-custody.mts'
 
 const fast = (await import('../../scripts/run-fast-tests.mjs' as string)) as {
@@ -15,6 +16,7 @@ const fast = (await import('../../scripts/run-fast-tests.mjs' as string)) as {
     slots: number
     capacity?: () => number
     sharedCapacity?: (() => number) | null
+    lane?: GateLane | null
     reservedSlots?: number
     pid?: number
     isAlive?: (pid: number) => boolean
@@ -43,6 +45,7 @@ export function runner(
     reservedSlots: number
     capacity: () => number
     sharedCapacity?: () => number
+    lane?: GateLane
   },
 ) {
   const pool = fast.createTestSlotPool({ ...o, isAlive: () => true })

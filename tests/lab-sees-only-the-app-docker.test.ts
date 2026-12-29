@@ -1,0 +1,692 @@
+/**
+ * A lab on a real engine sees the app's folder and nothing beside it: what a service mounts stays inside the app at every start
+ * and restart, also when another service changes the app's folder meanwhile, and Compose starts what Kovo checked. Ordinary labs
+ * start as before. Every folder is new and made for the test; the files beside the app hold only a marker.
+ *
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. The containers run on the image of
+ * Kovo's own lab helpers, which it pulls by its digest. `DOCKER_HOST` chooses the engine: a rootless one does the same.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import yaml from 'js-yaml'
+
+const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
+const { validateLabCompose }: any = await cli('lab-compose-validate.mjs')
+const { GATE_IMAGE }: any = await cli('node-image.mjs')
+const { readLabFile, judgeCopiedReads }: any = await cli('lab-file-reads.mjs')
+const { labBoot, labProjectName }: any = await cli('lab-boot.mjs')
+const { labLive, labRestore }: any = await cli('lab-restore.mjs')
+const { readLabRecord }: any = await cli('lab-record.mjs')
+const { dropLabModel, holdLabModel, mountAppPaths }: any = await cli('lab-app-mounts.mjs')
+
+const it = { skip: process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' }
+const SHOWN = '.kovo/lab.compose.yml'
+const MARKER = 'beside the app'
+type Res = { code: number; stdout: string; stderr: string }
+type Options = { input?: Buffer; env?: Record<string, string> }
+
+const execFileAsync = promisify(execFile)
+/** One docker command run to its end, whatever its exit code. */
+async function docker(args: string[], { input, env = {} }: Options = {}): Promise<Res> {
+  const running = execFileAsync('docker', args, {
+    maxBuffer: Infinity,
+    env: { ...process.env, ...env },
+  })
+  // A command that ends before it read all its input says why in its exit code and stderr.
+  running.child.stdin?.on('error', () => {}).end(input)
+  return running.then(
+    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+    error => ({ code: Number(error.code) || 1, stdout: error.stdout, stderr: error.stderr }),
+  )
+}
+const engine = {
+  kovoProject: 'kovo',
+  docker,
+  compose: (args: string[], options?: Options) => docker(['compose', ...args], options),
+  sandbox: { homedir: tmpdir(), env: {}, sleep: async () => {}, now: Date.now },
+}
+
+/**
+ * An app with these files, a folder beside it, and what a boot does with its lab file up to `compose up`. `reads`: what the engine
+ * finds, a copy of the app in the Kovo VM and the `kovo` WSL distro.
+ */
+function appLab(
+  t: TestContext,
+  labFile: string,
+  files: Record<string, string> = {},
+  reads: 'the app' | 'a copy' = 'the app',
+) {
+  const top = mkdtempSync(join(tmpdir(), 'kovo-lab-sees-'))
+  const [repo, beside, home] = [join(top, 'app'), join(top, 'beside'), join(top, 'home')]
+  const project = `kovo-lab-sees-${randomBytes(4).toString('hex')}`
+  const write = (rel: string, text: string) => {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true })
+    writeFileSync(join(repo, rel), text)
+  }
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  mkdirSync(beside)
+  writeFileSync(join(beside, 'marker.txt'), MARKER)
+  writeFileSync(join(beside, 'marker.env'), `MARK=${MARKER}\n`)
+  write(SHOWN, labFile.replaceAll('IMAGE', GATE_IMAGE).replaceAll('BESIDE', beside))
+  for (const [rel, text] of Object.entries(files)) write(rel, text)
+  t.after(async () => {
+    const all = ['--filter', `label=com.docker.compose.project=${project}`]
+    const ids = async (...list: string[]) =>
+      (await docker([...list, ...all])).stdout.split(/\s+/).filter(Boolean)
+    const containers = await ids('ps', '-aq')
+    if (containers.length > 0) await docker(['rm', '-f', '-v', ...containers])
+    for (const kind of ['volume', 'network']) {
+      const names = await ids(kind, 'ls', '-q')
+      if (names.length > 0) await docker([kind, 'rm', ...names])
+    }
+    // What the containers wrote may belong to another user.
+    const inTop = ['--network', 'none', '-v', `${top}:/top`, '--entrypoint', 'sh', GATE_IMAGE]
+    await docker(['run', '--rm', ...inTop, '-c', 'rm -rf /top/*'])
+    rmSync(top, { recursive: true, force: true })
+  })
+  const root = reads === 'the app' ? repo : join(top, 'copy')
+  if (root !== repo) cpSync(repo, root, { recursive: true })
+  const envArgs = ['.env', '.kovo/.env']
+    .filter(file => existsSync(join(repo, file)))
+    .flatMap(file => ['--env-file', join(root, file)])
+  const args = ['-p', project, '-f', join(root, SHOWN), ...envArgs]
+  const bound = { repo, project, args, env: {} }
+  const onDownload = () => {}
+  const check = async () => {
+    const read = await readLabFile(engine, { bound, root, composeFile: SHOWN, onDownload })
+    if (read.kind === 'refused') return read
+    assert.equal(read.normalized.code, 0, read.normalized.stderr)
+    const model = JSON.parse(read.normalized.stdout)
+    const where = { root, hostRoot: repo, project, shown: SHOWN }
+    const verdict = validateLabCompose(model, {
+      ...where,
+      text: readFileSync(join(repo, SHOWN), 'utf8'),
+    })
+    return verdict.kind === 'refused'
+      ? verdict
+      : { kind: 'allowed', model, envTexts: read.envTexts }
+  }
+  /** Up to where containers start. `meanwhile` runs between the check and the start. */
+  const prepare = async (meanwhile = async () => {}) => {
+    const checked = await check()
+    assert.equal(checked.kind, 'allowed', checked.hint)
+    const { model, envTexts } = checked
+    const held = holdLabModel(engine, home, bound, { folder: join(root, '.kovo'), model, envTexts })
+    await meanwhile()
+    const mounted = await mountAppPaths(engine, held, {
+      ...{ home, project, model, override: '{"services":{}}', composeFile: SHOWN, onDownload },
+      place: { root, hostRoot: repo, platform: process.platform },
+    })
+    assert.equal(mounted.kind, 'mounted', mounted.reason)
+    return { lab: held.lab, mounted }
+  }
+  const start = async (meanwhile?: () => Promise<void>): Promise<Res> => {
+    const { lab, mounted } = await prepare(meanwhile)
+    const up = ['-f', '-', 'up', '-d', '--no-build', '--wait']
+    return lab(up, { input: Buffer.from(mounted.override) })
+  }
+  const container = (service: string) => `${project}-${service}-1`
+  const says = async (service: string) => (await docker(['logs', container(service)])).stdout
+  /** What a running service has said once it said `last`. */
+  const saysUntil = async (service: string, last: string): Promise<string> => {
+    const state = await docker(['inspect', '--format', '{{.State.Running}}', container(service)])
+    const said = await says(service)
+    if (said.endsWith(last)) return said
+    // A line that is not finished stays with the engine, so every program here ends its line.
+    assert.equal(state.stdout.trim(), 'true', `${service} ended and said: ${said}`)
+    await new Promise(done => setTimeout(done, 50))
+    return saysUntil(service, last)
+  }
+  const mountsOf = async (service: string) =>
+    JSON.parse(
+      (await docker(['inspect', '--format', '{{json .Mounts}}', container(service)])).stdout,
+    )
+  return {
+    ...{
+      repo,
+      root,
+      beside,
+      home,
+      project,
+      write,
+      check,
+      prepare,
+      start,
+      container,
+      says,
+      saysUntil,
+    },
+    ...{ mountsOf, args, bound, onDownload },
+  }
+}
+
+const RUN = `init: true
+    image: IMAGE`
+const HEALTHY = `healthcheck: { test: ['CMD', 'test', '-e', '/tmp/up'], interval: 1s, retries: 60 }`
+/** Puts a link to the folder beside the app where `path` was. */
+const relink = (path: string, to: string) =>
+  `rm -rf ${path} && ln -s ${to} ${path} && touch /tmp/up && sleep 600`
+
+test('a mounted folder is one of the app when its container starts', it, async t => {
+  const lab = appLab(
+    t,
+    `services:
+  web:
+    ${RUN}
+    command: ['sh', '-c', '${relink('/app/data', 'BESIDE')}']
+    volumes: ['..:/app']
+    ${HEALTHY}
+  db:
+    ${RUN}
+    command: ['sh', '-c', 'cat /data/*; echo here > /data/written; sleep 600']
+    volumes: ['../data:/data']
+    depends_on: { web: { condition: service_healthy } }
+`,
+    { 'data/own.txt': 'of the app' },
+  )
+  const up = await lab.start()
+  assert.notEqual(up.code, 0, 'db starts only on a folder of the app')
+  assert.match(up.stderr, /escapes|outside/)
+  assert.deepEqual(readdirSync(lab.beside).sort(), ['marker.env', 'marker.txt'])
+  assert.ok(!(await lab.says('db')).includes(MARKER))
+})
+
+test('a restart by the engine mounts what the app has there, or nothing', it, async t => {
+  const lab = appLab(
+    t,
+    `services:
+  db:
+    ${RUN}
+    command: ['sh', '-c', 'cat /seed.sql /run/secrets/key /conf; echo; sleep 600']
+    volumes: ['./seed.sql:/seed.sql:ro']
+    secrets: [key]
+    configs: [conf]
+  web:
+    ${RUN}
+    command: ['sleep', '600']
+    volumes: ['..:/app']
+secrets: { key: { file: ./key.txt } }
+configs: { conf: { file: ./conf.txt } }
+`,
+    { '.kovo/seed.sql': 'seed 1;', '.kovo/key.txt': 'key 1;', '.kovo/conf.txt': 'conf 1;' },
+  )
+  assert.equal((await lab.start()).code, 0)
+  assert.equal(await lab.saysUntil('db', 'conf 1;\n'), 'seed 1;key 1;conf 1;\n')
+  const inWeb = (script: string) => docker(['exec', lab.container('web'), 'sh', '-c', script])
+  await inWeb('echo -n "seed 2;" > /app/.kovo/new && mv /app/.kovo/new /app/.kovo/seed.sql')
+  assert.equal((await docker(['restart', '-t', '0', lab.container('db')])).code, 0)
+  const again = 'seed 1;key 1;conf 1;\nseed 2;key 1;conf 1;\n'
+  assert.equal(await lab.saysUntil('db', again), again)
+  for (const file of ['seed.sql', 'key.txt', 'conf.txt']) {
+    const before = readFileSync(join(lab.repo, '.kovo', file), 'utf8')
+    await inWeb(`ln -sf ${lab.beside}/marker.txt /app/.kovo/${file}`)
+    assert.notEqual((await docker(['restart', '-t', '0', lab.container('db')])).code, 0, file)
+    await inWeb(`rm /app/.kovo/${file}`)
+    lab.write(`.kovo/${file}`, before)
+  }
+  assert.ok(!(await lab.says('db')).includes(MARKER))
+})
+
+test('where the engine reads a copy, a lab keeps to that copy', it, async t => {
+  const lab = appLab(
+    t,
+    `services:
+  db:
+    ${RUN}
+    command: ['sh', '-c', 'cat /data/*; echo; sleep 600']
+    volumes: ['../data:/data']
+`,
+    { 'data/own.txt': 'of the app' },
+    'a copy',
+  )
+  assert.equal((await lab.start()).code, 0)
+  assert.equal(await lab.saysUntil('db', '\n'), 'of the app\n')
+  // As an earlier start may have left it: the check on this computer sees the app, not the copy.
+  await docker(['stop', '-t', '0', lab.container('db')])
+  rmSync(join(lab.root, 'data'), { recursive: true })
+  symlinkSync(lab.beside, join(lab.root, 'data'))
+  await assert.rejects(lab.start(), /data is a link that leads out of the app/)
+  assert.ok(!(await lab.says('db')).includes(MARKER))
+})
+
+test(
+  'Compose starts the lab that Kovo checked, whatever the lab file says by then',
+  it,
+  async t => {
+    const lab = appLab(
+      t,
+      `services:
+  web:
+    ${RUN}
+    command: ['sh', '-c', 'cat /x/*; echo "$$FROM_ENV"; sleep 600']
+    environment: { FROM_ENV: '\${NAME}' }
+    volumes: ['../data:/x:ro']
+`,
+      { 'data/own.txt': 'of the app;', '.env': 'NAME=first\n' },
+    )
+    const up = await lab.start(async () => {
+      const text = readFileSync(join(lab.repo, SHOWN), 'utf8')
+      lab.write(SHOWN, text.replace('../data:/x', `${lab.beside}:/x`))
+      lab.write('.env', 'NAME=second\n')
+    })
+    assert.equal(up.code, 0, up.stderr)
+    assert.equal(await lab.saysUntil('web', 'first\n'), 'of the app;first\n')
+    dropLabModel(lab.home, lab.project)
+    assert.deepEqual(readdirSync(join(lab.home, 'labs')), [])
+  },
+)
+
+test(
+  'an ordinary lab with a mounted source folder and a seed file starts as before',
+  it,
+  async t => {
+    const lab = appLab(
+      t,
+      `services:
+  db:
+    ${RUN}
+    command: ['sh', '-c', 'cat /seed.sql && echo && touch /tmp/up && sleep 600']
+    volumes: ['./seed.sql:/seed.sql:ro', 'db-data:/var/lib/db']
+    ${HEALTHY}
+  web:
+    ${RUN}
+    working_dir: /app
+    command: ['sh', '-c', 'cat src/main.js && echo log > new.log && ls /app/uploads && echo listed && sleep 600']
+    volumes: ['..:/app', '/app/node_modules', '../uploads:/up']
+    depends_on: { db: { condition: service_healthy } }
+volumes: { db-data: }
+`,
+      { 'src/main.js': 'main;', '.kovo/seed.sql': 'seed;', 'price in $.txt': 'x' },
+    )
+    const first = await lab.start()
+    assert.equal(first.code, 0, first.stderr)
+    assert.equal(await lab.saysUntil('db', '\n'), 'seed;\n')
+    assert.equal(await lab.saysUntil('web', 'listed\n'), 'main;listed\n')
+    assert.ok(existsSync(join(lab.repo, 'new.log')), 'web writes into the app')
+    assert.ok(existsSync(join(lab.repo, 'uploads')), 'Docker made the missing folder before')
+    const [seed] = (await lab.mountsOf('db')).filter((m: any) => m.Destination === '/seed.sql')
+    assert.deepEqual([seed.Type, seed.RW], ['volume', false])
+    const id = async (name: string) =>
+      (await docker(['inspect', '--format', '{{.Id}}', name])).stdout
+    const before = await Promise.all(['db', 'web'].map(service => id(lab.container(service))))
+    const { mounted } = await lab.prepare()
+    assert.equal(mounted.remade, false)
+    assert.equal((await lab.start()).code, 0)
+    const after = await Promise.all(['db', 'web'].map(service => id(lab.container(service))))
+    assert.deepEqual(after, before, 'a second start keeps the containers')
+    // As `kovo lab down` does it.
+    await docker(['rm', '-f', '-v', lab.container('db'), lab.container('web')])
+    assert.equal((await docker(['volume', 'rm', `${lab.project}_kovo-app-folder`])).code, 0)
+    assert.equal(readFileSync(join(lab.repo, 'src/main.js'), 'utf8'), 'main;')
+  },
+)
+
+test('a lab in which nobody can replace what is mounted keeps its containers', it, async t => {
+  const lab = appLab(
+    t,
+    `services:
+  web:
+    ${RUN}
+    command: ['sleep', '600']
+    environment: { PRICE: 'a$$b', NAME: '\${NAME}', UNSET: }
+    env_file: .env
+    profiles: [extra]
+    volumes: ['../data:/data', './seed.sql:/seed.sql:ro']
+    deploy: { resources: { limits: { memory: 256M } } }
+    healthcheck: { test: ['CMD-SHELL', 'test "$$NAME" = "a b"'], interval: 1s, retries: 30 }
+`,
+    {
+      ...{ 'data/a': '', '.kovo/seed.sql': 'seed;', '.kovo/.env': 'KEY=x$$y\n' },
+      '.env': 'NAME=a b\nCOMPOSE_PROFILES=extra\n',
+    },
+  )
+  // As a Kovo before this one started it.
+  const old = await engine.compose([...lab.args, 'up', '-d', '--wait'])
+  assert.equal(old.code, 0, old.stderr)
+  const id = async () =>
+    (await docker(['inspect', '--format', '{{.Id}}', lab.container('web')])).stdout
+  const before = await id()
+  assert.equal((await lab.start()).code, 0)
+  assert.equal(await id(), before)
+  assert.deepEqual(
+    (await lab.mountsOf('web')).map((m: any) => m.Type),
+    ['bind', 'bind'],
+  )
+})
+
+const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
+const PROJECT_ID = '00000000-0000-4000-8000-0000000000eb'
+/** What stands in for Kovo's server and its `kovo-ext`: a container with a data volume, and three open ports. */
+const EXT = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule('node:net').createServer(s => s.destroy()).listen(port)`
+
+/**
+ * A lab that the real boot, restore and liveness check of Kovo start and ask, with a stand-in for its server: `web` has the whole app
+ * folder, `db` a folder and a file of it, and Docker starts `db` again whenever it ends. `inWeb` runs a line as the app's own code.
+ */
+async function wholeLab(t: TestContext) {
+  const lab = appLab(
+    t,
+    `services:
+  db:
+    ${RUN}
+    restart: always
+    command: ['sh', '-c', 'cat /data/own.txt /seed.sql; echo; echo here >> /data/written; while [ ! -e /data/end ]; do sleep 0.1; done; exit 1']
+    volumes: ['../data:/data', './seed.sql:/seed.sql:ro']
+  web:
+    ${RUN}
+    command: ['node', '-e', 'require("http").createServer((q, a) => a.end("ok")).listen(3000)']
+    expose: ['3000']
+    volumes: ['..:/app']
+    depends_on: [db]
+`,
+    { 'data/own.txt': 'data;', '.kovo/seed.sql': 'seed;', '.kovo/lab.json': '{}' },
+  )
+  const { repo, home } = lab
+  const project = labProjectName(repo)
+  const server = `kovo-lab-sees-server-${randomBytes(4).toString('hex')}`
+  t.after(async () => {
+    const mine = async (...listing: string[]) =>
+      (await docker([...listing, '--filter', `label=com.docker.compose.project=${project}`])).stdout
+        .split(/\s+/)
+        .filter(Boolean)
+    const containers = [server, ...(await mine('ps', '-aq'))]
+    await docker(['rm', '-f', '-v', ...containers])
+    for (const kind of ['volume', 'network'])
+      for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
+    await docker(['volume', 'rm', server])
+    await docker(['rmi', server])
+  })
+  const image = `FROM ${GATE_IMAGE}\nRUN mkdir -p /app/scripts && echo '${EXT.replaceAll("'", '"')}' > /app/scripts/lab-ext.ts\n`
+  const built = await docker(['build', '-t', server, '-'], { input: Buffer.from(image) })
+  assert.equal(built.code, 0, built.stderr)
+  const labels = [`com.docker.compose.project=${server}`, 'com.docker.compose.service=kovo']
+  const run = [
+    'run',
+    '-d',
+    '--init',
+    '--name',
+    server,
+    ...labels.flatMap(label => ['--label', label]),
+  ]
+  const own = ['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '3600']
+  assert.equal((await docker([...run, ...own])).code, 0)
+  const answers: Record<string, unknown> = {
+    ...{ createProject: { id: PROJECT_ID }, workspaceData: { projects: [] } },
+    registerLabVendorRoutes: { hosts: [] },
+  }
+  const ctx = {
+    ...{ cwd: repo, env: {}, platform: process.platform, now: Date.now, sleep: pause },
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
+  const withServer = { ...engine, kovoProject: server }
+  const input = {
+    ...{ repo, home, engine: withServer, composeFile: SHOWN, service: 'web', port: 3000 },
+    ...{ knownProjectId: null, learnBuildHosts: false, force: false, onProgress: () => {} },
+    labSource: async () => ({ kind: 'host', path: repo }),
+    rpc: async (name: string) => answers[name] ?? {},
+    enableLocalLab: async () => assert.fail('consent already given'),
+    fetch,
+  }
+  const container = (service: string) => `${project}-${service}-1`
+  const states = async () => {
+    const all = ['ps', '-a', '--filter', `label=com.docker.compose.project=${project}`]
+    const listed = await docker([
+      ...all,
+      '--format',
+      '{{.Label "com.docker.compose.service"}} {{.State}}',
+    ])
+    return new Map(
+      listed.stdout
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map(line => line.split(' ') as [string, string]),
+    )
+  }
+  /** `data` and the seed file lead beside the app from now on, and `db` ends when `ends`. */
+  const relinkAll = async (ends: boolean) => {
+    const line = [
+      ...['cd /app', 'mv data old', `ln -s ${lab.beside} data`, 'mv .kovo/seed.sql .kovo/old.sql'],
+      ...[`ln -s ${lab.beside}/marker.txt .kovo/seed.sql`, ...(ends ? ['touch old/end'] : [])],
+    ].join(' && ')
+    const done = await docker(['exec', container('web'), 'sh', '-c', line])
+    assert.equal(done.code, 0, done.stderr)
+  }
+  const putBack = () => {
+    for (const path of ['data', '.kovo/seed.sql']) rmSync(join(repo, path))
+    renameSync(join(repo, 'old'), join(repo, 'data'))
+    renameSync(join(repo, '.kovo/old.sql'), join(repo, '.kovo/seed.sql'))
+    rmSync(join(repo, 'data/end'), { force: true })
+  }
+  /** Nothing beside the app was read or changed. */
+  const seesNothing = async () => {
+    assert.deepEqual(
+      readdirSync(lab.beside).sort(),
+      ['marker.env', 'marker.txt'],
+      'a file beside the app was made',
+    )
+    assert.ok(
+      !(await docker(['logs', container('db')])).stdout.includes(MARKER),
+      'a file beside the app was read',
+    )
+  }
+  return {
+    ...{ ...lab, project, container, states, relinkAll, putBack, seesNothing },
+    boot: () => labBoot(ctx, input),
+    restore: () => labRestore(ctx, input),
+    live: () => labLive(ctx, withServer, home, repo, async () => true, Date.now()),
+  }
+}
+const isReady = (result: any) => assert.equal(result.kind, 'ready', result.hint)
+const running = (states: Map<string, string>) =>
+  [...states].flatMap(([service, state]) =>
+    state === 'running' || state === 'restarting' ? [service] : [],
+  )
+
+test('a whole lab: every way in which db starts again keeps to the app', it, async t => {
+  const lab = await wholeLab(t)
+  isReady(await lab.boot())
+  assert.deepEqual(await lab.live(), { kind: 'live' })
+  await lab.relinkAll(false)
+  await docker(['restart', '-t', '0', lab.container('db')])
+  await pause(1500)
+  await lab.seesNothing()
+  // The app did what it did, and Kovo restarts the lab, as after a restart of the computer.
+  const refused = await lab.restore()
+  assert.equal(refused.kind, 'failed')
+  assert.deepEqual(running(await lab.states()), [], `the lab still runs after: ${refused.hint}`)
+  await lab.seesNothing()
+  lab.putBack()
+  isReady(await lab.restore())
+  assert.ok((await docker(['logs', lab.container('db')])).stdout.endsWith('data;seed;\n'))
+  // Docker itself starts db again when it ends.
+  await lab.relinkAll(true)
+  await pause(3000)
+  await lab.seesNothing()
+  assert.notEqual((await lab.states()).get('db'), 'running')
+})
+
+test('a whole lab: a refused boot stops what an earlier start left running', it, async t => {
+  const lab = await wholeLab(t)
+  isReady(await lab.boot())
+  const text = readFileSync(join(lab.repo, SHOWN), 'utf8')
+  for (const more of ['    env_file: ../../beside/marker.env\n', '    privileged: true\n']) {
+    lab.write(SHOWN, `${text}${more}`)
+    const refused = await lab.boot()
+    assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'], refused.hint)
+    assert.deepEqual(running(await lab.states()), [], refused.hint)
+    lab.write(SHOWN, text)
+    isReady(await lab.boot())
+  }
+})
+
+test(
+  'a whole lab: one that an older Kovo started gets the mounts at its next start',
+  it,
+  async t => {
+    const lab = await wholeLab(t)
+    isReady(await lab.boot())
+    const { args, override } = readLabRecord(lab.home, lab.project).restore
+    const up = ['-f', '-', 'up', '-d', '--no-build', '--wait']
+    const old = await engine.compose([...args, ...up], { input: Buffer.from(override) })
+    assert.equal(old.code, 0, old.stderr)
+    const kinds = async () => {
+      const read = await docker(['inspect', '--format', '{{json .Mounts}}', lab.container('db')])
+      return JSON.parse(read.stdout).map((mount: any) => mount.Type)
+    }
+    assert.deepEqual(await kinds(), ['bind', 'bind'])
+    assert.equal((await lab.live()).kind, 'down')
+    isReady(await lab.restore())
+    assert.deepEqual(await kinds(), ['volume', 'volume'])
+    assert.deepEqual(await lab.live(), { kind: 'live' })
+  },
+)
+
+/** What Compose reads itself: the lab file, more files of the app, and how the refusal names it (null: it is read). */
+const READS: Record<string, [string, Record<string, string>, RegExp | null]> = {
+  'an env file beside the app': [
+    `services: { web: { image: a, env_file: ['BESIDE/marker.env'] } }`,
+    {},
+    /\(services\.web\.env_file\)/,
+  ],
+  'an env file that is not needed, by a longer way': [
+    `services: { web: { image: a, env_file: [{ path: ../src/../../beside/marker.env, required: false }] } }`,
+    {},
+    /\(services\.web\.env_file\)/,
+  ],
+  'an env file through a variable': [
+    `services: { web: { image: a, env_file: '\${WHERE}/marker.env' } }`,
+    { '.env': 'WHERE=../../beside\n' },
+    /\(services\.web\.env_file\)/,
+  ],
+  'a key written in another way': [
+    `services: { web: { image: a, "env\\u005ffile": ../../beside/marker.env } }`,
+    {},
+    /\(services\.web\.env_file\)/,
+  ],
+  'an included file beside the app': [
+    `include: [../../beside/more.yml]\nservices: {}`,
+    {},
+    /\(include\)/,
+  ],
+  'an env file that an included file names': [
+    `include: [{ path: more/lab.yml, project_directory: .. }]\nservices: {}`,
+    { '.kovo/more/lab.yml': 'services: { web: { image: a, env_file: ../beside/marker.env } }' },
+    /more\/lab\.yml.*\(services\.web\.env_file\)/,
+  ],
+  'the own env file of an included file': [
+    `include: [{ path: more/lab.yml, env_file: ../../beside/marker.env }]\nservices: {}`,
+    { '.kovo/more/lab.yml': 'services: { web: { image: a } }' },
+    /\(include\)/,
+  ],
+  'a service of a file beside the app': [
+    `services: { web: { extends: { file: ../../beside/more.yml, service: web } } }`,
+    {},
+    /\(services\.web\.extends\)/,
+  ],
+  'an address': [
+    `include: ['https://git.example/a/b.git']\nservices: {}`,
+    {},
+    /not a path in the app/,
+  ],
+  'files of the app, in every way': [
+    `---
+include: [{ path: [more/lab.yml], project_directory: .. }]
+services:
+  web: { extends: { file: ../base/web.yml, service: base }, env_file: [.env, { path: gone.env, required: false }] }
+`,
+    {
+      '.kovo/.env': 'OWN=1\n',
+      '.kovo/more/lab.yml': 'services: { more: { image: a, env_file: "${CONF}/app.env" } }',
+      'conf/app.env': 'INCLUDED=1\n',
+      '.env': 'CONF=conf\n',
+      'base/web.yml': 'services: { base: { image: a, env_file: near.env } }',
+      'base/near.env': 'EXTENDED=1\n',
+    },
+    null,
+  ],
+}
+for (const [what, [labFile, files, named]] of Object.entries(READS))
+  test(`what Compose reads itself is a file of the app: ${what}`, it, async t => {
+    const lab = appLab(t, labFile, files)
+    writeFileSync(
+      join(lab.beside, 'more.yml'),
+      'services: { web: { image: a, env_file: marker.env } }',
+    )
+    const read = await lab.check()
+    if (named !== null) {
+      assert.equal(read.kind, 'refused')
+      assert.match(read.hint, named)
+      return
+    }
+    assert.equal(read.kind, 'allowed', read.hint)
+    const { web, more } = read.model.services
+    assert.deepEqual(web.environment, { EXTENDED: '1', OWN: '1' })
+    assert.deepEqual(more.environment, { INCLUDED: '1' })
+  })
+
+test('the files are judged in a copy of the app as well', it, async t => {
+  const lab = appLab(t, 'services: {}', { '.kovo/.env': 'A=1\n' })
+  const copy = join(dirname(lab.repo), 'copy')
+  const inCopy = (rel: string) => join(copy, rel)
+  mkdirSync(inCopy('.kovo'), { recursive: true })
+  const text = readFileSync(join(lab.repo, SHOWN), 'utf8')
+  writeFileSync(inCopy(SHOWN), text)
+  writeFileSync(inCopy('.kovo/.env'), 'A=1\n')
+  const { createHash } = await import('node:crypto')
+  const sha256 = createHash('sha256').update(text).digest('hex')
+  const [labFile, env] = [join(lab.repo, SHOWN), join(lab.repo, '.kovo/.env')]
+  const files = { reads: [labFile, env, join(lab.repo, 'gone.env')], texts: { [labFile]: sha256 } }
+  const judge = () => judgeCopiedReads(engine, { repo: lab.repo, root: copy, files })
+  const before = await judge()
+  assert.equal(before.kind, 'judged', before.reason)
+  assert.equal((await judge()).stamp, before.stamp)
+  writeFileSync(inCopy('.kovo/.env'), 'A=2\n')
+  const changed = await judge()
+  assert.equal(changed.kind, 'judged', 'a lab may write its own env file')
+  assert.notEqual(changed.stamp, before.stamp)
+  rmSync(inCopy('.kovo/.env'))
+  symlinkSync(join(lab.beside, 'marker.env'), inCopy('.kovo/.env'))
+  assert.deepEqual([(await judge()).kind, (await judge()).where], ['refused', '.kovo/.env'])
+  rmSync(inCopy('.kovo/.env'))
+  writeFileSync(inCopy(SHOWN), 'services: { other: { image: a } }')
+  assert.deepEqual([(await judge()).kind, (await judge()).where], ['refused', SHOWN])
+})
+
+const GUIDE = resolve(import.meta.dirname, '..', 'docs', 'llms-install')
+test('the files that the lab files of the guide name are read', it, async t => {
+  let labs = 0
+  for (const page of readdirSync(GUIDE).filter(name => name.endsWith('.md'))) {
+    const text = readFileSync(join(GUIDE, page), 'utf8')
+    for (const [, block = ''] of text.matchAll(/^```ya?ml\n([\s\S]*?)^```/gm)) {
+      const parsed = yaml.load(block) as { services?: Record<string, unknown> } | null
+      if (typeof parsed?.services !== 'object') continue
+      labs += 1
+      const files = { Dockerfile: 'FROM scratch\n', '.kovo/.env': 'A=1\n' }
+      const lab = appLab(t, block.replaceAll('IMAGE', 'image'), files)
+      const { bound, onDownload, repo: root } = lab
+      const read = await readLabFile(engine, { bound, root, composeFile: SHOWN, onDownload })
+      assert.equal(read.kind, 'read', `${page}: ${read.hint}`)
+    }
+  }
+  assert.ok(labs > 0)
+})

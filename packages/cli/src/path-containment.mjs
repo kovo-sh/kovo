@@ -2,7 +2,7 @@
 // the lab compose policy). Text-only comparisons (`a === b`, `path.relative`) miss trailing slashes, `..` segments
 // and symlinks that the filesystem (or the container runtime) follows; every check here compares symlink-resolved
 // paths and fails closed on anything it cannot resolve.
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -80,6 +80,34 @@ export function containment(root, child, platform) {
   return pathWithin(realRoot.path, real.path, platform)
     ? { kind: 'inside', real: real.path }
     : { kind: 'outside', real: real.path }
+}
+
+/**
+ * Every step below `root` on the way to `path`: each folder, each link and what it leads to, and the file itself. Whoever can replace
+ * one of them decides where `path` leads. A step out of `root` is left out. Links that lead nowhere are not followed.
+ * @param {string} root @param {string} path @param {NodeJS.Platform} platform @returns {string[]} below `root` with its links followed
+ */
+export function stepsWithin(root, path, platform) {
+  const real = realpathSync.native(root)
+  const leads = canonicalPath(path).kind === 'resolved'
+  /** @type {Set<string>} */
+  const steps = new Set()
+  /** @param {string} to */
+  const follow = to => {
+    const place = [root, real].find(folder => pathWithin(folder, to, platform))
+    const parts = place === undefined ? [] : relative(place, to).split(sep).filter(Boolean)
+    let at = real
+    for (const [i, part] of parts.entries()) {
+      const step = join(at, part)
+      steps.add(step)
+      const isLink = leads && lstatOrNull(step)?.isSymbolicLink() === true
+      // The rest of the path starts from where the link leads.
+      if (isLink) return follow(join(resolve(at, readlinkSync(step)), ...parts.slice(i + 1)))
+      at = step
+    }
+  }
+  follow(path)
+  return [...steps]
 }
 
 /**

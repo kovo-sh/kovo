@@ -2,7 +2,7 @@
 // host alias of a lab, the minimal environment lab compose runs with, and the RPC binding to the local Kovo server.
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
-import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
+import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -112,6 +112,35 @@ export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
  */
 export async function stopInOrder(engine, project) {
   await engine.compose(['-p', project, 'stop'], { env: { COMPOSE_DISABLE_ENV_FILE: '1' } })
+}
+
+/**
+ * Stop the containers of a lab that Kovo refuses: what an earlier start left running is that lab too. They stay, with their data and
+ * their logs. A container that Docker always starts again would come back with the computer, also after a stop, so from here on
+ * Docker leaves it stopped then.
+ * @param {Pick<LabEngine, 'docker'>} engine @param {string} project
+ * @returns {Promise<string>} what to add to the reason, '' when nothing ran
+ */
+export async function stopRefusedLab(engine, project) {
+  const cannot = (/** @type {import('./lab-network.mjs').RunResult} */ res) =>
+    ` Kovo could not stop the lab that still runs (${lastLine(res)}): run \`kovo lab down --json\`, which also deletes its data.`
+  const listed = await engine.docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
+  if (listed.code !== 0) return cannot(listed)
+  const all = listed.stdout.split(/\s+/).filter(Boolean)
+  if (all.length === 0) return ''
+  const read = await engine.docker(['inspect', '--type', 'container', '--format', '{{.Id}} {{.HostConfig.RestartPolicy.Name}} {{.State.Status}}', ...all])
+  if (read.code !== 0) return cannot(read)
+  const rows = read.stdout.split('\n').map(line => line.trim().split(' ')).filter(([id]) => id)
+  const always = rows.filter(([, policy]) => policy === 'always').map(([id = '']) => id)
+  const updated = always.length === 0 ? null : await engine.docker(['update', '--restart', 'unless-stopped', ...always])
+  const running = rows.filter(([, , status]) => !['created', 'exited', 'dead'].includes(status ?? '')).map(([id = '']) => id)
+  if (running.length > 0) {
+    // All at once, not each after those that need it: that could take ten seconds for each.
+    const stopped = await engine.docker(['stop', ...running])
+    if (stopped.code !== 0) return cannot(stopped)
+  }
+  if (updated !== null && updated.code !== 0) return cannot(updated)
+  return running.length === 0 ? '' : ' Kovo stopped the lab, which was still running; its data stays.'
 }
 
 /**

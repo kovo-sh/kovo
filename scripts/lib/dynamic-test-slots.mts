@@ -37,11 +37,15 @@
  * its weight, so an estimate would hide outside load exactly when the node is saturated, and would feed the pool's own
  * size back into its capacity. The same window / EWMA / hysteresis as the per-runner clamp applies.
  *
- * Landing gates (GATE-SLOTS a, `gateCpuRank`): in both counts above, a merge gate that runs in the `landing` lane does
- * not count the CPU of the slices the kernel already ranks below it (coding workers, advisory checks). That CPU is
- * measured (`cpu.stat` of those slices, same windows and smoothing) and subtracted; everything else (another gate,
- * containers, anything outside a kovo slice) still counts, and so does all load where the slices cannot be read. The
- * reading keeps the capacity every other runner sees (`sharedSlots`): createTestSlotPool shares the pool by it.
+ * Merge gates (GATE-SLOTS a, SECOND-GATE-SLOTS a, `gateCpuRank`): in both counts above, a merge gate in the `landing` or
+ * `speculative` lane does not count the CPU of the slices the kernel already ranks below it (coding workers, advisory
+ * checks). That CPU is measured (`cpu.stat` of those slices, same windows and smoothing) and subtracted; everything
+ * else (another gate, containers, anything outside a kovo slice) still counts, and so does all load where the slices
+ * cannot be read. The reading keeps the capacity every other runner sees (`sharedSlots`): createTestSlotPool shares the
+ * pool by it.
+ * A landing gate comes before a speculative one on the same host: the pool gives it the slots that come free, and its
+ * clamp does not count the test children a speculative gate runs in host slots (`speculativeSlotTicks`), or it would
+ * start too few units to ever ask for them.
  *
  * CLI: `node scripts/lib/dynamic-test-slots.mts --requested <N>` measures one CPU_SAMPLE_MS window on this host and
  * prints one JSON line
@@ -53,6 +57,7 @@ import { availableParallelism, cpus, homedir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
+import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { readLivePidLockHolder } from './pid-claim.mts'
 import { procTreeTicks } from './proc-tree-cpu.mts'
 import {
@@ -185,19 +190,25 @@ export function gateShardReservedCores(env: NodeJS.ProcessEnv): number {
   return isMergeGate(env) || shard ? JOB_PROFILES['merge-gate'].cores : 0
 }
 
-/** cpu.weight of a landing gate's scope (gate-priority-lane.sh `landing`; tests/host-slot-capacity.test.ts pins it). */
-export const LANDING_SCOPE_CPU_WEIGHT = 1000
-/** The kovo slices a landing gate outranks: kovo-gates.slice weighs 800 against their 100 and 50. */
+/** The lanes whose merge gates run in kovo-gates.slice. */
+export type GateLane = Exclude<GatePriorityLane, 'advisory'>
+/** cpu.weight of a gate's scope by lane (gate-priority-lane.sh; tests/host-slot-capacity.test.ts pins both). */
+export const GATE_SCOPE_CPU_WEIGHT: Readonly<Record<GateLane, number>> = {
+  landing: 1000,
+  speculative: 250,
+}
+const GATE_LANES = ['landing', 'speculative'] as const satisfies readonly GateLane[]
+/** The kovo slices a merge gate outranks: kovo-gates.slice weighs 800 against their 100 and 50. */
 const OUTRANKED_SLICES = [WORKERS_SLICE, ADVISORY_SLICE] as const
 
 /** What a run may leave out of the load it yields to. */
 export type GateCpuRank =
   /** No merge gate: all load counts. */
   | { readonly kind: 'none' }
-  /** A merge gate that is not provably in the landing lane: all load counts too, and the telemetry says why. */
+  /** A merge gate whose lane cannot be proven: all load counts too, and the telemetry says why. */
   | { readonly kind: 'unranked'; readonly why: string }
-  /** A landing gate; `kovoDir` is the cgroup directory of the `kovo.slice` it runs in. */
-  | { readonly kind: 'landing'; readonly kovoDir: string }
+  /** A gate in `lane`; `kovoDir` is the cgroup directory of the `kovo.slice` it runs in. */
+  | { readonly kind: 'ranked'; readonly lane: GateLane; readonly kovoDir: string }
 
 const cgroupRoot = (env: NodeJS.ProcessEnv) => env.KOVO_CGROUP_ROOT || '/sys/fs/cgroup'
 const errText = (err: unknown) =>
@@ -206,11 +217,12 @@ const errText = (err: unknown) =>
 const cgroupPathOf = (text: string) => /^0::(\/.*)$/m.exec(text)?.[1] ?? null
 
 /**
- * GATE-SLOTS a (decided 2026-12-29): a landing merge gate loses no test slots to work the kernel already ranks below
- * it. This function is the whole switch: to undo the decision, return `{ kind: 'none' }` for every run.
+ * GATE-SLOTS a (landing) and SECOND-GATE-SLOTS a (speculative), both decided 2026-12-29: a merge gate loses no test
+ * slots to work the kernel already ranks below it. This function is the whole switch: to undo both decisions, return
+ * `{ kind: 'none' }` for every run; to undo the second one, take `speculative` out of `GATE_LANES`.
  *
- * worker-gate.sh consumes the lane's name, so the lane is read from what it did: a landing gate runs in a scope of
- * kovo-gates.slice whose cpu.weight is the landing lane's. That is also the ranking the rule relies on, so a gate that
+ * worker-gate.sh consumes the lane's name, so the lane is read from what it did: a gate runs in a scope of
+ * kovo-gates.slice whose cpu.weight is its lane's. That is also the ranking the rule relies on, so a gate that
  * lost its scope or weight on the way (no systemd, no cpu controller) does not get the rule.
  */
 export function gateCpuRank(
@@ -228,9 +240,9 @@ export function gateCpuRank(
     const slice = weight(join(kovoDir, GATES_SLICE))
     if (slice !== GATES_CPU_WEIGHT) return unranked(`${GATES_SLICE} cpu.weight=${slice}`)
     const scope = weight(join(cgroupRoot(env), own))
-    if (scope !== LANDING_SCOPE_CPU_WEIGHT)
-      return unranked(`not the landing lane: cpu.weight=${scope}`)
-    return { kind: 'landing', kovoDir }
+    const lane = GATE_LANES.find(l => GATE_SCOPE_CPU_WEIGHT[l] === scope)
+    if (lane === undefined) return unranked(`no gate lane has cpu.weight=${scope}`)
+    return { kind: 'ranked', lane, kovoDir }
   } catch (err) {
     return unranked(`cgroup unreadable: ${errText(err)}`)
   }
@@ -267,7 +279,7 @@ export function createOutrankedCpu(rank: GateCpuRank): OutrankedCpu {
   }
   return {
     ticks: () => {
-      if (rank.kind !== 'landing' || failure !== null) return total
+      if (rank.kind !== 'ranked' || failure !== null) return total
       try {
         const now = new Map(OUTRANKED_SLICES.map(s => [s, usage(join(rank.kovoDir, s))]))
         for (const [slice, ticks] of last === null ? [] : now) {
@@ -296,14 +308,50 @@ function inOutrankedSlice(pid: number): boolean {
   return path === null || OUTRANKED_SLICES.some(s => path.includes(`/${s}/`))
 }
 
+/** Is live `pid` the runner of a speculative merge gate? An unreadable pid counts as no: its CPU is then all load. */
+function isSpeculativeGate(pid: number, env: NodeJS.ProcessEnv): boolean {
+  try {
+    const vars = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0')
+    const own = Object.fromEntries(
+      vars.map(v => [v.slice(0, v.indexOf('=')), v.slice(v.indexOf('=') + 1)]),
+    )
+    const { KOVO_MERGE_GATE, KOVO_GATE_SHARD_CHILD } = own
+    const rank = gateCpuRank(
+      { KOVO_MERGE_GATE, KOVO_GATE_SHARD_CHILD, KOVO_CGROUP_ROOT: env.KOVO_CGROUP_ROOT },
+      () => readFileSync(`/proc/${pid}/cgroup`, 'utf8'),
+    )
+    return rank.kind === 'ranked' && rank.lane === 'speculative'
+  } catch (err) {
+    void err // exited since the slot scan, or not this user's process
+    return false
+  }
+}
+
+/** Cumulative ticks of the process trees that hold host slots for a speculative gate (from their second sample on). */
+export function speculativeSlotTicks(
+  host: Pick<SlotHost, 'holders' | 'treeTicks' | 'isSpeculativeGate'>,
+): () => number {
+  let total = 0
+  let seen: ReadonlyMap<number, number> = new Map()
+  return () => {
+    const trees = host.treeTicks(new Set(host.holders().filter(host.isSpeculativeGate)))
+    for (const [pid, ticks] of trees) total += Math.max(0, ticks - (seen.get(pid) ?? ticks))
+    seen = trees
+    return total
+  }
+}
+
 export function hostCpuProbe(env: NodeJS.ProcessEnv = process.env): CpuProbe {
   const reserved = gateShardReservedCores(env)
-  const outranked = createOutrankedCpu(gateCpuRank(env))
+  const rank = gateCpuRank(env)
+  const outranked = createOutrankedCpu(rank)
+  const landing = rank.kind === 'ranked' && rank.lane === 'landing'
+  const speculative = landing ? speculativeSlotTicks(slotHost(testSlotDir(env), env)) : () => 0
   return {
     cores: () => availableParallelism(),
     cpuTimes: () => {
       const node = readProcStatCpu()
-      return node && { ...node, outranked: outranked.ticks() }
+      return node && { ...node, outranked: outranked.ticks() + speculative() }
     },
     load1: () => loadavg()[0],
     now: () => performance.now(),
@@ -384,7 +432,7 @@ function createSlotBand(initial: number | null) {
 /**
  * Stateful live sizer over `probe`: `(inflight) => reading` for the next unit start. The pool's own `inflight` units
  * are subtracted from the node's busy cores (they are inside the measurement), so a node running nothing but this pool
- * keeps every slot. So are the cores a landing gate outranks.
+ * keeps every slot. So are the cores a merge gate outranks.
  */
 export function createLiveSlotGovernor(
   requested: number,
@@ -491,12 +539,14 @@ export interface SlotHost {
   readonly holders: () => readonly number[]
   readonly treeTicks: (pids: ReadonlySet<number>) => ReadonlyMap<number, number>
   readonly inOutrankedSlice: (pid: number) => boolean
+  readonly isSpeculativeGate: (pid: number) => boolean
 }
-const slotHost = (dir: string): SlotHost => ({
+const slotHost = (dir: string, env: NodeJS.ProcessEnv): SlotHost => ({
   nodeTimes: () => readProcStatCpu(),
   holders: () => slotHolders(dir),
   treeTicks: procTreeTicks,
   inOutrankedSlice,
+  isSpeculativeGate: pid => isSpeculativeGate(pid, env),
 })
 
 /**
@@ -504,7 +554,7 @@ const slotHost = (dir: string): SlotHost => ({
  * a runner that just arrived reads as outside load for one window (the EWMA damps it).
  */
 export function outsideLoadProbe(
-  host: SlotHost,
+  host: Omit<SlotHost, 'isSpeculativeGate'>,
   outranked: Pick<OutrankedCpu, 'ticks'>,
 ): OutsideLoadProbe {
   let heldTicks = 0
@@ -582,7 +632,7 @@ export function isNestedInPlainTest(env: NodeJS.ProcessEnv): boolean {
 export type GateRankStats =
   | { readonly rule: 'all-load-counts'; readonly why: string }
   | {
-      readonly rule: 'landing'
+      readonly rule: GateLane
       /** Cores of lower-priority work left out at the last capacity reading, and the most at any reading. */
       readonly discountedCores: number
       readonly maxDiscountedCores: number
@@ -593,7 +643,7 @@ export type GateRankStats =
 
 /**
  * This host's shared test-slot pool: where it lives, its ceiling, its capacity now, and this run's reservation.
- * `sharedCapacity` is what the runners a landing gate outranks see (null for every other run: the same `capacity`).
+ * `sharedCapacity` is what the runners a merge gate outranks see (null for every other run: the same `capacity`).
  */
 export function hostTestSlots(env: NodeJS.ProcessEnv, rank: GateCpuRank = gateCpuRank(env)) {
   const dir = testSlotDir(env)
@@ -601,7 +651,7 @@ export function hostTestSlots(env: NodeJS.ProcessEnv, rank: GateCpuRank = gateCp
   const slots = hostTestSlotCount({ nproc: availableParallelism(), envSlots: env.KOVO_TEST_SLOTS })
   const outranked = createOutrankedCpu(rank)
   const live =
-    fixed === null ? createHostSlotCapacity(outsideLoadProbe(slotHost(dir), outranked)) : null
+    fixed === null ? createHostSlotCapacity(outsideLoadProbe(slotHost(dir, env), outranked)) : null
   let sharedCapacity = slots
   let minSharedCapacity = slots
   let discountedCores = 0
@@ -618,11 +668,12 @@ export function hostTestSlots(env: NodeJS.ProcessEnv, rank: GateCpuRank = gateCp
   }
   const rankStats = (): GateRankStats | null => {
     if (rank.kind === 'none' || live === null) return null
-    const why = rank.kind === 'unranked' ? rank.why : outranked.failure()
+    if (rank.kind === 'unranked') return { rule: 'all-load-counts', why: rank.why }
+    const why = outranked.failure()
     if (why !== null) return { rule: 'all-load-counts', why }
     const cores = (n: number) => Math.round(n * 10) / 10
     return {
-      rule: 'landing',
+      rule: rank.lane,
       discountedCores: cores(discountedCores),
       maxDiscountedCores: cores(maxDiscountedCores),
       sharedCapacity,
@@ -635,7 +686,8 @@ export function hostTestSlots(env: NodeJS.ProcessEnv, rank: GateCpuRank = gateCp
     read,
     reservedSlots: Math.min(slots, gateShardReservedCores(env)),
     /** The shared capacity of the last `read()`. */
-    sharedCapacity: rank.kind === 'landing' && live !== null ? () => sharedCapacity : null,
+    sharedCapacity: rank.kind === 'ranked' && live !== null ? () => sharedCapacity : null,
+    lane: rank.kind === 'ranked' ? rank.lane : null,
     rankStats,
   }
 }
