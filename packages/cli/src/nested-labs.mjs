@@ -39,7 +39,7 @@ import { assertNever } from './util.mjs'
  * @typedef {{ repo: string, job: 'end' | 'ours' }} Target the lab a command is about. `ours`: this process is the lab's background job
  * @typedef {{ project: string, repo: string, why: Why }} Due a lab that has to stop
  * @typedef {import('./lab-shared-names.mjs').StartCheck} StartCheck
- * @typedef {{ code: 'lab_stopped', message: string }} StoppedWarning
+ * @typedef {{ code: 'lab_stopped' | 'other_folder', message: string }} StartWarning `other_folder`: a folder made anew is at the lab's path
  */
 
 /** @param {string} path @returns {Folder} */
@@ -241,11 +241,14 @@ const LIES = {
 }
 
 /**
- * Whether no lab stands whose folder lies inside this one's or around it. Of two that are being started, the first one goes on. When it
- * may run, the others start only through Kovo from here on.
+ * Whether the path of this lab still leads where it led, and no lab stands whose folder lies inside this one's or around it. Of two that
+ * are being started, the first one goes on. When it may run, the others start only through Kovo from here on.
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @returns {Promise<StartCheck>}
  */
 export async function mayRunHere(ctx, engine, home, repo) {
+  // Asked again after a build, and once the containers run: by then the path can lead elsewhere.
+  const elsewhere = refusedElsewhere(ctx, home, repo)
+  if (elsewhere !== null) return elsewhere
   const [mine, ...known] = knownLabs(ctx, home, repo)
   const near = known.map(lab => ({ lab, how: lies(home, mine, lab) }))
   const others = near.flatMap(({ lab, how }) => (how === 'apart' ? [] : [{ lab, how }]))
@@ -318,6 +321,17 @@ export function labsComingBack(home) {
 }
 
 /**
+ * What a boot says of a folder that was moved here, cloned anew or made again since the last start.
+ * @param {Pick<Ctx, 'platform'>} ctx @param {string} repo
+ */
+function otherFolderText(ctx, repo) {
+  const [down, boot] = ['down', 'boot'].map(command => kovoCommand(['lab', command, '--repo', repo, '--json'], ctx))
+  return `The folder at ${repo} is another one than at the last start of this lab, and the lab goes on with the data that is in its ` +
+    `volumes and with its project in Kovo. To start the lab empty instead, run \`${down}\`, which deletes the lab's data, and then ` +
+    `\`${boot}\`.`
+}
+
+/**
  * Start a lab when it may run here. What had to stop first is in the result, whatever that is.
  * @template {import('./lab-boot-result.mjs').LabBootResult} R
  * @param {Ctx} ctx @param {{ engine: LabEngine, home: string, repo: string, otherFolder: 'start' | 'refuse' }} lab
@@ -326,12 +340,17 @@ export function labsComingBack(home) {
  */
 export async function startApart(ctx, { engine, home, repo, otherFolder }, refused, start) {
   const elsewhere = refusedElsewhere(ctx, home, repo)
+  const isOther = elsewhere === null && hasOtherFolder(home, labProjectName(repo), repo)
   const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
+  /** @type {StartWarning[]} */
+  const warnings = said.map(message => ({ code: 'lab_stopped', message }))
+  // Without a folder there, the boot says what is missing.
+  if (isOther && otherFolder === 'start' && existsSync(repo)) warnings.push({ code: 'other_folder', message: otherFolderText(ctx, repo) })
   /** @returns {Promise<R>} */
   const run = async () => {
     if (elsewhere !== null) return refused(elsewhere)
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
-    if (otherFolder === 'refuse' && hasOtherFolder(home, labProjectName(repo), repo)) {
+    if (isOther && otherFolder === 'refuse') {
       const text = 'Start the lab with the folder that is there now'
       const command = kovoCommand(['lab', 'boot', '--repo', repo, '--json'], ctx)
       const reason = `The folder at ${repo} is not the one the lab was started with, so Kovo did not start it by itself. ` +
@@ -341,18 +360,16 @@ export async function startApart(ctx, { engine, home, repo, otherFolder }, refus
     const may = await mayRunHere(ctx, engine, home, repo)
     return may.kind === 'refused' ? refused(may) : start()
   }
-  return withSaid(await run(), said)
+  return withSaid(await run(), warnings)
 }
 
-/** @template {import('./lab-boot-result.mjs').LabBootResult} R @param {R} result @param {string[]} said @returns {R} */
+/** @template {import('./lab-boot-result.mjs').LabBootResult} R @param {R} result @param {StartWarning[]} said @returns {R} */
 function withSaid(result, said) {
   if (said.length === 0) return result
-  const text = said.join(' ')
+  const text = said.map(({ message }) => message).join(' ')
   switch (result.kind) {
-    case 'ready': {
-      const warnings = said.map(message => ({ code: /** @type {const} */ ('lab_stopped'), message }))
-      return { ...result, warnings: [...result.warnings, ...warnings] }
-    }
+    case 'ready':
+      return { ...result, warnings: [...result.warnings, ...said] }
     case 'failed':
       return { ...result, hint: `${result.hint} ${text}` }
     case 'needs_human':

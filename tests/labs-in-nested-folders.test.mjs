@@ -192,7 +192,7 @@ function computer(t, home, top) {
       ...{ repo, project },
       container: () => containers.get(project),
       isRunning: () => isRunning(project),
-      boot: () =>
+      boot: (more = {}) =>
         labBoot(
           { cwd: repo, ...clock, runner: async () => ok() },
           {
@@ -200,6 +200,7 @@ function computer(t, home, top) {
             ...{ knownProjectId: null, learnBuildHosts: false, force: false },
             rpc: async method => answers[method] ?? assert.fail(method),
             enableLocalLab: async () => assert.fail('consent already given'),
+            ...more,
           },
         ),
       restore: () => labRestore(clock, { ...both, labSource, rpc: noProjects }),
@@ -406,6 +407,79 @@ test('a lab whose app folder is another one now is stopped, and a boot starts it
   rmSync(`${lab.repo}-before`, { recursive: true })
   exchange(pc, lab)
   assert.match(saidOf(await lab.boot()).join(), /not the one the lab was started with/)
+})
+
+const saysOtherFolder = result =>
+  result.warnings.filter(({ code }) => code === 'other_folder').map(({ message }) => message)
+
+for (const git of [true, false]) {
+  const where = git ? 'in a git repository' : 'outside of git'
+
+  test(`${where}: a boot says once that another folder is at the path of the lab`, async t => {
+    const pc = apps(t)
+    const [lab] = await both(pc, 'code/shop')
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    exchange(pc, lab)
+    const [said, ...more] = saysOtherFolder(await lab.boot())
+    assert.ok(said.includes(`The folder at ${lab.repo} is another one than at the last start`))
+    assert.match(said, /goes on with the data that is in its volumes/)
+    const [down, start] = ['down', 'boot'].map(
+      verb => `\`kovo lab ${verb} --repo ${lab.repo} --json\``,
+    )
+    assert.ok(said.includes(`run ${down}, which deletes the lab's data, and then ${start}`), said)
+    assert.deepEqual(more, [])
+    assert.deepEqual(saysOtherFolder(await lab.boot()), [])
+
+    // One that does not get ready says it too.
+    rmSync(`${lab.repo}-before`, { recursive: true })
+    exchange(pc, lab)
+    rmSync(join(lab.repo, LAB_COMPOSE_FILE))
+    const missing = await lab.boot()
+    assert.equal(missing.kind, 'lab_file_missing')
+    assert.match(missing.said, /is another one than at the last start/)
+  })
+
+  test(`${where}: a lab whose path leads elsewhere while it starts does not go on running`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('code/shop'), pc.app('else/other')]
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const { compose } = pc.engine
+    pc.engine.compose = async (args, ...rest) => {
+      const result = await compose(args, ...rest)
+      if (args.includes('up') && !existsSync(`${lab.repo}-before`)) {
+        renameSync(lab.repo, `${lab.repo}-before`)
+        symlinkSync(other.repo, lab.repo)
+      }
+      return result
+    }
+    const result = await lab.boot()
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    assert.match(result.hint, /Nothing of the lab runs now\./)
+    assert.deepEqual([lab.isRunning(), pc.calls.length > 0], [false, true])
+  })
+}
+
+test('a boot that fails after its containers have started says what goes on running', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  const rpc = async method => {
+    if (method === 'workspaceData') return { projects: [] }
+    throw new Error('the server does not answer')
+  }
+  const result = await lab.boot({ rpc })
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  const stop = `\`kovo lab stop --app-folder ${lab.repo} --json\` stops it`
+  assert.match(result.hint, /What runs of the lab goes on running \(web\), for `kovo lab logs/)
+  assert.ok(result.hint.includes(stop), result.hint)
+  assert.equal(lab.isRunning(), true)
+
+  // Refused before anything started: there is nothing to say about what runs.
+  rmSync(join(lab.repo, '.kovo/lab.json'))
+  writeFileSync(join(lab.repo, '.kovo/lab.json'), '{')
+  const early = await lab.boot({ rpc })
+  assert.equal(early.kind, 'failed')
+  assert.doesNotMatch(early.hint, /of the lab (goes on running|runs now)/)
 })
 
 test('the start of any lab stops one whose folder has gone elsewhere, but not a lab of an older Kovo', async t => {

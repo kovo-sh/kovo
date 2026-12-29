@@ -125,7 +125,9 @@ import {
 } from './lab-supabase.mjs'
 import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
-import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
+import {
+  bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
+} from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { mayRunHere, startApart } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
@@ -200,14 +202,17 @@ async function bootAndReport(ctx, input) {
   /** @type {LabBootSecrets} */
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {BootSink} */
-  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
+  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false }
   const repo = resolve(ctx.cwd, input.repo)
   const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
   const { buildHosts } = egress
-  const note = buildHostsNote(buildHosts)
+  // A dead engine runs nothing, and the result says so already.
+  const asks = result.kind !== 'ready' && egress.begun && !stopped
+  const left = asks && egress.runtime !== null ? await leftRunning(ctx, egress.runtime.lab, repo) : ''
+  const note = left + buildHostsNote(buildHosts)
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
@@ -422,6 +427,7 @@ async function bootLab(ctx, input, secrets, egress) {
   deadline += ctx.now() - outAt
   const begun = await beginStart(engine, input.home, project, repo, shown)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
+  egress.begun = true
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })

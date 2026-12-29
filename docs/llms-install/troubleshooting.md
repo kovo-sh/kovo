@@ -249,6 +249,15 @@ Kovo's managed engine by itself.
 A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
 `lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.
 
+When `data.live.kind` is `lab_led_elsewhere`, the path of the app leads to another folder than when its lab was last started,
+for example through a link that was made since. No command starts that lab, because its data and results belong to the
+other app. `message` names both places. Ask the user whether to put the folder back or to test the other folder; the commands
+in `remediation` do the rest.
+
+The warning `other_folder` of `kovo lab boot` means that the folder at the app's path was moved there, cloned again or made anew
+since the last start. The lab goes on with the data it had. If the user wants it empty, run `kovo lab down --json`, which
+deletes the lab's data, and then `kovo lab boot --json`; ask them first.
+
 ## An account signed in, but the checked page answered 403
 
 `kovo persona test` with `data.check.outcome` `page_refused` means the sign-in worked and the page named in `message`

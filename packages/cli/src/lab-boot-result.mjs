@@ -22,7 +22,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
- *       | import('./nested-labs.mjs').StoppedWarning
+ *       | import('./nested-labs.mjs').StartWarning
  *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     database: import('./lab-database.mjs').LabDatabase,
@@ -69,7 +69,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
 
 /**
  * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null,
- *   registries: string[], credentialChecks: CredentialCheck[], buildHosts: BuildHostsReport }} BootSink what a ready and
+ *   registries: string[], credentialChecks: CredentialCheck[], buildHosts: BuildHostsReport,
+ *   begun: boolean }} BootSink `begun`: containers of the lab have changed since. The rest is what a ready and
  *   a failed boot both report, filled as the boot goes: the build gate's report, the compose binding plus the `compose up`
  *   override (which defines the runtime gate service) once each gate ran, the base images' registries once pulled, the
  *   fakes' credential checks, and the build hosts once the builds ended
