@@ -45,6 +45,18 @@ test('@kernel TP twin: the same repeat binds wherever unrelated headers stand', 
   assert.equal(nonCredHeadersCover(plane(A, B, OTHER), plane(OTHER, A, B), noSkip), true)
 })
 
+test('@kernel FP: a masked value never binds beside a repeat, on either comparator', () => {
+  for (const masked of [plane(A, B, ['x-tenant', '[redacted]']), plane(A, ['x-org-id', '***'])]) {
+    assert.equal(nonCredHeadersMatch(masked, masked), false)
+    assert.equal(nonCredHeadersCover(masked, masked, noSkip), false)
+  }
+  // An anonymous control that drops the masked header still cannot prove what it dropped.
+  assert.equal(
+    nonCredHeadersCover(plane(A, B, ['x-tenant', '[redacted]']), plane(A, B), noSkip),
+    false,
+  )
+})
+
 const ORACLES: readonly unknown[] = ['step_up_bypass', 'authority_twin_mass_assign']
 const verdictOf = (s: FuzzSubject): boolean => {
   assert.ok(s.kind === 'oracle_input')
@@ -52,6 +64,21 @@ const verdictOf = (s: FuzzSubject): boolean => {
   return evaluateProtocolStateOracle(request).confirmed
 }
 const mutantOf = (r: MutationResult): FuzzSubject | null => (r.applied ? r.mutated : null)
+
+test('@kernel TP twin: visible selectors beside a repeat confirm, and masking one rejects at the target', () => {
+  const pin = loadCorpus(new URL('..', import.meta.url).pathname).find(
+    c => c.id === 'r305-masked-selector-beside-repeat-4de5cf6afc88-fp',
+  )
+  const rounds: unknown = pin && Object.entries(pin).find(([k]) => k === 'r305Pins')?.[1]
+  assert.ok(Array.isArray(rounds))
+  assert.equal(rounds.length, 3)
+  for (const r of rounds) {
+    const request = { oracle: r.oracle, input: r.input } as ProtocolStateOracleRequest
+    const verdict = evaluateProtocolStateOracle(request)
+    assert.equal(verdict.confirmed, r.side === 'tp', r.id)
+    assert.equal(verdict.rejectedBy ?? undefined, r.expectedRejectedBy, r.id)
+  }
+})
 
 /** Every recorded round of the two judges that still confirms once each arm repeats the selector in one order. */
 const seeds = loadCorpus(new URL('..', import.meta.url).pathname).flatMap(c =>

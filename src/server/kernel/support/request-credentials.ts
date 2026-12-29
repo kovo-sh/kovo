@@ -257,18 +257,19 @@ export const repeatsHeaderName = (raw: {
  * compares equal, not even to the same placeholder.
  */
 export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
+  const am = nonCredPlane(a),
+    bm = nonCredPlane(b)
+  // Masked first: a repeat elsewhere on the plane never makes a hidden value comparable.
+  if (am === null || bm === null) return false
   // c60-fce987ea7f G10: a case-variant repeat (`X-Org` + `x-org`) is two readings, never folded last-wins: it binds
   // only the same repeat in the same order on the other side.
   if (repeatsHeaderName(a) || repeatsHeaderName(b)) return rawNonCredPlane(a) === rawNonCredPlane(b)
-  const am = nonCredPlane(a),
-    bm = nonCredPlane(b)
-  if (am === null || bm === null) return false
   return am.size === bm.size && [...am].every(([k, v]) => bm.get(k) === v)
 }
 
 /**
  * The folded non-credential, non-volatile header plane (lowercase name -> trimmed value) apart from `skip`; `null` =
- * unreadable (a masked / redacted value). Callers reject a repeated header name before folding.
+ * unreadable (a masked / redacted value). Callers compare a repeated header name by {@link rawNonCredPlane}, never by fold.
  */
 function nonCredPlane(
   ex: HeaderPlane,
@@ -455,14 +456,14 @@ export function nonCredHeadersCover(
   skip: (lowerName: string) => boolean,
 ): boolean {
   const anonymous = credentialHeaderEntries(control).length === 0
+  const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
+  if (p === null || c === null) return false
   if (repeatsHeaderName(probe) || repeatsHeaderName(control)) {
     // rk2: an anonymous control may drop a whole header name (every repeat of it), never fold or swap one it carries.
     const carried = new Set(Object.keys(control.requestHeaders).map(k => k.trim().toLowerCase()))
     const dropped = (lk: string): boolean => anonymous && !carried.has(lk)
     return rawNonCredPlane(probe, lk => skip(lk) || dropped(lk)) === rawNonCredPlane(control, skip)
   }
-  const [p, c] = [nonCredPlane(probe, skip), nonCredPlane(control, skip)]
-  if (p === null || c === null) return false
   if (![...c.keys()].every(k => p.has(k))) return false
   return [...p].every(([lk, v]) => {
     const cv = c.get(lk)
