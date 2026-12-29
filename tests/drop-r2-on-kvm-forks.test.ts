@@ -112,7 +112,8 @@ async function sequentialApp(t: TestContext, reads: number): Promise<string> {
         void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       const who =
         USERS.get(req.headers.authorization ?? '') ?? String(req.headers['x-session'] ?? '')
-      if (!['tok-a', 'tok-b', 'olga', 'mia'].includes(who)) return answer(401, { error: 'unauthorized' })
+      if (!['tok-a', 'tok-b', 'olga', 'mia'].includes(who))
+        return answer(401, { error: 'unauthorized' })
       if (req.method === 'POST') {
         const { name = '' } = JSON.parse(Buffer.concat(chunks).toString() || '{}')
         const id = String(773_000_001 + items.size)
