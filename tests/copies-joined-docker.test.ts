@@ -31,10 +31,18 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { LAB_COPY_GATE_ENV } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
-import { listenDisposable, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { startDriver } from './helpers/installed-lab-client.ts'
 import type { Server } from './helpers/installed-lab-client.ts'
-import { NODE, docker, inspect, named, skip, stateNow } from './helpers/lab-copy-gate-rig.ts'
+import {
+  NODE,
+  docker,
+  inspect,
+  named,
+  skip,
+  stateNow,
+  whileNoCheckpoint,
+} from './helpers/lab-copy-gate-rig.ts'
 
 const REPO = join(import.meta.dirname, '..')
 const POSTGRES = 'postgres:16-alpine'
@@ -214,14 +222,9 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     return listed.split('\n').filter(name => name.includes(hash))
   }
 
-  /** Runs `body` while the gate waits for a locked table of the shop's database, with the rest of the lab paused. */
-  async function inFreeze(shop: Shop, body: () => Promise<void>): Promise<void> {
-    const args = ['exec', '-i', shop.db, 'psql', '-U', 'app', '-d', 'app']
-    const { child: psql, killGroup } = spawnDisposable({ defer: () => {} }, 'docker', args)
-    assert.ok(psql.stdin !== null && psql.stdout !== null)
-    try {
-      psql.stdin.write("BEGIN; LOCK TABLE account IN ACCESS EXCLUSIVE MODE; SELECT 'locked';\n")
-      for await (const chunk of psql.stdout) if (String(chunk).includes('locked')) break
+  /** Runs `body` in the middle of a freeze: the shop's database cannot finish its checkpoint, so the rest of the lab stays paused. */
+  const inFreeze = (shop: Shop, body: () => Promise<void>): Promise<void> =>
+    whileNoCheckpoint(shop.db, async () => {
       const js = `fetch(process.env.${LAB_COPY_GATE_ENV}, { method: 'POST', body: process.argv[1] })
         .then(r => r.text()).then(t => process.stdout.write(t))`
       const asked = JSON.stringify({ kind: 'freeze', lab: shop.project })
@@ -237,11 +240,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
       }
       await body()
       await freezing
-    } finally {
-      psql.stdin.end()
-      await killGroup()
-    }
-  }
+    })
 
   test('orders at once are confirmed on copies inside the running server, and never for the repaired twin', async t => {
     for (const kind of ['racy', 'repaired'] as const) {
@@ -302,6 +301,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
 
   test('`kovo down` in the middle of a freeze leaves no container paused', async () => {
     await inFreeze(shops.racy, async () => {
+      assert.notDeepEqual(await pausedNow(), [])
       await down()
       assert.deepEqual(await pausedNow(), [])
     })
