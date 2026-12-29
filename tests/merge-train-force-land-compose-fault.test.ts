@@ -60,6 +60,7 @@ test('a faulted compose refuses tip_infra with exit 75, before conflicts, and le
         readQueue,
         markLanded: () => (settles++, true),
         push: trainPush,
+        postMergeReview: () => assert.fail('a refused landing starts no review'),
         loadBuildTip: async () => (_repo, _base, branches) => {
           composed++
           assert.deepEqual(branches, [{ name: BRANCH, sha }])
