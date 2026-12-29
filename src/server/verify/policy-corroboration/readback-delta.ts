@@ -9,8 +9,7 @@
  *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
- *     another value after it (`movedLeavesOf`) or is gone from every `200` page read after it (`vanishedLeavesOf`): one
- *     read before attests nothing about a leaf that drifts on its own.
+ *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
  * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
@@ -20,14 +19,8 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
-import {
-  foldStatus,
-  isPlainOkStatus,
-  outcomeIsNotFound,
-  outcomeIsOk,
-} from '../../protocol/wire-outcome.ts'
+import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -129,63 +122,16 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
 }
 
 /**
- * What a complete read shows. `data`: the scalars of a JSON body, and for every array it holds, an empty one included,
- * the start its items' path keys share. `page`: the leaves of a markup page or an export, each under one scanner path.
+ * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
+ * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
  */
-type StateView =
-  | {
-      readonly kind: 'data'
-      readonly leaves: readonly ScalarLeaf[]
-      readonly arrays: ReadonlySet<string>
-    }
-  | { readonly kind: 'page'; readonly leaves: readonly ScalarLeaf[] }
-
-/**
- * The view a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf ceiling. A
- * complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: no leaves, not `null`.
- */
-function stateViewOf(f: KisFact): StateView | null {
+function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   if (carriesBrokerCutMark(f.responseHeaders)) return null
-  if (f.responseJson !== undefined) {
-    const leaves = scalarsWithinCeiling(f.responseJson)
-    // The key of `["members","0"]` starts with `["members",`, and with `[` when the root is the array.
-    const startOf = (path: ScalarLeaf[0]): string =>
-      path.length === 0 ? '[' : `${pathKey(path).slice(0, -1)},`
-    return leaves === null
-      ? null
-      : { kind: 'data', leaves, arrays: new Set(arrayPathsOf(f.responseJson).map(startOf)) }
-  }
-  const shown = responseLeavesOf(f)
-  const isLeafy = shown.kind === 'json' || shown.kind === 'markup'
-  if (!isLeafy && emptyJsonRootOf(f) === null) return null
-  const leaves = isLeafy ? [...shown.leaves].map(([path, v]): ScalarLeaf => [[path], v]) : []
-  if (shown.kind === 'markup') return { kind: 'page', leaves }
-  const parsed = parseJsonSafe(f.responseBody)
-  // `jsonPathLeaves` spells the same item as one step, `.members#0`.
-  const json = parsed.ok
-    ? arrayPathsOf(parsed.value, (at, key, isItem) => [`${at.join('')}${isItem ? '#' : '.'}${key}`])
-    : []
-  return {
-    kind: 'data',
-    leaves,
-    arrays: new Set(json.map(([at = '']) => pathKey([`${at}#`]).slice(0, -2))),
-  }
-}
-
-type SpellStep = (at: ScalarLeaf[0], key: string, isItem: boolean) => ScalarLeaf[0]
-
-/** The path of every array of a JSON value whose depth the leaf projection accepted. */
-function arrayPathsOf(
-  node: unknown,
-  step: SpellStep = (at, key) => [...at, key],
-  at: ScalarLeaf[0] = [],
-): readonly ScalarLeaf[0][] {
-  if (node === null || typeof node !== 'object') return []
-  const isArray = Array.isArray(node)
-  const below = Object.entries(node).flatMap(([key, v]) =>
-    arrayPathsOf(v, step, step(at, key, isArray)),
-  )
-  return isArray ? [at, ...below] : below
+  if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
+  const leaves = responseLeavesOf(f)
+  if (leaves.kind === 'json' || leaves.kind === 'markup')
+    return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
+  return emptyJsonRootOf(f) === null ? null : []
 }
 
 /** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
@@ -222,18 +168,14 @@ function writtenLeavesOf(
   return after.filter(wrote).map(([path]) => path.join('.'))
 }
 
-/** Each view's leaves, by path. */
-const shownOf = (
-  views: readonly (readonly ScalarLeaf[])[],
-): readonly ReadonlyMap<string, string>[] =>
-  views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
-
 /** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
 function movedLeavesOf(
   still: readonly (readonly ScalarLeaf[])[],
   moved: readonly (readonly ScalarLeaf[])[],
 ): string[] {
-  const [was, now] = [shownOf(still), shownOf(moved)]
+  const shown = (views: readonly (readonly ScalarLeaf[])[]): ReadonlyMap<string, string>[] =>
+    views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
+  const [was, now] = [shown(still), shown(moved)]
   const [first] = moved
   return (first ?? [])
     .filter(([path, value]) => {
@@ -249,159 +191,6 @@ function movedLeavesOf(
         clockOf(text) === null
       )
     })
-    .map(([path]) => path.join('.'))
-}
-
-/** Where a leaf sits: text a markup page shows, the shell around it (doctype, attributes, scripts, title), or data. */
-function leafPlaceOf(
-  kind: StateView['kind'],
-  [path]: ScalarLeaf,
-): 'page_text' | 'page_shell' | 'data' {
-  const [root] = path
-  if (kind === 'data' || root === undefined || !root.startsWith('/')) return 'data'
-  return root.includes('/~text[') && !root.includes('/title[') ? 'page_text' : 'page_shell'
-}
-
-/**
- * What a view after the probe is, beside the views before it:
- *   - `emptied`: it holds no leaf at all;
- *   - `reduced`: it keeps some leaf beyond the shell all pages of an app share, and shows nothing the earlier views lack
- *     (but a clock, or a leaf that is no page text and drifted before): a deletion that only took away;
- *   - `refilled`: it keeps such a leaf and shows something new, but the collection the gone leaves sat in is still there
- *     to be empty (`keepsArrays`, `keepsHeading`): the app says so in the rows' place;
- *   - `another_page`: anything else. An error or sign-in page served with a `200` lacks every row too, and deleted none.
- */
-type LaterView = 'emptied' | 'reduced' | 'refilled' | 'another_page'
-
-function laterViewOf(
-  was: readonly StateView[],
-  stable: readonly ScalarLeaf[],
-  view: StateView,
-): LaterView {
-  if (view.leaves.length === 0) return 'emptied'
-  const before = shownOf(was.map(v => v.leaves))
-  const [now = new Map<string, string>()] = shownOf([view.leaves])
-  const placeOf = (leaf: ScalarLeaf) => leafPlaceOf(view.kind, leaf)
-  if (
-    was.some(v => v.kind !== view.kind) ||
-    !stable.some(
-      leaf => placeOf(leaf) !== 'page_shell' && now.get(pathKey(leaf[0])) === textOf(leaf[1]),
-    )
-  )
-    return 'another_page'
-  const known = new Set(before.flatMap(v => [...v.values()]))
-  const isDrifting = (leaf: ScalarLeaf): boolean => {
-    const values = before.map(v => v.get(pathKey(leaf[0])))
-    return placeOf(leaf) !== 'page_text' && !values.includes(undefined) && new Set(values).size > 1
-  }
-  const fresh = view.leaves.filter(
-    leaf => !known.has(textOf(leaf[1])) && clockOf(textOf(leaf[1])) === null && !isDrifting(leaf),
-  )
-  if (fresh.length === 0) return 'reduced'
-  const isText = (leaf: ScalarLeaf): boolean => placeOf(leaf) === 'page_text'
-  const isRefilled =
-    view.kind === 'data'
-      ? keepsArrays(was, stable, view)
-      : keepsHeading(stable.filter(isText), view.leaves.filter(isText), fresh.filter(isText))
-  return isRefilled ? 'refilled' : 'another_page'
-}
-
-/** Every leaf gone from `view` sat in an array (the outermost one around it) that `view` still holds. */
-function keepsArrays(
-  was: readonly StateView[],
-  stable: readonly ScalarLeaf[],
-  view: StateView & { kind: 'data' },
-): boolean {
-  const now = new Set(view.leaves.map(([path]) => pathKey(path)))
-  const gone = stable.filter(([path]) => !now.has(pathKey(path)))
-  const held = was
-    .flatMap(v => (v.kind === 'data' ? [...v.arrays] : []))
-    .sort((a, b) => a.length - b.length)
-  return (
-    gone.length > 0 &&
-    gone.every(([path]) => {
-      // Of the arrays around it, the outermost has the shortest start.
-      const [around] = held.filter(start => pathKey(path).startsWith(start))
-      return around !== undefined && view.arrays.has(around)
-    })
-  )
-}
-
-/** One step of a scanner path: `li[3]` is the element `li`, the fourth child of its parent. */
-const stepOf = (step: string): { readonly name: string; readonly index: number } => {
-  const cut = step.lastIndexOf('[')
-  return { name: step.slice(0, cut), index: Number(step.slice(cut + 1, -1)) }
-}
-// @syntactic-regex: wire-grammar WHATWG HTML heading elements (h1 to h6)
-const HEADING_ELEMENT = /^h[1-6]$/
-
-/**
- * The heading over the gone text still stands. All that is gone or `fresh` sits in one element; the nearest element
- * around it that had headings of its own must keep them all, one of them ahead of the change. An error page inside the
- * app's layout loses that heading and keeps only the layout's text, so the kept heading must not be the layout's own:
- * it stands right before the change, or its element is only a part of the page, with kept text outside it.
- */
-function keepsHeading(
-  stable: readonly ScalarLeaf[],
-  shown: readonly ScalarLeaf[],
-  fresh: readonly ScalarLeaf[],
-): boolean {
-  const stepsOf = ([[path = '']]: ScalarLeaf): readonly string[] => path.split('/')
-  // By value: a row or an element that went away moves the paths of the text after it.
-  const values = new Set(shown.map(leaf => textOf(leaf[1])))
-  const isKept = (leaf: ScalarLeaf): boolean => values.has(textOf(leaf[1]))
-  const gone = stable.filter(leaf => !isKept(leaf))
-  const [first, ...rest] = [...gone, ...fresh].map(stepsOf)
-  if (gone.length === 0 || first === undefined) return false
-  const isWithin = (steps: readonly string[], depth: number): boolean =>
-    steps.length > depth && first.slice(0, depth).every((step, i) => steps[i] === step)
-  for (let depth = first.length - 1; depth > 0; depth--) {
-    if (!rest.every(steps => isWithin(steps, depth))) continue
-    const indexOf = (steps: readonly string[]): number => stepOf(steps[depth] ?? '').index
-    const headings = stable.filter(leaf => {
-      const steps = stepsOf(leaf)
-      return isWithin(steps, depth) && HEADING_ELEMENT.test(stepOf(steps[depth] ?? '').name)
-    })
-    if (headings.length === 0) continue
-    if (!headings.every(isKept)) return false
-    const change = Math.min(...[first, ...rest].map(indexOf))
-    const ahead = headings.map(leaf => indexOf(stepsOf(leaf))).filter(index => index < change)
-    const isPart = stable.some(leaf => isKept(leaf) && !isWithin(stepsOf(leaf), depth))
-    return ahead.includes(change - 1) || (ahead.length > 0 && isPart)
-  }
-  return false
-}
-
-/** The view is the page the earlier reads showed, so a leaf it lacks is gone. */
-function attestsAbsence(view: LaterView): boolean {
-  switch (view) {
-    case 'emptied':
-    case 'reduced':
-    case 'refilled':
-      return true
-    case 'another_page':
-      return false
-    default:
-      return assertNever(view, 'LaterView')
-  }
-}
-
-/**
- * The leaves every one of `still` shows with one value and none of `moved` shows at all (never a clock): a deleted row.
- * Each later view must still be that page (`laterViewOf`).
- */
-function vanishedLeavesOf(still: readonly StateView[], moved: readonly StateView[]): string[] {
-  const [was, now] = [shownOf(still.map(v => v.leaves)), shownOf(moved.map(v => v.leaves))]
-  const stable = (still[0]?.leaves ?? []).filter(([path, value]) =>
-    was.every(view => view.get(pathKey(path)) === textOf(value)),
-  )
-  if (moved.length === 0 || !moved.every(v => attestsAbsence(laterViewOf(still, stable, v))))
-    return []
-  return stable
-    .filter(
-      ([path, value]) =>
-        clockOf(textOf(value)) === null && now.every(view => !view.has(pathKey(path))),
-    )
     .map(([path]) => path.join('.'))
 }
 
@@ -534,40 +323,24 @@ function firstDeltaOf(
       : probeOnlyMintsOf(snapshot, probe).filter(m => !showsMint(before, m))
     // Beside another write, only a value holding such a mint is surely the probe's.
     const credited = isAlone ? sent : sent.filter(([, v]) => mints.some(m => textOf(v).includes(m)))
-    const was = stateViewOf(before)
+    const was = stateLeavesOf(before)
     if (was === null) continue
     const isActedObject = readsActedObject(before, probe)
     const deltaOf = (): string[] => {
       if (outcomeIsNotFound(foldStatus(after.status)))
-        return isAlone && isActedObject ? was.leaves.map(([path]) => path.join('.')) : []
-      const now = outcomeIsOk(foldStatus(after.status)) ? stateViewOf(after) : null
+        return isAlone && isActedObject ? was.map(([path]) => path.join('.')) : []
+      const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
       if (now === null) return []
-      const written = writtenLeavesOf(was.leaves, now.leaves, credited)
+      const written = writtenLeavesOf(was, now, credited)
       if (written.length > 0 || !isAlone || !isActedObject) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
         all.filter(f => f !== near && !writes.some(w => mayFallBetween(w, f, near)))
       const earlier = quietWith(before, befores)
       if (!earlier.some(f => precedes(f, before))) return []
-      const later = quietWith(after, afters)
-      // A view that was not served, or cannot be read, shows no leaf: it attests neither a value nor an absence.
-      const viewsOf = (fs: readonly KisFact[]): readonly StateView[] | null => {
-        const views = fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateViewOf(f) : null))
-        return views.every(view => view !== null) ? views : null
-      }
-      const [stillViews, movedViews] = [viewsOf(earlier), viewsOf(later)]
-      if (stillViews === null || movedViews === null) return []
-      const [still, moved] = [
-        [was, ...stillViews],
-        [now, ...movedViews],
-      ]
-      // Only a whole page (`200`, never a `206` part of one) shows that a leaf is gone.
-      const isWhole = [after, ...later].every(f => isPlainOkStatus(f.status))
-      const changed = movedLeavesOf(
-        still.map(v => v.leaves),
-        moved.map(v => v.leaves),
-      )
-      return [...changed, ...(isWhole ? vanishedLeavesOf(still, moved) : [])]
+      const viewsOf = (fs: readonly KisFact[]) =>
+        fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null) ?? [])
+      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(quietWith(after, afters))])
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return [first, ...rest]
