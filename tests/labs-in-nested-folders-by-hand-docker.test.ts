@@ -241,10 +241,7 @@ test('a resting nested lab starts only through Kovo, with all its data', { skip 
       const started = await docker(['start', id])
       assert.notEqual(started.code, 0, `${name} started`)
       const shares = name === 'beside'
-      assert.match(
-        started.stderr,
-        shares ? /non running container/ : /kovo:start-this-lab-with-kovo-lab-boot not found/,
-      )
+      assert.match(started.stderr, shares ? /non running container/ : /Memoryswap limit/)
     }
     const states = (await lab.containers()).map(([, , state]) => state)
     assert.deepEqual([...new Set(states)], ['exited'])

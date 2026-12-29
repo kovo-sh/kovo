@@ -8,6 +8,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -63,8 +65,15 @@ function computer(t, home, top) {
       ...{ Status: 'running', ExitCode: 0, Error: '', StartedAt: tick() },
     })
   const isRunning = project => containers.get(project)?.State.Status === 'running'
-  /** `docker start`: Docker first looks for each network of the container. */
-  const start = container => {
+  /**
+   * `docker start`, as Docker 28 and later do it: they look at the limits, make a folder for each volume that lies inside the app's
+   * folder, and only then look for each network of the container.
+   */
+  const start = (container, mount = () => {}) => {
+    const { Memory, MemorySwap } = container.HostConfig
+    if (MemorySwap > 0 && (Memory === 0 || MemorySwap < Memory))
+      return { code: 1, stdout: '', stderr: 'Error response from daemon: see Memoryswap limit' }
+    mount()
     const missing = Object.keys(container.NetworkSettings.Networks).find(
       name => name === NOT_THERE && !networks.has(name),
     )
@@ -92,6 +101,7 @@ function computer(t, home, top) {
           HostConfig: {
             RestartPolicy: { Name: 'no', MaximumRetryCount: 0 },
             NetworkMode: `${project}_default`,
+            ...{ Memory: 0, MemorySwap: 0 },
           },
           NetworkSettings: { Networks: { [`${project}_default`]: { NetworkID: 'n1' } } },
           State: { Status: 'created', ExitCode: 0, StartedAt: NEVER, FinishedAt: NEVER, Error: '' },
@@ -141,7 +151,10 @@ function computer(t, home, top) {
         if (args[1] === 'disconnect') delete Networks[NOT_THERE]
         else Networks[NOT_THERE] = { NetworkID: networks.has(NOT_THERE) ? 'n2' : '' }
       }
-      if (args[0] === 'update') {
+      // Docker takes 0 as no change.
+      if (args[0] === 'update' && args[1] === '--memory-swap' && args[2] !== '0')
+        for (const { HostConfig } of asked) HostConfig.MemorySwap = Number(args[2])
+      if (args[0] === 'update' && args[1] === '--restart') {
         const [Name, retries = '0'] = args[2].split(':')
         const RestartPolicy = { Name, MaximumRetryCount: Number(retries) }
         for (const container of asked) Object.assign(container.HostConfig, { RestartPolicy })
@@ -197,7 +210,14 @@ function computer(t, home, top) {
       stops: () => end(containers.get(project)),
       runs: () => run(containers.get(project)),
       /** `docker start`, or the start button of Docker Desktop. */
-      startByHand: () => start(containers.get(project)),
+      startByHand: () =>
+        start(containers.get(project), () => {
+          for (const target of ['node_modules', 'a/b'])
+            mkdirSync(join(repo, target), { recursive: true })
+        }),
+      limits: (Memory, MemorySwap) =>
+        Object.assign(containers.get(project).HostConfig, { Memory, MemorySwap }),
+      files: () => readdirSync(repo, { recursive: true }).sort(),
       /** It was stopped by something that leaves it as it was: an older Kovo, or the user. */
       isOpen: () => delete containers.get(project).NetworkSettings.Networks[NOT_THERE],
       /** An older Kovo started it: it wrote down no folder. */
@@ -513,21 +533,25 @@ test('status only says that two nested labs run, and the next setup stops the in
 })
 
 const policyOf = lab => lab.container().HostConfig.RestartPolicy.Name
-/** Nobody but Kovo can start it, and Docker does not try to by itself. */
+/** Nobody but Kovo can start it, Docker does not try to by itself, and a refused start leaves nothing in the folder that is there. */
 const isHeld = lab => {
   assert.equal(policyOf(lab), 'no')
+  assert.deepEqual(lab.container().NetworkSettings.Networks[NOT_THERE], { NetworkID: '' })
+  const before = lab.files()
   const byHand = lab.startByHand()
   assert.deepEqual([byHand.code, lab.isRunning()], [1, false])
-  assert.match(byHand.stderr, /start-this-lab-with-kovo-lab-boot not found/)
+  assert.match(byHand.stderr, /Memoryswap limit/)
+  assert.deepEqual(lab.files(), before)
 }
 
 const down = pc => () => stopRunningLabs(clock, pc.engine, pc.home, true)
-for (const [how, { policy, rest }] of Object.entries({
+for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
   'kovo lab stop': {
     policy: 'always',
+    limits: [6e8, 7e8],
     rest: pc => inner => pc.lab('lab', 'stop', '--app-folder', inner.repo),
   },
-  'kovo down, with restart: always': { policy: 'always', rest: down },
+  'kovo down, with restart: always': { policy: 'always', limits: [6e8, -1], rest: down },
   'kovo down, with restart: unless-stopped': { policy: 'unless-stopped', rest: down },
   'the user, with a lab of an older Kovo': {
     policy: 'unless-stopped',
@@ -541,7 +565,10 @@ for (const [how, { policy, rest }] of Object.entries({
     const pc = withCli(t)
     const [outer, inner] = await both(pc, 'shop', 'shop/api')
     inner.policy(policy)
+    inner.limits(...limits)
     const before = structuredClone(inner.container())
+    // Docker takes 0 as no change; -1 is no limit too.
+    before.HostConfig.MemorySwap ||= -1
     inner.runs()
     await rest(pc)(inner)
     for (const start of ['boot', 'restore']) {
@@ -682,4 +709,27 @@ test('a lab that an older Kovo held with its restart policy has none once a lab 
   outer.stops()
   isReady(await inner.boot())
   assert.equal(policyOf(inner), 'always')
+})
+
+test('without a note of its swap limit, a container with a memory limit gets the one that Docker chooses', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  isReady(await lab.boot())
+  lab.limits(6e8, 6e8)
+  await stopRunningLabs(clock, pc.engine, pc.home, true)
+  rmSync(join(pc.home, 'labs', `${lab.project}.swaps`))
+  isReady(await lab.boot())
+  assert.equal(lab.container().HostConfig.MemorySwap, 12e8)
+})
+
+test('with a noted swap limit of 0, a container with a memory limit gets the one that Docker chooses', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  isReady(await lab.boot())
+  lab.limits(6e8, 0)
+  await stopRunningLabs(clock, pc.engine, pc.home, true)
+  const noted = JSON.parse(readFileSync(join(pc.home, 'labs', `${lab.project}.swaps`), 'utf8'))
+  assert.deepEqual(noted, { [lab.container().Id]: 0 })
+  isReady(await lab.boot())
+  assert.equal(lab.container().HostConfig.MemorySwap, 12e8)
 })

@@ -14,6 +14,7 @@
 //                              later. A lab that an older Kovo started has none, or one without the lab file or the real path, until
 //                              its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
+//   <project>.swaps          the same for the swap limits of those that have a memory limit
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -26,6 +27,7 @@ const STOPPED_BY_USER = '.stopped-by-user'
 const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
+const SWAPS = '.swaps'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -195,18 +197,26 @@ export function hasOtherFolder(home, project, repo) {
 
 /** `kovo lab down` removed the lab's containers. @param {string} home @param {string} project */
 export function forgetStart(home, project) {
-  for (const ending of [STARTED_IN, RESTARTS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
+  for (const ending of [STARTED_IN, RESTARTS, SWAPS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
+}
+
+/** @param {string} path @returns {Record<string, any>} by container id */
+const readHeld = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {})
+
+/** @param {string} path @param {Record<string, string | number>} held none: they are back in place */
+function writeHeld(path, held) {
+  if (Object.keys(held).length === 0) rmSync(path, { force: true })
+  else writeFileDurable(path, JSON.stringify(held), 0o600)
 }
 
 /** @param {string} home @param {string} project @returns {Record<string, string>} policy by container id */
-export function heldRestarts(home, project) {
-  const path = file(home, `${project}${RESTARTS}`)
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
-}
+export const heldRestarts = (home, project) => readHeld(file(home, `${project}${RESTARTS}`))
 
 /** @param {string} home @param {string} project @param {Record<string, string>} policies none: they are back in place */
-export function holdRestarts(home, project, policies) {
-  const path = file(home, `${project}${RESTARTS}`)
-  if (Object.keys(policies).length === 0) rmSync(path, { force: true })
-  else writeFileDurable(path, JSON.stringify(policies), 0o600)
-}
+export const holdRestarts = (home, project, policies) => writeHeld(file(home, `${project}${RESTARTS}`), policies)
+
+/** @param {string} home @param {string} project @returns {Record<string, number>} memory and swap in bytes by container id, -1: no limit */
+export const heldSwaps = (home, project) => readHeld(file(home, `${project}${SWAPS}`))
+
+/** @param {string} home @param {string} project @param {Record<string, number>} swaps none: they are back in place */
+export const holdSwaps = (home, project, swaps) => writeHeld(file(home, `${project}${SWAPS}`), swaps)

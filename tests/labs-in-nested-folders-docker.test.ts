@@ -3,9 +3,9 @@
  * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, and after a stop by something else beside a nested lab:
  *
  * - the containers and the volume stay, and no restart or crash of the engine and no `docker start` starts one of them;
- * - while the app's path leads to another folder, no restart or crash of the engine makes, changes or removes anything in it;
+ * - meanwhile the app's path leads to another folder, in which none of that makes, changes or removes anything;
  * - control: after a plain `docker stop`, a restart of the engine starts `always` and `on-failure` again;
- * - the next start through Kovo brings back the same containers, with their policies and data, also what is in an anonymous
+ * - the next start through Kovo brings back the same containers, with their policies, limits and data, also what is in an anonymous
  *   volume or in the container itself;
  * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app;
  * - then a lab in a folder inside this one's may start, which it may not after a plain `docker stop`.
@@ -114,6 +114,8 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   chmodSync(repo, 0o755)
   const project = labProjectName(repo)
   const file = join(repo, '.kovo', 'lab.compose.yml')
+  // The engine that restarts is not allowed to limit memory.
+  const limited = again === null ? { mem_limit: '256m', memswap_limit: '300m' } : {}
   const services = Object.fromEntries(
     Object.entries(POLICIES).map(([name, policy]) => [
       name,
@@ -121,6 +123,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
         ...{ image, restart: policy, stop_grace_period: '0s', ...LOCKED },
         // The second folder is not there: Docker makes it at a start.
         volumes: ['..:/app', '../made:/made', 'data:/data', ...TARGETS.map(one => `/app/${one}`)],
+        ...(name === 'stopped' ? limited : {}),
         ...{ entrypoint: ['node', '-e', APP], environment: { NAME: name } },
       },
     ]),
@@ -131,6 +134,8 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   const neighbour = `${project}-neighbour`
   t.after(async () => {
     await docker(['rm', '-f', neighbour])
+    // A failure can leave the path where it leads elsewhere, and Compose needs the lab file.
+    if (existsSync(`${repo}-before`)) comesBack()
     const down = await compose(['down', '--volumes', '--timeout', '0'])
     // What Docker made in the app's folder may belong to another user.
     const inTop = ['--network', 'none', '-v', `${top}:/top`, '--entrypoint', 'sh', image]
@@ -216,6 +221,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     return (await ask('run', ...flags, '--entrypoint', 'node', image, '-e', count)).split('\n')
   }
 
+  const LIMITS = '{{.HostConfig.Memory}}:{{.HostConfig.MemorySwap}}'
   const kept = () =>
     Promise.all(SERVICES.map(async name => ask('exec', await idOf(name), 'node', '-e', READ_KEPT)))
   /** Another folder is where the app's path leads, until `comesBack`. */
@@ -234,7 +240,8 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   await start()
   assert.deepEqual(await running(), SERVICES)
   const [ids, policies] = [await each('{{.Id}}'), await each(POLICY)]
-  const data = await kept()
+  const [limits, data] = [await each(LIMITS), await kept()]
+  if (again === null) assert.equal(limits['stopped'], '268435456:314572800')
   const idle = ['--entrypoint', 'node', image, '-e', 'setInterval(() => {}, 1000)']
   const alone = [
     '--network',
@@ -315,7 +322,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
       for (const name of SERVICES) {
         const res = await docker(['start', ids[name]])
         assert.notEqual(res.code, 0, `${name} after ${how}`)
-        assert.match(res.stderr, /network kovo:start-this-lab-with-kovo-lab-boot not found/)
+        assert.match(res.stderr, /Memoryswap limit/i)
       }
       const whole = await docker(['compose', '-p', project, 'start'])
       assert.notEqual(whole.code, 0, `compose start after ${how}`)
@@ -325,7 +332,6 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
         await engineRestarts(ends)
         assert.deepEqual(listing(elsewhere), before, `the engine started again after ${how}`)
       }
-    comesBack()
     await ask('restart', '-t', '0', neighbour)
     await delay(1_000)
     assert.deepEqual(await running(), [], how)
@@ -333,6 +339,8 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     // Docker has written down that they did not start.
     if (again !== null) await engineRestarts(again.crash)
     assert.deepEqual([await running(), await starts()], [[], atRest], how)
+    assert.deepEqual(listing(elsewhere), before, `starts by hand after ${how}`)
+    comesBack()
     // Asked last: a lab that may start makes the ones beside it start only through Kovo.
     assert.equal(await innerMayStart(), true, how)
     await start()
@@ -342,6 +350,9 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
       await setPolicies(own)
     }
     assert.deepEqual([await each('{{.Id}}'), await each(POLICY)], [ids, policies])
+    // -1 is no limit too.
+    const now = Object.values<string>(await each(LIMITS)).map(one => one.replace(/^0:-1$/, '0:0'))
+    assert.deepEqual(now, Object.values(limits))
     assert.deepEqual(await kept(), data)
     assert.deepEqual(
       await starts(),
