@@ -1,13 +1,17 @@
+import { redactAllLayers, withoutLayers } from './redact-encoded.ts'
 import {
   type JsonLeafScrub,
   type JsonSubtreeAction,
   MAX_REDACT_INPUT_BYTES,
+  redactCredentialShapes,
   redactForExport,
   redactJsonTree,
   redactSignedUrlQueryParams,
+  type RenderHit,
   secretJsonScrub,
 } from './redact-heuristic.ts'
-import { redactPii, zdrJsonScrub } from './redact-pii.ts'
+import { compileSecretMatcher } from './redact-matcher.ts'
+import { redactPii, redactPiiShapes, zdrJsonScrub } from './redact-pii.ts'
 import type { NamedSecret } from './redact-types.ts'
 
 /**
@@ -108,15 +112,30 @@ export const encodeAroundPlaceholders = (text: string): string =>
     )
     .join('')
 
-/** `owner%40example.com` is an e-mail address too: an encoded run is redacted as the text it stands for. */
+// @syntactic-regex: rfc RFC 3986 §2.1 — a percent-encoded octet
+const ESCAPE = /%[\dA-F]{2}/i
+
+/** `owner%40example.com` is an e-mail address too: an encoded run is redacted as the text it stands for in any layer. */
 function redactEncodedRuns(text: string, policy: RedactionPolicy): string {
-  return text.replace(URL_RUN, run => {
-    // Outside of a form value a `+` is a plus.
-    const decoded = run.includes('%') ? decodeUrlValue(run.replaceAll('+', '%2B')) : run
-    if (decoded === run) return run
-    const shown = redactExportText(decoded, policy)
-    return shown === decoded ? run : encodeAroundPlaceholders(shown)
-  })
+  if (!ESCAPE.test(text)) return text
+  // A secret may hold escapes of its own, as a cookie value does: without them it is found below any number of layers.
+  const bare = policy.secrets
+    .filter(({ value }) => ESCAPE.test(value))
+    .map(({ value, placeholder }) => ({ value: withoutLayers(value), placeholder }))
+  const matchers = [policy.secrets, bare].map(secrets => compileSecretMatcher(secrets))
+  const redactShapes = (view: string, render: RenderHit): string =>
+    splitForRedaction(view)
+      .map(chunk => {
+        const shown = redactCredentialShapes(chunk, render)
+        return redactSignedUrlQueryParams(
+          policy.zdr ? redactPiiShapes(shown, {}, render) : shown,
+          render,
+        )
+      })
+      .join('')
+  return text.replace(URL_RUN, run =>
+    ESCAPE.test(run) ? redactAllLayers(run, matchers, redactShapes) : run,
+  )
 }
 
 /**
