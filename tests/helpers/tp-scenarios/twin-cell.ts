@@ -52,6 +52,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { createKisSaveThread } from '../../../src/server/verify/replay/kis-save-thread.ts'
 import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
 import { provePersonasOfGrant } from '../../../src/server/verify/replay/replay-prove-retest.ts'
 import { carriesInterimArm } from '../kis-interim-arm-identity.ts'
@@ -343,7 +344,9 @@ export async function executeTwinCell(
     signing === 'signed' ? { signingKey: randomBytes(32).toString('hex') } : {},
   )
   const kisStore = memoryKisStore(runId)
-  const taps = liveKernelKisTaps(() => liveKisSink(kisStore, runId), personas)
+  const saves = createKisSaveThread()
+  const kisSink = () => liveKisSink(kisStore, runId)
+  const taps = liveKernelKisTaps({ saves, kisSink, personas, operation: 'captured' })
   let seq = 0
   // The retest seams' ONE brokered hop tail (`sendBrokerProveHop`): fact-log record + attested response view.
   const send = async (actor: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
@@ -387,7 +390,9 @@ export async function executeTwinCell(
       kernelSnapshots: { kind: 'bound', ...taps, onDirectKernelEvaluated: () => undefined },
     })
     prove = await host.runProofScript(variant.proof(recipe))
+    await saves.drain()
   } finally {
+    await saves.close()
     lease.release()
     await broker.closeTransport()
   }

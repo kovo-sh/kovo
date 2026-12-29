@@ -18,7 +18,6 @@ import { registerEvaluatedProduct } from '../src/server/boundary/transport/canar
 import { createKernel } from '../src/server/kernel/index.ts'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import type { KisStoreLike } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
@@ -27,8 +26,7 @@ import {
   oobBoundaryPinCausalRequest,
   type OobBoundaryPinInput,
 } from './helpers/oob-boundary-causal-replay.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const ORIGIN = 'https://app.product.example'
 const A = 2n ** 96n + 12_345n
@@ -150,24 +148,22 @@ function memoryKisStore() {
 }
 
 /** Live wiring: causal request -> kernel -> the run's causal KIS tap -> persisted sanitized capsule. */
-function persistOobCausal(input: OobBoundaryPinInput) {
+async function persistOobCausal(input: OobBoundaryPinInput) {
   const kis = memoryKisStore()
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(kis.store), 'qa-run'),
-    new Map<string, ResolvedPersona>(),
-  )
+  const { taps, settled } = liveKisTapsOver(kis.store)
   const request = oobBoundaryPinCausalRequest(input)
   const v = createKernel().evaluateCausalProof(request)
   taps.onCausalProofEvaluated(request, v)
+  await settled()
   assert.equal(kis.rows.length, 1)
   return { v, row: kis.rows[0]! }
 }
 
-test('E9: every corpus oob_custody pin persists as a causal capsule that replays to the identical verdict', () => {
+test('E9: every corpus oob_custody pin persists as a causal capsule that replays to the identical verdict', async () => {
   assert.ok(PINS.some(p => p.expected.confirmed) && PINS.some(p => !p.expected.confirmed))
   for (const p of PINS) {
     const label = assertOobBoundaryPinCausal(p)
-    const { v, row } = persistOobCausal(structuredClone(p.input))
+    const { v, row } = await persistOobCausal(structuredClone(p.input))
     assert.equal(v.ok, label === 'confirmed', `${p.id}: live causal verdict`)
     assert.doesNotMatch(row.snapshotJson, /hmacKey/, `${p.id}: no key field at rest`)
     const parsed = parseKernelInputSnapshot(row.snapshotJson)
@@ -179,8 +175,8 @@ test('E9: every corpus oob_custody pin persists as a causal capsule that replays
   }
 })
 
-test('E9: a retired legacy oob_custody capsule (kernel input + MAC custody) is refused at parse', () => {
-  const { row } = persistOobCausal(structuredClone(PINS[0]!.input))
+test('E9: a retired legacy oob_custody capsule (kernel input + MAC custody) is refused at parse', async () => {
+  const { row } = await persistOobCausal(structuredClone(PINS[0]!.input))
   const raw = JSON.parse(row.snapshotJson) as Record<string, unknown>
   const { causal: _causal, ...rest } = raw
   const legacy = { ...rest, oracle: 'oob_custody', oobCustody: { macCustody: { verdicts: [] } } }

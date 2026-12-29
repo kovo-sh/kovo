@@ -89,7 +89,7 @@ function memorySeam() {
 }
 
 /** The full persisted bytes (post-CAS snapshot JSON + its distinct externalized bodies) one capsule writes. */
-function persistedBytesOf(input: TenancyCanaryInput): number {
+async function persistedBytesOf(input: TenancyCanaryInput): Promise<number> {
   const scratch = memorySeam()
   const kis = roleWitnessPort.seamKernelSnapshotPort(
     scratch.seam,
@@ -105,6 +105,7 @@ function persistedBytesOf(input: TenancyCanaryInput): number {
     NO_RUN_GRANT_CUSTODY,
     NO_IDENTITIES,
   )
+  await kis.close()
   assert.equal(scratch.rows.length, 1)
   const [row] = scratch.rows
   return row!.exchanges.reduce(
@@ -122,7 +123,7 @@ test('the KIS per-run storage ceiling is the one registered physical budget (512
   )
 })
 
-test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
+test('linkOf names a ceiling clip distinctly from a plain capture gap', async () => {
   const open = memorySeam()
   const roomy = roleWitnessPort.seamKernelSnapshotPort(open.seam, 'run', open.bump, 1024 * 1024)
   assert.equal(roomy.port.kind, 'bound')
@@ -134,6 +135,7 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
     NO_RUN_GRANT_CUSTODY,
     NO_IDENTITIES,
   )
+  await roomy.close()
   assert.equal(roomy.linkage.linkOf('probe-open').kind, 'linked')
   assert.deepEqual(roomy.linkage.linkOf('unseen'), {
     kind: 'uncaptured',
@@ -147,7 +149,7 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
     tight.seam,
     'run',
     tight.bump,
-    persistedBytesOf(tenancyInput('kept')),
+    await persistedBytesOf(tenancyInput('kept')),
   )
   assert.equal(clip.port.kind, 'bound')
   if (clip.port.kind !== 'bound') return
@@ -165,6 +167,7 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
       NO_IDENTITIES,
     )
   }
+  await clip.close()
   assert.equal(tight.rows.length, 1)
   assert.equal(clip.linkage.linkOf('kept').kind, 'linked', 'a pre-clip capsule stays linked')
   assert.deepEqual(clip.linkage.linkOf('clipped'), {
@@ -176,13 +179,13 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   assert.equal(tight.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
 })
 
-test("the run ceiling admits a capsule's externalized bodies before writing: no capsule overshoots it", () => {
+test("the run ceiling admits a capsule's externalized bodies before writing: no capsule overshoots it", async () => {
   // A large distinct externalized body: a compact post-CAS snapshot_json under the 4 MiB per-capsule JSON cap, whose
   // full persisted bytes still exceed the run's remaining budget.
   const big = tenancyInput('big', 'x'.repeat(8 * 1024 * 1024))
   const small = tenancyInput('small')
-  const ceiling = persistedBytesOf(small) + 1024 * 1024
-  assert.ok(persistedBytesOf(big) > ceiling)
+  const ceiling = (await persistedBytesOf(small)) + 1024 * 1024
+  assert.ok((await persistedBytesOf(big)) > ceiling)
   const run = memorySeam()
   const kis = roleWitnessPort.seamKernelSnapshotPort(run.seam, 'run', run.bump, ceiling)
   assert.equal(kis.port.kind, 'bound')
@@ -195,6 +198,7 @@ test("the run ceiling admits a capsule's externalized bodies before writing: no 
       NO_IDENTITIES,
     )
   }
+  await kis.close()
   // The over-budget capsule is refused whole (no row, no body); the run's later capsule that fits still persists.
   assert.equal(run.rows.length, 1)
   assert.equal(run.rows[0]!.exchanges.length, 0)

@@ -23,7 +23,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
-import { DIRECT_TEXT_WORK } from '../src/server/verify/replay/kis-text-work.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
@@ -76,20 +76,20 @@ function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
   })
 }
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
-const tapRejected = (sink: V11KisSink | undefined): void => {
-  const { input, verdict } = rejectedEvaluation()
-  liveKernelKisTaps(() => sink, PERSONAS).onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+const saves = createKisSaveThread()
+/** Taps the evaluation, then waits for its save as every settlement does. */
+const tap = async (sink: V11KisSink | undefined, { input, verdict } = rejectedEvaluation()): Promise<void> => {
+  liveKernelKisTaps({ saves, kisSink: () => sink, personas: PERSONAS, operation: 'captured' })
+    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+  await saves.drain()
 }
 
-test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapshot', () => {
+test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapshot', async () => {
   const store = memoryStore()
   const results: V11KisPersistResult[] = []
   const { input, verdict } = rejectedEvaluation()
   assert.equal(verdict.confirmed, false)
-  liveKernelKisTaps(() => ({
-    store, runId: 'run_kis', opId: 'GET /api/items/:id', texts: DIRECT_TEXT_WORK, onResult: r => results.push(r),
-  }), PERSONAS)
-    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+  await tap({ store, runId: 'run_kis', onResult: r => results.push(r) }, { input, verdict })
 
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!
@@ -98,7 +98,8 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   assert.equal(row.oracle, 'tenancy_canary')
   assert.equal(row.outcome, 'rejected')
   assert.equal(row.reasonCode, verdict.rejectedBy)
-  assert.equal(row.opId, 'GET /api/items/:id')
+  assert.equal(row.opId, 'GET /api/items/n2048', "the tenancy kernel's own operation key")
+  assert.equal(row.opId, verdict.operationKey)
   assert.deepEqual(results, [{ saved: true, oracle: 'tenancy_canary', snapshotId: row.id,
     readBack: { probe: 'prb', parity: { kind: 'match' } } }])
 
@@ -114,8 +115,8 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   assert.equal(judgeRecordedTenancy(hydrateTenancyCanaryInput(snap)).rejectedBy, verdict.rejectedBy)
 })
 
-test('an absent KIS sink makes the live taps inert', () => {
-  assert.doesNotThrow(() => tapRejected(undefined))
+test('an absent KIS sink makes the live taps inert', async () => {
+  await assert.doesNotReject(tap(undefined))
 })
 
 test('KIS persistence is best-effort: a throwing store or callback never throws out of the live tap', async () => {
@@ -123,9 +124,7 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   const broken: KisReadBackStore = {
     insertKernelInputSnapshot() { throw new TypeError('database is locked') }, readKisExchange: () => null,
   }
-  assert.doesNotThrow(() => tapRejected({
-    store: broken, runId: 'run_x', texts: DIRECT_TEXT_WORK, onResult: r => results.push(r),
-  }))
+  await assert.doesNotReject(tap({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
   assert.deepEqual(results, [{ saved: false, oracle: 'tenancy_canary', probe: 'prb',
     reason: 'persist_failed', errorName: 'TypeError' }])
 
@@ -135,10 +134,10 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   process.on('warning', onWarning)
   try {
     const eventLogDown = { ...broken, event() { throw new TypeError('database is locked') } }
-    assert.doesNotThrow(() => tapRejected(liveKisSink(eventLogDown, 'run_x')))
+    await assert.doesNotReject(tap(liveKisSink(eventLogDown, 'run_x')))
     const store = memoryStore()
-    assert.doesNotThrow(() => tapRejected({
-      store, runId: 'run_x', texts: DIRECT_TEXT_WORK, onResult: () => { throw new RangeError('callback bug') },
+    await assert.doesNotReject(tap({
+      store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') },
     }))
     assert.equal(store.rows.length, 1)
     // emitWarning dispatches on the next tick.

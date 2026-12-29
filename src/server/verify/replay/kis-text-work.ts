@@ -80,7 +80,7 @@ interface Known {
 }
 
 /**
- * {@link DIRECT_TEXT_WORK} remembered per source, for the lifetime of its one owner (a run's kernel-snapshot port). It
+ * {@link DIRECT_TEXT_WORK} remembered per source, for the lifetime of its one owner (a run's save thread). It
  * admits values until it holds `maxBytes`, then works new ones from scratch: a run's history is re-read in the same order
  * by every proof, so evicting an old text would only lose the next proof's first hit. Room goes to costly work alone: a
  * trivial text is never held, and a cheap reading never makes the memo hold a source it does not hold already.

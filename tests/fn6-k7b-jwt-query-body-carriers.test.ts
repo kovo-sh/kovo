@@ -23,12 +23,10 @@ import {
 } from '../src/server/kernel/support/jwt-wire-carrier.ts'
 import { createKernel, type JwtOauthBypassCausalRequest } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { isJwtWireCarrier } from '../src/server/verify/replay/kis-causal-jwt.ts'
 import {
   forgedJws,
@@ -213,7 +211,7 @@ describe('C-44 real entrypoint: a forged JWT in the query or body', () => {
 const verdict = (...a: Parameters<typeof slotRequestOf>) => jwtCausalVerdict(slotRequestOf(...a))
 
 /** Settles one request through the production KIS tap, then replays the persisted, sanitized capsule. */
-function settleWithKis(request: JwtOauthBypassCausalRequest) {
+async function settleWithKis(request: JwtOauthBypassCausalRequest) {
   const rows: (KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)[] = []
   const store = {
     insertKernelInputSnapshot(i: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -222,13 +220,14 @@ function settleWithKis(request: JwtOauthBypassCausalRequest) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-k7b'), new Map())
+  const { taps, settled } = liveKisTapsOver(store)
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
     onCounter: () => undefined,
   } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
   const live = evaluateCausalProofWithKis(core, request)
+  await settled()
   const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(rows[0]!))
   assert.ok(snapshot, 'the capsule parses')
   return { live, replayed: evaluateSnapshot(snapshot) }
@@ -265,13 +264,13 @@ for (const [name, s] of [
       })
       assert.equal(v.confirmed, true, JSON.stringify(v))
     })
-    test('live settle == offline KIS replay, the garbage token and the forged one still told apart', () => {
+    test('live settle == offline KIS replay, the garbage token and the forged one still told apart', async () => {
       for (const [request, confirmed] of [
         [slotRequestOf(s), true],
         [slotRequestOf(s, r => void (r.control.status = 404)), false],
         [slotRequestOf(s, undefined, { served: [sha256(FORGED)] }), false],
       ] as const) {
-        const { live, replayed } = settleWithKis(request as JwtOauthBypassCausalRequest)
+        const { live, replayed } = await settleWithKis(request as JwtOauthBypassCausalRequest)
         assert.equal(live.ok, confirmed, JSON.stringify(live))
         assert.equal(replayed?.confirmed, confirmed, JSON.stringify(replayed))
         assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)

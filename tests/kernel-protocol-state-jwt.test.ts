@@ -42,12 +42,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 type PinCase = {
   id: string
@@ -710,8 +708,8 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
   })
 
   for (const pin of readCorpus.causalSealerPins)
-    it(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
-      const { live, row } = settleWithKis(pin.request)
+    it(`${pin.side} ${pin.id}: live settle == offline KIS replay`, async () => {
+      const { live, row } = await settleWithKis(pin.request)
       assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
       if (!live.ok) {
         assert.equal(live.rejectCode, pin.expected.rejectCode)
@@ -727,9 +725,9 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
       assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
     })
 
-  it('a capsule naming an unknown carrier or a malformed private-leaf read is refused whole', () => {
+  it('a capsule naming an unknown carrier or a malformed private-leaf read is refused whole', async () => {
     const json = inlineInsertedSnapshotJson(
-      settleWithKis(readCorpus.causalSealerPins[0]!.request).row,
+      (await settleWithKis(readCorpus.causalSealerPins[0]!.request)).row,
     )
     assert.ok(parseKernelInputSnapshot(json))
     for (const patch of [
@@ -753,7 +751,7 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
 })
 
 /** Settles one request live through the production KIS tap; returns the verdict and the persisted capsule. */
-function settleWithKis(request: ArmedJwt) {
+async function settleWithKis(request: ArmedJwt) {
   const rows: Array<KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>> = []
   const store = {
     insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -762,16 +760,14 @@ function settleWithKis(request: ArmedJwt) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'run-jwt-read'),
-    new Map(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
     onCounter: () => undefined,
   } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
   const live = evaluateCausalProofWithKis(core, request)
+  await settled()
   assert.equal(rows.length, 1, 'every settlement persists one capsule')
   return { live, row: rows[0]! }
 }

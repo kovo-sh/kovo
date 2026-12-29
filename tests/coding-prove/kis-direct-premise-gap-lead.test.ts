@@ -145,10 +145,10 @@ describe('a codec-less kernel rejection and its review lead', () => {
       const runId = rt.cell.run.id
       const kis = seamKernelSnapshotPort(rt.cell.seam, runId, bump, 1024 * 1024)
       assert.ok(kis.port.kind === 'bound')
-      const sealed = (reasonCode: string): boolean => {
+      const sealed = async (reasonCode: string): Promise<boolean> => {
         const probe = `probe-${reasonCode}`
         if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe])
-        kis.captureHostGap({
+        await kis.captureHostGap({
           oracle: 'protocol_state',
           reasonCode,
           reason: reasonCode,
@@ -184,7 +184,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
         'authority_twin_mass_assign_after_readback_echo',
         'an_unregistered_code',
       ])
-        assert.equal(sealed(code), true, code)
+        assert.equal(await sealed(code), true, code)
       assert.equal(counts.get('kis.kernel_direct.captured'), 8)
       assert.equal(counts.get('kis.host_gap.kernel_sealed'), 8)
       assert.equal(counts.get('kis.host_gap.captured'), undefined)

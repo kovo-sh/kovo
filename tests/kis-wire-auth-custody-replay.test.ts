@@ -13,7 +13,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
   runGrantIsolationCustodyOf,
   type RunGrantIsolationCustody,
@@ -34,9 +33,8 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -98,7 +96,7 @@ function tenancyInput(): TenancyCanaryInput {
 }
 
 /** The live tenancy tap (the one production KIS wiring) into an in-memory store: the persisted rows, read back. */
-function persistLive(custody: RunGrantIsolationCustody) {
+async function persistLive(custody: RunGrantIsolationCustody) {
   const rows: { snapshotJson: string; inline: string }[] = []
   const store: KisStoreLike & { event(): void } = {
     insertKernelInputSnapshot: row => {
@@ -107,12 +105,10 @@ function persistLive(custody: RunGrantIsolationCustody) {
     },
     event: () => undefined,
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'qa-run'),
-    new Map<string, ResolvedPersona>(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const input = tenancyInput()
   taps.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), custody, new Map())
+  await settled()
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!.inline)
   assert.ok(parsed, 'the persisted capsule reads back')
@@ -149,8 +145,8 @@ describe('KIS run-grant custody codec (PGI E5)', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(encodeCustodyPlane(LIVE_CUSTODY))), ENCODED)
   })
 
-  it('round-trips the live custody through the live tap, sanitize and kis-cas/v3 persistence', () => {
-    const { parsed, row } = persistLive(LIVE_CUSTODY)
+  it('round-trips the live custody through the live tap, sanitize and kis-cas/v3 persistence', async () => {
+    const { parsed, row } = await persistLive(LIVE_CUSTODY)
     assert.equal(parsed.schemaVersion, KIS_SCHEMA_VERSION)
     assert.deepEqual(parsed.runGrantCustody, ENCODED)
     const read = decodeCustodyPlane(parsed as unknown as Record<string, unknown>)
@@ -168,9 +164,9 @@ describe('KIS run-grant custody codec (PGI E5)', () => {
     assert.match(row.snapshotJson, /runGrantCustody/)
   })
 
-  it('round-trips an unattested pair (no bound fact log) without minting an attestation', () => {
+  it('round-trips an unattested pair (no bound fact log) without minting an attestation', async () => {
     const custody = runGrantIsolationCustodyOf(undefined, 'org-b:member')
-    const { parsed } = persistLive(custody)
+    const { parsed } = await persistLive(custody)
     assert.deepEqual(parsed.runGrantCustody, {
       wireAuthCustody: { kind: 'unattested', reason: 'fact_log_unbound' },
       proberIdentity: { kind: 'unattested', persona: 'org-b:member', reason: 'host_unattested' },

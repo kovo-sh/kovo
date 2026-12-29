@@ -132,7 +132,7 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
   const { outcome, probeExchangeId, hostGap } = decisive
   assert.equal(outcome.confirmed, false, 'Tier 1 never confirms an unarmed round')
   assert.ok(hostGap, `${outcome.reasonCode}: ${outcome.hint}`)
-  kis.captureHostGap(hostGap)
+  await kis.captureHostGap(hostGap)
   const [snapshot] = kept
   assert.ok(snapshot && kept.length === 1)
   assert.equal(kis.linkage.linkOf(probeExchangeId).kind, 'linked', 'the verdict links its capsule')

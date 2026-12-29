@@ -206,7 +206,11 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
  * A post-cutover run DB written by the REAL live producers (`seamKernelSnapshotPort` KIS tap + `reportSeamVerdict`):
  * one kernel-evaluated settlement per attempt plus one pre-kernel (unroutable) rejection.
  */
-function linkedFixture(root: string, cell: string, attempts: readonly boolean[]): string {
+async function linkedFixture(
+  root: string,
+  cell: string,
+  attempts: readonly boolean[],
+): Promise<string> {
   const path = join(root, cell, 'data', 'kovo.sqlite')
   mkdirSync(dirname(path), { recursive: true })
   using db = new DatabaseSync(path)
@@ -226,6 +230,7 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
     const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
     kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+    await kis.saved()
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -438,7 +443,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     assert.deepEqual(readFileSync(path), baseline)
   })
 
-  test('the universal KIS tap is write-only: kernel verdicts never change and each capsule links its probe', () => {
+  test('the universal KIS tap is write-only: kernel verdicts never change and each capsule links its probe', async () => {
     using live = liveSeam(() => {})
     const { seam, counters } = live
     const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
@@ -450,6 +455,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
       kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+      await kis.saved()
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
         judgeRecordedTenancy(input),
@@ -482,6 +488,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
     sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY, new Map())
+    await sizing.close()
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
@@ -496,6 +503,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
       assert.deepEqual(verdict, before)
     }
+    await clip.close()
     assert.equal(clippedRun.rows().length, 1)
     assert.equal(clip.linkage.linkOf('kept').kind, 'linked')
     assert.deepEqual(clip.linkage.linkOf('clipped-1'), {
@@ -533,8 +541,8 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
 
     // Offline: a forged confirmed pre-kernel linkage (either verdict field) fails the replay closed.
     const root = scratch(t)
-    linkedFixture(root, 'wave/books', [true])
-    const twin = linkedFixture(root, 'wave/books-clean-twin', [false])
+    await linkedFixture(root, 'wave/books', [true])
+    const twin = await linkedFixture(root, 'wave/books-clean-twin', [false])
     {
       using db = new DatabaseSync(twin)
       const linkage = { kind: 'pre_kernel_reject', stage: 'oracle_unroutable' }
@@ -556,17 +564,17 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       using db = new DatabaseSync(fixture(historical, cell, [[false, false]]))
       recordFinalSettlement(db, false)
     }
-    const linkedCorpus = (root: string) => {
-      linkedFixture(root, 'wave/books', [true, false])
-      return linkedFixture(root, 'wave/books-clean-twin', [false])
+    const linkedCorpus = async (root: string) => {
+      await linkedFixture(root, 'wave/books', [true, false])
+      return await linkedFixture(root, 'wave/books-clean-twin', [false])
     }
     const linked = scratch(t)
-    linkedCorpus(linked)
+    await linkedCorpus(linked)
     // A post-cutover settlement that lost its linkage record: its own copy of the linked corpus, so all three replays
     // read disjoint fixtures and run concurrently.
     const tornRoot = scratch(t)
     {
-      using db = new DatabaseSync(linkedCorpus(tornRoot))
+      using db = new DatabaseSync(await linkedCorpus(tornRoot))
       db.exec(
         `DELETE FROM events WHERE id = (SELECT MIN(id) FROM events WHERE kind = 'v9.option7.verify_result_linkage')`,
       )
@@ -604,14 +612,14 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
 
   test('local worker_threads replay is byte-identical to serial replay', async t => {
     const root = scratch(t)
-    linkedFixture(root, 'wave/books', [true, false, true])
-    linkedFixture(root, 'wave/books-clean-twin', [false, false])
+    await linkedFixture(root, 'wave/books', [true, false, true])
+    await linkedFixture(root, 'wave/books-clean-twin', [false, false])
     fixture(root, 'wave/docs', [
       [false, true],
       [true, false],
     ])
     fixture(root, 'wave/docs-clean-twin', [[false, false]])
-    linkedFixture(root, 'wave/notes', [false])
+    await linkedFixture(root, 'wave/notes', [false])
     const parallelArgs = [
       '--permission',
       '--allow-fs-read=*',

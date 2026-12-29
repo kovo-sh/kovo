@@ -361,7 +361,7 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
       throw new Error('the KIS tap never persists a swarm lead')
     },
   }
-  const { port, captureHostGap } = seamKernelSnapshotPort(
+  const { port, captureHostGap, saved } = seamKernelSnapshotPort(
     createTestExecutionSeam({ storage, swarmRuntime }),
     LOOPBACK_RUN_ID,
     () => undefined,
@@ -372,7 +372,8 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
     input: ProofScriptInput,
   ): Promise<ProofScriptOutcome> => {
     const { outcome, hostGap } = await host.runProofScriptDecisive(input)
-    if (hostGap !== null) captureHostGap(hostGap)
+    await saved()
+    if (hostGap !== null) await captureHostGap(hostGap)
     return outcome
   }
   const read = (row: LoopbackKisRow): KernelInputSnapshotV1 | null => {
@@ -382,6 +383,8 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   return {
     port,
     prove,
+    /** Every kernel evaluation of a host driven without `prove` is in `rows` once this resolves. */
+    saved,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
     read,
