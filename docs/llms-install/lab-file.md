@@ -115,10 +115,10 @@ again, so mount test data and seed scripts (`./seed.sql:/seed.sql:ro`) instead o
 Use the database the app itself uses: any that runs in a container starts in a lab. Use a fresh database with made-up data, never a
 copy of a real one.
 
-| Database | In a lab | What a scan can prove | Private copy for a scan |
-|---|---|---|---|
-| Postgres, MySQL, MariaDB, SQLite | yes | what the app's answers show | not in a lab of `kovo lab boot` |
-| MongoDB, Firestore, Elasticsearch and any other | yes, when it runs in a container | what the app's answers show | no |
+| Database                                        | In a lab                         | What a scan can prove       | Private copy for a scan         |
+| ----------------------------------------------- | -------------------------------- | --------------------------- | ------------------------------- |
+| Postgres, MySQL, MariaDB, SQLite                | yes                              | what the app's answers show | not in a lab of `kovo lab boot` |
+| MongoDB, Firestore, Elasticsearch and any other | yes, when it runs in a container | what the app's answers show | no                              |
 
 So a scan works on the lab's own data, whichever database it is. It can prove that one account reads, changes or deletes what belongs to
 another when the app's answers show it. It cannot prove a change that only the database shows. Do not swap the app's
@@ -132,7 +132,8 @@ for their own setup that only the container itself reaches, so ask over the netw
 services:
   db:
     image: mysql:8.4
-    environment: { MYSQL_ROOT_PASSWORD: lab, MYSQL_DATABASE: app, MYSQL_USER: app, MYSQL_PASSWORD: lab }
+    environment:
+      { MYSQL_ROOT_PASSWORD: lab, MYSQL_DATABASE: app, MYSQL_USER: app, MYSQL_PASSWORD: lab }
     healthcheck:
       test: ['CMD-SHELL', 'mysql -h 127.0.0.1 -u app -plab -e "SELECT 1" app']
       interval: 2s
@@ -149,7 +150,11 @@ services:
   db:
     image: mongo:7
     healthcheck:
-      test: ['CMD-SHELL', 'mongosh "mongodb://$$HOSTNAME:27017" --quiet --eval "db.runCommand({ ping: 1 })"']
+      test:
+        [
+          'CMD-SHELL',
+          'mongosh "mongodb://$$HOSTNAME:27017" --quiet --eval "db.runCommand({ ping: 1 })"',
+        ]
       interval: 2s
       retries: 60
     volumes: ['db-data:/data/db']
@@ -170,7 +175,8 @@ services:
   db:
     image: postgres:16
     environment: { POSTGRES_PASSWORD: lab }
-    healthcheck: { test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres'], interval: 2s, retries: 30 }
+    healthcheck:
+      { test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres'], interval: 2s, retries: 30 }
   seed:
     build: ..
     command: ['npm', 'run', 'db:seed'] # the app's own seed command
