@@ -18,7 +18,7 @@ import {
   forkBranchFactor,
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 
@@ -31,7 +31,6 @@ function rootHarness() {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -42,7 +41,7 @@ function rootHarness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 1,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),

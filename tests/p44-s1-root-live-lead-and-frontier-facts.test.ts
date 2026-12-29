@@ -27,7 +27,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
@@ -164,7 +164,6 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     stopWorker: () => 'not_running',
     activeChildren: () => running.size,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -175,7 +174,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 1,
     counter: name => void counters.push(name),

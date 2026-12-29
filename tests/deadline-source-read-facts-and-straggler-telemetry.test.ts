@@ -30,7 +30,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -154,7 +154,6 @@ function rootHarness(activeChildren: () => number) {
     stopWorker: () => 'not_running',
     activeChildren,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -165,7 +164,7 @@ function rootHarness(activeChildren: () => number) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 0.5,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),

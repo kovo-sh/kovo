@@ -39,7 +39,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -68,7 +68,6 @@ function orchestrator(f: Facts) {
     stopWorker: () => 'not_running',
     activeChildren: () => f.activeChildren ?? 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
@@ -79,7 +78,7 @@ function orchestrator(f: Facts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     refusedWrites: () => f.refused ?? refused(3),
     anchoredDirs: () => f.anchoredDirs ?? ['src/'],
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/']) }),
