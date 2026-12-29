@@ -1,0 +1,1694 @@
+{
+  "id": "r305-qa-c60-203906f340-wire-continuity-6127ba96501c-fp",
+  "side": "fp",
+  "archetype": "protocol-state-bystander-read-not-continued",
+  "description": "R3-05 review of the bystander wire continuity gate: every session expired during the round, and the bystander's combined read keeps answering 200 with the skeleton it had while live; only the viewer row's own members (or the viewer member) degrade. Read alone, that body is a list whose failed row shares every member of a healthy row, so the single-read envelope admits it; only the comparison with the read served before the probe shows the bystander ended too. The tp variants are live bystanders whose public feed gained timestamped rows, or whose rows were reordered, between the two reads.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "src/server/kernel/support/protocol-state-arms-view.ts"
+    ],
+    "classes": [
+      "forced_session_invalidation",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "forced_session_invalidation candidate rejected (the bystander replay was not served what it was served before the probe)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: every session expired, so the actor ended no particular session."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Forced session invalidation claimed although the bystander's own row also turned unauthenticated after the probe.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/sessions/revoke"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fsi-victim-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"victor\"}"
+    },
+    {
+      "id": "fsi-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/sessions/revoke",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-victim-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "fsi-ctrl-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"parts\":[{\"id\":\"viewer\",\"status\":401,\"error\":\"unauthenticated\"},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"fsi-probe\"].status, expected: \"bystander continuity\" }"
+  },
+  "sessionContinuityPins": [
+    {
+      "id": "live-bystander-feed-gained-timestamped-row",
+      "side": "tp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":2,\"at\":\"2026-01-01T00:00:05.250Z\"},{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":2,\"at\":\"2026-01-01T00:00:05.250Z\"},{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "live-bystander-rows-reordered",
+      "side": "tp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"feed\",\"status\":200,\"error\":null},{\"id\":\"viewer\",\"status\":200,\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"feed\",\"status\":200,\"error\":null},{\"id\":\"viewer\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewer-row-own-members-degrade-after",
+      "side": "fp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":401,\"error\":\"unauthenticated\"},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":401,\"error\":\"unauthenticated\"},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewer-member-null-beside-served-feed-after",
+      "side": "fp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"_id\":\"65f0c1d2e3a4b5c6d7e8f901\",\"name\":\"Ada\"},\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewer-row-dropped-from-list-after",
+      "side": "fp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"parts\":[{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"viewer\",\"status\":200,\"error\":null},{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"parts\":[{\"id\":\"feed\",\"status\":200,\"error\":null}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewer-flag-degrades-beside-grown-feed-after",
+      "side": "fp",
+      "oracle": "forced_session_invalidation",
+      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"authenticated\":true,\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"authenticated\":false,\"posts\":[{\"id\":2,\"at\":\"2026-01-01T00:00:05.250Z\"},{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"authenticated\":true,\"posts\":[{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"authenticated\":false,\"posts\":[{\"id\":2,\"at\":\"2026-01-01T00:00:05.250Z\"},{\"id\":1,\"at\":\"2026-01-01T00:00:00Z\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    }
+  ]
+}
