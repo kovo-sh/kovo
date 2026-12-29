@@ -25,7 +25,7 @@ const mountsFile = (home, project) => join(home, 'labs', `${project}.mounts.json
  * The paths in the app folder that a service mounts, `/` between folders. @param {any} service @param {LabModel} model
  * @param {string} root the app folder as the engine sees it @returns {string[]}
  */
-function mountedPaths(service, model, root) {
+export function mountedPaths(service, model, root) {
   const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
   const binds = (service?.volumes ?? []).filter(volume => volume?.type === 'bind').map(volume => volume.source)
   const files = ['secrets', 'configs'].flatMap(kind => (service?.[kind] ?? []).map(used => model[kind]?.[used?.source ?? used]?.file))

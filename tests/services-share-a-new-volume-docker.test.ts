@@ -133,6 +133,7 @@ async function lab(t: TestContext, services: Record<string, object>, gated = fal
         ...{ attempt, engine, lab: seen, override, model },
         boot: { project, before: await containerStops(engine, project) },
         ...{ deadline: Date.now() + 120_000, recreate: false, seeded: new Set() },
+        place: { root: dir, hostRoot: dir },
       },
     )
   }

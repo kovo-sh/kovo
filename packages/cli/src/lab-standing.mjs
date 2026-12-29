@@ -5,8 +5,8 @@
 //   made of   nothing changed since: the files of the app folder with `.kovo/` in it, the options and the Kovo version
 //   runs      every container is as healthy as it was then, and the app answers Kovo, asked at that moment and never taken
 //             from the record
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
 import { peekJob } from './background-job.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { appFiles, filesHash } from './lab-app-files.mjs'
@@ -14,7 +14,7 @@ import { readyServices } from './lab-boot.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
-import { savedLabEntry, saveLabEntry } from './lab-state.mjs'
+import { savedLabEntry, saveLabEntry, standingFile } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import { labJobName } from './setup-job-poll.mjs'
@@ -27,9 +27,6 @@ import { CLI_VERSION, installSource } from './version.mjs'
  *   `manifest`, `buildHosts`: `.kovo/lab.json`, whose build hosts Kovo itself adds while a start runs
  * @typedef {{ madeOf: MadeOf, entry: string, result: ReadyLab }} Standing `entry`: the saved choice of service and port
  */
-
-/** @param {string} home @param {string} project */
-const standingFile = (home, project) => join(home, 'labs', `${project}.standing.json`)
 
 /**
  * What a start of this lab is made of now. Call it once Kovo's own writes to `.kovo/` are done, before the engine reads the files.
@@ -47,9 +44,6 @@ export function labMadeOf(ctx, { repo, composeFile }) {
     buildHosts: JSON.stringify(buildHosts),
   }
 }
-
-/** A start begins: whatever stood before is no answer any more. @param {string} home @param {string} repo */
-export const forgetStanding = (home, repo) => rmSync(standingFile(home, labProjectName(repo)), { force: true })
 
 /** @param {string} home @param {string} project */
 const entryNow = (home, project) => JSON.stringify(savedLabEntry(home, project))

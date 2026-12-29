@@ -563,6 +563,7 @@ async function failedUp(t, service, limits, stderr) {
     override: '',
     lab: async () => ok(),
     up: await failedUpAnswer(stderr, 'p', model),
+    saved: null,
     boot: { project: 'p', before: { kind: 'known', rows: [] } },
     secrets: { lab: [], clerk: [], clerkFrom: '' },
     signIn: { kind: 'off' },
