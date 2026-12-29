@@ -194,11 +194,12 @@ const ELSEWHERE = {
 
 for (const [name, [options, why]] of Object.entries(ELSEWHERE)) {
   test(`${name}: the user runs the line in a terminal`, async t => {
-    const { line, text, p } = await setupAnswer(t, options)
+    const { line, text, home, p } = await setupAnswer(t, options)
     assert.equal(line.kind, 'user_in_terminal')
     assert.equal(line.command, `sudo sh ${p.enableScript}`)
     assert.match(line.why, why)
-    assert.doesNotMatch(text, /pkexec|coding agent starts/)
+    // The random name of the home can spell the word.
+    assert.doesNotMatch(text.replaceAll(home, '~'), /pkexec|coding agent starts/)
   })
 }
 

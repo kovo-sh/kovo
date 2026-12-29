@@ -20,6 +20,8 @@
  *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
  *     cancelled shard, a truncated run, a fast run that died without its summary or undispatched tail batches never
  *     lands (fail closed: those files never reached a verdict).
+ *   - mayLandRedGate(): can that verdict still be `attributed`, read from the log and the ledger alone (no member is
+ *     looked at)? While it can, merge-batch keeps the checks started beside the red gate running.
  *   - testReachIn(): the reach both merge-batch's blame ejection and this module read.
  *   - defaultFlakeAttributionIo(): git diffs against the gate base + the host checkout's kernel manifest.
  */
@@ -252,12 +254,13 @@ export type GateFlakeVerdict =
   | { readonly kind: 'attributed'; readonly tests: readonly UnreachableFlake[] }
   | { readonly kind: 'keep'; readonly reason: string }
 
-/** A failed gate's log against its members: `attributed` only when every failing test is `flaky_unreachable`. */
-export function attributeGateFailure(
+type Keep = Extract<GateFlakeVerdict, { readonly kind: 'keep' }>
+
+/** The part of `attributeGateFailure` no member decides: the failing test files, every one an open-FLAKY test. */
+function openFlakyFailure(
   log: string,
-  members: readonly AttributionMember[],
-  io: FlakeAttributionIo,
-): GateFlakeVerdict {
+  io: Pick<FlakeAttributionIo, 'openFlakyTests' | 'isKernelTest'>,
+): Keep | { readonly kind: 'open_flaky'; readonly files: readonly string[] } {
   const files = failingTestFilesFromGateLog(log)
   if (!files.length) return { kind: 'keep', reason: 'the gate log names no failing test file' }
   const phases = nonTestGatePhases(log)
@@ -267,6 +270,42 @@ export function attributeGateFailure(
     return { kind: 'keep', reason: `failure(s) no test file names: ${unnamed.join(' | ')}` }
   const gap = gateCoverageGap(log)
   if (gap) return { kind: 'keep', reason: `incomplete gate coverage: ${gap}` }
+  try {
+    const open = io.openFlakyTests()
+    for (const test of files) {
+      const kind = io.isKernelTest(test) ? 'kernel_test' : open.has(test) ? null : 'not_open_flaky'
+      if (kind) return { kind: 'keep', reason: `${test}: ${describeAttribution({ kind })}` }
+    }
+  } catch (err) {
+    return { kind: 'keep', reason: `attribution failed: ${(err as Error).message}` }
+  }
+  return { kind: 'open_flaky', files }
+}
+
+/** False: the red gate with this log is never landed as FLAKY_UNREACHABLE, whoever its members are. */
+export function mayLandRedGate(
+  logPath: string,
+  o: { readonly stateDir: string; readonly isKernelTest: (file: string) => boolean },
+): boolean {
+  let log: string
+  try {
+    log = readFileSync(logPath, 'utf8')
+  } catch {
+    return false // attributeUnreachable reads the same log and lands nothing without it
+  }
+  const io = { openFlakyTests: () => openFlakyTests(o.stateDir), isKernelTest: o.isKernelTest }
+  return openFlakyFailure(log, io).kind === 'open_flaky'
+}
+
+/** A failed gate's log against its members: `attributed` only when every failing test is `flaky_unreachable`. */
+export function attributeGateFailure(
+  log: string,
+  members: readonly AttributionMember[],
+  io: FlakeAttributionIo,
+): GateFlakeVerdict {
+  const red = openFlakyFailure(log, io)
+  if (red.kind === 'keep') return red
+  const { files } = red
   let verdicts: Map<string, TestAttribution>
   try {
     verdicts = attributeTests(files, members, io)

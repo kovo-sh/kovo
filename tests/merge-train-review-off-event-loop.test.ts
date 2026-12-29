@@ -53,7 +53,8 @@ function stubCli(t: TestContext, body: string) {
   writeFileSync(cli, body)
   return cli
 }
-const review = (cli: string) => reviewRangeInChild({ worktree: '/wt', base: 'base', cli })
+const review = (cli: string) =>
+  reviewRangeInChild({ worktree: '/wt', base: 'base', cli, stop: null })
 
 function captureStderr(t: TestContext) {
   const lines: string[] = []
@@ -223,7 +224,7 @@ test('a landing-tip review awaits the child on its own worktree, never one share
   })
   const tip = f.sha('main')
   const [a, b] = await Promise.all(
-    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go())),
+    ['x', 'y'].map(ref => run(tip, tip, [ref], (_phase, go) => go(), null)),
   )
   assert.deepEqual([a!.kr, b!.kr], [PASS, PASS])
   assert.equal(spawnSync('ls', [seen], { encoding: 'utf8' }).stdout.trim().split('\n').length, 2)

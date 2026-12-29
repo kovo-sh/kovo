@@ -123,6 +123,7 @@ export function createLandGroup(
     }
     if (res.baseSha !== state.base) {
       // base moved since this tip was built: re-merge + re-gate (never land an ungated tree)
+      await res.checks?.stop()
       if (!external) return solve(res.group, externalRetries, regateOf(res, 'own_sibling')) // our own sibling landing
       if (externalRetries <= 0) {
         for (const b of res.group)
@@ -141,7 +142,7 @@ export function createLandGroup(
     // The checks started beside the gate count only for this exact (base, tip, members); a reused speculative tip or a
     // failed pre-start re-runs them here. The kernel review verdict is consulted first.
     const { kr, lc } = await timing.timeAsync(rec, 'post_gate', async () => {
-      const pre = await res.checks
+      const pre = await res.checks?.settled
       const same =
         pre && pre.baseSha === res.baseSha && pre.tip === res.tip && pre.refs === branches.join(',')
       return same ? pre : postGateChecks(res.baseSha, res.tip, branches, rec)

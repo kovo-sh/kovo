@@ -100,7 +100,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       force: flags.force ?? false,
     })
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
-    const anew = flags.force || task.learnBuildHosts || (await offSinceDown(ctx))
+    const anew = flags.force || task.learnBuildHosts || (await offSinceDown(ctx, home))
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null

@@ -594,6 +594,10 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   installHangupAsTerm() // remote-exec: SIGHUP runs the SIGTERM remote rescue instead of dying mid-job
+  // A cancelled caller often dies with its whole group, and with it the reader of this output: a broken pipe must not
+  // end this process before the rescue has ended the remote job.
+  for (const out of [process.stdout, process.stderr])
+    out.on('error', (err) => { if (err.code !== 'EPIPE') throw err })
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`[pool-scheduler] fatal: ${err?.stack ?? err} (no verdict; exit ${INFRA_FAULT_EXIT})\n`)
     process.exitCode = INFRA_FAULT_EXIT

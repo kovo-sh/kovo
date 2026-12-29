@@ -271,6 +271,8 @@ export interface Tier2JudgedSummary {
   readonly actorIdentityCount: number
   /** Owner identity reads shown, summed over every case file built. */
   readonly ownerIdentityCount: number
+  /** Grants only a round's window tied to its probe, shown to a reviewer. */
+  readonly suspectedGrantCount: number
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
@@ -314,6 +316,7 @@ export type BriefedCase = ReviewPacket & {
     readonly denials: number
     readonly identityReads: number
     readonly ownerReads: number
+    readonly suspectedGrants: number
   }
   readonly effect: SealedEffectCase['effect']
   readonly bearing: SealedEffectCase['bearing']
@@ -642,6 +645,7 @@ export async function runTier2JudgedPass(
     observedDenialCount: briefed.reduce((n, c) => n + c.shown.denials, 0),
     actorIdentityCount: briefed.reduce((n, c) => n + c.shown.identityReads, 0),
     ownerIdentityCount: briefed.reduce((n, c) => n + c.shown.ownerReads, 0),
+    suspectedGrantCount: briefed.reduce((n, c) => n + c.shown.suspectedGrants, 0),
     peakSandboxes: burst.peakInFlight,
     burst,
     spanClaims: {

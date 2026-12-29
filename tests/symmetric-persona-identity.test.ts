@@ -352,7 +352,7 @@ describe('4. the claim check keeps who a party is', () => {
     timeline: [...probe.timeline, { ...prior, response: text(chars) }],
   })
   const fitted = (probe: SpanClaimProbe) => {
-    const fit = fitProbe(probe, 0)
+    const fit = fitProbe(probe, 0, [])
     assert.ok(fit.kind === 'bodies_cut')
     return { notice: fit.notice.join(' '), shown: JSON.parse(fit.json) as SpanClaimProbe }
   }

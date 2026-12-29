@@ -18,9 +18,7 @@
  * settles on its own judge (`../disclosure-settlement.ts`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
-import type { BoundKernel } from '../../../../kernel/index.ts'
 import type {
   MembershipArms,
   MembershipPair,
@@ -61,13 +59,17 @@ import {
 } from '../../prove-terminal-evidence.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { type FieldScopeClaimGapFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
+import { withSettledProbe } from '../../prove-receipt-probe.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
 import { roundMembershipDecoys } from '../../prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from '../../oracle-spec-registry.ts'
+import {
+  captureFieldScopeSnapshot,
+  fieldScopeKernelInputOf,
+  type KisFieldScopeInput,
+} from '../../../replay/kis-field-scope-capsule.ts'
 import { settlePreparedDisclosure, type PreparedDisclosure } from '../disclosure-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
-
-type FieldScopeInput = Parameters<BoundKernel['evaluateFieldScopeRls']>[0]
 
 /**
  * A round's reading before the kernel: already settled (a host gap), or armed on the exchange whose anonymous replay
@@ -96,14 +98,30 @@ function settleFieldScope(ctx: ProjectorSettlementContext): RoundExecutionResult
   return round.kind === 'settled' ? round.result : round.judge()
 }
 
-/** The kernel's verdict on the round's sealed fact graph and claim (no KIS codec: accounted for by the round's probe). */
-function judgeFieldScope(core: ProveHostCore, state: RoundState, input: FieldScopeInput) {
-  const probe = roundProbeOf(state)
+/**
+ * The kernel's verdict on the round's facts and claim, captured whichever way it went under the exchange that verdict is
+ * attributed to: a confirmation's is the arm the kernel judged (`witness`, stamped on its receipt), a rejection's the
+ * round's probe.
+ */
+function judgeFieldScope(
+  core: ProveHostCore,
+  state: RoundState,
+  round: KisFieldScopeInput,
+  witness: RecordedProveExchange,
+) {
+  const probeOf = (confirmed: boolean): RecordedProveExchange =>
+    confirmed ? witness : (roundProbeOf(state) ?? witness)
   return judgeKernelWithKis(core, {
     family: ORACLE,
-    evaluate: () => core.kernel.evaluateFieldScopeRls(input),
+    evaluate: () => core.kernel.evaluateFieldScopeRls(fieldScopeKernelInputOf(round)),
     veto: () => null,
-    capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+    capture: ({ verdict }) => ({
+      kind: 'codec',
+      seal: snapshots =>
+        snapshots.onProjectorSettled(
+          captureFieldScopeSnapshot(round, verdict, probeOf(verdict.confirmed).exchangeId),
+        ),
+    }),
   }).verdict
 }
 
@@ -339,19 +357,16 @@ function membershipRoundOf(
     { ...decoys[1]!.pair, objectId: objectIds[1] },
   ]
   const judge = (): RoundExecutionResult => {
-    const graph = buildEvidenceFactGraph({
+    const round = {
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [m1, m2].map((mint, i) => ({
         ...mint,
         tenant: mint.persona ? personaInfoOf(core, mint.persona).tenant : null,
         objectId: objectIds[i]!,
       })),
-    })
-    const verdict = judgeFieldScope(core, state, {
-      graph,
       claim: {
         witness: {
-          kind: 'membership',
+          kind: 'membership' as const,
           pairs,
           arms: {
             b0: b0.exchangeId,
@@ -363,7 +378,8 @@ function membershipRoundOf(
           },
         },
       },
-    })
+    }
+    const verdict = judgeFieldScope(core, state, round, t1)
     const resolvedPath = normalizePathTemplate(t1.path)
     if (!verdict.confirmed)
       return rejectedSettlement(
@@ -372,7 +388,7 @@ function membershipRoundOf(
         verdict.reason,
         ORACLE,
       )
-    return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
+    const settledRound = confirmedSettlement(verdict, resolvedPath, 'confirmed', {
       oracle: verdict.oracleId,
       mechanism: verdict.mechanism,
       vulnClass: resolveOracleRoute(ORACLE)?.kernelVulnClass,
@@ -383,6 +399,7 @@ function membershipRoundOf(
         ...[b0, t1, f1, f2, t2, b1].map(ex => ex.exchangeId),
       ],
     })
+    return withSettledProbe(settledRound, t1.exchangeId)
   }
   return { kind: 'armed', anonProbe: t1, judge }
 }
@@ -531,7 +548,7 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
   const { mint } = selection
 
   const judge = (): RoundExecutionResult => {
-    const graph = buildEvidenceFactGraph({
+    const round = {
       exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
       mintedCanaries: [
         {
@@ -540,9 +557,6 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
           objectId: claim.objectId,
         },
       ],
-    })
-    const verdict = judgeFieldScope(core, state, {
-      graph,
       claim: {
         canary: mint.value,
         objectId: claim.objectId,
@@ -550,7 +564,8 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
         privilegedExchangeId: priv.exchangeId,
         witnessExchangeId: probe.exchangeId,
       },
-    })
+    }
+    const verdict = judgeFieldScope(core, state, round, probe)
     const resolvedPath = normalizePathTemplate(probe.path)
     if (!verdict.confirmed)
       return withRejectFacts(

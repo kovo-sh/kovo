@@ -36,6 +36,7 @@ import {
   type CredentialAnswer,
   type KnownPlace,
   learnPlace,
+  mayAskAfter,
   ridesAt,
 } from '../auth/credential-place.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
@@ -415,7 +416,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   ): Promise<boolean> {
     const { credentialPlace: sent, personaHandle, personaHeaders, url, signal } = s
     const persona = grant.personas?.get(personaHandle ?? '')
-    const asks = sent !== null && sent.from !== 'page' && options.credentialPlace === undefined
+    const asks = sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
     if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
     if (options.raceBurst || req.forkDial || req.pinnedJarSnapshot || req.hostCookieSlotSwap)
       return false

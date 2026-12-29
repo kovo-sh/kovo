@@ -141,7 +141,10 @@ export function createSettleRed(d: {
       ? null
       : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath, typecheck })
     if (red?.flaky.length) flaky.note(red.flaky)
-    if (red?.flakyOnly && !res.landingFault && !res.flakyRegate) {
+    const regateFlaky = !!red?.flakyOnly && !res.landingFault && !res.flakyRegate
+    // A red tip lands only as FLAKY_UNREACHABLE (below), which reuses its checks; no other end reads them.
+    if (regateFlaky || red?.mainRed || red?.unknown) await res.checks?.stop()
+    if (regateFlaky) {
       // FLAKY noise: lands ONLY on a passing re-gate
       say(`merge-batch: ${red.note}; re-gating once`)
       const again = await test(res.group, 'any', undefined, regateOf(res, 'flaky_regate'))
@@ -161,6 +164,7 @@ export function createSettleRed(d: {
       })
     const unreachable = !unavailable && !res.landingFault && flaky.attributeUnreachable(res) // FLAKY_UNREACHABLE: lands
     if (unreachable) return land({ ...res, flakyNote: unreachable }, retries)
+    await res.checks?.stop()
     // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
     if ((unavailable && !res.landingFault) || res.group.length === 1)
       return fail(res, red?.tests ?? [])
@@ -261,7 +265,11 @@ export function createSettleRed(d: {
     return runBlameEjection<Member, GroupGate>(first, res.group, {
       record: o => ledger.blame(o, res.baseSha),
       gated: r => r.group,
-      regate: rest => test(rest, 'any'),
+      regate: async rest => {
+        const again = await test(rest, 'any')
+        if (again.group.length && !again.pass) await again.checks?.stop() // attributed or fanned out, never landed
+        return again
+      },
       alone: g => soloGates(g, retries),
       attribute: async (r, round) =>
         staticBlames(r) ? statics.round(redGateOf(r), round) : { kind: 'kept' },

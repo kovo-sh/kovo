@@ -350,6 +350,7 @@ export function readRunEvidence(
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,
+      windowGrants: { kind: 'pollute' },
     },
     readExchange,
     snapshotOf: ({ kisSnapshotId }) =>
