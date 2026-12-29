@@ -167,9 +167,7 @@ async function prove(mode: string, script: string) {
       return read.snapshot
     })
     const linkage = JSON.stringify(
-      host.storage
-        .eventsAfter(runId, 0)
-        .filter(e => e.kind === 'v9.option7.verify_result_linkage'),
+      host.storage.eventsAfter(runId, 0).filter(e => e.kind === 'v9.option7.verify_result_linkage'),
     )
     return { out, snapshots, persisted: persisted.join('\n'), linkage, counters: rt.counters() }
   } finally {

@@ -8,11 +8,7 @@
  * scrub that writes that one placeholder over two different secrets would therefore invent a mask or an equality, so
  * {@link withDistinctRedactions} spells it as the text's fingerprint first. Pure, zero I/O.
  */
-import type {
-  BoundKernel,
-  MintedCanaryInput,
-  RawFactExchangeInput,
-} from '../../kernel/index.ts'
+import type { BoundKernel, MintedCanaryInput, RawFactExchangeInput } from '../../kernel/index.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { threeAlignmentBase64Cores } from '../../kernel/fact-graph/text-codecs.ts'
 import type { FieldScopeRlsClaim } from '../../kernel/oracles/field-scope-rls.ts'
