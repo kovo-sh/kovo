@@ -1,7 +1,7 @@
 # Kovo — Architecture
 
 > Principal-to-principal guide. Real paths, real symbols, real invariants, honest debt.
-> Interactive companion: [`docs/architecture-walkthrough.html`](docs/architecture-walkthrough.html) (standalone, open locally).
+> Rendered companion: [`docs/guide/`](docs/guide/index.html), published at [kovo.sh/guide/](https://kovo.sh/guide/); rebuild with `npm run docs:build`.
 >
 > LOC figures are `wc -l` at `main @ 3aee419` and are meant for orientation, not as a spec.
 > Planning context lives in [`plans/v8.md`](plans/v8.md) and [`plans/ROADMAP-v5.md`](plans/ROADMAP-v5.md).
