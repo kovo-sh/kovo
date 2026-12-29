@@ -11,7 +11,7 @@ import {
 } from '../../core/ports/floor-and-load.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
-import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
+import { type CsrfFormFieldToken, isGenericMetaToken } from '../../core/http/csrf-extract.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_SESSION_JAR_CUSTODY_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
@@ -523,7 +523,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   /**
    * Generation-stamped CSRF jar write: the header-carrier token lands in `mapKey`'s header custody; a body harvest's
    * hidden `<input>` (`formField`) lands separately in the form-field custody of the same key, so a later `<meta>`
-   * token never renames or re-values the form field a urlencoded submit echoes. Returns the header-custody write.
+   * token never renames or re-values the form field a urlencoded submit echoes. A generic
+   * `<meta>` token lands in its own custody. Returns the header-carrier write.
    */
   protected writeJarCsrfToken(
     jar: SessionJar,
@@ -539,7 +540,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       const field = { ...formField, sourceKind: 'hidden_input' as const }
       this.writeJarCsrfSlot(jar, csrfCustodyKey(mapKey, 'form_field'), field, bindOpts, field.value)
     }
-    return this.writeJarCsrfSlot(jar, mapKey, headerToken, bindOpts, rawValue)
+    const custody = isGenericMetaToken(headerToken) ? 'generic_meta' : 'header'
+    const key = csrfCustodyKey(mapKey, custody)
+    return this.writeJarCsrfSlot(jar, key, headerToken, bindOpts, rawValue)
   }
 
   /**
