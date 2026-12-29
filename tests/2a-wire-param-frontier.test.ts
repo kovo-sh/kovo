@@ -33,12 +33,13 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import {
+  servedIdParamsReader,
   spelledServedIdParamsOf,
   withServedIdParams,
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
@@ -219,7 +220,16 @@ function run() {
       .filter(name => name.startsWith(`GET ${path}`))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()
-  return { adapter, ledger, factLog, servedIdParamsOf, get, prove, open }
+  /** One write with a body of a declared media type; returns its exchange id. */
+  const post = async (path: string, type: string, body: string): Promise<string> => {
+    const round = { kind: 'no_round', reason: 'test' } as const
+    const headers = { 'content-type': type }
+    const sent = { method: 'POST', url: `${origin}${path}`, headers, body, round }
+    const res = await send('anonymous', sent)
+    assert.equal(res.status, 200)
+    return res.headers[EXCHANGE_ID_HEADER]!
+  }
+  return { adapter, ledger, factLog, servedIdParamsOf, get, post, prove, open }
 }
 
 const ALPHA = 'GET /api/items?alpha=:id'
@@ -396,6 +406,81 @@ describe('an app that answers with pages and redirects', () => {
     const unserved = [FOREIGN, FOREIGN_TOO, FOREIGN_MOVED, '12345', ':id', '77401', '77402']
     for (const value of [...unserved, '2', 'active']) await s.get(`/view?alpha=${value}`)
     assert.deepEqual(s.open('/view'), ['GET /view'])
+  })
+})
+
+describe('a request body that carries served ids', () => {
+  const FORM = 'application/x-www-form-urlencoded'
+  const JSON_TYPE = 'application/json; charset=utf-8'
+  const openWrites = (s: ReturnType<typeof run>): string[] =>
+    s.adapter
+      .frontier()
+      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .filter(name => name.startsWith('POST /api/move'))
+      .map(name => name.replace(` @${origin}`, ''))
+      .sort()
+
+  it('names the form field and the JSON path, one open row per distinct set', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    const form = await s.post('/api/move', FORM, `item=${FIRST}&note=not-served&item=${SLUG}`)
+    assert.deepEqual(s.servedIdParamsOf(form), ['item'])
+    const body = { patch: { targetRef: FIRST, note: 'active' }, list: [{ to: Number(SECOND) }] }
+    const json = await s.post('/api/move', JSON_TYPE, JSON.stringify(body))
+    assert.deepEqual(s.servedIdParamsOf(json), ['list.to', 'patch.targetRef'])
+    assert.deepEqual(openWrites(s), [
+      'POST /api/move?item=:id',
+      'POST /api/move?list.to=:id&patch.targetRef=:id',
+    ])
+  })
+
+  /** What the reader names in one body sent after the catalog, straight off a fact log. */
+  const namesIn = (
+    rawRequestBody: string | null,
+    requestHeaders: HostExchangeFactInput['requestHeaders'] = { 'Content-Type': JSON_TYPE },
+    pathAndQuery = '/api/move',
+  ): readonly string[] => {
+    const log = new HostFactLog()
+    const common = { origin: 'http://app.test', status: 200 }
+    log.recordExchange({
+      ...{ ...common, exchangeId: 'served', method: 'GET', pathAndQuery: '/api/catalog' },
+      rawResponseBody: JSON.stringify(PAGES['/api/catalog']),
+    })
+    const sent = { exchangeId: 'sent', method: 'POST', pathAndQuery }
+    log.recordExchange({ ...common, ...sent, requestHeaders, rawRequestBody })
+    return servedIdParamsReader(log)('sent')
+  }
+
+  it('ignores every value the app served as no id, whatever its field is called', () => {
+    assert.deepEqual(namesIn(JSON.stringify({ id: 'nope', userId: 'active', ok: true })), [])
+    assert.deepEqual(namesIn('id=nope&userId=active', { 'content-type': FORM }), [])
+    assert.deepEqual(namesIn(JSON.stringify({ text: `see ${FIRST}` })), [], 'exact values only')
+    for (const none of [null, '', '{"item":', `"${FIRST}"`]) assert.deepEqual(namesIn(none), [])
+  })
+
+  it('reads the same set in any key order, beside the query, a list as one parameter', () => {
+    const [a, b] = [{ x: FIRST }, { y: { z: [SLUG, FIRST] } }]
+    for (const body of [
+      { ...a, ...b },
+      { ...b, ...a },
+    ])
+      assert.deepEqual(namesIn(JSON.stringify(body)), ['x', 'y.z'])
+    const both = namesIn(JSON.stringify(b), undefined, `/api/move?alpha=${SECOND}`)
+    assert.deepEqual(both, ['alpha', 'y.z'])
+  })
+
+  it('reads a form only where one is declared, and never a malformed one', () => {
+    assert.deepEqual(namesIn(`item=${FIRST}`, { 'content-type': 'text/plain' }), [])
+    assert.deepEqual(namesIn(`item=${FIRST}`, null), [], 'unrecorded headers declare no form')
+    assert.deepEqual(namesIn(`item=${FIRST}&x=%zz`, { 'content-type': FORM }), [])
+  })
+
+  it('never lets a served id leave as a name, nor fails on a deeply nested body', () => {
+    assert.deepEqual(namesIn(JSON.stringify({ rows: { [FIRST]: { parent: SLUG } } })), [
+      'rows.:id.parent',
+    ])
+    const deep = `${'{"a":'.repeat(40)}${JSON.stringify(SLUG)}${'}'.repeat(40)}`
+    assert.deepEqual(namesIn(deep), [Array(40).fill('a').join('.')])
   })
 })
 

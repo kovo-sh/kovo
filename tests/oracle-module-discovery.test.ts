@@ -70,6 +70,9 @@ const ROUTE_ROW_DEPS = [
   // The route rows' universal candidate predicates (`canSettle`) and the directories of their pure imports: the shared
   // protocol decoder (the probe's read / write semantics) and the kernel's tenant / peer-tier leaves.
   'prove-sealed-round-facts.ts',
+  // The witness kinds it re-exports, and the option keys their module words its hints with.
+  'prove-block-option-shape.ts',
+  'prove-sdk-misuse-hints.ts',
   'prove-probe-owners.ts',
   'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',

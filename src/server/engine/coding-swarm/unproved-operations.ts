@@ -9,7 +9,7 @@
  * last parameter, on the same origin, and a source route is listed under its mounted spellings, one row each, only on
  * mounts the app itself named (`mountedSpellingsOf`).
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
- * query parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
+ * query or body parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type {
@@ -73,7 +73,7 @@ export interface PartlyJudgedRow extends UnprovedOperationRow {
 export interface UnprovedOperationRow {
   readonly op: string
   readonly origin: CanonicalOrigin
-  /** The query parameters its requests sent a served object id in, sorted (`[]`: none); part of the row's identity. */
+  /** The query or body parameters its requests sent a served object id in, sorted (`[]`: none); part of the row's identity. */
   readonly wireObservedServedIdParams: readonly string[]
 }
 

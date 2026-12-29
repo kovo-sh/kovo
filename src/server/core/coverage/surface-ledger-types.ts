@@ -38,8 +38,8 @@ export interface SurfaceSighting {
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
   /**
-   * The query parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
-   * only; `[]`: none, or no tapped hop shows the query).
+   * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
+   * only; `[]`: none, or no tapped hop shows the request).
    */
   readonly wireObservedServedIdParams: readonly string[]
   /**
