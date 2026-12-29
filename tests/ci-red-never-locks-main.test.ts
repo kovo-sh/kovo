@@ -6,8 +6,9 @@
  * `merge-queue-daemon.mjs --status`) plus the heal at normal priority and the escalation; a legacy CI-sourced lock
  * (`source=ci_check|ci_auto_heal`) still on disk is retired on the next --heal tick (`ci_lock_retired_policy`).
  * The same poll settles the owed post-merge full sweeps a completed run covers (ci-heal-sweep-settle.mts).
- * Real processes: scripts/ci-auto-heal.mjs --heal against a sandbox git repo, a `gh` shim and a stub
- * kovo-dispatch.mjs (records its argv, exits 1); scripts/merge-queue-daemon.mjs --status; no network.
+ * scripts/ci-auto-heal.mjs --heal runs against a sandbox git repo, a `gh` shim and a stub kovo-dispatch.mjs (records
+ * its argv, exits 1), then scripts/merge-queue-daemon.mjs --status; no network. The first case starts both as real
+ * processes; the others call the same `main` in-process, because ~50 CLI boots outgrew the file budget on a busy host.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -33,6 +34,14 @@ import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
 import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts'
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 import { formatTimingsSeed, TIMINGS_SEED_REL } from '../scripts/lib/fast-test-timings-refresh.mts'
+
+type Write = (text: string) => void
+const { main: healMain } = (await import('../scripts/ci-auto-heal.mjs' as string)) as {
+  main: (argv: readonly string[], deps: { stdout: Write; stderr: Write }) => number
+}
+const { main: daemonMain } = (await import('../scripts/merge-queue-daemon.mjs' as string)) as {
+  main: (argv: readonly string[], stdout: Write) => Promise<number>
+}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
@@ -71,9 +80,14 @@ function sandbox(
   t: TestContext,
   fixture: GhFixture = TYPECHECK_RED,
   dispatchBody = 'process.exit(1)',
+  cli: 'in_process' | 'real_process' = 'in_process',
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-red-never-locks-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const callerEnv = { ...process.env }
+  t.after(() => {
+    process.env = callerEnv
+    rmSync(dir, { recursive: true, force: true })
+  })
   const root = join(dir, 'repo')
   const state = join(dir, 'state')
   mkdirSync(join(root, 'scripts'), { recursive: true })
@@ -165,17 +179,21 @@ function sandbox(
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: gitConfig,
   }
+  // The in-process CLIs and the children they start read the sandbox's environment.
+  process.env = { ...env }
+  const runHeal = (argv: string[]) => {
+    if (cli === 'real_process')
+      return spawnSync(process.execPath, [CI_HEAL, ...argv], { env, encoding: 'utf8' })
+    let stdout = ''
+    let stderr = ''
+    const status = healMain(argv, {
+      stdout: (s: string) => (stdout += s),
+      stderr: (s: string) => (stderr += s),
+    })
+    return { status, stdout, stderr }
+  }
   const heal = (maxAttempts = 1) => {
-    const r = spawnSync(
-      process.execPath,
-      [CI_HEAL, '--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'],
-      {
-        env,
-        encoding: 'utf8',
-        timeout: 15_000,
-      },
-    )
-    assert.equal(r.error, undefined)
+    const r = runHeal(['--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'])
     return {
       code: r.status,
       stderr: r.stderr,
@@ -195,13 +213,20 @@ function sandbox(
     existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
   const merges = () =>
     existsSync(mergeLog) ? readFileSync(mergeLog, 'utf8').trim().split('\n') : []
-  const status = (json: boolean) => {
-    const r = spawnSync(process.execPath, [DAEMON, '--status', ...(json ? ['--json'] : [])], {
-      cwd: root,
-      env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-      encoding: 'utf8',
-      timeout: 20_000,
-    })
+  const status = async (json: boolean) => {
+    const argv = ['--status', ...(json ? ['--json'] : [])]
+    if (cli === 'in_process') {
+      let stdout = ''
+      const cwd = process.cwd()
+      process.chdir(root)
+      try {
+        assert.equal(await daemonMain(argv, (s: string) => (stdout += s)), 0)
+      } finally {
+        process.chdir(cwd)
+      }
+      return stdout
+    }
+    const r = spawnSync(process.execPath, [DAEMON, ...argv], { cwd: root, env, encoding: 'utf8' })
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     return r.stdout
   }
@@ -264,8 +289,8 @@ function sandbox(
 const priorityOf = (argv: string) => /--merge-priority (\S+)/.exec(argv)?.[1]
 
 describe('GitHub CI red never locks main', () => {
-  it('a red GitHub run writes no lock, ledgers one ci_red_no_lock row, dispatches at normal priority, then escalates', t => {
-    const sb = sandbox(t)
+  it('a red GitHub run writes no lock, ledgers one ci_red_no_lock row, dispatches at normal priority, then escalates', async t => {
+    const sb = sandbox(t, TYPECHECK_RED, undefined, 'real_process')
     const r = sb.heal()
     assert.equal(r.code, 2, r.stderr)
     assert.equal(r.json.status, 'COORDINATOR_ESCALATE', JSON.stringify(r.json))
@@ -289,7 +314,7 @@ describe('GitHub CI red never locks main', () => {
     assert.equal(existsSync(sb.lockFile), false)
 
     // merge-queue-daemon --status reports the row (JSON and human forms).
-    const json = JSON.parse(sb.status(true)) as {
+    const json = JSON.parse(await sb.status(true)) as {
       redLock: boolean
       ciRed: { lastRedNoLock: { runId: string; headSha: string } | null }
     }
@@ -298,11 +323,11 @@ describe('GitHub CI red never locks main', () => {
       [json.ciRed.lastRedNoLock?.runId, json.ciRed.lastRedNoLock?.headSha],
       [String(RUN_ID), sb.head],
     )
-    assert.match(sb.status(false), new RegExp(`^  ci_red_no_lock: +run=${RUN_ID} sha=`, 'm'))
+    assert.match(await sb.status(false), new RegExp(`^  ci_red_no_lock: +run=${RUN_ID} sha=`, 'm'))
   })
 
   for (const source of ['ci_auto_heal', 'ci_check'])
-    it(`an existing ${source} lock is retired (ci_lock_retired_policy) and never re-written`, t => {
+    it(`an existing ${source} lock is retired (ci_lock_retired_policy) and never re-written`, async t => {
       const sb = sandbox(t)
       const stamped = sb.lock(source)
       assert.equal(stamped.outcome, 'created')
@@ -318,7 +343,7 @@ describe('GitHub CI red never locks main', () => {
         [[stamped.lockId, source]],
       )
       assert.equal(sb.dispatches().length, 2, 'the heal still runs')
-      const status = JSON.parse(sb.status(true)) as {
+      const status = JSON.parse(await sb.status(true)) as {
         ciRed: { lastLockRetired: { lockToken: string } | null }
       }
       assert.equal(status.ciRed.lastLockRetired?.lockToken, stamped.lockId)
@@ -372,12 +397,12 @@ const latchReason = (l: ReturnType<typeof readConsultLatch>) =>
   l.kind === 'latched' ? l.reason : 'open'
 
 describe('a completed GitHub Verify run settles the owed full sweep', () => {
-  it('green settles the landings it contains, not a later one, and closes the overdue latch', t => {
+  it('green settles the landings it contains, not a later one, and closes the overdue latch', async t => {
     const sb = sandbox(t)
     sb.land('one', 3 * HOUR_MS)
     const swept = sb.land('two', 2 * HOUR_MS)
     const later = sb.land('later', 60_000)
-    assert.match(sb.status(false), /FULL_SWEEP_OVERDUE /)
+    assert.match(await sb.status(false), /FULL_SWEEP_OVERDUE /)
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
 
     sb.github([sb.runOf(swept, 'success')], fastJobs())
@@ -392,7 +417,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       ],
     )
     assert.deepEqual([rows[1]?.runId, rows[1]?.verdict], [String(RUN_ID), 'green'])
-    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/)
+    assert.doesNotMatch(await sb.status(false), /FULL_SWEEP_/)
     assert.equal(latchReason(sb.latch()), 'open')
 
     // The same run is recorded, and its jobs read, once.
@@ -402,10 +427,10 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     assert.equal(sb.ghCalls().length, calls + 1, 'only the run list')
   })
 
-  it('red settles them, writes no lock and keeps the consult latched until a green run', t => {
+  it('red settles them, writes no lock and keeps the consult latched until a green run', async t => {
     const sb = sandbox(t)
     const tip = sb.land('one', 2 * HOUR_MS)
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
     sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
     sb.heal()
@@ -415,7 +440,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     )
     assert.equal(existsSync(sb.lockFile), false, 'GitHub red never locks main')
     assert.equal(sb.events('ci_red_no_lock').length, 1, 'the CI heal path still owns the red')
-    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/, 'settled: nothing overdue')
+    assert.doesNotMatch(await sb.status(false), /FULL_SWEEP_/, 'settled: nothing overdue')
     assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
 
     // The failed jobs re-run green: the same run's new verdict replaces the red one.
@@ -425,16 +450,16 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       sb.ledger().map(x => [x.event, x.verdict]),
       [['github_verify', 'green']],
     )
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'open')
   })
 
-  it('a red run latches an open consult off', t => {
+  it('a red run latches an open consult off', async t => {
     const sb = sandbox(t)
     const tip = sb.land('one', 60_000)
     sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
     sb.heal()
-    sb.status(false)
+    await sb.status(false)
     assert.equal(latchReason(sb.latch()), 'full_sweep_github_red')
   })
 
@@ -461,7 +486,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     { name: 'an unreadable jobs answer', conclusion: 'success', jobs: 'not json', fault: true },
   ]
   for (const c of unsettled)
-    it(`${c.name} settles nothing; the landing goes overdue naming GitHub Verify`, t => {
+    it(`${c.name} settles nothing; the landing goes overdue naming GitHub Verify`, async t => {
       const sb = sandbox(t)
       const tip = sb.land('one', 2 * HOUR_MS)
       sb.github([sb.runOf(tip, c.conclusion)], c.jobs)
@@ -472,7 +497,7 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
       )
       const faults = r.stderr.split('\n').filter(l => l.startsWith('GITHUB_SWEEP_SETTLE_FAULT '))
       assert.equal(faults.length, c.fault ? 1 : 0, r.stderr)
-      assert.match(sb.status(false), /FULL_SWEEP_OVERDUE .*no completed GitHub Verify run/)
+      assert.match(await sb.status(false), /FULL_SWEEP_OVERDUE .*no completed GitHub Verify run/)
       assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
     })
 
@@ -672,7 +697,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
     },
   ]
   for (const c of cases)
-    it(`${c.name}: one ci_log_unreadable row, the real-failure path, no lock`, t => {
+    it(`${c.name}: one ci_log_unreadable row, the real-failure path, no lock`, async t => {
       const sb = sandbox(t, c.fixture)
       const r = sb.heal()
       assert.equal(r.code, 2, r.stderr)
@@ -707,7 +732,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
       sb.heal()
       assert.equal(sb.events('ci_log_unreadable').length, 1)
       assert.equal(existsSync(sb.lockFile), false)
-      const status = JSON.parse(sb.status(true)) as {
+      const status = JSON.parse(await sb.status(true)) as {
         ciRed: { lastLogUnreadable: { runId: string; reason: string } | null }
       }
       assert.deepEqual(
@@ -715,7 +740,7 @@ describe('an unreadable --log-failed read is an alert, never a flake verdict', (
         [String(RUN_ID), c.reason],
       )
       assert.match(
-        sb.status(false),
+        await sb.status(false),
         new RegExp(`^  ci_log_unreadable: +run=${RUN_ID} attempt=1 `, 'm'),
       )
     })
@@ -773,7 +798,7 @@ const attemptsOf = (st: { runs: Record<string, Record<string, unknown>> }) =>
  * refused as BLOCKED_RED_MAIN and counted merge_rejected), then end in COORDINATOR_ESCALATE.
  */
 describe('ci-auto-heal re-reads the red lock on every attempt', () => {
-  it('a red lock written during attempt 1 stops the loop before attempt 2 and before the owned fix', t => {
+  it('a red lock written during attempt 1 stops the loop before attempt 2 and before the owned fix', async t => {
     // Attempt 1's worker fails (dispatch_failed) after an operator froze main meanwhile.
     const sb = sandbox(t, TYPECHECK_RED, `${WRITE_MANUAL_LOCK}\nprocess.exit(1)`)
     const r = sb.heal(3)
@@ -798,13 +823,13 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
       r.stderr,
       new RegExp(`^HEAL_BLOCKED_OPERATOR_LOCK run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
     )
-    const status = JSON.parse(sb.status(true)) as {
+    const status = JSON.parse(await sb.status(true)) as {
       ciRed: { lastHealStoppedRedLock: { runId: string; attempt: number; stage: string } | null }
     }
     const stop = status.ciRed.lastHealStoppedRedLock
     assert.deepEqual([stop?.runId, stop?.attempt, stop?.stage], [String(RUN_ID), 2, 'lock_gate'])
     assert.match(
-      sb.status(false),
+      await sb.status(false),
       new RegExp(`^  heal_stopped_red_lock: run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
     )
   })

@@ -268,7 +268,7 @@ const directKernelSealSchema = sealSchema.extend({
 })
 
 /** What starts the guest: its disk's own boot sector, or a kernel QEMU is given, each file with its sealed SHA-256. */
-type VmGuestBoot =
+export type VmGuestBoot =
   | { readonly kind: 'boot_sector' }
   | {
       readonly kind: 'direct_kernel'
@@ -336,9 +336,12 @@ export async function readVmGuestImage(
   }
 }
 
+/** Every file a guest boots from, each with the SHA-256 it must have. */
+export type VmGuestImageFiles = Pick<VmGuestImage, 'path' | 'sha256' | 'boot'>
+
 /** The first file of `image` whose bytes are not the sealed ones, with why; `null` when it is intact. */
 export async function vmGuestImageProblem(
-  { path, sha256, boot }: VmGuestImage,
+  { path, sha256, boot }: VmGuestImageFiles,
   signal: AbortSignal,
 ): Promise<string | null> {
   const files = [{ path, sha256 }]
@@ -355,8 +358,13 @@ export async function vmGuestImageProblem(
       return assertNever(boot, 'guest boot')
   }
   for (const file of files) {
-    const actual = await sha256OfFile(file.path, signal).catch(errorText)
-    if (actual !== file.sha256) return `${file.path}: ${actual}, sealed as ${file.sha256}`
+    try {
+      const actual = await sha256OfFile(file.path, signal)
+      if (actual !== file.sha256) return `${file.path}: SHA-256 ${actual}, want ${file.sha256}`
+    } catch (err) {
+      signal.throwIfAborted()
+      return `${file.path}: ${errorText(err)}`
+    }
   }
   return null
 }

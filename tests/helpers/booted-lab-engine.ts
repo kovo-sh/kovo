@@ -174,6 +174,9 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         [...containers.values()].find(c => c.id.startsWith(args[1] ?? '')) ?? {}
       return files.filter(f => roots.some(root => f.startsWith(`${root}/`))).join('\n')
     }
+    // Every listed path is a regular file, so `test ! -f` exits 1.
+    if (verb === 'exec' && args[2] === 'test')
+      throw new Error('Docker command failed (exec): exit 1')
     if (verb === 'container' && args[1] === 'rm') for (const name of args) containers.delete(name)
     return ''
   }

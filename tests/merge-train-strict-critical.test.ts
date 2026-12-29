@@ -236,6 +236,7 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     readonly p0s?: readonly string[]
     readonly priority?: string
     readonly gateLane?: 'full' | 'scoped'
+    readonly needsDocker?: boolean
   }
 
   /** The real queue over a temp state dir, clock at NOW: `p0` files an open P0, `add` enqueues a branch. */
@@ -271,6 +272,7 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
               claimedP0s: f.p0s ?? [],
               priority: f.priority ?? 'high',
               gateLane: f.gateLane ?? null,
+              needsDocker: f.needsDocker ?? null,
               ...(f.priority === 'critical' ? { criticalReason: 'merge-infra' } : {}),
               ...(mainSha ? { mainSha } : {}),
             },
@@ -361,6 +363,20 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     assert.deepEqual(f.claim().branches, ['agents/rest-scoped'])
   })
 
+  test('the overdue lead and a critical ticket still go first when their Docker side is the newer one', t => {
+    const f = train(t)
+    f.p0(OPEN_ID, 61)
+    f.add('agents/plain', 1, 50, { ...REST, needsDocker: false })
+    f.add('agents/docker', 2, 40, { ...REST, needsDocker: true })
+    f.add('agents/fix', 3, 10, { ...REST, p0s: [OPEN_ID], needsDocker: true })
+    const head = f.claim()
+    assert.deepEqual(head.branches, ['agents/fix', 'agents/docker'])
+    assert.match(head.log, / docker=yes\n/)
+    f.add('agents/crit', 4, 1, { ...REST, priority: 'critical', needsDocker: true })
+    assert.deepEqual(f.claim({ max: 1 }).branches, ['agents/crit'])
+    assert.deepEqual(f.claim().branches, ['agents/plain'])
+  })
+
   test('a head that failed its gate loses the lead until its sha changes', t => {
     const f = train(t)
     const fix = { ...KERNEL, p0s: [OPEN_ID] }
@@ -430,5 +446,9 @@ describe('an overdue P0 fix leads the next head batch (P0-FIX-ORDER a)', () => {
     assert.equal(f.fits(), false, 'the overdue kernel batch leaves the rest ticket behind')
     assert.deepEqual(f.claim().branches, ['agents/k-fix', 'agents/k2'])
     assert.equal(f.fits(), true)
+    f.add('agents/rest-docker', 4, 20, { ...REST, needsDocker: true })
+    assert.equal(f.fits(), true, 'a ticket without the Docker fact rides with it')
+    f.add('agents/rest-plain', 5, 10, { ...REST, needsDocker: false })
+    assert.equal(f.fits(), false, 'the other Docker side gates in a second batch')
   })
 })

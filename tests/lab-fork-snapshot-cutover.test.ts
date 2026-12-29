@@ -231,9 +231,10 @@ function kvmHost(
   const plan: SnapshotPlan = {
     kind: 'kvm_snapshot',
     host: {
-      ...{ kind: 'kvm_snapshot', firmwareDir: dir },
+      ...{ kind: 'kvm_snapshot', arch: 'x86_64', firmwareDir: dir },
       ...{ qemu: { argv: [], env: {} }, qemuImg: { argv: [], env: {} } },
-      ...{ socat: { argv: [], env: {} }, guestImage: { path: file, sha256: vmstateSha256 } },
+      socat: { argv: [], env: {} },
+      guestImage: { path: file, sha256: vmstateSha256, boot: { kind: 'boot_sector' } },
     },
     ...{ scratchBaseDir: dir, socketBaseDir: dir, env: {} },
     relayed: { kind: 'none' },
@@ -534,7 +535,11 @@ describe('the eligibility of a run on this host', () => {
     vm: {
       kind: 'kvm_snapshot',
       ...{ qemu: launcher, qemuImg: launcher, socat: launcher },
-      ...{ firmwareDir: '/fw', guestImage: { path: '/guest.qcow2', sha256: 'a'.repeat(64) } },
+      ...{ arch: 'x86_64', firmwareDir: '/fw' },
+      guestImage: {
+        ...{ path: '/guest.qcow2', sha256: 'a'.repeat(64) },
+        boot: { kind: 'boot_sector' },
+      },
     },
     agentKey: Buffer.alloc(32, 7),
   }

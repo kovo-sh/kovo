@@ -32,7 +32,7 @@ import {
   standingServiceOf,
 } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
-import { containerGone } from './lab-fork-pg-mounts.ts'
+import { containerGone } from './lab-engine-list.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 

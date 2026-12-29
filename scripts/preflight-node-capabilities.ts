@@ -83,7 +83,7 @@ import {
   spillOversizedOutput,
   type SpillScratch,
 } from '../src/server/engine/coding-swarm/spill-output.ts'
-import { readVmGuestImage } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
+import type { VmArch } from '../src/server/runtime/lab/sandbox-rule-vm.ts'
 import { resolveWorkerSharedGid } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import {
   ensureWorkerReadablePath,
@@ -93,6 +93,8 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { guestImageGaps } from './lib/guest-image-gaps.mts'
+import type { SnapshotGap } from './lib/guest-image-gaps.mts'
 import { checkNodePin, hostPinVerdict, processRuntime } from './lib/node-runtime-pin.mts'
 
 const SCHEMA = 'kovo.preflight-node-capabilities/v1'
@@ -571,11 +573,11 @@ async function checkRootDeps(): Promise<Check> {
 
 /** The `packages/cli` surface used here (plain JS outside this project's `tsc` scope). */
 type SnapshotHostReadiness =
-  | { readonly kind: 'kvm_snapshot' }
+  | { readonly kind: 'kvm_snapshot'; readonly host: { readonly arch: VmArch } }
   | {
       readonly kind: 'cold_docker_only'
       readonly reason: string
-      readonly gaps: ReadonlyArray<{ readonly reason: string; readonly detail: string }>
+      readonly gaps: readonly SnapshotGap[]
     }
 interface VmArtifactsModule {
   checkSnapshotHost(
@@ -594,11 +596,10 @@ async function checkSnapshotHostReadiness(): Promise<Check> {
   const r = await vm.checkSnapshotHost({ fs: fsPromises }, { kovoHome })
   switch (r.kind) {
     case 'kvm_snapshot': {
-      const image = await readVmGuestImage(kovoHome)
-      if (image.kind === 'provisioned') return pass({ mode: r.kind })
-      const [reason, { detail }] = ['guest_image_not_provisioned', image]
-      const gaps = [{ reason, detail }]
-      return { status: 'drift', mode: 'cold_docker_only', reason, detail, gaps }
+      const gaps = await guestImageGaps(kovoHome, r.host.arch)
+      const [gap] = gaps
+      if (gap === undefined) return pass({ mode: r.kind })
+      return { status: 'drift', mode: 'cold_docker_only', ...gap, gaps }
     }
     case 'cold_docker_only':
       return {

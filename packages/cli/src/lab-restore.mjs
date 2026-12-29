@@ -27,6 +27,7 @@ import {
 } from './lab-boot.mjs'
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
@@ -34,6 +35,7 @@ import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
+import { getGateImage } from './lab-own-images.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
   labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
@@ -75,7 +77,7 @@ import { withAmount } from './terminal-progress.mjs'
 const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
-/** @typedef {{ code: 'lab_data_refilled', message: string }} RefillWarning */
+/** @typedef {{ code: 'lab_data_refilled' | 'lab_data_not_refilled', message: string }} RefillWarning */
 /** @type {Readonly<RefillWarning>} */
 const REFILLED = Object.freeze({
   code: 'lab_data_refilled',
@@ -87,6 +89,20 @@ const REFILLED_BY_MOVE = Object.freeze({
   message:
     'Kovo gave the lab new networks that cannot reach this computer, so its containers were made anew and its seed ran again.',
 })
+
+/**
+ * Why a store that was started since the seed ended was not filled again, and what fills it.
+ * @param {import('./lab-oneshot.mjs').RefillDoubt} doubt @returns {RefillWarning}
+ */
+function notRefilled(doubt) {
+  const { service } = doubt
+  const why = doubt.kind === 'cannot_tell'
+    ? `${service} was started again since the lab's seed filled it, and it has no volume. Kovo cannot tell whether its data is still ` +
+      'there, so it did not run the seed again. If test accounts or data are missing'
+    : `${service} keeps its data nowhere on disk, so the restart emptied it. Its seed also fills ` +
+      `${doubt.left.join(' and ')}, where data is left, so Kovo did not run it again. To fill the lab again`
+  return { code: 'lab_data_not_refilled', message: `${why}, run \`${SEED_AGAIN}\`: it runs every seed of the lab again.` }
+}
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
@@ -294,17 +310,21 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const seeded = await onceSeeds()
   if (seeded.kind !== 'known') return fail('start', seeded.fixBy, [], seeded.reason)
   const toDownload = await missingServiceImages(engine, model, labImageNames(model, project))
+  const onDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
   const pulled = await pullServiceImages(engine, toDownload, {
     home: input.home, model, shown: spec.composeFile, fetch: input.fetch, told: labPullText(bound),
-    onDownload: (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount)),
+    onDownload,
   })
   if (pulled.kind === 'failed')
     return fail('start', pulled.fixBy, pulled.services.map(name => ({ name, healthy: false, logTail: pulled.logTail })), pulled.hint)
+  // `compose up` would download the gate's image itself, without a word.
+  const gate = await getGateImage(engine, onDownload)
+  if (gate.kind === 'failed') return fail('start', gate.fixBy, [], gate.reason)
   // The time the lab has to start, as in a boot: a long download uses up none of it.
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
-  if (toDownload.length > 0) input.onProgress(starting)
+  if (toDownload.length > 0 || gate.kind === 'downloaded') input.onProgress(starting)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
@@ -406,7 +426,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
   const refilled = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE] : []
-  const told = [...refilled, ...lost, ...warnings]
+  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings]
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,

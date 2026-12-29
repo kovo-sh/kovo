@@ -11,7 +11,8 @@
  *     directory is OS-attested unsearchable by its own failing `ls -d <dir>/.` before it is excluded: no process of
  *     that user can open any file below it. Any other gap (non-numeric ids, the root user, a directory the model
  *     prunes but the OS still lets that user search) keeps the discovery `failed` (fail closed);
- *   - `sqliteCandidateFiles`: drops a candidate whose first 16 bytes are readable and are not the SQLite 3 file header
+ *   - `sqliteCandidateFiles`: drops a candidate the container's own POSIX `test` attests exists and is no regular file
+ *     (a directory, socket, FIFO or device an env value names), and one whose first 16 bytes are readable and are not the SQLite 3 file header
  *     (`SQLite format 3\0`), read by POSIX `od` in the app container; an unreadable header keeps the file (fail closed);
  *   - `resolveSqlitePaths`: env-named SQLite paths, where a path with an unexpanded config placeholder segment
  *     (`%name%`, `${NAME}`, `$NAME`) is resolved to the discovered files ending with its literal tail;
@@ -383,8 +384,34 @@ export function sqliteHeaderOf(odOut: string): SqliteHeader {
 }
 
 /**
- * The SQLite candidates of `container` worth introspecting: every file except one whose header was read and is not
- * the SQLite 3 header (it cannot hold a SQLite table, so it is never a database to verify). One POSIX
+ * Whether `file` exists in the container and is not a regular file (symlinks followed): both `test ! -f` and `test -e`
+ * must exit 0. Only successes count, so a missing `test` binary, a failed exec, a missing path and a dangling symlink
+ * all read as "not shown" and keep the candidate.
+ */
+async function attestedNonRegular(
+  container: string,
+  file: string,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<boolean> {
+  try {
+    await runAdmitted(exec, ['exec', container, 'test', '!', '-f', file], signal)
+    await runAdmitted(exec, ['exec', container, 'test', '-e', file], signal)
+    return true
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+}
+
+/** The `EISDIR` text of an `od` that was given a directory, looked for outside the path the error quotes. */
+const isDirectoryError = (err: unknown, file: string): boolean =>
+  errText(err).replaceAll(file, '').includes('Is a directory')
+
+/**
+ * The SQLite candidates of `container` worth introspecting: every file except one attested to be no regular file
+ * (checked first: `od` would block on a FIFO) and one whose header was read and is not the SQLite 3 header
+ * (neither can hold a SQLite table, so it is never a database to verify). One POSIX
  * `exec <ctr> od -A n -t x1 -N 16 <file>` per file (no SQLite client needed); a file whose header cannot be read stays
  * a candidate, so a genuine database that fails introspection still lands in `unreachable` (fail closed).
  */
@@ -396,14 +423,16 @@ export async function sqliteCandidateFiles(
 ): Promise<string[]> {
   const kept: string[] = []
   for (const file of files) {
+    if (await attestedNonRegular(container, file, exec, signal)) continue
     const argv = ['exec', container, 'od', '-A', 'n', '-t', 'x1', '-N', '16', file]
     assertSandboxRuleArgv(argv, 'lab')
     let header: SqliteHeader
     try {
       header = sqliteHeaderOf(await exec.run(argv, signal))
-    } catch {
+    } catch (err) {
       signal.throwIfAborted()
-      header = 'unreadable'
+      // A container without `test` still names a directory through `od` itself.
+      header = isDirectoryError(err, file) ? 'foreign' : 'unreadable'
     }
     if (header !== 'foreign') kept.push(file)
   }

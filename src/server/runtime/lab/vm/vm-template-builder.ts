@@ -17,7 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { RunScope } from '../../../core/fx/run-scope.ts'
 import { vmFileMigrationUri } from '../sandbox-rule-vm.ts'
-import { readVmGuestClock } from './vm-guest-agent.ts'
+import { readVmGuestClock, sendVmGuestGeneration } from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
 import {
   awaitVmExit,
@@ -37,7 +37,7 @@ import type {
   VmHealthBudget,
   VmHostPorts,
 } from './vm-guest-engine.ts'
-import { assertGuestImageIntact, stageImagesIntoGuest } from './vm-image-stage.ts'
+import { assertGuestImageIntact, imagesForGuest, stageImagesIntoGuest } from './vm-image-stage.ts'
 import type { GuestImages } from './vm-image-stage.ts'
 import {
   VM_RAM_STAGE,
@@ -119,6 +119,10 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   const files = templateFiles(templateDir)
   const healthy = (): AbortSignal => vmStepSignal(input.signal, input.target)
   const { memoryMiB } = guest.shape
+  const { images, cachedImages } = await imagesForGuest({
+    ...{ arch: host.arch, images: input.images, cachedImages: input.cachedImages },
+    ...{ hostEnv: ports.env, signal: input.signal },
+  })
   const storage = await prepareTemplateDir(templateDir, ports.env, input.signal)
   await using ramScope = new RunScope()
   const ramFile = await createCaptureRam(claimTemplateDir(ramScope, ports, VM_RAM_STAGE), memoryMiB)
@@ -141,13 +145,13 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
       },
     })
     await awaitGuestAgent(agent, healthy())
+    await sendVmGuestGeneration(agent, guest.shape, templateGenId, healthy())
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
     await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
         ...{ cloneId: templateId, agent, appHostPort },
         ...{ socketDir: relays.socketDir, env: ports.env },
       })
-      const { images, cachedImages } = input
       const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
       const staged = { images, cachedImages, guest: engine, hostEnv, scratchDir, signal }
       const guestImages = await stageImagesIntoGuest(staged)

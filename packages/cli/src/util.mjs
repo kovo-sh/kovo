@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { newestLines } from './newest-lines.mjs'
+import { textWriter } from './plain-characters.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
@@ -188,8 +189,9 @@ export function firstProgram(name, dirs, exts) {
 
 /** Build the runtime context (all process-level effects are injectable for hermetic tests). */
 export function createContext(overrides = {}) {
-  const out = overrides.stdout ?? (s => process.stdout.write(s))
-  const err = overrides.stderr ?? (s => process.stderr.write(s))
+  const platform = overrides.platform ?? process.platform
+  const out = overrides.stdout ?? textWriter(process.stdout, platform)
+  const err = overrides.stderr ?? textWriter(process.stderr, platform)
   return {
     env: overrides.env ?? process.env,
     homedir: overrides.homedir ?? homedir(),
@@ -201,7 +203,7 @@ export function createContext(overrides = {}) {
     pollMs: overrides.pollMs,
     nodeVersion: overrides.nodeVersion ?? process.versions.node,
     nodeExecPath: overrides.nodeExecPath ?? process.execPath,
-    platform: overrides.platform ?? process.platform,
+    platform,
     readTextFile: overrides.readTextFile ?? (path => readFileSync(path, 'utf8')),
     out: line => out(`${line}\n`),
     err: line => err(`${line}\n`),

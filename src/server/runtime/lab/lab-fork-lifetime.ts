@@ -8,7 +8,7 @@
  */
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { containerGone } from './lab-fork-pg-mounts.ts'
+import { containerGone } from './lab-engine-list.ts'
 import type {
   ForkLifetime,
   ForkLifetimeScope,

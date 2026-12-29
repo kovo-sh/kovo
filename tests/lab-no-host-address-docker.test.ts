@@ -173,6 +173,7 @@ test(
       project,
       networks: ['front', 'back'],
       hostRoutes,
+      onDownload: () => {},
     })
     assert.equal(plan.kind, 'planned', JSON.stringify(plan))
     const override: string = egressOverride('{}', model, [], plan.subnets.lab, { kind: 'off' })

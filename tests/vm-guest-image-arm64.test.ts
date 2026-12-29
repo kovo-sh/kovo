@@ -2,15 +2,19 @@
  * The guest image of each CPU (Rung 1; `docker` is a shim on `PATH` that keeps the build context and writes the build's
  * files): the x86_64 recipe id and paths every provisioned host already has, the aarch64 image with the kernel and initrd
  * that boot it, the aarch64 agent's generation id over the real host client, and what `snapshot-host.mts` picks per host.
+ * With `KOVO_REQUIRE_KVM_TESTS=1`, the real engine builds the aarch64 recipe too, where it can run arm64 build steps.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   rmSync,
   statSync,
@@ -23,14 +27,23 @@ import { createInterface } from 'node:readline'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { assertSandboxRuleVmArgv } from '../src/server/runtime/lab/sandbox-rule-vm.ts'
-import { readVmGuestGenerationId, vmGuestMac } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
+import {
+  readVmGuestGenerationId,
+  sendVmGuestGeneration,
+  vmGuestMac,
+} from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
 import {
   provisionVmGuestImage,
   readVmGuestImage,
   vmGuestImageProblem,
 } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
-import { buildCanonicalVmArgv } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
+import {
+  buildCanonicalVmArgv,
+  kvmGuestShape,
+} from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
+import type { VmMachineShape } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import { startForTest } from './helpers/spawn-async.ts'
+import { REQUIRE_KVM, provisionedGuestImage } from './helpers/vm-host-artifacts.ts'
 
 /** Recorded before aarch64 existed: another value makes every provisioned x86_64 host build its image again. */
 const X86_64_RECIPE_ID = 'bdf643f866d307e44abc65411f93da2983f3bb43ea570811e960b83e4eeadbe6'
@@ -96,6 +109,13 @@ describe('x86_64 guest image', () => {
   })
 })
 
+/** Why the real engine cannot be asked for the aarch64 build here, or `false`. */
+function arm64BuildSkip(): string | false {
+  if (!REQUIRE_KVM) return 'KOVO_REQUIRE_KVM_TESTS is not set'
+  const { stdout } = spawnSync('docker', ['buildx', 'inspect'], { encoding: 'utf8' })
+  return stdout?.includes('linux/arm64') ? false : 'this engine runs no arm64 build step'
+}
+
 describe('aarch64 guest image', () => {
   test('it is sealed with the kernel and initrd that boot it, beside the x86_64 one', async t => {
     const h = node(t)
@@ -150,6 +170,45 @@ describe('aarch64 guest image', () => {
     ])
     for (const file of ['Dockerfile', 'agent.py', 'guest-init'])
       assert.doesNotMatch(read(file), /syslinux|vmgenid_addr|\/dev\/mem|qemu_fw_cfg/, file)
+  })
+
+  test('its build makes one ext4 disk and leaves the kernel and initrd beside it', async t => {
+    const h = node(t)
+    await h.provision('aarch64')
+    const dockerfile = readFileSync(join(h.context, 'Dockerfile'), 'utf8')
+    for (const step of [
+      'mkinitfs -F "base ext4 virtio" -o /boot/kovo-initrd',
+      'COPY guest-init /guest-init',
+      'mke2fs -q -t ext4 -d /rootfs $img',
+      'qemu-img convert -O qcow2 $img /out/guest.qcow2',
+      'cp /rootfs/boot/vmlinuz-virt /out/vmlinuz',
+      'cp /rootfs/boot/kovo-initrd /out/initrd',
+      'COPY --from=disk /out/ /',
+    ])
+      assert.ok(dockerfile.includes(step), step)
+    assert.doesNotMatch(dockerfile, /sfdisk|offset=/, 'the disk is the bare filesystem')
+  })
+
+  test('the real engine builds it', { skip: arm64BuildSkip() }, async t => {
+    const image = await provisionedGuestImage(t.signal, 'aarch64')
+    assert.ok(image.boot.kind === 'direct_kernel')
+    const at = (path: string, offset: number, length: number) => {
+      const bytes = Buffer.alloc(length)
+      const fd = openSync(path, 'r')
+      try {
+        readSync(fd, bytes, 0, length, offset)
+      } finally {
+        closeSync(fd)
+      }
+      return bytes
+    }
+    assert.equal(at(image.path, 0, 4).toString('latin1'), 'QFI\xfb', 'a qcow2 disk')
+    // `Documentation/arch/arm64/booting.rst` for a plain Image; an EFI zboot one names its type at 4.
+    const kernel = at(image.boot.directKernel.kernelPath, 0, 64)
+    const plain = kernel.subarray(56, 60).toString('latin1') === 'ARM\x64'
+    assert.ok(plain || kernel.subarray(4, 8).toString('latin1') === 'zimg', kernel.toString('hex'))
+    assert.deepEqual([...at(image.boot.directKernel.initrdPath, 0, 2)], [0x1f, 0x8b], 'gzip')
+    assert.equal(await vmGuestImageProblem(image, t.signal), null)
   })
 
   test('a changed file of any kind is found and built again; a build that lacks one leaves nothing', async t => {
@@ -252,10 +311,23 @@ test('the aarch64 guest reports the id the host sent, and only once its kernel R
     ]),
   )
 
+  const [arm, x86] = (['aarch64', 'x86_64'] as const).map(arch =>
+    kvmGuestShape(arch, { cpus: 1, memoryMiB: 512 }),
+  ) as [VmMachineShape, VmMachineShape]
+  const sent = '2e3f4051-6273-4849-9a5b-6c7d8e9fa0b1'
+  await sendVmGuestGeneration(target, arm, sent, signal)
+  assert.equal(await readVmGuestGenerationId(target, signal), sent)
+  assert.deepEqual(ioctls().slice(-2)[0]?.[2], mixedIn(sent))
+  const before = ioctls().length
+  await sendVmGuestGeneration(target, x86, template, signal)
+  assert.equal(ioctls().length, before, 'an x86_64 guest has a device: nothing is sent')
+  assert.deepEqual(await reset(clone), { ok: true })
+
   assert.equal(await send(port, Buffer.alloc(32), { op: 'generation_reset' }), null)
   assert.equal(await readVmGuestGenerationId(target, signal), clone, 'an unsealed reset is ignored')
 
   writeFileSync(join(state, 'refuse'), '')
+  await assert.rejects(sendVmGuestGeneration(target, arm, template, signal), /closed before/)
   assert.equal(await reset(template), null)
   await assert.rejects(
     readVmGuestGenerationId(target, signal),

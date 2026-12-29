@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  KVM_DEVICE,
   type NodeCapability,
+  REMOTE_KVM_PROBE_SH,
+  localKvmAvailable,
   nodeCapabilities,
   partitionByCapability,
 } from '../scripts/lib/pool-capabilities.mts'
@@ -45,6 +48,36 @@ test('the remote probe advertises podman only where the binary resolves', t => {
     ['b'],
   )
   assert.deepEqual(rejected, [{ node: 'a', reason: 'requires_podman' }])
+})
+
+test('a node has kvm where the QEMU of its own CPU resolves, and a Mac never has it', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-kvm-probe-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const device = join(dir, 'kvm')
+  writeFileSync(device, '')
+  const [x86, arm] = ['qemu-system-x86_64', 'qemu-system-aarch64'] as const
+  const hosts = [
+    { platform: 'linux', arch: 'x64', uname: 'Linux x86_64', qemu: x86, kvm: true },
+    { platform: 'linux', arch: 'x64', uname: 'Linux x86_64', qemu: arm, kvm: false },
+    { platform: 'linux', arch: 'arm64', uname: 'Linux aarch64', qemu: arm, kvm: true },
+    { platform: 'linux', arch: 'arm64', uname: 'Linux aarch64', qemu: x86, kvm: false },
+    { platform: 'linux', arch: 'riscv64', uname: 'Linux riscv64', qemu: arm, kvm: false },
+    { platform: 'darwin', arch: 'arm64', uname: 'Darwin arm64', qemu: arm, kvm: false },
+  ] as const
+  for (const { platform, arch, uname, qemu, kvm } of hosts) {
+    const exec = (path: string) => path === `/bin/${qemu}`
+    const local = { platform, arch, exec, rw: (path: string) => path === KVM_DEVICE }
+    assert.equal(localKvmAvailable({ PATH: '/bin' }, local), kvm, `${uname} with ${qemu}`)
+    assert.equal(localKvmAvailable({ PATH: '/bin' }, { ...local, rw: () => false }), false)
+
+    const [system, machine] = uname.split(' ')
+    const edge =
+      `uname() { [ "$1" = -s ] && echo ${system} || echo ${machine}; }; ` +
+      `command() { [ "$2" = ${qemu} ]; }; `
+    const script = REMOTE_KVM_PROBE_SH.replaceAll(KVM_DEVICE, device)
+    const r = spawnSync('sh', ['-c', `${edge}${script}; echo "$k"`], { encoding: 'utf8' })
+    assert.equal(r.stdout, kvm ? '1\n' : '0\n', `${uname} with ${qemu}: ${r.stderr}`)
+  }
 })
 
 test('a probe line too short to carry the podman field advertises none', () => {

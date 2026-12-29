@@ -154,6 +154,8 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     'ALL',
     '--security-opt',
     'no-new-privileges',
+    '--log-driver',
+    'none',
   ]
   await docker(
     ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
@@ -252,7 +254,10 @@ test(
       if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
     })
     const signal = AbortSignal.timeout(170_000)
-    const hardened = ['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
+    const hardened = [
+      ...['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--log-driver', 'json-file'],
+    ]
     const labels = labRunLabels(runId)
     const liveNet = `kovo-lab-livenet-${runId}`
     await docker(

@@ -165,7 +165,9 @@ const readsAsProse = (v: string): boolean =>
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
  * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
  * the target's key is a second object too (`frontierRowSharesKey`), but for its declared 1:1 child (`extendsTarget`)
- * that describes it: prose, beside nothing but its key, instants and unset cells. Any other cell may state or name a policy
+ * that describes it: prose, beside nothing but its key, instants and unset cells (NULL, or a text column's empty default,
+ * which spells no value unless the column is a declared foreign key; blanks alone describe nothing). Any other cell may
+ * state or name a policy
  * an attribute of the actor meets, which no link shows (a flag, a level, the code `partners`, a reference to a policy row),
  * as may a text sharing a value with a row the actor holds, or a bare child by standing there at all (a share marker).
  */
@@ -198,8 +200,14 @@ function targetAmbiguous(
     const own = JSON.stringify([key.primaryKey, ref.table, ref.primaryKey])
     const spelled = fks.map(fk => JSON.stringify([fk.columns, fk.refTable, fk.refColumns]))
     if (spelled.length === 0 || !spelled.every(fk => fk === own)) return false
+    // A blank in a declared foreign key is a reference (the engine enforces it, unlike NULL): it names the row keyed ''.
+    const unset = (c: DbCellObservation): boolean =>
+      c.value.kind === 'null' ||
+      (c.valueClass === 'text' &&
+        spellingOf(c) === '' &&
+        !key.foreignKeys.some(fk => fk.columns.includes(c.column)))
     const stated = cells.filter(
-      c => c.column !== key.primaryKey[0] && c.valueClass !== 'temporal' && c.value.kind !== 'null',
+      c => c.column !== key.primaryKey[0] && c.valueClass !== 'temporal' && !unset(c),
     )
     return stated.length > 0 && stated.every(describes)
   }

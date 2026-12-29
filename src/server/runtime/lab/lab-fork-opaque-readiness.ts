@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type ReadyOutcome, readyOrExit } from './lab-fork-ready.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** The engine a sibling runs on: the host's, or a VM guest's. */
@@ -138,6 +139,7 @@ export function waitForOpaqueTcp(
       const argv = [
         ...['run', '--rm', '--pull=never', '--network', network, '--user', '65534:65534'],
         ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...labels],
+        ...UNLOGGED,
         ...['--entrypoint', 'node', '--', probeImage],
         ...['-e', DIAL_ALL, address, ...ports.map(String)],
       ]

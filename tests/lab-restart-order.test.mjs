@@ -127,6 +127,12 @@ function world(services) {
     const format = args[args.indexOf('--format') + 1]
     if (args[0] === 'ps') return { code: 0, stdout: [...rows.keys()].join('\n'), stderr: '' }
     assert.equal(args[0], 'inspect')
+    // Every database keeps its data in the volume its image declares.
+    const Mounts = [{ Type: 'volume', RW: true, Destination: '/data' }]
+    if (format.includes('.Mounts')) {
+      const mounted = [...rows.keys()].map(name => JSON.stringify([name, stamp(0), name, Mounts]))
+      return { code: 0, stdout: mounted.join('\n'), stderr: '' }
+    }
     const line = ([name, { state, code, from, to, error }]) =>
       format.includes('.State.StartedAt')
         ? [name, state, code, stamp(from), stamp(to)].join(' ')
@@ -172,7 +178,7 @@ async function survives(services, expected, times = 3) {
     it.reboot()
     assert.deepEqual(
       await it.up('restart'),
-      { kind: 'up', refilled: false },
+      { kind: 'up', refilled: false, doubts: [] },
       JSON.stringify([...it.rows]),
     )
     assert.deepEqual(it.started(), expected)
@@ -258,7 +264,7 @@ test('a seed that has to run again starts after the database, and the app after 
   const it = world(services)
   assert.equal((await it.up('boot')).kind, 'up')
   it.reboot()
-  assert.deepEqual(await it.up('restart'), { kind: 'up', refilled: true })
+  assert.deepEqual(await it.up('restart'), { kind: 'up', refilled: true, doubts: [] })
   const { db, migrate, seed, web } = Object.fromEntries(it.rows)
   assert.ok(
     migrate.from >= db.from + DB.healthyAfter && seed.from >= migrate.to && web.from >= seed.to,
@@ -269,7 +275,7 @@ test('a seed that has to run again starts after the database, and the app after 
   assert.equal((await kept.up('boot')).kind, 'up')
   kept.reboot()
   kept.rows.set('seed', { ...kept.rows.get('seed'), code: 137 })
-  assert.deepEqual(await kept.up('restart'), { kind: 'up', refilled: false })
+  assert.deepEqual(await kept.up('restart'), { kind: 'up', refilled: false, doubts: [] })
   assert.deepEqual(kept.started(), ['db', 'seed', 'web'])
   assert.ok(kept.rows.get('seed').from >= kept.rows.get('db').from + DB.healthyAfter)
 })

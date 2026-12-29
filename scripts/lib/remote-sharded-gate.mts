@@ -573,7 +573,10 @@ function placeInto(
       if (d.leaseId) releaseLease(lib, d.leaseId)
       return tracked && d.action !== 'place'
     }
-    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node), lib))
+    // A gate placed beside a pre-queue check on its own node (selectNode reason `floor`) may probe no free CPU: weigh it
+    // at the shard floor, like a floor pick. Every other pick here already has at least that much.
+    const floor = lib.SHARD_GATE_MIN_HEADROOM
+    picked.push(pickedNode(decision, d, () => probedCapacity(decision, d.node, floor), lib))
   }
   return false
 }

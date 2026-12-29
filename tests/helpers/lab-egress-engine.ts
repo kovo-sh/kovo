@@ -13,6 +13,10 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import './no-outside-fetch.ts'
 import { fittingEngine } from './windows-command-line.ts'
 
+const cli = (file: string) => import(`../../packages/cli/src/${file}` as string)
+const { BUILDKIT_IMAGE } = (await cli('lab-build.mjs')) as { BUILDKIT_IMAGE: string }
+const { GATE_IMAGE } = (await cli('node-image.mjs')) as { GATE_IMAGE: string }
+
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
 type Engine = { kovoProject: string; docker: Run; compose: Run }
@@ -134,6 +138,8 @@ export interface EgressFakeOptions {
   builderInspect?: Res
   /** The answer to `docker image inspect` of a base image (default: the engine has only what was pulled). */
   baseImage?: (ref: string) => Res
+  /** The images of Kovo's own helper containers that the engine does not have until they are pulled (default: it has both). */
+  missingHelpers?: string[]
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
   /** The answer to the listing of every running compose container's id (default: none runs). */
@@ -230,7 +236,10 @@ export function withEgressFakes<More extends object>(
         return mine(ok(options.engineRoutes ?? ENGINE_ROUTES))
       if (cmd === 'buildx version')
         return mine(options.buildxVersion ?? ok('github.com/docker/buildx v0.39.1\n'))
-      if (args[0] === 'image' && args[1] === 'inspect' && args[3] === '{{json .}}')
+      if (args[0] === 'image' && args[1] === 'inspect' && args[3] === '{{json .}}') {
+        const helper = args[4] === GATE_IMAGE || args[4] === BUILDKIT_IMAGE
+        if (helper && !options.missingHelpers?.includes(args[4]))
+          return ok(`${JSON.stringify({ Id: savedDigest(args[4]) })}\n`)
         return (
           options.baseImage?.(args[4]) ??
           (pulled.has(args[4])
@@ -241,6 +250,7 @@ export function withEgressFakes<More extends object>(
                 stderr: `Error response from daemon: No such image: ${args[4]}\n`,
               })
         )
+      }
       if (args[0] === 'pull') {
         const res = options.pull?.(args[1]) ?? ok()
         if (res.code === 0) pulled.add(args.at(-1) ?? '')

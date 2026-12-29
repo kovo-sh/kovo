@@ -19,6 +19,7 @@ import {
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { mirrorContainerQuotas } from './lab-runner-boot.ts'
+import { LOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** One message per sibling clone that serves its fork: `{ by, runId, sibling, readiness }`. */
@@ -51,6 +52,7 @@ function cloneRunArgs(input: {
     ...sibling.aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--hostname', hostname, ...(domainname === '' ? [] : ['--domainname', domainname])],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
+    ...LOGGED,
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
     ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],
     ...sibling.mounts.flatMap(({ volume, target, readOnly }) => {

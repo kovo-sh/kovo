@@ -41,7 +41,7 @@ function host(t: TestContext): { input: HostVmProbeInput; marker: string } {
       arch: 'x86_64',
       kvmDevice,
       artifactRoot: root,
-      guestImage: { path: image, sha256 },
+      guestImage: { path: image, sha256, boot: { kind: 'boot_sector' } },
     },
   }
 }

@@ -34,6 +34,7 @@ const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const IMAGE = 'node:24-bookworm-slim'
 
+/** Unbounded: a freeze inspects every container of the machine, which may be any number of them. */
 const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
   (await execFileAsync('docker', [...args], { signal, maxBuffer: Infinity })).stdout
 

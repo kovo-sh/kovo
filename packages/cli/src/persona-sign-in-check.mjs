@@ -2,6 +2,7 @@
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
@@ -381,6 +382,42 @@ export function markDuplicates(before, after, done, projectId) {
       rateLimit, duplicateOf: duplicateHandles(duplicate),
     }
   })
+}
+
+/**
+ * Whether the app itself turned the account away: not a page or a request that failed, nor a refusal of Kovo's own.
+ * @param {CheckedPersona} checked
+ */
+function turnedAway({ persona, verdict: { status, check } }) {
+  const cause = check.signIn?.cause ?? null
+  const byApp = cause === null || ['credentials_refused', 'error_answer', 'no_secret_step', 'unexplained'].includes(cause)
+  const opened = check.origin !== null || check.signIn !== null
+  return status === 'error' && opened && byApp && ['rejected', 'blocked', 'expired', 'failed'].includes(check.outcome)
+    && refusedAfterSignIn(check, persona) === 'none'
+}
+
+/**
+ * What to say first when no test account of a lab signs in any more although some did: a lab that lost its data in a restart refuses
+ * them all, and each refusal alone reads like a wrong password. Null when that is not what happened.
+ * @param {PersonaView[]} after every persona of the project, once checked @param {CheckedPersona[]} done
+ * @param {import('./lab-database.mjs').LabDatabase} database of the lab @param {string} repo its folder @param {{ platform: string }} ctx
+ * @returns {{ message: string, fix: import('./persona-verify-request.mjs').Fix } | null}
+ */
+export function lostAccountsAdvice(after, done, database, repo, ctx) {
+  const tested = done.filter(({ verdict }) => verdict.check.outcome !== 'duplicate')
+  const worked = tested.filter(({ persona }) => persona.signIn.state === 'working').map(({ persona }) => persona.handle)
+  if (worked.length === 0 || !tested.every(turnedAway) || after.some(({ signIn }) => signIn.state === 'working')) return null
+  const stores = database.kind === 'forgetful' ? database.stores.map(({ service }) => service) : []
+  const known = stores.length === 0 ? '' : ` (${stores.join(' and ')} ${stores.length === 1 ? 'has' : 'have'} no volume)`
+  return {
+    message: `No test account of the lab signs in any more, although ${worked.join(', ')} did before. If the lab or the computer was `
+      + `restarted since, the lab may have lost its test data${known}: then the passwords are not the `
+      + "problem, and the lab's seed has to run again.",
+    fix: {
+      text: 'If the lab was restarted since the accounts last signed in, run its seed again, then test again',
+      command: kovoCommand([...SEED_AGAIN.split(' ').slice(1), '--repo', repo], ctx),
+    },
+  }
 }
 
 /**

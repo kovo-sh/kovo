@@ -20,6 +20,7 @@
  * snapshot transaction open across statements. Rungs 2-4 take one JSON line per statement ({@link sqliteScriptFrame}).
  */
 import type { DbConnection } from './db-plant.ts'
+import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 
 /** Which client runs a SQLite connection's statements (`helper_container.user`: numeric non-root `uid:gid`). */
 export type SqliteClient =
@@ -143,6 +144,7 @@ function helperRun(
     'ALL',
     '--security-opt',
     'no-new-privileges',
+    ...UNLOGGED,
     '--user',
     user,
     '--pull',

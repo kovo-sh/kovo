@@ -57,7 +57,7 @@ import {
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { sameGateLane } from './merge-train-lane-hint.mts'
+import { sameLaneAndDocker } from './merge-train-lane-hint.mts'
 import {
   entryPriority,
   isKernelTicket,
@@ -813,7 +813,8 @@ function soloDetail(r: SoloReason): string {
 
 /**
  * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
- * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.
+ * claim would have grouped with them: their kernel class, gate lane and Docker side, not critical, nothing that gates
+ * alone.
  */
 export function mayJoinRetest(
   e: Parameters<typeof soloReason>[0] & JoinClassified,
@@ -824,10 +825,14 @@ export function mayJoinRetest(
     soloReason(e) === null &&
     !isUnverifiedTicket(e) &&
     kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
-    sameGateLane([...kept, e]).includes(e)
+    sameLaneAndDocker([...kept, e]).includes(e)
   )
 }
-type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknown }
+type JoinClassified = {
+  readonly nonKernel?: unknown
+  readonly gateLane?: unknown
+  readonly needsDocker?: unknown
+}
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:

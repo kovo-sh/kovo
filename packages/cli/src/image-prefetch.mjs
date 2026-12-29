@@ -242,35 +242,47 @@ export async function missingImages(docker, images, sizeMb) {
 }
 
 /**
- * "downloading Kovo's images (1 of 2, 505 MB, 3 of 12 parts here)"
+ * Whether all of an image is here, so that Docker only unpacks it now; nobody says how far that is. Docker names every part before
+ * the first one arrives, but not always each one that the registry lists.
+ * @param {ImageDownload} download @param {PulledParts} parts
+ */
+const isUnpacking = ({ layers = [] }, parts) =>
+  (layers.length > 0 && layers.every(({ id }) => parts.here.has(id))) || (parts.arrived && parts.here.size === parts.total)
+
+/**
+ * "downloading Kovo's images (1 of 2, 505 MB, 3 of 12 parts here)", then "unpacking Kovo's images (1 of 2, 505 MB)"
  * @param {string} what @param {ImageDownload[]} downloads @param {number} index @param {PulledParts} [parts]
  */
 export function downloadLabel(what, downloads, index, parts = NO_PARTS) {
   const { mb, older } = downloads[index]
   const size = mb === null ? '' : `, ${older ? 'up to ' : ''}${mb} MB`
+  if (isUnpacking(downloads[index], parts)) return `unpacking ${what} (${index + 1} of ${downloads.length}${size})`
   const arrived = parts.total === 0 ? '' : `, ${parts.here.size} of ${parts.total} parts here`
   return `downloading ${what} (${index + 1} of ${downloads.length}${size}${arrived})`
 }
 
 /**
  * How much of all `downloads` is on this computer: the images before `index`, and what is here of that one. Null when a size is not
- * known, and once everything is here (Docker then unpacks the last image, and nobody says how far that is).
+ * known, and while Docker only unpacks that one: the percentage would stand still.
  * @param {ImageDownload[]} downloads @param {number} index @param {PulledParts} [parts]
  */
 export function downloadAmount(downloads, index, parts = NO_PARTS) {
-  if (downloads.some(({ mb }) => mb === null)) return null
+  if (downloads.some(({ mb }) => mb === null) || isUnpacking(downloads[index], parts)) return null
   const sizes = downloads.map(({ mb }) => Number(mb) * MB)
   const { layers = [] } = downloads[index]
   const missing = layers.filter(({ id }) => !parts.here.has(id))
   const arrived = layers.reduce((sum, { bytes }) => sum + bytes, 0) - missing.reduce((sum, { bytes }) => sum + bytes, 0)
-  const here = layers.length > 0 && missing.length === 0 ? sizes[index] : Math.min(arrived, sizes[index])
+  const here = Math.min(arrived, sizes[index])
   const sum = (/** @type {number[]} */ all) => all.reduce((a, b) => a + b, 0)
   return knownAmount(sum(sizes.slice(0, index)) + here, sum(sizes), 'bytes')
 }
 
-/** @typedef {{ here: ReadonlySet<string>, total: number }} PulledParts the layers of an image: which are here, and how many in all */
+/**
+ * @typedef {{ here: ReadonlySet<string>, total: number, arrived: boolean }} PulledParts the layers of an image: which are here, how
+ *   many in all, and whether this pull brought one of them
+ */
 /** @type {PulledParts} */
-const NO_PARTS = Object.freeze({ here: new Set(), total: 0 })
+const NO_PARTS = Object.freeze({ here: new Set(), total: 0, arrived: false })
 
 /**
  * Follows the output of `docker pull`. Without a terminal it names each layer as it starts and ends (`a1b2c3d4e5f6: Download
@@ -280,11 +292,13 @@ const NO_PARTS = Object.freeze({ here: new Set(), total: 0 })
 export function pullFollower() {
   const all = new Set()
   const here = new Set()
+  let arrived = false
   return line => {
     const [, layer, state] = /^([0-9a-f]{12}): (.+)$/.exec(line.trim()) ?? []
     if (layer !== undefined) all.add(layer)
+    if (['Download complete', 'Pull complete'].includes(state)) arrived = true
     if (['Already exists', 'Download complete', 'Pull complete'].includes(state)) here.add(layer)
-    return { here, total: all.size }
+    return { here, total: all.size, arrived }
   }
 }
 
@@ -372,7 +386,8 @@ function spawnDetached(ctx, config) {
  * After the restart: `docker load` each archived image the engine does not have yet, then delete the archive. A
  * failed load is a warning; the normal pull in `startStack` still fetches the image. `onProgress` hears about each
  * archive before it loads and as Docker reads it (a multi-GB load takes minutes, so the window and `kovo status` show image N of
- * M, MB and how much of all archives was read). `unpacking`: Docker has read all of this one and works on; nobody says how far.
+ * M, MB and how much of all archives was read). `unpacking`: Docker has read this one, up to less than the bar can show, and works
+ * on; nobody says how far, so there is no amount.
  * @param {{ home: string, images: string[], docker: (args: string[]) => Promise<{code:number, stderr:string}>,
  *   load: (archive: string, image: string, onRead: (bytes: number) => void) => Promise<{code:number, stderr:string}>, now: () => number,
  *   onProgress: (p: { index: number, total: number, mb: number, unpacking: boolean,
@@ -390,8 +405,10 @@ export async function loadPrefetchedImages({ home, images, docker, load, now, on
     const at = { index: i + 1, total: archived.length, mb: Math.round(size / MB) }
     const earlier = before
     onProgress({ ...at, unpacking: false, amount: null })
-    const onRead = bytes =>
-      onProgress({ ...at, unpacking: bytes >= size, amount: knownAmount(earlier + Math.min(bytes, size), allBytes, 'bytes') })
+    const onRead = bytes => {
+      const unpacking = (size - bytes) * 100 < allBytes
+      onProgress({ ...at, unpacking, amount: unpacking ? null : knownAmount(earlier + bytes, allBytes, 'bytes') })
+    }
     const started = now()
     const present = (await docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0
     const res = present ? { code: 0, stderr: '' } : await load(archive, image, onRead)
