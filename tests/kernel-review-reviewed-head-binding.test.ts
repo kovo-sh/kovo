@@ -4,6 +4,9 @@
  * post-review gates or the train-parity check fails the chain closed, records nothing for the new head, and the retry reviews that commit.
  * Hermetic: temp git repo and state dirs; reviewer sessions are a spawn shim, every gate and the train-parity child
  * run the REAL check-kernel-review.ts.
+ * The chain is synchronous (spawnSync), so in one process the cases can only queue: this file is also the entry that
+ * runs ONE case (`--review-case <name> <root>`), and each case gets its own process, repo and state dirs. Not worker threads:
+ * their forks all copy one shared address space and end up slower than the queue.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
@@ -12,14 +15,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnTetheredAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECKER = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
-const krv = (await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
-)) as {
+type Chain = {
   runKernelReviewChain: (job: object, deps: object) => { ok: boolean; reason?: string }
 }
+let krv: Chain
 
 const K1 = 'src/server/kernel/alpha.ts'
 const K2 = 'src/server/kernel/beta.ts'
@@ -56,9 +59,7 @@ function cleanEnv(state: string): NodeJS.ProcessEnv {
 }
 
 /** main (manifest {K1,K2}) + agents/feat: a K1 change and the review pin + Reviewed-by commit (= `reviewed`). */
-function setup(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+function setup(root: string) {
   const repo = join(root, 'repo')
   const env = cleanEnv(root)
   const git = (...args: string[]) => {
@@ -194,42 +195,51 @@ function plantGuardSuite(
   return marker
 }
 
-describe('a kernel review pass is bound to the reviewed head', () => {
-  test('clean twin: an unmoved branch passes, records the reviewed head and is reused from the memo', t => {
-    const s = setup(t)
-    const first = runChain(s)
-    assert.equal(first.r.ok, true, first.log)
-    assert.deepEqual(ledger(s), [{ branch: BRANCH, from: s.reviewed, to: s.reviewed }])
-    assert.match(first.log, /KERNEL_REVIEW_MEMO_RECORDED/)
-    const again = runChain(s)
-    assert.equal(again.r.ok, true, again.log)
-    assert.match(again.log, /KERNEL_REVIEW_MEMO_HIT/)
-  })
+const reviewCases = new Map<string, (s: Repo) => void>()
+function reviewCase(name: string, run: (s: Repo) => void) {
+  assert.ok(!reviewCases.has(name), `duplicate case: ${name}`)
+  reviewCases.set(name, run)
+}
+
+{
+  reviewCase(
+    'clean twin: an unmoved branch passes, records the reviewed head and is reused from the memo',
+    s => {
+      const first = runChain(s)
+      assert.equal(first.r.ok, true, first.log)
+      assert.deepEqual(ledger(s), [{ branch: BRANCH, from: s.reviewed, to: s.reviewed }])
+      assert.match(first.log, /KERNEL_REVIEW_MEMO_RECORDED/)
+      const again = runChain(s)
+      assert.equal(again.r.ok, true, again.log)
+      assert.match(again.log, /KERNEL_REVIEW_MEMO_HIT/)
+    },
+  )
 
   const cases: ReadonlyArray<readonly [Step, RegExp]> = [
     ['gate', /branch moved during the review gates/],
     ['train-parity', /branch moved before train parity completed/],
   ]
   for (const [step, reason] of cases)
-    test(`a kernel commit landing at the ${step} step fails closed and the retry reviews it`, t => {
-      const s = setup(t)
-      const { late, on } = lateCommit(s, step)
-      const run = runChain(s, on)
-      assert.ok(late.sha, `the ${step} step ran`)
-      assert.equal(run.r.ok, false, run.log)
-      assert.match(String(run.r.reason), reason)
-      assert.doesNotMatch(run.log, /KERNEL_REVIEW_MEMO_RECORDED|KERNEL_REVIEW_PASS/)
-      assert.ok(!ledger(s).some(l => l.to === late.sha))
-      const retry = runChain(s)
-      assert.match(retry.log, /KERNEL_REVIEW_MEMO_MISS/)
-      assert.match(retry.log, /KERNEL_REVIEW_START/)
-      const last = ledger(s).at(-1)
-      assert.equal(last?.to, late.sha, retry.log)
-      if (last?.pass === 'delta') assert.deepEqual(last.files, [K2])
-    })
+    reviewCase(
+      `a kernel commit landing at the ${step} step fails closed and the retry reviews it`,
+      s => {
+        const { late, on } = lateCommit(s, step)
+        const run = runChain(s, on)
+        assert.ok(late.sha, `the ${step} step ran`)
+        assert.equal(run.r.ok, false, run.log)
+        assert.match(String(run.r.reason), reason)
+        assert.doesNotMatch(run.log, /KERNEL_REVIEW_MEMO_RECORDED|KERNEL_REVIEW_PASS/)
+        assert.ok(!ledger(s).some(l => l.to === late.sha))
+        const retry = runChain(s)
+        assert.match(retry.log, /KERNEL_REVIEW_MEMO_MISS/)
+        assert.match(retry.log, /KERNEL_REVIEW_START/)
+        const last = ledger(s).at(-1)
+        assert.equal(last?.to, late.sha, retry.log)
+        if (last?.pass === 'delta') assert.deepEqual(last.files, [K2])
+      },
+    )
 
-  test('a kernel commit landing while a memo hit re-runs its gates fails closed', t => {
-    const s = setup(t)
+  reviewCase('a kernel commit landing while a memo hit re-runs its gates fails closed', s => {
     assert.equal(runChain(s).r.ok, true)
     const { late, on } = lateCommit(s, 'gate')
     const hit = runChain(s, on)
@@ -265,8 +275,7 @@ describe('a kernel review pass is bound to the reviewed head', () => {
       return { ...chain, own }
     }
 
-    test(`a kernel commit landing during the post-review guard fails closed (${lane})`, t => {
-      const s = setup(t)
+    reviewCase(`a kernel commit landing during the post-review guard fails closed (${lane})`, s => {
       const { r, log } = run(s, true)
       assert.match(s.git('log', '--format=%s', `main..${BRANCH}`), /feat: late kernel edit/)
       assert.equal(r.ok, false, log)
@@ -279,12 +288,43 @@ describe('a kernel review pass is bound to the reviewed head', () => {
       assert.deepEqual(ledger(s), [])
     })
 
-    test(`clean twin: the reviewer's own commits pass the post-review guard (${lane})`, t => {
-      const s = setup(t)
+    reviewCase(`clean twin: the reviewer's own commits pass the post-review guard (${lane})`, s => {
       const { r, log, own } = run(s, false)
       assert.equal(r.ok, true, log)
       assert.equal(ledger(s).at(-1)?.to, own.at(-1))
       assert.match(log, /KERNEL_REVIEW_MEMO_RECORDED/)
     })
   }
-})
+}
+
+const CASE_FLAG = '--review-case'
+const passedLine = (name: string) => `REVIEW_CASE_PASSED ${name}`
+/** Runs one case in its own process; it passes only on exit 0 plus the line printed after its last assertion. */
+async function inOwnProcess(t: TestContext, name: string): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
+  const args = [fileURLToPath(import.meta.url), CASE_FLAG, name, root]
+  const ran = spawnTetheredAsync(t, process.execPath, args, {
+    cwd: process.cwd(),
+    signal: t.signal,
+  })
+  // Registered after the spawn's own teardown, so the case's process group is gone before its files are.
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { status, signal, stdout, stderr } = await ran
+  assert.equal(status, 0, `case process ended with ${signal ?? status}:\n${stdout}\n${stderr}`)
+  assert.ok(stdout.split('\n').includes(passedLine(name)), `case never finished:\n${stdout}`)
+}
+
+const flagAt = process.argv.indexOf(CASE_FLAG)
+if (flagAt < 0)
+  describe('a kernel review pass is bound to the reviewed head', { concurrency: true }, () => {
+    for (const name of reviewCases.keys()) test(name, t => inOwnProcess(t, name))
+  })
+else {
+  const [name = '', root = ''] = process.argv.slice(flagAt + 1)
+  const run = reviewCases.get(name)
+  assert.ok(run && root, `unknown case or no root: ${name}`)
+  const chain = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
+  krv = (await import(chain)) as Chain
+  run(setup(root))
+  console.log(passedLine(name))
+}
