@@ -49,7 +49,7 @@ test('a schema file is loaded instead of the migrations folder, and the seed run
   const [report] = supabaseReports(supabase)
   assert.deepEqual(
     report.settings.find(s => s.name === 'schemaFiles'),
-    { name: 'schemaFiles', value: ['supabase/baseline.sql'], from: 'app' },
+    { name: 'schemaFiles', value: ['supabase/baseline.sql'], from: 'lab.json' },
   )
   const left = report.untested.find(u => u.includes('migrations folder'))
   assert.match(left, /5 files, the last 004_e\.sql.*supabase\.migrationsAfter/)
@@ -67,7 +67,7 @@ test('migrations newer than the schema file run after it, without the ones skipp
   // An older one is in the file, by the user's own word.
   assert.deepEqual(
     supabase.settings.find(s => s.name === 'migrationsAfter'),
-    { name: 'migrationsAfter', value: '002', from: 'app' },
+    { name: 'migrationsAfter', value: '002', from: 'lab.json' },
   )
   const [report] = supabaseReports(supabase)
   assert.match(
@@ -224,7 +224,7 @@ test('a statement that fails is reported with its file and line', async () => {
       INSTALL,
       failed,
       async () => lines,
-      () => [],
+      () => ({ skipped: [], realtime: [] }),
     )
   const diagnosis = await diagnose([
     'psql:/repo/supabase/baseline.sql:4211: ERROR:  42P01: relation "public.plans" does not exist',

@@ -36,13 +36,16 @@ import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
-import { labCompose, labEnvProblem, labSecretsToHide, readLabManifest, scrubLabSecrets } from './lab-repo-config.mjs'
+import {
+  labCompose, labEnvProblem, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
+} from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
+import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
@@ -180,7 +183,9 @@ export async function labRestore(ctx, input) {
   // `compose up` re-reads the lab file: the Clerk keys the boot used again (never a new app).
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
-  const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
+  const reports = [
+    ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase), ...notCoveredReports(manifest.notCovered),
+  ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
   const { result } = await blamingDeadEngine(input.engine, engine =>
@@ -256,14 +261,18 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
   const boot = { project, before: await containerStops(engine, project) }
+  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model: full, states: () => serviceStates(lab) })
   /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
   const stop = async () => {
+    await onceSeeds()
     const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
     return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
   const beside = () => mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: record.projectId, model })
   const alone = await beside()
   if (alone.kind === 'refused') return { ...fail('start', 'kovo', [], alone.reason), fixes: alone.fixes }
+  const seeded = await onceSeeds()
+  if (seeded.kind === 'failed') return fail('start', 'kovo', [], seeded.reason)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
@@ -272,7 +281,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
-        bringLabUp(ctx, { attempt: 'restart', engine, boot, lab, override, deadline, model: full, recreate: moved !== null }))
+        bringLabUp(ctx, {
+          attempt: 'restart', engine, boot, lab, override, deadline, model: full, recreate: moved !== null, seeded: seeded.done,
+        }))
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(ctx, engine, {
@@ -323,7 +334,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
   // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
-  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
+  const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
+  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), awaited, deadline)
+  const settled = await onceSeeds()
+  if (settled.kind === 'failed') return fail('start', 'kovo', [], settled.reason)
   // The app answers without its fake vendors, but a boot refuses such a lab: left running, it would pass for a live one.
   const fake = await stoppedFake()
   if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint + (await stop()))

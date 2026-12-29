@@ -221,7 +221,7 @@ test("a crashed Supabase service gives this install's update command, after anot
     ctx,
     [db],
     async () => ['FATAL: x'],
-    () => [],
+    () => ({ skipped: [], realtime: [] }),
   )
   const first = hint.indexOf('Run `kovo lab boot --json`')
   assert.ok(first > 0 && first < hint.indexOf(updateCommand(ctx).command), hint)

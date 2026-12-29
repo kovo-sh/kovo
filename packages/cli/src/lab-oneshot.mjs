@@ -8,13 +8,17 @@
  * A seed nobody waits on (one that signs accounts up through the running app) carries the compose label
  * `sh.kovo.one-shot: "true"` instead: the boot never restarts it, and once the app answers it waits for the seed to
  * exit; exit 0 is done, anything else fails the boot with the seed's log tail.
+ *
+ * With the value `"once"` that label marks a one-shot that stops on data it already filled: once it has exited 0, no start runs
+ * it again while the lab keeps its volumes (`lab-seed-once.mjs`).
  */
 import { posix } from 'node:path'
 import { currentOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 
-/** Compose label (value `"true"`) marking a one-shot service no other service waits on. */
+/** Compose label marking a one-shot: `"true"`, one no other service waits on; `"once"`, one to run once per lab data. */
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
+const ONCE = 'once'
 /** The `depends_on` condition that makes the service waited on a one-shot. */
 const COMPLETED = 'service_completed_successfully'
 /** The `depends_on` conditions, the one that asks for least first. */
@@ -37,11 +41,15 @@ const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETE
 /**
  * Services the lab file marks with {@link ONE_SHOT_LABEL}. @param {OneShotModel} model @returns {Set<string>}
  */
-export function labelledOneShots(model) {
-  const names = new Set()
-  for (const [name, service] of Object.entries(model?.services ?? {}))
-    if (service?.labels?.[ONE_SHOT_LABEL] === 'true') names.add(name)
-  return names
+export const labelledOneShots = model => labelledWith(model, ['true', ONCE])
+
+/** The one-shots to run once per lab data. @param {OneShotModel} model @returns {Set<string>} */
+export const onceSeeds = model => labelledWith(model, [ONCE])
+
+/** @param {OneShotModel} model @param {string[]} values @returns {Set<string>} */
+function labelledWith(model, values) {
+  const labelled = Object.entries(model?.services ?? {}).filter(([, service]) => values.includes(service?.labels?.[ONE_SHOT_LABEL] ?? ''))
+  return new Set(labelled.map(([name]) => name))
 }
 
 /**
@@ -217,14 +225,15 @@ const forgotSince = (service, seed) =>
  * service runs now says nothing: under a `restart:` policy Docker starts it again before Kovo looks. So its start is
  * compared with the seed's end. A service that waits for a seed always starts after it, and that seed cannot have filled
  * it. Kovo cannot see which seed filled which folder, so once one lost its data all of them run again, as on every boot.
- * `kovo-trust` stays finished: it writes only to its own volume.
+ * `kovo-trust` stays finished: it writes only to its own volume. So does a seed labelled `once`, whose data is in a volume.
  * @param {LabEngine} engine @param {string} project @param {OneShotModel} model with the services Kovo's override adds
  * @returns {Promise<{ kind: 'known', services: string[] } | { kind: 'unknown', said: RunResult }>}
  */
 export async function oneShotsToRefill(engine, project, model) {
   const services = model.services ?? {}
   const oneShots = oneShotServices(model)
-  const seeds = [...oneShots].filter(name => name !== TRUST_SERVICE && Object.hasOwn(services, name))
+  const once = onceSeeds(model)
+  const seeds = [...oneShots].filter(name => name !== TRUST_SERVICE && !once.has(name) && Object.hasOwn(services, name))
   const inMemory = Object.keys(services).filter(name => !oneShots.has(name) && keepsDataInMemory(services[name]))
   if (seeds.length === 0 || inMemory.length === 0) return { kind: 'known', services: [] }
   const seen = await serviceRuns(engine, project)

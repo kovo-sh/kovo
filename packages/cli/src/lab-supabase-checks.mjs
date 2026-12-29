@@ -2,8 +2,8 @@
 // normally runs on secrets anyone can read in the Supabase CLI's source; against such a stack every cross-account finding
 // would be fabricated. So once the app answers, Kovo asks the stack from inside its own server, through the gateway:
 //
-//   controls   the lab's own anon key, service_role key, S3 access key and a seeded account work (else refusals prove
-//              nothing)
+//   controls   the lab's own anon key, service_role key, S3 access key and an account work (else refusals prove nothing): one of
+//              the lab file, else one Kovo makes for the check (`lab-supabase-check-account.mjs`)
 //   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys, an unsigned token,
 //              keys used beyond their role, a wrong password, a changed signed URL, made-up S3 access keys, the CLI's
 //              default database password
@@ -14,14 +14,18 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { s3SignedHeaders } from './lab-emulate.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
+import { makeOwnAccount, OWN_ACCOUNT } from './lab-supabase-check-account.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ jwtSecret: string, anonKey: string, serviceRoleKey: string, s3AccessKeyId: string,
  *   s3SecretAccessKey: string }} SupabaseKeys the lab's own minted values
- * @typedef {{ kind: 'on', email: string, password: string } | { kind: 'off', email: string }} PasswordSignIn whether the
- *   app's Supabase config lets accounts sign in by email and password, and a seeded account
+ * @typedef {{ kind: 'on', email: string, password: string, name: string } | { kind: 'off', email: string, name: string }} PasswordSignIn
+ *   whether the app's Supabase config lets accounts sign in by email and password, and the account to try; `name`: what the list
+ *   of checks calls it
+ * @typedef {PasswordSignIn | { kind: 'own', hooks: string[] }} CheckAccount `own`: accounts sign in by password, and the lab file
+ *   lists none; `hooks`: those of the app's Auth hooks that a sign-in by password runs
  * @typedef {{ method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string | null }} GatewayRequest
  * @typedef {{ status: number, code: string | null, userId: string | null }} GatewayAnswer `status` 0: no answer
  * @typedef {{ service: string, tried: string, request: GatewayRequest, passes: (answer: GatewayAnswer) => boolean }}
@@ -136,7 +140,7 @@ function controls(url, keys, account, now) {
     ? []
     : [{
         service: AUTH,
-        tried: `the seeded account ${account.email} signing in`,
+        tried: `${account.name} signing in`,
         request: signIn(keys.anonKey, account.email, account.password),
         passes: succeeded,
       }]
@@ -156,7 +160,7 @@ function controls(url, keys, account, now) {
 
 /**
  * Every forged credential the gateway must refuse. @param {string} url the gateway's origin @param {SupabaseKeys} keys
- * @param {PasswordSignIn} account @param {{ userId: string, anonBuckets: AnonBuckets['kind'] }} lab `userId`: a seeded
+ * @param {PasswordSignIn} account @param {{ userId: string, anonBuckets: AnonBuckets['kind'] }} lab `userId`: the
  *   account's @param {number} now epoch ms @returns {GatewayCheck[]}
  */
 function forgeries(url, keys, account, { userId, anonBuckets }, now) {
@@ -197,13 +201,13 @@ function forgeries(url, keys, account, { userId, anonBuckets }, now) {
     admin("a service_role token signed with the Supabase CLI's public secret", publicServiceRole),
     {
       service: AUTH,
-      tried: "a seeded account's token signed with the Supabase CLI's public secret",
+      tried: `a token of ${account.name} signed with the Supabase CLI's public secret`,
       request: get('/auth/v1/user', { ...bearer(signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, user(userId))), apikey: keys.anonKey }),
       passes: authRefused,
     },
     {
       service: AUTH,
-      tried: `the seeded account ${account.email} with a wrong password`,
+      tried: `${account.name} with a wrong password`,
       request: signIn(keys.anonKey, account.email, `kovo-bogus-${randomBytes(12).toString('hex')}`),
       passes: wrongPassword,
     },
@@ -341,13 +345,49 @@ async function askDatabase(engine, project) {
 }
 
 /**
+ * @typedef {{ kovoId: string, project: string, url: string, keys: SupabaseKeys, account: PasswordSignIn, hooks: string[],
+ *   deadline: number }} ProbedLab `url`: the gateway's origin; `hooks`: the app's own Auth hooks, which a sign-in runs
+ */
+
+/**
  * Run the controls, then every forged credential. The Kovo container must already be on a network the gateway answers on.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ kovoId: string, project: string, url: string, keys: SupabaseKeys, account: PasswordSignIn, hooks: string[],
- *   deadline: number }} where `url`: the gateway's origin; `hooks`: the app's own Auth hooks, which a sign-in runs
+ * @param {Omit<ProbedLab, 'account'> & { account: CheckAccount }} where @returns {Promise<SupabaseProof>}
+ */
+export async function probeLabSupabase(ctx, engine, { account, ...where }) {
+  if (account.kind !== 'own') return probeWith(ctx, engine, { ...where, account })
+  const failed = (fixBy, hint, checks = []) => ({ kind: /** @type {const} */ ('failed'), checks, fixBy, hint })
+  const db = await serviceContainer(engine, where.project, SUPABASE_DB)
+  const own = db.kind === 'failed' ? db : await makeOwnAccount(engine, db.id, account.hooks)
+  if (own.kind === 'visible')
+    return failed(
+      'compose_file',
+      `\`supabase.accounts\` in .kovo/lab.json is empty, so Kovo makes an account of its own to check the lab's Supabase, and ` +
+        `removes it. In this app it would leave a trace: ${own.what.join('; ')}. List one test account there (\`email\` and a ` +
+        'made-up `password`), which Kovo then uses, and boot the lab again.',
+    )
+  if (own.kind === 'failed')
+    return failed('kovo', `Kovo could not make the account it checks the lab's Supabase with: ${own.reason}. Listing one account in ` +
+      '`supabase.accounts` of .kovo/lab.json avoids this.')
+  const { email, password, remove } = own
+  /** @type {SupabaseProof} */
+  let proof
+  let removed
+  try {
+    proof = await probeWith(ctx, engine, { ...where, account: { kind: 'on', email, password, name: OWN_ACCOUNT } })
+  } finally {
+    removed = await remove()
+  }
+  if (removed.kind === 'removed' || proof.kind === 'failed') return proof
+  return failed('kovo', `Kovo could not remove the account ${email}, which it made to check the lab's Supabase: ${removed.reason}. ` +
+    'Run `kovo lab boot --json`, which tries again.', proof.checks)
+}
+
+/**
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine @param {ProbedLab} lab
  * @returns {Promise<SupabaseProof>}
  */
-export async function probeLabSupabase(ctx, engine, { kovoId, project, url, keys, account, hooks, deadline }) {
+async function probeWith(ctx, engine, { kovoId, project, url, keys, account, hooks, deadline }) {
   const at = { kovoId, url, deadline }
   /** @type {CredentialCheck[]} */
   const rows = []

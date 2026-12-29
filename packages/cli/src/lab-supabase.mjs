@@ -28,8 +28,9 @@ import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
+import { OWN_ACCOUNT, OWN_ACCOUNT_EMAIL } from './lab-supabase-check-account.mjs'
 import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
-import { authCallback, GATEWAY_PORT } from './lab-supabase-config.mjs'
+import { authCallback, GATEWAY_PORT, PASSWORD_SIGN_IN_HOOKS } from './lab-supabase-config.mjs'
 import { templatesService, TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
 import {
   AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, STORAGE, VAR,
@@ -191,11 +192,20 @@ export function supabaseGateway(repo, supabase) {
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */
 export function supabaseProbe(repo, supabase) {
-  const [{ email, password }] = supabase.accounts
-  const on = supabase.env.auth['GOTRUE_EXTERNAL_EMAIL_ENABLED'] === 'true'
-  /** @type {import('./lab-supabase-checks.mjs').PasswordSignIn} */
-  const account = on ? { kind: 'on', email, password } : { kind: 'off', email }
-  return { url: supabase.url, keys: supabaseKeys(repo), account, hooks: supabase.hooks.map(h => h.uri) }
+  return { url: supabase.url, keys: supabaseKeys(repo), account: checkAccount(supabase), hooks: supabase.hooks.map(h => h.uri) }
+}
+
+/** The account the checks use: the lab file's first, else one of Kovo's own. @param {SupabaseOn} supabase
+ * @returns {import('./lab-supabase-checks.mjs').CheckAccount} */
+function checkAccount({ accounts: [listed], env, hooks }) {
+  const on = env.auth['GOTRUE_EXTERNAL_EMAIL_ENABLED'] === 'true'
+  if (listed === undefined) {
+    if (!on) return { kind: 'off', email: OWN_ACCOUNT_EMAIL, name: OWN_ACCOUNT }
+    return { kind: 'own', hooks: hooks.filter(h => PASSWORD_SIGN_IN_HOOKS.includes(h.env)).map(h => h.uri) }
+  }
+  const { email, password } = listed
+  const name = `the seeded account ${email}`
+  return on ? { kind: 'on', email, password, name } : { kind: 'off', email, name }
 }
 
 /**

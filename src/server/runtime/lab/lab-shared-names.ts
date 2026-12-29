@@ -10,7 +10,7 @@ import { basename, dirname } from 'node:path'
 import { z } from 'zod'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
-import { runEngineArgv } from './container-engine-runner.ts'
+import { EngineArgvExitError, runEngineArgv } from './container-engine-runner.ts'
 import { labExtDir } from './lab-ext-lease.ts'
 
 /**
@@ -74,20 +74,44 @@ function folderOf(lab: string, workingDir: string | undefined): string | null {
   return [workingDir, dirname(workingDir)].find(isIts) ?? null
 }
 
-/** The running labs' containers on the networks this server is on. */
+/** Docker's answer to a question about containers of which nothing is wrong but that some of `ids` no longer exist. */
+function onlyGone(error: unknown, ids: readonly string[]): boolean {
+  if (!(error instanceof EngineArgvExitError)) return false
+  const lines = error.stderr.split('\n').filter(line => line.trim() !== '')
+  const isGone = (line: string) =>
+    ids.some(id => line.trimEnd().endsWith(`No such container: ${id}`))
+  return lines.length > 0 && lines.every(isGone)
+}
+
+/**
+ * The running labs' containers on the networks this server is on. Labs stop at any time: when one is gone between the listing
+ * and the question, Docker is asked again, until it answers for all it lists or `signal` ends it.
+ */
 async function visibleLabContainers(
   place: Extract<ServerPlace, { kind: 'container' }>,
   signal: AbortSignal,
 ): Promise<{ readonly lab: string; readonly folder: string | null; readonly names: string[] }[]> {
   const rowFormat = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
   const listing = ['ps', '--filter', `label=${PROJECT_LABEL}`, '--format', rowFormat]
-  const rows = (await place.docker(listing, signal)).split('\n').map(line => line.trim().split(' '))
-  const ids = rows.flatMap(([id, project]) =>
-    id && project?.startsWith(LAB_PROJECT_PREFIX) ? [id] : [],
-  )
-  if (ids.length === 0) return []
-  const asked = ['container', 'inspect', '--format', FORMAT, place.id, ...ids]
-  const [self, ...theirs] = (await place.docker(asked, signal))
+  const listIds = async () =>
+    (await place.docker(listing, signal))
+      .split('\n')
+      .map(line => line.trim().split(' '))
+      .flatMap(([id, project]) => (id && project?.startsWith(LAB_PROJECT_PREFIX) ? [id] : []))
+  let ids = await listIds()
+  let described: string | null = null
+  while (described === null) {
+    if (ids.length === 0) return []
+    const asked = ['container', 'inspect', '--format', FORMAT, place.id, ...ids]
+    try {
+      described = await place.docker(asked, signal)
+    } catch (error) {
+      if (!onlyGone(error, ids)) throw error
+      signal.throwIfAborted()
+      ids = await listIds()
+    }
+  }
+  const [self, ...theirs] = described
     .trim()
     .split('\n')
     .map((line): Container => containerSchema.parse(JSON.parse(line)))

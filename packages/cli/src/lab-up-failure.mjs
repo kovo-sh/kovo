@@ -13,7 +13,7 @@ import {
   sandboxHost,
   stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
-import { EGRESS_SERVICE, TRUST_SERVICE } from './lab-egress.mjs'
+import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
@@ -25,7 +25,7 @@ import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
-import { skippedMigrations } from './lab-supabase-migrations.mjs'
+import { migrationFacts } from './lab-supabase-migrations.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { dockerFailure, parseComposePs } from './stack.mjs'
 
@@ -44,7 +44,8 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  */
 
 /**
- * Start the lab's containers and wait for them, always in the lab file's order. A boot runs every one-shot; a restart leaves
+ * Start the lab's containers and wait for them, always in the lab file's order. A boot runs every one-shot but the seeds that
+ * run once per lab data and are done (`lab-seed-once.mjs`); a restart leaves
  * the finished ones alone (a plain `up` would run a seed again on the data it already seeded), unless data kept in memory was
  * emptied since ({@link oneShotsToRefill}).
  *
@@ -53,14 +54,15 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * @param {{ now: () => number }} ctx
  * @param {{ attempt: UpAttempt, engine: import('./lab-network.mjs').LabEngine,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, lab: import('./lab-egress.mjs').LabCompose, override: string,
- *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean }} start `model`: with the services
+ *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean, seeded: Set<string> }} start `model`: with the services
  *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
- *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone
+ *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
+ *   seeds not to run again (`settleOnceSeeds`)
  * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: RunResult }>} `up`: the compose call that
  *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
  */
 export async function bringLabUp(ctx, start) {
-  const { attempt, engine, boot, lab, override, deadline, model, recreate } = start
+  const { attempt, engine, boot, lab, override, deadline, model, recreate, seeded } = start
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const declared = Object.keys(model.services ?? {})
@@ -68,13 +70,18 @@ export async function bringLabUp(ctx, start) {
   /** `up` of these services alone, in order: `--no-deps` keeps compose from starting the others. */
   const upOnly = (args, names) => compose([...args, '--no-deps', ...names], withHandedOnWaits(override, model, names))
   const all = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
-  let first = () => compose(all, override)
+  /** Everything but the seeds that are done, Kovo's own services too: a boot's `model` lacks those only the override has. */
+  const upWithout = (/** @type {string[]} */ args) => {
+    if (seeded.size === 0) return compose(args, override)
+    const every = new Set([...declared, ...Object.keys(readOverride(override).services)])
+    return upOnly(args, [...every].filter(name => !seeded.has(name)).sort())
+  }
+  let first = () => upWithout(all)
   let refilled = false
-  /** @type {Set<string>} */
-  let finished = new Set()
+  let finished = new Set(seeded)
   if (recreate) {
-    first = () => compose([...all, '--force-recreate'], override)
-    refilled = attempt === 'restart' && declared.some(name => name !== TRUST_SERVICE && oneShots.has(name))
+    first = () => upWithout([...all, '--force-recreate'])
+    refilled = attempt === 'restart' && declared.some(name => name !== TRUST_SERVICE && oneShots.has(name) && !seeded.has(name))
   } else if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
@@ -87,7 +94,7 @@ export async function bringLabUp(ctx, start) {
     refilled = refill.services.length > 0
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
     for (const name of refill.services) unfinished.add(name)
-    finished = new Set(before.map(s => s.service).filter(name => !unfinished.has(name)))
+    finished = new Set([...seeded, ...before.map(s => s.service).filter(name => !unfinished.has(name))])
     const left = declared.filter(name => !finished.has(name)).sort()
     if (finished.size > 0) first = () => upOnly(LAB_UP_ARGS, left)
   }
@@ -101,7 +108,7 @@ export async function bringLabUp(ctx, start) {
     if (outcome.kind === 'failed' || doneNow <= done) return { kind: 'failed', up }
     done = doneNow
     // A declared service without a container is why `up` failed: name it too, so the next call fails on it as well.
-    const missing = declared.filter(name => !labelled.has(name) && !states.some(s => s.service === name))
+    const missing = declared.filter(name => !labelled.has(name) && !seeded.has(name) && !states.some(s => s.service === name))
     const waitFor = [...new Set([...outcome.waitFor, ...missing])].sort()
     const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
     up = await upOnly(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds], waitFor)
@@ -190,7 +197,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     const blame = blameFake(ctx, state, down.flatMap(s => s.logTail), { did: `did not start${again}`, shown, retry })
     return known(stage, blame.fixBy, down, blame.hint)
   }
-  const stack = await diagnoseSupabaseStart(ctx, states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repo, supabase) : []))
+  const stack = await diagnoseSupabaseStart(ctx, states, ownLogTail, () => migrationFacts(repo, supabase))
   if (stack.kind === 'failed')
     return known('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
   // Images without a `build:` are pulled by `compose up` itself.

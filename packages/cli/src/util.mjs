@@ -4,6 +4,7 @@ import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { newestLines } from './newest-lines.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
@@ -77,10 +78,20 @@ export function isNonTerminalRunStatus(status) {
   return typeof status === 'string' && NON_TERMINAL_RUN_STATUSES.includes(status.trim().toLowerCase())
 }
 
+/** What is kept of an output, or of one line of it. */
+const CAPTURE_CHARS = 16 * 1024 * 1024
+
+/** The start of a stream. @returns {import('./newest-lines.mjs').Capture} */
+function streamStart() {
+  let text = ''
+  return { add: chunk => void (text.length < CAPTURE_CHARS && (text += chunk)), text: () => text }
+}
+
 /**
  * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
  * otherwise stdout/stderr are captured and returned, and `onLine` gets each output line as it is printed.
- * The capture keeps the start of a very long output; `whole` keeps all of it, for a log whose end matters.
+ * The capture keeps the start of a very long output; with `newestLines` it keeps that many lines from the end of each stream,
+ * for a log. If even those are too long for one text, the command counts as failed.
  * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
@@ -94,15 +105,15 @@ export function defaultRunner(command, args, options = {}) {
     // Decode as a stream: a multi-byte character (a file name) may be split across two chunks.
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
-    let stdout = ''
-    let stderr = ''
-    const cap = options.whole === true ? Number.POSITIVE_INFINITY : 16 * 1024 * 1024
+    const capture = () => (options.newestLines === undefined ? streamStart() : newestLines(options.newestLines, CAPTURE_CHARS))
+    const stdout = capture()
+    const stderr = capture()
     let timer
     if (options.timeoutMs) {
       timer = setTimeout(() => child.kill('SIGTERM'), options.timeoutMs)
     }
-    if (child.stdout) child.stdout.on('data', d => { if (stdout.length < cap) stdout += d })
-    if (child.stderr) child.stderr.on('data', d => { if (stderr.length < cap) stderr += d })
+    child.stdout?.on('data', d => stdout.add(d))
+    child.stderr?.on('data', d => stderr.add(d))
     if (options.onLine) {
       for (const stream of [child.stdout, child.stderr])
         if (stream) createInterface({ input: stream }).on('line', options.onLine)
@@ -115,11 +126,16 @@ export function defaultRunner(command, args, options = {}) {
     }
     child.on('error', err => {
       clearTimeout(timer)
-      resolve({ code: 127, stdout, stderr: stderr || String(err.message) })
+      resolve({ code: 127, stdout: stdout.text(), stderr: stderr.text() || String(err.message) })
     })
     child.on('close', code => {
       clearTimeout(timer)
-      resolve({ code: code ?? 1, stdout, stderr })
+      try {
+        resolve({ code: code ?? 1, stdout: stdout.text(), stderr: stderr.text() })
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+        resolve({ code: 1, stdout: '', stderr: `The newest ${options.newestLines} lines are too long for one answer: ask for fewer.` })
+      }
     })
   })
 }

@@ -9,7 +9,8 @@
  * - a second boot applies nothing twice, keeps the accounts signed in, and applies a migration added since;
  * - a schema file of the repo makes the database instead of the migrations folder, once, and a failing statement is named by
  *   file and line; Auth sends the app's own mail template;
- * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names.
+ * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names;
+ * - with no account in the lab file, Kovo's own check account works, and nothing in the app's tables or in Auth's shows it after.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images.
  */
@@ -214,9 +215,31 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     assert.equal(res.code, 0, res.stderr)
     return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
   }
+  /** The output of these statements, run as the database's superuser. */
+  const sql = async (statements: string) => {
+    const labels = { project, service: 'supabase-db' }
+    const filters = Object.entries(labels).map(([k, v]) => `label=com.docker.compose.${k}=${v}`)
+    const db = (await run(['ps', '-q', ...filters.flatMap(f => ['--filter', f])])).stdout.trim()
+    const psql = [
+      'psql',
+      '-X',
+      '-q',
+      '-At',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-h',
+      '127.0.0.1',
+      '-U',
+      'supabase_admin',
+      'postgres',
+    ]
+    const res = await run(['exec', '-i', db, ...psql], { input: Buffer.from(statements) })
+    assert.equal(res.code, 0, res.stderr)
+    return res.stdout
+  }
   const { publicHeaders } = stack.supabaseGateway(repo, supabase)
   const down = () => labDown(engine, home, project, 'remove')
-  return { write, boot, start, down, supabase, keys: probe.keys, publicHeaders, prove, ask }
+  return { write, boot, start, down, supabase, keys: probe.keys, publicHeaders, prove, ask, sql }
 }
 
 for (const postgres of [17, 15])
@@ -385,6 +408,69 @@ for (const postgres of [17, 15])
       assert.deepEqual(await buckets(), wanted)
       assert.equal((await download(bob.access_token, 'private/bob.txt')).body, 'from bob')
       assert.equal((await prove()).kind, 'proven')
+    },
+  )
+
+/** An app that hears of every change of its accounts: it keeps profiles, a log and a count. */
+const LISTENING = `
+  create table public.profiles (id uuid primary key references auth.users(id) on delete cascade, email text);
+  create table public.heard (id bigint generated always as identity primary key, what text, email text);
+  create table public.totals (accounts int not null);
+  insert into public.totals values (0);
+  create function public.on_account() returns trigger language plpgsql security definer set search_path = '' as $$ begin
+    insert into public.heard (what, email) values (tg_op, coalesce(new.email, old.email));
+    if tg_op = 'DELETE' then return old; end if;
+    insert into public.profiles values (new.id, new.email) on conflict (id) do update set email = excluded.email;
+    if tg_op = 'INSERT' then update public.totals set accounts = accounts + 1; end if;
+    return new; end $$;
+  create trigger on_account after insert or update or delete on auth.users for each row execute function public.on_account();`
+/** The app's own seed makes its account, as many do. */
+const OWN_SEED = `
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data,
+    raw_user_meta_data, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)
+  values ('00000000-0000-0000-0000-000000000000', '${ADA.id}', 'authenticated', 'authenticated', '${ADA.email}',
+    extensions.crypt('${ADA.password}', extensions.gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}', '{}',
+    now(), now(), '', '', '', '');`
+
+for (const postgres of [17, 15])
+  test(
+    `Postgres ${postgres}: with no account in the lab file, Kovo checks with its own, and nothing shows it afterwards`,
+    {
+      skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
+    },
+    async t => {
+      const { sql, prove } = await supabaseLab(t, () => ({
+        manifest: { supabase: { postgres, accounts: [] } },
+        files: { 'supabase/migrations/001_app.sql': LISTENING, 'supabase/seed.sql': OWN_SEED },
+        services: {},
+      }))
+      /** Every row of the app's tables and of Auth's, as text, and the triggers and functions there are. */
+      const everything = () =>
+        sql(`select format('select %L, t::text from %I.%I t;', c.oid::regclass, n.nspname, c.relname)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where c.relkind in ('r', 'p') and n.nspname in ('public', 'auth', 'supabase_migrations') order by 1 \\gexec
+          select tgrelid::regclass, tgname from pg_trigger where not tgisinternal order by 1, 2;
+          select oid::regprocedure from pg_proc where pronamespace::regnamespace::text in ('public', 'auth', 'supabase_migrations') order by 1;`)
+      const before = await everything()
+      assert.match(before, /ada@app-a\.test/)
+      for (let time = 0; time < 2; time++) {
+        const proof = await prove()
+        assert.equal(proof.kind, 'proven', JSON.stringify(proof, null, 2))
+        const tried = proof.checks.map((c: any) => c.tried).join('\n')
+        assert.match(tried, /the account Kovo made for this check with a wrong password/)
+        assert.equal(await everything(), before)
+      }
+
+      // An app that would hear of the sign-in all the same: Kovo leaves no trace, and asks for an account.
+      await sql(
+        `create trigger each_session after insert on auth.sessions for each row execute function public.on_account();`,
+      )
+      const seen = await prove()
+      assert.equal(seen.kind, 'failed')
+      assert.equal(seen.fixBy, 'compose_file')
+      assert.match(seen.hint, /the trigger each_session on auth\.sessions/)
+      await sql('drop trigger each_session on auth.sessions;')
+      assert.equal(await everything(), before)
     },
   )
 

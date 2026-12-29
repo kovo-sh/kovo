@@ -26,8 +26,33 @@ saves a boot per missing variable.
 an integration on as soon as its variable has any value. Give one a made-up placeholder (such as `lab-placeholder`) only
 when the app refuses to build or start without it.
 
+**A secret that only checks incoming requests is different**: a webhook's signing secret, a verify token, the key of a cron or
+callback route. Without it the app's own code refuses every request, and the scan cannot test what is behind it. Give it a
+made-up value, also when the vendor is off. How to tell them apart: a key the app **sends** to the vendor stays unset; a secret
+the app **compares** with what it receives gets a value. Put a made-up one directly in the lab file, not in `.kovo/.env`. If one
+variable does both, or the vendor's integration turns on with it, leave it unset and list the service as below.
+
 Look too for parts of the app that are switched off by default (feature switches, in settings or in the database), and
 turn on the ones the user uses, in the lab file or the seed: a scan never sees a part that is off.
+
+## Name what the lab does not have
+
+Kovo knows only the services it runs itself. For **each** other service the app uses and the lab leaves out (a messaging or search
+API, a payment provider without a fake, an AI model), add an entry to `.kovo/lab.json` with one word why:
+
+```json
+{
+  "notCovered": [
+    { "name": "WhatsApp", "why": "off" },
+    { "name": "Algolia", "why": "unsupported" }
+  ]
+}
+```
+
+`why` is a word of your own: `off` for one you switched off, `unsupported` for one nothing in the lab can stand in for. Do not list
+what is in `vendors`, `signIn`, `externalServices` or the `supabase` block: Kovo reports those itself. The ready message, `data.vendors`
+(`use` is `not_covered`) and the scan's `report.md` then name each as untested. When the app's main purpose is on the list, tell the
+user before the scan.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
 sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
@@ -111,6 +136,11 @@ services:
 as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, and its log tail is in
 `data.services`. Make the seed safe to run again (it runs on every boot), or let it skip data that already exists.
 
+**When the app's own seed stops on a filled database**, write no wrapper around it. Give the service the label
+`sh.kovo.one-shot: 'once'` (`labels: { sh.kovo.one-shot: 'once' }`): once it has exited 0, Kovo does not run it again while the lab
+keeps its data. The database needs a named volume for that. A seed that failed runs again at the next boot. To run a changed seed, or
+one that filled only half of the database before it failed, run `kovo lab down --json` first (it deletes the lab's data).
+
 Keep the app's data (such as a database file) in a named volume, not in memory (`tmpfs`): a computer restart would
 empty it.
 
@@ -120,7 +150,8 @@ the app's own files changed: Kovo replaces such a file only when the app itself 
 A seed that signs accounts up through the running app has no service waiting on it: make it wait for the app
 (`depends_on: { web: { condition: service_healthy } }`, or retry until the app answers) and mark it with the label
 `sh.kovo.one-shot: 'true'` (`labels: { sh.kovo.one-shot: 'true' }`). `kovo lab boot` then waits for it to exit once
-the app answers: exiting 0 means done, and any other exit fails the boot with its log tail in `data.services`.
+the app answers: exiting 0 means done, and any other exit fails the boot with its log tail in `data.services`. With `'once'` instead
+of `'true'`, it runs once per lab data, as above.
 
 The app holds only the data your lab file seeds, so seed the test data and test accounts there (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md).
@@ -138,7 +169,8 @@ clone:
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed). With Kovo's Supabase, list a
   lab-only `.kovo/seed.sql` in `supabase.seed` of `lab.json` as `../.kovo/seed.sql`, its path from the `supabase` folder.
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
-- `lab.json`: vendor choices, the `supabase` block and the real external services the app still needs (committed).
+- `lab.json`: vendor choices, the `supabase` block, the real external services the app still needs and what the lab does not have
+  (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
 - `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**

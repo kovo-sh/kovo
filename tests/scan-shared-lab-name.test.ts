@@ -16,6 +16,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Execution } from '../src/server/execution.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
@@ -286,6 +287,13 @@ for (const [what, broken] of [
   [
     "another container's name in place of Kovo's",
     async () => '{"hostname":"x","labels":{},"networks":{}}\n'.repeat(3),
+  ],
+  [
+    "Kovo's own container is not there",
+    async () => {
+      const said = `Error response from daemon: No such container: ${KOVO}`
+      throw new EngineArgvExitError(`Docker command failed (container): ${said}`, 1, said)
+    },
   ],
 ] as const)
   test(`an answer that cannot be read starts nothing: ${what}`, async t => {

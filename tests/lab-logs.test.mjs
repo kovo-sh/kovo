@@ -27,8 +27,10 @@ const ok = stdout => ({ code: 0, stdout, stderr: '' })
 /** An engine whose containers are `rows`; `docker logs` answers `logs[id]`. Every call is recorded. */
 function fakeEngine(rows, logs) {
   const calls = []
-  const docker = async args => {
+  const docker = async (args, options) => {
     calls.push(args)
+    if (args[0] === 'logs')
+      assert.equal(options.newestLines, Number(args[args.indexOf('--tail') + 1]))
     if (args[0] === 'ps') {
       const wanted = args[args.indexOf('--filter') + 1].replace(
         'label=com.docker.compose.project=',
@@ -255,4 +257,11 @@ test('a lab that is down says how to boot it, and an unreachable engine how to s
   assert.equal(dead.envelope.status, 'error')
   assert.match(dead.data.message, /Cannot connect to the Docker daemon/)
   assert.equal(dead.envelope.remediation[0].command, 'kovo setup --json')
+})
+
+test('a line written over many times gives no more lines than were asked for', async t => {
+  const bar = Array.from({ length: 500 }, (_, i) => `${i} %`).join('\r')
+  const { run } = world(t, '', { 'c-web': ok(lines([1, bar], [2, 'done'])), 'c-db': DB })
+  const { data } = await run(['web', '--tail', '3'])
+  assert.deepEqual(data.logs[0].lines, ['498 %', '499 %', 'done'])
 })

@@ -7,7 +7,7 @@ import { kovoCommand } from './user-command.mjs'
  * @typedef {import('./lab-vendor-catalog.mjs').LabVendor} LabVendor
  * @typedef {import('./lab-vendor-catalog.mjs').VendorSpec} VendorSpec
  * @typedef {import('./lab-vendor-catalog.mjs').VendorUse} VendorUse
- * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string,
+ * @typedef {{ vendor: string, use: VendorUse | 'not_covered', decidedBy: 'kovo' | 'user' | 'lab.json', untested: string[], note: string,
  *   routes: string[] }} VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the
  *   user; `routes`: each vendor host the lab routes to Kovo's fake, as `api.stripe.com -> Kovo fake Stripe`)
  * @typedef {{ use: VendorUse, text: string, command: string }} VendorOption

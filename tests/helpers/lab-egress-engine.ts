@@ -104,7 +104,7 @@ export interface EgressFakeOptions {
   baseImage?: (ref: string) => Res
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
-  /** The answer to the listing of every running lab's containers (default: no lab runs). */
+  /** The answer to the listing of every running compose container's id (default: none runs). */
   labContainers?: () => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
@@ -238,7 +238,7 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(`${BUILD_GATE_ID}\n`))
       if (cmd === `logs ${BUILD_GATE_ID}`) return mine(ok(listening + (options.buildLog ?? '')))
       if (cmd === `inspect --format {{.State.Running}} ${BUILD_GATE_ID}`) return mine(ok('true\n'))
-      if (cmd.startsWith('ps --filter label=com.docker.compose.project --format {{.ID}} '))
+      if (cmd === 'ps -q --no-trunc --filter label=com.docker.compose.project')
         return options.labContainers?.() ?? ok()
       const check = hostWallAnswer(args, options)
       if (check !== null) return mine(check)
