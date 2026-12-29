@@ -184,13 +184,15 @@ export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
 export type ReviewEventRecord = ReviewStartedRecord | ReviewDoneRecord | ReviewErrorRecord
 /**
  * Every intentional post-merge review skip path (merge-batch + startPostMergeReview; `range_settled`: a kernel review
- * child whose exact range already holds its one terminal verdict, kernel-post-merge-review.mts).
+ * child whose exact range already holds its one terminal verdict, kernel-post-merge-review.mts; `closed_on_main`: an
+ * errored kernel review whose closer landed by another branch, post-merge-review-closed-on-main.mts).
  */
 export type ReviewSkipReason =
   | 'premerge_notes'
   | 'opus_disabled'
   | 'no_prod_files'
   | 'range_settled'
+  | 'closed_on_main'
 export interface ReviewSkippedRecord {
   kind: 'review_skipped'
   reviewId: string

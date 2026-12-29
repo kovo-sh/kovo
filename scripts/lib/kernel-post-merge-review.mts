@@ -100,6 +100,7 @@ import {
 } from './post-merge-review-ledger.mts'
 import { type ReviewState, foldReviewStates, settledVerdict } from './post-merge-review-state.mts'
 import { commitTerminal, commitTerminalRows, uncommittedNote } from './post-merge-review-writer.mts'
+import { settleReviewsClosedOnMain } from './post-merge-review-closed-on-main.mts'
 import { BACKLOG_FILENAME } from './coord-backlog.mts'
 import { reconcilePmrBacklogAfterSettle } from './pmr-backlog-reconcile.mts'
 import {
@@ -232,7 +233,7 @@ export async function dispatchKernelPostReviews(
 ): Promise<KernelPostReviewOutcome[]> {
   const env = o.env ?? process.env
   const say = o.say ?? (l => void process.stderr.write(`${l}\n`))
-  let scan: Pick<PostReviewScanResult, 'violations' | 'open'>
+  let scan: Pick<PostReviewScanResult, 'violations' | 'open' | 'closed'>
   try {
     const checker = (await import(
       pathToFileURL(join(SCRIPTS_DIR, 'check-kernel-review.ts')).href
@@ -247,6 +248,7 @@ export async function dispatchKernelPostReviews(
   }
   if (scan.violations.length)
     return [{ kind: 'error', id: null, detail: scan.violations.join(' | ') }]
+  if (!o.dryRun) settleReviewsClosedOnMain(ledgerPath(resolveStateDir(env)), scan, say)
   if (scan.open.length === 0) return []
   const lock = join(o.stateDir, LOCK_FILE)
   const token = JSON.stringify({ pid: process.pid, owner: currentOwner(), at: Date.now() })
