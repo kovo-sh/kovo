@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LabCopyAnswer } from '../src/domain/lab-copies.ts'
-import { listenDisposable, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   NODE,
   SOCKET,
@@ -37,6 +37,7 @@ import {
   named,
   skip,
   stateNow,
+  whileNoCheckpoint,
 } from './helpers/lab-copy-gate-rig.ts'
 
 const REPO = join(import.meta.dirname, '..')
@@ -204,25 +205,16 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
     }
   }
 
-  /** A lock that keeps the gate from counting the rows, so the lab stands still for as long as `body` runs. */
-  async function whileStill(body: () => Promise<void>): Promise<void> {
-    const args = ['exec', '-i', db, 'psql', '-U', 'app', '-d', 'app']
-    const { child: psql, killGroup } = spawnDisposable({ defer: () => {} }, 'docker', args)
-    assert.ok(psql.stdin !== null && psql.stdout !== null)
-    try {
-      psql.stdin.write("BEGIN; LOCK TABLE account IN ACCESS EXCLUSIVE MODE; SELECT 'locked';\n")
-      for await (const chunk of psql.stdout) if (String(chunk).includes('locked')) break
+  /** The database cannot finish its checkpoint, so the lab stands still for as long as `body` runs. */
+  const whileStill = (body: () => Promise<void>): Promise<void> =>
+    whileNoCheckpoint(db, async () => {
       let over = false
       const freezing = ask(server, { kind: 'freeze', lab: lab.project }).catch(() => null)
       void freezing.then(() => (over = true))
       await appIs('paused', () => over)
       await body()
       await freezing
-    } finally {
-      psql.stdin.end()
-      await killGroup()
-    }
-  }
+    })
 
   const copied = async (): Promise<Extract<LabCopyAnswer, { kind: 'copied' }>> => {
     const { frozen } = expectKind(await ask(server, { kind: 'freeze', lab: lab.project }), 'frozen')

@@ -152,6 +152,28 @@ test('a right no copy may have refuses the copy, also one Kovo does not know', (
     assert.throws(() => originalOf(described(host), 'app'), refusedAs('setting_not_copied'))
 })
 
+test('the log of a copy goes where that of its original does, but never away from the engine', () => {
+  const logOf = (LogConfig: object): unknown =>
+    originalOf(described({ LogConfig }), 'app').hostConfig.LogConfig
+  const bounded = { Type: 'json-file', Config: { 'max-size': '10m' } }
+  assert.deepEqual(logOf(bounded), bounded)
+  assert.deepEqual(logOf({ Type: 'syslog', Config: { 'syslog-address': 'udp://10.0.0.1:514' } }), {
+    Type: 'none',
+  })
+})
+
+test('a folder of a volume is known by its path, however the lab file writes it', () => {
+  const at = (Target: string, Subpath: string) => {
+    const Mounts = [{ Type: 'volume', Source: 'v', Target, VolumeOptions: { Subpath } }]
+    const seen = { Mounts: [{ Type: 'volume', Name: 'v', Destination: '/data', RW: true }] }
+    const [mount] = originalOf(described({ Mounts }, seen), 'app').mounts
+    return mount?.kind === 'volume' ? mount.subpath : null
+  }
+  for (const target of ['/data', '/data/', '/x/../data']) assert.equal(at(target, 'a'), 'a')
+  const tmpfs = { Mounts: [{ Type: 'tmpfs', Target: '/var/lib/data/' }] }
+  assert.ok(originalOf(described(tmpfs), 'app').inMemory.includes('/var/lib/data'))
+})
+
 test('names and mounts a copy could not take over safely are refused', () => {
   const alias = { NetworkSettings: { Networks: { x: { Aliases: ['web;reboot'] } } } }
   assert.throws(() => originalOf(described({}, alias), 'app'), refusedAs('unsafe_name'))
@@ -256,6 +278,50 @@ test('a pause that lands after another one failed is undone too', async t => {
   )
   await delay(300)
   assert.deepEqual([...paused], [])
+})
+
+test('a lab goes on as soon as nobody waits, although the engine still works on what was asked', async t => {
+  const { paused, shop, journal } = await fakeEngine(t, async () => 204)
+  const caller = new AbortController()
+  const engineCall = Promise.withResolvers<void>()
+  const work = shop.whilePaused([APP, DB], caller.signal, async pause => {
+    await pause([APP, DB])
+    caller.abort(new Error('the gate is stopping'))
+    await engineCall.promise
+    await pause([DB])
+  })
+  work.catch(() => {})
+  while (journal.paused.length > 0) await delay(5)
+  assert.deepEqual([...paused], [])
+  engineCall.resolve()
+  await assert.rejects(work, /the gate is stopping/)
+  assert.deepEqual([...paused], [], 'and nothing pauses it again')
+})
+
+test('a journal that is not wholly in its form is not used at all', t => {
+  const dir = scratch(t)
+  const file = join(dir, 'journal.json')
+  const made = { kind: 'volume', name: `kovo-copy-${ID}-data0`, lab: 'app-a', owner: ID }
+  const read = (value: unknown): Journal => {
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
+    return new Journal(dir)
+  }
+  assert.equal(new Journal(dir).whole, false, 'there is none yet')
+  const good = read({ paused: [APP], made: [made] })
+  assert.deepEqual([good.whole, good.paused, good.made], [true, [APP], [made]])
+  for (const bad of [
+    '{"paused":["',
+    { paused: ['app-a-web-1'], made: [] },
+    { paused: [APP], made: [{ ...made, name: 'postgres_data' }] },
+    { paused: [APP], made: [{ ...made, name: `kovo-copy-${'cd'.repeat(16)}-data0` }] },
+    { paused: [APP], made: [{ ...made, name: `kovo-copy-${ID}-` }] },
+    { paused: [APP], made: [{ ...made, kind: 'secret' }] },
+    { paused: [APP] },
+    [],
+  ]) {
+    const { whole, paused, made: things } = read(bad)
+    assert.deepEqual([whole, paused, things], [false, [], []], JSON.stringify(bad))
+  }
 })
 
 test('ids of the gate are only what it could have drawn', () => {

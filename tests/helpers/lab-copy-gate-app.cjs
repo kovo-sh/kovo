@@ -3,6 +3,7 @@
  * whose balance `POST /spend` lowers by ten, kept in the database `DB` names. It speaks just enough of each server's own
  * protocol to need no package. `GET /reach` tries every way out it is given. With `SILENT_AGAIN` set, a second start on the
  * same files (a copy) takes connections and never answers one; with `ANOTHER_AGAIN`, it answers a read in other words.
+ * `GET /lock` begins a change that keeps everyone else out of the table, and `GET /unlock` drops it.
  *
  * With `SHOP` set it is a shop with wallets too, for one signed-in customer: an order takes ten from a wallet that holds as
  * much. `racy` looks and takes in two steps, so orders at once overspend; `repaired` lets one order at a time through.
@@ -12,12 +13,13 @@ const net = require('node:net'),
   { randomBytes } = require('node:crypto'),
   fs = require('node:fs')
 const { DB, FILE, OWN } = process.env
-const talk = (port, onData) =>
+const talk = (port, onData, held) =>
   new Promise((resolve, reject) => {
     const socket = net.connect(port, 'db')
     let bytes = Buffer.alloc(0)
     const done = (err, value) => {
-      socket.destroy()
+      if (held === undefined || err) socket.destroy()
+      else held.socket = socket
       err ? reject(err) : resolve(value)
     }
     socket
@@ -35,7 +37,7 @@ const talk = (port, onData) =>
       socket.on('connect', () => socket.write(Buffer.concat([head, text])))
     }
   })
-const postgres = sql => {
+const postgres = (sql, held) => {
   let asked = false,
     value = null
   return talk(5432, (b, socket, done) => {
@@ -57,9 +59,9 @@ const postgres = sql => {
       b = b.subarray(size)
     }
     return b
-  })
+  }, held)
 }
-const mysql = sql => {
+const mysql = (sql, held) => {
   let step = 'hello',
     value = null
   const send = (socket, seq, body) => {
@@ -97,8 +99,13 @@ const mysql = sql => {
       b = b.subarray(size)
     }
     return b
-  })
+  }, held)
 }
+const lock = {}
+const LOCK = {
+  postgres: 'BEGIN; LOCK TABLE account IN ACCESS EXCLUSIVE MODE',
+  mysql: 'LOCK TABLES account WRITE',
+}[DB]
 let sqlite = null
 if (DB === 'sqlite') {
   const { DatabaseSync } = require('node:sqlite')
@@ -172,6 +179,8 @@ http
         const tries = searchParams.getAll('at').map(async at => [at, await reach(...at.split('|'))])
         return res.end(JSON.stringify(Object.fromEntries(await Promise.all(tries))))
       }
+      if (pathname === '/lock') return res.end(JSON.stringify({ locked: (await run(LOCK, lock)) ?? true }))
+      if (pathname === '/unlock') return res.end(JSON.stringify({ locked: lock.socket.destroy() === null }))
       const sold = await shop(req.method, pathname, req.headers.authorization)
       if (sold !== null) {
         res.writeHead(sold[0], { 'content-type': 'application/json' })

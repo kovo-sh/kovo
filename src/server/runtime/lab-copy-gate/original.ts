@@ -73,20 +73,22 @@ const HOST_KEPT = [
     'ReadonlyRootfs',
     'Init',
   ],
-  ...['LogConfig', 'CapDrop', 'GroupAdd', 'SecurityOpt', 'Sysctls', 'MaskedPaths', 'ReadonlyPaths', 'Runtime'],
+  ...[
+    'LogConfig',
+    'CapDrop',
+    'GroupAdd',
+    'SecurityOpt',
+    'Sysctls',
+    'MaskedPaths',
+    'ReadonlyPaths',
+    'Runtime',
+  ],
   ...['CgroupnsMode', 'IpcMode'],
 ]
 
 /** Settings the gate decides itself for a copy, or that only matter to who started the original. */
 const HOST_IGNORED = [
-  ...[
-    'Binds',
-    'Mounts',
-    'ContainerIDFile',
-    'NetworkMode',
-    'PortBindings',
-    'PublishAllPorts',
-  ],
+  ...['Binds', 'Mounts', 'ContainerIDFile', 'NetworkMode', 'PortBindings', 'PublishAllPorts'],
   ...[
     'RestartPolicy',
     'AutoRemove',
@@ -182,7 +184,9 @@ function mountsOf(doc: Record<string, unknown>, part: Part): OriginalMount[] {
     const target = cleanPath(asText(Destination))
     if (Type === 'tmpfs') return []
     if (Type === 'volume') {
-      const options = asRecord(asked.find(mount => asMounted(mount.Target) === target)?.VolumeOptions)
+      const options = asRecord(
+        asked.find(mount => asMounted(mount.Target) === target)?.VolumeOptions,
+      )
       const volume = { volume: asText(Name), subpath: asText(options.Subpath) }
       return [{ kind: 'volume', ...volume, target, readOnly: RW === false }]
     }

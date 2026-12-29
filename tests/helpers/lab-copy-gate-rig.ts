@@ -393,12 +393,40 @@ export class Rig {
 }
 
 /** An app's own answer, from inside its container. */
-export async function live(lab: Lab, method = 'GET'): Promise<Record<string, unknown>> {
-  const js = `fetch('http://127.0.0.1:3000/', { method: process.argv[1] }).then(r => r.text()).then(t => process.stdout.write(t))`
-  return JSON.parse(await docker('exec', lab.app, 'node', '-e', js, method)) as Record<
+export async function live(lab: Lab, method = 'GET', path = '/'): Promise<Record<string, unknown>> {
+  const js = `fetch('http://127.0.0.1:3000' + process.argv[2], { method: process.argv[1] }).then(r => r.text()).then(t => process.stdout.write(t))`
+  return JSON.parse(await docker('exec', lab.app, 'node', '-e', js, method, path)) as Record<
     string,
     unknown
   >
+}
+
+/**
+ * Runs `body` while the Postgres in `db` cannot finish a checkpoint, so a freeze that began meanwhile keeps its lab still
+ * for as long. A table lock would do no longer: the gate refuses a lab that holds one.
+ */
+export async function whileNoCheckpoint<T>(db: string, body: () => Promise<T>): Promise<T> {
+  const sql = "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'"
+  const pid = await docker('exec', db, 'psql', '-U', 'app', '-d', 'app', '-Atc', sql)
+  const signal = (name: string): Promise<string> =>
+    docker('exec', '--user', 'postgres', db, 'kill', `-${name}`, pid)
+  await signal('STOP')
+  try {
+    return await body()
+  } finally {
+    await signal('CONT')
+  }
+}
+
+/** A freeze of a lab whose app holds a table lock is refused at once, the lab goes on, and without the lock it works. */
+export async function refusesWhileLocked(t: TestContext, rig: Rig, lab: Lab): Promise<void> {
+  assert.deepEqual(await live(lab, 'GET', '/lock'), { locked: true })
+  const from = performance.now()
+  expectKind(await rig.ask({ kind: 'freeze', lab: lab.name }), 'data_locked')
+  t.diagnostic(`${lab.name}: refused in ${Math.round(performance.now() - from)} ms`)
+  for (const id of lab.containers) assert.equal(await stateNow(id), 'running')
+  assert.deepEqual(rig.journal(lab.name, lab.containers), { paused: [], made: [] })
+  assert.deepEqual(await live(lab, 'GET', '/unlock'), { locked: false })
 }
 
 /** Everything of the engine whose name holds `part`. */
@@ -438,13 +466,19 @@ export interface Round {
   /** What the gate calls the database, and the port it listens on, if any. */
   readonly database: string
   readonly port: number | null
-  /** Looks at the first copy: its containers' names start with `own`, and `rows` is what the gate read of it. */
-  readonly also?: (own: string, rows: readonly LabCopyDatabase[]) => Promise<void>
+  /** The folders its app keeps in memory. */
+  readonly startsEmpty?: readonly string[]
+  /** Looks at the first copy: its containers' names start with `own`, `rows` is what the gate read of it, `read` asks again. */
+  readonly also?: (
+    own: string,
+    rows: readonly LabCopyDatabase[],
+    read: () => Promise<readonly LabCopyDatabase[]>,
+  ) => Promise<void>
 }
 
 /** Freeze, two copies, spend in one of them, read both, look for a way out, remove; then the lab goes too. */
 export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promise<void> {
-  const { lab, uid, database, port, also } = round
+  const { lab, uid, database, port, startsEmpty = [], also } = round
   const containers = [lab.app, ...(lab.db === null ? [] : [lab.db])]
   const state = (): Promise<string[]> =>
     Promise.all(containers.map(id => inspect(id, '{{json .State.StartedAt}} {{.State.Status}}')))
@@ -454,6 +488,7 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   let from = performance.now()
   const frozen = expectKind(await rig.ask({ kind: 'freeze', lab: lab.name }), 'frozen')
   const freezeMs = performance.now() - from
+  assert.deepEqual(frozen.startsEmpty, startsEmpty)
   assert.deepEqual(await state(), before, 'the lab runs on, and nothing restarted it')
   // The lab moves on after the freeze; no copy may see it.
   assert.deepEqual(await live(lab, 'POST'), { uid, balance: '90' })
@@ -480,7 +515,9 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   assert.deepEqual(await live(lab), { uid, balance: '90' }, 'the lab never sees a copy')
 
   const own = `kovo-copy-${one.copy}`
-  await also?.(own, rows)
+  await also?.(own, rows, async () => {
+    return expectKind(await rig.ask({ kind: 'read', copy: one.copy }), 'rows').databases
+  })
 
   // No way out: not the internet, the computer, the live lab, the server, the gate or the other copy.
   const address = (id: string, net: string): Promise<string> =>

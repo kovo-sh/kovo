@@ -68,7 +68,11 @@ export class Workshop {
   readonly #gate: string
   readonly #stopping: AbortSignal
 
-  constructor(engine: Engine, journal: Journal, { gate, helperImage, log, stopping }: GateIdentity) {
+  constructor(
+    engine: Engine,
+    journal: Journal,
+    { gate, helperImage, log, stopping }: GateIdentity,
+  ) {
     this.engine = engine
     this.helperImage = helperImage
     this.log = log

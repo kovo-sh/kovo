@@ -20,9 +20,12 @@ import {
   SOCKET,
   docker,
   expectKind,
+  inspect,
   live,
   named,
+  refusesWhileLocked,
   skip,
+  whileNoCheckpoint,
   wholeRound,
 } from './helpers/lab-copy-gate-rig.ts'
 import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
@@ -73,7 +76,17 @@ describe('the lab copy gate with Postgres', { skip }, () => {
 
   test('an app with Postgres: copied, changed, read and removed', async t => {
     const lab = await rig.startLab('pg', POSTGRES_LAB)
-    await wholeRound(t, rig, { lab, uid: 1000, database: 'app', port: 5432 })
+    await refusesWhileLocked(t, rig, lab)
+    await wholeRound(t, rig, {
+      ...{ lab, uid: 1000, database: 'app', port: 5432 },
+      also: async (copied, _rows, read) => {
+        // The app of a copy may keep a file of its own beside its server.
+        const js = `new (require('node:sqlite').DatabaseSync)('/tmp/own.db').exec('CREATE TABLE seen (id); INSERT INTO seen VALUES (7)')`
+        await docker('exec', `${copied}-app`, 'node', '-e', js)
+        const own = (await read()).find(db => db.name === '/tmp/own.db')
+        assert.deepEqual(own?.tables[0]?.rows, [['7']])
+      },
+    })
   })
 
   test('refusals of a lab with Postgres leave it running and leave nothing behind', async () => {
@@ -94,6 +107,38 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     assert.equal(await kind(small({ kind: 'copy', frozen })), 'too_little_memory')
     expectKind(await small({ kind: 'remove', what: { kind: 'frozen', frozen } }), 'removed')
     assert.deepEqual(await named(frozen), [])
+
+    // On one with a full disk, before the lab stands still and before a copy starts.
+    let free = 1
+    const full = gateHere(
+      ...(['full', readFileSync(rig.recordFile, 'utf8'), () => Infinity, () => free] as const),
+    )
+    assert.equal(await kind(full({ kind: 'freeze', lab: lab.name })), 'too_little_disk')
+    free = Infinity
+    const kept = expectKind(await full({ kind: 'freeze', lab: lab.name }), 'frozen').frozen
+    free = 1
+    assert.equal(await kind(full({ kind: 'copy', frozen: kept })), 'too_little_disk')
+    expectKind(await full({ kind: 'remove', what: { kind: 'frozen', frozen: kept } }), 'removed')
+
+    // Another container starts to write to the data while it is copied.
+    const [{ Name: volume = '' } = {}] = JSON.parse(await inspect(db, '{{json .Mounts}}')) as {
+      Name?: string
+    }[]
+    const { shared, writer } = await whileNoCheckpoint(db, async () => {
+      const freezing = freezeOf(lab.name)
+      await rig.becomes(lab.app, 'paused', freezing)
+      const started = await rig.idle('writer', ['--volume', `${volume}:/data`])
+      return { shared: freezing, writer: started }
+    })
+    assert.equal(await kind(shared), 'shared_with_another_container')
+    await docker('rm', '--force', writer)
+
+    // The same name, but other containers: the lab was started anew.
+    const old = expectKind(await freezeOf(lab.name), 'frozen').frozen
+    const copy = expectKind(await rig.ask({ kind: 'copy', frozen: old }), 'copied').copy
+    rig.amend(lab.name, recorded => ({ ...recorded, kovo: [] }))
+    assert.equal(await kind(rig.ask({ kind: 'copy', frozen: old })), 'unknown_frozen')
+    assert.equal(await kind(rig.ask({ kind: 'read', copy })), 'unknown_copy')
 
     // Postgres empties such a table when it starts after a crash: the copy would start healthy and hold less.
     const sql = "CREATE UNLOGGED TABLE cache AS SELECT 'kept only while it runs' AS body"
@@ -130,6 +175,40 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     )
     assert.equal(await kindOf('mem', [], [inMemory]), 'data_in_memory')
     assert.equal(await kindOf('nothing', []), 'no_database_on_disk')
+    const sqlite = (file: string): string =>
+      `new (require('node:sqlite').DatabaseSync)('${file}').exec('CREATE TABLE a (b); CREATE INDEX c ON a (b); INSERT INTO a VALUES (1)')`
+    // An app that was cut off in the middle of a write without a journal: the index knows a row its table has not.
+    const broken = ['--volume', `${rig.tag}-broken:/data`]
+    const app = await rig.idle('broken', broken)
+    const js = `${sqlite('/data/app.db')}
+      const fd = require('node:fs').openSync('/data/app.db', 'r+')
+      require('node:fs').writeSync(fd, Buffer.alloc(2), 0, 2, 4096 + 3)`
+    await docker('exec', app, 'node', '-e', js)
+    const brokenLab = rig.record('broken', app)
+    assert.equal(await kind(freezeOf(brokenLab)), 'data_unsafe_to_copy')
+    assert.deepEqual(rig.journal(brokenLab, [app]), { paused: [], made: [] })
+    await rig.drop(brokenLab, [app])
+    const noJournal = await rig.idle('memjournal', [
+      '--env',
+      'DB=/a.db?_pragma=journal_mode(MEMORY)',
+    ])
+    await docker('exec', noJournal, 'node', '-e', sqlite('/root/a.db'))
+    const noJournalLab = rig.record('memjournal', noJournal)
+    assert.equal(await kind(freezeOf(noJournalLab)), 'data_unsafe_to_copy')
+    await rig.drop(noJournalLab, [noJournal])
+
+    // A sparse file takes no room now, and all of it once it is copied.
+    const sparse = await rig.idle('sparse', ['--volume', `${rig.tag}-sparse:/data`])
+    const hole =
+      "require('node:fs').writeFileSync('/data/x', ''); require('node:fs').truncateSync('/data/x', 2 ** 40)"
+    await docker('exec', sparse, 'node', '-e', hole)
+    const sparseLab = rig.record('sparse', sparse)
+    const half = gateHere(
+      ...(['half', readFileSync(rig.recordFile, 'utf8'), () => Infinity, () => 2 ** 39] as const),
+    )
+    assert.equal(await kind(half({ kind: 'freeze', lab: sparseLab })), 'too_little_disk')
+    await rig.drop(sparseLab, [sparse])
+
     const alias = '$(touch /tmp/owned);--privileged'
     assert.equal(await kindOf('hostile', ['--network-alias', alias]), 'unsafe_name')
     assert.equal(
