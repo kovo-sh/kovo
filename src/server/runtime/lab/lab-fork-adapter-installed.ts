@@ -47,8 +47,8 @@ import type { RefusedFinding, S0Reading } from './lab-s0-forkability.ts'
 import { untilAborted } from './until-aborted.ts'
 import { attestCleanS0Heap } from './vm/vm-clone-gates.ts'
 
-/** The setting that names the gate's address, such as `http://kovo-copy-gate:7070`. Unset or empty: there is no gate. */
-export const LAB_COPY_GATE_ENV = 'KOVO_LAB_COPY_GATE'
+/** The setting that names the gate's address, which `docker-compose-copies.yml` gives the server. Unset or empty: no gate. */
+export const LAB_COPY_GATE_ENV = 'KOVO_LAB_COPY_GATE_URL'
 
 /** A lab `kovo lab boot` started, and the gate that copies it. */
 export interface InstalledLab {
