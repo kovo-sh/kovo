@@ -1,7 +1,8 @@
 /**
  * @kernel `mixed_op_race` order coverage alone, on the sealed arms of the recorded rounds pinned for P0
  * kernel-r305-qa-gap-c-race-sm-ec9f4a7db601-p0-2619ccd319: a burst that relates one object to itself is covered only by
- * twins that relate their own object to itself.
+ * twins that relate their own object to itself. The rounds of kernel-r305-qa-lane-c-race-f-cdeb9d405f49 sit beside them:
+ * a run's own object is a control only when the run provably created it, by the same request with the same answer.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -15,6 +16,7 @@ import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/suppo
 const PINS = [
   'r305-race-self-reference-710916b89e9a-fp',
   'r305-race-embedded-self-reference-review-fp',
+  'r305-race-setup-unproven-mint-a65e5fc173c8-fp',
 ].flatMap(id => {
   const url = new URL(`parity/corpus/${id}.json`, import.meta.url)
   const { causalSealerPins } = JSON.parse(readFileSync(url, 'utf8')) as {
@@ -66,4 +68,18 @@ test('FP: nor does it when both runs name the object of the burst by a URI refer
 
 test('TP: a URI reference to one third object is a constant of every run', () => {
   assert.equal(uncovered('race-every-run-on-uri-of-one-third-tp'), false)
+})
+
+test('FP: objects a run claimed, or whose create differs in its answer or headers, are no control', () => {
+  for (const id of [
+    'race-every-run-claims-a-shift-fp',
+    'race-opening-pool-by-position-fp',
+    'race-three-served-plans-fp',
+    'race-create-header-capacity-fp',
+  ])
+    assert.equal(uncovered(id), true, id)
+})
+
+test('TP: objects each run created in one collection, with equal headers and answers, are a control', () => {
+  assert.equal(uncovered('race-created-in-collection-tp'), false)
 })
