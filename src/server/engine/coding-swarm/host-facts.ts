@@ -143,8 +143,8 @@ export function renderWorkerEventsLegend(): string {
     '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
     `name: ${lists.join('; ')}). ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
-    'you sleep at no cost until a worker exits, confirms, posts a board note or goes quiet. A text-only reply runs ' +
-    'nothing, so when you intend to call a tool, call it in that turn. With active_children=0 nothing will wake you: ' +
-    'go on with the review, or finish the scan.'
+    'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
+    'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
+    'that turn. With active_children=0 nothing will wake you: go on with the review, or finish the scan.'
   )
 }

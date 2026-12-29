@@ -283,6 +283,14 @@ describe('served2xxRoutes', () => {
   })
 })
 
+describe('wait wording', () => {
+  it('the worker-events legend parks the Root and never says it sleeps', () => {
+    const legend = renderWorkerEventsLegend()
+    assert.ok(legend.includes('park at no cost; never run bash sleep to wait for workers'), legend)
+    assert.ok(!legend.includes('you sleep'), legend)
+  })
+})
+
 describe('finish wording', () => {
   it('the Root framing and finish_scan both point at open_work and the rows behind it', () => {
     for (const text of [ROOT_RUNWAY_FRAMING, FINISH_SCAN_PI_TOOL.description]) {

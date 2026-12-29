@@ -123,7 +123,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     this.s = source
   }
 
-  /** Settled reports the next batch (or `takeReports`) hands over. */
+  /** Settled reports the next batch hands over. */
   get queued(): number {
     return this.queue.length
   }
@@ -168,7 +168,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     })
   }
 
-  /** Every queued report, handed to a `wait_for_workers` result instead of a batch. */
+  /** Drains every queued report into the next `[worker events]` batch. */
   takeReports(): readonly SettledWorkerReport[] {
     const reports = this.queue
     this.queue = []

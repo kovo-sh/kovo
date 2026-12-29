@@ -365,7 +365,7 @@ export type AttemptClaim =
 /** `<group>#<slot>/<k>`: one attempt slot on host fact lines. */
 export const attemptSlotLabel = (l: AttemptLease): string => `${l.group}#${l.slot}/${l.k}`
 
-/** Board poster id of host-authored attempt-group facts (never the Root's own id: it wakes `wait_for_workers`). */
+/** Board poster id of host-authored attempt-group facts (no session's id): the confirmation, not the fact, wakes a parked Root. */
 const ATTEMPT_GROUP_HOST_ID = 'host'
 
 /** Board confirmations by calibrated severity (`uncalibrated`: a floor / unpublished receipt). */
