@@ -147,6 +147,10 @@ describe('2. the overturning rules stand', () => {
       'when restrictionBasis is same_entity_same_operation_restricted yet',
       'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
         'the unguarded_path lines change',
+      'when restrictionBasis is cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines ' +
+        'that accept the datum as live authentication or authorization authority establish the check) yet no cited ' +
+        'restriction line accepts it as such',
+      'or that a role check or other active grant admits this actor;',
       'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
         'the check',
       'Only its factual concession that a real guard, filter, configuration, deliberate open override, or active runtime ' +

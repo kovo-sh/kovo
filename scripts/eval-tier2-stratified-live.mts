@@ -93,7 +93,11 @@ import {
 import { decodedRequestOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
 import { conflictingDenialsOf } from '../src/server/verify/policy-corroboration/case-denial-lines.ts'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  CITATION_ROLES,
+  CONVICTING_BASES_TEXT,
+  RESTRICTION_BASES,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
@@ -140,19 +144,14 @@ function swap(text: string, from: string, to: string): string {
 
 /** An ablated text that still names the enum would measure nothing. */
 function basisFree(text: string): string {
-  if (text.includes(BASIS)) throw new Error(`enum-free arm: ${BASIS} survived the ablation`)
+  const kept = [BASIS, ...RESTRICTION_BASES].find(name => name !== 'none' && text.includes(name))
+  if (kept !== undefined) throw new Error(`enum-free arm: ${kept} survived the ablation`)
   return text
 }
 
 function enumFreeSystemOf(system: string): string {
   const s = cut(system, '\nSubmit what the restriction you rely on', '\nSubmit what establishes')
-  return basisFree(
-    swap(
-      s,
-      ` every ${BASIS} other than same_entity_read_restricted and, for a write,\nsame_entity_same_operation_restricted, and`,
-      ' and',
-    ),
-  )
+  return basisFree(swap(s, ` every ${BASIS} other than\n${CONVICTING_BASES_TEXT}, and`, ' and'))
 }
 
 function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema {
@@ -164,7 +163,7 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
   if (enumProperty === undefined) throw new Error(`enum-free arm: submit_verdict has no ${BASIS}`)
   const description = swap(
     tool.description,
-    ` any ${BASIS} other than same_entity_read_restricted or, for a write, same_entity_same_operation_restricted, and`,
+    ` any ${BASIS} other than ${CONVICTING_BASES_TEXT}, and`,
     ' and',
   )
   const parameters = { ...rest, properties: kept, required: required.filter(k => k !== BASIS) }

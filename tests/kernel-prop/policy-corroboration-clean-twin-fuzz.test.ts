@@ -545,6 +545,10 @@ const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
 
 type VerdictArgs = Record<string, unknown>
 
+const CONVICTING_ON_ANY_OPERATION = RESTRICTION_BASES.filter(b =>
+  basisConvicts(b, { kind: 'decoded', effect: 'read' }),
+)
+
 /** A self-consistent conviction: every structured fact the decoder accepts beside EXPLICIT_RESTRICTION_VIOLATED. */
 function convictionArgs(rng: Rng): VerdictArgs {
   return {
@@ -553,7 +557,7 @@ function convictionArgs(rng: Rng): VerdictArgs {
     platformGlobalAuthority: rng.pick(['none', 'bypassed_or_misapplied']),
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
+    restrictionBasis: rng.pick(CONVICTING_ON_ANY_OPERATION),
     requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: Array.from({ length: rng.int(1, 3) }, () => {
@@ -792,7 +796,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     ['public_lookup', 'family 2: executedBranchData public_lookup_or_form_defaults'],
     ['non_restricted_policy', 'family 3: non-restricted executedBranchPolicy'],
     ['global_authority_held', 'family 4: platformGlobalAuthority checked_and_held'],
-    ['basis', 'family 5: restrictionBasis other than same_entity_read_restricted'],
+    ['basis', 'family 5: a restrictionBasis the host truth table lets convict nothing'],
   ]
   poisonFamilies.forEach(([family, title], f) => {
     it(`${title} (on gate-passing vulnerable wire and on open wire)`, () => {
