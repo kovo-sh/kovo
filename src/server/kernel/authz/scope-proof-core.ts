@@ -86,9 +86,21 @@ function graphqlSlots(x: Hop) {
 const isUtf8Charset = (param: string): boolean =>
   param === 'charset=utf-8' || param === 'charset="utf-8"'
 
-/** A field name both codecs read as itself: a form may read `a[b]` or `a.b` as a path and `_method` as a directive. */
+/** Whether a form decoder may obey the field: it states the request's own verb, charset or media type. */
+function isFormDirective(name: string): boolean {
+  switch (name.toLowerCase()) {
+    case '_method':
+    case '_charset_':
+    case '_content_type':
+      return true
+    default:
+      return false
+  }
+}
+/** A field name both codecs read as itself, `_csrf` too: a form may read `a[b]` or `a.b` as a path. */
 const isPlainFieldName = (name: string): boolean =>
-  isAsciiLetter(name.charAt(0)) &&
+  isAsciiLetter(name.charAt(name.startsWith('_') ? 1 : 0)) &&
+  !isFormDirective(name) &&
   [...name].every(c => isAsciiLetter(c) || isAsciiDigit(c) || c === '_' || c === '-')
 
 /**
