@@ -13,13 +13,15 @@
  *
  * A closed P0 blocks too when its code is in the release but its fix is not (`fix_not_in_release`). The release holds
  * the fix when it holds the closing commit, a commit with a `Fixes-post-merge: <id>` line for it, or a commit with the
- * closing commit's exact patch (a rebase leaves the ledger naming the old sha).
+ * closing commit's exact patch (a rebase leaves the ledger naming the old sha). A picked merge that brought the closing
+ * commit counts only when a release commit has the merge's exact patch against its first parent: a pick with `-m 2` or
+ * one changed in a conflict names the same merge without its fix.
  *
  * The ledger has thousands of closed P0s, so git is asked once for all of them; only a finding still undecided after
  * that costs a git call of its own.
  */
 import { spawnSync } from 'node:child_process'
-import { type CherryPicks, mainTips, readCherryPicks } from './cherry-picks.mts'
+import { type CherryPicks, mainTips, ownCommits, readCherryPicks } from './cherry-picks.mts'
 import {
   GATE_GIT_MAX_BUFFER_BYTES,
   gateGitCommits,
@@ -175,14 +177,40 @@ function patchIds(root: string, script: string, args: readonly string[], input: 
   return lines(r.stdout).map(l => l.split(' ') as [string, string])
 }
 
-/** Those of the commits `fixes` whose exact patch some commit in the history of `release` also has. */
-function patchesHeld(root: string, release: string, fixes: readonly string[]): Set<string> {
-  if (fixes.length === 0) return new Set()
-  const wanted = patchIds(root, PATCH_IDS, [], fixes.map(f => `${f}\n`).join(''))
+/** The merges among `picked` that brought one of the commits `fixes`, by that commit. */
+function mergesBringing(root: string, picked: Iterable<string>, fixes: readonly string[]) {
+  const merges = new Map<string, string[]>()
+  if (fixes.length === 0) return merges
+  for (const source of picked) {
+    const own = new Set(ownCommits(root, source))
+    if (own.size < 2) continue // no merge: it brought itself alone
+    for (const fix of fixes) if (own.has(fix)) merges.set(fix, [...(merges.get(fix) ?? []), source])
+  }
+  return merges
+}
+
+/** `git diff-tree` reads `<commit> <parent>` on stdin as that commit against that one parent. */
+const mainlineOf = (root: string, merge: string): string =>
+  `${merge} ${gateGitRead(root, ['rev-parse', `${merge}^1`]).trim()}`
+
+/**
+ * Those of the commits `fixes` whose exact patch some commit in the history of `release` also has. A merge's patch is
+ * what it changed on its first parent.
+ */
+function patchesHeld(
+  root: string,
+  release: string,
+  fixes: readonly string[],
+  merges: readonly string[],
+): Set<string> {
+  const asked = [...fixes, ...merges.map(m => mainlineOf(root, m))]
+  if (asked.length === 0) return new Set()
+  const wanted = patchIds(root, PATCH_IDS, [], asked.map(f => `${f}\n`).join(''))
   if (wanted.length === 0) return new Set()
   // A commit with the same patch touches the same paths, so one path per fix finds every candidate.
   const paths = wanted.map(([, fix]) => {
-    const args = ['diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', fix]
+    const pair = merges.includes(fix) ? [`${fix}^1`, fix] : [fix]
+    const args = ['diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', ...pair]
     return gateGitRead(root, args).split('\0')[0]!
   })
   const list = 'git rev-list --no-merges --full-history "$@"'
@@ -216,8 +244,12 @@ function closedScopes(
           : `closing commit ${JSON.stringify(f.closedBy ?? null)} is not in ${root}`,
       })
   }
-  const held = patchesHeld(root, commit, [...new Set(unfixed.map(u => u.fix))])
-  for (const u of unfixed) if (held.has(u.fix)) verdicts.set(u.id, { kind: 'excluded' })
+  const fixes = [...new Set(unfixed.map(u => u.fix))]
+  const merges = mergesBringing(root, release.picks.sources, fixes)
+  const held = patchesHeld(root, commit, fixes, [...new Set([...merges.values()].flat())])
+  for (const u of unfixed)
+    if ([u.fix, ...(merges.get(u.fix) ?? [])].some(c => held.has(c)))
+      verdicts.set(u.id, { kind: 'excluded' })
   return verdicts
 }
 
