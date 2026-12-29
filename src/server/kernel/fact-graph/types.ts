@@ -117,12 +117,17 @@ export interface AbsentAnonRefusalPair {
   readonly absentId2: string
 }
 
-/** Why an absent-object differential decided nothing (missing evidence, never a refutation). */
+/**
+ * Why no control decided what an anonymous sighting shows (missing evidence, never a refutation): the absent-object
+ * differential's four gaps, or the exact anonymous replay's two ({@link AnonTwinScope}).
+ */
 export type AbsentRefusalUndecidableReason =
   | 'missing_absent_controls'
   | 'absent_control_custody_invalid'
   | 'anon_refusal_varying_member_unscoped'
   | 'anon_refusal_differs_from_absent'
+  | 'anon_operation_undetermined'
+  | 'intervening_mutation'
 
 /** Verdict of `rest-veto-scope.ts` `absentObjectRefusalScopedOut`; only `scoped_out` lifts a public-access veto. */
 export type SoftErrorVetoDecision =
@@ -132,6 +137,47 @@ export type SoftErrorVetoDecision =
       readonly kind: 'keep_veto'
       readonly reason: 'not_soft_error' | 'canary_present' | 'unreadable_or_truncated'
     }
+
+/**
+ * Verdict of `anon-twin-scope.ts` `scopeByExactAnonRefusal`; only `scoped_out` lifts a public-access veto, and it never
+ * credits a denial. `anon_operation_undetermined`: the replay was refused, but not at a time that speaks for the probe.
+ */
+export type AnonTwinScope =
+  | { readonly kind: 'scoped_out'; readonly anonRefusalExchangeId: FactExchangeId }
+  | {
+      readonly kind: 'undecidable'
+      readonly reason: 'anon_operation_undetermined' | 'intervening_mutation'
+    }
+  | {
+      readonly kind: 'keep_veto'
+      readonly reason:
+        | 'sighting_unreadable'
+        | 'object_id_sighted'
+        | 'same_request_body'
+        | 'no_exact_anon_twin'
+        | 'anon_twin_not_refused'
+        | 'canary_present'
+    }
+
+/** The wire evidence that an anonymous sighting is none of the probe's operation or object. */
+export type PublicVetoWitness =
+  | {
+      readonly kind:
+        | 'distinct_operation'
+        | 'dynamic_sibling'
+        | 'batch_member_refused'
+        | 'absent_object_refused'
+    }
+  | { readonly kind: 'anon_twin_refused'; readonly anonRefusalExchangeId: FactExchangeId }
+
+/** What `public-veto-scope.ts` `evaluatePublicVetoScope` rules on one anonymous sighting. */
+export type PublicVetoScopeDecision =
+  | {
+      readonly kind: 'keep_veto'
+      readonly reason: 'cross_transport_same_path' | 'same_operation' | 'object_id_sighted'
+    }
+  | { readonly kind: 'scoped_out'; readonly witness: PublicVetoWitness }
+  | { readonly kind: 'undecidable'; readonly reason: AbsentRefusalUndecidableReason }
 
 export interface BuildEvidenceFactGraphInput {
   readonly exchanges: readonly RawFactExchangeInput[]
