@@ -68,7 +68,8 @@ export type DispatchRequest = Pick<
  * disagree) is dropped (`''`), as the hop tap drops one carrying a round mint: a handle or plaintext never leaves.
  */
 export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
-  const url = new URL(ex.pathAndQuery, ex.origin)
+  // Appended, not resolved: as a relative reference, a leading `//` would name another host (or throw).
+  const url = new URL(`${ex.origin}${ex.pathAndQuery}`)
   const body = ex.requestBody ?? null
   const method = effectiveMethodOf({
     method: ex.method,
