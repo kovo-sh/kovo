@@ -36,7 +36,7 @@ This needs Node.js >= 20.11 and Docker with the Compose v2 plugin.
 | Command                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link.                                                                                                                                    |
-| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Upgrades an existing stack in place. Run it as `npx @kovo-sh/cli@latest upgrade` to get the newest release. It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
+| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Moves an existing stack to the version of this CLI, in place. For a newer Kovo, see [Upgrading](#upgrading). It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
 | `kovo down [--volumes] [--json]`                                                                        | Stops the stack and every running lab. Lab containers and all data are kept, and the next `kovo up` or `kovo setup` starts the labs again. `--volumes` deletes your scan data.                                                                                                                                                            |
 | `kovo status [--url <url>] [--json]`                                                                    | Shows `docker compose ps` and the `/health` result.                                                                                                                                                                                                                                                                                       |
 | `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>] [--json]`                             | Shows or follows container logs.                                                                                                                                                                                                                                                                                                          |
@@ -135,9 +135,13 @@ If you used the install script, run its line again instead, then `kovo setup`: i
 the server along. If you used `npx @kovo-sh/cli setup`, run `npx @kovo-sh/cli@latest setup` again (`@next` for a
 prerelease): it does both.
 
-`kovo upgrade` targets the release that matches the CLI version, so update the CLI first. It checks
-the running server for active scans first and stops with exit code 1 if any are running or queued.
-Pass `--force` to upgrade anyway, which interrupts those scans. To roll back, run
+`kovo upgrade` moves the server to the version of the CLI that runs it, so update the CLI first. When the
+server has that version already, it says so and names the command that gets a newer Kovo for the way yours was
+installed (in `remediation` with `--json`). It does not say whether there is a newer one. For a prerelease,
+use `@next` in place of `@latest` in the lines above.
+
+It checks the running server for active scans first and stops with exit code 1 if any are running or
+queued. Pass `--force` to upgrade anyway, which interrupts those scans. To roll back, run
 `kovo upgrade --tag <previous tag>`.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The

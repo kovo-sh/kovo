@@ -20,6 +20,12 @@ const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
  */
 
 /**
+ * @typedef {{ kind: 'installer' | 'npx_setup' | 'npm_global' | 'npx_run', command: string } | { kind: 'pinned', what: string }} UpdateWay
+ *   how this Kovo was installed, and the command that updates it. `installer` and `npx_setup` replace the CLI in ~/.kovo/cli, and
+ *   `npx_setup` runs its setup too; `npm_global` replaces the CLI only; `npx_run` installs no CLI and moves the server
+ */
+
+/**
  * The installer line that updates an install the installer made, for this OS and with the downloader it has (curl, else
  * wget). `ref` passed the install.json ref check (no quoting); null: the newest npm release.
  * @param {{ platform: string, env: Record<string, string | undefined> }} ctx @param {string | null} ref
@@ -52,24 +58,33 @@ function pinnedTo(source) {
  *   prerelease moves on to it @returns {UpdateCommand}
  */
 export function updateCommand(ctx, newer = 'unknown') {
+  const way = updateWay(ctx, newer)
+  return way.kind === 'pinned' ? way : { kind: 'command', command: way.command }
+}
+
+/** {@link updateCommand}, with how this Kovo was installed. @param {InstallCtx} ctx @param {'unknown' | 'release'} [newer] @returns {UpdateWay} */
+export function updateWay(ctx, newer = 'unknown') {
   const source = (ctx.installSource ?? installSource)()
   const what = pinnedTo(source)
   if (what !== null) return { kind: 'pinned', what }
-  if (source.kind === 'installed') return { kind: 'command', command: reinstallCommand(ctx, source.ref) }
+  if (source.kind === 'installed') return { kind: 'installer', command: reinstallCommand(ctx, source.ref) }
+  // `latest` is older than a prerelease until its release is out: `next` is the newest prerelease.
+  const stay = newer === 'unknown' && CLI_VERSION.includes('-')
+  const channel = stay ? 'next' : 'latest'
   // The installer, or `npx @kovo-sh/cli setup`, puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves
   // the server back.
   const dir = ctx.installDir ?? INSTALL_DIR
   if (isPlaced(dir)) {
-    // `latest` is older than a prerelease until its release is out: `next` puts the newest prerelease in its place.
-    const stay = newer === 'unknown' && CLI_VERSION.includes('-')
-    return { kind: 'command', command: stay ? `${npmProgram(ctx, 'npx')} @kovo-sh/cli@next setup` : reinstallCommand(ctx, null) }
+    // Both leave the same files, so a release does not tell which it was: the installer line updates either.
+    return stay
+      ? { kind: 'npx_setup', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} setup` }
+      : { kind: 'installer', command: reinstallCommand(ctx, null) }
   }
   const global = dir.split(/[\\/]/).includes('node_modules') && !isNpxRun(dir)
   // For a CLI that npx runs, `upgrade` moves the server to the newest release and installs no CLI.
-  const command = global
-    ? `${npmProgram(ctx, 'npm')} install -g @kovo-sh/cli@latest`
-    : `${npmProgram(ctx, 'npx')} @kovo-sh/cli@latest upgrade`
-  return { kind: 'command', command }
+  return global
+    ? { kind: 'npm_global', command: `${npmProgram(ctx, 'npm')} install -g @kovo-sh/cli@${channel}` }
+    : { kind: 'npx_run', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} upgrade` }
 }
 
 /** How an install that names one commit or release gets another Kovo. @param {string} what */
