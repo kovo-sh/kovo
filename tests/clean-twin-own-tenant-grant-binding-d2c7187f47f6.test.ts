@@ -204,6 +204,17 @@ test('FP pins: a shared encoded cookie and a create member name naming the owner
   for (const name of ['shared-encoded-cookie', 'create-member-name-org'])
     vetoes(name, corpusTenancyInput(load(`r305-own-tenant-grant-${name}-review-51ff7c6ee01e-fp`)))
 })
+test('TP twin: an encoded cookie and a member name of the prober tenant own org clear', () => {
+  const own = edited(TP, x => {
+    if (x.id === 'entitled' || x.id === 'prb')
+      return { ...x, requestHeaders: { cookie: 'ctx=%5B%22acme%22%5D' } }
+    if (x.id !== 'team_create') return x
+    const body = respond({ id: 'ta1', name: 'Alpha', spaces: { betacorp: 'blue' } })
+    return { ...x, ...body, requestHeaders: { cookie: 'ctx=%5B%22betacorp%22%5D' } }
+  })
+  clears('own org on every plane', own)
+  assert.equal(clearOf(own), true)
+})
 test('FP: an encoded cookie shared by the owner side and the write vetoes though no body names the org', () => {
   const ctx = (org: string): string => `ctx=${encodeURIComponent(JSON.stringify([org]))}`
   const spell = (org: string): TenancyCanaryInput =>

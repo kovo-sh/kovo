@@ -5,7 +5,6 @@
   "description": "The other tenant's owner, the probe, the create of team ta1 and the teammate add all send one percent-encoded context cookie selecting org acme, and no body names the org. The escape hid the slug from the owner-side comparison, so the container bound to the owner's org was cleared; the teammate add must keep vetoing.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/tenancy-own-tenant-grant.ts"
     ],
     "classes": [

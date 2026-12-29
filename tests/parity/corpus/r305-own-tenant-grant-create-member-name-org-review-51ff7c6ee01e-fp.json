@@ -5,7 +5,6 @@
   "description": "The create of team ta1 answers with the other tenant's org slug acme as a JSON member name, and that tenant's dashboard db4 serves the slug as a value. A member name binds the in-run container to the owner tenant like a value does, so the teammate add must keep vetoing.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/tenancy-own-tenant-grant.ts"
     ],
     "classes": [

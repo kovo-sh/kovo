@@ -210,7 +210,7 @@ const bindOwnTenantGrantOffPlane =
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 101,
+  order: 100,
   variants: R305_DR_VARIANTS,
   factories: { bindOwnTenantGrantOffPlane },
   families: { bindOwnTenantGrantOffPlane: 'r305_dr_own_tenant_grant_binding' },
