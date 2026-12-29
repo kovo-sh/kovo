@@ -8,10 +8,10 @@
  * Real git repo, lock, proof and ledger (helpers/red-revert-rig.ts); one case runs the real merge-batch child.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { readRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
 import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import {
   attemptRedRevert,
@@ -185,7 +185,13 @@ test('a record written before joint reverts still parses, and still settles its 
   const deps = { ...r.deps, greenBound: () => null }
   assert.equal((await r.wake(deps))?.outcome, 'FAIL_CLOSED')
   const file = join(r.stateDir, 'red-revert.json')
-  const { head: _h, searched: _s, settled: _t, ...old } = readRedRevertRecord(r.stateDir)!
+  const {
+    lockId: _l,
+    head: _h,
+    searched: _s,
+    settled: _t,
+    ...old
+  } = readRedRevertRecord(r.stateDir)!
   writeFileSync(file, JSON.stringify(old))
   assert.equal(await r.wake(deps), null, 'the same lock content is not attempted again')
   const { reason: _r, detail: _d, ...base } = old as Record<string, unknown>
@@ -224,6 +230,41 @@ test('a joint revert whose own gate fails never lands, and is not searched again
   r.stamp(r.git('rev-parse', 'main'), [OTHER])
   assert.equal((await r.wake(deps))?.outcome, 'FAIL_CLOSED', 'a new head is searched')
   assert.equal(r.gateCalls.length, 4)
+})
+
+test('a revert refused only because a hold replaced its lock is attempted again under the next lock on that head', async t => {
+  const r = twoRedRig(t, [TEST_FILE])
+  r.stamp(r.fixHead, [OTHER])
+  const held: RedRevertDeps = {
+    ...r.deps,
+    runMergeBatch: async (branch, sha) => {
+      r.gateCalls.push(branch)
+      stampRedLock(r.lockFile, `sha=${r.fixHead}\nfailed_tests=${OTHER}\nreason=hold\n`, 'replace')
+      const note = 'a foreign red lock'
+      return { verdict: 'reported', status: 'BLOCKED_RED_MAIN', sha, note, fault: null }
+    },
+  }
+  const refused = await r.wake(held)
+  assert.ok(refused?.outcome === 'FAIL_CLOSED' && refused.reason === 'land_failed', r.log())
+  const onHold = await r.wake(r.deps)
+  assert.ok(onHold?.outcome === 'FAIL_CLOSED' && onHold.reason === 'unsupported_source', r.log())
+  assert.equal(await r.wake(r.deps), null, 'the hold itself is attempted once')
+
+  rmSync(r.lockFile) // the operator lifts the hold; the next train gate finds the same red on the same head
+  r.stamp(r.fixHead, [OTHER])
+  assert.equal(r.culpritOf(await r.wake(r.deps)), r.breaksOther)
+  assert.deepEqual(r.onMain(), ['fixed', 'ok'])
+})
+
+test('an attempt that ended before any probe settles nothing for the next lock on that head', async t => {
+  const r = twoRedRig(t, [TEST_FILE])
+  r.stamp(r.fixHead, [OTHER])
+  const rec = await r.wake({ ...r.deps, greenBound: () => null })
+  assert.ok(rec?.outcome === 'FAIL_CLOSED' && rec.reason === 'no_green_bound', r.log())
+  assert.equal(await r.wake(r.deps), null, 'the same lock is attempted once')
+  rmSync(r.lockFile)
+  r.stamp(r.fixHead, [OTHER])
+  assert.equal(r.culpritOf(await r.wake(r.deps)), r.breaksOther)
 })
 
 test('a second culprit that no revert may touch ends the search with one line', async t => {

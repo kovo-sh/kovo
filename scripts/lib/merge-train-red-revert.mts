@@ -41,8 +41,8 @@
  * Two independent reds can each fail the other's revert gate. A gate that ends MAIN_RED only on reds this attempt was not
  * meant to cure (merge-batch stamps them on the same lock) is no verdict on the revert: `revertCulprits` finds the one
  * culprit of those too, stacks its revert on the first, and gates the branch as a whole. Nothing lands until one gate
- * passes on all of it; any other failure is the attempt's one FAIL_CLOSED. The ledger remembers every red set searched on
- * a main head, so a set is not searched there twice, whichever one the lock names by then.
+ * passes on all of it; any other failure is the attempt's one FAIL_CLOSED. The ledger remembers every red set one
+ * lock id searched on a main head, so a set is not searched there twice under that id, whichever one it names by then.
  *
  * None of these ends the lock's story: whatever an attempt decided, and on every later wake, a lock that is still there is
  * proven on the current head when it owes that (merge-train-red-revert-landing.mts `proveOwedRedLock`: once per head) and
@@ -714,7 +714,8 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
   if (!settleOwedReopen(d)) return null // its queue is not writable: neither would this attempt's be
   const prev = readRedRevertRecord(d.stateDir)
   const head = baseHeadOf(d)
-  if (!searchDue(prev, { lockKey, head, tests }, d.now())) return null
+  const lockId = onDisk.token
+  if (!searchDue(prev, { lockKey, lockId, head, tests }, d.now())) return null
   const flock = d.acquireLock()
   if (!flock) {
     d.log('RED_REVERT_DEFERRED consumer flock busy; retried on the next wake')
@@ -724,18 +725,19 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
   const base: RecordBase = {
     schema: RED_REVERT_RECORD_SCHEMA,
     lockKey,
+    lockId,
     source,
     redSha,
     tests,
     at: d.now(),
-    ...{ head, searched, settled: settledOn(prev, head) },
+    ...{ head, searched, settled: settledOn(prev, { lockId, head }) },
   }
   d.log(
     `RED_REVERT_START lock=${source || '-'}@${short(redSha) || '-'} tests=${tests.join(',') || '-'}`,
   )
   let rec: RedRevertRecord
   try {
-    rec = await revertCulprits(d, base, onDisk.token, searched)
+    rec = await revertCulprits(d, base, lockId, searched)
     d.log(
       `RED_REVERT_REVERTED culprit=${[...rec.joined, rec].map(r => short(r.culprit)).join('+')} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
     )

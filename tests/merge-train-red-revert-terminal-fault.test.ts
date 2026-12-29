@@ -35,6 +35,7 @@ const IDENTITY = {
 const BASE: RecordBase = {
   schema: RED_REVERT_RECORD_SCHEMA,
   lockKey: 'k1',
+  lockId: 'rl-1',
   source: 'merge_batch_main_red',
   redSha: 'a'.repeat(40),
   tests: ['tests/x.test.ts'],

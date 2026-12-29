@@ -90,6 +90,7 @@ function landThenRevert(f: ReturnType<typeof fixture>) {
   writeRedRevertRecord(stateDir, {
     schema: RED_REVERT_RECORD_SCHEMA,
     lockKey: 'k',
+    lockId: 'rl-1',
     source: 'merge_batch_main_red',
     redSha: landing,
     tests: ['tests/x.test.ts'],
