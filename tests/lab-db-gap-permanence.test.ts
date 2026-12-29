@@ -16,9 +16,9 @@ import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db
 import {
   type ContainerMeta,
   dbUnreachable,
-  dsnAliasAnchors,
   type LabDbGap,
 } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'

@@ -17,6 +17,7 @@
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
@@ -29,6 +30,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
@@ -43,6 +45,7 @@ import {
   type ObservedDenialFact,
   type ShownSiblings,
 } from './case-file.ts'
+import { standaloneRecordsOf } from './prober-recipient.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
@@ -218,7 +221,33 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
   }
 }
 
-/** A recorded answer about the probed object (the probe's own, or one naming an id the probe names) shows `marker`. */
+/**
+ * `f` reads the very URL a REST write `probe` was sent to, and the record it serves states `marker` itself: that record is
+ * the probed object, however the path spells it (a slug is no id the host can tell from a route word). A record inside an
+ * array is one of a listing, which a write to the same URL may only add to; another query may select another object, and one
+ * path of a multiplexed endpoint names many: none of these counts.
+ */
+function statedByProbedUrl(f: KisFact, probe: KisFact, marker: string): boolean {
+  const [read, write] = [decodedRequestOf(f), decodedRequestOf(probe)]
+  const wanted = marker.toLowerCase()
+  return (
+    !write.isReadOperation &&
+    write.transport === 'rest' &&
+    read.transport === 'rest' &&
+    read.isReadOperation &&
+    f.origin === probe.origin &&
+    f.path === probe.path &&
+    isDeepStrictEqual(kisQueryPairsOf(f), kisQueryPairsOf(probe)) &&
+    [...standaloneRecordsOf(f).values()].some(record =>
+      Object.values(record).some(v => typeof v === 'string' && v.toLowerCase().includes(wanted)),
+    )
+  )
+}
+
+/**
+ * A recorded answer about the probed object shows `marker`: the probe's own, the record served at the URL it writes, or
+ * one naming an id the probe names.
+ */
 function isShownOnProbedObject(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
@@ -230,7 +259,7 @@ function isShownOnProbedObject(
     return (
       (shown.kind === 'json' || shown.kind === 'markup') &&
       leafCarries(shown.leaves, marker) &&
-      (f === probe || reach.object(f))
+      (f === probe || statedByProbedUrl(f, probe, marker) || reach.object(f))
     )
   })
 }

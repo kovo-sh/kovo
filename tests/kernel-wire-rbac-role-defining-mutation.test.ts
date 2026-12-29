@@ -231,3 +231,25 @@ test('FP: a capability an anonymous caller was served is public, never unlocked'
   for (const over of refused)
     assert.equal(after(over), 'confirmed', `TP twin: ${JSON.stringify(over)}`)
 })
+
+/** The recorded round, then `later` in order. */
+const then = (...later: readonly Hop[]) => judge([...ROUND, ...later])
+const lostAgain: Hop = { ...hop('refused'), id: 'lost_again' }
+const takenBack: Hop = { ...hop('assigned'), id: 'taken_back' }
+
+test('FP: the unlocked capability refused to the member again was never held', () => {
+  const UNPROVEN = 'wire_rbac_capability_unlock_unproven'
+  assert.equal(then(lostAgain), UNPROVEN)
+  assert.equal(then({ ...lostAgain, method: 'HEAD' }), UNPROVEN, 'by another read method')
+  assert.equal(then(lostAgain, takenBack), UNPROVEN, 'the role is taken back only after it')
+  assert.equal(then({ ...takenBack, status: 500 }, lostAgain), UNPROVEN, 'a clean-up that failed')
+  const promoted = { ...takenBack, body: hop('probe').body }
+  assert.equal(then(promoted, lostAgain), UNPROVEN, 'a write that grants the role again')
+})
+
+test('TP twin: a later refusal that does not contradict the unlock is confirmed', () => {
+  assert.equal(then(takenBack, lostAgain), 'confirmed', 'the superior restored the role first')
+  assert.equal(then({ ...lostAgain, status: 401 }), 'confirmed', 'a lost session')
+  assert.equal(then({ ...lostAgain, who: null }), 'confirmed', 'an anonymous refusal')
+  assert.equal(then({ ...lostAgain, target: '/api/orgs/org-b/audit-logs' }), 'confirmed')
+})

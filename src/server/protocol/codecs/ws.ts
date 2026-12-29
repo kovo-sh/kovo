@@ -20,7 +20,9 @@ import type {
   ProtocolResponseView,
   TargetOutcome,
   TargetResponseDecode,
+  WsBatchIntegrity,
   WsFraming,
+  WsTypeCandidates,
 } from '../operation-types.ts'
 import {
   authRedirectDecode,
@@ -79,9 +81,14 @@ import {
 import { socketIoEventFrame } from './socketio-packet.ts'
 
 const EXACT: OperationFidelity = Object.freeze({ kind: 'exact' })
-const GENERIC: WsFraming = Object.freeze({ kind: 'generic' })
+const NO_CANDIDATES: ReadonlyMap<string, string> = new Map()
+const GENERIC: WsFraming = Object.freeze({ kind: 'generic', typeCandidates: NO_CANDIDATES })
 const preParsed = (value: unknown): WireBodyReading => ({ kind: 'pre_parsed_lossy', value })
 const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -32700])
+/**
+ * Members a frame may route by. Residual Heuristic (Debt): a closed key list no grammar attests; delete it once every
+ * WebSocket probe has a replayed anonymous twin to decide publicness.
+ */
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
 const camelToSnake = (t: string): string => t.replace(/([a-z\d])([A-Z])/g, '$1_$2')
 
@@ -174,13 +181,13 @@ const toCodecDecode = (o: WsMemberOutcome): TargetResponseDecode => ({
   hasSubstantiveData: o.substantive,
 })
 
-function frameType(frame: unknown): string | null {
-  if (!isRecord(frame)) return null
-  for (const k of WS_TYPE_KEYS) {
+type WsTypeKey = (typeof WS_TYPE_KEYS)[number]
+/** Every routing member a frame spells as a type token, in {@link WS_TYPE_KEYS} order; the first one names its op. */
+function frameTypes(frame: Record<string, unknown>): readonly (readonly [WsTypeKey, string])[] {
+  return WS_TYPE_KEYS.flatMap(k => {
     const v = frame[k]
-    if (typeof v === 'string' && METHOD_RE.test(v.trim())) return v.trim()
-  }
-  return null
+    return typeof v === 'string' && METHOD_RE.test(v.trim()) ? [[k, v.trim()] as const] : []
+  })
 }
 
 /**
@@ -357,18 +364,26 @@ export function decodeWsRequest(wire: ProtocolRequestView): CodecRequestMatch<'w
   })
   // Every JSON-RPC call frame, in order: the reply direction answers them all ({@link reconcileRpcReplyIds}).
   const rpc = subs.flatMap(sub => (sub.framing.kind === 'jsonrpc_ws' ? [sub.framing] : []))
+  const typeCandidates: WsTypeCandidates = new Map(
+    subs.flatMap((sub, i) =>
+      [...sub.framing.typeCandidates].map(([k, op]) => [`${i}.${k}`, op] as const),
+    ),
+  )
   const framing: WsFraming =
     rpc.length === 0
-      ? GENERIC
+      ? { kind: 'generic', typeCandidates }
       : {
           kind: 'jsonrpc_ws',
+          typeCandidates,
           calls: rpc.flatMap(f => f.calls),
-          hasBatch: rpc.some(f => f.hasBatch),
-          hasRefusedBatch: rpc.some(f => f.hasRefusedBatch),
+          batchIntegrity: worstBatch(rpc.map(f => f.batchIntegrity)),
         }
   const opId = wireOpId.conversation(subs.map(sub => sub.opId))
   return wsMatch(opId, args, argSlots, fidelity, framing)
 }
+
+const worstBatch = (all: readonly WsBatchIntegrity[]): WsBatchIntegrity =>
+  all.find(b => b === 'refused_batch') ?? all.find(b => b === 'valid_batch') ?? 'single'
 
 /** A WS request direction: the view (a `{ textFrames }` direction read as its joined text) and its frames (`null` = one). */
 function wsRequestFrames(wire: ProtocolRequestView): {
@@ -390,14 +405,6 @@ function wsRequestFrames(wire: ProtocolRequestView): {
   }
 }
 
-/** The JSON-RPC call decode of one WS frame: only a frame without a typed op (`type` / `event` / ...) is JSON-RPC. */
-function wsFrameRpcCall(
-  view: ProtocolRequestView,
-  reduced: WsFrameOutcome,
-): CodecRequestMatch<'jsonrpc'> | null {
-  return reduced.opId === null ? decodeJsonRpcRequest(view) : null
-}
-
 /**
  * Argument-decode verdict of a WS request's JSON-RPC call frames, each read exactly as the same body over HTTP
  * ({@link jsonRpcArgsDecodable}); true when no frame is a JSON-RPC call.
@@ -406,7 +413,7 @@ export function wsJsonRpcArgsDecodable(wire: ProtocolRequestView): boolean {
   const { req, frames } = wsRequestFrames(wire)
   return (frames ?? [bodyJsonOf(req.body)]).every(frame => {
     const view = { ...req, body: preParsed(frame) }
-    return wsFrameRpcCall(view, decodeWsFrameOutcome(frame)) === null || jsonRpcArgsDecodable(frame)
+    return decodeJsonRpcRequest(view) === null || jsonRpcArgsDecodable(frame)
   })
 }
 
@@ -418,16 +425,29 @@ export function wsJsonRpcArgsDecodable(wire: ProtocolRequestView): boolean {
 function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch<'ws'> {
   const frame = bodyJsonOf(req.body)
   const reduced = decodeWsFrameOutcome(frame)
-  const rpc = wsFrameRpcCall(req, reduced)
-  if (rpc)
-    return wsMatch(wireOpId.inWs(rpc.opId as WireOpId), rpc.args, rpc.argSlots, rpc.fidelity, {
-      kind: 'jsonrpc_ws',
-      calls: rpc.calls,
-      hasBatch: rpc.isBatch,
-      hasRefusedBatch: rpcBatchRefused(rpc),
-    })
   const gql = reduced.kind === 'record' ? wsGraphqlOp(req, reduced.opId, reduced.payload) : null
-  if (gql) return gql
+  const candidates = new Map<string, string>(reduced.kind === 'record' ? reduced.typeOps : [])
+  // The GraphQL operation refines the member that names the frame's op: two subscriptions never meet on `subscribe`.
+  const [named] = candidates.keys()
+  if (gql && named !== undefined) candidates.set(named, gql.opId)
+  // JSON-RPC framing names the call whatever routing member rides beside it; that member stays a veto candidate.
+  const rpc = decodeJsonRpcRequest(req)
+  if (rpc) {
+    const opId = wireOpId.inWs(rpc.opId as WireOpId)
+    const fidelity = gql?.fidelity.kind === 'opaque' ? gql.fidelity : rpc.fidelity
+    return wsMatch(opId, rpc.args, rpc.argSlots, fidelity, {
+      kind: 'jsonrpc_ws',
+      typeCandidates: candidates.set('jsonrpc', opId),
+      calls: rpc.calls,
+      batchIntegrity: !rpc.isBatch
+        ? 'single'
+        : rpcBatchRefused(rpc)
+          ? 'refused_batch'
+          : 'valid_batch',
+    })
+  }
+  const framing: WsFraming = { kind: 'generic', typeCandidates: candidates }
+  if (gql) return { ...gql, framing }
   const args: Record<string, unknown> = {}
   const argSlots: ArgSlot[] = []
   const sio = frame === undefined ? socketIoEvent(bodyTextOf(req.body)) : null
@@ -446,7 +466,7 @@ function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch<'ws'> {
     assignArgs(args, reduced.argSource)
     argSlots.push(...slotsFromRecord(reduced.argSource, 'body'))
   } else if (Array.isArray(frame)) argSlots.push(...wsArrayFrameArgs(frame, args))
-  if (reduced.opId !== null) return wsMatch(reduced.opId, args, argSlots)
+  if (reduced.opId !== null) return wsMatch(reduced.opId, args, argSlots, EXACT, framing)
   return (bodyTextOf(req.body) ?? '').trim() === '' && frame === undefined
     ? wsMatch(wireOpId.handshake, args, argSlots)
     : wsMatch(wireOpId.unknown, args, argSlots, { kind: 'opaque', reason: 'ws_unknown_frame' })
@@ -482,8 +502,8 @@ function classifyWsReply(
   const preamble = httpPreamble(res)
   if (preamble) return preamble
   const rpc = framing.kind === 'jsonrpc_ws' ? framing : null
-  const refusal = rpc?.hasRefusedBatch === true ? [UNRECOGNIZED_RPC_MEMBER] : []
-  const rpcBatch = rpc?.hasBatch === true
+  const refusal = rpc?.batchIntegrity === 'refused_batch' ? [UNRECOGNIZED_RPC_MEMBER] : []
+  const rpcBatch = rpc !== null && rpc.batchIntegrity !== 'single'
   const frameOutcome = (frame: unknown): WsMemberOutcome =>
     rpcBatch && Array.isArray(frame) ? foldRpcReply(frame, false) : decodeWsFrameOutcome(frame)
   // A multi-frame reply folds every frame's reduction: a refused subscription `error` frame after an `ack` is never `ok`.
@@ -523,6 +543,8 @@ type WsFrameOutcome =
   | (WsMemberOutcome & {
       readonly kind: 'record'
       readonly opId: WireOpId | null
+      /** Every routing member's op id ({@link frameTypes}); the first one is `opId`. */
+      readonly typeOps: readonly (readonly [WsTypeKey, WireOpId])[]
       readonly payload: unknown
       readonly argSource: Readonly<Record<string, unknown>>
     })
@@ -536,8 +558,12 @@ const OPAQUE_FRAME: WsFrameOutcome = Object.freeze({
 const OK_ENVELOPE: OutcomeFacts = Object.freeze({ outcome: 'ok' })
 const UNANSWERED_ENVELOPE: OutcomeFacts = Object.freeze({ outcome: 'error' })
 const WS_TYPE_KEY_SET: ReadonlySet<string> = new Set(WS_TYPE_KEYS)
-const withoutTypeKeys = (frame: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(frame).filter(([k]) => !WS_TYPE_KEY_SET.has(k)))
+/** An untyped-payload frame's args: all but the member that names its op, so a second routing member is never lost. */
+const withoutNamingKey = (
+  frame: Record<string, unknown>,
+  naming: WsTypeKey | undefined,
+): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(frame).filter(([k]) => k !== naming))
 
 /**
  * A record member that is the frame's own outcome flag, never its data: a boolean `ok` / `success` or a non-signalling
@@ -565,7 +591,8 @@ function decodeWsFrameOutcome(frame: unknown): WsFrameOutcome {
   if (Array.isArray(frame))
     return { kind: 'tuple', ...decodeWsArrayReplyFrame(frame, WS_TUPLE_MEMBERS), opId: null }
   if (!isRecord(frame)) return OPAQUE_FRAME
-  const type = frameType(frame)
+  const types = frameTypes(frame)
+  const [namingKey, type = null] = types[0] ?? []
   const payload = frame.payload
   const data = frame.data
   const members = [payload, data, frame.result]
@@ -587,8 +614,13 @@ function decodeWsFrameOutcome(frame: unknown): WsFrameOutcome {
     envelope,
     substantive: envelope.outcome === 'ok' && isSubstantive(dataMember),
     opId: type === null ? null : wireOpId.wsTyped(type),
+    typeOps: types.map(([k, t]) => [k, wireOpId.wsTyped(t)] as const),
     payload,
-    argSource: isRecord(payload) ? payload : isRecord(data) ? data : withoutTypeKeys(frame),
+    argSource: isRecord(payload)
+      ? payload
+      : isRecord(data)
+        ? data
+        : withoutNamingKey(frame, namingKey),
   }
 }
 

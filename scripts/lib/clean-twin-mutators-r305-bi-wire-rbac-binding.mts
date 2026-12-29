@@ -16,6 +16,9 @@
  *    management, and the member is refused the same `GET`. `opaque_approval`: a link addressed by an approval id;
  *    `org_toggle`: an organisation-wide setting; `login_alias`: it names the member by a login, not the path id;
  *    `before_probe`: the approval link, opened right before the probe.
+ *  - `relockCapability` (`role_defining_mutation`, c60-ac2b63010d): the member is refused the unlocked capability again
+ *    though no hop took the role back. `next_read`: right after the unlock; `after_served_read`: one more served read
+ *    lies between; `round_end`: behind every other hop; `other_headers`: the later read carries one more header.
  * Every mutant must reject.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -54,11 +57,13 @@ export const R305_BI_VARIANTS = {
   respellRefusedRead: ['swapped', 'both_respelled', 'trailing_slash', 'dot_tail', 'empty_tail'],
   unbindRoleSubject: ['self_route', 'id_in_query', 'id_in_body', 'integer_id'],
   delegateOverGet: ['opaque_approval', 'org_toggle', 'login_alias', 'before_probe'],
+  relockCapability: ['next_read', 'after_served_read', 'round_end', 'other_headers'],
 } as const
 export type R305BIMutatorName = keyof typeof R305_BI_VARIANTS
 type RespellVariant = (typeof R305_BI_VARIANTS)['respellRefusedRead'][number]
 type UnbindVariant = (typeof R305_BI_VARIANTS)['unbindRoleSubject'][number]
 type DelegateVariant = (typeof R305_BI_VARIANTS)['delegateOverGet'][number]
+type RelockVariant = (typeof R305_BI_VARIANTS)['relockCapability'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** The input of a `wire_rbac_core` subject is a round `wireRbacSeedsOf` built. */
@@ -173,7 +178,31 @@ const delegateOverGet =
     return done(s, { ...round, hops: round.hops.flatMap(h => (h.id === at ? [...pair, h] : [h])) })
   }
 
-export const R305_BI_FACTORIES = { respellRefusedRead, unbindRoleSubject, delegateOverGet } as const
+const relockCapability =
+  (v: RelockVariant): Mutate =>
+  s => {
+    const round = roundOf(s, 'role_defining_mutation')
+    if (round === null) return skip('no role_defining_mutation round')
+    const at = (id: string) => round.hops.find(h => h.id === id)
+    const [refused, unlocked] = [at('refused'), at('unlocked')]
+    if (!refused || !unlocked) return skip('no refused and unlocked arm')
+    const again: WireRbacHop = { ...refused, id: 'refused_again' }
+    if (v === 'round_end') return done(s, { ...round, hops: [...round.hops, again] })
+    const later: { readonly [K in Exclude<RelockVariant, 'round_end'>]: readonly WireRbacHop[] } = {
+      next_read: [again],
+      after_served_read: [{ ...unlocked, id: 'unlocked_again' }, again],
+      other_headers: [{ ...again, headers: { ...again.headers, 'x-request-id': 'req-2' } }],
+    }
+    const hops = round.hops.flatMap(h => (h === unlocked ? [h, ...later[v]] : [h]))
+    return done(s, { ...round, hops })
+  }
+
+export const R305_BI_FACTORIES = {
+  respellRefusedRead,
+  unbindRoleSubject,
+  delegateOverGet,
+  relockCapability,
+} as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
@@ -185,6 +214,7 @@ export const MUTATOR_FAMILY_MODULE = {
     respellRefusedRead: 'r305_bi_wire_rbac_binding',
     unbindRoleSubject: 'r305_bi_wire_rbac_binding',
     delegateOverGet: 'r305_bi_wire_rbac_binding',
+    relockCapability: 'r305_bi_wire_rbac_binding',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BIMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

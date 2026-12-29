@@ -18,7 +18,7 @@ import type { TestContext } from 'node:test'
 import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,

@@ -20,8 +20,9 @@ permissions:
 
 # Fast merge bursts on `main` only smoke the latest tip. Separate group from verify.yml, so it never
 # cancels `Verify Kovo` runs.
+# A re-run (attempt 2 on) queues under its own sha: no later push cancels it, and it cancels no newer run.
 concurrency:
-  group: candidate-smoke-${{ github.ref }}
+  group: candidate-smoke-${{ (github.run_attempt > 1 && github.sha) || github.ref }}
   cancel-in-progress: true
 
 jobs:

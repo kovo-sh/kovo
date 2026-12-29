@@ -1,6 +1,6 @@
 /**
  * Durable crash-recovery state record files for lab runs (path derivation, atomic owner-only
- * writes, idempotent removal). Re-exported unchanged from `container-supervisor.ts`.
+ * writes, idempotent removal, fail-closed reads). Re-exported unchanged from `container-supervisor.ts`.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -20,6 +20,8 @@ import {
 import type { Stats } from 'node:fs'
 import { basename, join } from 'node:path'
 import { validateLabRunId } from '../../lab-proxy.ts'
+import { isVmCloneRecord, isVmTemplateRecord } from './container-supervisor-artifact-helpers.ts'
+import { isFullContainerId } from './container-supervisor-contract.ts'
 import type { LabRunRecord } from './container-supervisor-contract.ts'
 
 function labRunRecordFileName(runId: string): string {
@@ -124,6 +126,60 @@ export function readTrustedLabRunRecordText(
     return { ok: false, reason: 'unreadable' }
   } finally {
     if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
+ * Parse a crash-recovery record WITHOUT truncating its owned-resource arrays: the only ceiling is the
+ * physical record-byte guard above, which refuses oversize files fail-closed (`null`). The owner identity
+ * (`pid`, `pidNs`, `pidStartTime`, `sessionId`) round-trips as written. A malformed VM or paused-container entry
+ * refuses the whole record, which is then kept on disk: nothing else names either, so dropping the entry would orphan it.
+ */
+export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord | null {
+  const read = readTrustedLabRunRecordText(labRunRecordPath(stateDir, runId))
+  if (!read.ok) return null
+  let parsed: Partial<LabRunRecord>
+  try {
+    parsed = JSON.parse(read.text) as Partial<LabRunRecord>
+  } catch {
+    return null
+  }
+  if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return null
+  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
+  const { vmTemplates = [], vmClones = [], pausedContainers = [] } = parsed
+  if (!Array.isArray(vmTemplates) || !vmTemplates.every(isVmTemplateRecord)) return null
+  if (!Array.isArray(vmClones) || !vmClones.every(isVmCloneRecord)) return null
+  if (!Array.isArray(pausedContainers) || !pausedContainers.every(isFullContainerId)) return null
+  const strings = (raw: unknown): string[] =>
+    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
+  const images = strings(parsed.images)
+  const forkNetworks = strings(parsed.forkNetworks)
+  const isTextOrNull = (v: unknown): v is string | null => typeof v === 'string' || v === null
+  return {
+    version: 1,
+    runId,
+    networkName: typeof parsed.networkName === 'string' ? parsed.networkName : '',
+    ...(forkNetworks.length > 0 ? { forkNetworks } : {}),
+    containerNames: strings(parsed.containerNames),
+    containerIds: strings(parsed.containerIds),
+    ...(typeof parsed.proxyContainerName === 'string'
+      ? { proxyContainerName: parsed.proxyContainerName }
+      : {}),
+    volumes: strings(parsed.volumes),
+    ...(images.length > 0 ? { images } : {}),
+    ...(pausedContainers.length > 0 ? { pausedContainers } : {}),
+    ...(vmTemplates.length > 0 ? { vmTemplates } : {}),
+    ...(vmClones.length > 0 ? { vmClones } : {}),
+    ...(typeof parsed.sanitizedRepoDir === 'string'
+      ? { sanitizedRepoDir: parsed.sanitizedRepoDir }
+      : {}),
+    ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
+    startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
+    ...(isTextOrNull(parsed.pidNs) ? { pidNs: parsed.pidNs } : {}),
+    ...(isTextOrNull(parsed.pidStartTime) ? { pidStartTime: parsed.pidStartTime } : {}),
+    ...(typeof parsed.sessionId === 'string' ? { sessionId: parsed.sessionId } : {}),
   }
 }
 

@@ -133,6 +133,7 @@ import type {
   ProtocolResponseInput,
   ProtocolResponseView,
   ProtocolTransport,
+  WsTypeCandidates,
 } from './operation-types.ts'
 
 /**
@@ -204,7 +205,9 @@ function matchTransport(view: ProtocolRequestView): CodecRequestMatch {
   if (isWebSocketRequest(view)) {
     const graphqlWs = decodeGraphqlWsFrame(view)
     const match = decodeWsRequest(view)
-    return graphqlWs ? { ...match, framing: { kind: 'graphql_ws', graphqlWs } } : match
+    if (!graphqlWs) return match
+    const { typeCandidates } = match.framing
+    return { ...match, framing: { kind: 'graphql_ws', graphqlWs, typeCandidates } }
   }
   if (view.body.kind === 'json_oversized')
     return {
@@ -242,7 +245,7 @@ function batchViewOf(op: CodecRequestMatch): Pick<DecodedRequest, 'isBatch' | 's
     case 'jsonrpc':
       return op.isBatch ? { subOperations: op.calls.map(rpcCallOpId) } : {}
     case 'ws':
-      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.batchIntegrity !== 'single'
         ? { isBatch: true, subOperations: op.framing.calls.map(rpcCallOpId) }
         : {}
     case 'rest':
@@ -354,13 +357,27 @@ const DATA_STATES_BY_VETO = [
   'clean',
 ] as const satisfies readonly EnvelopeDataState[]
 
+/** `207 Multi-Status` (RFC 4918) and `208 Already Reported` (RFC 5842): 2xx whose outcomes live per item in the body. */
+export const HTTP_MULTI_STATUS: ReadonlySet<number | null> = new Set([207, 208])
+const isAny2xx = (status: number): boolean => status >= 200 && status < 300
+
+/**
+ * A status whose body may be ONE typed refusal envelope: a whole-request `2xx` (the `isWholeOkStatus` reading: never a
+ * per-item `207` / `208`), or the `101` of a WebSocket exchange. The status alone credits nothing: a bare `101` has no
+ * body and a multi-frame reply is an array envelope, so the envelope classifier must still read one refusing record.
+ */
+export function isEnvelopedDenialStatus(transport: ProtocolTransport, status: number): boolean {
+  if (status === 101) return transport === 'ws'
+  return isAny2xx(status) && !HTTP_MULTI_STATUS.has(status)
+}
+
 /** Decode one JSON reading of a reply against its operation. */
 function decodeReading(
   decoded: DecodedOperation,
   view: ProtocolResponseView,
   rawHeaders: Readonly<Record<string, string>>,
 ): DecodedResponse {
-  const isOk = view.status >= 200 && view.status < 300
+  const isOk = isAny2xx(view.status)
   // F5: a custom-mount tRPC request the codec could not pin (`input` / `batch` query) is settled by its 2xx tRPC envelope
   // (non-2xx keeps REST status semantics: a 3xx auth redirect stays `denied`).
   const wireTrpc =
@@ -382,7 +399,8 @@ function decodeReading(
           : 'none'
   if (body.outcome !== 'denied') return { ...body, transport, dataState }
   const cleanTypedEnvelope =
-    isOk && classifyTypedDenialEnvelope(transport, view.json).kind === 'clean_denial'
+    isEnvelopedDenialStatus(transport, view.status) &&
+    classifyTypedDenialEnvelope(transport, view.json).kind === 'clean_denial'
   return { ...body, transport, dataState, cleanTypedEnvelope }
 }
 
@@ -455,7 +473,7 @@ export function isBatchOperation(op: DecodedOperation): boolean {
     case 'socketio':
       return op.isBatch
     case 'ws':
-      return op.framing.kind === 'jsonrpc_ws' && op.framing.hasBatch
+      return op.framing.kind === 'jsonrpc_ws' && op.framing.batchIntegrity !== 'single'
     case 'rest':
     case 'next-action':
       return false
@@ -577,7 +595,8 @@ function rpcServedOperations(
  * on the same endpoint it overlaps fail-closed. A reply with two JSON readings is judged by each, even when the caller
  * also parsed one fold of its text. WCC-03: an anonymous event stream with no trusted reply (cut, trailing fragment,
  * repeated key, foreign id) that may have served data overlaps on the same endpoint; data beside a trusted reply counts
- * as served by the calls it answers.
+ * as served by the calls it answers. Two transports on one path always overlap: the probe picks its own framing, so a
+ * member only it declares (`jsonrpc`, `query`) never drops an anonymous sighting.
  */
 export function protocolOperationsOverlapForPublicVeto(
   anonReqInput: ProtocolRequestInput,
@@ -588,14 +607,16 @@ export function protocolOperationsOverlapForPublicVeto(
   const anon = decodeProtocolRequest(anonReqInput),
     probe = decodeProtocolRequest(probeReqInput)
   const samePath = anon.key.pathTemplate === probe.key.pathTemplate
-  // An oversized body decodes as REST whatever it carries: its real transport is unknown.
-  if (anon.transport !== probe.transport)
-    return samePath && [anon, probe].some(op => opaqueReasonOf(op) === 'oversized_body')
+  if (anon.transport !== probe.transport) return samePath
   if (probe.transport === 'rest') return true
   const opaque = opaqueReasonOf(anon) !== null || opaqueReasonOf(probe) !== null
   if (probe.transport === 'next-action') return anon.operationKey === probe.operationKey
-  if (probe.transport === 'ws')
-    return anon.operationKey === probe.operationKey || (samePath && opaque)
+  if (anon.transport === 'ws' && probe.transport === 'ws')
+    return (
+      anon.operationKey === probe.operationKey ||
+      (samePath &&
+        (opaque || wsCandidatesMeet(anon.framing.typeCandidates, probe.framing.typeCandidates)))
+    )
   if (probe.transport === 'socketio') return samePath && (opaque || subOperationsMeet(anon, probe))
   const stream = rpcEventStreamOf(anon, anonResInput)
   if (samePath && rpcStreamServesBeside(stream)) {
@@ -632,6 +653,30 @@ function repeatedKeyReadings(body: ProtocolResponseInput['body']): readonly unkn
 
 const opaqueReasonOf = ({ fidelity }: DecodedOperation) =>
   fidelity.kind === 'opaque' ? fidelity.reason : null
+
+/** The op ids each frame may route by: candidate keys are `<frame>.<member>`, or a bare member for a lone frame. */
+function wsFrameCandidates(candidates: WsTypeCandidates): ReadonlyMap<string, ReadonlySet<string>> {
+  const frames = new Map<string, Set<string>>()
+  for (const [key, opId] of candidates) {
+    const frame = key.slice(0, key.indexOf('.') + 1)
+    frames.set(frame, (frames.get(frame) ?? new Set()).add(opId))
+  }
+  return frames
+}
+
+/**
+ * Two WebSocket directions may run one operation: frame by frame, some candidate op id is shared, so a decoy routing
+ * member never hides the one the server reads, while a handshake frame two conversations share is not enough.
+ */
+function wsCandidatesMeet(anon: WsTypeCandidates, probe: WsTypeCandidates): boolean {
+  const a = wsFrameCandidates(anon),
+    p = wsFrameCandidates(probe)
+  return (
+    p.size > 0 &&
+    a.size === p.size &&
+    [...p].every(([frame, ops]) => [...ops].some(op => a.get(frame)?.has(op)))
+  )
+}
 
 /** Distinct Socket.IO namespaces / events never alias. */
 function subOperationsMeet(anon: DecodedRequest, probe: DecodedRequest): boolean {

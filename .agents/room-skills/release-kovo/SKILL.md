@@ -2,15 +2,14 @@
 name: release-kovo
 description: >-
   Use when cutting a Kovo release: preflight on the latest green `Verify Kovo` SHA,
-  tagged version prompt (default `-rc.1`, promoted by digest after smoke) with
-  explicit user confirmation, `release.yml` dispatch + second-party `release`
-  approval, GHCR image checks, and a clean-room KVM smoke VM scorecard.
+  version pick (default `-rc.1`, promoted by digest after smoke), `release.yml`
+  dispatch, one approval card for the second-party `release` approval, GHCR image checks, and a clean-room KVM smoke VM scorecard.
 ---
 
 # Release Kovo Skill
 
-You are the **release driver**: prepare a candidate, get explicit user confirmation, trigger `Release Kovo`
-(`.github/workflows/release.yml`), hand the second-party approval link to the user (never approve `release`
+**Owner:** `@release-manager` runs every release; other rooms send it release requests. You are the **release driver**: prepare a candidate, trigger `Release Kovo`
+(`.github/workflows/release.yml`), show the user the one approval card (never approve `release`
 yourself), verify published images, and prove them in a clean-room KVM smoke VM. Never skip a stage.
 Extended VM architecture, scorecard template & troubleshooting: **[`reference.md`](reference.md)**.
 
@@ -27,7 +26,7 @@ Constants:
 - **Never print, echo, log, or paste the OpenRouter API key** (or any token) into chat, commands, cloud-init, or argv (streamed over SSH stdin into a `0600` temp file destroyed by `EXIT` trap).
 - Use `gh` keyring auth; report structured fields only (never raw HTTP bodies, scan logs, or probe strings).
 
-## Stage 1 — Preflight & Version Confirmation
+## Stage 1 — Preflight & Version
 
 1. Refresh `origin/main` and tags, resolve `PREV_TAG`, moving `TIP_SHA`, and latest already-green `Verify Kovo` `GREEN_SHA`:
 
@@ -45,7 +44,7 @@ Constants:
 
 2. Choose `TARGET_SHA` — **default to the latest already-green SHA so cutting a release never stalls on CI queues**:
    - `GREEN_SHA == TIP_SHA` → `TARGET_SHA="$TIP_SHA"`.
-   - Tip run `in_progress` / `queued` / `pending` / `cancelled` / absent and `git merge-base --is-ancestor "$GREEN_SHA" origin/main` passes → default `TARGET_SHA="$GREEN_SHA"`, note `git rev-list --count "${GREEN_SHA}..${TIP_SHA}"` commits behind tip, and include the wait-for-tip option in step 5 (if chosen, watch in background — never spin-loop).
+   - Tip run `in_progress` / `queued` / `pending` / `cancelled` / absent and `git merge-base --is-ancestor "$GREEN_SHA" origin/main` passes → default `TARGET_SHA="$GREEN_SHA"`, note `git rev-list --count "${GREEN_SHA}..${TIP_SHA}"` commits behind tip, and state it on the approval card.
    - Tip `failure` / `timed_out`, or no new `GREEN_SHA` beyond `PREV_TAG` → report URL and stop.
    - Verify `conclusion == "success"` on exact `TARGET_SHA`:
      ```bash
@@ -66,34 +65,7 @@ Constants:
 
 4. Confirm the candidate tag does not already exist (`git ls-remote --exit-code --tags origin "refs/tags/<ver>"` must fail).
 
-5. Propose the next version with **one `<pino-action tag="RELEASE">` card** (never a separate `RELEASE-LATEST` or `RELEASE-REF` card) and **wait for explicit user confirmation before triggering anything**:
-   - **When `GREEN_SHA == TIP_SHA`:**
-     ```xml
-     <pino-action tag="RELEASE" question="Which release should we cut from <TIP_SHA>?">
-       <evidence>Lean: take a — the rc stays off :latest until the KVM smoke passes</evidence>
-       <option key="a" title="v0.0.5-rc.1, :latest after KVM smoke" lean="take" before=":latest = <PREV_TAG>" after="v0.0.5-rc.1 published; :latest moves only after smoke">Prerelease now; promote to :latest only after the KVM smoke passes.</option>
-       <option key="b" title="v0.0.5 patch + move :latest" lean="hold" before=":latest = <PREV_TAG>" after=":latest = v0.0.5">Final patch release that moves :latest now.</option>
-       <option key="c" title="v0.0.5 patch, keep :latest" lean="hold" before=":latest = <PREV_TAG>" after="v0.0.5 published; :latest = <PREV_TAG>">Final patch release; :latest stays where it is.</option>
-       <option key="d" title="v0.1.0 minor + move :latest" lean="hold" before=":latest = <PREV_TAG>" after=":latest = v0.1.0">Minor release that moves :latest now.</option>
-     </pino-action>
-     ```
-   - **When `GREEN_SHA != TIP_SHA`:**
-     ```xml
-     <pino-action tag="RELEASE" question="Tip CI is not green yet. Which release should we cut?">
-       <evidence>Lean: take a — the rc stays off :latest until the KVM smoke passes</evidence>
-       <option key="a" title="v0.0.5-rc.1 on green <GREEN_SHA>" lean="take" before="no release on <GREEN_SHA>" after="v0.0.5-rc.1 on <GREEN_SHA>; :latest unchanged">Prerelease on the last green commit now.</option>
-       <option key="b" title="v0.0.5 patch + :latest on <GREEN_SHA>" lean="hold" before=":latest = <PREV_TAG>" after=":latest = v0.0.5 on <GREEN_SHA>">Final patch release on the last green commit; moves :latest.</option>
-       <option key="c" title="Wait for tip <TIP_SHA> CI, then rc.1" lean="hold" before="tip CI pending" after="v0.0.5-rc.1 on <TIP_SHA> once green">Cut v0.0.5-rc.1 once tip CI is green.</option>
-     </pino-action>
-     ```
-   - Option `a` (`-rc.1`, `publish_latest=false`) runs the Stage 4 smoke (default `--target` in `scripts/release-smoke-vm.sh`); on `SMOKE: PASS`, Stage 5 offers:
-     ```xml
-     <pino-action tag="RELEASE-PROMOTE" question="Smoke passed. Cut final v0.0.5 on the same verified SHA?">
-       <evidence>Lean: take yes — same digests as the smoke-tested rc</evidence>
-       <option key="yes" title="Promote: final v0.0.5, publish_latest=true" lean="take" before=":latest = <PREV_TAG>; v0.0.5-rc.1 smoke-passed" after=":latest = v0.0.5 (same digests)">Same SHA and digests as the -rc build.</option>
-       <option key="no" title="Keep the -rc only" lean="hold" before=":latest = <PREV_TAG>; v0.0.5-rc.1 smoke-passed" after=":latest = <PREV_TAG> (rc only)">Leave :latest unchanged.</option>
-     </pino-action>
-     ```
+5. **Pick the version yourself; do not ask first.** Default: the next patch as `-rc.1` with `publish_latest=false`. Cut a minor, a direct final or a move of `:latest` without a smoke-tested rc only when the user asked for it. `release.yml` tags and publishes nothing before the GitHub `release` approval, so that approval is the user's one decision (Stage 3 card).
 
 ### Release-ref policy: pinned green SHA + lazy hotfix branches
 
@@ -115,7 +87,7 @@ gh run list --repo kovo-sh/kovo --workflow release.yml --event workflow_dispatch
   --limit 5 --json databaseId,url,status,createdAt,headSha
 ```
 
-Post the newest run URL to the user.
+Note the newest run URL; the user acts only on the Stage 3 card.
 
 ## Stage 3 — Watch for Second-Party Approval & Release Completion
 
@@ -127,8 +99,21 @@ gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
   --jq '[.[] | {environment: .environment.name, can_approve: .current_user_can_approve}]'
 ```
 
-- When paused for the `release` environment (`status == "waiting"` or non-empty `pending_deployments`), immediately post the direct approval URL for second-party approval (never approve yourself):
-  `RELEASE-APPROVAL: second-party approval needed for <ver> → https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>`
+- **One action per release:** when the run pauses for the `release` environment (`status == "waiting"` or non-empty `pending_deployments`), post this card in `@release-manager`. It is the only card the user sees for that release, carries the version choice, and is never `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) item 1). Never approve the run yourself.
+  ```xml
+  <pino-action tag="RELEASE-<ver>" question="Approve release <ver>?" context="Nothing is tagged or published until you approve on GitHub.">
+    <evidence>
+      Commit: <TARGET_SHA> (<n> behind tip) · checks passed: <list>
+      Ships: <what changed, 3 lines at most>
+      After approval: <images, npm, whether :latest moves>
+      Lean: take a — <one-line reason>
+    </evidence>
+    <option key="a" title="Approve <ver> on GitHub" lean="take" kind="link" url="https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>">Opens the run; approve the release environment there.</option>
+    <option key="b" title="Stop, or use another version" lean="hold">Cancels this run; name a version to start a new one.</option>
+  </pino-action>
+  ```
+  - The version is fixed when a run starts: for another one, cancel the run (`gh run cancel <RUN_ID> --repo kovo-sh/kovo`), then start a new run and `supersedes` the card.
+  - Close the card once the run is approved, rejected or replaced. If it is still open after 30 minutes, check that the notification reached the user.
 - Fail fast if `conclusion != "success"`. On success, verify both GHCR images and release:
   ```bash
   docker manifest inspect ghcr.io/kovo-sh/kovo:<ver> >/dev/null
@@ -152,12 +137,11 @@ Require `SMOKE: PASS` with every pass criterion and hard invariant in [`referenc
 
 1. Confirm teardown per [`reference.md` §3](reference.md#3-teardown-promotion-fallback--failure-follow-up).
 2. Report the **Release Smoke Scorecard** ([`reference.md` §2](reference.md#2-stage-5-release-smoke-scorecard-template)).
-3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, post the Stage 1 step 5 `RELEASE-PROMOTE` card.
-   On explicit `yes`, verify tag absence and promote by digest (~15 seconds, re-tagging the exact, already-smoke-tested multi-arch manifest digests on the same `TARGET_SHA`):
+3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, verify tag absence and start the promotion by digest without asking first; its Stage 3 card, which says that `:latest` moves, is the one action for the final (~15 seconds, re-tagging the exact, already-smoke-tested multi-arch manifest digests on the same `TARGET_SHA`):
    ```bash
    gh workflow run release.yml --repo kovo-sh/kovo \
      -f version=<final-ver> -f promote_from=<rc-ver> -f publish_latest=true
    docker buildx imagetools inspect ghcr.io/kovo-sh/kovo:<final-ver> --format '{{json .Manifest.Digest}}'
    docker buildx imagetools inspect ghcr.io/kovo-sh/kovo-worker:<final-ver> --format '{{json .Manifest.Digest}}'
    ```
-   Watch Stages 2–3 for second-party approval and confirm matching digests ([`reference.md` §3](reference.md#3-teardown-promotion-fallback--failure-follow-up)).
+   Follow Stage 3, then confirm matching digests ([`reference.md` §3](reference.md#3-teardown-promotion-fallback--failure-follow-up)).

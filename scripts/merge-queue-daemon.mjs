@@ -66,6 +66,7 @@ import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } f
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
 import { kernelReviewRouteStatusLines } from './lib/kernel-review-route.mts'
 import { resolveStateDir as gateStateDir } from './lib/post-merge-review-ledger.mts'
+import { readReleaseReadiness, releaseReadinessLine, startReleaseReadinessWatch } from './lib/release-readiness.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { flockHeld } from './lib/kovo-dispatch-repair-claim.mts'
@@ -260,6 +261,7 @@ export function collectStatus(opts) {
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
     p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: ownerAlive, env: process.env }), // unowned P0 backoff
+    releaseReadiness: readReleaseReadiness(p.dir), // newest releasable main commit + what blocks the tip (release-readiness.mts)
     flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, fix owner
     kernelReviewRoute: kernelReviewRouteStatusLines(gateStateDir(process.env)), // R305-GEMINI-SPILLOVER route
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
@@ -284,12 +286,13 @@ export function collectStatus(opts) {
   }
 }
 
-function printStatus(s) {
+function printStatus(s, repo) {
   const lines = [
     `merge-queue status (base=${s.base}${s.redLock ? ', MAIN RED LOCK PRESENT' : ''}${s.queueLockHeld ? `, pass running: ${s.queueLockOwner}` : ''})`,
     `  standing_consumer:   ${s.standingConsumer ? `pid=${s.standingConsumer.pid} since ${s.standingConsumer.at}` : '-'}`,
     `  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`,
   ]
+  lines.push(releaseReadinessLine(s.releaseReadiness, repo, Date.now()))
   lines.push(...p0StatusLines(s.postMergeP0), ...p0RetryStatusLines(s.p0Retry), ...flakyStatusLines(s.flakyTests))
   lines.push(...s.kernelReviewRoute)
   lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s), firstE2lStatusLine(s.firstE2l))
@@ -348,7 +351,7 @@ export async function main(argv) {
     sweep.syncConsultLatch(fullSweep, process.env, (l) => process.stderr.write(`${l}\n`)) // latch follows sweep state
     const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
     if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
-    else printStatus(s)
+    else printStatus(s, opts.repo)
     return 0
   }
   const p = paths()
@@ -379,7 +382,9 @@ export async function main(argv) {
     const p0Retry = startP0UnownedRetryTimer({ repo: opts.repo, stateDir: p.dir, log, env: process.env })
     // Infra-errored post-merge reviews are re-dispatched once the reviewer preflight passes (landings do the same).
     startAutoReplay({ repo: opts.repo, stateDir: p.dir }, 'consumer_start', spawn, log)
-    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop() }
+    // Every landing, verdict and P0 close writes the review ledger: re-evaluate the newest releasable commit after each.
+    const readiness = startReleaseReadinessWatch({ repo: opts.repo, stateDir: p.dir, log, spawnChild: spawn })
+    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop(); readiness.stop() }
   }
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }

@@ -278,7 +278,11 @@ export function endpointOn(
 }
 
 /** Every DNS name the engine answers for an inspected container on `networkName` (plain aliases, else throws). */
-function attestedNames(doc: Record<string, unknown>, networkName: string, who: string): string[] {
+export function attestedNames(
+  doc: Record<string, unknown>,
+  networkName: string,
+  who: string,
+): string[] {
   const id = asString(doc.Id)
   const name = asString(doc.Name)
   if (id.length < 12 || name === '')

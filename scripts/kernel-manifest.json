@@ -167,12 +167,14 @@
     "src/server/kernel/evidence-view/wire-body-custody.ts",
     "src/server/kernel/evidence-view/wire-completeness.ts",
     "src/server/kernel/evidence-view/wire-leaf-primitives.ts",
+    "src/server/kernel/fact-graph/anon-twin-scope.ts",
     "src/server/kernel/fact-graph/bounded-json-walk.ts",
     "src/server/kernel/fact-graph/builder.ts",
     "src/server/kernel/fact-graph/index.ts",
     "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
     "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
     "src/server/kernel/fact-graph/predicates.ts",
+    "src/server/kernel/fact-graph/public-veto-scope.ts",
     "src/server/kernel/fact-graph/rest-veto-scope.ts",
     "src/server/kernel/fact-graph/text-codecs.ts",
     "src/server/kernel/fact-graph/transport-response-headers.ts",
@@ -3021,6 +3023,17 @@
       ]
     },
     {
+      "file": "src/server/kernel/fact-graph/anon-twin-scope.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+      ]
+    },
+    {
       "file": "src/server/kernel/fact-graph/bounded-json-walk.ts",
       "reasons": [
         "call_graph_reachable"
@@ -3130,6 +3143,17 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/fact-graph/public-veto-scope.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
     {
@@ -5100,10 +5124,13 @@
     {
       "file": "src/server/kernel/support/forgery-plane-drift.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+      ]
     },
     {
       "file": "src/server/kernel/support/formatted-canary-custody.ts",
@@ -5583,12 +5610,12 @@
     {
       "file": "src/server/kernel/support/jwt-wire-carrier.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export"
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
     {
@@ -6970,8 +6997,10 @@
         "assessBoundDenialControl"
       ],
       "reachableFrom": [
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -7035,6 +7064,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -7050,6 +7080,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -7083,7 +7115,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
     {
@@ -7153,6 +7187,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]

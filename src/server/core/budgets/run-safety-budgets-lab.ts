@@ -53,6 +53,14 @@ export const LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS: readonly number[] = [25, 100, 4
 // kovo-cap: physical:FORK_CHECKOUT_BIND_RETRY_BACKOFF (each re-issue boots a fork; the last failure fails closed)
 export const FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS: readonly number[] = [500, 2_000]
 
+// ---- opaque sibling freeze (`runtime/lab/lab-fork-opaque-sibling.ts`, `runtime/sandbox/container-supervisor-artifact-helpers.ts`) ----
+/**
+ * Wall clock for resuming one live container after a freeze, retries included (also bounds the `pause` itself). Never cut
+ * short by a caller's abort; past it the container stays claimed as paused and the next recovery pass resumes it.
+ */
+// kovo-cap: physical:LAB_S0_UNPAUSE (engine call wall clock; the claim is retained, never dropped)
+export const LAB_S0_UNPAUSE_TIMEOUT_MS = 10_000
+
 // ---- lab DB plant reads (`runtime/lab/db-plant-reads.ts`: a batch splits losslessly across consecutive engine reads) ----
 /**
  * Branches of one `UNION ALL` read: SQLite's default `SQLITE_MAX_COMPOUND_SELECT` (a 501-term compound SELECT is

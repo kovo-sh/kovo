@@ -38,11 +38,12 @@ import type {
 } from './container-supervisor-contract.ts'
 import { ContainerSupervisorReaper, PROC_VM_PROCESSES } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
-import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
+import { errorText } from './container-supervisor-registry.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
+  readLabRunRecord,
   readTrustedLabRunRecordText,
   scanTrustedLabRunRecords,
 } from './container-supervisor-records.ts'
@@ -65,8 +66,7 @@ export type {
   SupervisedTargetHandle,
   SupervisedTargetState,
 } from './container-supervisor-contract.ts'
-export { labRunRecordPath, removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
-export { readLabRunRecord } from './container-supervisor-registry.ts'
+export { labRunRecordPath, readLabRunRecord, removeLabRunRecord, writeLabRunRecord } from './container-supervisor-records.ts'
 export { bindLabSignalHooks } from './sandbox-exit-hooks.ts'
 export type { LabSignalHookOptions, LabSignalHookTarget } from './sandbox-exit-hooks.ts'
 
@@ -165,7 +165,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
 
   /**
    * Reap every resource for a run: containers/networks/volumes by label, plus every VM and path in the
-   * persisted crash record and SQLite registry rows. Idempotent.
+   * persisted crash record and SQLite registry rows; live containers a freeze left paused are resumed. Idempotent.
    */
   async recover(
     runId: string,
@@ -204,6 +204,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       proxyDenied: [],
       residual: null,
     }
+    // First: a live service stays frozen until this, and every step below may be slow.
+    const pausedContainers = await this.resumePaused(runId, record?.pausedContainers ?? [])
     const denied = new Set<string>()
     let listingIncomplete = false
     // A docker-proxy 403 (verb outside the compose allowlist) is reported in `proxyDenied`, never as "nothing to reap".
@@ -289,6 +291,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         forkNetworks,
         volumes: drained.remaining,
         images: residualImages,
+        pausedContainers,
         vmTemplates: vms.vmTemplates,
         vmClones: vms.vmClones,
         listingIncomplete,

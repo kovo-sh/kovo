@@ -23,7 +23,7 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { dsnAliasAnchors, readDsn } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors, readDsn } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
 import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
