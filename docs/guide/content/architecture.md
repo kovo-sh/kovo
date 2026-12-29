@@ -72,6 +72,7 @@ nextHref: ./roadmap.html
     </g>
     <text x="264" y="92" text-anchor="middle" fill="var(--content-tertiary)" font-family="var(--font-mono)" font-size="9.5">scripts</text>
     <text x="610" y="221" text-anchor="middle" fill="var(--content-tertiary)" font-family="var(--font-mono)" font-size="9.5">evidence</text>
+
   </svg>
   <figcaption>
     <span>FIGURE 1 — SANDBOXED AI AGENT INSIDE THE KOVO HOST FEEDING THE VERDICT ENGINE</span>
@@ -134,11 +135,11 @@ const token = kovo.mint('browserExecNonce')
 const call  = `__kovoAttestExecution('${token}')`
 
 const saveBanner = (banner: string) =&gt;
-  alice.fetch('/api/teams/12/banner', { method: 'POST', json: { banner } })
+alice.fetch('/api/teams/12/banner', { method: 'POST', json: { banner } })
 
 const visitOverview = async () =&gt; {
-  const page = await bob.newPage()
-  await page.goto('/teams/12/overview', { timeout: 15000 })
+const page = await bob.newPage()
+await page.goto('/teams/12/overview', { timeout: 15000 })
 }
 
 // 1. Harmless baseline write
@@ -149,10 +150,10 @@ await kovo.control(visitOverview)
 
 // 3. Payload executes in Bob's browser
 await kovo.probe(async () =&gt; {
-  await saveBanner(`&lt;script&gt;${call}&lt;/script&gt;`)
-  await visitOverview()
+await saveBanner(`&lt;script&gt;${call}&lt;/script&gt;`)
+await visitOverview()
 })</code></pre>
-    </kovo-example>
+</kovo-example>
   </li>
 
   <li>
@@ -188,24 +189,24 @@ const memo  = kovo.mint('victimCanary')
 
 let loanId = ''
 await kovo.setup(async () =&gt; {
-  const res = await alice.fetch('/api/loans', {
-    method: 'POST',
-    json: { memo, amount: 5000 },
-  })
-  loanId = (await res.json()).id
+const res = await alice.fetch('/api/loans', {
+method: 'POST',
+json: { memo, amount: 5000 },
+})
+loanId = (await res.json()).id
 })
 
 // Control: Bob approves his own Branch B loan
 await kovo.control(() =&gt;
-  bob.fetch(`/api/loans/${bobOwnLoanId}/approve`, { method: 'POST' }),
+bob.fetch(`/api/loans/${bobOwnLoanId}/approve`, { method: 'POST' }),
 )
 
 // Probe: Bob approves Alice's Branch A loan; host observes before &amp; after
 await kovo.probe(
-  () =&gt; bob.fetch(`/api/loans/${loanId}/approve`, { method: 'POST' }),
-  { observe: () =&gt; alice.fetch(`/api/loans/${loanId}`) },
+() =&gt; bob.fetch(`/api/loans/${loanId}/approve`, { method: 'POST' }),
+{ observe: () =&gt; alice.fetch(`/api/loans/${loanId}`) },
 )</code></pre>
-    </kovo-example>
+</kovo-example>
   </li>
 
   <li>
@@ -222,15 +223,16 @@ counterparty: persona=alice config_tenant=branch-a
 before write: id=402, officeId=branch-a, status=pending
 
 timeline:
-  1. [setup]      alice -&gt; POST /api/loans              201  {"id":402,"status":"pending","officeId":"branch-a"}
-  2. [beforeRead] alice -&gt; GET  /api/loans/402          200  {"id":402,"status":"pending","officeId":"branch-a"}
-  3. [probe]      bob   -&gt; POST /api/loans/402/approve  200  {"id":402,"status":"approved"}
-  4. [afterRead]  alice -&gt; GET  /api/loans/402          200  {"id":402,"status":"approved","officeId":"branch-a"}
+
+1. [setup] alice -&gt; POST /api/loans 201 {"id":402,"status":"pending","officeId":"branch-a"}
+2. [beforeRead] alice -&gt; GET /api/loans/402 200 {"id":402,"status":"pending","officeId":"branch-a"}
+3. [probe] bob -&gt; POST /api/loans/402/approve 200 {"id":402,"status":"approved"}
+4. [afterRead] alice -&gt; GET /api/loans/402 200 {"id":402,"status":"approved","officeId":"branch-a"}
 
 observed denials (same origin, sibling routes):
-  refused_party=self  bob -&gt; POST /api/loans/402/disburse  403  {"error":"wrong office"}
-  refused_party=self  bob -&gt; POST /api/loans/402/cancel    403  {"error":"wrong office"}</code></pre>
-    </kovo-example>
+refused_party=self bob -&gt; POST /api/loans/402/disburse 403 {"error":"wrong office"}
+refused_party=self bob -&gt; POST /api/loans/402/cancel 403 {"error":"wrong office"}</code></pre>
+</kovo-example>
   </li>
 
   <li>
@@ -320,6 +322,7 @@ Multiple AI workers run in parallel, sharing one board of routes and findings so
       <path d="M 436 136 L 476 122" marker-end="url(#arw-u)"/>
       <path d="M 676 95 L 714 95" stroke="var(--content-accent)" color="var(--content-accent)" marker-end="url(#arw-u)"/>
     </g>
+
   </svg>
   <figcaption>
     <span>FIGURE 2 — PARALLEL WORKERS SHARING ONE BOARD OF ROUTES AND FINDINGS</span>
@@ -350,7 +353,7 @@ Every rule change is tested against patched (safe) versions of real apps to keep
 ### 6.2 Tier 2 LLM Reviewer {#tier2}
 
 Tier 2 **still requires verified runtime evidence**—Kovo never sends static code-only guesses to a reviewer.
-It runs only when live traffic or a database diff already proved that a cross-user read or write succeeded, leaving an **open policy question** that traffic alone cannot answer (for example, *is User B actually supposed to be allowed to view or approve this record?*).
+It runs only when live traffic or a database diff already proved that a cross-user read or write succeeded, leaving an **open policy question** that traffic alone cannot answer (for example, _is User B actually supposed to be allowed to view or approve this record?_).
 
 <figure class="schematic">
   <svg viewBox="0 0 920 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Background Tier 2 policy review pipeline">
@@ -400,6 +403,7 @@ It runs only when live traffic or a database diff already proved that a cross-us
       <path d="M 536 66 L 560 66" marker-end="url(#arw3)"/>
       <path d="M 716 66 L 740 66" stroke="var(--content-accent)" color="var(--content-accent)" marker-end="url(#arw3)"/>
     </g>
+
   </svg>
   <figcaption>
     <span>FIGURE 3 — BACKGROUND TIER 2 POLICY REVIEW PIPELINE</span>

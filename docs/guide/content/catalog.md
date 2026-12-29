@@ -354,6 +354,7 @@ Listed **Tier 1 first**, then **Tier 2** (policy-dependent access control), then
         </tr>
       </tbody>
     </table>
+
   </div>
 </kovo-table-filter>
 
@@ -397,8 +398,8 @@ Kovo enforces a strict boundary in TypeScript so injection and browser bugs can 
 }
 
 export type LiveEffectOn&lt;S extends FactScope, P extends RouteEffectPlane&gt; = P extends 'state'
-  ? LiveEffectByScope[S]
-  : never</code></pre>
+? LiveEffectByScope[S]
+: never</code></pre>
 </kovo-example>
 
 ## 3. Common Questions {#nuances}
