@@ -314,11 +314,15 @@ const dropsRecord = (
     return typeof v === 'object' && v !== null && cls.substantive(v)
   })
 
-/** The JSON body of a failed reply still serves a record beside its error members, in either spelling of them. */
+/**
+ * The JSON body of a failed reply still serves a record beside its error members, in either spelling of them. A record may
+ * be spread flat beside `success: false`, so a declared failure hides no member here (unlike {@link carriesRecord}).
+ */
 export function servesRecordBesideFailure(json: unknown, cls: EnvelopeClassifiers): boolean {
   if (!isRecord(json)) return false
   const env = envelopeMembers(json)
-  return carriesRecord(readAliases(env).view, cls) || dropsRecord(json, env, cls)
+  const undeclared = { ...readAliases(env).view, success: undefined, ok: undefined }
+  return carriesRecord(undeclared, cls) || dropsRecord(json, env, cls)
 }
 
 const slotOf = (k: string): string | undefined => ENVELOPE_SLOT_FOLD.get(k.toLowerCase())

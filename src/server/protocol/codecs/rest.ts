@@ -332,7 +332,7 @@ export function restDataBesideFailure(
   outcome: CodecResponseDecode['outcome'],
 ): 'served_beside_refusal' | 'partial_beside_error' | null {
   if (restEnvelopeServesRecord(json)) return 'served_beside_refusal'
-  if (outcome !== 'error' && outcome !== 'invalid') return null
+  if (outcome !== 'error' && outcome !== 'invalid' && outcome !== 'not_found') return null
   return json === undefined || servesRecordBesideFailure(json, REST_ENVELOPE_CLASSIFIERS)
     ? 'partial_beside_error'
     : null

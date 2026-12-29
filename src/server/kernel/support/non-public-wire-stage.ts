@@ -31,7 +31,6 @@ import {
   type DecodedResponse,
   decodeProtocolResponse,
   isProtocolReadOperation,
-  isRestReplyServed,
   isSemanticDenial,
   isSemanticSuccess,
   protocolOperationsOverlapForPublicVeto,
@@ -154,17 +153,20 @@ export function isStepReadOp(step: ImpactStep, dReq?: DecodedOperation): boolean
   return bodyLost(step) || isProtocolReadOperation(dReq ?? decodeStepRequest(step))
 }
 
+/**
+ * VETO polarity: the publicness gates read the probe and its witnesses through this, so a REST answer counts unless it is a
+ * denial. A failure body that shows no record still counts: skipping it would skip the anonymous-witness check.
+ */
 export function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
   const req = dReq ?? decodeStepRequest(step)
   const res = decodeStepResponse(step, req)
-  return req.transport === 'rest' ? isRestReplyServed(res) : isSemanticSuccess(res)
+  return req.transport === 'rest' ? !isSemanticDenial(res) : isSemanticSuccess(res)
 }
 
 /**
  * R3-05: a multi-item reply (a batch, a socket window) that reads as a failure still served what it carried, so data beside
- * the failure keeps the public veto on every transport whose codec reports it. A REST reply keeps it on any failure but a
- * denial: this is the veto side, so it never asks {@link isStepSemanticSuccess} whether the body held a record.
+ * the failure keeps the public veto on every transport whose codec reports it.
  */
 export function isAnonPublicCandidateSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
