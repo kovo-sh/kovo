@@ -20,9 +20,10 @@
  *      (its registered wall). Each case settles on its own: one still arguing or still waiting when the wall aborts
  *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
- *      sibling's already persisted verdict. An acquittal alone waits, holding no lane, for the first reviews of its
- *      resource's other cases: when they cited lines it did not, it earns one second review that is shown what all of them
- *      cited, and only then is it recorded and sealed (`sibling-policy-reopen.ts`). A case reviewed while the scan still
+ *      sibling's already persisted verdict. A conviction or an acquittal waits, holding no lane, for the first reviews of
+ *      its resource's other cases: when they cited lines it did not, it earns one second review that is shown what all of
+ *      them cited, and only then is it recorded (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
+ *      aborts is recorded as it was given. A case reviewed while the scan still
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
@@ -70,7 +71,7 @@ import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource } from './thin-wire-effect.ts'
 import {
-  isAcquittal,
+  isDecided,
   sameResourceSiblingsOf,
   settleWaveOne,
   settleWaveTwo,
@@ -281,7 +282,7 @@ export interface Tier2JudgedSummary {
   readonly insufficientClarified: number
   /** Reviews that opened their one fresh conversation because the first still ended there. */
   readonly insufficientRetried: number
-  /** Acquittals reviewed a second time because their siblings' first reviews cited lines theirs did not. */
+  /** Cases reviewed a second time: their siblings' first reviews cited lines theirs did not, or a sibling fact was added. */
   readonly siblingReopened: number
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
   readonly effects: {
@@ -316,13 +317,20 @@ export type BriefedCase = ReviewPacket & {
   readonly bearing: SealedEffectCase['bearing']
 }
 
-/** Record what a case settled on: the one caller of `record`, and of `onAbstain` for an argued case. */
-function settle(
+/** Record what a case settled on before the wall. */
+const settle = (
+  pass: Tier2JudgedPass,
+  reviewed: BriefedCase,
+  settled: SettledTier2Outcome,
+): LeadJudgedOutcome =>
+  pass.signal.aborted ? WALL_EXHAUSTED : recordSettled(pass, reviewed, settled)
+
+/** The one caller of `record`, and of `onAbstain` for an argued case. */
+function recordSettled(
   pass: Tier2JudgedPass,
   { lead, question, shownDenials, shown }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
-  if (pass.signal.aborted) return WALL_EXHAUSTED
   const { verdict, reply } = settled.review
   switch (verdict.tier) {
     case 'abstain': {
@@ -348,11 +356,11 @@ function settle(
   }
 }
 
-/** An acquittal waiting for its siblings' first reviews. */
-interface HeldAcquittal {
+/** A conviction or an acquittal waiting for its siblings' first reviews. */
+interface HeldWaveOne {
   readonly kind: 'held'
   readonly first: WaveOneReviewOutcome
-  /** The case as its reviewer was shown it: what the acquittal is recorded and sealed on. */
+  /** The case as its reviewer was shown it: what its answer is recorded on. */
   readonly reviewed: BriefedCase
   /** The case shows a sibling fact now that its reviewer never saw. */
   readonly factsAdded: boolean
@@ -361,13 +369,13 @@ interface HeldAcquittal {
 /** A first review as its siblings see it: the lines it cited, and its case settled or still held. */
 type WaveOneEnd = { readonly inspected: readonly CommittedSpanCoord[] } & (
   | { readonly kind: 'settled'; readonly outcome: LeadJudgedOutcome }
-  | HeldAcquittal
+  | HeldWaveOne
 )
 
 /** The run's wall ended the review first. */
 const CUT: WaveOneEnd = { kind: 'settled', outcome: WALL_EXHAUSTED, inspected: [] }
 
-/** What an answered first review leaves. Only an acquittal its resource may still reopen is held; every other settles at once. */
+/** What an answered first review leaves. A decided one its resource may still reopen is held; every other settles at once. */
 function waveOneEndOf(
   pass: Tier2JudgedPass,
   reviewed: BriefedCase,
@@ -376,7 +384,7 @@ function waveOneEndOf(
 ): WaveOneEnd {
   const { inspected } = review
   const first: WaveOneReviewOutcome = { kind: 'wave_one', review }
-  if ((hasSiblings || factsAdded) && isAcquittal(first))
+  if ((hasSiblings || factsAdded) && isDecided(first))
     return { kind: 'held', first, reviewed, factsAdded, inspected }
   const alone = settleWaveOne(first, [])
   // Alone, a review read all there is to pool.
@@ -409,7 +417,7 @@ function reopenedCaseOf(
   return { ...sealed, ...packetOf(brief), brief }
 }
 
-/** The second review of a held acquittal, and what the case settles on. A host fault never erases the first answer. */
+/** The second review of a held case, and what the case settles on. A host fault never erases the first answer. */
 async function waveTwoOf(
   pass: Tier2JudgedPass,
   reopened: BriefedCase,
@@ -420,6 +428,15 @@ async function waveTwoOf(
   const second = assessedReviewOf(pass, reopened, end, tally)
   return settle(pass, reopened, settleWaveTwo(first, second.kind === 'assessed' ? second : null))
 }
+
+/**
+ * What the wall leaves of a held case. Its conviction was given in time and stands, as an unanswered second review leaves
+ * it; an acquittal stays unsettled, so a resumed run asks again.
+ */
+const settleCut = (pass: Tier2JudgedPass, { first, reviewed }: HeldWaveOne): LeadJudgedOutcome =>
+  first.review.verdict.tier === 'judged'
+    ? recordSettled(pass, reviewed, settleWaveTwo(first, null))
+    : WALL_EXHAUSTED
 
 /** The stored leads the intake excluded as unwitnessed, in lead order. */
 function unwitnessedLeadsOf(
@@ -541,27 +558,31 @@ export async function runTier2JudgedPass(
       timeline.reopened(sealed, { ...packetOf(c.brief), caseFile: c.brief.caseFile }),
     )
   }
-  /** Settle a held acquittal once every first review of its resource ended; a second review queues behind all first ones. */
+  /** Settle a held case once every first review of its resource ended; a second review queues behind all first ones. */
   const resolveHeld = async (
     c: BriefedCase,
     position: number,
-    { first, reviewed, factsAdded }: HeldAcquittal,
+    held: HeldWaveOne,
     firstEnds: ReadonlyMap<BriefedCase, Promise<WaveOneEnd>>,
   ): Promise<LeadJudgedOutcome> => {
-    const ends = await Promise.all((siblings.get(c) ?? []).flatMap(s => firstEnds.get(s) ?? []))
-    const settled = settleWaveOne(
-      first,
-      ends.map(({ inspected }) => inspected),
-      factsAdded,
-    )
-    if (settled.kind === 'settled') {
+    const { first, reviewed, factsAdded } = held
+    /** Settled on its first review. */
+    const settledBy = (settleFirst: () => LeadJudgedOutcome): LeadJudgedOutcome => {
       try {
-        return settle(pass, reviewed, settled)
+        return settleFirst()
       } catch (error) {
         timeline.threw(shownAs(c), error)
         return settlementFaulted(c.leadId, error)
       }
     }
+    const ends = await Promise.all((siblings.get(c) ?? []).flatMap(s => firstEnds.get(s) ?? []))
+    if (pass.signal.aborted) return settledBy(() => settleCut(pass, held))
+    const settled = settleWaveOne(
+      first,
+      ends.map(({ inspected }) => inspected),
+      factsAdded,
+    )
+    if (settled.kind === 'settled') return settledBy(() => settle(pass, reviewed, settled))
     const reopened = reopenedCaseOf(c, reopenLabels[position]!, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
       siblingReopened += 1
@@ -572,8 +593,10 @@ export async function runTier2JudgedPass(
       const outcome = await waveTwoOf(pass, reopened, first, tally)
       return { kind: 'settled', outcome, inspected: [] }
     })
-    // A second review settles its case: only a first one is ever held.
-    return end.kind === 'settled' ? end.outcome : WALL_EXHAUSTED
+    // A second review settles its case (only a first one is ever held), unless the wall cut it.
+    return end.kind === 'settled' && end.outcome.kind !== 'unsettled'
+      ? end.outcome
+      : settledBy(() => settleCut(pass, held))
   }
   let settled: LeadJudgedOutcome[]
   try {

@@ -45,7 +45,7 @@ interface FactCheckExchange {
     | { readonly kind: 'did_not_finish' }
 }
 
-/** The second review of an acquittal whose reviewer had not read every line its sibling reviews cited. */
+/** The second review of a case whose first reviewer had not seen every line or fact its sibling reviews brought. */
 interface SecondReview {
   readonly startedAt: number
   /** The case file it started from; its instructions are the first review's. */
@@ -121,12 +121,14 @@ function restsOnVerdict(kind: LeadReviewRow['result']['kind']): boolean {
   }
 }
 
-/** The label of an acquittal (`DEFENSE_ATTORNEY_LABELS`), the only verdict that earns a second review. */
+/** The labels of the two verdicts that earn a second review (`DEFENSE_ATTORNEY_LABELS`). */
 const ACQUITTAL = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+const CONVICTION = 'EXPLICIT_RESTRICTION_VIOLATED'
 
 /**
- * Whose answer a reopened case settled on. The first one was an acquittal, so any other settled answer is the second's.
- * An acquittal is the second's only if it gave one: when it ended without a usable answer, the first one stands.
+ * Whose answer a reopened case settled on. The first one was a standing conviction or acquittal, so any other settled
+ * answer is the second's. One of those two is the second's only if it gave it, and a conviction only if its own fact
+ * check kept it: when the second review ended without a usable answer, the first one stands.
  */
 function decidedByOf(
   { result }: LeadReviewRow,
@@ -134,10 +136,14 @@ function decidedByOf(
   recordsVerdicts: boolean,
 ): SecondReview['decidedBy'] {
   if (!restsOnVerdict(result.kind)) return null
-  if (result.kind !== 'no_violation') return 'second'
-  if (!recordsVerdicts) return 'not_recorded'
-  const given = lastOf(secondRecords, 'verdict_given')?.verdict
-  return given?.label === ACQUITTAL ? 'second' : 'first'
+  const isAcquitted = result.kind === 'no_violation'
+  if (!isAcquitted && result.kind !== 'flaw_seen_live') return 'second'
+  // A close that recorded no verdicts reopened acquittals alone.
+  if (!recordsVerdicts) return isAcquitted ? 'not_recorded' : 'second'
+  const label = lastOf(secondRecords, 'verdict_given')?.verdict.label
+  if (isAcquitted) return label === ACQUITTAL ? 'second' : 'first'
+  const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind
+  return label === CONVICTION && checked === 'consistent' ? 'second' : 'first'
 }
 
 /**

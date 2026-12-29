@@ -390,7 +390,7 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
       [true, false],
     )
     assert.match(run.askedOf('/rotate')[1]!.brief.caseFile, /"src\/keys\.js" lines 2-2/)
-    assert.equal(run.askedOf('/history').length, 1, 'a conviction is never reopened')
+    assert.equal(run.askedOf('/history').length, 1, 'its conviction read every pooled line')
   })
 
   /** A later witness by `viewer_a`, then a capsule that refutes the attempt of `member_a` the early review argued. */

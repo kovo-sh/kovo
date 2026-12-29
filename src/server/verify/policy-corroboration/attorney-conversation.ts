@@ -177,7 +177,7 @@ async function converse(
   return { end, challenged: refuted !== null || sentBack === 'contradicted' }
 }
 
-/** The second review of a reopened acquittal (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
+/** The second review of a reopened case (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
 export const adjudicateReopened = async (
   pass: ConversationPass,
   reopened: BriefedCase,
