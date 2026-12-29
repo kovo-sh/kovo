@@ -223,7 +223,14 @@ describe('(c) finish facts name every unproved served write', () => {
     let n = 0
     const answer = (method: string, path: string, persona: string, status: number) => {
       const id = `x${++n}`
-      const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: null , wireObservedServedIdParams: []}
+      const by = {
+        exchangeId: id,
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: null,
+        wireObservedServedIdParams: [],
+      }
       const universe = { kind: 'canonical' } as const
       const round = { universe, workerId: 'w1', roundId: id, liveExemplar: null }
       const sent = ledger.recordExchange({ origin: ORIGIN, method, path, ...by, ...round })
@@ -239,7 +246,12 @@ describe('(c) finish facts name every unproved served write', () => {
     const judge = (method: string, path: string, persona: string) => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
       const by = { oracle: 'intra_tenant_rbac', persona, verdict }
-      const proof = { ...by, reasonCode: 'public_operation_veto', attestedOwners: [], wireObservedServedIdParams: [] }
+      const proof = {
+        ...by,
+        reasonCode: 'public_operation_veto',
+        attestedOwners: [],
+        wireObservedServedIdParams: [],
+      }
       assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
     }
     return { adapter, judge }

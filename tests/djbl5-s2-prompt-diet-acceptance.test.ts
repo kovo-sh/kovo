@@ -205,7 +205,14 @@ const fullFacts: RootFooterFacts = {
           },
         ],
         redirectOnly: [
-          { op: 'POST /g', origin, wireObservedServedIdParams: [], access: 'write', personas: ['alice'], locations: ['/g/:id'] },
+          {
+            op: 'POST /g',
+            origin,
+            wireObservedServedIdParams: [],
+            access: 'write',
+            personas: ['alice'],
+            locations: ['/g/:id'],
+          },
         ],
         deleteBesideCollection403: [
           {

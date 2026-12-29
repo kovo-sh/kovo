@@ -104,7 +104,12 @@ function harness(t: TestContext) {
       const oracle = { oracle: 'intra_tenant_rbac', reasonCode: 'public_operation_veto' }
       const bumps: string[] = []
       const servedIdParamsOf = servedIdParamsReader(factLog)
-      const deps = { ledger, factLog, servedIdParamsOf, bump: (name: string) => void bumps.push(name) }
+      const deps = {
+        ledger,
+        factLog,
+        servedIdParamsOf,
+        bump: (name: string) => void bumps.push(name),
+      }
       recordProveVerdict(deps, { ...failed, ...oracle, decisive: { probe } }, id)
       assert.match(bumps.join(), /^surface\.prove_outcome\./)
     },

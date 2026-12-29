@@ -43,7 +43,14 @@ function rootOver(dirs: readonly string[] = []) {
     { universe = LIVE, to = null }: { universe?: SightingUniverse; to?: string | null } = {},
   ): void => {
     const id = `ex-${++n}`
-    const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: to , wireObservedServedIdParams: []}
+    const by = {
+      exchangeId: id,
+      persona,
+      authenticated: true,
+      status,
+      locationTemplate: to,
+      wireObservedServedIdParams: [],
+    }
     const round = { workerId: 'w1', roundId: id, liveExemplar: null, universe }
     const out = ledger.recordExchange({ origin: A, ...spelled(op), ...by, ...round })
     assert.equal(out.kind, 'recorded')
@@ -57,7 +64,13 @@ function rootOver(dirs: readonly string[] = []) {
       reasonCode: 'public_operation_veto',
     }
     assert.equal(
-      ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], origin: A, ...spelled(op), ...by }).kind,
+      ledger.recordProve({
+        attestedOwners: [],
+        wireObservedServedIdParams: [],
+        origin: A,
+        ...spelled(op),
+        ...by,
+      }).kind,
       'recorded',
     )
   }

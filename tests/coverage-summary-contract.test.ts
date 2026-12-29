@@ -205,7 +205,14 @@ function surfaceLedger() {
       ledger.recordDiscovery({ source, origin, method: 'GET', path }),
     send: (path: string, status = 200, locationTemplate: string | null = null) =>
       ledger.recordExchange({
-        ...{ origin: APP, method: 'GET', path, status, locationTemplate, wireObservedServedIdParams: [] },
+        ...{
+          origin: APP,
+          method: 'GET',
+          path,
+          status,
+          locationTemplate,
+          wireObservedServedIdParams: [],
+        },
         exchangeId: `ex-${++exchanges}`,
         universe: { kind: 'canonical' },
         ...{ persona: 'alice', authenticated: true, workerId: 'w', roundId: 'r' },
@@ -214,7 +221,13 @@ function surfaceLedger() {
     prove: (path: string, verdict: ProofSettlementState) =>
       ledger.recordProve({
         ...{ origin: APP, method: 'GET', path, verdict },
-        ...{ oracle: 'cross_tenant_read', persona: 'alice', attestedOwners: [], wireObservedServedIdParams: [], reasonCode: null },
+        ...{
+          oracle: 'cross_tenant_read',
+          persona: 'alice',
+          attestedOwners: [],
+          wireObservedServedIdParams: [],
+          reasonCode: null,
+        },
       }),
   }
 }

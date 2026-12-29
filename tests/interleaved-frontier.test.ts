@@ -49,14 +49,26 @@ function surface(files: readonly string[] = []) {
       universe: SurfaceSighting['universe'] = CANONICAL,
     ) => {
       const id = `x${++n}`
-      const by = { persona, authenticated: true, status, locationTemplate: null, wireObservedServedIdParams: [], universe }
+      const by = {
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: null,
+        wireObservedServedIdParams: [],
+        universe,
+      }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
       const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
-      const out = ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], ...spelled(op), ...proof })
+      const out = ledger.recordProve({
+        attestedOwners: [],
+        wireObservedServedIdParams: [],
+        ...spelled(op),
+        ...proof,
+      })
       assert.equal(out.kind, 'recorded')
     },
     names: () => adapter.frontier().map(i => claimNameOf(claimOf(i)).replace(` @${ORIGIN}`, '')),

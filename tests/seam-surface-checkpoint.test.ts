@@ -34,7 +34,8 @@ function recorded(): RunSurfaceLedger {
     persona: 'bob',
     authenticated: true,
     status: 403,
-    locationTemplate: null, wireObservedServedIdParams: [],
+    locationTemplate: null,
+    wireObservedServedIdParams: [],
     workerId: 'w1',
     roundId: 'r1',
     liveExemplar: null,
@@ -47,7 +48,13 @@ function recorded(): RunSurfaceLedger {
     reasonCode: null,
   }
   const settle = (persona: string, outcome: 'open' | 'enforced_control' | 'transient_error') =>
-    ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], ...prove, persona, verdict: judgedVerdictOf(outcome) })
+    ledger.recordProve({
+      attestedOwners: [],
+      wireObservedServedIdParams: [],
+      ...prove,
+      persona,
+      verdict: judgedVerdictOf(outcome),
+    })
   settle('bob', 'open')
   settle('bob', 'enforced_control')
   settle('eve', 'transient_error')
@@ -125,7 +132,12 @@ describe('surface checkpoint', () => {
         tampered(b => {
           b.version = 3
           delete b.operations[0].answers[0].universe
-          const { verdict: _v, attestedOwners: _o, wireObservedServedIdParams: _w, ...rest } = b.operations[0].proofs[0]
+          const {
+            verdict: _v,
+            attestedOwners: _o,
+            wireObservedServedIdParams: _w,
+            ...rest
+          } = b.operations[0].proofs[0]
           b.operations[0].proofs = [{ ...rest, ...proof }]
         }),
       )

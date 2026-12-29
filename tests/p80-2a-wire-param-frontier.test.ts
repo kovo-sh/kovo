@@ -55,7 +55,11 @@ const SECOND = '90417'
 const SLUG = 'north-team'
 const PAGES: Readonly<Record<string, unknown>> = {
   '/api/catalog': {
-    rows: [{ id: FIRST, state: 'active' }, { id: Number(SECOND) }, { id: SLUG, parent: 'unlisted' }],
+    rows: [
+      { id: FIRST, state: 'active' },
+      { id: Number(SECOND) },
+      { id: SLUG, parent: 'unlisted' },
+    ],
   },
   '/api/late': { id: 'late-object' },
 }
@@ -239,7 +243,11 @@ describe('the open work of one route', () => {
   it('reads an id as served only from an earlier answer', async () => {
     const s = run()
     await s.get('/api/late?alpha=late-object')
-    assert.deepEqual(s.open('/api/late'), ['GET /api/late'], 'its own answer is the first to show it')
+    assert.deepEqual(
+      s.open('/api/late'),
+      ['GET /api/late'],
+      'its own answer is the first to show it',
+    )
     await s.get('/api/late?alpha=late-object')
     assert.deepEqual(s.open('/api/late'), ['GET /api/late', 'GET /api/late?alpha=:id'])
   })
@@ -293,6 +301,9 @@ describe('the spelling of a row', () => {
 
   it('takes object ids verbatim, and never a number the decode rounded', () => {
     const rounded = JSON.parse('{"id": 9007199254740993}')
-    assert.deepEqual(servedObjectIdsOf([{ id: SLUG }, { nested: { uuid: 7 } }, rounded]), [SLUG, '7'])
+    assert.deepEqual(servedObjectIdsOf([{ id: SLUG }, { nested: { uuid: 7 } }, rounded]), [
+      SLUG,
+      '7',
+    ])
   })
 })

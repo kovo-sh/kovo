@@ -32,7 +32,8 @@ function surface() {
       persona,
       authenticated: true,
       status,
-      locationTemplate: null, wireObservedServedIdParams: [],
+      locationTemplate: null,
+      wireObservedServedIdParams: [],
     }
     const universe = { kind: 'canonical' } as const
     const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }

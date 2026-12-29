@@ -76,7 +76,14 @@ function surface() {
     adapter,
     answer: (method: string, path: string, persona: string, status: number, origin = TARGET) => {
       const exchangeId = `ex-${++n}`
-      const by = { exchangeId, persona, authenticated: true, status, locationTemplate: null , wireObservedServedIdParams: []}
+      const by = {
+        exchangeId,
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: null,
+        wireObservedServedIdParams: [],
+      }
       const universe = { kind: 'canonical' } as const
       const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
       const out = ledger.recordExchange({ origin, method, path, ...by, ...round })
@@ -91,7 +98,14 @@ function surface() {
         reasonCode: 'public_operation_veto',
       }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], wireObservedServedIdParams: [], origin: TARGET, method, path, ...by }).kind,
+        ledger.recordProve({
+          attestedOwners: [],
+          wireObservedServedIdParams: [],
+          origin: TARGET,
+          method,
+          path,
+          ...by,
+        }).kind,
         'recorded',
       )
     },

@@ -87,7 +87,11 @@ async function harness(t: TestContext, records: Records) {
       getExchange: () => ({ origin, actor }) as Partial<HostExchangeFact>,
     } as unknown as Pick<HostFactLog, 'getExchange'>
     const out = await host.runProofScript({ oracle: 'cross_tenant_read', script })
-    recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump: () => {} }, out, 'probe')
+    recordProveVerdict(
+      { ledger, factLog, servedIdParamsOf: () => [], bump: () => {} },
+      out,
+      'probe',
+    )
     return out
   }
   const proofs = () => ledger.snapshot().operations.flatMap(o => o.proofs)

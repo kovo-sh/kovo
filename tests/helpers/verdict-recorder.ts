@@ -48,7 +48,11 @@ export function verdictRecorder(o: {
     counters,
     proofsOf,
     record: (outcome: ProofScriptOutcome, i: number): void =>
-      recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump }, probed(outcome, i), `ex-${i}`),
+      recordProveVerdict(
+        { ledger, factLog, servedIdParamsOf: () => [], bump },
+        probed(outcome, i),
+        `ex-${i}`,
+      ),
     /** Rounds the ledger counts per probe operation. */
     attempts: (): number[] =>
       Array.from({ length: o.n }, (_, i) => proofsOf(i).reduce((n, p) => n + p.attempts, 0)),
