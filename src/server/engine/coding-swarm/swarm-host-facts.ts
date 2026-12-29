@@ -5,12 +5,20 @@
  */
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
+import type { LabCopyPort, LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
 import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
 import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
+
+declare module '../index.ts' {
+  interface V9Option7ExecutionSeam {
+    /** The run's first lab copy (live sessions: the fork prewarm; a seam without one is always `idle`). */
+    readonly v9LabCopy: LabCopyPort
+  }
+}
 
 export interface SwarmHostFacts {
   /**
@@ -20,6 +28,8 @@ export interface SwarmHostFacts {
   vaultSecrets(): readonly NamedSecret[]
   /** The host's `MemAvailable` right now and what the run's warm lab standbys are about to take of it. */
   hostMemory(): HostMemoryHeadroom
+  /** Whether the run's first lab copy is being prepared right now, and for how long. */
+  labCopy(): LabCopyState
   /** The target's served specs (body digest, mount) Phase-0 already published (`phase0ServedSpecsOf`; `[]`: none). */
   readonly phase0SpecDocuments: readonly Phase0ServedDocument[]
   /** Where the lab keeps its data (`db (postgres:16)`), as its last boot before the run said; `[]`: not known. */
@@ -27,7 +37,7 @@ export interface SwarmHostFacts {
 }
 
 /** The seam members the host facts read. */
-type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
+type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse' | 'v9LabCopy'> & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
     'personas' | 'phase0SpecDocuments' | 'labDataStores'
@@ -58,6 +68,7 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
       }),
     ],
     hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
+    labCopy: () => seam.v9LabCopy.state(),
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
   }

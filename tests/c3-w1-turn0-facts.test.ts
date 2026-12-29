@@ -178,6 +178,7 @@ const ZERO: RootFooterFacts = {
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 3,
+  labCopy: { kind: 'idle' },
   idleSlots: 3,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },

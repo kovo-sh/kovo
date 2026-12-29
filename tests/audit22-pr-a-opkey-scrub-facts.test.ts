@@ -207,6 +207,7 @@ describe('(c) uncollected_reports footer fact', () => {
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     servedLeads: [],
     maxChildren: 2,
+    labCopy: { kind: 'idle' },
     idleSlots: 2,
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },
