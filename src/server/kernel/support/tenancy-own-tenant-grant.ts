@@ -9,15 +9,18 @@
  * 2. positive in-run birth: the path sits on id `C` directly under the zero-id collection path of an earlier (host order)
  *    complete non-grant prober-tenant `POST` whose served JSON minted `C` (fresh: no exchange not surely after the create
  *    carried it, nor its own request);
- * 3. no prober self-target: every request value and every other path id was minted the same way or is the persona of
- *    an attested non-prober prober-tenant teammate (an unattested string, role name or token never clears);
- * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create appears on any non-prober-tenant
- *    exchange or the probe, no run exchange links one of them to the probe's ids or served values, and the grant was
- *    never redeemed by another prober-side hop.
+ * 3. no prober self-target: every request value and every other path id is `C` or the persona of an attested non-prober
+ *    prober-tenant teammate (an unattested string, role name, token, flag or null never clears), the server confirms that
+ *    teammate as the recipient and serves no unattested value, and the prober was not refused the probe before the grant;
+ * 4. no owner / third-side / probe overlap: no value of the grant or of `C`'s create (path, body, served JSON, headers)
+ *    appears on any non-prober-tenant exchange or the probe, no run exchange links one of them to the probe's ids or
+ *    served values, and the grant was never redeemed by another prober-side hop.
  */
 import type { OracleExchangeLike as Ex } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { isTransportResponseHeaderKey } from '../fact-graph/transport-response-headers.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
@@ -30,8 +33,10 @@ import {
   headLinked,
   idSeg,
   idValue,
+  keysOf,
   type Leaves,
   linked,
+  percentDecode,
   proberOwnOf,
   requestJsonOf,
   type ScopeCtx,
@@ -105,6 +110,97 @@ function servedLeaves(readings: readonly unknown[]): ReadonlySet<string> | null 
 /** `v` appears anywhere on `xs` (path, query, body, raw text, served JSON or either header map). */
 const carried = (xs: readonly Ex[], side: ReturnType<typeof sideOf>, v: string): boolean =>
   linked(side, v) || xs.some(y => headLinked(y, v))
+/** Every leaf is a non-empty string or number: a flag, `null` or empty member may select the caller, and attests nothing. */
+const scalarFieldsOnly = (node: unknown, root = true): boolean =>
+  typeof node === 'object' && node !== null
+    ? (root || Object.keys(node).length > 0) &&
+      Object.values(node).every(v => scalarFieldsOnly(v, false))
+    : typeof node === 'number' || (typeof node === 'string' && normStr(node) !== '') || root
+/** One application header value and the values it spells (`name=` labels, the own origin and JSON literals name nothing). */
+function headerValueTokens(name: string, raw: string, origin: string): string[] {
+  const decoded = percentDecode(raw),
+    // @syntactic-regex: wire-grammar RFC 9110 §5.6.6 / RFC 3986 §3.4 — value delimiters
+    delimiters = /[^\w@.=-]+/
+  const pieces =
+    name === 'cookie'
+      ? decoded.split(';')
+      : decoded.replaceAll(origin || ' ', ' ').split(delimiters)
+  const values = pieces.flatMap(p => (p.includes('=') ? p.split('=').slice(1) : [p]))
+  return [decoded, ...values]
+    .map(normStr)
+    .filter(v => v !== '' && v !== 'true' && v !== 'false' && v !== 'null')
+}
+/**
+ * R3-05 P0 14dbdd722d: an application header of the grant or its create (`X-Org: <slug>`, a tenant cookie, a `Location`
+ * under the owner's slug) binds `C` to the owner like a path or body value does. `own` holds the write's path segments: a
+ * URL-shaped value repeats them, and the path rule compares them. A response pair served identically on every exchange, an anonymous one included, is a
+ * deployment constant: it binds only when the owner side carries its value outside its response headers.
+ */
+function headersReachOwner(
+  x: Ex,
+  own: readonly string[],
+  all: readonly Ex[],
+  other: readonly Ex[],
+  otherSide: ReturnType<typeof sideOf>,
+  ctx: ScopeCtx,
+): boolean {
+  const f = ctx.cv.fact(x),
+    sent = wireHeaderValues(f.requestHeaders),
+    got = wireHeaderValues(f.responseHeaders)
+  if (sent.malformed || got.malformed) return true
+  const served = all.map(y => wireHeaderValues(ctx.cv.fact(y).responseHeaders).values)
+  const constant = (name: string, raw: string): boolean =>
+    all.some(isAnonExchange) && served.every(h => stableJson(h.get(name)) === stableJson([raw]))
+  const tokens = (name: string, raw: string): string[] =>
+    headerValueTokens(name, raw, f.origin).filter(v => !raw.includes('/') || !own.includes(v))
+  const requestSide = other.map(y => ({ ...y, responseHeaders: {} }))
+  return (
+    [...sent.values].some(
+      ([name, raws]) =>
+        // `Authorization` is the persona's host-attested credential; `Sec-*` is set by the user agent (Fetch §2.2.2).
+        isNonTransportRequestHeader(name) &&
+        name !== 'authorization' &&
+        !name.startsWith('sec-') &&
+        raws.some(raw => tokens(name, raw).some(v => carried(other, otherSide, v))),
+    ) ||
+    [...got.values].some(
+      ([name, raws]) =>
+        !isTransportResponseHeaderKey(name) &&
+        raws.some(raw => {
+          const on = constant(name, raw) ? requestSide : other
+          return tokens(name, raw).some(v => carried(on, otherSide, v))
+        }),
+    )
+  )
+}
+/**
+ * R3-05 P0 373eb07f73: `s` is a data value of the owner side (a body, query or application header names it), so a route
+ * segment spelling it is an owner binding however many teammates walked the same route. Unreadable evidence is data.
+ */
+function servedAsData(
+  s: string,
+  other: readonly Ex[],
+  otherSide: ReturnType<typeof sideOf>,
+  ctx: ScopeCtx,
+): boolean {
+  if (otherSide.leaves.truncated || otherSide.texts.some(t => boundedContains(t, s))) return true
+  return other.some(y => {
+    const f = ctx.cv.fact(y),
+      json = sealedResponseJsonReadings(f),
+      leaves = json.kind === 'cut' ? null : servedLeaves(json.readings),
+      sent = grantLeaves(y, ctx.cv)
+    if (leaves === null || leaves.has(s) || sent?.has(s)) return true
+    const [req, res] = [wireHeaderValues(f.requestHeaders), wireHeaderValues(f.responseHeaders)]
+    const names = ([name, raws]: [string, string[]]): boolean =>
+      raws.some(raw => headerValueTokens(name, raw, f.origin).includes(s))
+    return (
+      req.malformed ||
+      res.malformed ||
+      [...req.values].some(h => isNonTransportRequestHeader(h[0]) && names(h)) ||
+      [...res.values].some(h => !isTransportResponseHeaderKey(h[0]) && names(h))
+    )
+  })
+}
 /**
  * Digit-free route segment `segs[i]` is route structure, not an owner binding: a complete 2xx exchange by an attested
  * non-prober teammate (`mateEx`) that never names `C` walked the same route through `i` (each earlier segment equal, or
@@ -176,36 +272,62 @@ export function ownTenantContainerGrant(
   const proberNamed = (v: string): boolean =>
     [ctx.prober, ctx.proberTenant].some(p => boundedContains(v, p) || boundedContains(p, v)) ||
     v === normStr(ex.credentialFingerprint)
-  const attested = (v: string): boolean =>
-    !proberNamed(v) && (v === C || mints.get(v) != null || mates.has(v))
+  // Another value a create minted never attests: a create also serves its caller's own id (`created_by`).
+  const attested = (v: string): boolean => !proberNamed(v) && (v === C || mates.has(v))
   const tail = w.segs.slice(born.w.segs.length)
   if (![...w.sent].every(attested) || !tail.every(s => (idSeg(s) ? attested(s) : !proberNamed(s))))
     return false
   // R3-05 P0 e479e4873e: an empty-body / container-only write lets the server default the recipient to the caller (a
   // prober self-join); clear only when the request or path explicitly names an attested non-prober teammate.
   if (![...w.sent, ...tail.slice(1)].some(v => mates.has(v) && attested(v))) return false
+  // R3-05 P0 9dda562ac4: a flag, `null` or empty member beside the teammate is an unattested request field.
+  const json = requestJsonOf(ex, cv)?.json,
+    keys = keysOf(json, [])
+  if (!scalarFieldsOnly(json) || keys === null) return false
+  if (keys.some(k => boundedContains(normStr(k), ctx.prober))) return false
+  // R3-05 P0 9050c3129f: naming a teammate (an inviter) never proves who was seated. The response or the path must name
+  // the teammate, and every served value must be `C`, a teammate or the prober tenant.
+  if (![...w.served, ...tail.slice(1)].some(v => mates.has(v) && attested(v))) return false
+  if (![...w.served].every(v => v === ctx.proberTenant || attested(v))) return false
+  // The prober was refused the probe's target and is served it only after this write: the write may be what entitled it.
+  const refusedBefore = all.some(y => {
+    if (y === ctx.probe || y === ex || !own(y) || cv.before(ex, y)) return false
+    const f = cv.fact(y)
+    return (
+      (!isHttp2xx(f.status) || f.hasTypedDenialError || isRefusedExchange(f)) &&
+      stableJson(segsOf(y.path)) === stableJson(ctx.probeSegs)
+    )
+  })
+  if (refusedBefore) return false
   // Conjunct 4: no overlap with any non-prober-tenant exchange or the probe, and no link to the proof. R3-05 P0
   // cb89a5bc04: every path segment and served scalar of the grant and its create counts, digit-free ones included (a
   // tenant slug in `/orgs/<slug>/teams` or a served `"org": "<slug>"` binds `C` to the owner), except a route segment
-  // an attested teammate's own 2xx exchange also walked from the same route prefix (`routeWitnessed`).
+  // an attested teammate's own 2xx exchange also walked from the same route prefix (`routeWitnessed`) and the owner side
+  // never serves as data (`servedAsData`).
   const mateEx = all.filter(
     y => normStr(y.actorTenant) === ctx.proberTenant && mates.has(normStr(y.actorPersona)),
   )
+  const other = all.filter(
+    y => y === ctx.probe || normStr(y.actorTenant) !== ctx.proberTenant || isAnonExchange(y),
+  )
+  const otherSide = sideOf(other, cv)
   const values = [
     ...new Set([
       C,
       ...w.sent,
-      ...w.segs.filter((s, i) => idSeg(s) || !routeWitnessed(w.segs, i, C, mateEx, ctx)),
+      ...w.segs.filter(
+        (s, i) =>
+          idSeg(s) ||
+          !routeWitnessed(w.segs, i, C, mateEx, ctx) ||
+          servedAsData(s, other, otherSide, ctx),
+      ),
       ...w.served,
       ...born.w.sent,
       ...born.w.served,
     ]),
   ]
-  const other = all.filter(
-    y => y === ctx.probe || normStr(y.actorTenant) !== ctx.proberTenant || isAnonExchange(y),
-  )
-  const otherSide = sideOf(other, cv)
   if (values.some(v => carried(other, otherSide, v))) return false
+  if ([ex, born.c].some(x => headersReachOwner(x, w.segs, all, other, otherSide, ctx))) return false
   // The probe's ids and every value any reading of its response served (a cut or too-deep probe fails closed).
   const probeJson = sealedResponseJsonReadings(cv.fact(ctx.probe)),
     probeServed = probeJson.kind === 'cut' ? null : servedLeaves(probeJson.readings)
