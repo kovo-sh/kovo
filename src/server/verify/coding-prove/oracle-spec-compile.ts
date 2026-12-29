@@ -81,7 +81,7 @@ export interface RouteOracleSpec {
   /** The capsule families an anonymous serve bears on otherwise than `nonAuthz` implies (`publicServeBearingOf` reads it). */
   readonly publicServe?: PublicServeDeclaration
   /** Whether the route claims a predicted id, which no template clone can decide (`prove-host.ts`). */
-  readonly predictsTargetIds: boolean
+  readonly predictsTargetIds?: true
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
   /** The oracle name its single-hop rounds are sealed under (absent: `sealedAs`, like every other round). */
@@ -266,7 +266,6 @@ export function compileRouteRow(
     isolation: Object.freeze({ ...isolation }),
     kind: 'route',
     canonicalName,
-    predictsTargetIds: row.predictsTargetIds ?? false,
     sealedAs: row.sealedAs ?? canonicalName,
     settlement: kind,
     kernelVulnClass,

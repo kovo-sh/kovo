@@ -354,7 +354,7 @@ function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): b
   if (attempt.out.forkIsolation === null) return false
   if (attempt.out.served.every(isDecisiveEntropy)) return true
   const settled = resolveOracleRoute(verdictOracleOf(oracle, result))
-  return settled !== null && !settled.spec.predictsTargetIds
+  return settled !== null && settled.spec.predictsTargetIds !== true
 }
 
 export class CodingProveHost {
