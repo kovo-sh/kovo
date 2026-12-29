@@ -199,7 +199,8 @@ export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks). Do not stop after your first finding. Finishing with ' +
   'idle worker slots while open_work and runway remain leaves that surface untested (hostSummary names it: ' +
-  'untriedServedWrites, unreadSiblingDirs); with open_work empty or no live session, finishing at once is expected.'
+  'untriedServedWrites, unreadSiblingDirs); with open_work empty or no live session, finishing at once is expected. ' +
+  'The host enforces the hard wall deadline.'
 
 /** Both static heads: who proves a lead, and that telling two leads apart is the model's judgment, never the host's. */
 const LEAD_OWNER_LINE =
