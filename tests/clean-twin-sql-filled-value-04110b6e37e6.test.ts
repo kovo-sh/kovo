@@ -26,10 +26,15 @@ interface Pin {
   readonly expected: { readonly reasonCode: string }
   readonly round: SqlContainmentRound
 }
-const FILE = 'parity/corpus/r305-sql-containment-filled-value-04110b6e37e6-fp.json'
-const { sqlContainmentPins: PINS } = JSON.parse(
-  readFileSync(join(import.meta.dirname, FILE), 'utf8'),
-) as { sqlContainmentPins: Pin[] }
+const pinsOf = (id: string): Pin[] =>
+  (
+    JSON.parse(readFileSync(join(import.meta.dirname, `parity/corpus/${id}.json`), 'utf8')) as {
+      sqlContainmentPins: Pin[]
+    }
+  ).sqlContainmentPins
+const PINS = pinsOf('r305-sql-containment-filled-value-04110b6e37e6-fp')
+/** One list variable that fills in the slot, the items before it and the commas between them. */
+const LIST_PINS = pinsOf('r305-sql-containment-list-variable-ab5ae0201eb2-fp')
 
 /** The first pin's round with the application's statement up to the slot and one client text beside the slot. */
 function settle(before: string, clientText: string, engine: 'postgres' | 'sqlite' = 'postgres') {
@@ -58,7 +63,7 @@ function settle(before: string, clientText: string, engine: 'postgres' | 'sqlite
 }
 
 describe('a client template whose variable fills in as several SQL tokens is client context', () => {
-  for (const pin of PINS)
+  for (const pin of [...PINS, ...LIST_PINS])
     test(`${pin.id} rejects: ${pin.description}`, () => {
       const v = settleQueryDifferentialRound(pin.round)
       assert.equal(v.confirmed, false, v.reason)
@@ -107,6 +112,7 @@ describe("the application's own several-token value beside the slot still confir
     ['the keyword before the pair', LIMIT, 'limit of tenant = 4'],
     ['a typed literal', "SELECT id FROM items WHERE day = DATE '2024-01-02' LIMIT ", '2024-01-02'],
     ['a client column list', LIST, 'id, title, note'],
+    ['a label with parentheses', LIST, 'title (draft), id'],
   ] as const)
     test(`TP twin: ${name} beside the slot: ${text}`, () => {
       const v = settle(before, text)

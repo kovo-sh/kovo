@@ -33,7 +33,7 @@
  *      context is the application's, never a second console field's. A client text with no certain SQL reading (a
  *      statement template's `$x` variables) is searched all the same, as is one inside a JSON document a leaf holds; a
  *      value beside the slot may itself be a template variable's, of any number of tokens, so the SQL that leads into
- *      that value counts too.
+ *      that value counts too, even when a list variable's value holds the slot and the comma before it.
  * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
  * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
  * statement carries `V` before the probe was sent. Fail closed: a truncated journal or statement text, an unreadable
@@ -430,16 +430,16 @@ const isSortBy = (tokens: readonly SqlToken[], k: number): boolean =>
   wordAt(tokens, k) === 'by' &&
   (wordAt(tokens, k - 1) === 'order' || wordAt(tokens, k - 1) === 'group')
 
-/** Whether a top-level list ending just before `end` is an `ORDER BY` / `GROUP BY` list. */
-function inSortList(tokens: readonly SqlToken[], end: number): boolean {
+/** Index of the `BY` whose `ORDER BY` / `GROUP BY` top-level list ends just before `end`, else `-1`. */
+function sortListAt(tokens: readonly SqlToken[], end: number): number {
   let depth = 0
   for (let k = end - 1; k >= 0; k--) {
     const op = operatorAt(tokens, k)
     if (op === ')') depth += 1
     else if (op === '(') depth -= 1
     if (depth !== 0) continue
-    if (op === ';') return false
-    if (isSortBy(tokens, k)) return true
+    if (op === ';') return -1
+    if (isSortBy(tokens, k)) return k
     switch (wordAt(tokens, k)) {
       case 'select':
       case 'from':
@@ -447,11 +447,11 @@ function inSortList(tokens: readonly SqlToken[], end: number): boolean {
       case 'having':
       case 'union':
       case 'set':
-        return false
+        return -1
       default:
     }
   }
-  return false
+  return -1
 }
 /** Index of the innermost parenthesis still open after `tokens`, else `-1`. */
 function openParenAt(tokens: readonly SqlToken[]): number {
@@ -481,7 +481,7 @@ function opensScalarValue(before: readonly SqlToken[], dialect: SqlDialect): boo
       (dialect === 'mysql' || dialect === 'sqlite') &&
       before[last - 1]?.kind === 'numeric_literal' &&
       wordAt(before, last - 2) === 'limit'
-    return limitPair || inSortList(before, last)
+    return limitPair || sortListAt(before, last) >= 0
   }
   switch (wordAt(before, last)) {
     case 'limit':
@@ -544,6 +544,7 @@ function mayBeName(t: SqlToken | undefined): boolean {
  * One pair of side-by-side tokens of the statement text before the slot (`at`: its first token's index) and what a
  * client text holding it must also hold to be the slot's context: nothing (`alone`), or the slot's own opening token
  * somewhere after the pair (`before_opener`: the text between them is a template variable, however many tokens filled it).
+ * A list variable (`IN ($ids)`) fills in the slot's opening comma too: there the SQL that opens the list counts as well.
  */
 interface ContextPair {
   readonly at: number
@@ -602,11 +603,29 @@ function contextPairs(before: LexedText): ContextPairs {
       add(k, 'before_opener')
   return pairs
 }
-/** Where the last whole copy of the slot's opening token (the last of `before`) starts in `text`, else `-1`. */
-function lastOpenerAt(text: string, before: LexedText): number {
+/** Where the last whole copy of token `k` of `before` starts in `text`, else `-1`. */
+function lastCopyAt(text: string, before: LexedText, k: number): number {
   let i = text.length - 1
-  while (i >= 0 && tokenEndAt(text, i, before, before.tokens.length - 1) < 0) i -= 1
+  while (i >= 0 && tokenEndAt(text, i, before, k) < 0) i -= 1
   return i
+}
+/** The tokens of `before` that open the list whose later item the slot is (`IN` and `(`, `BY`, `LIMIT`), else none. */
+function listHeads({ tokens }: LexedText): readonly number[] {
+  const last = tokens.length - 1
+  if (operatorAt(tokens, last) !== ',') return []
+  const open = openParenAt(tokens)
+  if (open >= 0) return [open - 1, open]
+  if (wordAt(tokens, last - 2) === 'limit') return [last - 2]
+  const by = sortListAt(tokens, last)
+  return by >= 0 ? [by] : []
+}
+/** The last index of `text` where a `before_opener` pair may end: the slot's opener starts, or its list's head ends. */
+function openerBound(text: string, before: LexedText): number {
+  const headEnds = listHeads(before).map(k => {
+    const at = lastCopyAt(text, before, k)
+    return at < 0 ? -1 : tokenEndAt(text, at, before, k)
+  })
+  return Math.max(lastCopyAt(text, before, before.tokens.length - 1), ...headEnds)
 }
 /**
  * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side, with what its proof
@@ -614,13 +633,13 @@ function lastOpenerAt(text: string, before: LexedText): number {
  * leaves a client text with no certain SQL reading, and that must never pass for "no client context".
  */
 function carriesPair(c: ClientText, before: LexedText, pairs: ContextPairs): boolean {
-  const openerAt = lastOpenerAt(c.text, before)
+  const bound = openerBound(c.text, before)
   const proven = (proof: ContextPair['proof'], pairEnd: number): boolean => {
     switch (proof) {
       case 'alone':
         return true
       case 'before_opener':
-        return pairEnd <= openerAt
+        return pairEnd <= bound
       default:
         return unknownProof(proof)
     }
