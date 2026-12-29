@@ -290,6 +290,7 @@ const MULTI_STAGE = [
   'COPY --from=0 /src /src',
   'FROM scratch AS empty',
   'FROM library/ubuntu:latest',
+  'COPY --from=2 /app /app',
   '',
 ].join('\n')
 

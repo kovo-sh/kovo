@@ -277,7 +277,9 @@ export function labData(result) {
         stage: result.stage,
         fixBy: result.fixBy,
         blockedHosts: result.blockedHosts,
-        blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
+        blockedSummary: blockedHostsSummary(result.blockedHosts, {
+          kind: 'failed', stage: result.stage, down: result.services.filter(s => !s.healthy).map(s => s.name),
+        }),
         baseImageRegistries: result.baseImageRegistries,
         credentialChecks: result.credentialChecks,
         buildHosts: result.buildHosts,

@@ -219,6 +219,8 @@ export function withEgressFakes<More extends object>(
       if (args[0] === 'exec' && args.at(-1)?.startsWith('/data/lab-ext/')) return mine(ok())
       // A failed boot asks whether the engine still answers (`engineAnswers`): this one is alive (not recorded: no boot step).
       if (args[0] === 'version') return ok('29.1.3\n')
+      // A start asks for the engine's clock, to show no older log lines: this engine does not say (`lab-start-logs.mjs`).
+      if (cmd === 'info --format {{.SystemTime}}') return ok()
       const networks = options.networks ?? []
       if (cmd === 'network ls --quiet')
         return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))

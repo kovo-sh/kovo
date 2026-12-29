@@ -8,14 +8,11 @@ import { readFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join, resolve } from 'node:path'
 import {
-  boundedLogTail,
   containerNetworks,
   diagnoseReach,
   joinNetwork,
   kovoContainer,
   lastLine,
-  LAB_BOOT_LOG_TAIL_LINES,
-  output,
   probeOrigin,
 } from './lab-network.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -49,6 +46,7 @@ import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
+import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
@@ -279,7 +277,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
   }
-  const boot = { project, before: await containerStops(engine, project) }
+  const boot = { project, before: await containerStops(engine, project), since: await engineTime(engine) }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
   /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
@@ -349,6 +347,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (kept.kind === 'refused') return { ...fail('start', 'kovo', [], kept.reason), fixes: kept.fixes }
   const stoppedFake = () =>
     diagnoseStoppedFake(ctx, engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
+  const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
   const watch = { kind: 'service', project, service: spec.service }
   const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)
@@ -357,7 +356,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint)
     const where = { kovoId: kovo.id, project, service: spec.service, network: spec.network, alias: spec.alias }
     const reach = await diagnoseReach(engine, where)
-    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', spec.service])
     const { fixBy, hint } = unreachableHint(reach, {
       origin: record.origin,
       service: spec.service,
@@ -365,8 +363,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       reason: probe.reason,
       retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
     })
-    const logTail = boundedLogTail(output(logs))
-    return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
+    return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail: await logTail(spec.service) }], hint)
   }
   // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
   const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
@@ -378,8 +375,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint + (await stop()))
   if (seeds.kind === 'cannot_tell') return fail('start', 'kovo', [], seeds.reason)
   if (seeds.kind === 'failed') {
-    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', seeds.service])
-    return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)
+    return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }], seeds.hint)
   }
   /** @type {import('./lab-emulate.mjs').CredentialCheck[]} */
   const credentialChecks = []
@@ -390,8 +386,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     credentialChecks.push(...proof.checks)
     if (proof.kind !== 'refuses_bogus') {
       const name = proof.composeService
-      const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
-      const rows = [{ name, healthy: false, logTail: boundedLogTail(output(logs)) }]
+      const rows = [{ name, healthy: false, logTail: await logTail(name) }]
       return { ...fail('health', proof.fixBy, rows, `${proof.hint} ${REBOOT}.${await stop()}`), credentialChecks }
     }
   }
