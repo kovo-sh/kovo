@@ -32,7 +32,8 @@
  *  U4. no client text outside `S`, on any plane of rule 4, carries the SQL that leads into `S` or opens the statement: that
  *      context is the application's, never a second console field's. A client text with no certain SQL reading (a
  *      statement template's `$x` variables) is searched all the same, as is one inside a JSON document a leaf holds; a
- *      value beside the slot may itself be a template variable's, so the SQL that leads into that value counts too.
+ *      value beside the slot may itself be a template variable's, of any number of tokens, so the SQL that leads into
+ *      that value counts too, even when a list variable's value holds the slot and the comma before it.
  * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
  * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
  * statement carries `V` before the probe was sent. Fail closed: a truncated journal or statement text, an unreadable
@@ -429,16 +430,16 @@ const isSortBy = (tokens: readonly SqlToken[], k: number): boolean =>
   wordAt(tokens, k) === 'by' &&
   (wordAt(tokens, k - 1) === 'order' || wordAt(tokens, k - 1) === 'group')
 
-/** Whether a top-level list ending just before `end` is an `ORDER BY` / `GROUP BY` list. */
-function inSortList(tokens: readonly SqlToken[], end: number): boolean {
+/** Index of the `BY` whose `ORDER BY` / `GROUP BY` top-level list ends just before `end`, else `-1`. */
+function sortListAt(tokens: readonly SqlToken[], end: number): number {
   let depth = 0
   for (let k = end - 1; k >= 0; k--) {
     const op = operatorAt(tokens, k)
     if (op === ')') depth += 1
     else if (op === '(') depth -= 1
     if (depth !== 0) continue
-    if (op === ';') return false
-    if (isSortBy(tokens, k)) return true
+    if (op === ';') return -1
+    if (isSortBy(tokens, k)) return k
     switch (wordAt(tokens, k)) {
       case 'select':
       case 'from':
@@ -446,11 +447,11 @@ function inSortList(tokens: readonly SqlToken[], end: number): boolean {
       case 'having':
       case 'union':
       case 'set':
-        return false
+        return -1
       default:
     }
   }
-  return false
+  return -1
 }
 /** Index of the innermost parenthesis still open after `tokens`, else `-1`. */
 function openParenAt(tokens: readonly SqlToken[]): number {
@@ -480,7 +481,7 @@ function opensScalarValue(before: readonly SqlToken[], dialect: SqlDialect): boo
       (dialect === 'mysql' || dialect === 'sqlite') &&
       before[last - 1]?.kind === 'numeric_literal' &&
       wordAt(before, last - 2) === 'limit'
-    return limitPair || inSortList(before, last)
+    return limitPair || sortListAt(before, last) >= 0
   }
   switch (wordAt(before, last)) {
     case 'limit':
@@ -524,15 +525,43 @@ function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
   return kind === 'numeric_literal' || kind === 'string_literal' || kind === 'bound_param'
 }
 /**
- * The token pairs of `before` (each by its first index) that show whose SQL leads into the slot: the last two, the first
- * two and, when the token before the last is a scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as
- * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value. A SQLite `"..."` may be that value or a name,
- * so the nearest pair under each reading counts.
+ * Whether a token may name something of the statement's own: a keyword, function, table or column. A MySQL `"..."` lexes
+ * as a string, yet is a name under `ANSI_QUOTES`.
  */
-function contextPairs(before: LexedText): readonly number[] {
-  const { tokens } = before
+function mayBeName(t: SqlToken | undefined): boolean {
+  switch (t?.kind) {
+    case 'word':
+    case 'quoted_identifier':
+    case 'ambiguous_double_quoted':
+      return true
+    case 'string_literal':
+      return t.delimiter === 'double'
+    default:
+      return false
+  }
+}
+/**
+ * One pair of side-by-side tokens of the statement text before the slot (`at`: its first token's index) and what a
+ * client text holding it must also hold to be the slot's context: nothing (`alone`), or the slot's own opening token
+ * somewhere after the pair (`before_opener`: the text between them is a template variable, however many tokens filled it).
+ * A list variable (`IN ($ids)`) fills in the slot's opening comma too: there the SQL that opens the list counts as well.
+ */
+interface ContextPair {
+  readonly at: number
+  readonly proof: 'alone' | 'before_opener'
+}
+/** The {@link ContextPair}s by the lower-case first character of their first token. */
+type ContextPairs = ReadonlyMap<string, readonly ContextPair[]>
+const unknownProof = (p: never): never => {
+  throw new TypeError(`sql containment: unknown context proof ${String(p)}`)
+}
+/**
+ * The pairs of `before` that count `alone`: the last two tokens, the first two and, when the token before the last is a
+ * scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as `"a" = $x LIMIT $y`), the nearest pair before
+ * that scalar holding no value. A SQLite `"..."` may be that value or a name, so the nearest pair under each reading counts.
+ */
+function lonePairs({ tokens }: LexedText): readonly number[] {
   const last = tokens.length - 1
-  if (last < 1) return []
   if (!isScalarToken(tokens[last - 1]?.kind)) return [last - 1, 0]
   const nearest = (doubleQuotedIsValue: boolean): number => {
     const holdsValue = (n: number): boolean =>
@@ -542,18 +571,84 @@ function contextPairs(before: LexedText): readonly number[] {
     while (k > 0 && (holdsValue(k) || holdsValue(k + 1))) k -= 1
     return k
   }
-  return [last - 1, 0, ...new Set([nearest(false), nearest(true)])].filter((k, n) => n < 2 || k > 0)
+  return [last - 1, 0, ...[nearest(false), nearest(true)].filter(k => k > 0)]
 }
 /**
- * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side. Read from the raw text, never
- * from a lexed one: a statement template (`"a" = $x AND "b" = $y`) or a stray quote leaves a client text with no certain
- * SQL reading, and that must never pass for "no client context".
+ * Every pair of `before` that shows whose SQL leads into the slot. A filled-in value may be any number of tokens
+ * (`-4`, `DATE '...'`, `f(a, b)`), so no index says where the client's template resumes before it: every earlier pair
+ * counts `before_opener`, unless it holds a value or a list comma (a client's plain list of values or columns has those)
+ * or names nothing.
  */
-function carriesPair(c: ClientText, before: LexedText, pairs: readonly number[]): boolean {
+function contextPairs(before: LexedText): ContextPairs {
+  const { text, tokens } = before
+  const last = tokens.length - 1
+  const pairs = new Map<string, ContextPair[]>()
+  if (last < 1) return pairs
+  const seen = new Set<string>()
+  const add = (at: number, proof: ContextPair['proof']): void => {
+    const [a, b] = [tokens[at]!, tokens[at + 1]!]
+    const key = JSON.stringify([text.slice(a.start, a.end), text.slice(b.start, b.end)])
+    if (seen.has(key)) return
+    seen.add(key)
+    const first = text.charAt(a.start).toLowerCase()
+    const known = pairs.get(first)
+    if (known === undefined) pairs.set(first, [{ at, proof }])
+    else known.push({ at, proof })
+  }
+  for (const k of lonePairs(before)) add(k, 'alone')
+  const mayShow = (k: number): boolean =>
+    mayBeName(tokens[k]) || (tokens[k]?.kind === 'operator' && operatorAt(tokens, k) !== ',')
+  for (let k = 1; k < last - 1; k++)
+    if (mayShow(k) && mayShow(k + 1) && (mayBeName(tokens[k]) || mayBeName(tokens[k + 1])))
+      add(k, 'before_opener')
+  return pairs
+}
+/** Where the last whole copy of token `k` of `before` starts in `text`, else `-1`. */
+function lastCopyAt(text: string, before: LexedText, k: number): number {
+  let i = text.length - 1
+  while (i >= 0 && tokenEndAt(text, i, before, k) < 0) i -= 1
+  return i
+}
+/** The tokens of `before` that open the list whose later item the slot is (`IN` and `(`, `BY`, `LIMIT`), else none. */
+function listHeads({ tokens }: LexedText): readonly number[] {
+  const last = tokens.length - 1
+  if (operatorAt(tokens, last) !== ',') return []
+  const open = openParenAt(tokens)
+  if (open >= 0) return [open - 1, open]
+  if (wordAt(tokens, last - 2) === 'limit') return [last - 2]
+  const by = sortListAt(tokens, last)
+  return by >= 0 ? [by] : []
+}
+/** The last index of `text` where a `before_opener` pair may end: the slot's opener starts, or its list's head ends. */
+function openerBound(text: string, before: LexedText): number {
+  const headEnds = listHeads(before).map(k => {
+    const at = lastCopyAt(text, before, k)
+    return at < 0 ? -1 : tokenEndAt(text, at, before, k)
+  })
+  return Math.max(lastCopyAt(text, before, before.tokens.length - 1), ...headEnds)
+}
+/**
+ * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side, with what its proof
+ * asks. Read from the raw text, never from a lexed one: a statement template (`"a" = $x AND "b" = $y`) or a stray quote
+ * leaves a client text with no certain SQL reading, and that must never pass for "no client context".
+ */
+function carriesPair(c: ClientText, before: LexedText, pairs: ContextPairs): boolean {
+  const bound = openerBound(c.text, before)
+  const proven = (proof: ContextPair['proof'], pairEnd: number): boolean => {
+    switch (proof) {
+      case 'alone':
+        return true
+      case 'before_opener':
+        return pairEnd <= bound
+      default:
+        return unknownProof(proof)
+    }
+  }
   for (let i = 0; i < c.text.length; i++)
-    for (const k of pairs) {
-      const end = tokenEndAt(c.text, i, before, k)
-      if (end >= 0 && tokenEndAt(c.text, c.gaps[end]!, before, k + 1) >= 0) return true
+    for (const { at, proof } of pairs.get(c.text.charAt(i).toLowerCase()) ?? []) {
+      const end = tokenEndAt(c.text, i, before, at)
+      const pairEnd = end < 0 ? -1 : tokenEndAt(c.text, c.gaps[end]!, before, at + 1)
+      if (pairEnd >= 0 && proven(proof, pairEnd)) return true
     }
   return false
 }
