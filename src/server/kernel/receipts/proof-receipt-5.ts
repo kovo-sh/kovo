@@ -7,8 +7,11 @@ import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepHostOrder, type ClockedStep } from '../support/host-order.ts'
 import { exactReadKey } from '../support/resource-identity.ts'
 import * as CW from '../support/conserved-balance-window.ts'
+import { namesIdempotency } from '../support/request-idempotency-keys.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
+import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
+import { envelopeCarriesErrors } from '../../protocol/wire-outcome-control.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
 import { stepMayMutate, stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
@@ -174,6 +177,56 @@ function unobservedConservedReadback(
   return null
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * A response answer states a failure: it is an error envelope, or a root under its `data` is one or is `null` beside a
+ * non-empty `errors` list.
+ */
+function statesFailure(json: unknown): boolean {
+  if (classifyErrorEnvelope(json) !== null) return true
+  if (!isRecord(json) || !isRecord(json.data)) return false
+  const errors = envelopeCarriesErrors('graphql', json)
+  return Object.values(json.data).some(root =>
+    root === null ? errors : classifyErrorEnvelope(root) !== null,
+  )
+}
+
+/**
+ * c60-caffd14c34: a `2xx` whose body states no failure. An app may refuse in the body (`{ "ok": false }`, a failed
+ * GraphQL root), and a refused write owes no debit. A JSON body with no single reading states no failure here: the
+ * caller rejects it on its own (`readStepJson` `unread`).
+ */
+function isAcknowledgedWrite(entry: ReceiptTranscriptEntry): boolean {
+  if (!is2xxStatus(entry.step.status)) return false
+  const reading = readStepJson(entry.step)
+  if (reading.kind !== 'parsed') return true
+  const answers: readonly unknown[] = Array.isArray(reading.value) ? reading.value : [reading.value]
+  return !answers.some(statesFailure)
+}
+
+/**
+ * The request may carry an idempotency key: a header, the target or the raw body text names one (a JSON member, a form
+ * field, a GraphQL argument or variable alike). A lost body may hide one, so it reads as keyed.
+ */
+function mayCarryIdempotencyKey(step: ReceiptTranscriptEntry['step']): boolean {
+  const body = SC.stepBodyText(step)
+  const planes = [...Object.keys(step.requestHeaders ?? {}), step.pathAndQuery ?? step.route ?? '']
+  return body === null || [...planes, body].some(namesIdempotency)
+}
+
+/** Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then. */
+function missingDebitUnproven(acked: readonly ReceiptTranscriptEntry[]): string | null {
+  const queued = acked.find(e => isUnsettledWriteStatus(e.step.status))
+  if (queued)
+    return `Burst exchange ${queued.exchangeId} was accepted (${queued.step.status}) but not settled by the post-burst readback; its debit may still be queued, so an under-debit is unproven.`
+  const keyed = acked.find(e => mayCarryIdempotencyKey(e.step))
+  if (keyed)
+    return `Burst exchange ${keyed.exchangeId} may carry an idempotency key every cited write shares, so its 2xx may be a replayed answer that owes no debit; an under-debit is unproven. Repeat the round without the key.`
+  return null
+}
+
 type ConservedViolationKind = 'under_debit' | 'negative_balance' | 'cap_overshoot' | 'over_credit'
 
 /**
@@ -225,9 +278,9 @@ function conservedViolationKind(v: {
 
 /**
  * Fail-closed `conserved_balance` rule (race / double-spend / oversell), all host-recorded, in host order:
- * 1. 2xx baseline numeric readback before the burst; 2. >=2 acknowledged 2xx burst mutations, overlapping when
- * timestamped; 3. 2xx post-burst readback of the same field showing a conservation violation (never status-only);
- * 4. a passing serial control proving the boundary holds serially (per-mutation debit from host exchanges).
+ * 1. 2xx baseline numeric readback before the burst; 2. >=2 acknowledged burst mutations (a 2xx whose body states no
+ * failure), overlapping when timestamped; 3. 2xx post-burst readback of the same field showing a conservation violation
+ * (never status-only); 4. a passing serial control proving the boundary holds serially (per-mutation debit from host exchanges).
  */
 export function verifyConservedBalanceReceipt(
   receipt: HostSanitizedReceipt,
@@ -350,12 +403,12 @@ export function verifyConservedBalanceReceipt(
     }
   }
 
-  const ackedBurst = burstEntries.filter(entry => is2xxStatus(entry.step.status))
+  const ackedBurst = burstEntries.filter(isAcknowledgedWrite)
   if (ackedBurst.length === 0) {
     return reject(
       receipt,
       rule,
-      'The concurrent burst produced no 2xx acknowledged mutations (5xx/4xx-only bursts never prove a race).',
+      'The concurrent burst produced no 2xx acknowledged mutations (5xx/4xx-only or refused-in-body bursts never prove a race).',
     )
   }
   if (ackedBurst.length < 2) {
@@ -821,19 +874,10 @@ export function verifyConservedBalanceReceipt(
     )
   }
 
-  // r305-recall-64a60a3a8b: a missing debit is a race loss only once every acknowledged burst writer has settled; a
-  // `202` one may still be queued at the post-burst readback. The other kinds rest on what the readback does show.
-  const queued =
-    violationKind === 'under_debit'
-      ? ackedBurst.find(entry => isUnsettledWriteStatus(entry.step.status))
-      : undefined
-  if (queued) {
-    return reject(
-      receipt,
-      rule,
-      `Burst exchange ${queued.exchangeId} was accepted (${queued.step.status}) but not settled by the post-burst readback; its debit may still be queued, so an under-debit is unproven.`,
-    )
-  }
+  // r305-recall-64a60a3a8b / c60-caffd14c34: a missing debit is a race loss only when every acknowledged burst writer
+  // owed one by the post-burst readback. The other kinds rest on what the readback does show.
+  const unproven = violationKind === 'under_debit' ? missingDebitUnproven(ackedBurst) : null
+  if (unproven) return reject(receipt, rule, unproven)
 
   return {
     confirmed: true,
