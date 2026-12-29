@@ -181,6 +181,39 @@ export function parseRedLock(text: unknown): RedLock {
   return { ...out, failedJobs: list(out.failed_jobs), failedTests: list(out.failed_tests) }
 }
 
+/** Every check label `failed_jobs` may hold: it is comma-joined and a label may itself contain commas. Pure. */
+export function redCheckLabels(lockText: string): string[] {
+  const parts = heldChecks(lockText).split(',')
+  const spans = parts.flatMap((_, i) =>
+    parts.slice(i).map((_p, n) =>
+      parts
+        .slice(i, i + n + 1)
+        .join(',')
+        .trim(),
+    ),
+  )
+  return [...new Set(spans.filter(Boolean))]
+}
+
+/** The lock's raw `failed_jobs` ('' when it names none): split on commas it could no longer be re-run by label. */
+function heldChecks(lockText: string): string {
+  const raw = parseKvLines(lockText).failed_jobs ?? ''
+  return raw === 'none' ? '' : raw
+}
+
+/** `red` plus every test and check `lockText` names: a re-stamped lock forgets no red it already holds. Pure. */
+export function withHeldReds(
+  lockText: string,
+  red: { readonly tests: readonly string[]; readonly checks: readonly string[] },
+): Pick<CiDiagnosis, 'failedJobs' | 'failedTests'> {
+  const held = heldChecks(lockText)
+  const known = redCheckLabels(lockText)
+  return {
+    failedJobs: [...(held ? [held] : []), ...red.checks.filter(c => !known.includes(c))],
+    failedTests: [...new Set([...parseRedLock(lockText).failedTests, ...red.tests])].sort(),
+  }
+}
+
 /** One-line human summary of `main-red.lock` (reason + structured failing jobs/tests). */
 export function describeRedLock(lockFile: string): string {
   let text = ''

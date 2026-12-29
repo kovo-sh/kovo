@@ -59,7 +59,7 @@ import {
   inconclusive,
 } from './merge-infra-verdict.mts'
 import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
-import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
+import { gateFailFile, redLockFields, withHeldReds } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
 import {
@@ -756,9 +756,10 @@ export function lockRedBase(
  * Stamp `main-red.lock` for a base SHA whose tests are red on their own, never over a lock someone else owns:
  * main-red-lock-ownership.mts `stampRedLock(…, 'refresh-own')` creates the lock (create-only link, fresh `lockId=`)
  * or rewrites an existing `merge_batch_main_red` lock keeping its id (red-revert's `--clear-red-lock-if <lockId>`
- * stays valid across the re-stamp). A lock of any other source (manual `--set-red-lock`, `ci_check` /
- * `ci_auto_heal`) stays byte-identical and is reported as `MAIN_RED_LOCK_KEPT` on stderr: main is locked either way,
- * and red-revert only reverts its own.
+ * stays valid across the re-stamp) and every test and check it already names: this gate hit only some of them, and only
+ * a proof on the current head drops them (main-red-lock-proof.mts, all at once). A lock of any other source (manual
+ * `--set-red-lock`, `ci_check` / `ci_auto_heal`) stays byte-identical and is reported as `MAIN_RED_LOCK_KEPT` on stderr:
+ * main is locked either way, and red-revert only reverts its own.
  */
 export function writeMainRedLock(
   lockFile: string,
@@ -776,8 +777,7 @@ export function writeMainRedLock(
   ].join(' and ')
   const reason = `merge-batch MAIN_RED: ${what} also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
   const head = `locked_at=${req.at}\nbase=${req.base}\nsha=${req.baseSha}\nreason=${reason}\nsource=${MAIN_RED_LOCK_SOURCE}\n`
-  const body =
-    head + redLockFields({ failedJobs: [...req.checks], failedTests: [...req.tests], error: '' })
+  const body = (held: string) => head + redLockFields({ ...withHeldReds(held, req), error: '' })
   const r = stampRedLock(lockFile, body, 'refresh-own')
   if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
 }
