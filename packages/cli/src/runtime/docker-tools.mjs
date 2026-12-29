@@ -1,10 +1,15 @@
 // The oldest Docker Compose and buildx a lab works with. On a Docker the user already had, Kovo runs the user's own programs, and
 // an older one refuses, or silently ignores, what Kovo asks for. (The oldest engine: `MIN_DOCKER_API_VERSION`.) Tried with the
 // released programs on Docker Engine 26.1.5, down to these versions.
+import { redactText } from '../fix-prompt.mjs'
 import { assertNever } from '../util.mjs'
 import { compareVersions } from '../version.mjs'
 
-/** @typedef {{ kind: 'fits' } | { kind: 'too_old', reason: string }} ToolCheck `reason`: whole sentences, without the fix */
+/**
+ * @typedef {{ kind: 'fits' } | { kind: 'too_old', reason: string }} ToolCheck `reason`: whole sentences, without the fix
+ * @typedef {{ kind: 'fits', version: string } | { kind: 'unfit', hint: string }} LabComposeCheck `version`: as Compose prints it;
+ *   `hint`: what is wrong with the Docker of this computer, and what the user does about it
+ */
 
 /** The first with the `!override` tag. An older one ignores it without a word: an app keeps its own name server beside Kovo's gate. */
 export const MIN_COMPOSE = '2.24.4'
@@ -65,4 +70,42 @@ export function updateDockerTool(plugin, platform) {
     default:
       return assertNever(platform, 'platform')
   }
+}
+
+/**
+ * How the user gets a Compose that runs. Setup installs Kovo's own beside a Docker that has none on Linux and macOS. On Windows it
+ * is a part of Docker Desktop, as in {@link updateDockerTool}.
+ * @param {KovoPlatform} platform @returns {string} whole sentences
+ */
+function getCompose(platform) {
+  switch (platform) {
+    case 'linux':
+    case 'darwin':
+      return 'Run `kovo setup --json`: Kovo then installs a Compose of its own and leaves your Docker as it is.'
+    case 'win32':
+      return 'Update Docker Desktop or install it again: it brings Compose and buildx.'
+    default:
+      return assertNever(platform, 'platform')
+  }
+}
+
+/**
+ * Whether the Docker of this computer has a Compose that a lab works with. No file of the lab is read for it, and no `.env` of the
+ * folder it runs in, so what fails here is never the lab file's fault. Without the plug-in Docker takes `compose` for no command
+ * and complains about the first option after it, so its words alone would mislead.
+ * @param {Pick<import('../lab-network.mjs').LabEngine, 'compose'>} engine @param {KovoPlatform} platform
+ * @returns {Promise<LabComposeCheck>}
+ */
+export async function checkLabCompose(engine, platform) {
+  const asked = await engine.compose(['version', '--short'], { env: { COMPOSE_DISABLE_ENV_FILE: '1' } })
+  const retry = 'Then retry `kovo lab boot --json`.'
+  if (asked.code !== 0) {
+    const [said = `exit ${asked.code}`] = `${asked.stderr}\n${asked.stdout}`.split('\n').map(line => line.trim()).filter(Boolean)
+    const reason = 'Docker on this computer finds no Docker Compose that runs, and a lab needs it. This is not a mistake in the lab ' +
+      `file: change nothing there. (\`docker compose version --short\` says: ${redactText(said)})`
+    return { kind: 'unfit', hint: `${reason} ${getCompose(platform)} ${retry}` }
+  }
+  const fit = checkCompose(asked.stdout)
+  if (fit.kind === 'too_old') return { kind: 'unfit', hint: `${fit.reason} ${updateDockerTool('Compose', platform)} ${retry}` }
+  return { kind: 'fits', version: asked.stdout }
 }

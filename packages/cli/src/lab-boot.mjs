@@ -125,7 +125,7 @@ import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
+import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
 
@@ -255,12 +255,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
-  const composeVersion = (await labCompose(engine, bound)(['version', '--short'])).stdout
-  const composeFit = checkCompose(composeVersion)
-  if (composeFit.kind === 'too_old') {
-    const hint = `${composeFit.reason} ${updateDockerTool('Compose', ctx.platform)} Then retry \`kovo lab boot --json\`.`
-    return failed('validate', 'this_computer', [], hint)
-  }
+  const compose = await checkLabCompose(engine, ctx.platform)
+  if (compose.kind === 'unfit') return failed('validate', 'this_computer', [], compose.hint)
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
   const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
   if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
@@ -338,7 +334,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', plan.fixBy, [], plan.reason)
   const toBuild = {
     files, source, lab, model, baseImages, builds, names, sidecars, externalServices, faked, fakedHosts,
-    net: plan.subnets.build, composeVersion, stage, onDownload, outOfMemory,
+    net: plan.subnets.build, composeVersion: compose.version, stage, onDownload, outOfMemory,
   }
   const built = await buildLab(ctx, input, toBuild, secrets, egress)
   if (built.kind === 'failed') return built

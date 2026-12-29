@@ -23,7 +23,12 @@ export const LAB_COMPOSE_FILE = join('.kovo', 'lab.compose.yml')
 export const LAB_BOOT_WAIT_MS = 300_000
 /** Label marking a lab project's port relay containers on the Kovo VM (`lab-vm.mjs`); `labDown` removes them too. */
 export const RELAY_LABEL = 'sh.kovo.lab-relay'
-/** Host variables the engine CLI and the runtime adapter need (matched case-insensitively for Windows). */
+/**
+ * Host variables the engine CLI and the runtime adapter need (matched case-insensitively for Windows). Every other one could change
+ * what a lab file says. On Windows the docker client looks for its plug-ins, compose and buildx among them, in the user's `.docker`
+ * and below `ProgramFiles`, where Docker Desktop puts them; an older client below `ProgramData` too (docker/cli,
+ * `cli-plugins/manager/manager_windows.go`: still in 29.0.0, gone in 29.10.2). Certificates of registries are below `ProgramData`.
+ */
 const LAB_HOST_ENV = new Set([
   'PATH',
   'HOME',
@@ -35,6 +40,8 @@ const LAB_HOST_ENV = new Set([
   'XDG_RUNTIME_DIR',
   'SYSTEMROOT',
   'WINDIR',
+  'PROGRAMFILES',
+  'PROGRAMDATA',
   'USERPROFILE',
   'LOCALAPPDATA',
   'APPDATA',
