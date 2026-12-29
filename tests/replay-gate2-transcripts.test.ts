@@ -396,12 +396,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     {
       using writer = new DatabaseSync(path)
       writer.exec('BEGIN EXCLUSIVE')
-      // Extend SQLite's wait in this child so it is still inside the actual read when SIGTERM arrives.
+      // The child waits on the lock for as long as the writer holds it (SQLite's INT_MAX ms), so SIGTERM always lands
+      // inside the read however late a loaded host delivers it. If this process dies, its lock goes too and the child exits.
       const preload = String.raw`import { DatabaseSync } from 'node:sqlite';
       import { writeSync } from 'node:fs';
       const prepare = DatabaseSync.prototype.prepare;
       DatabaseSync.prototype.prepare = function (sql) {
-        this.exec('PRAGMA busy_timeout = 5000');
+        this.exec('PRAGMA busy_timeout = 2147483647');
         writeSync(2, 'SQLite read started\n');
         return prepare.call(this, sql);
       };`
