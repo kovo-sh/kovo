@@ -31,7 +31,7 @@ import {
 } from './merge-train-queue-store.mts'
 import { diagnoseCiRun, redLockFields } from './merge-train-red-lock.mts'
 import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repair-binding.mts'
-import { markLanded } from './merge-train-settlement.mts'
+import { markLandedIn } from './merge-train-settlement.mts'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 
@@ -184,7 +184,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
         queueFile: queuePath(),
         queueDir: queueStateDir(),
         readQueue,
-        markLanded,
+        markLanded: markLandedIn,
         push: trainPush,
         loadBuildTip,
         postMergeReview: startPostMergeReview,

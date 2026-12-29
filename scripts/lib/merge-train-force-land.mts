@@ -26,7 +26,11 @@
  *      unattributable.
  * A head that holds code of an upstream that has not landed is refused too (`unlanded_upstream`,
  * unlanded-upstream-guard.mts).
- * The landing then takes merge-batch's own path: `buildTip` (main + head), the landing publisher (flocked
+ * The compose takes a while, so the ticket is read again under the queue flock, in the one step that holds that flock
+ * until the landing is pushed and settled: a ticket that was dropped, superseded, held, re-queued, given a new head or
+ * changed in any other way since the checks read it lands nothing (`TicketMoved`). A queue that cannot be locked or read
+ * then lands nothing either (`queue_lock_busy`, `queue_unreadable`: exit 75).
+ * The landing takes merge-batch's own path: `buildTip` (main + head), the landing publisher (flocked
  * `fastForward` with the main-red.lock check, plain non-force push when the train pushes) settling the ticket `landed`
  * with its `landedSha` inside `onLanded`, the moment the landing is final (the landing record red-revert bisects: the
  * red-revert guard stays armed; a settle error is `FORCE_LAND_SETTLE_DEFERRED`, never thrown past a pushed landing),
@@ -48,6 +52,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { isKernelOrCriticalTestFileWithTags } from '../test-tiers.ts'
 import { readFlakyRows } from './flaky-test-ledger.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
@@ -71,6 +76,7 @@ import {
 import { announceMainLanding, fastForward } from './merge-batch-landing.mts'
 import { MAIN_RED_UNKNOWN, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import {
+  type LandOutcome,
   LANDING_GIT_TIMEOUT_MS,
   createLandingPublisher,
   defaultRunHook,
@@ -79,6 +85,8 @@ import {
 import { git } from './merge-batch-git.mts'
 import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { activeHold, heldLine } from './merge-train-operator.mts'
+import { QUEUE_LOCK_BUSY, type TrainQueue, withQueue } from './merge-train-queue-store.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { landingRevertedOn } from './stale-revert-guard.mts'
 import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
@@ -324,6 +332,45 @@ function landingCommitOf(repo: string, sha: string, ref: string): string | null 
   return parent.out === sha ? sha : first
 }
 
+/** What happened to the ticket between the checks and the publish. */
+interface TicketMoved {
+  readonly code:
+    | 'ticket_gone'
+    | 'ticket_dropped'
+    | 'ticket_superseded'
+    | 'ticket_reheaded'
+    | 'ticket_requeued'
+    | 'ticket_landed'
+    | 'ticket_changed'
+    | 'ticket_held'
+  readonly detail: string
+}
+
+/** How the queue's ticket differs from the one the checks `read` (null: not at all). `q` is read under the flock. */
+function ticketMoved(q: TrainQueue, read: ForceLandTicket): TicketMoved | null {
+  const now = q.entries.find(e => e.branch === read.branch)
+  if (!now) return { code: 'ticket_gone', detail: 'the queue holds no ticket for it any more' }
+  if (isDeepStrictEqual(now, read)) return null
+  const detail =
+    `checked ${read.sha.slice(0, 12)} state=${read.state} status=${read.status}, ` +
+    `now ${now.sha.slice(0, 12)} state=${now.state} status=${now.status}`
+  const moved = (code: TicketMoved['code']) => ({ code, detail })
+  if (now.state === 'superseded')
+    return moved(now.status === 'DROPPED' ? 'ticket_dropped' : 'ticket_superseded')
+  if (now.sha !== read.sha) return moved('ticket_reheaded')
+  if (now.state === 'landed') return moved('ticket_landed')
+  // Same head, failed again: another verdict than the one the checks attributed.
+  return moved(now.state === 'failed' ? 'ticket_changed' : 'ticket_requeued')
+}
+
+/** Why the checked ticket may not publish now: it moved, or an operator holds its branch. */
+function publishBlock(q: TrainQueue, read: ForceLandTicket): TicketMoved | null {
+  const moved = ticketMoved(q, read)
+  if (moved) return moved
+  const hold = activeHold(q, read.branch)
+  return hold && { code: 'ticket_held', detail: heldLine(hold) }
+}
+
 export const forceLandLedgerPath = (stateDir: string): string =>
   join(stateDir, FORCE_LAND_LEDGER_FILE)
 
@@ -410,11 +457,14 @@ export interface ForceLandDeps {
   readonly queueFile: string
   readonly queueDir: string
   readonly readQueue: (file: string) => { readonly entries: readonly ForceLandTicket[] }
-  /** Settle the failed ticket landed with its pushed landing tip (merge-train-settlement.mts `markLanded`, from `failed`). */
+  /** Settle the failed ticket landed with its pushed landing tip, under the held queue flock (merge-train-settlement.mts
+   *  `markLandedIn`, from `failed`). */
   readonly markLanded: (
+    q: TrainQueue,
+    landed: string[],
     branch: string,
     sha: string,
-    o: { readonly file: string; readonly landedSha: string; readonly from: readonly string[] },
+    o: { readonly landedSha: string; readonly from: readonly string[] },
   ) => boolean
   /** Whether the train pushes landings to origin (merge-train-git-facts.mts `trainPush`). */
   readonly push: (o: { readonly push: null; readonly repo: string }) => boolean
@@ -467,22 +517,33 @@ export async function forceLandCli(
   }
   const check = checkForceLand(env, branch)
   if (check.kind === 'refused') return refuse(check.code, check.detail)
-  const settle = (sha: string, landedSha: string): string | null => {
+  const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+  /** Settles the ticket landed under the held queue flock; why it did not, or null. */
+  const settle = (q: TrainQueue, done: string[], sha: string, landedSha: string): string | null => {
     try {
-      return deps.markLanded(branch, sha, { file: deps.queueFile, landedSha, from: ['failed'] })
+      return deps.markLanded(q, done, branch, sha, { landedSha, from: ['failed'] })
         ? null
         : 'it moved'
     } catch (err) {
-      return err instanceof Error ? err.message : String(err)
+      return message(err)
     }
   }
   if (check.kind === 'on_main') {
-    const why = settle(check.ticket.sha, check.landedSha)
+    const { ticket, landedSha } = check
+    let why: string | null
+    try {
+      why = withQueue(deps.queueFile, (q, done) => {
+        const moved = ticketMoved(q, ticket)
+        return moved ? `${moved.code}: ${moved.detail}` : settle(q, done, ticket.sha, landedSha)
+      })
+    } catch (err) {
+      why = message(err)
+    }
     if (why !== null)
       return refuse('settle_failed', `head already in ${BASE}; ticket not settled: ${why}`)
     say(
-      `FORCE_LAND_RECONCILED branch=${branch} sha=${check.ticket.sha.slice(0, 12)} ` +
-        `landed=${check.landedSha.slice(0, 12)} (head already in ${BASE}; ticket settled landed)`,
+      `FORCE_LAND_RECONCILED branch=${branch} sha=${ticket.sha.slice(0, 12)} ` +
+        `landed=${landedSha.slice(0, 12)} (head already in ${BASE}; ticket settled landed)`,
     )
     return 0
   }
@@ -519,36 +580,62 @@ export async function forceLandCli(
   }
   const tip = built.tip
   const warn = (m: string) => say(`force-land: warning: ${m}`)
-  const publisher = createLandingPublisher({
-    repo,
-    stateDir,
-    base: BASE,
-    push: deps.push({ push: null, repo }),
-    now: Date.now,
-    say,
-    warn,
-    startSync: () => spawnRemoteSync(repo, warn),
-    // Settled the moment the landing is final (merge-batch's `deferringOnLanded`): never thrown past a pushed landing.
-    onLanded: l => {
-      const why = settle(t.sha, l.sha)
-      if (why !== null)
-        say(
-          `FORCE_LAND_SETTLE_DEFERRED branch=${branch} sha=${t.sha.slice(0, 12)} landed=${l.sha.slice(0, 12)} ` +
-            `err=${JSON.stringify(why)} (re-run force-land to reconcile)`,
-        )
-    },
-    run: defaultRunHook,
-    timeoutMs: LANDING_GIT_TIMEOUT_MS,
-    revParse: ref => gitIn(repo, ['rev-parse', '--verify', '--quiet', ref]).out,
-    isAncestor: (a, b) => gitIn(repo, ['merge-base', '--is-ancestor', a, b]).ok,
-  })
   const lockFile = join(stateDir, 'main-red.lock')
   const landing = { group: 1, sha: tip, branches: [branch], passedAt: Date.now() }
-  const out = publisher.land(landing, stage =>
-    fastForward(repo, BASE, baseSha, tip, `force-land [${branch}]`, lockFile, null, stage),
-  )
+  let unsettled: string | null = null
+  type Publish = { readonly moved: TicketMoved } | { readonly out: LandOutcome }
+  const publish = (q: TrainQueue, done: string[]): Publish => {
+    const moved = publishBlock(q, t)
+    if (moved) return { moved }
+    const publisher = createLandingPublisher({
+      repo,
+      stateDir,
+      base: BASE,
+      push: deps.push({ push: null, repo }),
+      now: Date.now,
+      say,
+      warn,
+      startSync: () => spawnRemoteSync(repo, warn),
+      // Settled the moment the landing is final (merge-batch's `deferringOnLanded`): never thrown past a pushed landing.
+      onLanded: l => void (unsettled = settle(q, done, t.sha, l.sha)),
+      run: defaultRunHook,
+      timeoutMs: LANDING_GIT_TIMEOUT_MS,
+      revParse: ref => gitIn(repo, ['rev-parse', '--verify', '--quiet', ref]).out,
+      isAncestor: (a, b) => gitIn(repo, ['merge-base', '--is-ancestor', a, b]).ok,
+    })
+    const label = `force-land [${branch}]`
+    const out = publisher.land(landing, stage =>
+      fastForward(repo, BASE, baseSha, tip, label, lockFile, null, stage),
+    )
+    return { out }
+  }
+  // One step under the queue flock: no drop, hold or re-queue fits between its read of the ticket and the push.
+  const step: { entered: boolean; end: Publish | null } = { entered: false, end: null }
+  try {
+    withQueue(deps.queueFile, (q, done) => {
+      step.entered = true
+      step.end = publish(q, done)
+    })
+  } catch (err) {
+    if (!step.entered) {
+      const busy = (err as { readonly code?: unknown }).code === QUEUE_LOCK_BUSY
+      const fault = { kind: 'infra_fault', fault: 'no_verdict', detail: message(err) } as const
+      const code = busy ? 'queue_lock_busy' : 'queue_unreadable'
+      return refuse(code, fault.detail, outcomeExitCode(fault))
+    }
+    if (step.end === null) throw err
+    unsettled = message(err) // the queue file was not written after the landing: the ticket still says `failed`
+  }
+  if (step.end === null) throw new Error('force-land: the publish step left no outcome')
+  if ('moved' in step.end) return refuse(step.end.moved.code, step.end.moved.detail)
+  const { out } = step.end
   switch (out.kind) {
     case 'landed':
+      if (unsettled !== null)
+        say(
+          `FORCE_LAND_SETTLE_DEFERRED branch=${branch} sha=${t.sha.slice(0, 12)} landed=${tip.slice(0, 12)} ` +
+            `err=${JSON.stringify(unsettled)} (re-run force-land to reconcile)`,
+        )
       break
     case 'refused':
       return refuse(
@@ -586,9 +673,7 @@ export async function forceLandCli(
     try {
       write()
     } catch (err) {
-      warn(
-        `landed ${tip.slice(0, 12)} but ${what} failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      warn(`landed ${tip.slice(0, 12)} but ${what} failed: ${message(err)}`)
     }
   }
   afterLanding(`${FORCE_LAND_LEDGER_FILE} append`, () => {
