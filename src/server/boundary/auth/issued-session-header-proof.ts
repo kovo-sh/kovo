@@ -1,7 +1,7 @@
 /**
  * Behavioral proof that a sign-in-issued request header is a session credential, never a tenant or project selector the
  * sign-in happened to return. `issued-session-headers.ts` only nominates candidates by value flow; each origin then
- * answers for itself, on safe `GET`s the signed-in page sent, by status alone (no response body is ever read):
+ * answers for itself, on safe `GET`s the signed-in page sent, by status alone (one exception, below):
  *   1. private: the candidates alone are answered `2xx` and nothing at all is refused as signed out (`401` or a login
  *      redirect, never a `403`). When the cookie jar alone is answered `2xx` too, the cookies are the session;
  *   2. minted: a credential's value changes from one sign-in to the next. A value that repeats is a selector or a static
@@ -17,6 +17,12 @@
  * like every issued value. A static key the app requires beside the session token answers exactly like a selector, so it
  * is one too. A throttled replay stops the proof at once: nothing was learned, and the typed error carries the wait. A
  * witness that decides nothing hands over to the next one.
+ *
+ * Statuses cannot tell a per-session anti-forgery token beside a cookie session from a session header beside a harmless
+ * cookie when no `GET` is private: both are minted on every sign-in. The `GET` that gave the page the value can. When
+ * its answer gives the same value again to the cookies alone, and to neither a signed-out request nor made-up cookies,
+ * whoever holds the cookies holds the header too, so the cookies are the session (`cookiesGiveHeaders`). Only those
+ * answers are read, and only for whether they repeat a value the page already had.
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import { credentialRemainder } from '../../core/http/auth-credentials.ts'
@@ -28,7 +34,7 @@ import {
 } from '../../core/http/next-flight.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import type { SessionHeaderCandidates } from './issued-session-headers.ts'
+import { headersGivenBy, type SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
   PersonaRateLimitedError,
   type CredentialTargetScope,
@@ -193,6 +199,8 @@ interface Answer {
   readonly status: number
   readonly ok: boolean
   readonly refused: boolean
+  /** The candidates whose value the answer gave; always empty for a URL that never issued one. */
+  readonly gives: ReadonlySet<string>
 }
 
 /**
@@ -227,7 +235,7 @@ export interface SessionHeaderProofInput {
 }
 
 function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
-  const { deps, scope, tenantId } = input
+  const { deps, scope, tenantId, candidates } = input
   const known = new Map<string, Answer>()
   return async (url, sent, purpose, { cookie, fresh } = {}) => {
     const key = JSON.stringify([
@@ -260,11 +268,17 @@ function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
         limit.retryAfterSec,
       )
     }
-    await response.body?.cancel()
-    const answer = {
+    const responseHeaders = Object.fromEntries(response.headers)
+    const isIssuer = candidates.issuers.has(url)
+    const responseBody = isIssuer ? await response.text() : undefined
+    if (!isIssuer) await response.body?.cancel()
+    const answer: Answer = {
       status,
       ok: isHttp2xxStatus(status),
-      refused: isAuthRefusal(status, Object.fromEntries(response.headers), url),
+      refused: isAuthRefusal(status, responseHeaders, url),
+      gives: isIssuer
+        ? headersGivenBy({ responseHeaders, responseBody }, candidates.headers)
+        : new Set(),
     }
     known.set(key, answer)
     return answer
@@ -303,6 +317,28 @@ async function contestsCookies(
   if (!(await ask(url, entries, 'session_replay')).ok) return false
   if ((await ask(url, [], 'unauthenticated_baseline')).ok) return false
   return cookie === null || !(await ask(url, [], 'cookies_only', { cookie })).ok
+}
+
+/** The same cookies with values nobody issued. */
+const forgedCookies = (cookie: string): string =>
+  cookie
+    .split('; ')
+    .map(pair => {
+      const at = pair.indexOf('=')
+      const [name, value] = forge([pair.slice(0, at), pair.slice(at + 1)])
+      return `${name}=${value}`
+    })
+    .join('; ')
+
+/**
+ * Whether the `GET` at `url` gives the candidate `name` to the cookies alone: not to a signed-out request, and not to
+ * made-up cookies. A control the app failed to answer (`5xx`) shows nothing.
+ */
+async function cookiesGive(ask: Ask, url: string, name: string, cookie: string): Promise<boolean> {
+  if (!(await ask(url, [], 'cookies_only', { cookie })).gives.has(name)) return false
+  const withholds = ({ status, gives }: Answer) => status < 500 && !gives.has(name)
+  if (!withholds(await ask(url, [], 'unauthenticated_baseline'))) return false
+  return withholds(await ask(url, [], 'forged_credential', { cookie: forgedCookies(cookie) }))
 }
 
 type Undecided = { readonly kind: 'unproven'; readonly reason: UnprovenReason }
@@ -442,6 +478,21 @@ export async function proveSessionHeaders(
     }
     return false
   }
+  /** Every header that did not repeat is one the cookies give, and there is one: nothing is left for a header to be. */
+  const cookiesGiveHeaders = async (): Promise<boolean> => {
+    const minted = entries.filter(entry => classify(entry, input) !== 'repeated')
+    for (const [name] of minted) {
+      let isGiven = false
+      for (const url of candidates.issuers) {
+        const cookie = input.cookieFor(url)
+        if (cookie === null) continue
+        isGiven = (await attempt(() => cookiesGive(ask, url, name, cookie))) === true
+        if (isGiven) break
+      }
+      if (!isGiven) return false
+    }
+    return minted.length > 0
+  }
   for (const url of witnesses) {
     const decided = await attempt(() => decide(ask, url, input))
     if (decided === null) continue
@@ -454,5 +505,7 @@ export async function proveSessionHeaders(
     if (decided.reason !== 'no_private_witness') unproven = decided
   }
   const cookies = (await cookiesContested()) ? 'contested' : 'undecided'
-  return (await cookieStands()) ? { kind: 'cookie_session' } : { ...unproven, cookies }
+  if (await cookieStands()) return { kind: 'cookie_session' }
+  if (cookies === 'undecided' && (await cookiesGiveHeaders())) return { kind: 'cookie_session' }
+  return { ...unproven, cookies }
 }
