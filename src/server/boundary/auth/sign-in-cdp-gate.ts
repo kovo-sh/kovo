@@ -11,6 +11,9 @@
  * does anything. Every request refused here is told to `onRefusedWrite` with its reason and the rule that refused it
  * (`SignInGateRefusal`), whether or not it cost the sign-in.
  *
+ * Every hop tells its frame, and a write its `Origin`: a script of another site's frame is not the page's, and writes nothing
+ * to the app (`foreign_script`).
+ *
  * To an outside host the lab lists, only what `sign-in-listed-hosts.ts` lets through leaves: page parts, never data.
  *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
@@ -248,7 +251,8 @@ export async function attachSignInCdpGate(
     const document = hop.resourceType === 'Document'
     const method = canonicalMethod(hop.request.method)
     url.hash = hop.request.urlFragment ?? url.hash
-    const fetchDest = singleHeaderValue(toLosslessHeaderList(hop.request.headers), 'sec-fetch-dest')
+    const headers = toLosslessHeaderList(hop.request.headers)
+    const fetchDest = singleHeaderValue(headers, 'sec-fetch-dest')
     if (
       fetchDest.kind === 'unique' &&
       (fetchDest.value === 'sharedworker' || fetchDest.value === 'serviceworker')
@@ -258,9 +262,14 @@ export async function attachSignInCdpGate(
       return await fail(requestId, 'BlockedByClient')
     }
     const ownPage = pageFrame !== null && hop.frameId === pageFrame
+    // Chromium writes the `Origin` of every write, whichever process sends it; a page's script cannot.
+    const origin = singleHeaderValue(headers, 'origin')
+    const asker = origin.kind === 'unique' ? URL.parse(origin.value) : null
+    const ofApp = asker !== null && config.destinationOf(asker) === 'exact'
+    const script = pageFrame === null || ownPage || ofApp ? 'subresource' : 'foreign_script'
     const request = await readSignInRequest({
       ...{ id: requestId, method, url, destination: config.destinationOf(url) },
-      target: !document ? 'subresource' : ownPage ? 'page_navigation' : 'foreign_navigation',
+      target: !document ? script : ownPage ? 'page_navigation' : 'foreign_navigation',
       headers: asRawCallerHeaders(hop.request.headers),
       ...{ body: bodyOf(hop), declaredHeaders: config.declaredHeaders },
     })
@@ -276,7 +285,7 @@ export async function attachSignInCdpGate(
       const { resourceType, request: asked } = hop
       const reason = await listedHosts.refuses({
         ...{ requestId, networkId, resourceType, method, url },
-        headers: toLosslessHeaderList(asked.headers),
+        headers,
         hasBody: asked.hasPostData === true,
       })
       if (reason !== null) {
@@ -291,11 +300,7 @@ export async function attachSignInCdpGate(
       if (!refusedWrites.has(`${method} ${url.origin}`))
         console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: asked }))
       refusedWrites.add(`${method} ${url.origin}`)
-      if (ruling.evidence)
-        config.observeRefusedWrite(
-          { method, url: url.href },
-          toLosslessHeaderList(hop.request.headers),
-        )
+      if (ruling.evidence) config.observeRefusedWrite({ method, url: url.href }, headers)
       const why = `${ruling.reason}, so the ${method} was not sent`
       refusedWrite(url, 'scope_denied', why, ruling.lostSignIn !== null)
       return await fail(requestId, 'Aborted')
@@ -420,7 +425,7 @@ export async function attachSignInCdpGate(
   const newPageSession = context.newCDPSession.bind(context)
   const attachPage = async (page: AuthBrowserPage): Promise<void> => {
     const own: Pick<PlaywrightCdpSession, 'send' | 'on'> = await newPageSession(page)
-    listedHosts.attachPage(own)
+    await listedHosts.attachPage(own)
     own.on('Network.requestWillBeSent', ({ requestId }) => cookies.announce(requestId))
     own.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) =>
       cookies.tell(

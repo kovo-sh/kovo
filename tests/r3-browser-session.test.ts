@@ -646,6 +646,6 @@ test('R3-H-3 & R3-H-6 static invariant: the auth browser harness has no wildcard
   const src = readFileSync(resolve(REPO_ROOT, 'src/server/boundary/auth/auth-browser-session.ts'), 'utf8')
   assert.equal(/if\s*\(\s*url\.protocol\s*===\s*'https:'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary public HTTPS origins')
   assert.equal(/if\s*\(\s*method\s*===\s*'CONNECT'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary CONNECT origins')
-  assert.match(src, /launch\(buildPlaywrightChromiumLaunchOptions\(\{ pinnedHosts: pins \}\)\)/, 'Chromium launches only with the hardened, DNS-pinned options')
+  assert.match(src, /launch\(buildPlaywrightChromiumLaunchOptions\(\{ pinnedHosts: pins, processes: 'per_site' \}\)\)/, 'Chromium launches only with the hardened, DNS-pinned options')
   assert.match(src, /serviceWorkers:\s*'block'/, 'Every auth browser context must block service workers')
 })

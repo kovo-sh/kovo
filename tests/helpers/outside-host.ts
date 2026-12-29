@@ -74,7 +74,10 @@ export async function outsideHost(
       resolveHost: async name => [name === host ? PUBLIC_ADDRESS : '127.0.0.1'],
       launchBrowser: pinnedHosts =>
         launchPlaywrightChromium<AuthBrowserDriver>(
-          buildLabVendorRelayPlaywrightChromiumLaunchOptions(pin, { pinnedHosts }),
+          buildLabVendorRelayPlaywrightChromiumLaunchOptions(pin, {
+            pinnedHosts,
+            processes: 'per_site',
+          }),
         ),
     },
   }

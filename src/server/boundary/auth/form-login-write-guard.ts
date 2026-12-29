@@ -9,7 +9,7 @@
  *   pass, without a count. That ends for good when the host types its first value or starts its first step, or when the
  *   page writes or goes to an identity provider, whichever is first: between two steps the page may be signed in by a login
  *   nobody recognised, so there only reads pass. A credential header or a value a provider gave is refused before that too.
- * - Only what the page's scripts send is anonymous, never a navigation: a form that submits itself before the host pressed
+ * - Only what the app's own scripts send is anonymous, in the page or in a frame of the app's, never a navigation: a form that submits itself before the host pressed
  *   anything (a hidden sign-out or consent form) would take the browser off the page it is to sign in on.
  * - Why the page may not write whenever it likes: a run signs in while its target is sealed, and a long-polling fallback or
  *   an API call of a signed-in page would act for the persona there. A browser that was not seen to be empty, as one that
@@ -401,7 +401,8 @@ export class SignInCustodyGate {
     const read = isReplaySafeReadMethod(request.method)
     if (request.target === 'page_navigation') this.#observeNavigation(request, read)
     // A fragment arrives with the navigation, before any script of the page it opens.
-    if (request.target !== 'subresource') this.observeFragment(request.url.hash)
+    if (request.target === 'page_navigation' || request.target === 'foreign_navigation')
+      this.observeFragment(request.url.hash)
     switch (request.destination) {
       case 'idp':
         return this.#toIdentityProvider(request, read)
@@ -497,8 +498,12 @@ export class SignInCustodyGate {
     let waiting: string | null = null
     for (;;) {
       const phase = this.#phase
-      // Nothing attests a frame's or a popup's navigation to be the page's own.
-      if (request.method === '' || request.target === 'foreign_navigation')
+      // Nothing attests a frame's or a popup's navigation to be the page's own, and a script of another site's frame is not.
+      if (
+        request.method === '' ||
+        request.target === 'foreign_navigation' ||
+        request.target === 'foreign_script'
+      )
         return this.#refuse(null, 'nothing shows that the sign-in page itself sent it')
       switch (phase.kind) {
         case 'anonymous':

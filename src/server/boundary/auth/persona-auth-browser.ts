@@ -86,6 +86,8 @@ export async function launchDefaultChromium(
   const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
     pinnedHosts,
     env: deps?.env,
+    // A provider's window may open while its helper frame loads.
+    processes: 'per_site',
   })
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }

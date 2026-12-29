@@ -22,8 +22,16 @@ export type SignInRequestBody =
 
 /** Where a request goes: an origin of the app's own, an identity provider (a faked one included), or neither. */
 export type SignInDestination = 'exact' | 'idp' | 'other'
-/** What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. */
-export type SignInRequestTarget = 'page_navigation' | 'foreign_navigation' | 'subresource'
+/**
+ * What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. `foreign_script`: neither,
+ * and asked for in a frame or a popup by a document that is not the app's, as far as the
+ * browser tells.
+ */
+export type SignInRequestTarget =
+  | 'page_navigation'
+  | 'foreign_navigation'
+  | 'foreign_script'
+  | 'subresource'
 
 export interface SignInRequest {
   /** One per hop: a redirect that is followed is another request. */
