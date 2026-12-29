@@ -24,7 +24,11 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
-import { mountedSpellingsOf } from './mounted-source-spelling.ts'
+import {
+  mountedSpellingsOf,
+  NAMED_MOUNTS_ONLY,
+  type MountSpellingOptions,
+} from './mounted-source-spelling.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -236,12 +240,16 @@ export class MethodSiblingFrontier {
     }
   }
 
-  /** The four lists over the ledger's operations; the operations multiplexed on one path count as that path. */
+  /**
+   * The four lists over the ledger's operations; the operations multiplexed on one path count as that path. Only the
+   * frontier's order passes `spelling`.
+   */
   read(
     operations: readonly SurfaceOperationRecord[],
     mounts: readonly ObservedMountFact[],
+    spelling: MountSpellingOptions = NAMED_MOUNTS_ONLY,
   ): MethodSiblings {
-    const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
+    const mountedSpellingOf = mountedSpellingsOf(operations, mounts, spelling)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const sibling2xxOf = this.sibling2xxOf(operations)
