@@ -6,7 +6,8 @@
  * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
  * when this host's worker image is missing or stale.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
- * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
+ * `docker` and `node` shims that log each call (< 5s, no Docker daemon). The cases run side by side: the shims and the
+ * base commit are shared and only read; each case owns its repo, script dir, HOME and call log (`newCase`).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -14,6 +15,7 @@ import {
   accessSync,
   chmodSync,
   constants,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,7 +27,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const MS = resolve(import.meta.dirname, '../scripts/merge-stream.sh')
 const SUITE_RUNNER = resolve(import.meta.dirname, '../scripts/lib/merge-docker-suite.mts')
@@ -82,14 +85,15 @@ function put(path: string, text: string, mode = 0o644): void {
   chmodSync(path, mode)
 }
 
-function git(...args: string[]): string {
-  const id = ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false']
-  const r = spawnSync('git', [...id, ...args], { cwd: repo, encoding: 'utf8' })
+const GIT_ID = ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false']
+/** The base commit every case starts from: copied per case, never changed after the setup below. */
+const baseRepo = join(tmp, 'base-repo')
+function baseGit(...args: string[]): string {
+  const r = spawnSync('git', [...GIT_ID, ...args], { cwd: baseRepo, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout.trim()
 }
 
-const repo = join(tmp, 'repo')
 const PG_IMAGES = 'postgres:16-alpine node:24-bookworm-slim'
 const MYSQL_IMAGES = 'mariadb:11.4 mysql:8.4.2'
 /** A tagged suite, run only through the node shim. */
@@ -98,28 +102,23 @@ const guest = (images: string): string =>
 const podmanGuest = (images: string): string =>
   guest(images).replace('\n */', '\n * @landing-requires-podman\n */')
 const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
-put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
-put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
-put(join(repo, FIDELITY_SUITE), '// run only through the node shim\n')
-put(join(repo, POOL_SUITE), '// run only through the node shim\n')
-put(join(repo, 'worker/a.txt'), 'a\n')
+put(join(baseRepo, WARM_SUITE), tagged(PG_IMAGES))
+put(join(baseRepo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
+put(join(baseRepo, FIDELITY_SUITE), '// run only through the node shim\n')
+put(join(baseRepo, POOL_SUITE), '// run only through the node shim\n')
+put(join(baseRepo, 'worker/a.txt'), 'a\n')
 put(
-  join(repo, 'scripts/worker-source-hash.sh'),
+  join(baseRepo, 'scripts/worker-source-hash.sh'),
   `[[ "$1" == --print-hash ]] && exec git rev-parse HEAD:worker
 echo "build $*" >>"$CALLS"
 exit "\${BUILD_RC:-0}"
 `,
 )
-git('init', '-q')
-git('add', '-A')
-git('commit', '-qm', 'base')
-const base = git('rev-parse', 'HEAD')
-const workerHash = git('rev-parse', 'HEAD:worker')
-
-const calls = join(tmp, 'calls.log')
-const scriptDir = join(tmp, 'scripts')
-put(join(scriptDir, 'lib/prefer-mise-node.sh'), 'prefer_mise_node() { :; }\n')
-put(join(scriptDir, 'lib/merge-docker-suite.mts'), RUNNER_STUB)
+baseGit('init', '-q')
+baseGit('add', '-A')
+baseGit('commit', '-qm', 'base')
+const base = baseGit('rev-parse', 'HEAD')
+const workerHash = baseGit('rev-parse', 'HEAD:worker')
 
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
@@ -198,33 +197,53 @@ const HOST: Host = {
   fidelityRc: 0,
 }
 
-/** Commit a change to `files` on top of `base` (dropping `removed`) and run the real function over that range. */
-function gate(
-  files: readonly string[],
-  host: Partial<Host> = {},
-  removed: readonly string[] = [],
-  added: Readonly<Record<string, string>> = {},
-  from = base,
-) {
-  const h = { ...HOST, ...host }
-  git('checkout', '-q', '--detach', from)
-  for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
-  for (const file of files) put(join(repo, file), 'changed\n')
-  for (const file of removed) rmSync(join(repo, file))
-  git('add', '-A')
-  git('commit', '-qm', 'tip')
-  const tip = git('rev-parse', 'HEAD')
-  writeFileSync(calls, '')
-  // The caller's shell options and call shape in merge-stream.sh.
-  const script = `set -euo pipefail
+/** One case's own repo (at the base commit), script dir, HOME and call log, and the runs over them. */
+function newCase(t: TestContext) {
+  const home = mkdtempSync(join(tmp, 'case-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const repo = join(home, 'repo')
+  cpSync(baseRepo, repo, { recursive: true })
+  const calls = join(home, 'calls.log')
+  const scriptDir = join(home, 'scripts')
+  const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
+  put(join(scriptDir, 'lib/prefer-mise-node.sh'), 'prefer_mise_node() { :; }\n')
+  put(runner, RUNNER_STUB)
+
+  /** `spawnSync` without blocking the cases beside this one; never from inside `repo`, which each command is told. */
+  const exec = (cmd: string, args: readonly string[], env: NodeJS.ProcessEnv) =>
+    spawnAsync(t, cmd, args, { cwd: process.cwd(), env, signal: t.signal })
+
+  async function git(...args: string[]): Promise<string> {
+    const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], process.env)
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+
+  /** Commit a change to `files` on top of `base` (dropping `removed`) and run the real function over that range. */
+  async function gate(
+    files: readonly string[],
+    host: Partial<Host> = {},
+    removed: readonly string[] = [],
+    added: Readonly<Record<string, string>> = {},
+    from = base,
+  ) {
+    const h = { ...HOST, ...host }
+    await git('checkout', '-q', '--detach', from)
+    for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
+    for (const file of files) put(join(repo, file), 'changed\n')
+    for (const file of removed) rmSync(join(repo, file))
+    await git('add', '-A')
+    await git('commit', '-qm', 'tip')
+    const tip = await git('rev-parse', 'HEAD')
+    writeFileSync(calls, '')
+    // The caller's shell options and call shape in merge-stream.sh.
+    const script = `set -euo pipefail
 text="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
 eval "\${text//$DEV_KVM/$KVM}"
 rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" || rc=$?
 echo "rc=$rc"
 (( rc == 0 )) || echo "failed=\${DOCKER_FAILED_SUITES[*]}"`
-  const r = spawnSync(join(tools, 'bash'), ['-c', script], {
-    encoding: 'utf8',
-    env: {
+    const r = await exec(join(tools, 'bash'), ['-c', script], {
       PATH: [
         ...(h.docker === 'absent' ? [] : [dockerBin]),
         ...(h.podman === 'absent' ? [] : [podmanBin]),
@@ -247,94 +266,101 @@ echo "rc=$rc"
       MYSQL_RC: String(h.mysqlRc),
       POOL_RC: String(h.poolRc),
       FIDELITY_RC: String(h.fidelityRc),
-    },
-  })
-  const log = readFileSync(calls, 'utf8').split('\n').filter(Boolean)
-  return {
-    rc: Number(/^rc=(\d+)$/m.exec(r.stdout)?.[1] ?? -1),
-    failed: /^failed=(.*)$/m.exec(r.stdout)?.[1],
-    err: `${r.stdout}${r.stderr}`,
-    calls: log,
-    suites: log.filter(line => line.startsWith('node ')),
+    })
+    const log = readFileSync(calls, 'utf8').split('\n').filter(Boolean)
+    return {
+      rc: Number(/^rc=(\d+)$/m.exec(r.stdout)?.[1] ?? -1),
+      failed: /^failed=(.*)$/m.exec(r.stdout)?.[1],
+      err: `${r.stdout}${r.stderr}`,
+      calls: log,
+      suites: log.filter(line => line.startsWith('node ')),
+    }
   }
+
+  return { home, repo, calls, runner, exec, git, gate }
 }
 
-for (const file of WARM_FILES) {
-  test(`${file} runs both isolation suites, and their exit codes are the verdict`, () => {
-    const pass = gate([file])
-    assert.equal(pass.rc, 0, pass.err)
-    assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
-    for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
-      const fail = gate([file], failing)
-      assert.equal(fail.rc, 1, fail.err)
-      assert.deepEqual(fail.suites.toSorted(), WARM_RUNS)
-    }
-  })
-}
-
-test('one suite failing outranks the other giving no verdict; no verdict alone is 75', () => {
-  for (const [warmRc, mysqlRc, rc, failed] of [
-    [75, 1, 1, MYSQL_SUITE],
-    [1, 75, 1, WARM_SUITE],
-    [75, 0, 75, ''],
-    [0, 75, 75, ''],
-  ] as const) {
-    const got = gate([WARM_FILES[0]!], { warmRc, mysqlRc })
-    assert.deepEqual([got.rc, got.failed], [rc, failed], got.err)
+describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
+  for (const file of WARM_FILES) {
+    test(`${file} runs both isolation suites, and their exit codes are the verdict`, async t => {
+      const { gate } = newCase(t)
+      const pass = await gate([file])
+      assert.equal(pass.rc, 0, pass.err)
+      assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
+      for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
+        const fail = await gate([file], failing)
+        assert.equal(fail.rc, 1, fail.err)
+        assert.deepEqual(fail.suites.toSorted(), WARM_RUNS)
+      }
+    })
   }
-})
 
-for (const docker of ['down', 'absent'] as const) {
-  test(`docker ${docker}: every suite runs on a pool node, whose exit is the verdict and never a skip`, () => {
-    const at = `${join(scriptDir, 'lib/merge-docker-suite.mts')} --root ${repo}`
-    const handed = (runs: readonly string[], suites: readonly (readonly [string, string])[]) => {
-      assert.equal(runs.length, suites.length, runs.join('\n'))
-      for (const [k, [images, suite]] of suites.entries())
-        assert.ok(runs[k]?.endsWith(` ${at} --images ${images} --test ${suite}`), runs[k])
-    }
-    const resets = [
-      [MYSQL_IMAGES, MYSQL_SUITE],
-      [PG_IMAGES, WARM_SUITE],
-    ] as const
-    const boundary = ['kovo-worker:tree', FIDELITY_SUITE] as const
-    for (const warmRc of [0, 1, 75]) {
-      const got = gate(WARM_FILES, { docker, warmRc })
-      assert.equal(got.rc, warmRc, got.err)
-      handed(got.suites.slice(0, 2).toSorted(), resets)
-      handed(got.suites.slice(2), warmRc === 0 ? [boundary] : [])
-      for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
-    }
-    for (const fidelityRc of [0, 1, 75]) {
-      const got = gate([`${LAB}/other.ts`], { docker, fidelityRc })
-      assert.equal(got.rc, fidelityRc, got.err)
-      handed(got.suites, [boundary])
+  test('one suite failing outranks the other giving no verdict; no verdict alone is 75', async t => {
+    const { gate } = newCase(t)
+    for (const [warmRc, mysqlRc, rc, failed] of [
+      [75, 1, 1, MYSQL_SUITE],
+      [1, 75, 1, WARM_SUITE],
+      [75, 0, 75, ''],
+      [0, 75, 75, ''],
+    ] as const) {
+      const got = await gate([WARM_FILES[0]!], { warmRc, mysqlRc })
+      assert.deepEqual([got.rc, got.failed], [rc, failed], got.err)
     }
   })
-}
 
-test('no Docker daemon and no pool runner beside the script: no verdict (75)', () => {
-  const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
-  rmSync(runner)
-  const got = gate(WARM_FILES, { docker: 'absent' })
-  put(runner, RUNNER_STUB)
-  assert.equal(got.rc, 75, got.err)
-  assert.deepEqual(got.suites, [])
-})
+  for (const docker of ['down', 'absent'] as const) {
+    test(`docker ${docker}: every suite runs on a pool node, whose exit is the verdict and never a skip`, async t => {
+      const { repo, runner, gate } = newCase(t)
+      const at = `${runner} --root ${repo}`
+      const handed = (runs: readonly string[], suites: readonly (readonly [string, string])[]) => {
+        assert.equal(runs.length, suites.length, runs.join('\n'))
+        for (const [k, [images, suite]] of suites.entries())
+          assert.ok(runs[k]?.endsWith(` ${at} --images ${images} --test ${suite}`), runs[k])
+      }
+      const resets = [
+        [MYSQL_IMAGES, MYSQL_SUITE],
+        [PG_IMAGES, WARM_SUITE],
+      ] as const
+      const boundary = ['kovo-worker:tree', FIDELITY_SUITE] as const
+      for (const warmRc of [0, 1, 75]) {
+        const got = await gate(WARM_FILES, { docker, warmRc })
+        assert.equal(got.rc, warmRc, got.err)
+        handed(got.suites.slice(0, 2).toSorted(), resets)
+        handed(got.suites.slice(2), warmRc === 0 ? [boundary] : [])
+        for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
+      }
+      for (const fidelityRc of [0, 1, 75]) {
+        const got = await gate([`${LAB}/other.ts`], { docker, fidelityRc })
+        assert.equal(got.rc, fidelityRc, got.err)
+        handed(got.suites, [boundary])
+      }
+    })
+  }
 
-test('the pool runner reads the suite exit; a missing daemon or image is no verdict, never a pass or a failure', () => {
-  const run = (host: Partial<Host>, images = 'postgres:16-alpine node:24-bookworm-slim') => {
-    const h = { ...HOST, ...host }
-    writeFileSync(calls, '')
-    const r = spawnSync(
-      process.execPath,
-      [SUITE_RUNNER, '--root', repo, '--images', images, '--test', WARM_SUITE],
-      {
-        encoding: 'utf8',
-        env: {
+  test('no Docker daemon and no pool runner beside the script: no verdict (75)', async t => {
+    const { runner, gate } = newCase(t)
+    rmSync(runner)
+    const got = await gate(WARM_FILES, { docker: 'absent' })
+    assert.equal(got.rc, 75, got.err)
+    assert.deepEqual(got.suites, [])
+  })
+
+  test('the pool runner reads the suite exit; a missing daemon or image is no verdict, never a pass or a failure', async t => {
+    const { home, repo, calls, exec } = newCase(t)
+    const run = async (
+      host: Partial<Host>,
+      images = 'postgres:16-alpine node:24-bookworm-slim',
+    ) => {
+      const h = { ...HOST, ...host }
+      writeFileSync(calls, '')
+      const r = await exec(
+        process.execPath,
+        [SUITE_RUNNER, '--root', repo, '--images', images, '--test', WARM_SUITE],
+        {
           ...process.env,
           PATH: `${h.docker === 'absent' ? '' : `${dockerBin}${delimiter}`}${tools}`,
-          HOME: tmp,
-          KOVO_STATE_DIR: join(tmp, 'state'),
+          HOME: home,
+          KOVO_STATE_DIR: join(home, 'state'),
           KOVO_POOL_OFF: '1',
           NODE_TEST_CONTEXT: 'child-v8',
           CALLS: calls,
@@ -353,365 +379,395 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
           ].join('\n'),
           FIDELITY_RC: '0',
         },
-      },
-    )
+      )
+      const suites = readFileSync(calls, 'utf8')
+        .split('\n')
+        .filter(l => l.startsWith('node '))
+      return { rc: r.status, suites, err: r.stderr }
+    }
+    for (const warmRc of [0, 1]) {
+      const got = await run({ warmRc })
+      assert.equal(got.rc, warmRc, got.err)
+      assert.deepEqual(got.suites, [WARM_RUN])
+      const report = got.err.split('\n').find(l => l.startsWith('merge-docker-suite: '))
+      if (warmRc === 0) assert.equal(report, undefined)
+      else
+        assert.match(
+          report ?? '',
+          /: the suite exited 1: .*✖ b \(3ms\)\|  Error: the cause(?! *\| *at )/,
+        )
+    }
+    for (const [host, why] of [
+      [{ docker: 'down' }, /no Docker daemon/],
+      [{ docker: 'absent' }, /no Docker daemon/],
+      [{ engines: 'missing' }, /image postgres:16-alpine is missing/],
+    ] as const) {
+      const got = await run(host)
+      assert.equal(got.rc, 75, got.err)
+      assert.deepEqual(got.suites, [])
+      assert.match(got.err, why)
+    }
+  })
+
+  test('the pool runner requires KVM of a suite tagged for it, and a node without it is no verdict', async t => {
+    const { home, repo, calls, git, exec } = newCase(t)
+    const usable = (() => {
+      try {
+        accessSync('/dev/kvm', constants.R_OK | constants.W_OK)
+        return true
+      } catch {
+        return false
+      }
+    })()
+    const suite = 'tests/guest-docker.test.ts'
+    await git('checkout', '-q', '--detach', base)
+    put(join(repo, suite), guest('postgres:16-alpine'))
+    await git('add', '-A')
+    await git('commit', '-qm', 'a suite that boots guests')
+    writeFileSync(calls, '')
+    const argv = [
+      '--root',
+      repo,
+      '--images',
+      'postgres:16-alpine',
+      '--require-kvm',
+      '--test',
+      suite,
+    ]
+    const env = {
+      ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8', KOVO_REQUIRE_KVM_TESTS: undefined },
+      PATH: `${dockerBin}${delimiter}${tools}`,
+      ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+      ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0' },
+    }
+    const r = await exec(process.execPath, [SUITE_RUNNER, ...argv], env)
     const suites = readFileSync(calls, 'utf8')
       .split('\n')
       .filter(l => l.startsWith('node '))
-    return { rc: r.status, suites, err: r.stderr }
-  }
-  for (const warmRc of [0, 1]) {
-    const got = run({ warmRc })
-    assert.equal(got.rc, warmRc, got.err)
-    assert.deepEqual(got.suites, [WARM_RUN])
-    const report = got.err.split('\n').find(l => l.startsWith('merge-docker-suite: '))
-    if (warmRc === 0) assert.equal(report, undefined)
-    else
-      assert.match(
-        report ?? '',
-        /: the suite exited 1: .*✖ b \(3ms\)\|  Error: the cause(?! *\| *at )/,
-      )
-  }
-  for (const [host, why] of [
-    [{ docker: 'down' }, /no Docker daemon/],
-    [{ docker: 'absent' }, /no Docker daemon/],
-    [{ engines: 'missing' }, /image postgres:16-alpine is missing/],
-  ] as const) {
-    const got = run(host)
-    assert.equal(got.rc, 75, got.err)
-    assert.deepEqual(got.suites, [])
-    assert.match(got.err, why)
-  }
-})
+    assert.equal(r.status, usable ? 0 : 75, r.stderr)
+    assert.deepEqual(suites, usable ? [`node require=1 context=unset --test ${suite} kvm=1`] : [])
+    if (!usable) assert.match(r.stderr, /no usable \/dev\/kvm/)
+  })
 
-test('the pool runner requires KVM of a suite tagged for it, and a node without it is no verdict', () => {
-  const usable = (() => {
-    try {
-      accessSync('/dev/kvm', constants.R_OK | constants.W_OK)
-      return true
-    } catch {
-      return false
+  test("the tree's worker image is the node's own when fresh, else one built under its own tag; no image is 75", async t => {
+    const { home, repo, calls, git, exec } = newCase(t)
+    const own = `kovo-worker:src-${workerHash.slice(0, 12)}`
+    const run = async (image: Host['image'], buildRc = 0) => {
+      writeFileSync(calls, '')
+      const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+      const env = {
+        ...process.env,
+        PATH: `${dockerBin}${delimiter}${tools}`,
+        ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+        ...{
+          INFO_RC: '0',
+          IMAGE: image,
+          WARM_RC: '0',
+          FIDELITY_RC: '0',
+          BUILD_RC: String(buildRc),
+        },
+      }
+      const r = await exec(process.execPath, [SUITE_RUNNER, ...argv], env)
+      const log = readFileSync(calls, 'utf8').split('\n')
+      return { rc: r.status, err: r.stderr, log: log.filter(l => /^(?:build|node) /.test(l)) }
     }
-  })()
-  const suite = 'tests/guest-docker.test.ts'
-  git('checkout', '-q', '--detach', base)
-  put(join(repo, suite), guest('postgres:16-alpine'))
-  git('add', '-A')
-  git('commit', '-qm', 'a suite that boots guests')
-  writeFileSync(calls, '')
-  const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-kvm', '--test', suite]
-  const env = {
-    ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8', KOVO_REQUIRE_KVM_TESTS: undefined },
-    PATH: `${dockerBin}${delimiter}${tools}`,
-    ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
-    ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0' },
-  }
-  const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
-  const suites = readFileSync(calls, 'utf8')
-    .split('\n')
-    .filter(l => l.startsWith('node '))
-  assert.equal(r.status, usable ? 0 : 75, r.stderr)
-  assert.deepEqual(suites, usable ? [`node require=1 context=unset --test ${suite} kvm=1`] : [])
-  if (!usable) assert.match(r.stderr, /no usable \/dev\/kvm/)
-})
+    await git('checkout', '-q', '--detach', base)
+    const suite = `node require=1 context=unset --test ${FIDELITY_SUITE} image=`
+    const fresh = await run('fresh')
+    assert.equal(fresh.rc, 0, fresh.err)
+    assert.deepEqual(fresh.log, [`${suite}kovo-worker:v4`])
+    const stale = await run('stale')
+    assert.equal(stale.rc, 0, stale.err)
+    assert.deepEqual(stale.log, [`build --tag ${own}`, `${suite}${own}`])
+    const broken = await run('stale', 1)
+    assert.equal(broken.rc, 75, broken.err)
+    assert.deepEqual(broken.log, [`build --tag ${own}`])
+    assert.match(broken.err, /no worker image of this tree/)
+  })
 
-test("the tree's worker image is the node's own when fresh, else one built under its own tag; no image is 75", () => {
-  const own = `kovo-worker:src-${workerHash.slice(0, 12)}`
-  const run = (image: Host['image'], buildRc = 0) => {
-    writeFileSync(calls, '')
-    const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
-    const env = {
-      ...process.env,
-      PATH: `${dockerBin}${delimiter}${tools}`,
-      ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
-      ...{ INFO_RC: '0', IMAGE: image, WARM_RC: '0', FIDELITY_RC: '0', BUILD_RC: String(buildRc) },
+  test("another tree's image goes only when no suite on the node may be about to start it", async t => {
+    const { home, repo, calls, git, exec } = newCase(t)
+    const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
+    const removals = async (under: readonly string[]) => {
+      writeFileSync(calls, '')
+      const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+      const env = {
+        ...process.env,
+        PATH: `${dockerBin}${delimiter}${tools}`,
+        ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+        ...{ INFO_RC: '0', IMAGE: 'fresh', FIDELITY_RC: '0' },
+        BUILT: `kovo-worker:v4 ${own} ${other}`,
+      }
+      const [cmd, ...args] = [...under, process.execPath, SUITE_RUNNER, ...argv]
+      const r = await exec(cmd!, args, env)
+      assert.equal(r.status, 0, r.stderr)
+      const log = readFileSync(calls, 'utf8').split('\n')
+      return log.filter(l => l.startsWith('docker image rm'))
     }
-    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
-    const log = readFileSync(calls, 'utf8').split('\n')
-    return { rc: r.status, err: r.stderr, log: log.filter(l => /^(?:build|node) /.test(l)) }
-  }
-  git('checkout', '-q', '--detach', base)
-  const suite = `node require=1 context=unset --test ${FIDELITY_SUITE} image=`
-  const fresh = run('fresh')
-  assert.equal(fresh.rc, 0, fresh.err)
-  assert.deepEqual(fresh.log, [`${suite}kovo-worker:v4`])
-  const stale = run('stale')
-  assert.equal(stale.rc, 0, stale.err)
-  assert.deepEqual(stale.log, [`build --tag ${own}`, `${suite}${own}`])
-  const broken = run('stale', 1)
-  assert.equal(broken.rc, 75, broken.err)
-  assert.deepEqual(broken.log, [`build --tag ${own}`])
-  assert.match(broken.err, /no worker image of this tree/)
-})
+    await git('checkout', '-q', '--detach', base)
+    // A suite of another landing holds the lock from the choice of its image to its end.
+    const lock = join(home, '.cache/kovo/worker-src-images.lock')
+    mkdirSync(dirname(lock), { recursive: true })
+    assert.deepEqual(await removals(['flock', '--shared', lock]), [])
+    assert.deepEqual(await removals([]), [`docker image rm ${other}`])
+  })
 
-test("another tree's image goes only when no suite on the node may be about to start it", () => {
-  const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
-  const removals = (under: readonly string[]) => {
-    writeFileSync(calls, '')
-    const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
-    const env = {
-      ...process.env,
-      PATH: `${dockerBin}${delimiter}${tools}`,
-      ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
-      ...{ INFO_RC: '0', IMAGE: 'fresh', FIDELITY_RC: '0' },
-      BUILT: `kovo-worker:v4 ${own} ${other}`,
-    }
-    const [cmd, ...args] = [...under, process.execPath, SUITE_RUNNER, ...argv]
-    const r = spawnSync(cmd!, args, { encoding: 'utf8', env })
-    assert.equal(r.status, 0, r.stderr)
-    const log = readFileSync(calls, 'utf8').split('\n')
-    return log.filter(l => l.startsWith('docker image rm'))
-  }
-  git('checkout', '-q', '--detach', base)
-  // A suite of another landing holds the lock from the choice of its image to its end.
-  const lock = join(tmp, '.cache/kovo/worker-src-images.lock')
-  mkdirSync(dirname(lock), { recursive: true })
-  assert.deepEqual(removals(['flock', '--shared', lock]), [])
-  assert.deepEqual(removals([]), [`docker image rm ${other}`])
-})
+  const GUEST_SUITE = 'tests/guest-clone-docker.test.ts'
 
-const GUEST_SUITE = 'tests/guest-clone-docker.test.ts'
-const RUNNER = join(scriptDir, 'lib/merge-docker-suite.mts')
-
-test('a suite tagged for KVM is told to require it here, and goes to a pool node when this host has none', () => {
-  const added = { [GUEST_SUITE]: guest('postgres:16-alpine') }
-  const here = gate([WARM_FILES[0]!], {}, [], added)
-  assert.equal(here.rc, 0, here.err)
-  assert.deepEqual(
-    here.suites.toSorted(),
-    [`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`, ...WARM_RUNS].toSorted(),
-  )
-  for (const fidelityRc of [0, 1, 75]) {
-    const away = gate([WARM_FILES[0]!], { kvm: 'absent', fidelityRc }, [], added)
-    assert.equal(away.rc, fidelityRc, away.err)
-    const [handed, ...others] = away.suites.toSorted((a, b) =>
-      a.includes(RUNNER) ? -1 : b.includes(RUNNER) ? 1 : 0,
+  test('a suite tagged for KVM is told to require it here, and goes to a pool node when this host has none', async t => {
+    const { repo, runner, gate } = newCase(t)
+    const added = { [GUEST_SUITE]: guest('postgres:16-alpine') }
+    const here = await gate([WARM_FILES[0]!], {}, [], added)
+    assert.equal(here.rc, 0, here.err)
+    assert.deepEqual(
+      here.suites.toSorted(),
+      [`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`, ...WARM_RUNS].toSorted(),
     )
-    const args = `--root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
-    assert.ok(handed?.endsWith(` ${RUNNER} ${args}`), away.suites.join('\n'))
-    assert.deepEqual(others.toSorted(), WARM_RUNS, 'the other suites need no KVM')
-  }
-  rmSync(RUNNER)
-  const nowhere = gate([WARM_FILES[0]!], { kvm: 'absent' }, [], added)
-  put(RUNNER, RUNNER_STUB)
-  assert.equal(nowhere.rc, 75, nowhere.err)
-  assert.match(nowhere.err, /no usable \S+ for tests\/guest-clone-docker\.test\.ts/)
-  assert.ok(!nowhere.suites.some(run => run.includes(GUEST_SUITE)), 'never a run that would skip')
-})
+    for (const fidelityRc of [0, 1, 75]) {
+      const away = await gate([WARM_FILES[0]!], { kvm: 'absent', fidelityRc }, [], added)
+      assert.equal(away.rc, fidelityRc, away.err)
+      const [handed, ...others] = away.suites.toSorted((a, b) =>
+        a.includes(runner) ? -1 : b.includes(runner) ? 1 : 0,
+      )
+      const args = `--root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
+      assert.ok(handed?.endsWith(` ${runner} ${args}`), away.suites.join('\n'))
+      assert.deepEqual(others.toSorted(), WARM_RUNS, 'the other suites need no KVM')
+    }
+    rmSync(runner)
+    const nowhere = await gate([WARM_FILES[0]!], { kvm: 'absent' }, [], added)
+    assert.equal(nowhere.rc, 75, nowhere.err)
+    assert.match(nowhere.err, /no usable \S+ for tests\/guest-clone-docker\.test\.ts/)
+    assert.ok(!nowhere.suites.some(run => run.includes(GUEST_SUITE)), 'never a run that would skip')
+  })
 
-test('a suite tagged for Podman runs here only on a usable rootless Podman, else on a pool node that must have it', () => {
-  const added = { [GUEST_SUITE]: podmanGuest('postgres:16-alpine') }
-  const here = gate([WARM_FILES[0]!], { podman: 'rootless' }, [], added)
-  assert.equal(here.rc, 0, here.err)
-  assert.ok(here.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`))
-  const args = `--root ${repo} --images postgres:16-alpine --require-kvm --require-podman --test ${GUEST_SUITE}`
-  for (const podman of ['absent', 'rootful', 'no_image'] as const) {
-    const away = gate([WARM_FILES[0]!], { podman }, [], added)
-    assert.equal(away.rc, 0, away.err)
-    const handed = away.suites.filter(run => run.includes(RUNNER))
-    assert.equal(handed.length, 1, `${podman}: ${away.suites.join('\n')}`)
-    assert.ok(handed[0]!.endsWith(` ${RUNNER} ${args}`), handed[0])
-  }
-})
+  test('a suite tagged for Podman runs here only on a usable rootless Podman, else on a pool node that must have it', async t => {
+    const { repo, runner, gate } = newCase(t)
+    const added = { [GUEST_SUITE]: podmanGuest('postgres:16-alpine') }
+    const here = await gate([WARM_FILES[0]!], { podman: 'rootless' }, [], added)
+    assert.equal(here.rc, 0, here.err)
+    assert.ok(here.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`))
+    const args = `--root ${repo} --images postgres:16-alpine --require-kvm --require-podman --test ${GUEST_SUITE}`
+    for (const podman of ['absent', 'rootful', 'no_image'] as const) {
+      const away = await gate([WARM_FILES[0]!], { podman }, [], added)
+      assert.equal(away.rc, 0, away.err)
+      const handed = away.suites.filter(run => run.includes(runner))
+      assert.equal(handed.length, 1, `${podman}: ${away.suites.join('\n')}`)
+      assert.ok(handed[0]!.endsWith(` ${runner} ${args}`), handed[0])
+    }
+  })
 
-test('the pool runner gives no verdict on a node whose Podman is absent, not rootless or lacks an image', () => {
-  git('checkout', '-q', '--detach', base)
-  const run = (podman: Host['podman']) => {
-    writeFileSync(calls, '')
-    const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-podman']
-    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv, '--test', WARM_SUITE], {
-      encoding: 'utf8',
-      env: {
+  test('the pool runner gives no verdict on a node whose Podman is absent, not rootless or lacks an image', async t => {
+    const { home, repo, calls, git, exec } = newCase(t)
+    await git('checkout', '-q', '--detach', base)
+    const run = async (podman: Host['podman']) => {
+      writeFileSync(calls, '')
+      const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-podman']
+      const r = await exec(process.execPath, [SUITE_RUNNER, ...argv, '--test', WARM_SUITE], {
         ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
         PATH: [dockerBin, ...(podman === 'absent' ? [] : [podmanBin]), tools].join(delimiter),
-        ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+        ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
         ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0', PODMAN: podman },
-      },
-    })
-    const suites = readFileSync(calls, 'utf8')
-      .split('\n')
-      .filter(l => l.startsWith('node '))
-    return { rc: r.status, suites, err: r.stderr }
-  }
-  const usable = run('rootless')
-  assert.deepEqual([usable.rc, usable.suites], [0, [WARM_RUN]], usable.err)
-  for (const [podman, why] of [
-    ['absent', /no usable rootless Podman/],
-    ['rootful', /no usable rootless Podman/],
-    ['no_image', /image postgres:16-alpine is missing from Podman/],
-  ] as const) {
-    const got = run(podman)
-    assert.deepEqual([got.rc, got.suites], [75, []], got.err)
-    assert.match(got.err, why)
-  }
-})
-
-test('a diff that drops the KVM tag of a suite still runs its guests', () => {
-  git('checkout', '-q', '--detach', base)
-  put(join(repo, GUEST_SUITE), guest('postgres:16-alpine'))
-  git('add', '-A')
-  git('commit', '-qm', 'a suite that boots guests')
-  const from = git('rev-parse', 'HEAD')
-  const got = gate([], {}, [], { [GUEST_SUITE]: tagged('postgres:16-alpine') }, from)
-  assert.equal(got.rc, 0, got.err)
-  assert.ok(
-    got.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`),
-    got.err,
-  )
-})
-
-test('a diff to a tagged suite alone runs the tagged suites; one to any other test runs none', () => {
-  const edited = gate([], {}, [], { [WARM_SUITE]: `${tagged(PG_IMAGES)}// edited\n` })
-  assert.equal(edited.rc, 0, edited.err)
-  assert.deepEqual(edited.suites.toSorted(), WARM_RUNS)
-  assert.ok(edited.err.includes(`docker resets (${WARM_SUITE})`), edited.err)
-  const other = gate(['tests/plain.test.ts'])
-  assert.deepEqual([other.rc, other.calls], [0, []], other.err)
-})
-
-test('a Docker host without an image a suite names hands that suite to a pool node, never a failure of the diff', () => {
-  const got = gate([WARM_FILES[0]!], { engines: 'missing' })
-  assert.equal(got.rc, 0, got.err)
-  assert.equal(got.suites.length, 2)
-  for (const run of got.suites) assert.ok(run.includes(` ${RUNNER} --root `), run)
-})
-
-test('a merged tree without the isolation suite fails closed', () => {
-  const got = gate([WARM_FILES[0]!], {}, [WARM_SUITE])
-  assert.equal(got.rc, 1, got.err)
-  assert.deepEqual(got.suites, [MYSQL_RUN])
-  assert.match(got.err, /lab-fork-pg-isolation-docker\.test\.ts missing from the merged tree/)
-})
-
-test('a diff cannot drop a suite by untagging it, and a new tagged suite runs without a list to edit', () => {
-  const untagged = gate([WARM_FILES[0]!, MYSQL_SUITE])
-  assert.equal(untagged.rc, 0, untagged.err)
-  assert.deepEqual(untagged.suites.toSorted(), WARM_RUNS)
-  const added = 'tests/another-engine-docker.test.ts'
-  // A test that only quotes the tag (as this file does) is no suite.
-  const quoted = "const t = '/**\\n * @landing-docker-images x\\n */'\n"
-  const more = gate([WARM_FILES[0]!], {}, [], {
-    [added]: tagged('sqlite:1'),
-    'tests/quotes-the-tag.test.ts': quoted,
-  })
-  assert.equal(more.rc, 0, more.err)
-  assert.deepEqual(
-    more.suites.toSorted(),
-    [`node require=1 context=unset --test ${added}`, ...WARM_RUNS].toSorted(),
-  )
-})
-
-test('no tagged suite at either end fails closed', () => {
-  git('checkout', '-q', '--detach', base)
-  for (const suite of [WARM_SUITE, MYSQL_SUITE]) rmSync(join(repo, suite))
-  git('commit', '-qam', 'no suites')
-  const got = gate([WARM_FILES[0]!], {}, [], {}, git('rev-parse', 'HEAD'))
-  assert.deepEqual([got.rc, got.failed], [1, ''], got.err)
-  assert.deepEqual(got.suites, [])
-  assert.match(got.err, /no test carries '@landing-docker-images '/)
-})
-
-test('a stale worker image skips only the boundary suite', () => {
-  const got = gate([WARM_FILES[0]!], { image: 'stale' })
-  assert.equal(got.rc, 0, got.err)
-  assert.deepEqual(got.suites.toSorted(), WARM_RUNS)
-})
-
-test('with a fresh worker image the boundary suite runs after the isolation suites, and either failure blocks', () => {
-  const both = gate([WARM_FILES[0]!], { image: 'fresh' })
-  assert.equal(both.rc, 0, both.err)
-  assert.deepEqual(both.suites.slice(0, 2).toSorted(), WARM_RUNS)
-  assert.deepEqual(both.suites.slice(2), [FIDELITY_RUN])
-  const warm = gate([WARM_FILES[0]!], { image: 'fresh', warmRc: 1 })
-  assert.equal(warm.rc, 1, warm.err)
-  assert.deepEqual(warm.suites.toSorted(), WARM_RUNS)
-  const fidelity = gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
-  assert.deepEqual([fidelity.rc, fidelity.failed], [1, FIDELITY_SUITE], fidelity.err)
-})
-
-for (const [file, boundary] of POOL_FILES) {
-  test(`${file} runs the attorney wipe suite in a real container, and its exit is the verdict`, () => {
-    for (const poolRc of [0, 1, 75]) {
-      const here = gate([file], { image: 'fresh', poolRc })
-      assert.equal(here.rc, poolRc, here.err)
-      if (poolRc === 1) assert.equal(here.failed, POOL_SUITE)
-      const then = boundary && poolRc === 0 ? [FIDELITY_RUN] : []
-      assert.deepEqual(here.suites, [POOL_RUN, ...then])
-      assert.ok(here.err.includes(`container pool reuse (${file})`), here.err)
+      })
+      const suites = readFileSync(calls, 'utf8')
+        .split('\n')
+        .filter(l => l.startsWith('node '))
+      return { rc: r.status, suites, err: r.stderr }
+    }
+    const usable = await run('rootless')
+    assert.deepEqual([usable.rc, usable.suites], [0, [WARM_RUN]], usable.err)
+    for (const [podman, why] of [
+      ['absent', /no usable rootless Podman/],
+      ['rootful', /no usable rootless Podman/],
+      ['no_image', /image postgres:16-alpine is missing from Podman/],
+    ] as const) {
+      const got = await run(podman)
+      assert.deepEqual([got.rc, got.suites], [75, []], got.err)
+      assert.match(got.err, why)
     }
   })
-}
 
-test('no Docker daemon, or no fresh worker image: the wipe suite runs on a pool node, never a skip', () => {
-  const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
-  const handed = ` ${runner} --root ${repo} --images kovo-worker:tree --test ${POOL_SUITE}`
+  test('a diff that drops the KVM tag of a suite still runs its guests', async t => {
+    const { repo, git, gate } = newCase(t)
+    await git('checkout', '-q', '--detach', base)
+    put(join(repo, GUEST_SUITE), guest('postgres:16-alpine'))
+    await git('add', '-A')
+    await git('commit', '-qm', 'a suite that boots guests')
+    const from = await git('rev-parse', 'HEAD')
+    const got = await gate([], {}, [], { [GUEST_SUITE]: tagged('postgres:16-alpine') }, from)
+    assert.equal(got.rc, 0, got.err)
+    assert.ok(
+      got.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`),
+      got.err,
+    )
+  })
+
+  test('a diff to a tagged suite alone runs the tagged suites; one to any other test runs none', async t => {
+    const { gate } = newCase(t)
+    const edited = await gate([], {}, [], { [WARM_SUITE]: `${tagged(PG_IMAGES)}// edited\n` })
+    assert.equal(edited.rc, 0, edited.err)
+    assert.deepEqual(edited.suites.toSorted(), WARM_RUNS)
+    assert.ok(edited.err.includes(`docker resets (${WARM_SUITE})`), edited.err)
+    const other = await gate(['tests/plain.test.ts'])
+    assert.deepEqual([other.rc, other.calls], [0, []], other.err)
+  })
+
+  test('a Docker host without an image a suite names hands that suite to a pool node, never a failure of the diff', async t => {
+    const { runner, gate } = newCase(t)
+    const got = await gate([WARM_FILES[0]!], { engines: 'missing' })
+    assert.equal(got.rc, 0, got.err)
+    assert.equal(got.suites.length, 2)
+    for (const run of got.suites) assert.ok(run.includes(` ${runner} --root `), run)
+  })
+
+  test('a merged tree without the isolation suite fails closed', async t => {
+    const { gate } = newCase(t)
+    const got = await gate([WARM_FILES[0]!], {}, [WARM_SUITE])
+    assert.equal(got.rc, 1, got.err)
+    assert.deepEqual(got.suites, [MYSQL_RUN])
+    assert.match(got.err, /lab-fork-pg-isolation-docker\.test\.ts missing from the merged tree/)
+  })
+
+  test('a diff cannot drop a suite by untagging it, and a new tagged suite runs without a list to edit', async t => {
+    const { gate } = newCase(t)
+    const untagged = await gate([WARM_FILES[0]!, MYSQL_SUITE])
+    assert.equal(untagged.rc, 0, untagged.err)
+    assert.deepEqual(untagged.suites.toSorted(), WARM_RUNS)
+    const added = 'tests/another-engine-docker.test.ts'
+    // A test that only quotes the tag (as this file does) is no suite.
+    const quoted = "const t = '/**\\n * @landing-docker-images x\\n */'\n"
+    const more = await gate([WARM_FILES[0]!], {}, [], {
+      [added]: tagged('sqlite:1'),
+      'tests/quotes-the-tag.test.ts': quoted,
+    })
+    assert.equal(more.rc, 0, more.err)
+    assert.deepEqual(
+      more.suites.toSorted(),
+      [`node require=1 context=unset --test ${added}`, ...WARM_RUNS].toSorted(),
+    )
+  })
+
+  test('no tagged suite at either end fails closed', async t => {
+    const { repo, git, gate } = newCase(t)
+    await git('checkout', '-q', '--detach', base)
+    for (const suite of [WARM_SUITE, MYSQL_SUITE]) rmSync(join(repo, suite))
+    await git('commit', '-qam', 'no suites')
+    const got = await gate([WARM_FILES[0]!], {}, [], {}, await git('rev-parse', 'HEAD'))
+    assert.deepEqual([got.rc, got.failed], [1, ''], got.err)
+    assert.deepEqual(got.suites, [])
+    assert.match(got.err, /no test carries '@landing-docker-images '/)
+  })
+
+  test('a stale worker image skips only the boundary suite', async t => {
+    const { gate } = newCase(t)
+    const got = await gate([WARM_FILES[0]!], { image: 'stale' })
+    assert.equal(got.rc, 0, got.err)
+    assert.deepEqual(got.suites.toSorted(), WARM_RUNS)
+  })
+
+  test('with a fresh worker image the boundary suite runs after the isolation suites, and either failure blocks', async t => {
+    const { gate } = newCase(t)
+    const both = await gate([WARM_FILES[0]!], { image: 'fresh' })
+    assert.equal(both.rc, 0, both.err)
+    assert.deepEqual(both.suites.slice(0, 2).toSorted(), WARM_RUNS)
+    assert.deepEqual(both.suites.slice(2), [FIDELITY_RUN])
+    const warm = await gate([WARM_FILES[0]!], { image: 'fresh', warmRc: 1 })
+    assert.equal(warm.rc, 1, warm.err)
+    assert.deepEqual(warm.suites.toSorted(), WARM_RUNS)
+    const fidelity = await gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
+    assert.deepEqual([fidelity.rc, fidelity.failed], [1, FIDELITY_SUITE], fidelity.err)
+  })
+
+  for (const [file, boundary] of POOL_FILES) {
+    test(`${file} runs the attorney wipe suite in a real container, and its exit is the verdict`, async t => {
+      const { gate } = newCase(t)
+      for (const poolRc of [0, 1, 75]) {
+        const here = await gate([file], { image: 'fresh', poolRc })
+        assert.equal(here.rc, poolRc, here.err)
+        if (poolRc === 1) assert.equal(here.failed, POOL_SUITE)
+        const then = boundary && poolRc === 0 ? [FIDELITY_RUN] : []
+        assert.deepEqual(here.suites, [POOL_RUN, ...then])
+        assert.ok(here.err.includes(`container pool reuse (${file})`), here.err)
+      }
+    })
+  }
+
   for (const host of [
     { docker: 'down' },
     { docker: 'absent' },
     { image: 'missing' },
     { image: 'stale' },
   ] as const) {
+    const on = Object.entries(host).flat().join(' ')
     for (const [file, boundary] of POOL_FILES) {
-      for (const poolRc of [0, 1, 75]) {
-        const got = gate([file], { ...host, poolRc })
-        assert.equal(got.rc, poolRc, got.err)
-        assert.ok(got.suites[0]?.endsWith(handed), got.err)
-        const andBoundary = boundary && poolRc === 0 && 'docker' in host
-        assert.equal(got.suites.length, andBoundary ? 2 : 1, got.suites.join('\n'))
-      }
+      test(`${on}: the wipe suite of ${file} runs on a pool node, never a skip`, async t => {
+        const { repo, runner, gate } = newCase(t)
+        const handed = ` ${runner} --root ${repo} --images kovo-worker:tree --test ${POOL_SUITE}`
+        for (const poolRc of [0, 1, 75]) {
+          const got = await gate([file], { ...host, poolRc })
+          assert.equal(got.rc, poolRc, got.err)
+          assert.ok(got.suites[0]?.endsWith(handed), got.err)
+          const andBoundary = boundary && poolRc === 0 && 'docker' in host
+          assert.equal(got.suites.length, andBoundary ? 2 : 1, got.suites.join('\n'))
+        }
+      })
     }
-    rmSync(runner)
-    const alone = gate([POOL_FILES[0][0]], host)
-    put(runner, RUNNER_STUB)
-    assert.equal(alone.rc, 75, alone.err)
-    assert.deepEqual(alone.suites, [])
+    test(`${on} and no pool runner beside the script: no verdict on the wipe suite (75)`, async t => {
+      const { runner, gate } = newCase(t)
+      rmSync(runner)
+      const alone = await gate([POOL_FILES[0][0]], host)
+      assert.equal(alone.rc, 75, alone.err)
+      assert.deepEqual(alone.suites, [])
+    })
   }
-})
 
-test('a merged tree without the wipe suite fails closed, wherever it would run', () => {
-  for (const docker of ['up', 'down', 'absent'] as const) {
-    const got = gate([POOL_FILES[0][0]], { docker, image: 'fresh' }, [POOL_SUITE])
-    assert.equal(got.rc, 1, got.err)
-    assert.deepEqual(got.suites, [])
-    assert.match(got.err, /attorney-sandbox-wipe-docker\.test\.ts missing from the merged tree/)
-  }
-})
+  test('a merged tree without the wipe suite fails closed, wherever it would run', async t => {
+    const { gate } = newCase(t)
+    for (const docker of ['up', 'down', 'absent'] as const) {
+      const got = await gate([POOL_FILES[0][0]], { docker, image: 'fresh' }, [POOL_SUITE])
+      assert.equal(got.rc, 1, got.err)
+      assert.deepEqual(got.suites, [])
+      assert.match(got.err, /attorney-sandbox-wipe-docker\.test\.ts missing from the merged tree/)
+    }
+  })
 
-test('an unrelated diff calls neither docker nor node', () => {
-  const got = gate(['docs/notes.md', `docs/${WARM_FILES[0]}`, `docs/${POOL_FILES[0][0]}`])
-  assert.equal(got.rc, 0, got.err)
-  assert.deepEqual(got.calls, [])
-})
+  test('an unrelated diff calls neither docker nor node', async t => {
+    const { gate } = newCase(t)
+    const got = await gate(['docs/notes.md', `docs/${WARM_FILES[0]}`, `docs/${POOL_FILES[0][0]}`])
+    assert.equal(got.rc, 0, got.err)
+    assert.deepEqual(got.calls, [])
+  })
 
-test('another lab runtime file runs the boundary suite alone', () => {
-  const fresh = gate([`${LAB}/other.ts`], { image: 'fresh' })
-  assert.equal(fresh.rc, 0, fresh.err)
-  assert.deepEqual(fresh.suites, [FIDELITY_RUN])
-})
+  test('another lab runtime file runs the boundary suite alone', async t => {
+    const { gate } = newCase(t)
+    const fresh = await gate([`${LAB}/other.ts`], { image: 'fresh' })
+    assert.equal(fresh.rc, 0, fresh.err)
+    assert.deepEqual(fresh.suites, [FIDELITY_RUN])
+  })
 
-test('every gated path exists, and the real isolation suites carry the tag with each image they start', () => {
-  const root = resolve(import.meta.dirname, '..')
-  for (const file of WARM_FILES) assert.ok(existsSync(join(root, file)), file)
-  for (const [suite, images] of [
-    [WARM_SUITE, PG_IMAGES],
-    [MYSQL_SUITE, MYSQL_IMAGES],
-  ] as const) {
-    const [header = ''] = readFileSync(join(root, suite), 'utf8').split('\n */\n', 1)
-    assert.ok(header.endsWith(`\n * @landing-docker-images ${images}`), suite)
-  }
-  // Every tagged suite with cases that only a KVM host can run says so.
-  const podmanSuites: string[] = []
-  for (const suite of readdirSync(join(root, 'tests')).filter(f => f.endsWith('.test.ts'))) {
-    const text = readFileSync(join(root, 'tests', suite), 'utf8')
-    const [header = ''] = text.split('\n */\n', 1)
-    if (!/^ \* @landing-docker-images /m.test(header)) continue
-    if (header.includes('KOVO_REQUIRE_KVM_TESTS'))
-      assert.match(header, /^ \* @landing-requires-kvm$/m, suite)
-    // One that says it runs on the host's own rootless Podman, or spawns `podman` itself, needs a node that has it.
-    const spawnsPodman = /\(\s*(?:\w+,\s*)?'podman',/.test(text)
-    if (spawnsPodman || header.includes("host's own rootless Podman"))
-      assert.match(header, /^ \* @landing-requires-podman$/m, suite)
-    if (spawnsPodman) podmanSuites.push(suite)
-  }
-  assert.ok(podmanSuites.length > 0, 'the Podman route serves a real suite')
+  test('every gated path exists, and the real isolation suites carry the tag with each image they start', () => {
+    const root = resolve(import.meta.dirname, '..')
+    for (const file of WARM_FILES) assert.ok(existsSync(join(root, file)), file)
+    for (const [suite, images] of [
+      [WARM_SUITE, PG_IMAGES],
+      [MYSQL_SUITE, MYSQL_IMAGES],
+    ] as const) {
+      const [header = ''] = readFileSync(join(root, suite), 'utf8').split('\n */\n', 1)
+      assert.ok(header.endsWith(`\n * @landing-docker-images ${images}`), suite)
+    }
+    // Every tagged suite with cases that only a KVM host can run says so.
+    const podmanSuites: string[] = []
+    for (const suite of readdirSync(join(root, 'tests')).filter(f => f.endsWith('.test.ts'))) {
+      const text = readFileSync(join(root, 'tests', suite), 'utf8')
+      const [header = ''] = text.split('\n */\n', 1)
+      if (!/^ \* @landing-docker-images /m.test(header)) continue
+      if (header.includes('KOVO_REQUIRE_KVM_TESTS'))
+        assert.match(header, /^ \* @landing-requires-kvm$/m, suite)
+      // One that says it runs on the host's own rootless Podman, or spawns `podman` itself, needs a node that has it.
+      const spawnsPodman = /\(\s*(?:\w+,\s*)?'podman',/.test(text)
+      if (spawnsPodman || header.includes("host's own rootless Podman"))
+        assert.match(header, /^ \* @landing-requires-podman$/m, suite)
+      if (spawnsPodman) podmanSuites.push(suite)
+    }
+    assert.ok(podmanSuites.length > 0, 'the Podman route serves a real suite')
+  })
 })
