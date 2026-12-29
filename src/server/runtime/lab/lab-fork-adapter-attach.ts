@@ -346,6 +346,7 @@ export class AttachLabForks {
       env: template.env,
       extraEnv: {},
       forkUser,
+      primaryUser: template.user,
       mounts: template.mounts,
       networkName: network,
       otherNetworks: template.networks.filter(n => n !== network),

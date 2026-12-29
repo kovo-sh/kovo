@@ -302,6 +302,7 @@ test('the pod starts a backend of the primary after the app and before the app i
     },
     target: {
       ...{ image: 'app:1', env: {}, extraEnv: {}, forkUser: '1000:1000', mounts: [] },
+      primaryUser: { kind: 'non_root', user: '1000:1000' },
       ...{ primary: { id: FRONT.id, name: FRONT.name }, internalPort: 3000 },
       ...{ healthPath: '/', healthTimeoutMs: 4_000 },
       originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
@@ -442,7 +443,10 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
   const outcome = await freezeOpaqueSiblings(io, {
     ...{ runId, siblings: freezable, networkName: network, helperImage: IMAGE, signal },
     ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), sentinel: undefined },
-    app: { id: primary.id, user: '1000:1000', mounts: [] },
+    app: {
+      ...{ id: primary.id, user: '1000:1000', mounts: [] },
+      primaryUser: { kind: 'non_root', user: '1000:1000' },
+    },
   })
   if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
   const { siblings, held } = outcome.s0

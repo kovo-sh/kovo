@@ -14,6 +14,7 @@
  *     fixed subpath of a fresh volume, which the fork then mounts by `volume-subpath` ({@link mountCloneValue}). The
  *     fork user owns that copy whoever owns the source, and its helper image is the caller's (never the primary's, which
  *     may ship no `cp` and seeds a fresh volume with its own, possibly root, ownership).
+ *     Where that user may not read a named volume of a root primary, `lab-volume-tar-stream.ts` copies it instead.
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
@@ -214,6 +215,21 @@ function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): bool
       (isLabUniverseScratchFile(path) || tolerable.includes(posix.normalize(path)))
     )
   })
+}
+
+const CP_SOURCE_DENIED =
+  // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source entry it may not read (EACCES)
+  /^cp: (?:cannot|can't) (?:access|stat|open) '\/kovo-baseline[^']*'(?: for reading)?: Permission denied\r?$/
+
+/** Whether a mount clone failed because its user may not read an entry of the source. */
+export function isCloneSourceDenied(err: unknown): boolean {
+  if (!(err instanceof LabVolumeCloneError)) return false
+  const { cause } = err
+  return (
+    cause instanceof EngineArgvExitError &&
+    cause.exitCode === CP_PARTIAL_EXIT_CODE &&
+    cause.stderr.split('\n').some(line => CP_SOURCE_DENIED.test(line))
+  )
 }
 
 /** The {@link CLONE_SCRIPT} arguments that install `content`, and the journals that may vanish because it drops them. */

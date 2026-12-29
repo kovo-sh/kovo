@@ -33,6 +33,7 @@ import type {
   AttachForkVolumeMount,
   AttachMount,
   ForkOwnMount,
+  PrimaryUser,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
 import { frozenMountOf } from './lab-fork-app-mounts.ts'
@@ -207,6 +208,7 @@ export interface ForkTarget {
   readonly env: Readonly<Record<string, string>>
   readonly extraEnv: Readonly<Record<string, string>>
   readonly forkUser: string
+  readonly primaryUser: PrimaryUser
   readonly mounts: readonly AttachMount[]
   /** The network whose names the fork bridge mirrors, and the primary's others (none of them mirrored). */
   readonly networkName: string
@@ -498,7 +500,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       freezeOpaqueS0(metered, {
         ...{ runId, primary: target.primary, forkUser: target.forkUser, signal },
         ...{ mounts: admission.primaryMounts, siblings: plan.siblings },
-        ...{ networkName: target.networkName, mountCache: this.#mountCache },
+        ...{ primaryUser: target.primaryUser, networkName: target.networkName, mountCache: this.#mountCache },
         sentinel: this.#deps.fsSentinelFor(runId),
         helperImage: relayImageOf(this.#deps.relayImage),
       }),

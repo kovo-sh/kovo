@@ -23,7 +23,7 @@ import { resumeContainer } from '../sandbox/container-supervisor-artifact-helper
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
-import type { AttachForkVolumeClone, AttachMount } from './lab-attach-fork-launch.ts'
+import type { AttachForkVolumeClone, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { containerLaunchSpec, forkUserOf } from './lab-attach-fork-template.ts'
 import type { ContainerLaunchSpec } from './lab-attach-fork-template.ts'
 import type { LabCgroupUnmappedReason } from './lab-cgroup-resolver.ts'
@@ -163,6 +163,7 @@ export interface FreezeInput {
   readonly app: {
     readonly id: string
     readonly user: string
+    readonly primaryUser: PrimaryUser
     readonly mounts: readonly AttachMount[]
   }
   /** The run's armed sentinel: its binds are the host's own, so they refuse no sibling and no clone holds them. */
@@ -556,7 +557,7 @@ async function copyPaused(
 ): Promise<Omit<FrozenCut, 'pausedMs'>> {
   const { runId, signal, app, helperImage: imageName } = input
   const context = 'lab opaque sibling freeze'
-  const owned = { runId, user: app.user, imageName }
+  const owned = { runId, user: app.user, primaryUser: app.primaryUser, imageName }
   const mounts = app.mounts.map(mount => copyAppMount(io, owned, mount, held.volumes, signal))
   const sources = [...volumes, ...binds]
   const copies = sources.map(async s => [s.key, await copySource(io, input, s, held)] as const)

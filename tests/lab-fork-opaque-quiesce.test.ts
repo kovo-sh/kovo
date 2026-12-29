@@ -42,7 +42,7 @@ import type {
   FreezeOutcome,
   OpaqueS0,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
-import { volumeReaderArgv } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   ContainerSupervisor,
@@ -102,7 +102,11 @@ function isOneInstant(slots: readonly number[]): boolean {
 }
 
 /** An app with nothing to copy is neither read nor paused. */
-const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }
+const APP_USER = {
+  user: '1000:1000',
+  primaryUser: { kind: 'non_root', user: '1000:1000' },
+} as const
+const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), ...APP_USER, mounts: [] }
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
 
@@ -315,7 +319,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       readOnly: false,
     } as const
     const input = r.input([sibling.id], {
-      app: { id: app.id, user: '1000:1000', mounts: [mount] },
+      app: { id: app.id, ...APP_USER, mounts: [mount] },
     })
     const s0 = frozen(await freezeOpaqueSiblings(io, input))
     assert.ok(pausedTogether, 'both were paused while the app mount was copied')
