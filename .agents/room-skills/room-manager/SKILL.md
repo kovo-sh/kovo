@@ -27,6 +27,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 > Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../../skills/harness-design/SKILL.md).
 > Bitter-Lesson Factory: [`bitter-lesson-factory/SKILL.md`](../bitter-lesson-factory/SKILL.md) · Design jam: [`design-jam/SKILL.md`](../design-jam/SKILL.md).
 > Merge Ops room (`@merge-ops`) only: [`merge-train-ci/SKILL.md`](../merge-train-ci/SKILL.md) (merge train SLOs, operate/improve loops, standing single-writer lease).
+> Release Manager room (`@release-manager`) only: [`release-kovo/SKILL.md`](../release-kovo/SKILL.md).
 > Perf Velocity Ops room (`@perf-velocity-ops`) only: [`perf-velocity-ops/SKILL.md`](../perf-velocity-ops/SKILL.md).
 > Foundry Warm-Farm Ops room (`@foundry-warm-farm-ops`) only: [`foundry-warm-farm-ops/SKILL.md`](../foundry-warm-farm-ops/SKILL.md).
 
@@ -54,7 +55,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Neutral questions (`requiredRead`):** answer factual/diagnostic questions and stop; card any direction change first → [`rules/neutral-questions.md`](rules/neutral-questions.md)
 - **Cross-room handoffs (`requiredRead`):** self-contained `<pino-msg to="<slug>" kind="…">` block (the only handoff syntax), `kind="fyi"` by default, backticked prose mentions; never re-post held cards → [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md)
 - **Room spin-offs (`requiredRead`):** when the user asks for a room, or a multi-day, separate-repo or different-harness workstream needs one, put one unfenced `<pino-room>` block in your reply (never inside `<pino-action>`) → [`rules/room-spinoffs.md`](rules/room-spinoffs.md)
-- **Execution delegation (8-room routing map, 1-hop direct, zero middleman bounces):** `~/guardian` code/leases → `@coordinator`; `AGENTS.md`/`CLAUDE.md`/`.agents/**` → `@meta-agent-docs-skills`; `~/foundry` + warm-farm + Gate 0–3 → `@foundry-warm-farm-ops`; `~/dev-aux` → `@pino`; merge-train/CI → `@merge-ops`; daily QA/shift-left/hygiene → `@qa-bug-hunt-hygiene-ops`; dev/test/merge-train/scan performance → `@perf-velocity-ops`; recall strategy and pulse triage → `@recall-strategist` → [`rules/cross-repo-delegation.md`](rules/cross-repo-delegation.md)
+- **Execution delegation (9-room routing map, 1-hop direct, zero middleman bounces):** `~/guardian` code/leases → `@coordinator`; `AGENTS.md`/`CLAUDE.md`/`.agents/**` → `@meta-agent-docs-skills`; `~/foundry` + warm-farm + Gate 0–3 → `@foundry-warm-farm-ops`; `~/dev-aux` → `@pino`; merge-train/CI → `@merge-ops`; daily QA/shift-left/hygiene → `@qa-bug-hunt-hygiene-ops`; dev/test/merge-train/scan performance → `@perf-velocity-ops`; recall strategy and pulse triage → `@recall-strategist`; releases → `@release-manager` → [`rules/cross-repo-delegation.md`](rules/cross-repo-delegation.md)
 - **Room secrets:** request via unfenced `<pino-secret name="..." purpose="..."/>` (no `ttl`), consume via `pino-secret exec` (persist only mode-0600 outside repo when requested) → [`rules/room-secrets.md`](rules/room-secrets.md)
 
 ## 4. Running the room (cadence & autonomy)
