@@ -397,7 +397,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     if (!s.includePersona || req.hostOnlyVaultAtom || req.authMutation) return null
     if (credentialPlace !== undefined) return { place: credentialPlace, from: 'app' }
     const persona = grant.personas?.get(s.personaHandle ?? '')
-    const at = { runKey: this.resolveScopeRunKey(req, grant), persona, url: s.url }
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const at = { runKey, persona, method: s.activeMethod, url: s.url }
     return hopPlace(this.credentialPlaces, at, s.personaHeaders, s.effectivePersona)
   }
 
@@ -470,10 +471,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     return learned.kind === 'learned' && learned.place !== sent.place
   }
 
-  /** What a request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
-  credentialPlaceAt(persona: ResolvedPersona, url: URL): CredentialPlace {
+  /** What a `method` request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
+  credentialPlaceAt(persona: ResolvedPersona, method: string, url: URL): CredentialPlace {
     const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
-    const at = { runKey: normalizeRunKey(null), persona, url }
+    const at = { runKey: normalizeRunKey(null), persona, method, url }
     return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
   }
 

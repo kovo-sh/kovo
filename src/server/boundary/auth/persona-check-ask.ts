@@ -222,18 +222,18 @@ interface Asker {
 }
 
 /**
- * Ask for the check page once more, as whoever `askerAt` names for its path, following a redirect only where the first answer's
+ * Ask for the check page once more, as whoever `askerAt` names for the request, following a redirect only where the first answer's
  * led (`followed`).
  */
 async function askAs(
   scope: CheckScope,
   who: CheckAsker,
   followed: string | null,
-  askerAt: (path: string) => Asker,
+  askerAt: (page: PersonaCheckRequest) => Asker,
 ): Promise<CheckAnswer> {
   const { origin, request } = scope
   const send = (page: PersonaCheckRequest) => {
-    const { as, grant } = askerAt(page.path)
+    const { as, grant } = askerAt(page)
     return sendCheck(scope, page, who, as, grant)
   }
   let res = await send(request)
@@ -261,15 +261,15 @@ export function askAgain(
 
 /**
  * Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin: made-up cookies, a
- * made-up token or both, exactly as the account's own request to that path carries them.
+ * made-up token or both, exactly as the account's own request carries them.
  */
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
   const { persona: real, origin, broker } = scope
-  return askAs(scope, 'with a made-up credential', followed, path => {
+  return askAs(scope, 'with a made-up credential', followed, ({ method, path }) => {
     const made = madeUpAccountOf(
       real,
       origin,
-      broker.credentialPlaceAt(real, new URL(path, origin)),
+      broker.credentialPlaceAt(real, method, new URL(path, origin)),
     )
     if (made === null) throw new Error('the account sends no credential Kovo could make up')
     const { persona, secrets } = made

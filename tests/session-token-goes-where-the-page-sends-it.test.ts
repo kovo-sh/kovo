@@ -17,6 +17,7 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
+import { CUSTODY_MANIFEST } from '../src/server/boundary/custody/custody-manifest-schema.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
@@ -42,7 +43,7 @@ interface Asked {
   readonly cookie: Seen
   readonly token: Seen
 }
-type Rule = (cookie: Seen, token: Seen) => boolean
+type Rule = (cookie: Seen, token: Seen, method: string) => boolean
 
 /** A part that takes the cookie and refuses any token beside it. */
 const cookieOnly: Rule = (cookie, token) => cookie === 'good' && token === 'none'
@@ -50,6 +51,8 @@ const tokenNeeded: Rule = (_cookie, token) => token === 'good'
 const bothNeeded: Rule = (cookie, token) => cookie === 'good' && token === 'good'
 /** A part that refuses a request with cookies. */
 const tokenAlone: Rule = (cookie, token) => cookie === 'none' && token === 'good'
+/** Reads are open to everyone, a write needs the token. */
+const openReads: Rule = (_cookie, token, method) => method === 'GET' || token === 'good'
 /** Open to everyone, and still no friend of a token it does not know. */
 const openButNoToken: Rule = (_cookie, token) => token === 'none'
 
@@ -57,7 +60,11 @@ interface AppA {
   /** The rule of each part, by the path it starts with. */
   readonly parts: Readonly<Record<string, Rule>>
   /** What the signed-in page asks for, with the token or without; its cookies always ride. */
-  readonly page: readonly (readonly [path: string, sends: 'token' | 'no_token'])[]
+  readonly page: readonly (readonly [
+    path: string,
+    sends: 'token' | 'no_token',
+    method?: 'GET' | 'POST',
+  ])[]
 }
 
 const show = ({ cookie, token }: Asked) =>
@@ -95,7 +102,8 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     asked.push(seen)
     const rule = Object.entries(parts).find(([part]) => path.startsWith(part))?.[1]
     if (rule === undefined) return void reply(404)
-    if (!rule(seen.cookie, seen.token)) return void reply(401, { error: 'unauthorized' })
+    if (!rule(seen.cookie, seen.token, seen.method))
+      return void reply(401, { error: 'unauthorized' })
     reply(200, { id: 7, email: seen.cookie === 'none' && seen.token === 'none' ? null : EMAIL })
   })
   server.on('upgrade', (req, socket) => {
@@ -130,8 +138,8 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     {
       signedIn: async (send, { body }) => {
         const { token } = JSON.parse(body) as { token: string }
-        for (const [path, sends] of page)
-          await send('GET', path, {
+        for (const [path, sends, method = 'GET'] of page)
+          await send(method, path, {
             cookie: COOKIE,
             ...(sends === 'token' ? { authorization: `Bearer ${token}` } : {}),
           })
@@ -281,6 +289,60 @@ test('a part the page never used is asked about once, and a write there is accep
   assert.deepEqual((await app.send('/social/v1/likes')).asked.map(show), [
     'good cookie + good token',
   ])
+})
+
+test('a read the page sends without the token says nothing of a write to the same path', async t => {
+  const app = await appA(t, {
+    parts: { '/api/posts': openReads, '/api/': tokenNeeded },
+    page: [
+      ['/api/me', 'token'],
+      ['/api/posts', 'no_token'],
+    ],
+  })
+  await app.signIn()
+  const { result, asked } = await app.send('/api/posts', { method: 'POST' })
+  assert.equal(result.status, 200)
+  assert.deepEqual(asked.map(show), ['good cookie + good token'])
+  // The read itself still goes out as the page sent it.
+  assert.deepEqual((await app.send('/api/posts')).asked.map(show), ['good cookie'])
+  assert.equal(app.signIns(), 1, 'the good session is not called refused')
+})
+
+test('a write to a path the page only read is still accepted where the app refuses any token', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const { result, asked } = await app.send('/admin/api/me', { method: 'POST' })
+  assert.equal(result.status, 200)
+  const posts = asked.filter(({ method }) => method === 'POST')
+  assert.deepEqual(posts.map(show), ['good cookie + good token', 'good cookie'])
+  assert.equal(app.signIns(), 1)
+})
+
+test('what the app says of reads never takes the token from a write the page sends with it', async t => {
+  const app = await appA(t, {
+    parts: {
+      '/api/posts': (cookie, token, method) =>
+        (method === 'GET' ? cookieOnly : tokenNeeded)(cookie, token, method),
+    },
+    page: [['/api/posts', 'token', 'POST']],
+  })
+  await app.signIn()
+  const read = await app.send('/api/posts')
+  assert.equal(read.result.status, 200)
+  assert.equal(show(read.asked.at(-1)!), 'good cookie')
+  const write = await app.send('/api/posts', { method: 'POST' })
+  assert.equal(write.result.status, 200)
+  assert.deepEqual(write.asked.map(show), ['good cookie + good token'])
+})
+
+test('a stored sign-in from before uses named their method still loads, without those uses', () => {
+  const use = { origin: 'https://app-a.test', path: '/api/posts', place: 'cookie' }
+  const named = { ...use, method: 'GET' }
+  const { credentialUses } = CUSTODY_MANIFEST.parse({
+    ...{ v: 1, capturedAt: 1, refreshTuples: [], truncated: false },
+    credentialUses: [use, named],
+  })
+  assert.deepEqual(credentialUses, [named])
 })
 
 test('a page that refuses everything says nothing of the pages beside it', async t => {

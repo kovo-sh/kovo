@@ -81,10 +81,8 @@ export interface ExpRefreshPoint {
 /** Which of a signed-in session's credentials a request carries: its cookies, its bearer token, or both. */
 export type CredentialPlace = 'cookie' | 'token' | 'both'
 
-/** What a request to one path of an origin carries. */
-export interface CredentialUse {
-  origin: string
-  path: string
+/** What the signed-in page's requests of one method to one path carried; it says nothing of another method there. */
+export interface CredentialUse extends CustodyTuple {
   place: CredentialPlace
 }
 
