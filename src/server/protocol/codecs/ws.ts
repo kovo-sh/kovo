@@ -41,6 +41,7 @@ import {
 import {
   bodyJsonOf,
   bodyTextOf,
+  jsonReadingsOf,
   jsonValueOf,
   PROTOCOL_DECODE_BUDGETS,
   queryPlaneOf,
@@ -493,12 +494,26 @@ export function decodeWsResponse(
   if (framing.kind !== 'jsonrpc_ws') return body
   const replyFrames = frames ?? (res.json === undefined ? [] : [res.json])
   const reply = wsRpcReplyItems(replyFrames)
+  const unread = res.json === undefined ? textRpcItems(texts ?? [res.bodyText ?? '']) : []
   const read = reconcileRpcReplyIds(framing.calls, reply, body)
   return read.outcome !== 'ok' &&
     outcomeFromHttpStatus(res.status) === 'ok' &&
-    servesRpcCall(framing.calls, reply.items)
+    servesRpcCall(framing.calls, [...reply.items, ...unread])
     ? { ...read, hasSubstantiveData: true }
     : read
+}
+
+/**
+ * R3-05 (veto polarity only): the reply items of a window that has no one JSON value, frame text by frame text (a joined
+ * body line by line), in every JSON reading. One text frame (a keepalive) leaves such a window without a frame array.
+ */
+function textRpcItems(texts: readonly string[]): readonly unknown[] {
+  const readings = (text: string): readonly unknown[] => jsonReadingsOf(wireBodyOf(text))
+  const frames = texts.flatMap(text => {
+    const whole = readings(text)
+    return whole.length > 0 ? whole : text.split(WS_FRAME_JOIN).flatMap(readings)
+  })
+  return wsRpcReplyItems(frames).items
 }
 
 /**
