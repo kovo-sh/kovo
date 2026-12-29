@@ -464,8 +464,10 @@ export function fuzzScopedSeeds(
     {
       lane: 'clickjacking',
       fixtures: corpus.clickjacking,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bk_root_path_bounce',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        ['r305_bk_root_path_bounce', 'r305_dt_clickjacking_twin_pre_state'].includes(
+          mutatorCategoryOf(m.name),
+        ),
       ),
       evaluate: evaluateFuzzSubject,
     },
