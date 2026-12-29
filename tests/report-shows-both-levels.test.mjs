@@ -50,6 +50,11 @@ function tempDir(t, name) {
   return dir
 }
 
+/** The store orders by the millisecond, so what follows is later than what was. */
+function nextMillisecond() {
+  for (const now = Date.now(); Date.now() === now;);
+}
+
 /** A finished run of a booted lab. `prove`, `judge` and `argue` store one finding of each level the way a scan does. */
 async function scanned(t) {
   const store = openPrimedStore(tempDir(t, 'levels-store'))
@@ -67,6 +72,7 @@ async function scanned(t) {
     ...{ value, placeholder: `[persona:${handle}:secret]` },
   }))
   const send = (as, op, answer, fork = 'fork-1') => {
+    nextMillisecond()
     const [method, pathAndQuery] = op.split(' ')
     const { id } = store.recordExchange({
       ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
@@ -108,6 +114,7 @@ async function scanned(t) {
       ...['owner', 'other'].map(as => send(as, 'GET /notes/7', '{"text":"of owner"}')).reverse(),
       send('other', 'GET /notes/7', '{"text":"of another copy"}', 'fork-9'),
     ]
+    nextMillisecond()
     const lead = leadOn(method, path, sent, vulnClass)
     const digest = 'd'.repeat(64)
     // SYNTHETIC: the shape the Tier 2 gate mints.
