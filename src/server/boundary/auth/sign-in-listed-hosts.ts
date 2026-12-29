@@ -12,13 +12,13 @@
  *   at a time, so that none can take a cookie another one's answer has just set.
  *
  * A frame of another site has a process of its own, and its session tells what the page's does not (`sign-in-frame-targets.ts`).
- * Whatever the browser does not tell in time (a popup's request) is refused.
+ * A request that neither the page nor a frame of it told of, once each has had its turn, is refused (a popup's request).
  */
-import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { registrableDomain } from '../../public-suffix.ts'
 import { followFrameTargets, type SignInTarget } from './sign-in-frame-targets.ts'
+import { pageTurn } from './sign-in-page-activity.ts'
 
 /** Whether a CDP `Network.ResourceType` is one a page is made of. */
 function isPagePart(resourceType: string): boolean {
@@ -107,6 +107,8 @@ export class ListedHostGate {
   readonly #origins: ReadonlySet<string>
   readonly #timeoutMs: number
   #session: SignInTarget | null = null
+  /** The page's session and one for each frame with a process of its own. */
+  readonly #sessions = new Set<SignInTarget>()
   /** By loader id. */
   readonly #started = new Map<string, RequestStart>()
   /** By address, the page's own files and what they loaded; the last one of an address stands. */
@@ -133,6 +135,7 @@ export class ListedHostGate {
   }
 
   async #listen(session: SignInTarget): Promise<void> {
+    this.#sessions.add(session)
     session.on('Network.requestWillBeSent', ({ requestId, request, initiator }) => {
       if (!this.#started.has(requestId))
         this.#started.set(requestId, {
@@ -165,8 +168,8 @@ export class ListedHostGate {
     if (url.username !== '' || url.password !== '') return NO_PAGE_PART
     const session = this.#session
     if (session === null || networkId === undefined) return UNTOLD
-    const { quietSettleMs } = SIGN_IN_STEP_BUDGET
-    if (!(await this.#until(() => this.#started.has(networkId), quietSettleMs))) return UNTOLD
+    // The page tells of a request before the browser asks here about it, but a busy machine may bring that word later.
+    if (!this.#started.has(networkId)) await Promise.all([...this.#sessions].map(pageTurn))
     const start = this.#started.get(networkId)
     if (start === undefined) return UNTOLD
     if (start.scripted) return BY_SCRIPT
