@@ -71,7 +71,7 @@ describe('classifyTypedDenialEnvelope', () => {
     )
   })
 
-  it('FP: prose-only, mixed-outcome, extra-member, batch and record-carrying REST bodies stay untyped', () => {
+  it('FP: prose-only, mixed-outcome, extra-member, batch and REST bodies stay untyped', () => {
     const untyped = [
       kind('graphql', { data: null, errors: [{ message: 'You are not allowed to view this' }] }),
       kind('graphql', {
@@ -82,8 +82,7 @@ describe('classifyTypedDenialEnvelope', () => {
       kind('graphql', { data: null, errors: [] }),
       kind('graphql', [GQL_FORBIDDEN]),
       kind('trpc', [TRPC_FORBIDDEN]),
-      kind('rest', { error: { code: 'FORBIDDEN' }, id: 'r-1' }),
-      kind('rest', { error: { code: 'FORBIDDEN', report: { id: '42' } } }),
+      kind('rest', { error: { code: 'FORBIDDEN' } }),
     ]
     for (const [i, r] of untyped.entries()) assert.equal(r.kind, 'untyped', `case ${i}`)
   })

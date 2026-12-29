@@ -21,8 +21,9 @@ const raw = (
   json: unknown,
   contentType = JSON_TYPE,
   bodyText = JSON.stringify(json),
+  transport: 'rest' | 'ws' = 'rest',
 ): TypedDenialEnvelope =>
-  classifyTypedDenialEnvelope('rest', json, { kind: 'raw_reply', bodyText, contentType })
+  classifyTypedDenialEnvelope(transport, json, { kind: 'raw_reply', bodyText, contentType })
 const POSITIVE = { status: 'error', errorCode: 'FORBIDDEN', errorMessage: 'Not allowed' }
 const CLEAN = {
   kind: 'clean_denial',
@@ -32,7 +33,7 @@ const CLEAN = {
 }
 
 describe('bare REST / WebSocket envelope', () => {
-  test('TP: a typed refusal that serves nothing is clean, on both transports and both sources', () => {
+  test('TP: a typed refusal that serves nothing is clean, on both transports, from its raw reply only', () => {
     for (const json of [
       POSITIVE,
       { ok: false, error: { code: 'FORBIDDEN' } },
@@ -41,9 +42,12 @@ describe('bare REST / WebSocket envelope', () => {
       { err: { errorCode: 'FORBIDDEN', httpStatus: 403 } },
       { errors: [{ code: 'FORBIDDEN', message: 'no' }] },
     ]) {
-      assert.deepEqual(raw(json), CLEAN, JSON.stringify(json))
-      for (const transport of ['rest', 'ws'] as const)
-        assert.deepEqual(classifyTypedDenialEnvelope(transport, json), CLEAN, JSON.stringify(json))
+      for (const transport of ['rest', 'ws'] as const) {
+        const read = raw(json, JSON_TYPE, JSON.stringify(json), transport)
+        assert.deepEqual(read, CLEAN, JSON.stringify(json))
+        // A decoded value shows neither a repeated key nor the media type.
+        assert.equal(classifyTypedDenialEnvelope(transport, json).kind, 'untyped')
+      }
     }
   })
 
@@ -150,7 +154,7 @@ test('a per-item 207 / 208 REST refusal stays denied for vetoes but names no cre
       body: JSON.stringify(POSITIVE),
     })
   const whole = at(200)
-  assert.ok(whole.outcome === 'denied' && whole.cleanTypedEnvelope)
+  assert.ok(whole.outcome === 'denied')
   assert.equal(whole.denial.basis, 'structured_code')
   for (const status of [207, 208]) {
     const d = at(status)

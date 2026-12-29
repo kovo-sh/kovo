@@ -13,7 +13,8 @@
  *     EVERY error object folds `denied` on a structured code or status slot ({@link classifyErrorObject}).
  *   - `envelope`: bare REST JSON and single WebSocket record frames, where no protocol fixes the members. The body must
  *     name its own failure, spell an exact `AUTH_DENIAL_CODE_KINDS` code, contradict neither, and hold no member the
- *     envelope grammar does not name ({@link readEnvelope}).
+ *     envelope grammar does not name ({@link readEnvelope}). Only a `raw_reply` can show that: a decoded value has lost
+ *     its repeated keys and its media type, so on these two transports it reads `untyped`.
  * In both, `unauthenticated` wins over `forbidden` (a dead session never refuses). Batches, tuple frames and every other
  * transport are `untyped`. Pure, synchronous, zero I/O.
  */
@@ -42,7 +43,7 @@ export type TypedDenialEnvelope =
 
 /**
  * What the caller holds of the reply. `decoded_value`: one JSON reading whose repeated keys the caller already settled
- * (`operation-ir.ts` never credits a repeated-key reply); no media type is known, so none is assumed. `raw_reply`: the
+ * (`operation-ir.ts` never credits a repeated-key reply): enough for a `protocol` grammar only. `raw_reply`: the
  * raw text decides, so a repeated key at any depth reads `untyped`, and its declared media type is read.
  */
 export type TypedDenialSource =
@@ -252,11 +253,9 @@ export function classifyTypedDenialEnvelope(
       return readJsonRpc(value)
     case 'rest':
     case 'ws':
-      return readEnvelope(
-        value,
-        source.kind === 'raw_reply' &&
-          hasMediaType({ 'content-type': source.contentType }, PROBLEM_JSON),
-      )
+      return source.kind === 'raw_reply'
+        ? readEnvelope(value, hasMediaType({ 'content-type': source.contentType }, PROBLEM_JSON))
+        : UNTYPED
     case 'socketio':
     case 'next-action':
       return UNTYPED
