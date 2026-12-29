@@ -3,20 +3,13 @@
  * The pick copies the kernel commit, but its `Post-review: pending <id>` sits on another commit that stays on `main`:
  * an empty marker commit on top of the kernel branch, or the merge itself. HEAD's own history never names that id.
  */
-import { type CherryPicks, ownCommits } from './cherry-picks.mts'
+import { type CherryPicks, mainTips, ownCommits } from './cherry-picks.mts'
 import { gateGitProbe } from './gate-git.mts'
 import { type Git, landingRange } from './kernel-post-review-supersession.mts'
 
-/** The refs whose pending markers count, whichever of them the checkout has. */
-const MAIN_REFS = ['refs/heads/main', 'refs/remotes/origin/main']
-
 /** The commits of the main refs that HEAD does not hold, one `git log` argument list per distinct tip. */
 export function mainOnlyRevs(root: string): Array<{ tip: string; logArgs: string[] }> {
-  const tips = MAIN_REFS.flatMap(ref => {
-    const r = gateGitProbe(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
-    return r.ok ? [r.stdout.trim()] : []
-  })
-  return [...new Set(tips)].map(tip => ({ tip, logArgs: [tip, '^HEAD'] }))
+  return mainTips(root).map(tip => ({ tip, logArgs: [tip, '^HEAD'] }))
 }
 
 /**
