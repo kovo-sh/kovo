@@ -59,8 +59,6 @@ import {
   type WsRefusedCallSplit,
   wsRefusedCallSplit,
 } from './codecs/ws.ts'
-import { hasMediaType } from '../core/http/header-read.ts'
-import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
 import {
@@ -70,6 +68,7 @@ import {
   isRecord,
   worstFacts,
 } from './wire-error.ts'
+import { plainGetServesNoneOf, type AnsweredExchange } from './plain-get-value-match.ts'
 import { multiplexedEnvelopeHasPartialData } from './wire-outcome-control.ts'
 import { bodyTextOf, jsonReadingsOf, textRepeatsJsonKey, wireBodyOf } from './wire-payload.ts'
 export type { GraphqlSlotInfo, GraphqlSlotSelection }
@@ -617,8 +616,8 @@ export function protocolOperationsOverlapForPublicVeto(
     return (
       samePath &&
       !plainGetServesNoneOf(
-        { op: anon, req: anonReqInput, res: anonResInput },
-        { op: probe, req: probeReqInput, res: probeResInput },
+        answeredExchange(anon, anonReqInput, anonResInput),
+        answeredExchange(probe, probeReqInput, probeResInput),
       )
     )
   if (probe.transport === 'rest') return true
@@ -652,160 +651,6 @@ export function protocolOperationsOverlapForPublicVeto(
       )
     }),
   )
-}
-
-interface DecodedExchange {
-  readonly op: DecodedRequest
-  readonly req: ProtocolRequestInput
-  readonly res: ProtocolResponseInput
-}
-
-/**
- * An anonymous plain `GET` names no operation, and its whole 2xx served none of the GraphQL read the probe ran at
- * another method of the path. Both halves rest on replies, never on the probe's framing: the server ran the probe's
- * document (every `data` member of every reading is a root field it selects, one with a value), and the anonymous reply
- * is a whole HTML document or a JSON object that shows no value the probe was served and names none of its root fields.
- * Any other reply, a probe value no text can be searched for, or an operation known only in part, overlaps.
- */
-function plainGetServesNoneOf(anon: DecodedExchange, probe: DecodedExchange): boolean {
-  if (anon.op.transport !== 'rest' || probe.op.transport !== 'graphql') return false
-  const [anonMethod, probeMethod] = [anon, probe].map(x => toRequestView(x.req).method)
-  if (anonMethod !== 'GET' || probeMethod === 'GET') return false
-  if (!isAny2xx(anon.res.status) || HTTP_MULTI_STATUS.has(anon.res.status)) return false
-  if (carriesBrokerCutMark(anon.res.headers) || !probe.op.isReadOperation) return false
-  if (opaqueReasonOf(anon.op) !== null || opaqueReasonOf(probe.op) !== null) return false
-  const slots = inspectGraphqlRequestSlots(probe.req) ?? []
-  const selected = slots.map(slot => new Set(slot.rootSelections.map(sel => sel.responseKey)))
-  const ran = replyReadings(probe.res).map(reply => {
-    const results = Array.isArray(reply) ? reply : [reply]
-    return (
-      results.length === selected.length &&
-      selected.every((keys, i) => {
-        const data: unknown = isRecord(results[i]) ? results[i].data : undefined
-        if (!isRecord(data)) return false
-        const members = Object.keys(data).filter(k => k !== '__typename')
-        return members.every(k => keys.has(k)) && members.some(k => isSubstantive(data[k]))
-      })
-    )
-  })
-  if (ran.length === 0 || ran.includes(false)) return false
-  const probed = replyReadings(probe.res).flatMap(reply =>
-    (Array.isArray(reply) ? reply : [reply]).map(r => servedLeaves(isRecord(r) ? r.data : r)),
-  )
-  if (probed.some(p => p.isLossy)) return false
-  const values = [...new Set(probed.flatMap(p => p.values))]
-    .map(foldedReadings)
-    .filter(readings => readings.length > 0)
-  if (values.length === 0) return false
-  // The recorded text, even beside a caller's parse of it.
-  const text = bodyTextOf(wireBodyOf(anon.res.body)) ?? ''
-  const showsValue = (shown: string): boolean => {
-    const page = foldedReadings(shown)
-    return values.some(readings => readings.some(v => page.some(t => t.includes(v))))
-  }
-  const served = replyReadings(anon.res)
-  if (served.length === 0)
-    return (
-      hasMediaType(lowerHeaders(anon.res.headers), 'text/html') &&
-      text.toLowerCase().includes('</html') &&
-      !showsValue(text)
-    )
-  const fields = new Set(
-    slots.flatMap(s => s.rootSelections.flatMap(r => [r.field, r.responseKey])),
-  )
-  return served.every(v => {
-    if (!isRecord(v)) return false
-    const { values: shown, members } = servedLeaves(v)
-    const names = members.map(([name]) => name)
-    // The wire text too: a number past the safe integers keeps its digits only there.
-    return (
-      !members.some(([name, held]) => fields.has(name) && isSubstantive(held)) &&
-      !showsValue([text, ...names, ...shown].join('\n'))
-    )
-  })
-}
-
-interface ServedLeaves {
-  /** Every object member at any depth. */
-  readonly members: readonly (readonly [string, unknown])[]
-  /** Every string and number, but a `__typename` (schema, not data). */
-  readonly values: readonly string[]
-  /** Some number whose parsed digits need not be the ones on the wire, or JSON text too large to read. */
-  readonly isLossy: boolean
-}
-
-/** A fraction a double holds as written. */
-const isExactFraction = (n: number): boolean =>
-  Number.isFinite(n) &&
-  !Number.isInteger(n) &&
-  Number(n.toPrecision(15)) === n &&
-  !String(n).includes('e')
-
-/**
- * What a JSON value holds, whatever envelope wraps it (explicit stack: no depth bound). A string that is itself JSON (a
- * `JSON` scalar, a decimal such as `"1234.50"`) also holds what it spells, beside the string as written.
- */
-function servedLeaves(root: unknown): ServedLeaves {
-  const members: (readonly [string, unknown])[] = []
-  const values: string[] = []
-  let isLossy = false
-  const stack: unknown[] = [root]
-  while (stack.length > 0) {
-    const node = stack.pop()
-    if (typeof node === 'string') {
-      values.push(node)
-      const inner = wireBodyOf(node)
-      isLossy ||= inner.kind === 'json_oversized'
-      for (const v of jsonReadingsOf(inner))
-        // The string keeps the digits a parse would lose.
-        if (typeof v !== 'number' || Number.isSafeInteger(v) || isExactFraction(v)) stack.push(v)
-    } else if (typeof node === 'number') {
-      values.push(String(node))
-      isLossy ||= !Number.isSafeInteger(node) && !isExactFraction(node)
-    } else if (Array.isArray(node)) for (const item of node) stack.push(item)
-    else if (isRecord(node))
-      for (const member of Object.entries(node)) {
-        members.push(member)
-        if (member[0] !== '__typename') stack.push(member[1])
-      }
-  }
-  return { members, values, isLossy }
-}
-
-const unescapeScript = (text: string): string =>
-  text.replace(
-    // @syntactic-regex: lexer ECMA-262 §12.9.4 — string escape sequences
-    /\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|([nrtbf])|([^]))/gi,
-    (_, u?: string, x?: string, blank?: string, other?: string) =>
-      blank ? ' ' : (other ?? String.fromCharCode(parseInt(u ?? x ?? '', 16))),
-  )
-const unescapePercent = (text: string): string =>
-  // @syntactic-regex: rfc RFC 3986 §2.1 — a run of percent-encoded octets
-  text.replace(/(?:%[0-9a-f]{2})+/gi, run =>
-    Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'),
-  )
-const withoutTags = (text: string): string =>
-  // @syntactic-regex: lexer WHATWG HTML §13.2.5 — one tag
-  text.replace(/<[^<>]*>/g, '')
-const lettersAndNumbers = (text: string): string =>
-  // @syntactic-regex: wire-grammar Unicode general categories — everything but letters and numbers
-  text.replace(/[^\p{L}\p{N}]+/gu, '')
-
-/**
- * The letters and digits a text may show a reader, so neither layout (`1,234.50`, `<b>`) nor an escape hides a value: as
- * written and without its tags, each also with character references, up to two levels of script escapes (JSON inside a
- * script string) and percent escapes undone. Empty for a text of punctuation alone.
- */
-function foldedReadings(text: string): readonly string[] {
-  const readings = [text, withoutTags(text)].flatMap(t => {
-    const plain = decodeHtmlCharRefs(t, 'text')
-    const script = unescapeScript(plain)
-    return [t, plain, script, unescapeScript(script), unescapePercent(plain)]
-  })
-  const folded = [...new Set(readings)].map(t =>
-    lettersAndNumbers(t.normalize('NFKC').toLowerCase()),
-  )
-  return [...new Set(folded)].filter(t => t !== '')
 }
 
 /**
@@ -842,11 +687,21 @@ export function wsCallsRefusedToAnon(
   )
 }
 
-/** Every JSON reading of a reply, a caller's pre-parsed fold beside both readings of a text that repeats a key. */
-const replyReadings = (res: ProtocolResponseInput): readonly unknown[] => [
-  ...jsonReadingsOf(toResponseEnvelope(res).body),
-  ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
-]
+/** An exchange with every JSON reading of its reply, a caller's fold beside both readings of a text that repeats a key. */
+const answeredExchange = (
+  op: DecodedRequest,
+  req: ProtocolRequestInput,
+  res: ProtocolResponseInput,
+): AnsweredExchange => ({
+  op,
+  req,
+  res,
+  isWhole2xx: isAny2xx(res.status) && !HTTP_MULTI_STATUS.has(res.status),
+  replies: [
+    ...jsonReadingsOf(toResponseEnvelope(res).body),
+    ...(res.json === undefined ? [] : repeatedKeyReadings(res.body)),
+  ],
+})
 
 /** One codec view per JSON reading of a reply: {@link toResponseViews} beside both readings of a text a caller folded. */
 function replyViews(

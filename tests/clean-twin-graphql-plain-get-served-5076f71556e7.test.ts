@@ -131,3 +131,99 @@ test('FP: a broker-cut page, or a parse beside the recorded text, never hides wh
   const parsed = { ...reply('application/json', body), json: JSON.parse(body) }
   assert.equal(overlaps(parsed, { note: '9007199254740993' }), true)
 })
+
+const IDE_HEAD =
+  '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<link rel="stylesheet" href="https://cdn.test/graphiql@3/graphiql.min.css">' +
+  '<script src="/static/react-18.3.1.min.js" integrity="sha384-a3b1c8"></script>'
+const pageOf = (head: string, body: string) =>
+  reply(
+    'text/html',
+    `<!doctype html><html lang="en"><head>${head}</head><body>${body}</body></html>`,
+  )
+
+test('FP pin: a page that shows a record of short values keeps the public veto; its markup alone does not', () => {
+  const short = corpus.find(c => c.id === 'r305-qa-5804-graphql-short-id-record-shown-fp')!
+  assert.deepEqual(replayCase(short), REJECTED)
+  const twin = structuredClone(short) as CorpusCase & { exchanges: { id: string; body: string }[] }
+  const page = twin.exchanges.find(x => x.id === 'anon_public')!
+  page.body = page.body!.replace(/<table>.*<\/table>/, '<div id="graphiql">Loading...</div>')
+  const v = replayCase(twin)
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('TP twin: digits and words inside page markup and longer names show no short value', () => {
+  for (const note of ['1', 1, 3, '8', 18, 'read', 'a3'])
+    assert.equal(
+      overlaps(pageOf(IDE_HEAD, '<h1>Already 18.3.1</h1><script src="/x@3/y.js"></script>'), {
+        note,
+      }),
+      false,
+      String(note),
+    )
+})
+
+test('FP: a short value the page shows, however laid out, keeps the public veto', () => {
+  const shown: readonly (readonly [string | number, string])[] = [
+    ['1', '<td>1</td>'],
+    ['1', '<h1>Invoice #1</h1>'],
+    ['1', '<p>INV-0001</p>'],
+    ['1', '<a href="/invoices/1">open</a>'],
+    ['1', '<a href="/invoices?id=1">open</a>'],
+    ['1', '<input value="1">'],
+    ['1', '<input value=1>'],
+    ['1', '<tr data-row="{&quot;id&quot;:1}"></tr>'],
+    ['1', '<p>&#49;</p>'],
+    [3, '<p>3 seats</p>'],
+    [3, '<p>3seats, USD3</p>'],
+    [3, '<p>$3.00</p>'],
+    [3, '<p>ids: 1,3,5</p>'],
+    [3, '<p>Total 3.</p>'],
+    [3, '<script>for(i=0;i<n;i++){};window.s={"seats":3};f=a=>a</script>'],
+    [3, '<script>s="{\\"seats\\":\\u0033}"</script>'],
+    [5, '<p>$0.05</p>'],
+    [1250, '<p>$12<!-- -->.<!-- -->50</p>'],
+    [1234, '<td>1,<b>234</b></td><td>5</td>'],
+    [12.5, '<p>12.50%</p>'],
+    ['pro', '<b>Pro</b>'],
+    ['pro', '<p>Plan:\\nPRO</p>'],
+    ['q-7', '<p>Q7</p>'],
+    ['東京', '<p>東京都</p>'],
+  ]
+  for (const [note, inner] of shown)
+    assert.equal(overlaps(pageOf(IDE_HEAD, inner), { note }), true, `${note}: ${inner}`)
+  // In the head: its title, a script's state, a whole value, prose and a URL that names the record.
+  for (const head of [
+    '<title>Invoice 1</title>',
+    '<script>window.id=1</script>',
+    '<meta name="invoice" content="1">',
+    '<meta name="description" content="Invoice 1 of Acme">',
+    '<link rel="canonical" href="/invoices/1">',
+    '<link rel="canonical" href="/invoices?id=1">',
+  ])
+    assert.equal(overlaps(pageOf(head, ''), { note: '1' }), true, head)
+  // As JSON, and in a page that opens no head.
+  assert.equal(overlaps(reply('application/json', '{"items":[{"no":1}]}'), { note: '1' }), true)
+  assert.equal(overlaps(html('<i data-ref="id=1"></i>'), { note: '1' }), true)
+})
+
+test('FP: prose in a head attribute shows a short value joined to a word; a setting or one name does not', () => {
+  const prose = '<meta property="og:description" content="Invoice-1, total USD44.00 for 3seats">'
+  for (const note of ['1', 4400, 3])
+    assert.equal(overlaps(pageOf(prose, ''), { note }), true, `${note}`)
+  const settings =
+    '<meta http-equiv="content-type" content="text/html; charset=utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+  for (const note of ['1', 8])
+    assert.equal(overlaps(pageOf(settings, ''), { note }), false, `${note}`)
+})
+
+test('review pin: the head description keeps the veto; the same page without it still confirms', () => {
+  const shown = corpus.find(c => c.id === 'r305-qa-5804-review-head-prose-record-shown-fp')!
+  assert.deepEqual(replayCase(shown), REJECTED)
+  const twin = structuredClone(shown) as CorpusCase & { exchanges: { id: string; body: string }[] }
+  const page = twin.exchanges.find(x => x.id === 'anon_public')!
+  page.body = page.body!.replace(/<meta property[^>]*>/, '')
+  const v = replayCase(twin)
+  assert.equal(v.confirmed, true, v.reason)
+})
