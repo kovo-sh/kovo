@@ -187,7 +187,9 @@ export const isProtocolSucceedingEntry = (
   if (!is2xx(e.step.status)) return false
   const dReq = decodedReq ?? decodeEntryRequest(e),
     dRes = decodedRes ?? decodeEntryResponse(e, dReq)
-  return dReq.transport === 'rest' ? isRestReplyServed(dRes) : isSemanticSuccess(dRes)
+  return dReq.transport === 'rest'
+    ? isRestReplyServed(dRes, toEntryResInput(e))
+    : isSemanticSuccess(dRes)
 }
 /** QA-7D9F4030B (n1): graph commit admission (PRG 3xx/202/5xx/no status); R3-05: a 2xx with codec substantive data (GraphQL batch) too. */
 export const isMutationPossiblyLanded = (e: HostTranscriptEntry): boolean => {

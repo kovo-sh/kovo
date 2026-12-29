@@ -324,8 +324,8 @@ export function restEnvelopeServesRecord(json: unknown): boolean {
 }
 
 /**
- * What a 2xx REST reply served beside the failure it decoded to (`null`: nothing). A failure read from no JSON body (a
- * Flight stream) may have streamed data before its error row.
+ * What the JSON body of a 2xx REST reply served beside the failure it decoded to (`null`: nothing it shows, which is also
+ * the reading of a failed Flight stream: its rows are no JSON body).
  */
 export function restDataBesideFailure(
   json: unknown,
@@ -333,9 +333,7 @@ export function restDataBesideFailure(
 ): 'served_beside_refusal' | 'partial_beside_error' | null {
   if (restEnvelopeServesRecord(json)) return 'served_beside_refusal'
   if (outcome !== 'error' && outcome !== 'invalid' && outcome !== 'not_found') return null
-  return json === undefined || servesRecordBesideFailure(json, REST_ENVELOPE_CLASSIFIERS)
-    ? 'partial_beside_error'
-    : null
+  return servesRecordBesideFailure(json, REST_ENVELOPE_CLASSIFIERS) ? 'partial_beside_error' : null
 }
 
 /** Classify a 2xx JSON error envelope (`null` when `json` is not one), each outcome tagged with its `basis`. */

@@ -526,10 +526,12 @@ export function isSemanticSuccess(decoded: Pick<DecodedResponse, 'outcome'>): bo
 }
 /**
  * A 2xx REST reply served something: it is no denial, and a body the codec reads as any other failure counts only for the
- * data beside that failure (`{ error: '..' }` alone served nothing). A reply past the host's own ceiling may have.
+ * data beside that failure (`{ error: '..' }` alone served nothing). A reply past the host's own ceiling may have, and so
+ * may a failure read from no JSON body: a Flight stream can carry data before its error row.
  */
 export function isRestReplyServed(
   decoded: Pick<DecodedResponse, 'outcome' | 'dataState'>,
+  res: ProtocolResponseInput,
 ): boolean {
   switch (decoded.outcome) {
     case 'ok':
@@ -540,7 +542,9 @@ export function isRestReplyServed(
     case 'not_found':
     case 'invalid':
     case 'error':
-      return decoded.dataState !== 'none'
+      return (
+        decoded.dataState !== 'none' || jsonReadingsOf(toResponseEnvelope(res).body).length === 0
+      )
   }
 }
 export function isProtocolReadOperation(decoded: Pick<DecodedRequest, 'isReadOperation'>): boolean {
