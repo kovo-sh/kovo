@@ -213,6 +213,33 @@ test('an account named like its role is not taken for its own name', async t => 
   assert.doesNotMatch(message, SAME)
 })
 
+test('a page that greets the account names it, although its tenant has the same name in it', async t => {
+  const page = (name: string) => `<h1>App A</h1><p>Signed in as ${name}</p>`
+  const { lines, message } = await personaTest(t, {
+    ada: { tenant: 'user-ada', privilege: 'member', answer: page('ada') },
+    bob: { tenant: 'user-bob', privilege: 'member', answer: page('bob') },
+  })
+  assert.match(lines[0]!, /^ada \(added as user-ada, member\): .*"Signed in as ada"/)
+  assert.match(lines[1]!, /^bob \(added as user-bob, member\): .*"Signed in as bob"/)
+  assert.doesNotMatch(message, /does not show who is signed in/)
+})
+
+test('a tenant that has the name of the account in it still tells two accounts apart', async t => {
+  const { message } = await personaTest(t, {
+    ada: {
+      tenant: 'user-ada',
+      privilege: 'member',
+      answer: { ...user(1, 'ada', 'member'), org: 'user-ada' },
+    },
+    bob: {
+      tenant: 'user-bob',
+      privilege: 'member',
+      answer: { ...user(2, 'bob', 'member'), org: 'user-bob' },
+    },
+  })
+  assert.doesNotMatch(message, SAME)
+})
+
 test('a page that says nothing about the user is said to, with how to name one that does', async t => {
   for (const answer of [
     { ok: true },

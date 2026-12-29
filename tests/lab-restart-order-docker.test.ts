@@ -69,7 +69,9 @@ const node = (script: string, more: object = {}) => ({
 const after = (service: string, condition: string) => ({ depends_on: { [service]: { condition } } })
 const ONCE = ask('process.exit(0)')
 const SERVICES = {
+  // Its data outlives a restart: a store that forgets is filled again (`lab-fills-lost-data-docker.test.ts`).
   db: node(DATABASE, {
+    volumes: ['data:/data'],
     healthcheck: { test: ['CMD', 'node', '-e', HEALTH], interval: '1s', retries: 60 },
   }),
   migrate: node(ONCE, after('db', 'service_healthy')),
@@ -92,7 +94,7 @@ async function lab(t: TestContext) {
   // Its own subnet: an engine with many networks runs out of the ones it hands out.
   const ipam = { config: [{ subnet: `10.214.${randomBytes(1)[0]}.0/24` }] }
   const networks = { default: { internal: true, ipam } }
-  writeFileSync(file, JSON.stringify({ services: SERVICES, networks }))
+  writeFileSync(file, JSON.stringify({ services: SERVICES, networks, volumes: { data: {} } }))
   const compose = (args: string[], options?: { input?: Buffer }) =>
     run(['compose', '-p', project, '-f', file, ...args], options)
   t.after(async () => {
@@ -151,7 +153,7 @@ test(
       await kill()
       assert.equal(await state('app'), 'exited 137')
       const begun = Date.now()
-      assert.deepEqual(await up('restart'), { kind: 'up', refilled: false })
+      assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
       t.diagnostic(
         `restart ${i} of ${RESTARTS}: up after ${Math.round((Date.now() - begun) / 100) / 10} s`,
       )
@@ -216,7 +218,7 @@ test(
     assert.ok(given, 'the engine never left the start half done')
     assert.match(await docker('inspect', '-f', '{{.State.Error}}', seed), /context canceled/)
     const before = await ran('seed')
-    assert.deepEqual(await up('restart'), { kind: 'up', refilled: false })
+    assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
     // Compose before 2.40 makes a new container, with a log of its own, for a service whose waits changed.
     const runs = (await id('seed')) === seed ? before + 1 : 1
     assert.deepEqual([await ran('seed'), await state('seed')], [runs, 'exited 0'])
