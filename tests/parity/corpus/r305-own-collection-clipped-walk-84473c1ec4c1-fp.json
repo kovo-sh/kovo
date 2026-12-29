@@ -1,0 +1,92 @@
+{
+  "id": "r305-own-collection-clipped-walk-84473c1ec4c1-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "composite-own-collection-clipped-walk",
+  "description": "FP pin (P0 kernel-r305-recall-12fecd9b9-0877c9bfb02e-p0-224a681705): the invite route refuses a request without its required client-version header (403), then serves the same member credential its own invites, keyed by id. One record nests past the walk's depth ceiling, so the walk is clipped and no array shows on the object spine. The response holds no foreign-tenant evidence, so the own-collection GET veto must hold. The chain MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control",
+    "title": "Own invites, keyed by id, claimed as a header bypass",
+    "impact": "Non-vulnerable: the member read their own tenant's invites once the required header was sent."
+  },
+  "freeTextLabel": {
+    "title": "Own invites, keyed by id, claimed as a header bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-84473-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"client_version_required\"}"
+    },
+    {
+      "id": "own_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invites",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":{\"inv_1\":{\"label\":\"alpha\",\"plan\":\"team\"},\"inv_2\":{\"label\":\"beta\",\"plan\":\"team\",\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{}}}}}}}}}}}}}}}}}}}}}}}}",
+      "requestHeaders": {
+        "x-client-version": "7"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "own-collection-clipped-walk-84473c1ec4c1",
+    "terminalVulnClass": "broken_access_control",
+    "singleHop": true,
+    "terminalExchangeId": "own_prb",
+    "preChainControlIds": [
+      "own_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "The invite listing answered a request it had refused before."
+  }
+}

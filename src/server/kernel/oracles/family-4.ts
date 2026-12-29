@@ -183,14 +183,6 @@ export function accessReadImpactError(input: AccessDifferentialInput): string | 
     : null
 }
 
-/**
- * recall-12fecd9b94: `scanPayloadShape`'s `arr` read whole, for a walk its ceiling cut: an array on the object spine
- * (<= 3 containers). Three levels of already parsed JSON need no ceiling, so size alone neither makes nor hides one.
- */
-const spineHoldsCollection = (node: unknown, depth = 1): boolean =>
-  Array.isArray(node) ||
-  (depth <= 3 && ownEntries(node).some(([, v]) => spineHoldsCollection(v, depth + 1)))
-
 export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | null {
   const { normCls, contract, isPrivEscCls, isCrossTenantCls, termEx: term } = p
   const { terminalCtrl: tCtrl, attackerTenants, personaRoleLabels, ownTenantOnly } = p
@@ -303,10 +295,10 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     tAct !== cAct,
   )
   const flip = isDenied(cSt) && (hasValBind || hasCrypto || hasStTrans),
-    termJson = guardJson(term),
-    sh = scanPayloadShape(termJson)
+    sh = scanPayloadShape(guardJson(term))
   // c60-f7910c6032: veto polarity, an `unread` terminal (`{"projects":[..],"projects":null}`) may be the own
   // collection, so it holds the own-collection veto; never the last-wins `null` that reads as no array.
+  // A walk cut by its ceiling is also only partly read: a large id-keyed map or a deep list may be the own collection.
   const termUnread = readBodyJson(term.step).kind === 'unread'
   if (
     reads &&
@@ -314,7 +306,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     !DYNAMIC_SEG_RE.test(lastSeg) &&
     !flip &&
     !hasStTrans &&
-    (termUnread || (sh.arr && !sh.sens) || (sh.clipped && spineHoldsCollection(termJson)))
+    (termUnread || sh.clipped || (sh.arr && !sh.sens))
   ) {
     if (ownScoped || (!hasForeign && !pathForeign && attackerTenants.size > 0 && !escCap))
       return OWN_COLLECTION_GET_ERR
