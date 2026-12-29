@@ -8,7 +8,7 @@
 //   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
 //   a fresh one, and the message says so.
 // Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
@@ -27,7 +27,7 @@ const PID_FILE = 'openrouter-signin.pid'
 const LISTENER_START_MS = 10_000
 
 /**
- * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = DPAPI file for a Windows reboot
+ * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in `pendingKeyFile` over a Windows reboot
  * @typedef {{ sink: SignInSink, home: string, conn: {url: string, origin: string} | null,
  *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
@@ -52,8 +52,26 @@ const LISTENER_START_MS = 10_000
 export const runDir = home => join(home, 'run')
 const statePath = home => join(runDir(home), STATE_FILE)
 const pidPath = home => join(runDir(home), PID_FILE)
-/** The DPAPI-protected sign-in staged on Windows until the server runs after the reboot. */
-export const pendingKeyFile = home => join(home, '.openrouter-setup.dpapi')
+/**
+ * The one accepted key that waits here until the Kovo server can save it: DPAPI-encrypted on Windows, elsewhere a file only the
+ * user can read.
+ */
+export const pendingKeyFile = home => join(home, process.platform === 'win32' ? '.openrouter-setup.dpapi' : '.openrouter-setup.key')
+
+/** What is in {@link pendingKeyFile} right now (never shown: outside Windows it is the key), or null. @param {string} home */
+export function pendingKeyRecord(home) {
+  try {
+    return readPrivateFile(pendingKeyFile(home))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** Forget the kept key `record`, unless a newer one has replaced it since. @param {string} home @param {string | null} record */
+export function dropPendingKey(home, record) {
+  if (record !== null && pendingKeyRecord(home) === record) rmSync(pendingKeyFile(home), { force: true })
+}
 
 /** True while `pid` names a live process (EPERM: alive but owned by someone else). */
 export function isPidAlive(pid) {
@@ -85,7 +103,7 @@ export function readSignInState(home) {
 }
 
 /** The failure a finished listener published, else null. @returns {SignInFailure | null} */
-function listenerFailure(state) {
+export function listenerFailure(state) {
   if (state.kind !== 'needs_human' && state.kind !== 'blocked') return null
   const ok = SIGN_IN_STAGES.includes(state.stage) && typeof state.reason === 'string' && typeof state.at === 'string'
   return ok ? { stage: state.stage, reason: state.reason, at: state.at } : null
@@ -120,36 +138,52 @@ export function stopSignInListener(home, port = osProcessPort) {
   rmSync(pidPath(home), { force: true })
 }
 
-/** Encrypt the prepared sign-in with Windows DPAPI (current user) until the server can save it. */
-export async function stageModel(ctx, home, prepared) {
+/** The key as {@link pendingKeyFile} holds it: on Windows encrypted with DPAPI for the current user. */
+async function protectedText(ctx, text) {
+  if (ctx.platform !== 'win32') return text
   const result = await runWindowsPowerShell(
     ctx,
     '$ErrorActionPreference = "Stop"; ' +
       '$secret = ConvertTo-SecureString ([Console]::In.ReadToEnd()) -AsPlainText -Force; ConvertFrom-SecureString $secret',
-    { input: Buffer.from(JSON.stringify(prepared), 'utf8').toString('base64') },
+    { input: Buffer.from(text, 'utf8').toString('base64') },
   )
   if (result.code !== 0 || !/^[0-9a-f]+$/i.test(result.stdout.trim()))
     throw new CliError('Could not protect the OpenRouter key.')
-  writePrivateFile(pendingKeyFile(home), result.stdout.trim())
+  return result.stdout.trim()
 }
 
-/** Decrypt the staged sign-in as the same Windows user. */
+/** Keep an accepted key until the server can save it; it replaces an older one. */
+export async function stageModel(ctx, home, { key, source, credit }) {
+  const text = await protectedText(ctx, JSON.stringify({ key, source, credit }))
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  writePrivateFile(pendingKeyFile(home), text)
+}
+
+const UNREADABLE = 'The saved OpenRouter sign-in is unreadable. Run kovo setup --reset to start again.'
+
+/** The kept key; on Windows only the same user can decrypt it. */
 export async function readStagedModel(ctx, home) {
+  const kept = readPrivateFile(pendingKeyFile(home))
+  if (ctx.platform !== 'win32') {
+    try {
+      return JSON.parse(kept)
+    } catch {
+      // Without the cause: a JSON error quotes the text, which is the key.
+      throw new CliError(UNREADABLE)
+    }
+  }
   const result = await runWindowsPowerShell(
     ctx,
     '$ErrorActionPreference = "Stop"; ' +
       '$secret = ConvertTo-SecureString ([Console]::In.ReadToEnd()); ' +
       '[Net.NetworkCredential]::new("", $secret).Password',
-    { input: readFileSync(pendingKeyFile(home), 'utf8') },
+    { input: kept },
   )
   if (result.code === 0) {
     try {
       return JSON.parse(Buffer.from(result.stdout.trim(), 'base64').toString('utf8'))
-    } catch (error) {
-      throw new CliError(
-        'The saved OpenRouter sign-in is unreadable. Run kovo setup --reset to start again.',
-        { cause: error },
-      )
+    } catch {
+      throw new CliError(UNREADABLE)
     }
   }
   throw new CliError('Could not unlock the staged OpenRouter key as this Windows user.')

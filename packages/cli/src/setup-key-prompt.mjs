@@ -1,7 +1,8 @@
 // `kovo setup --key-prompt`: the person at the keyboard types the OpenRouter key into a hidden prompt. What happens
 // next is decided before any other setup work (also before a pending Windows restart is handled): with an agent
-// driving setup the key is saved and setup stops; with no agent, setup continues in this terminal. Messages printed
+// driving setup the key is saved, or kept while Kovo cannot run yet, and setup stops; with no agent, setup continues in this terminal. Messages printed
 // in the terminal speak to that person, never in the agent's `kovo setup --json` hints.
+import { KEY_RECEIVED, keyReceived } from './model-key-state.mjs'
 import { keyPromptCommand } from './openrouter-auth.mjs'
 import { keyRedoData, remediation } from './setup-recovery.mjs'
 import { agentDriven, isPassed, statusData } from './setup-state.mjs'
@@ -53,36 +54,38 @@ export function emitKeyPromptIssue(ctx, emit, got) {
 }
 
 /**
- * The OpenRouter key is saved (or, before a Windows restart, kept until Kovo runs): stop and hand the user back to
+ * The OpenRouter key is saved, or kept until Kovo runs (the line says which): stop and hand the user back to
  * their coding agent, which resumes setup (with no agent driving setup, the line names `kovo setup` instead). The
  * user's terminal gets one plain line; the `--json` envelope names the agent's next command.
- * @param {ReturnType<typeof statusData>} data of `state`
+ * @param {string} home @param {ReturnType<typeof statusData>} data of `state`
  */
-export function emitKeySaved(emit, flags, state, data) {
+export function emitKeySaved(emit, flags, home, state, data) {
   const next = agentDriven(state)
     ? "Go back to your coding agent and tell it you're done."
     : 'Run `kovo setup` to continue setup.'
   return emit(
     'ok',
-    `OpenRouter key saved. ${next}`,
+    `${keyReceived(home) ? KEY_RECEIVED : 'OpenRouter key saved.'} ${next}`,
     data,
     flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
   )
 }
 
 /**
- * The key typed at `--key-prompt` was not saved: OpenRouter rejected it (`needs_human`) or the check failed (`failed`).
+ * The key given to this call was not saved: OpenRouter rejected it (`needs_human`), or the check or the save failed (`failed`).
  * The person at the keyboard reads: run this line again (with a valid key), or go back to the agent that drives
  * setup; never the agent's `kovo setup --json` hints or a browser link. A `--json` caller is an agent and keeps the
- * agent-facing `outcome`.
+ * agent-facing `outcome`, like whoever pipes a key.
  * @param {{ kind: 'needs_human' | 'failed', reason: string, fixes?: object[], remediation?: object[], data?: object }}
  *   outcome the model_key outcome
  */
-export function emitTypedKeyIssue(ctx, emit, flags, state, outcome) {
+export function emitTypedKeyIssue(ctx, emit, flags, home, state, outcome) {
   const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
   // The key step is still open, so the lab is not next.
   const data = isPassed(state.steps.model_key) ? keyRedoData(state, outcome) : { ...statusData(state, 'boot'), ...outcome.data }
-  if (flags.json) return emit(status, outcome.reason, data, outcome.fixes ?? outcome.remediation ?? [])
+  if (flags.json || !flags['key-prompt']) return emit(status, outcome.reason, data, outcome.fixes ?? outcome.remediation ?? [])
+  // Kovo has the key but did not get it to its server: typing it again would change nothing.
+  if (keyReceived(home)) return emit(status, outcome.reason, { ...data, signInUrl: null }, outcome.fixes ?? outcome.remediation ?? [])
   const again = outcome.kind === 'needs_human'
     ? 'OpenRouter did not accept that key. Run this line again with a valid key:'
     : `${outcome.reason} Run this line again:`
