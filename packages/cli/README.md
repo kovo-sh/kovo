@@ -8,10 +8,14 @@ terminal or CI. The CLI starts the hardened Docker Compose stack (the `kovo` ser
 npx @kovo-sh/cli setup     # install Kovo, its sandbox and your app's lab, step by step
 ```
 
+On Windows, type `npx.cmd`, `npm.cmd` and, after a global npm install, `kovo.cmd`: PowerShell's default settings do not run
+the scripts npm installs under the plain names.
+
 This needs Node.js >= 20.11 and no Docker: setup brings its own sandbox where it needs one. It first installs Kovo into
 `~/.kovo` and puts a `kovo` command on the PATH of new terminals, so Kovo keeps working when npm empties its cache or you
 switch Node.js versions. Then it goes on with the setup in the same call. In the terminal that is already open, call it as
-`~/.kovo/bin/kovo` (PowerShell: `& "$HOME\.kovo\bin\kovo.cmd"`).
+`~/.kovo/bin/kovo`, or on Windows as `C:\Users\<you>\.kovo\bin\kovo.cmd`. When your Windows user folder has a space or a sign
+such as `&` in its name, that is `& "$HOME\.kovo\bin\kovo.cmd"` in PowerShell and `"%USERPROFILE%\.kovo\bin\kovo.cmd"` in cmd.
 
 A newer Kovo, or one installed from a git branch, is kept, and setup says so. `npx @kovo-sh/cli@next setup` installs the
 newest prerelease.
@@ -124,6 +128,8 @@ npx @kovo-sh/cli@latest upgrade               # when you run Kovo with npx
 npm install -g @kovo-sh/cli@latest && kovo upgrade   # when you installed it globally
 KOVO_VERSION=<vX.Y.Z> docker compose up -d    # Compose-only installs (run in the directory with docker-compose.yml)
 ```
+
+On Windows, type `npx.cmd` and `npm.cmd`: PowerShell's default settings do not run them without `.cmd`.
 
 If you used the install script, run its line again instead, then `kovo setup`: it replaces the CLI, and setup moves
 the server along. If you used `npx @kovo-sh/cli setup`, run `npx @kovo-sh/cli@latest setup` again (`@next` for a

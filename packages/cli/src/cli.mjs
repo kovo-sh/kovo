@@ -21,9 +21,10 @@ import { cmdLabLogs } from './lab-logs.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
-import { kovoCommand } from './user-command.mjs'
+import { helpFor, kovoCommand } from './user-command.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
+import { namesKovoHere } from './which-kovo.mjs'
 
 const str = { type: 'string' }
 const bool = { type: 'boolean' }
@@ -478,6 +479,10 @@ Example (Claude Code):  claude mcp add kovo -- npx -y @kovo-sh/cli mcp`,
   },
 }
 
+/** The commands a sentence can name; one with subcommands only together with one of them ("the kovo runs" is none). */
+const COMMAND_NAMES = Object.entries(COMMANDS).map(([name, { subcommands }]) =>
+  subcommands ? `${name} (?:${Object.keys(subcommands).join('|')}|--help)` : name)
+
 function normalizeFlags(values) {
   const flags = { ...values }
   if (flags['no-wait']) flags.wait = false
@@ -497,10 +502,13 @@ function parse(argv, options, allowPositionals) {
 
 /** Run the CLI with `argv` (without node/script). Returns the process exit code. */
 export async function runCli(argv, overrides = {}) {
-  const ctx = createContext(overrides)
+  const plain = createContext(overrides)
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
-  if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
+  if (typeof overrides.latestRelease === 'function') plain.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
+  // `npx @kovo-sh/cli setup` passes on the answer of the Kovo it installed, which names itself.
+  const ctx = command === 'setup' && needsInstall() ? plain : namesKovoHere(plain, COMMAND_NAMES)
+  const help = text => plain.out(helpFor(plain, text))
   // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone). A name that is no
   // command has none to answer for: exit 1 and stderr, as without --json.
   const json = rest.includes('--json') && Object.hasOwn(COMMANDS, command)
@@ -508,7 +516,7 @@ export async function runCli(argv, overrides = {}) {
   let running = false
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
-      ctx.out(MAIN_HELP)
+      help(MAIN_HELP)
       return command === undefined ? 1 : 0
     }
     if (command === '--version' || command === '-v' || command === 'version') {
@@ -522,14 +530,14 @@ export async function runCli(argv, overrides = {}) {
     if (spec.subcommands) {
       const [sub, ...subArgs] = rest
       if (sub === undefined || sub === '--help' || sub === '-h') {
-        ctx.out(spec.help)
+        help(spec.help)
         return sub === undefined ? 1 : 0
       }
       const subSpec = spec.subcommands[sub]
       if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`${kovoCommand([command, '--help'])}\`.` })
       const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || ['logs', 'vendor', 'address'].includes(sub))
       if (values.help) {
-        ctx.out(spec.help)
+        help(spec.help)
         return 0
       }
       if (sub === 'list' && positionals.length) throw new CliError(`Unexpected argument "${positionals[0]}".`)
@@ -542,7 +550,7 @@ export async function runCli(argv, overrides = {}) {
 
     const { values } = parse(rest, spec.options, false)
     if (values.help) {
-      ctx.out(spec.help)
+      help(spec.help)
       return 0
     }
     // One shape for every command: (ctx, flags, overrides, argv); entries that need a seam read it from overrides, and one that

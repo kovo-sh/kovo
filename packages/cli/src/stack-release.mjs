@@ -9,7 +9,6 @@ const LOOKUP_TIMEOUT_MS = 1_500
 /** GitHub ends its own slow requests with HTTP 504 after about 10 s; a lookup the user waits for must see that answer. */
 const PATIENT_TIMEOUT_MS = 15_000
 const RETRY_PAUSES_MS = [2_000, 4_000, 8_000]
-export { UPGRADE_COMMAND } from './install-behind.mjs'
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /** `-1 | 0 | 1` in SemVer order: `0.0.7-rc.2 < 0.0.7-rc.10 < 0.0.7`. @param {string} a @param {string} b @returns {-1 | 0 | 1} */

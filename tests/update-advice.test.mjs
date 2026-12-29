@@ -90,7 +90,8 @@ test('a release from npm is updated by npm, and one npx runs by npx', () => {
     for (const platform of SYSTEMS)
       assert.deepEqual(updateCommand(install(RELEASE, platform, { installDir })), {
         kind: 'command',
-        command,
+        // PowerShell's default settings run npm.cmd and npx.cmd, and not npm.ps1 and npx.ps1.
+        command: platform === 'win32' ? command.replace(/^np[mx]/, '$&.cmd') : command,
       })
 })
 

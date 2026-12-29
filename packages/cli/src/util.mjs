@@ -143,27 +143,39 @@ export function defaultRunner(command, args, options = {}) {
   })
 }
 
+/** The PATH of an environment; Windows writes its name in any case. @param {Record<string, string | undefined>} env @param {boolean} windows */
+export function pathOf(env, windows) {
+  const key = windows ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') : 'PATH'
+  return (key && env[key]) || ''
+}
+
 /**
  * POSIX `command -v <name>` over `env.PATH` (Windows: `Path` + PATHEXT), without spawning anything.
  * @param {string} name @param {Record<string, string | undefined>} env @returns {boolean}
  */
 export function commandOnPath(name, env) {
-  const key = WIN ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') : 'PATH'
-  const dirs = ((key && env[key]) || '').split(delimiter).filter(Boolean)
   const exts = WIN ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : ['']
-  for (const dir of dirs) {
+  return firstProgram(name, pathOf(env, WIN).split(delimiter), exts) !== null
+}
+
+/**
+ * The first program called `name` in `dirs`, in the order a shell looks.
+ * @param {string} name @param {string[]} dirs @param {string[]} exts the endings a program can have @returns {string | null}
+ */
+export function firstProgram(name, dirs, exts) {
+  for (const dir of dirs.filter(Boolean)) {
     for (const ext of exts) {
       const candidate = join(dir, `${name}${ext.toLowerCase()}`)
       try {
         if (!statSync(candidate).isFile()) continue
         if (!WIN) accessSync(candidate, constants.X_OK)
-        return true
+        return candidate
       } catch (error) {
         if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(/** @type {any} */ (error)?.code)) throw error
       }
     }
   }
-  return false
+  return null
 }
 
 /** Build the runtime context (all process-level effects are injectable for hermetic tests). */

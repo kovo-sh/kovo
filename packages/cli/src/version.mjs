@@ -1,6 +1,6 @@
 // Single source of truth for the CLI version and the container image tags it pins.
 import { readFileSync } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CliError } from './util.mjs'
 
@@ -175,6 +175,9 @@ export const INSTALL_DIR = fileURLToPath(new URL('..', import.meta.url))
 
 /** Whether this CLI is one that `npx` runs: it is in npm's cache, which can be emptied at any time. @param {string} [dir] */
 export const isNpxRun = (dir = INSTALL_DIR) => dir.split(/[\\/]/).includes('_npx')
+
+/** Whether this CLI is where the installers and `npx @kovo-sh/cli setup` put it: `.kovo/cli`. @param {string} [dir] */
+export const isPlaced = (dir = INSTALL_DIR) => basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo'
 
 function readBeside(dir, name) {
   try {

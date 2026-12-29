@@ -954,5 +954,5 @@ jobs:
             echo "- **dist-tag:** \`${NPM_DIST_TAG}\`"
             echo "- **Pinned images:** \`ghcr.io/kovo-sh/kovo:${RELEASE_TAG}\`, \`ghcr.io/kovo-sh/kovo-worker:${RELEASE_TAG}\`"
             echo "- **Provenance:** npm Trusted Publishing (OIDC) + SLSA build provenance"
-            echo "- **Try it:** \`npx @kovo-sh/cli@${VERSION_NO_V} up\`"
+            echo "- **Try it:** \`npx @kovo-sh/cli@${VERSION_NO_V} up\` (on Windows \`npx.cmd @kovo-sh/cli@${VERSION_NO_V} up\`: PowerShell's default settings do not run plain \`npx\`)"
           } >> "$GITHUB_STEP_SUMMARY"
