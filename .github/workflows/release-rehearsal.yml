@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch or commit SHA on main to rehearse (default: newest main commit green on Verify Kovo and Candidate Container Smoke)'
+        description: 'Branch or commit SHA on main or on a release/v* branch to rehearse (default: newest main commit green on Verify Kovo and Candidate Container Smoke)'
         required: false
         default: ''
         type: string

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       ref:
-        description: 'Branch or commit SHA on main to release (default: main)'
+        description: 'Branch or commit SHA on main or on a release/v* branch to release (default: main)'
         required: false
         default: 'main'
         type: string
@@ -152,7 +152,7 @@ jobs:
             if [[ "$promote_mode" == "true" ]]; then
               echo "| Mode | Promote-by-digest from \`${promote_from}\` (no rebuild; candidate-smoke + publish-containers skipped) |"
             elif [[ "$candidate_smoke_passed" == "true" ]]; then
-              echo "| Mode | Full build (candidate-smoke reused from main + multi-arch publish) |"
+              echo "| Mode | Full build (candidate-smoke reused from its branch run + multi-arch publish) |"
             else
               echo "| Mode | Full build (candidate-smoke + multi-arch publish) |"
             fi
@@ -257,8 +257,8 @@ jobs:
   # approval opens, before any git tag is pushed, and before `:latest` is touched. Builds locally
   # (`load: true`) and pushes nothing to GHCR. Skipped in promote-by-digest mode: the promote_from
   # prerelease's images already passed this gate (and the live release smoke) byte-for-byte. Also
-  # skipped when `prepare` found a green `.github/workflows/candidate-smoke.yml` run on `main` for this
-  # exact SHA (same steps, already passed); otherwise it falls back to running inline.
+  # skipped when `prepare` found a green `.github/workflows/candidate-smoke.yml` run on `main` or
+  # `release/v*` for this exact SHA (same steps, already passed); otherwise it falls back to running inline.
   candidate-smoke:
     name: Pre-tag candidate container smoke
     needs: [prepare]

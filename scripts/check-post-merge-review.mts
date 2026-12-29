@@ -16,6 +16,14 @@
  *                                                                       ignoredConcurrentPending). Any open P0, review
  *                                                                       error, malformed line, or snapshot review past
  *                                                                       its own orphan backstop fails closed at once.
+ *   ... --fail-on-open --commit <sha> [--json]                          the same check for a release cut from a
+ *                                                                       `release/v*` branch: an open P0 filed against
+ *                                                                       code git proves is not in <sha>'s history is
+ *                                                                       excluded (EXCLUDED lines, `releaseScope` in
+ *                                                                       JSON). One git cannot place still blocks
+ *                                                                       (unknown_ancestry), and so do review errors,
+ *                                                                       pending reviews and unparsable lines.
+ *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
  *   --close and --fail-on-open then mark every coord-backlog `r305-pm-*` row whose findings all settled done
@@ -48,11 +56,11 @@
  * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
  * scripts/verify-flip-gates.sh runs `--fail-on-open --snapshot-pending-wait --json` next to check-kernel-review --fail-on-pending, so
  * default-ON flips and releases fail closed until every post-merge P0 is closed.
- * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close rejected /
+ * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
  * P0 left unowned / replay left errors, 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -74,6 +82,11 @@ import {
   reviewBlindness,
   reviewLogPath,
 } from './lib/post-merge-review-ledger.mts'
+import {
+  type ReleaseScopeVerdict,
+  releaseScope,
+  resolveCommit,
+} from './lib/post-merge-review-release-scope.mts'
 import type { ReviewSpawnFailure, ScopeProbe } from './lib/post-merge-review-spawn.mts'
 import type { SpawnableReplay } from './lib/post-merge-review-replay-child.mts'
 import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
@@ -82,7 +95,6 @@ import { recordOrphanedReviews } from './lib/post-merge-review-writer.mts'
 import { type ChildExit, closeExit, exitStatus } from './lib/merge-infra-verdict.mts'
 
 const TAG = 'check-post-merge-review'
-const SHA_RE = /^[0-9a-f]{7,64}$/
 /** --snapshot-pending-wait ledger poll interval; the wait itself ends at each review's own orphan backstop. */
 const SNAPSHOT_POLL_MS = 500
 
@@ -100,6 +112,8 @@ interface Opts {
   root: string
   id: string
   by: string
+  /** --fail-on-open only: the release commit whose history decides which open P0s block ('' = every one does). */
+  commit: string
 }
 
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Opts {
@@ -115,6 +129,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
     root: process.cwd(),
     id: '',
     by: '',
+    commit: '',
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]!
@@ -136,6 +151,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
         throw new Error('--concurrency expects a positive integer')
     } else if (a === '--close') [o.mode, o.id] = ['close', val()]
     else if (a === '--by') o.by = val()
+    else if (a === '--commit') o.commit = val()
     else if (a === '--json') o.json = true
     else if (a === '--state-dir') o.stateDir = resolve(val())
     else if (a === '--ledger') o.ledger = resolve(val())
@@ -145,6 +161,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   }
   if (o.snapshotPendingWait && o.mode !== 'fail')
     throw new Error('--snapshot-pending-wait requires --fail-on-open')
+  if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
   if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
     throw new Error(
@@ -199,13 +216,41 @@ export function scanLedger(file: string, read = readLedger(file)) {
   }
 }
 
-function resolveCommit(root: string, sha: string): string {
-  if (!SHA_RE.test(sha)) return ''
-  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], {
-    cwd: root,
-    encoding: 'utf8',
-  })
-  return r.status === 0 ? r.stdout.trim() : ''
+type LedgerScan = ReturnType<typeof scanLedger>
+interface GateScan extends LedgerScan {
+  /** Present only with --commit. */
+  releaseScope?: {
+    commit: string
+    blocking: Array<{ id: string } & Exclude<ReleaseScopeVerdict, { kind: 'excluded' }>>
+    excludedCount: number
+    excluded: LedgerScan['openP0']
+  }
+}
+
+/** The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold. */
+function gateScan(o: Opts, read = readLedger(o.ledger)): GateScan {
+  const scan = scanLedger(o.ledger, read)
+  if (!o.commit) return scan
+  const judge = releaseScope(o.root, o.commit)
+  const findings = new Map(foldLedger(read.records).findings.map(f => [f.id, f]))
+  const blocking: NonNullable<GateScan['releaseScope']>['blocking'] = []
+  const excluded: LedgerScan['openP0'] = []
+  for (const p0 of scan.openP0) {
+    const verdict = judge(findings.get(p0.id)!)
+    if (verdict.kind === 'excluded') excluded.push(p0)
+    else blocking.push({ id: p0.id, ...verdict })
+  }
+  const out = new Set(excluded.map(f => f.id))
+  const openP0 = scan.openP0.filter(f => !out.has(f.id))
+  const { malformed, reviewErrors, pending } = scan
+  return {
+    ...scan,
+    ok: openP0.length + malformed + reviewErrors.length + pending.length === 0,
+    openP0Count: openP0.length,
+    openP0,
+    open: scan.open.filter(f => !out.has(f.id)),
+    releaseScope: { commit: o.commit, blocking, excludedCount: excluded.length, excluded },
+  }
 }
 
 /**
@@ -221,7 +266,7 @@ async function snapshotPendingScan(o: Opts) {
   let initialPendingIds: string[] | null = null
   for (;;) {
     const read = readLedger(o.ledger)
-    const scan = scanLedger(o.ledger, read)
+    const scan = gateScan(o, read)
     if (!initialPendingIds) {
       initialPendingIds = scan.pending.map(r => r.reviewId)
       process.stderr.write(
@@ -514,8 +559,8 @@ export async function main(
   }
   if (o.mode === 'help') {
     out(
-      'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] | --dispatch-open ' +
-        '| --close <id> --by <sha> | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
+      'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] [--commit <sha>] ' +
+        '| --dispatch-open | --close <id> --by <sha> | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
     )
     return argv.length ? 0 : 2
   }
@@ -544,8 +589,18 @@ export async function main(
     const { defaultScopeProbe } = await import('./lib/post-merge-review-spawn.mts')
     return replayErrors(o, env, deps ?? { spawnChild: spawn, scopeProbe: defaultScopeProbe })
   }
+  if (o.commit) {
+    const release = resolveCommit(o.root, o.commit)
+    if (!release) {
+      const error = `--commit ${o.commit} does not resolve to a commit in ${o.root} (fails closed)`
+      if (o.json) out(JSON.stringify({ ok: false, error }))
+      err(error)
+      return 1
+    }
+    o.commit = release
+  }
   const snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
-  const scan = snap ?? scanLedger(o.ledger)
+  const scan: GateScan = snap ?? gateScan(o)
   if (o.json) out(JSON.stringify(scan))
   else {
     for (const f of scan.open)
@@ -553,6 +608,10 @@ export async function main(
         `OPEN ${f.severity} ${f.id} ${f.ruleId} branch=${f.branch ?? 'unattributed'} ${f.file}:${f.line ?? '-'}` +
           (f.deferred ? ` deferred=${f.deferred.ticket}` : ''),
       )
+    const scope = scan.releaseScope
+    for (const b of scope?.blocking ?? []) out(`BLOCKING ${b.id} ${b.reason}: ${b.detail}`)
+    for (const f of scope?.excluded ?? [])
+      out(`EXCLUDED ${f.id} head=${f.head} not in release commit ${scope?.commit}`)
     for (const r of scan.reviewErrors)
       out(
         `REVIEW_ERROR ${r.reviewId} ${r.base.slice(0, 8)}..${r.head.slice(0, 8)} ` +
@@ -571,7 +630,8 @@ export async function main(
       err(`${scan.malformed} unparsable ledger line(s) in ${scan.ledger} (fails closed)`)
     out(
       `${TAG}: ${scan.openP0Count} open P0, ${scan.open.length} open total, ${scan.closedCount} closed, ` +
-        `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending`,
+        `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending` +
+        (scope ? `, ${scope.excludedCount} open P0 excluded (not in ${scope.commit})` : ''),
     )
   }
   if (o.mode !== 'fail') return 0
