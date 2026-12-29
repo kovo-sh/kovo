@@ -20,22 +20,24 @@ import { PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 
 /** What every SQLite 3 file starts with. */
 const SQLITE_HEADER = 'SQLite format 3\0'
-const INSPECT = `[{{json .Id}},{{json (index .Config.Labels "${SERVICE_LABEL}")}},{{json .Config.WorkingDir}},{{json .Mounts}}]`
+const INSPECT =
+  `[{{json .Id}},{{json .State.Running}},{{json (index .Config.Labels "${SERVICE_LABEL}")}},{{json .Config.WorkingDir}},{{json .Mounts}}]`
 
 /** The running containers of a lab; null when the engine does not say. @param {LabEngine} engine @param {string} project
  * @returns {Promise<Container[] | null>} */
 async function runningContainers(engine, project) {
-  const listed = await engine.docker(['ps', '-q', '--no-trunc', '--filter', `label=${PROJECT_LABEL}=${project}`])
+  const listed = await engine.docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
   if (listed.code !== 0) return null
   const ids = listed.stdout.split(/\s+/).filter(Boolean)
   if (ids.length === 0) return []
   const read = await engine.docker(['inspect', '--type', 'container', '--format', INSPECT, ...ids])
   if (read.code !== 0) return null
   try {
-    return read.stdout.split('\n').filter(line => line.trim() !== '').map(line => {
-      const [id, service, workdir, mounts] = JSON.parse(line)
+    return read.stdout.split('\n').filter(line => line.trim() !== '').flatMap(line => {
+      const [id, running, service, workdir, mounts] = JSON.parse(line)
+      if (!running) return [] // a seed that ran and ended may be a database image too
       const volumes = (mounts ?? []).filter(m => m.Type === 'volume' && m.RW).map(m => String(m.Destination))
-      return { id, service, workdir: String(workdir ?? ''), volumes }
+      return [{ id, service, workdir: String(workdir ?? ''), volumes }]
     })
   } catch {
     return null // not the engine's own answer: it says nothing about the lab

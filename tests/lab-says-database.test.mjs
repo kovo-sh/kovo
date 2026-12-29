@@ -73,14 +73,17 @@ async function bootOf(t, services, { answer, sqlite = false } = {}) {
     networks: { default: { name: `${project}_default` } },
   }
   writeFileSync(join(h.repo, 'Dockerfile'), 'FROM scratch\n')
-  const inspected = Object.entries(services).map(([name, { volumes }]) =>
-    JSON.stringify([
-      `id-${name}`,
-      name,
-      '/app',
-      volumes.map(Destination => ({ Type: 'volume', RW: true, Destination })),
-    ]),
-  )
+  // An ended seed that runs the image of a database holds no data of the lab.
+  const seed = ['id-seed', false, 'seed', '/', [{ Type: 'volume', RW: true, Destination: '/x' }]]
+  model.services.seed = { image: 'postgres:16', networks }
+  const inspected = Object.entries(services).map(([name, { volumes }]) => [
+    `id-${name}`,
+    true,
+    name,
+    '/app',
+    volumes.map(Destination => ({ Type: 'volume', RW: true, Destination })),
+  ])
+  const containers = [...inspected, seed]
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
@@ -91,17 +94,11 @@ async function bootOf(t, services, { answer, sqlite = false } = {}) {
     },
     docker: async args => {
       const cmd = args.join(' ')
-      if (cmd.startsWith('ps -q --no-trunc')) {
-        assert.ok(cmd.endsWith(`=${project}`), cmd)
-        return ok(
-          Object.keys(services)
-            .map(name => `id-${name}\n`)
-            .join(''),
-        )
-      }
+      if (cmd === `ps -aq --filter label=com.docker.compose.project=${project}`)
+        return ok(containers.map(([id]) => `${id}\n`).join(''))
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.startsWith('inspect --type container') && cmd.includes('.Config.WorkingDir'))
-        return ok(`${inspected.join('\n')}\n`)
+        return ok(containers.map(row => `${JSON.stringify(row)}\n`).join(''))
       if (args[0] === 'exec' && args[2] === 'find') {
         assert.equal(args[1], 'id-web', 'a ready-made database is not searched for SQLite files')
         // One folder its user may not read: `find` exits 1 and still prints what it read.
