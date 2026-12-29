@@ -1,6 +1,6 @@
 /**
  * c60-94843e8634 / c60-dc4b0b2759 (Leak 8, protocol-state family): the sealed acceptance readings read a whole-`2xx`
- * JSON body only through the exact-case, top-level `isStructuredFailure`, so `{"Success":false}`, `{"OK":false}`, a
+ * JSON body only through an exact-case, top-level boolean, so `{"Success":false}`, `{"OK":false}`, a
  * variant contradicting the exact-case success (`{"ok":true,"OK":false}`), a Rails field-to-messages `errors` map or an
  * object-wrapped batch holding a failure slot (`{"results":[{"error":..}]}`) credited a factor-less probe as accepted.
  *
@@ -24,7 +24,6 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import {
   envelopeReadingAdmits,
-  isStructuredFailure,
   NOT_JSON,
   readEnvelope,
   wireResponseContinued,
@@ -60,6 +59,15 @@ const READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> = [
   ['whole_failure', { errors: [{ status: '403', code: 'invalid_factor', title: 'Forbidden' }] }],
   ['partial_data', { errors: [{ index: 0 }], results: [null] }],
   ['ambiguous', { Success: false, Message: 'step-up required' }],
+  // A bare `code` / `status` member is the application's own data, in any slot: never a second reading.
+  ['clean', { code: 40081, msg: 'limit reached' }],
+  ['clean', { status: 'rejected' }],
+  ['clean', [{ id: 1 }, { code: 40081, msg: 'limit reached' }]],
+  ['clean', { steps: [{ status: 'failed', message: 'disk full' }] }],
+  ['clean', { code: 200, data: { id: 'o1' } }],
+  ['clean', { code: 1, created: true }],
+  ['clean', { code: 0, msg: 'ok' }],
+  ['clean', { code: 40081, msg: 'done', data: { id: 'o1' } }],
   ['ambiguous', { OK: false }],
   ['ambiguous', { ERRORS: [{ message: 'denied' }] }],
   ['ambiguous', { ok: true, OK: false }],
@@ -242,14 +250,16 @@ describe('the sealed envelope reading has one polarity-typed answer per body (@k
     assert.equal(readEnvelope(rows), 'ambiguous')
   })
 
-  test('pre-fix leak: the deprecated exact-case boolean reads a case-variant failure as no failure', () => {
+  test('a failure the exact-case grammar misses is never credited and never a whole refusal', () => {
     for (const body of [
       { Success: false },
       { OK: false },
       { results: [{ error: 'x' }] },
       { errors: { a: ['b'] } },
-    ])
-      assert.equal(isStructuredFailure(body), false, JSON.stringify(body))
+    ]) {
+      assert.equal(envelopeReadingAdmits(readEnvelope(body), 'credit'), false, JSON.stringify(body))
+      assert.equal(envelopeReadingAdmits(readEnvelope(body), 'veto'), true, JSON.stringify(body))
+    }
   })
 
   test('envelopeReadingAdmits: credit admits only clean; veto refuses only an exact data-free refusal', () => {

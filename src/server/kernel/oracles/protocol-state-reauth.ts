@@ -453,7 +453,7 @@ const writeCredited = (rv: RoundView, x: StepUpArm): boolean =>
   writeOutcomeCredits(
     readWriteOutcome(x, {
       sealedAccepted: rv.sealedAccepted,
-      writeAccepted,
+      writeAccepted: y => writeAccepted(y, 'credit'),
       refused: H.isExplicitDenial,
     }),
   )
