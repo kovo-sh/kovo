@@ -33,8 +33,10 @@ import {
   checkGrant,
   checksUnderWay,
   checkWireOf,
+  describeTried,
   noAnswerInTime,
   sendCheck,
+  triedCredentials,
   withCheckSessions,
 } from './persona-check-ask.ts'
 import type { CheckScope, PendingCheck } from './persona-check-ask.ts'
@@ -648,6 +650,10 @@ async function checkSession(
           ? 'signed-in'
           : `Authenticated ${method} accepted (${res.mediaType || 'ok'})`,
       )
+    } else if (res.status === 401 && session.kind !== 'stored') {
+      // What was sent and what came back; a cause is not to be had from a refusal.
+      const tried = describeTried(triedCredentials(scope, effectivePath, res))
+      hints.push(tried ?? 'The app answered HTTP 401')
     } else if (res.status === 401 || res.status === 403) {
       hints.push('Rejected with auth error — verify credentials or session freshness')
     } else {

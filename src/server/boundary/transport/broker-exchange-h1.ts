@@ -4,9 +4,10 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
+import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
 import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
@@ -19,8 +20,11 @@ import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   maxRedirects,
+  normalizeRunKey,
   stageOutboundHeaders,
 } from './broker-types.ts'
+import type { JarIsolationScope } from './broker-jar-key.ts'
+import { isJarBudgetExhausted } from './broker-jar-policy.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import {
   type ExchangeHopState,
@@ -28,6 +32,19 @@ import {
   type VaultHeaderNames,
 } from './broker-exchange-stages.ts'
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
+import {
+  type CredentialAnswer,
+  type KnownPlace,
+  learnPlace,
+  ridesAt,
+} from '../auth/credential-place.ts'
+import type { CredentialPlace } from '../custody/vault-types.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { reauthErrorClass } from '../auth/session-liveness.ts'
+import { credentialDigest, hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
+import { readFirstHop } from './persona-custody-host.ts'
+import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
@@ -67,6 +84,8 @@ interface H1HopState extends ExchangeHopState {
   /** COUNCIL-ARM-IDENTITY W1: each followed hop's own arm identity, minted before the broker advances past it. */
   readonly redirectHopArmIdentities: Readonly<HostArmIdentity>[]
   stripSensitiveHeaders: boolean
+  /** Which of the persona's credentials this hop carries; null: only one of them reaches it, or the request chose. */
+  credentialPlace: KnownPlace | null
   redirect: number
   redirectOutcome: RedirectOutcome
 }
@@ -93,6 +112,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       csrfCarriers: [],
       csrfWireBinding: null,
       stripSensitiveHeaders: false,
+      credentialPlace: null,
       redirect: 0,
       redirectOutcome: FINAL_REDIRECT_OUTCOME,
     }
@@ -313,20 +333,24 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       'credential-injection': () => {
         const outboundHeaders = (s.outboundHeaders = stageOutboundHeaders(s.activeHeaders))
         const atom = req.hostOnlyVaultAtom
+        s.credentialPlace = this.credentialPlaceOf(s, req, grant, options)
+        const place = s.credentialPlace?.place ?? 'both'
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
-          personaHeaders: atom
-            ? Object.fromEntries(
-                Object.entries(s.personaHeaders ?? {}).filter(([k]) =>
-                  stagedWithVaultAtom(atom, k),
-                ),
-              )
-            : s.personaHeaders,
+          personaHeaders: Object.fromEntries(
+            Object.entries(s.personaHeaders ?? {}).filter(([k]) =>
+              atom ? stagedWithVaultAtom(atom, k) : ridesAt(place, k),
+            ),
+          ),
           outboundHeaders,
           stripSensitiveHeaders: s.stripSensitiveHeaders,
           crossOriginSensitiveHeaders: CREDENTIAL_HEADERS,
           setHeader: (headers, key, value) => this.setOutboundHeader(headers, key, value),
         })
+        // The persona's token would have replaced a caller's own one: where it is left out, that one never takes its place.
+        if (place === 'cookie')
+          for (const name of Object.keys(outboundHeaders))
+            if (!ridesAt(place, name)) delete outboundHeaders[name]
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
         // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
@@ -351,6 +375,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
 
         s.cookies = this.bindHopCookies(s, req, grant, {
           personaCookieRaw,
+          tokenAlone: place === 'token',
           isCrossSiteHop: s.isCrossSiteHop,
           activeMethod: s.activeMethod,
           deny,
@@ -360,6 +385,103 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.bindH1HopCsrf(s, req, grant)
       },
     }
+  }
+
+  /** Which credentials this hop carries. A request that names or alters one itself is sent as it says. */
+  private credentialPlaceOf(
+    s: H1HopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    { credentialPlace }: H1Options,
+  ): KnownPlace | null {
+    if (!s.includePersona || req.hostOnlyVaultAtom || req.authMutation) return null
+    if (credentialPlace !== undefined) return { place: credentialPlace, from: 'app' }
+    const persona = grant.personas?.get(s.personaHandle ?? '')
+    const at = { runKey: this.resolveScopeRunKey(req, grant), persona, url: s.url }
+    return hopPlace(this.credentialPlaces, at, s.personaHeaders, s.effectivePersona)
+  }
+
+  /**
+   * After a `401` in a part of the app the page never used: ask the app by harmless reads which credentials it takes there
+   * (`learnPlace`). True when the request was sent with others than those, so it goes out once more; otherwise the refusal is
+   * the answer. A fork, a race and a request with a credential or cookies of its own are never asked for.
+   */
+  private async askCredentialPlace(
+    s: H1HopState,
+    req: BrokerHttpRequest & JarIsolationScope,
+    grant: Grant,
+    options: H1Options,
+  ): Promise<boolean> {
+    const { credentialPlace: sent, personaHandle, personaHeaders, url, signal } = s
+    const persona = grant.personas?.get(personaHandle ?? '')
+    const asks = sent !== null && sent.from !== 'page' && options.credentialPlace === undefined
+    if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
+    if (options.raceBurst || req.forkDial || req.pinnedJarSnapshot || req.hostCookieSlotSwap)
+      return false
+    if (req.allowSessionDestructive || s.wireCredentialProvenance.callerAuthHeaderNames.length > 0)
+      return false
+    const isRead = isReplaySafeReadMethod(s.activeMethod)
+    // Like a re-login: a write is only sent again when its first hop was refused.
+    if (!isRead && s.redirect > 0) return false
+    const template = `${url.origin}${url.pathname}`
+    const page = { origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, template }
+    // The reads belong to this request: they enter the hold it is in and wait no longer than it does.
+    const own = {
+      ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+    }
+    // A sign-in check holds a session of its own and gives it back: a read as its account opens no other one.
+    const { session, jarIsolation } = req
+    const held = jarIsolation && session !== undefined ? { session, jarIsolation } : {}
+    const read = async (as: CredentialAnswer['sent']) => {
+      const send = async (probe: BrokerHttpRequest) => {
+        const asked = { ...probe, ...own, ...(as === 'nothing' ? {} : held) }
+        const res = await this.executePreparedHttp(null, asked, grant, signal, {
+          ...{ bypassConcurrency: true, reauthAttempted: true },
+          ...(as === 'nothing'
+            ? {}
+            : { refreshedPersonaHeaders: personaHeaders, credentialPlace: as }),
+        })
+        const { status, respHeaders } = res
+        return { status, respHeaders, captured: readCompleteBrokerBody(res) }
+      }
+      const io = { personaHandle: persona.handle, persona, request: req, send }
+      try {
+        const hop = await readFirstHop(io, page, as === 'nothing' ? 'signed_out' : 'persona')
+        return { status: hop.status, expired: hop.expiry !== null }
+      } catch (err) {
+        const byKovo = err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
+        if (byKovo || signal.aborted) throw err
+        const store = this.options.storage ?? grant.storage
+        store?.event(
+          s.telemetryRunId,
+          'broker.credential_place.read_failed',
+          'The app gave no answer to a read that asks which credentials it takes.',
+          { persona: persona.handle, sent: as, errorClass: reauthErrorClass(err) },
+        )
+        return null
+      }
+    }
+    const learned = await this.credentialPlaces.learn(
+      { runKey: this.resolveScopeRunKey(req, grant), persona, url },
+      credentialDigest(personaHeaders),
+      () => learnPlace({ sent: sent.place, status: isRead ? s.response.status : null }, read),
+    )
+    return learned.kind === 'learned' && learned.place !== sent.place
+  }
+
+  /** What a request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
+  credentialPlaceAt(persona: ResolvedPersona, url: URL): CredentialPlace {
+    const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
+    const at = { runKey: normalizeRunKey(null), persona, url }
+    return hopPlace(this.credentialPlaces, at, headers, SHARED_LOGIN)?.place ?? 'both'
+  }
+
+  /** What the app answered when it was asked which of `persona`'s present credentials it takes at `url`. */
+  credentialAnswersAt(persona: ResolvedPersona, url: URL): readonly CredentialAnswer[] {
+    const headers = buildPersonaHeader(persona, requireCanonicalOrigin(url.origin))
+    const runKey = normalizeRunKey(null)
+    return this.credentialPlaces.answersAt(runKey, persona, url, credentialDigest(headers))
   }
 
   /** Automatic CSRF carrier binding (the shared `bindCsrfCarrier`) + the hop's wire credential provenance. */
@@ -526,6 +648,16 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.observeExchangeResponse(s, req, grant)
       },
       'session-refresh': async ctx => {
+        // Before the session is blamed: the app may only refuse a credential it does not expect there.
+        if (await this.askCredentialPlace(s, req, grant, options)) {
+          const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
+          ctx.result = await this.executePreparedHttp(again, req, grant, s.signal, options)
+          ctx.meta.shortCircuit = {
+            by: 'session-refresh',
+            reason: 'the app takes other credentials there; exchange retried once',
+          }
+          return
+        }
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 invalid_token challenge):
         // invoke the rate-limited persona re-auth callback once, then retry with fresh Vault credentials.
         const refreshed = await this.refreshExchangePersona(

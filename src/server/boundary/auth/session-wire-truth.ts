@@ -15,13 +15,18 @@ import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { indexedDbEntries } from '../custody/indexeddb-records.ts'
-import type { PlaywrightStorageState } from '../custody/vault-types.ts'
+import type {
+  CredentialUse,
+  ObservedCustodyManifest,
+  PlaywrightStorageState,
+} from '../custody/vault-types.ts'
 import {
   bearerOf,
   bindBearerToOrigin,
   decodeJwtClaims,
   isJwtShaped,
 } from './auth-credential-codec.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
 import { bearerCredentialValue } from './credential-values.ts'
 
 export { isJwtShaped }
@@ -243,6 +248,54 @@ export function wireTruthStorageBearer(params: {
   return pick?.source === 'storage_token' ? pick.token : null
 }
 
+/** The bearer token a request carried; null for none. */
+const wireBearerOf = (headers: HeaderBag): string | null =>
+  bearerCredentialValue(bearerOf(headerCI(headers, 'authorization')) ?? '')
+
+/** A request whose headers the page's own script chose: a navigation or an image can carry no token at all. */
+const isScripted = ({ resourceType }: CapturedExchange): boolean =>
+  resourceType === undefined || resourceType === 'fetch' || resourceType === 'xhr'
+
+/**
+ * Where the signed-in page sent its token (`bearers`: every one it had, so a token that changes stays one token) and
+ * where it sent its cookies without it. Only what the page did while it had a token for that origin counts, and only what
+ * the app did not refuse: before that the page had nothing to send. The last request to a path decides.
+ */
+function pageCredentialUses(
+  exchanges: readonly CapturedExchange[],
+  bearers: ReadonlySet<string>,
+): CredentialUse[] {
+  const holds = new Set<string>()
+  const uses = new Map<string, CredentialUse>()
+  for (const exchange of exchanges) {
+    const url = URL.parse(exchange.url)
+    if (url === null || !isScripted(exchange)) continue
+    const { origin, pathname: path } = url
+    const { status, requestHeaders } = exchange
+    const bearer = wireBearerOf(requestHeaders)
+    const sent = bearer !== null && bearers.has(bearer)
+    if (sent) holds.add(origin)
+    // A write Kovo held back has no answer: it still shows that the page signs such a request.
+    const accepted = status === undefined ? sent : status < 400
+    if (!holds.has(origin) || !accepted) continue
+    const withheld =
+      headerCI(requestHeaders, 'authorization') === '' && headerCI(requestHeaders, 'cookie') !== ''
+    if (sent || withheld)
+      uses.set(`${origin}${path}`, { origin, path, place: sent ? 'both' : 'cookie' })
+  }
+  return [...uses.values()]
+}
+
+/** `manifest` with what the same capture says of the page's token ({@link pageCredentialUses}). */
+export function withCredentialUses(
+  manifest: ObservedCustodyManifest,
+  exchanges: readonly CapturedExchange[],
+  bearers: ReadonlySet<string>,
+): ObservedCustodyManifest {
+  const credentialUses = pageCredentialUses(exchanges, bearers)
+  return credentialUses.length === 0 ? manifest : { ...manifest, credentialUses }
+}
+
 /**
  * Login-time: record a wire `Authorization: Bearer` (opaque or JWT) per in-scope origin. Returns the
  * token (any origin) so callers can still scrub it; out-of-scope origins never contribute a credential.
@@ -253,7 +306,7 @@ export function observeWireBearer(
   headers: HeaderBag,
   inScope: (origin: string) => boolean,
 ): string | null {
-  const token = bearerCredentialValue(bearerOf(headerCI(headers, 'authorization')) ?? '')
+  const token = wireBearerOf(headers)
   if (token === null) return null
   const origin = URL.canParse(reqUrl) ? new URL(reqUrl).origin : null
   if (origin && inScope(origin))

@@ -5,6 +5,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { CredentialPlaces } from '../auth/credential-place.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -147,6 +148,8 @@ export abstract class BrokerRecordingBase {
   protected readonly s0Vault = new S0SessionVault()
   /** Always-on shared-persona auth custody (liveness, rotation escrow, self-brick quarantine, degraded health). */
   protected readonly authCustody = new PersonaAuthCustody()
+  /** Which of a persona's credentials each part of the app takes (`disposeRun`). */
+  protected readonly credentialPlaces = new CredentialPlaces()
   /** C92 M1/M4: run-scoped wire-auth HMAC keys + host JWS derivation ledger (released on `disposeRun`). */
   protected readonly wireAuthCustody = new BrokerWireAuthCustody()
   /** `(run, round, origin)` allowlist of captured non-vault token digests an anonymous caller may redeem. */
@@ -448,6 +451,7 @@ export abstract class BrokerRecordingBase {
     this.forkLogins.disposeRun(key)
     this.s0Vault.disposeRun(key)
     this.authCustody.disposeRun(key)
+    this.credentialPlaces.disposeRun(key)
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)
     this.disposeAggregateBuckets(key, this.now())

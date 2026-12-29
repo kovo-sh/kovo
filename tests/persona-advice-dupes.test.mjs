@@ -189,10 +189,14 @@ test('an ok test says when this very check proved the account repeats another', 
 
 test('a 401 on the checked page after a good browser sign-in points at token accounts', async t => {
   const people = [login('ada', 'ada@app-a.test'), token('api', null)]
-  const cli = await kovo(t, people, () => ({ outcome: 'expired', status: 401 }))
+  const authHint =
+    'The app answered HTTP 401 to the session cookies alone: the answers do not say why'
+  const cli = await kovo(t, people, () => ({ outcome: 'expired', status: 401, authHint }))
   const signedIn = await cli.test('ada')
   assert.match(signedIn.data.message, /ada signed in, but .* \(HTTP 401\) refused the session/)
-  assert.match(signedIn.data.message, /may not read the browser session/)
+  assert.match(signedIn.data.message, /HTTP 401 to the session cookies alone: the answers do not/)
+  assert.match(signedIn.data.message, /sign-in page and the secret are not the problem/)
+  assert.doesNotMatch(signedIn.data.message, /may not read|only a token/, 'no cause nobody saw')
   assert.doesNotMatch(signedIn.data.message, /--login-url/)
   assert.match(signedIn.remediation[0].message, /Token accounts .*test-accounts\.md/)
   // A token account never signs in, so its 401 keeps the ordinary advice.

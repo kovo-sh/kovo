@@ -17,6 +17,7 @@ import { EgressGateway } from '../egress/gateway.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
 import { buildPersonaHeader, personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
+import type { CredentialPlace } from '../custody/vault-types.ts'
 import { resolvePrivilegeClass } from '../custody/principal.ts'
 import {
   BROKER_REAUTH_DEADLINE_MS, type IsolatedFreshMint, type IsolatedPersonaSession, type MintIsolatedSessionHandler,
@@ -640,6 +641,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       preResolvedAddresses?: PublicAddress[] | undefined
       reauthAttempted?: boolean
       refreshedPersonaHeaders?: Record<string, string>
+      /** Host read that asks what the app takes (`credential-place.ts`): send exactly these credentials. */
+      credentialPlace?: CredentialPlace
       raceBurst?: boolean
     },
   ): Promise<BrokerExchangeResult> {

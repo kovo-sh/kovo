@@ -1,0 +1,437 @@
+/**
+ * A signed-in page's token goes only where that page sends it (real manager, broker and custody over loopback servers, no
+ * Chromium). The app has parts that take different credentials and answers `401` to one it does not expect, also beside one
+ * it takes. The sign-in check and a scan's requests carry what the page or the app showed, a refused request stays
+ * refused, and the made-up control carries the same kinds of credential as the account.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type IncomingHttpHeaders } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
+import {
+  createProjectPersona,
+  personaSecrets,
+  resolveRunPersonas,
+} from '../src/server/boundary/custody/vault.ts'
+import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
+import { Store } from '../src/server/store.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const RUN = 'run-token-place'
+const EMAIL = 'ada@app-a.test'
+const SID = 'Sd4mWq8Zt1Lk6Vb3Np'
+const COOKIE = `sid=${SID}`
+const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+/** The token the `n`th sign-in issues. */
+const tokenOf = (n: number) => `${part({ alg: 'HS256' })}.${part({ sub: 'u-7', n })}.c2lnbmF0dXJl`
+
+/** What a request carried, as the app reads it: a value it issued, one it did not, or none. */
+type Seen = 'good' | 'bad' | 'none'
+interface Asked {
+  readonly method: string
+  readonly path: string
+  readonly cookie: Seen
+  readonly token: Seen
+}
+type Rule = (cookie: Seen, token: Seen) => boolean
+
+/** A part that takes the cookie and refuses any token beside it. */
+const cookieOnly: Rule = (cookie, token) => cookie === 'good' && token === 'none'
+const tokenNeeded: Rule = (_cookie, token) => token === 'good'
+const bothNeeded: Rule = (cookie, token) => cookie === 'good' && token === 'good'
+/** A part that refuses a request with cookies. */
+const tokenAlone: Rule = (cookie, token) => cookie === 'none' && token === 'good'
+/** Open to everyone, and still no friend of a token it does not know. */
+const openButNoToken: Rule = (_cookie, token) => token === 'none'
+
+interface AppA {
+  /** The rule of each part, by the path it starts with. */
+  readonly parts: Readonly<Record<string, Rule>>
+  /** What the signed-in page asks for, with the token or without; its cookies always ride. */
+  readonly page: readonly (readonly [path: string, sends: 'token' | 'no_token'])[]
+}
+
+const show = ({ cookie, token }: Asked) =>
+  [cookie === 'none' ? '' : `${cookie} cookie`, token === 'none' ? '' : `${token} token`]
+    .filter(Boolean)
+    .join(' + ') || 'nothing'
+
+async function appA(t: TestContext, { parts, page }: AppA) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  let signIns = 0
+  let sessionIsDead = false
+  const asked: Asked[] = []
+  const elsewhere: IncomingHttpHeaders[] = []
+  const seenOf = ({ cookie, authorization }: IncomingHttpHeaders) => {
+    const good = !sessionIsDead
+    const token = `Bearer ${tokenOf(signIns)}`
+    const seen: { cookie: Seen; token: Seen } = {
+      cookie: !cookie ? 'none' : good && cookie === COOKIE ? 'good' : 'bad',
+      token: !authorization ? 'none' : good && authorization === token ? 'good' : 'bad',
+    }
+    return seen
+  }
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req);
+    const path = req.url!.split('?')[0]!
+    const reply = (status: number, body: unknown = {}) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    if (path === '/auth/sign_in') {
+      signIns += 1
+      return void reply(200, { token: tokenOf(signIns) })
+    }
+    if (path === '/') return void res.writeHead(200).end('<div id="app"></div>')
+    const seen: Asked = { method: req.method!, path, ...seenOf(req.headers) }
+    asked.push(seen)
+    const rule = Object.entries(parts).find(([part]) => path.startsWith(part))?.[1]
+    if (rule === undefined) return void reply(404)
+    if (!rule(seen.cookie, seen.token)) return void reply(401, { error: 'unauthorized' })
+    reply(200, { id: 7, email: seen.cookie === 'none' && seen.token === 'none' ? null : EMAIL })
+  })
+  server.on('upgrade', (req, socket) => {
+    asked.push({ method: 'UPGRADE', path: req.url!, ...seenOf(req.headers) })
+    socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
+  })
+  t.after(() => server.closeAllConnections())
+  const { origin } = await listenDisposable(t, server)
+  const other = await listenDisposable(t, (req, res) => {
+    elsewhere.push(req.headers)
+    res.writeHead(401).end()
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-token-place-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    ...{ requestId: randomUUID(), name: 'Token place', seeds: [origin, other.origin] },
+    environment: 'local-lab',
+  })
+  const { id: personaId } = createProjectPersona(storage, {
+    ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Owner' },
+    ...{
+      originAllowlist: [origin, other.origin],
+      authKind: 'login',
+      secret: 'token-place-pass-51c9',
+    },
+    ...{ canaryMarkers: [], loginConfig: { adapter: 'browser_session', email: EMAIL } },
+  })
+  const manager = new ScriptedSignInManager(
+    origin,
+    {
+      signedIn: async (send, { body }) => {
+        const { token } = JSON.parse(body) as { token: string }
+        for (const [path, sends] of page)
+          await send('GET', path, {
+            cookie: COOKIE,
+            ...(sends === 'token' ? { authorization: `Bearer ${token}` } : {}),
+          })
+      },
+      cookies: [{ name: 'sid', value: SID }],
+    },
+    {
+      ...{ timeoutMs: 2_000, killSwitch: new GlobalKillSwitch() },
+      resolveHost: async () => ['127.0.0.1'],
+    },
+  )
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
+  t.after(() => broker.closeTransport())
+  /** What the app was asked while `act` ran. */
+  const during = async <T>(act: () => Promise<T>) => {
+    const from = asked.length
+    const result = await act()
+    return { result, asked: asked.slice(from) }
+  }
+  const grant = () => {
+    const personas = resolveRunPersonas(storage, projectId, [personaId])
+    return {
+      ...{ origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },
+      ...{ secrets: personaSecrets(personas), canRead: () => true, audit: () => {} },
+    }
+  }
+  return {
+    elsewhere,
+    signIns: () => signIns,
+    /** The sessions Kovo holds outside any run. */
+    held: () => brokerRunStateCounts(broker, 'default').sessionJars,
+    endSession: () => void (sessionIsDead = true),
+    signIn: () => manager.authenticatePersona(storage, projectId, personaId),
+    check: (path: string) =>
+      during(() => testPersonaAuth(storage, broker, { projectId, personaId, path }, manager)),
+    /** One request of a scan as ada. */
+    send: (path: string, over: Partial<BrokerHttpRequest> = {}) =>
+      during(() =>
+        broker.executeHttp(
+          {
+            ...{ origin, method: 'GET', pathAndQuery: path, persona: 'ada', runId: RUN },
+            hopCustody: 'shared_explore',
+            egress: { plane: 'script_http', roundId: null },
+            ...over,
+          },
+          grant(),
+          AbortSignal.timeout(5_000),
+        ),
+      ),
+    openSocket: (path: string) =>
+      during(() =>
+        broker.probeWebsocket(
+          {
+            ...{ origin, pathAndQuery: path, timeoutMs: 1_500, persona: 'ada' },
+            custody: {
+              ...{ kind: 'run', runId: RUN, assignmentId: 'w1', lane: null, forkDial: null },
+              ...{ roundId: null, allowSessionDestructive: false },
+            },
+          },
+          grant(),
+          AbortSignal.timeout(5_000),
+        ),
+      ),
+    otherOrigin: other.origin,
+  }
+}
+
+/** Cookies everywhere, a token for one part of the app, `401` for a token anywhere else. */
+const ONE_TOKEN_PART: AppA = {
+  parts: { '/admin/api/': cookieOnly, '/social/': tokenNeeded },
+  page: [
+    ['/social/v1/feed', 'token'],
+    ['/admin/api/me', 'no_token'],
+  ],
+}
+
+test('an account is verified where the page sends its cookies alone, also by the made-up control', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const { result, asked } = await app.check('/admin/api/me')
+  assert.equal(result.outcome, 'ok', result.authHint)
+  assert.equal(app.signIns(), 1, 'the good session is not called refused')
+  assert.deepEqual([...new Set(asked.map(show))].sort(), ['bad cookie', 'good cookie', 'nothing'])
+})
+
+test('an account is verified on a path of that part the page never used, once the app was asked', async t => {
+  const app = await appA(t, { ...ONE_TOKEN_PART, page: [['/social/v1/feed', 'token']] })
+  await app.signIn()
+  const { result, asked } = await app.check('/admin/api/me')
+  assert.equal(result.outcome, 'ok', result.authHint)
+  assert.equal(app.signIns(), 1)
+  assert.deepEqual(asked.slice(0, 4).map(show), [
+    'good cookie + good token',
+    'good cookie',
+    'nothing',
+    'good cookie',
+  ])
+  assert.ok(
+    asked.slice(1).every(({ token }) => token === 'none'),
+    'a made-up token neither',
+  )
+})
+
+test('a check that asks the app gives its sessions back, whether the account passes or is refused', async t => {
+  const app = await appA(t, { ...ONE_TOKEN_PART, page: [['/social/v1/feed', 'token']] })
+  await app.signIn()
+  const passed = await app.check('/admin/api/me')
+  assert.equal(passed.result.outcome, 'ok', passed.result.authHint)
+  assert.equal(app.held(), 0)
+  app.endSession()
+  const refused = await app.check('/admin/api/me')
+  assert.equal(refused.result.outcome, 'expired')
+  assert.equal(app.held(), 0)
+})
+
+test('a scan sends the token where the page did, and the answer says exactly what it carried', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const admin = await app.send('/admin/api/me')
+  assert.equal(admin.result.status, 200)
+  assert.deepEqual(admin.asked.map(show), ['good cookie'])
+  assert.deepEqual(admin.result.wireCredentialProvenance?.vaultHeaderNames, [])
+  assert.deepEqual(admin.result.wireCredentialProvenance?.vaultCookieNames, ['sid'])
+  const social = await app.send('/social/v1/feed')
+  assert.equal(social.result.status, 200)
+  assert.deepEqual(social.asked.map(show), ['good cookie + good token'])
+  assert.deepEqual(social.result.wireCredentialProvenance?.vaultHeaderNames, ['authorization'])
+})
+
+test('a part the page never used is asked about once, and a write there is accepted once', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const write = await app.send('/admin/api/posts', {
+    ...{ method: 'POST', body: '{"title":"a"}', headers: { 'content-type': 'application/json' } },
+  })
+  assert.equal(write.result.status, 200)
+  const posts = write.asked.filter(({ method }) => method === 'POST')
+  assert.deepEqual(posts.map(show), ['good cookie + good token', 'good cookie'])
+  assert.ok(
+    write.asked.some(({ method }) => method === 'GET'),
+    'the app is asked by reads alone',
+  )
+  const next = await app.send('/admin/api/tags/4')
+  assert.equal(next.result.status, 200)
+  assert.deepEqual(next.asked.map(show), ['good cookie'])
+  // The part with the token is untouched by what was learned beside it.
+  assert.deepEqual((await app.send('/social/v1/likes')).asked.map(show), [
+    'good cookie + good token',
+  ])
+})
+
+test('a page that refuses everything says nothing of the pages beside it', async t => {
+  const app = await appA(t, {
+    parts: { '/admin/api/staff': () => false, ...ONE_TOKEN_PART.parts },
+    page: [['/social/v1/feed', 'token']],
+  })
+  await app.signIn()
+  assert.equal((await app.send('/admin/api/staff')).result.status, 401)
+  const { result, asked } = await app.send('/admin/api/posts')
+  assert.equal(result.status, 200)
+  assert.equal(show(asked.at(-1)!), 'good cookie')
+})
+
+test('a page that needs the token among pages that refuse it is asked about by itself', async t => {
+  const app = await appA(t, {
+    parts: { '/admin/api/export': tokenNeeded, ...ONE_TOKEN_PART.parts },
+    page: [['/social/v1/feed', 'token']],
+  })
+  await app.signIn()
+  assert.equal((await app.send('/admin/api/posts')).result.status, 200)
+  for (const [path, carried] of [
+    ['/admin/api/export', 'good cookie + good token'],
+    ['/admin/api/posts', 'good cookie'],
+    ['/admin/api/tags', 'good cookie'],
+  ] as const) {
+    const { result, asked } = await app.send(path)
+    assert.equal(result.status, 200, path)
+    assert.equal(show(asked.at(-1)!), carried, path)
+  }
+})
+
+test('a token the page sends everywhere goes everywhere, with no question asked', async t => {
+  const app = await appA(t, {
+    parts: { '/api/': tokenNeeded },
+    page: [
+      ['/api/me', 'token'],
+      ['/api/teams', 'token'],
+    ],
+  })
+  await app.signIn()
+  for (const path of ['/api/me', '/api/orders']) {
+    const { result, asked } = await app.send(path)
+    assert.equal(result.status, 200)
+    assert.deepEqual(asked.map(show), ['good cookie + good token'])
+  }
+  assert.equal((await app.check('/api/me')).result.outcome, 'ok')
+})
+
+test('a part that needs the cookie and the token gets both', async t => {
+  const app = await appA(t, {
+    parts: { '/api/': bothNeeded, '/admin/api/': cookieOnly },
+    page: [
+      ['/api/me', 'token'],
+      ['/admin/api/me', 'no_token'],
+    ],
+  })
+  await app.signIn()
+  for (const path of ['/api/me', '/api/orders'])
+    assert.deepEqual((await app.send(path)).asked.map(show), ['good cookie + good token'])
+  assert.equal((await app.check('/api/me')).result.outcome, 'ok')
+})
+
+test('a part that takes the token alone gets it without the cookies', async t => {
+  const app = await appA(t, {
+    parts: { '/v2/': tokenAlone, '/api/': tokenNeeded },
+    page: [['/api/me', 'token']],
+  })
+  await app.signIn()
+  const { result, asked } = await app.send('/v2/me')
+  assert.equal(result.status, 200)
+  assert.equal(show(asked.at(-1)!), 'good token')
+  assert.deepEqual(result.wireCredentialProvenance?.cookieNames, [])
+  const check = await app.check('/v2/me')
+  assert.equal(check.result.outcome, 'ok', check.result.authHint)
+  assert.ok(check.asked.some(one => show(one) === 'bad token'))
+})
+
+test('a token that changes with each sign-in keeps its places and is sent with its new value', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  assert.equal((await app.send('/admin/api/posts')).result.status, 200)
+  await app.signIn()
+  assert.deepEqual((await app.send('/admin/api/posts')).asked.map(show), ['good cookie'])
+  assert.deepEqual((await app.send('/social/v1/feed')).asked.map(show), [
+    'good cookie + good token',
+  ])
+})
+
+test('a refused request stays refused, and the check says what was tried and names no cause', async t => {
+  const app = await appA(t, { ...ONE_TOKEN_PART, page: [['/social/v1/feed', 'token']] })
+  await app.signIn()
+  app.endSession()
+  const scan = await app.send('/admin/api/me')
+  assert.equal(scan.result.status, 401)
+  const again = await app.send('/admin/api/me')
+  assert.equal(again.result.status, 401)
+  assert.equal(again.asked.length, 1, 'the same session is asked about once')
+  const { result } = await app.check('/admin/api/me')
+  assert.equal(result.outcome, 'expired')
+  assert.match(
+    result.authHint,
+    /HTTP 401 to the session cookies and the token together, HTTP 401 to the session cookies alone, HTTP 401 to the token alone: the answers do not say why/,
+  )
+})
+
+test('a page open to everyone but a token proves no account, and the check says so', async t => {
+  const app = await appA(t, {
+    parts: { '/public/': openButNoToken, '/social/': tokenNeeded },
+    page: [['/social/v1/feed', 'token']],
+  })
+  await app.signIn()
+  const { result } = await app.check('/public/site')
+  assert.equal(result.outcome, 'expired')
+  assert.match(result.authHint, /HTTP 200 to neither \(signed out\): the page is open to everyone/)
+  assert.equal((await app.send('/public/site')).result.status, 401)
+})
+
+test('the token never goes to another address of the account', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  await app.send('/social/v1/feed')
+  await app.send('/social/v1/feed', { origin: app.otherOrigin })
+  assert.ok(app.elsewhere.length > 0)
+  assert.ok(app.elsewhere.every(({ authorization }) => authorization === undefined))
+})
+
+test('an altered token goes to the app even where the page sends none, so its refusal is about that token', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const { result, asked } = await app.send('/admin/api/me', { authMutation: { kind: 'alg_none' } })
+  assert.equal(result.status, 401)
+  assert.deepEqual(asked.map(show), ['good cookie + bad token'])
+})
+
+test('a token of the caller never takes the place of the one that is left out', async t => {
+  const app = await appA(t, ONE_TOKEN_PART)
+  await app.signIn()
+  const headers = { authorization: `Bearer ${part({ alg: 'none' })}.${part({ sub: 'u-8' })}.` }
+  const { asked } = await app.send('/admin/api/me', { headers })
+  assert.deepEqual(asked.map(show), ['good cookie'])
+})
+
+test('a socket opens with the credentials that part of the app takes', async t => {
+  const app = await appA(t, {
+    ...ONE_TOKEN_PART,
+    page: [...ONE_TOKEN_PART.page, ['/admin/api/live', 'no_token']],
+  })
+  await app.signIn()
+  assert.deepEqual((await app.openSocket('/admin/api/live')).asked.map(show), ['good cookie'])
+  assert.deepEqual((await app.openSocket('/social/live')).asked.map(show), [
+    'good cookie + good token',
+  ])
+})
