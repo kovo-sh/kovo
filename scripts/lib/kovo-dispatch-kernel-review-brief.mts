@@ -51,9 +51,7 @@ export function selectKernelReviewer(
   setting: KernelReviewerSetting = KERNEL_REVIEWER_SETTING,
 ): KernelReviewer {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
-    throw new Error(
-      `invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`,
-    )
+    throw new Error(`invalid review model ${JSON.stringify(override)}: a job may only pin opus`)
   if (override == null) return settingReviewer(setting, nodes)
   const pinned = { sumPct: null, node: null }
   return { kind: 'opus', model: KERNEL_REVIEW_MODEL, reason: 'explicit_opus', ...pinned }
