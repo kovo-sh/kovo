@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
-import { pendingRedLockProof } from '../scripts/lib/main-red-lock-proof.mts'
+import { deferRedLockProof, pendingRedLockProof } from '../scripts/lib/main-red-lock-proof.mts'
 import { type RerunReq, writeMainRedLock } from '../scripts/lib/merge-batch-main-red.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 
@@ -178,6 +178,19 @@ test('a lock re-stamped during the re-run stays, though its id is unchanged', as
   const log = await land(e, 'fix', { clearRedLockIf: e.token }, { rerunOnBase })
   assert.match(log, /RED_LOCK_KEPT .*reason=lock_changed/)
   assert.match(readRedLock(e.lockFile)!.text, /tests\/new\.test\.ts/)
+})
+
+test('a verdict on one landing keeps the proof a later landing recorded meanwhile', async t => {
+  const e = setup(t)
+  const later = e.git('rev-parse', 'fix')
+  const rerunOnBase = async (r: RerunReq) => {
+    const io = { lockFile: e.lockFile, say: () => {}, now: () => '2026-12-29T00:00:00.000Z' }
+    deferRedLockProof(io, later, cur => cur.token === e.token, 'ci_heal_landed')
+    return conclusive(Object.fromEntries(r.files.map(f => [f, ['case']])))
+  }
+  const log = await land(e, 'other', { clearRedLockIf: e.token }, { rerunOnBase })
+  assert.match(log, /RED_LOCK_KEPT .*reason=still_red/)
+  assert.equal(pendingRedLockProof(e.lockFile, readRedLock(e.lockFile)!)?.sha, later)
 })
 
 test('a check-only lock is proven through its checks, also when a label holds a comma', async t => {
