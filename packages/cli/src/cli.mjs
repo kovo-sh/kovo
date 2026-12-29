@@ -178,7 +178,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
   lab: {
     subcommands: {
       boot: {
-        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool },
+        options: {
+          json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool,
+          'same-app': bool,
+        },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       stop: {
@@ -209,7 +212,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
-      [--learn-build-hosts] [--force]
+      [--learn-build-hosts] [--force] [--same-app]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab stop [--app-folder <path>] [--json]
   kovo lab down [--purge] [--json] [--repo <path>]
@@ -229,6 +232,7 @@ before the lab file exists, so the app's own public URL variables can be set in 
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
+--same-app: the folder there now is the app this lab was started with. Only for a lab of an older Kovo, when a boot asks.
 stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
 Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache

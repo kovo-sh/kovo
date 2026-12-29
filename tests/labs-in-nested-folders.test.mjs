@@ -458,7 +458,52 @@ for (const git of [true, false]) {
     assert.match(result.hint, /Nothing of the lab runs now\./)
     assert.deepEqual([lab.isRunning(), pc.calls.length > 0], [false, true])
   })
+
+  test(`${where}: it does not go on running either when the start fails for another reason`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('code/shop'), pc.app('else/other')]
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const rpc = async method => {
+      if (method === 'workspaceData') return { projects: [] }
+      if (!existsSync(`${lab.repo}-before`)) {
+        renameSync(lab.repo, `${lab.repo}-before`)
+        symlinkSync(other.repo, lab.repo)
+      }
+      throw new Error('the server does not answer')
+    }
+    const result = await lab.boot({ rpc })
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.match(result.hint, /the server does not answer/)
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    assert.match(result.hint, /Kovo stopped the lab, .* Nothing of the lab runs now\./)
+    assert.equal(lab.isRunning(), false)
+  })
 }
+
+for (const policy of ['always', 'unless-stopped', 'on-failure'])
+  test(`a lab with restart: ${policy} that stops because its path was swapped starts only through Kovo`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('shop'), pc.app('other')]
+    const rpc = async method => {
+      if (method === 'workspaceData') return { projects: [] }
+      lab.policy(policy)
+      renameSync(lab.repo, `${lab.repo}-before`)
+      symlinkSync(other.repo, lab.repo)
+      throw new Error('the server does not answer')
+    }
+    const result = await lab.boot({ rpc })
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    const files = lab.files()
+    assert.deepEqual([lab.isRunning(), policyOf(lab)], [false, 'no'])
+    assert.match(lab.startByHand().stderr, /Memoryswap limit/)
+    assert.deepEqual([lab.isRunning(), lab.files()], [false, files])
+
+    // With the folder back, a boot starts it as its lab file says.
+    rmSync(lab.repo)
+    renameSync(`${lab.repo}-before`, lab.repo)
+    isReady(await lab.boot())
+    assert.deepEqual([lab.isRunning(), policyOf(lab)], [true, policy])
+  })
 
 test('a boot that fails after its containers have started says what goes on running', async t => {
   const pc = apps(t)

@@ -252,7 +252,12 @@ A lab that was stopped with `kovo lab stop` stays stopped, also after a restart 
 When `data.live.kind` is `lab_led_elsewhere`, the path of the app leads to another folder than when its lab was last started,
 for example through a link that was made since. No command starts that lab, because its data and results belong to the
 other app. `message` names both places. Ask the user whether to put the folder back or to test the other folder; the commands
-in `remediation` do the rest.
+in `remediation` do the rest. With the folder back at its old path the lab goes on with its data; under another path it
+starts empty.
+
+`lab_folder_unclear` is about a lab that an older Kovo started without writing down where its folder was. Ask the user whether
+the place in `message` is the same app. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
+`kovo lab boot … --same-app --json` command it gives: from then on Kovo knows the folder and does not ask again.
 
 The warning `other_folder` of `kovo lab boot` means that the folder at the app's path was moved there, cloned again or made anew
 since the last start. The lab goes on with the data it had. If the user wants it empty, run `kovo lab down --json`, which

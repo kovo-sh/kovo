@@ -129,7 +129,7 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { mayRunHere, startApart } from './nested-labs.mjs'
+import { mayRunHere, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -211,7 +211,9 @@ async function bootAndReport(ctx, input) {
   const { buildHosts } = egress
   // A dead engine runs nothing, and the result says so already.
   const asks = result.kind !== 'ready' && egress.begun && !stopped
-  const left = asks && egress.runtime !== null ? await leftRunning(ctx, egress.runtime.lab, repo) : ''
+  const said = result.kind === 'failed' ? result.hint : 'reason' in result ? result.reason : ''
+  const elsewhere = asks ? await stopLedElsewhere(ctx, input.engine, input.home, repo, said) : ''
+  const left = asks && egress.runtime !== null ? elsewhere + (await leftRunning(ctx, egress.runtime.lab, repo)) : ''
   const note = left + buildHostsNote(buildHosts)
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
