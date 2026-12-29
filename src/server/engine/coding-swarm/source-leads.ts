@@ -16,7 +16,10 @@
 import { join } from 'node:path'
 import { CANONICAL_UNIVERSE, egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
-import { parseVariantOperationKey, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  parseVariantOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { redact } from '../../redact.ts'
 import {
   leadWireAnswerOf,
