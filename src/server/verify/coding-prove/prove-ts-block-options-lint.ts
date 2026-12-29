@@ -12,17 +12,20 @@ import { compiler } from './ts-compiler.ts'
 const INLINE_FUNCTION = (): void => {}
 
 /** The own keys and values of an object literal, or `null` when a spread or a computed key hides some. */
-function literalFieldsOf(literal: ts.ObjectLiteralExpression): Record<string, unknown> | null {
+function literalFieldsOf(
+  literal: ts.ObjectLiteralExpression,
+): ReadonlyMap<string, unknown> | null {
   const ts = compiler()
-  const fields: Record<string, unknown> = {}
+  const fields = new Map<string, unknown>()
   for (const p of literal.properties) {
     const { name } = p
     if (name === undefined || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return null
-    fields[name.text] = ts.isPropertyAssignment(p)
+    const value = ts.isPropertyAssignment(p)
       ? literalValueOf(p.initializer)
       : ts.isMethodDeclaration(p)
         ? INLINE_FUNCTION
         : UNREAD_VALUE
+    fields.set(name.text, value)
   }
   return fields
 }
@@ -36,7 +39,10 @@ function literalValueOf(e: ts.Expression): unknown {
   if (ts.isNumericLiteral(e)) return Number(e.text)
   if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return INLINE_FUNCTION
   if (ts.isArrayLiteralExpression(e)) return e.elements.map(() => UNREAD_VALUE)
-  if (ts.isObjectLiteralExpression(e)) return literalFieldsOf(e) ?? UNREAD_VALUE
+  if (ts.isObjectLiteralExpression(e)) {
+    const fields = literalFieldsOf(e)
+    return fields === null ? UNREAD_VALUE : Object.fromEntries(fields)
+  }
   switch (e.kind) {
     case ts.SyntaxKind.NullKeyword:
       return null
@@ -70,7 +76,7 @@ export function blockOptionErrorOf(
 ): string | null {
   const options = optionsArgumentOf(block, call.arguments)
   if (options === undefined || !compiler().isObjectLiteralExpression(options)) return null
-  const fields = Object.entries(literalFieldsOf(options) ?? {})
+  const fields = [...(literalFieldsOf(options) ?? [])]
   const read = Object.fromEntries(fields.filter(([, value]) => value !== UNREAD_VALUE))
   const problem = blockOptionProblemOf(block, read)
   return problem === null ? null : `kovo.${block}: ${problem}`

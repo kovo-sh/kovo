@@ -43,7 +43,9 @@ const WITNESS_FIELD_REPAIR =
 function witnessProblemOf(raw: unknown): string | null {
   if (raw === undefined) return null
   if (typeof raw === 'string')
-    return isProveWitnessKind(raw) ? null : `witness '${raw}' is not a witness kind: one of ${KINDS}`
+    return isProveWitnessKind(raw)
+      ? null
+      : `witness '${raw}' is not a witness kind: one of ${KINDS}`
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
     return "witness must be { kind } or the bare kind string (e.g. 'secondary_fk')"
   const extra = Object.keys(raw).find(k => k !== WITNESS_KEY)

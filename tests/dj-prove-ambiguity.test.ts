@@ -725,7 +725,11 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
 
   it('refuses a malformed witness or arm written inline before any round starts', () => {
     for (const [block, opts, why] of [
-      ['probe', "{ witness: { kind: 'handle_squat', handle: kovo.args.h } }", /witness\.handle is not/],
+      [
+        'probe',
+        "{ witness: { kind: 'handle_squat', handle: kovo.args.h } }",
+        /witness\.handle is not/,
+      ],
       ['probe', '{ witness: { kind: kovo.args.k, params: {} } }', /witness\.params is not/],
       ['probe', "{ witness: { type: 'secondary_fk' } }", /witness\.type is not/],
       ['probe', "{ witness: 'tenant_leak' }", /is not a witness kind/],
