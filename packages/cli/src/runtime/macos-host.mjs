@@ -48,7 +48,8 @@ const PROBE_TIMEOUT_MS = 15_000
  * @typedef {Ready | { kind: 'missing', plan: string } | Blocked} DetectResult
  * @typedef {Ready | { kind: 'needs_human', reason: string, action: string, resumeCommand: string }
  *   | { kind: 'restart_required', resumeCommand: string } | Blocked} InstallResult
- * @typedef {{ kind: 'removed', removed: string[] } | Blocked} CleanupResult
+ * @typedef {{ kind: 'removed', removed: string[], foreignVm: string | null } | Blocked} CleanupResult `foreignVm`: what to tell the
+ *   user about a VM with the name of Kovo's that stays, because Kovo is not known to have made it
  */
 
 /** @param {RuntimeCtx} ctx @returns {MacPaths} */

@@ -326,6 +326,9 @@ repo.
 On Linux, the managed sandbox that `kovo uninstall --purge --json` removes is the Kovo VM and its disk. An existing Docker
 installation is kept. Without `--purge`, the next install reuses the old sandbox and its data.
 
+On macOS, `--purge` deletes a Colima VM named `kovo` only when Kovo is known to have made it. Any other one stays, and `message`
+names its files and the command that deletes it: ask the user whose VM it is, and never run that command yourself.
+
 When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,
 and then checks that Docker lists none of them any more. If something is left, or Docker does not answer, the answer is an
 `error` that names it: relay `message` and `remediation[]`, and read what a command deletes before the user agrees to it.
