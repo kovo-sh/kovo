@@ -3,7 +3,8 @@
  *  - 20 idle waiters run no pick; a release runs exactly ONE, whose refusal answers all of them;
  *  - a freed slot goes to the critical, then oldest waiter, and a SIGKILLed head is passed over;
  *  - a release journaled while a pick runs is probed again, never lost;
- *  - a Neon review, which only some nodes can run, keeps its place without holding up a node it cannot use.
+ *  - a Neon review, which only some nodes can run, keeps its place without holding up a node it cannot use, and one whose
+ *    last node is gone leaves without answering for anyone else.
  * Plus the two in-process waits beside it: run-batch's release wait and the merge lock poll.
  */
 import assert from 'node:assert/strict'
@@ -75,6 +76,7 @@ function pool(t: TestContext, name: string) {
   writeFileSync(
     waiter,
     `import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 const [stub, dir, name, ...only] = process.argv.slice(2)
 const { runPostJobSession, runSessionOnNodes, withPostJobPlacement } = await import(${JSON.stringify(join(LIB, 'post-job-placement.mts'))})
 const repoRoot = ${JSON.stringify(REPO_ROOT)}
@@ -89,7 +91,11 @@ const say = line => process.stdout.write(line + '\\n')
 const deps = { repoRoot, env: process.env, say, spawnSync: run }
 const session = { prompt: 'p', argv: () => ['x'], runLocal: () => say('RAN local') }
 if (only[0] === 'any') runPostJobSession(job, session, deps)
-else if (only.length) runSessionOnNodes(job, session, deps, () => only)
+else if (only.length) {
+  const nodes = () => (existsSync(dir + '/signed-out.' + name) ? [] : only)
+  const got = runSessionOnNodes(job, session, deps, nodes)
+  if (got.kind === 'unavailable') say('UNAVAILABLE ' + got.cause)
+}
 else withPostJobPlacement(job, '${POST_JOB_KIND.preEnqueue}', deps, p => say('RAN ' + p.where))
 `,
   )
@@ -189,6 +195,25 @@ describe('idle post-job placements', () => {
     assert.ok(!neon!.placed() && !late!.placed())
     await free('kovo-worker-1', neon!) // its own node: before the younger session that could use it too
     assert.ok(!late!.placed())
+  })
+
+  it('a Neon review whose last node is gone leaves without refusing the pool for the others', async t => {
+    const p = pool(t, 'signed-out')
+    const [gone, neon, opus] = await p.waitingInOrder(
+      ['gone', 'normal', ['kovo-worker-1']],
+      ['neon', 'normal', ['kovo-worker-2']],
+      ['opus', 'normal', ['any']],
+    )
+    writeFileSync(join(p.dir, 'signed-out.gone'), '')
+    p.freeSlot('kovo-worker-1')
+    p.freeSlot('kovo-worker-2')
+    p.release() // one release: each of the others must still look at the pool for itself
+    await until('gone gave up', 5_000, () =>
+      gone!.output().includes('UNAVAILABLE no_qualified_node'),
+    )
+    await until('neon placed', 5_000, neon!.placed)
+    await until('opus placed', 5_000, opus!.placed)
+    assert.equal(p.picks().filter(who => who === 'gone').length, 1, 'no nodes, no pick')
   })
 
   it('a release that lands during a pick is probed again', async t => {

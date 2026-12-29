@@ -435,9 +435,10 @@ const pickLine = (job: PostJobRef, kind: PostJobKind, c: Ctx): PickLine | null =
 
 /**
  * Wait out one refused pick, then pick again. In a line (post-job-pick-turn) only the head runs the pick; the others
- * get its refusal as their answer. `ms`: the safety re-probe; `stopAt`: the caller's deadline; `again`: the pick to run.
+ * get its refusal as their answer. `ms`: the safety re-probe; `stopAt`: the caller's deadline; `again`: the pick to run,
+ * null when it had no node to ask about: that refuses nothing, so nobody else is told anything.
  */
-function nextPick(
+function nextPick<P extends PickResult | null>(
   job: PostJobRef,
   kind: PostJobKind,
   c: Ctx,
@@ -445,8 +446,8 @@ function nextPick(
   since: ReleaseMark,
   ms: number,
   stopAt: number,
-  again: () => PickResult = () => remoteOnlyPick(kind, c),
-): PickResult {
+  again: () => P,
+): PickResult | P {
   if (line === null) {
     pause(c, job, since, Math.min(ms, stopAt - c.clock.now()))
     return again()
@@ -459,7 +460,7 @@ function nextPick(
   if (turn.kind === 'answered')
     return { r: { status: null }, d: turn.decision, mark: turn.mark, nodes: [] }
   const pick = again()
-  if (pick.d?.action !== 'place') line.refused(pick.mark, at, pick.d, pick.nodes)
+  if (pick !== null && pick.d?.action !== 'place') line.refused(pick.mark, at, pick.d, pick.nodes)
   return pick
 }
 
@@ -493,6 +494,7 @@ function placeOrWait(
   const deadline = start + waitMax
   const isGate = isLocalGateKind(kind)
   const spillDeadline = start + (isGate ? Math.min(LOCAL_SPILL_GRACE_MS, waitMax) : 0)
+  const again = () => remoteOnlyPick(kind, c)
   let { r, d, mark } = first
   let waitedMs: number | null = null
   for (;;) {
@@ -501,7 +503,16 @@ function placeOrWait(
       if (c.clock.now() >= deadline)
         return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)
       c.say(waitLine(job, kind, c.clock.now() - start, why))
-      ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline))
+      ;({ r, d, mark } = nextPick(
+        job,
+        kind,
+        c,
+        line,
+        mark,
+        POST_JOB_WAIT_PROBE_MS,
+        deadline,
+        again,
+      ))
       waitedMs = c.clock.now() - start
       const p = remoteOf(d)
       if (p !== null) return remote(p, why, waitedMs)
@@ -535,7 +546,7 @@ function placeOrWait(
     const waitWhy = `${guarded ? LOCAL_PROTECTED_WAIT : REMOTE_HEADROOM_WAIT} (${why})`
     c.say(waitLine(job, kind, c.clock.now() - start, waitWhy))
     const probeMs = guarded ? POST_JOB_WAIT_PROBE_MS : LOCAL_SPILL_PROBE_MS
-    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, probeMs, until))
+    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, probeMs, until, again))
     waitedMs = c.clock.now() - start
     const p = remoteOf(d)
     if (p !== null) return remote(p, waitWhy, waitedMs)
@@ -555,13 +566,14 @@ function awaitRemote(
 ): Placed {
   const start = c.clock.now()
   const deadline = start + remoteWaitMaxMs(c.env)
+  const again = () => remoteOnlyPick(kind, c)
   let { r, d, mark } = first
   for (;;) {
     const why = `${LOCAL_DISABLED} (pick: ${pickReason(r, d)})`
     if (c.clock.now() >= deadline)
       return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)
     c.say(waitLine(job, kind, c.clock.now() - start, why))
-    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline))
+    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline, again))
     const p = remoteOf(d)
     if (p !== null) return remote(p, why, c.clock.now() - start)
   }
@@ -812,11 +824,10 @@ type QualifiedPlacement = {
   readonly localLease: string | null
 }
 
-/** One lease-recording pick among `nodes`, best first: the first that admits the job takes it. Never an empty pick. */
-function qualifiedPick(kind: PostJobKind, c: Ctx, nodes: readonly string[]): PickResult {
+/** One lease-recording pick among `nodes`, best first: the first that admits the job takes it. No nodes, no pick (null). */
+function qualifiedPick(kind: PostJobKind, c: Ctx, nodes: readonly string[]): PickResult | null {
+  if (nodes.length === 0) return null
   const mark = c.clock.mark(c.env)
-  if (nodes.length === 0)
-    return { r: { status: null }, d: { action: 'wait', reason: NO_ELIGIBLE_NODE }, mark, nodes }
   const args = ['pick', '--job', kind, '--lease-pid', String(process.pid), '--json']
   const r = scheduler(c, [...args, ...nodes.flatMap(n => ['--node-name', n])])
   return { r, d: lastJsonLine(r.stdout), mark, nodes }
@@ -839,6 +850,10 @@ function awaitQualifiedNode(
   let line: PickLine | null = null
   try {
     for (let refusals = 0; ; refusals++) {
+      if (got === null) {
+        const detail = `${QUALIFIED_NODE_WAIT} (pick: ${NO_ELIGIBLE_NODE})`
+        return { kind: 'unavailable', cause: 'no_qualified_node', detail }
+      }
       const waited = c.clock.now() - start
       const waitedMs = refusals === 0 ? null : waited
       const why = `${QUALIFIED_NODE_WAIT} (pick: ${pickReason(got.r, got.d)})`
