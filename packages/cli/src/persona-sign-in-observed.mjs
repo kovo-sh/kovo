@@ -112,6 +112,7 @@ const CAUSE_READERS = {
     return app === null ? null : { app }
   },
   page_unanswered: ({ pageLoad }) => ({ pageLoad: pageLoad === 'timed_out' ? 'timed_out' : 'failed' }),
+  network_changed: readNothing,
   page_unreadable: readNothing,
   address_refused: readNothing,
   rate_limited: ({ retryAfterSec }) => ({ retryAfterSec: typeof retryAfterSec === 'number' ? retryAfterSec : null }),
@@ -390,6 +391,12 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return loadAgain(cause.pageLoad === 'timed_out'
         ? 'The sign-in page did not finish loading in time'
         : 'The sign-in page did not load: Kovo got no HTTP answer for it', again)
+    case 'network_changed':
+      return [{
+        text: 'The network of this computer changed during the sign-in, as it does when containers start or stop. Run the same '
+          + '`kovo persona test` command again once they are up. The account, its secret and --login-url are not the problem',
+        command: again,
+      }]
     case 'page_unreadable':
       return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]
     case 'other_way_in':

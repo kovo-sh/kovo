@@ -48,6 +48,8 @@ export interface SignInFacts {
   readonly showedNone: boolean
   readonly errorResponses: readonly SignInErrorResponse[]
   readonly blockedRequests: readonly SignInBlockedRequest[]
+  /** The browser dropped a request of the sign-in because the network of the computer changed. */
+  readonly networkChanged: boolean
   readonly limited: SignInRateLimit | null
   readonly secret: TypedSecretAnswer
   readonly codeTyped: boolean
@@ -124,15 +126,18 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *
  *  1. No page: the lab app is down, or it took the connection and gave no answer.
  *  2. A stop that is its own verdict: rate limiting, and Kovo's policy on where credentials may go.
- *  3. A request Kovo itself refused, unless the app answered an error: that never reads as a refusal of the credentials.
- *  4. A code step Kovo has no code for, whatever the app answered on the way there.
- *  5. A rate limit that any request ran into, except at a code step.
- *  6. A completed sign-in whose headers proved nothing.
- *  7. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account.
- *  8. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
- *  9. A page load that failed, or a page that cannot be read.
- * 10. A form that stayed: whether the app had the secret to judge says if that is a refusal.
- * 11. What the step was still waiting for.
+ *  3. A change of the computer's network that cost the sign-in a request: a refusal by a rule for what the page may send, an
+ *     error answer or a form that stayed may only follow from it. Not where the way on is shut whatever the network does: an
+ *     address the account may not use, a code step Kovo has no code for, a rate limit.
+ *  4. A request Kovo itself refused, unless the app answered an error: that never reads as a refusal of the credentials.
+ *  5. A code step Kovo has no code for, whatever the app answered on the way there.
+ *  6. A rate limit that any request ran into, except at a code step.
+ *  7. A completed sign-in whose headers proved nothing.
+ *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account.
+ *  9. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
+ * 10. A page load that failed, or a page that cannot be read.
+ * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal.
+ * 12. What the step was still waiting for.
  */
 export function signInCause(facts: SignInFacts): SignInCause {
   const { step, stop, opening, secret, provider, limited } = facts
@@ -148,9 +153,14 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (code === 'ORIGIN_REFUSED') return { kind: 'address_refused' }
 
   const refused = refusedByKovo(facts)
+  const lacksCode = code === 'MFA_REQUIRED' && !facts.codeTyped
+  const byAddress =
+    refused?.kind === 'origin_not_allowed' || refused?.kind === 'redirect_not_allowed'
+  if (facts.networkChanged && !byAddress && !lacksCode && limited === null)
+    return { kind: 'network_changed' }
   if (refused !== null) return refused
 
-  if (code === 'MFA_REQUIRED' && !facts.codeTyped) return { kind: 'code_step' }
+  if (lacksCode) return { kind: 'code_step' }
   if (limited !== null && code !== 'MFA_REQUIRED')
     return { kind: 'rate_limited', retryAfterSec: limited.retryAfterSec }
   if (stop.kind === 'headers_unproven') return { kind: 'headers_unproven' }
