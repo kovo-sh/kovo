@@ -346,6 +346,26 @@ describe('redirect hops and their ExtraInfo', () => {
     const ex = recorder.wireLog().exchanges[0]!.exchange
     assert.deepEqual([ex.sealed, ex.responseEntity.kind], [true, 'truncated'])
   })
+
+  test('an XHR is waited out to its end; cut before it, only an answered and recorded one is a stream', async () => {
+    const { recorder, play, emit } = await fakePage()
+    emit('Network.requestWillBeSent', {
+      ...ID,
+      frameId: 'F',
+      type: 'XHR',
+      request: { url: `${TARGET}/xhr_streaming`, method: 'POST', headers: {} },
+    })
+    const drained = watchDrain(recorder)
+    const cut = () => recorder.drain(AbortSignal.abort())
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['wire'] })
+    play([sentInfo([]), answer(200)])
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['wire'] })
+    play([gotInfo(200)])
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['stream'] })
+    assert.equal(await drained(), false)
+    play([FINISHED])
+    assert.equal(await drained(), true)
+  })
 })
 
 // ---------------------------------------------------------------------------------------------

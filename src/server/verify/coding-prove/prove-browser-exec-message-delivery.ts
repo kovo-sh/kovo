@@ -308,7 +308,8 @@ interface ReplayedTwin {
 
 /**
  * Drive the B4 replay twin: the embedder path on a fresh origin's same-persona page, for the probe's own latency. A twin
- * whose page never settled is unrun (`null`): a callback it had yet to make would read as silence.
+ * whose page never settled is unrun (`null`): a callback it had yet to make would read as silence. An answered XHR held
+ * open is no such gap: the twin already ran for the probe's latency and the whole drain, and a stream may never end.
  */
 async function replayTwin(
   record: CrossSitePageRecord,
@@ -329,7 +330,7 @@ async function replayTwin(
         const remaining = started + latencyMs - crossSiteHostNow()
         if (remaining > 0) await delay(remaining, undefined, { signal })
         const drained = await session.drain(signal)
-        if (drained.kind === 'deadline')
+        if (drained.kind === 'deadline' && drained.pending.some(p => p !== 'stream'))
           throw new Error(`twin page unsettled: ${drained.pending.join(', ')}`)
         // Judged while the page is open: closing it cuts the frame read of a call that did execute.
         const a = session.attestation

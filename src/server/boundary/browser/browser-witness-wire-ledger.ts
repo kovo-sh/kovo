@@ -272,13 +272,24 @@ function openEnded(chain: Chain): boolean {
   return type === 'fetch' || type === 'eventsource' || type === 'media'
 }
 
-/** Nothing more is expected for the chain. */
-function chainSettled(chain: Chain): boolean {
+/** What the ledger still waits for: a record (`wire`), or only the end of an XHR whose wire record is whole (`stream`). */
+export type WirePending = 'wire' | 'stream'
+
+/**
+ * What is still expected for the chain (`null`: nothing more). Unlike an {@link openEnded} load, an XHR normally reports
+ * its end, so an answered one is waited for; a streaming transport may hold it open for good.
+ */
+function chainPending(chain: Chain): WirePending | null {
   // Without a hop: ExtraInfo of a request issued before the witness attached, which CDP never reports.
-  if (chain.released || chain.hops.length === 0) return true
-  if (chain.end === 'open' && !openEnded(chain)) return false
+  if (chain.released || chain.hops.length === 0) return null
+  const last = chain.hops.at(-1)
+  const streaming =
+    chain.end === 'open' && last?.resourceType === 'xhr' && (last.answer ?? null) !== null
+  if (chain.end === 'open' && !streaming && !openEnded(chain)) return 'wire'
   const { requests, responses } = pairChain(chain)
-  return ![...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending')
+  if ([...requests, ...responses].some(p => p.kind === 'unproven' && p.reason === 'pending'))
+    return 'wire'
+  return streaming ? 'stream' : null
 }
 
 const isHttpUrl = (url: string | null): boolean =>
@@ -337,12 +348,10 @@ export class CdpWireLedger {
     return cdpStr(cdpObj(tree.frame).id)
   }
 
-  settled(): boolean {
-    return (
-      this.loading.size === 0 &&
-      this.bodyReads.size === 0 &&
-      [...this.chains.values()].every(chainSettled)
-    )
+  /** Everything still waited for (empty: settled). */
+  pending(): readonly WirePending[] {
+    const open = [...this.chains.values()].map(chainPending).filter(p => p !== null)
+    return this.loading.size > 0 || this.bodyReads.size > 0 ? ['wire', ...open] : open
   }
 
   /** Whether an answered load's body may still be on its way. */
