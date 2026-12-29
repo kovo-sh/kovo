@@ -200,6 +200,8 @@ interface Answer {
   readonly f: Fact
   readonly own: Sent | null
   readonly valueText: string
+  /** The JSON object keys it answered and did not send as a whole run, lower-cased: only a whole sent value repeats one. */
+  readonly keys: ReadonlySet<string>
   /** What the hop answered and did not send. */
   readonly tokens: readonly AnsweredToken[]
 }
@@ -286,14 +288,21 @@ function answerOf(f: Fact): Answer {
   const own = sentBy(f)
   const body = surfaceOf(f.rawResponseBody ?? '')
   const valueText = [body.valueText, ...Object.values(f.responseHeaders)].join('\n')
-  const tokens = tokensOf({ ...body, valueText }, own?.view ?? '')
-  return { f, own, valueText, tokens }
+  const known = own?.view ?? ''
+  const tokens = tokensOf({ ...body, valueText }, known)
+  const knownRuns = runsOf(known)
+  const keys = new Set([...body.keys].map(k => k.toLowerCase()).filter(k => !knownRuns.has(k)))
+  return { f, own, valueText, keys, tokens }
 }
 
-/** `sent` repeats a value of the answer: whole or cut out of it, or composed around one of its tokens. */
-const repeats = (sent: Sent, { own, valueText, tokens }: Answer): boolean =>
-  [...sent.values].some(v => !own?.values.has(v) && carriesCanaryBytes(valueText, v)) ||
-  composedAround(sent, tokens)
+/**
+ * `sent` repeats a value of the answer: whole or cut out of it, equal to a whole key of it (a code too short for a token
+ * included), or composed around one of its tokens. A field name `sent` uses is no value, so it repeats no key.
+ */
+const repeats = (sent: Sent, { own, valueText, keys, tokens }: Answer): boolean =>
+  [...sent.values].some(
+    v => !own?.values.has(v) && (keys.has(v.toLowerCase()) || carriesCanaryBytes(valueText, v)),
+  ) || composedAround(sent, tokens)
 
 /** The foreign hops whose answer may have reached the round. */
 function reaching(foreign: readonly Fact[], round: readonly Fact[]): ReadonlySet<Fact> {
