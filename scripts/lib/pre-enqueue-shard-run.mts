@@ -675,6 +675,7 @@ function emitOverlap(
           ...cr.value,
           detail: `${cr.value.detail}\n-- fast-test (overlapped) --\n${suites.detail}`,
           failedFiles: [...new Set([...cr.value.failedFiles, ...suites.failedFiles])],
+          ...(suites.slowTests ? { slowTests: suites.slowTests } : {}),
         }
       : cr.value
     io.out(`${RESULT_MARKER}${JSON.stringify({ ...merged, elapsedMs })}`)

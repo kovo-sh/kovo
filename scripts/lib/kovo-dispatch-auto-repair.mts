@@ -89,6 +89,8 @@ export interface RebaseInput {
 /** The merge result fields the loop reads (merge-train / merge-batch / merge-stream producers, untyped .mjs). */
 type RepairMerge = NonNullable<Parameters<typeof classifyMergeResult>[0]> & {
   readonly logPath?: string | null
+  /** `preEnqueueMerge`'s warning lines of a failed pre-queue check. */
+  readonly preEnqueueSlowTests?: readonly string[]
 }
 interface RepairOutcome {
   readonly exit: number | null
@@ -356,6 +358,7 @@ export async function runAutoRepair(
             ...row,
             ...verdict,
             summary,
+            slowTests: current.merge?.preEnqueueSlowTests,
             phaseTails,
             rebase: rb,
             attempt: k,

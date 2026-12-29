@@ -18,6 +18,7 @@ import {
   type KernelScope,
 } from './merge-gate-phases.mts'
 import { redMainVerdict, structuredMergeVerdict } from './kovo-dispatch-red-main.mts'
+import { slowTestLines } from './pre-enqueue-slow-tests.mts'
 import { formatPreEnqueueFailure, type PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   UNKNOWN_BRANCH_FILES,
@@ -227,6 +228,10 @@ export function preEnqueueMerge(stream: string, pre: Extract<PreEnqueueResult, {
     summary,
     preEnqueueReason: pre.reason,
     preEnqueueFailedFiles: pre.failedFiles,
+    // Beside the summary, never in it: every test file the summary names is read as a failing one.
+    ...(pre.slowTests
+      ? { preEnqueueSlowTests: slowTestLines(`job=${stream}`, pre.slowTests) }
+      : {}),
   }
 }
 export const BLOCKED_RED_MAIN = 'blocked-red-main'

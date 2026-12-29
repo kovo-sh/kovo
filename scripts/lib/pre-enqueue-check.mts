@@ -85,6 +85,7 @@ import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
+import { type SlowTest, slowTestLines, slowTestsField } from './pre-enqueue-slow-tests.mts'
 import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
@@ -144,6 +145,9 @@ export interface PreEnqueueStats {
    * was resolved (a skip, or a deferral raised before the check reached the refs).
    */
   testedMain?: string
+  /** Files whose run used more than half of its wall limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
+   *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
+  slowTests?: SlowTest[]
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -336,7 +340,9 @@ function runPrepared(
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
-  return { ...checked, elapsedMs, ...phases, ...tested }
+  const { slowTests, ...rest } = checked
+  const slow = slowTestsField(slowTests?.filter(s => changedFiles.includes(s.file)))
+  return { ...rest, elapsedMs, ...phases, ...tested, ...slow }
 }
 
 /** The merged tree's check in a scratch worktree of `prep.merged` on THIS host. */
@@ -594,6 +600,12 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   return `${PRE_ENQUEUE_LINE_TAG.check} ${who} ok=1 ${counts}${extra}${runner}`
 }
 
+/** What the author of `who` reads of a finished check: its summary line, then one line per slow test file. */
+const resultLines = (who: string, r: PreEnqueueResult): string[] => [
+  formatPreEnqueueLine(who, r),
+  ...slowTestLines(who, r.slowTests),
+]
+
 /**
  * Merge-gate-shaped failure text of a failed check: a `worker-gate: FAILED_PHASES=` line plus the phase
  * tail, so `classifyMergeFailure` / `formatGatePhaseTails` treat it exactly like a gate bounce. A conflict
@@ -680,7 +692,7 @@ export function preEnqueueCheckJob(
       sha: head,
       result: r,
     })
-  say(`${DISPATCH_LOG_PREFIX}${formatPreEnqueueLine(`job=${job.stream}`, r)}`)
+  resultLines(`job=${job.stream}`, r).forEach(line => say(DISPATCH_LOG_PREFIX + line))
   // The overlap runner uses this signal to retry if review supplies a worktree seed.
   const cacheEnabled = env.KOVO_NO_TSC_CACHE !== '1' && env.KOVO_TSC_INCREMENTAL !== '0'
   return sha && r.ok && r.tsc === 'ok' && !warmBuildInfo && cacheEnabled
@@ -756,12 +768,13 @@ export function preEnqueueCheckCli(
   if (refail) {
     recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result })
     say(refail.line)
+    slowTestLines(at(sha), refail.result.slowTests).forEach(say)
     say(failureBody(refail.result))
     return null
   }
   const r = runPlacedPreEnqueueCheck({ repoRoot, branch, sha, skip: false }, place)
   recordPreEnqueueVerdict(ledger, { branch, sha, result: r }) // enqueueBranch reads it: unverified / refused
-  say(formatPreEnqueueLine(at(sha), r))
+  resultLines(at(sha), r).forEach(say)
   if (!r.ok) say(failureBody(r))
   return r.ok ? sha : null
 }

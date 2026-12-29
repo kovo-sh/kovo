@@ -129,7 +129,8 @@ if (token) {
     say('[gate-batch] DONE ' + token + ' ' + n)
   }
 }
-receipt({ ok: true, tsc: 'skipped:shard', ran, elapsedMs: 1, selected: ran.length, deferredBuild: 0, selection: 'sharded' })
+const slowTests = ran.filter(f => f !== 'tests/a.test.ts').map(file => ({ file, ms: 40000, limitMs: 55000, loadPerCore: 1.5 }))
+receipt({ ok: true, tsc: 'skipped:shard', ran, elapsedMs: 1, selected: ran.length, deferredBuild: 0, selection: 'sharded', slowTests })
 `
 
 type Run = { role: string; node: string; argv: string[] }
@@ -240,6 +241,8 @@ test('real process: a lost shard-1 plan + checks run is retried cross-node as tr
   assert.equal(result.phasesMs?.tsc, green.phasesMs?.tsc)
   assert.equal(result.phasesMs?.static, green.phasesMs?.static)
   assert.deepEqual([...(result.ran ?? [])].sort(), TESTS)
+  // Every shard's slow files, whichever shard ran them.
+  assert.deepEqual(result.slowTests?.map(s => s.file).sort(), TESTS.slice(1))
   const runs = s.recorded()
   const planRuns = runs.filter(x => x.role === 'plan-checks')
   assert.deepEqual(
