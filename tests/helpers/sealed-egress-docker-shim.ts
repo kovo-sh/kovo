@@ -184,7 +184,10 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
 function networkDoc(ref: string, topology: ShimTopology): Doc | undefined {
   const { network, containers, moreNetworks } = topology
   const networks = [
-    { name: network, members: containers.flatMap(c => (c.ownNetwork || joinsContainer(c) ? [] : [c.id])) },
+    {
+      name: network,
+      members: containers.flatMap(c => (c.ownNetwork || joinsContainer(c) ? [] : [c.id])),
+    },
     ...moreNetworks,
   ]
   const found = networks.find(({ name }) => ref === name || ref === networkIdOf(name))
