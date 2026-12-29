@@ -106,6 +106,7 @@ async function gate(t: TestContext, script: Script) {
     timingsPath: join(dir, 'gate-test-timings.json'),
     priorityLane: 'landing',
     shardRequest: DEFAULT_SHARD_REQUEST,
+    dropped: null,
     placeFirst: async () => assert.fail('shard 1 is leased at start'),
   }
   const r = await runShardedRemoteGate(req, deps)

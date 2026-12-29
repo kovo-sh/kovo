@@ -8,12 +8,15 @@
  *     again, or no host is free: the FAIL stands and the siblings are cancelled then.
  *   - An assertion failure, an open-handle hang or any failure the shard's log leaves unexplained cancels the siblings
  *     at once, and no pass elsewhere turns it into a gate PASS.
+ *   - A gate the train dropped (`dropped`) ends wherever it is, a cross-host retry included: no process or lease is left,
+ *     no other gate runs in its place, and its shards' logs are no evidence against a test or a node.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   classifyBatchEvidence,
@@ -26,6 +29,7 @@ import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.
 import {
   defaultShardedGateDeps,
   runShardedRemoteGate,
+  SHARD_CANCEL_GRACE_MS,
   type Shard,
   type ShardNode,
   type ShardedGateDeps,
@@ -184,9 +188,13 @@ async function gate(
   t: TestContext,
   cfg: Readonly<Record<string, NodeCfg>>,
   { heads, batches, nodes, buildConsumers }: Plan = TWO,
+  drop: Drop | null = null,
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cross-host-timeout-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const ctl = new AbortController()
+  const released: string[] = []
+  const said: string[] = []
   const runs: Array<{ node: string; spec: string; kind: string; files: readonly string[] }> = []
   const lists = Object.fromEntries(heads.map((h, i) => [`${i + 1}/${heads.length}`, h]))
   const selected = [...heads, ...batches].flat()
@@ -201,7 +209,7 @@ async function gate(
     attachNode: async () => ({ node: null, demand: false }),
     attachPollMs: async () => 20,
     clearDemand: () => {},
-    release: () => {},
+    release: n => void released.push(n.name),
     heartbeat: () => () => {},
     selectFiles: async () => ({
       kind: 'selected',
@@ -226,7 +234,8 @@ async function gate(
       const args = [shard.node.name, shard.spec, shard.files.join(','), shard.token ?? '']
       return [process.execPath, '-e', SHARD_JS, ...args, JSON.stringify(cfg), kind, dir]
     },
-    log: () => {},
+    log: line => void said.push(line),
+    ...drop?.over?.(() => ctl.abort()),
   }
   const req: ShardedGateRequest = {
     repo: dir,
@@ -239,11 +248,34 @@ async function gate(
     timingsPath: join(dir, 'gate-test-timings.json'),
     priorityLane: 'landing',
     shardRequest: DEFAULT_SHARD_REQUEST,
+    dropped: drop && ctl.signal,
     placeFirst: async () => assert.fail('shard 1 is leased at start'),
   }
-  const r = await runShardedRemoteGate(req, deps)
-  const log = readFileSync(req.logPath, 'utf8')
-  return { r, runs, log }
+  /** The shard processes of this gate still running. */
+  const alive = () =>
+    readdirSync('/proc').filter(pid => {
+      if (!/^\d+$/.test(pid)) return false
+      try {
+        return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes(dir)
+      } catch {
+        return false // it ended meanwhile
+      }
+    })
+  const running = runShardedRemoteGate(req, deps)
+  let droppedAt = 0
+  if (drop?.once) {
+    while (!drop.once(dir, alive().length)) await delay(5)
+    droppedAt = Date.now()
+    ctl.abort()
+  }
+  const r = await running
+  const log = existsSync(req.logPath) ? readFileSync(req.logPath, 'utf8') : ''
+  return { r, runs, log, alive, released, said, tookMs: Date.now() - droppedAt }
+}
+/** When the train drops the gate: `once` its processes got there, or inside a step of `over`. */
+interface Drop {
+  readonly once?: (dir: string, alive: number) => boolean
+  readonly over?: (drop: () => void) => Partial<ShardedGateDeps>
 }
 
 test('six wall-cap timeouts that all pass on another host: the gate goes on and PASSes', async t => {
@@ -644,4 +676,66 @@ test('timedOutShard: every handed file is failing, passed or left to run, or the
     timedOutShard(`${log}\n  FAIL ${PASSED} (1 unlisted / 2 cases, 9ms) — x — boom`, handed),
     null,
   )
+})
+
+for (const [where, cfg, once, ran] of [
+  [
+    'its shards run',
+    { 'kovo-worker-1': { afterRetry: 'hang' }, 'kovo-worker-2': { afterRetry: 'hang' } },
+    (_dir: string, alive: number) => alive === 2,
+    2,
+  ],
+  [
+    'a cross-host retry runs',
+    { 'kovo-worker-1': { timeout: TIMED }, 'kovo-worker-2': { awaitSibling: true } },
+    (dir: string) => existsSync(join(dir, 'retried')),
+    3,
+  ],
+] as const satisfies readonly (readonly [string, Record<string, NodeCfg>, Drop['once'], number])[])
+  test(`a gate dropped while ${where} ends at once: no process, lease or evidence is left`, async t => {
+    const { r, runs, log, alive, released, said, tookMs } = await gate(t, cfg, TWO, { once })
+    assert.deepEqual([r?.ok, r?.unavailable, r?.host], [false, true, 'dropped'], log)
+    assert.equal(runs.length, ran, JSON.stringify(runs))
+    assert.deepEqual(alive(), [])
+    assert.deepEqual(released, ['kovo-worker-1', 'kovo-worker-2'])
+    assert.ok(
+      tookMs < SHARD_CANCEL_GRACE_MS,
+      `ended by SIGTERM, not the SIGKILL after it: ${tookMs} ms`,
+    )
+    assert.doesNotMatch(log, /^==== shard /m, 'no shard section: nothing against a node')
+    assert.deepEqual(failingTestFilesFromGateLog(log), [])
+    assert.doesNotMatch(said.join('\n'), /SHARD_FLAKE_ROWS|GATE_TIMING|single-node gate/)
+  })
+
+test('a gate dropped while it is planned or placed starts no shard and keeps no lease', async t => {
+  const nodes = [nodeOf(1), nodeOf(2)]
+  const planning = await gate(t, {}, TWO, {
+    over: drop => ({
+      selectFiles: async () => (drop(), { kind: 'fallback', reason: 'the plan was cancelled' }),
+      placeNodes: async () => assert.fail('nothing is placed'),
+    }),
+  })
+  const placing = await gate(t, {}, TWO, {
+    over: drop => ({ placeNodes: async () => (drop(), { nodes, unplaced: [], demand: false }) }),
+  })
+  for (const { r, runs } of [planning, placing])
+    assert.deepEqual([r?.unavailable, r?.host, runs], [true, 'dropped', []])
+  assert.deepEqual(placing.released, ['kovo-worker-1', 'kovo-worker-2'])
+})
+
+test('a dropped gate does not sit out its placement wait', async () => {
+  const lib = new URL('../scripts/lib/merge-gate-placement.mjs', import.meta.url)
+  const { pickWithBoundedWait } = (await import(lib.href)) as {
+    pickWithBoundedWait: (pick: () => object, o: object) => Promise<{ action: string }>
+  }
+  const ctl = new AbortController()
+  let picks = 0
+  const pick = () => {
+    picks += 1
+    setTimeout(() => ctl.abort(), 10)
+    return { action: 'wait', reason: 'pool_saturated' }
+  }
+  // A wait that ran to its poll would pick again.
+  const d = await pickWithBoundedWait(pick, { dropped: ctl.signal, pollSec: 60, log: () => {} })
+  assert.deepEqual([d.action, picks], ['wait', 1])
 })

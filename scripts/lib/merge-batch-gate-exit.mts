@@ -20,6 +20,8 @@ import {
   WORKER_GATE_EXITS,
   type ChildExit,
 } from './merge-infra-verdict.mts'
+import { TRAIN_CHILD_KILL_AFTER_MS, WATCH_OWNER } from './merge-train-kernel-review-child.mts'
+import { reapGroup, signalGroup } from './process-group-reaper.mts'
 
 export type GateOutcome =
   | { readonly ok: boolean; readonly host: string; readonly rc: number }
@@ -31,25 +33,49 @@ export type GateOutcome =
       readonly fault: string
     }
 
-/** Run a gate child with stdout + stderr appended to `logPath`; resolves its shell-convention status. */
+/**
+ * Run a gate child with stdout + stderr appended to `logPath`; resolves its shell-convention status. The child leads a
+ * process group (merge-train-kernel-review-child.mts `WATCH_OWNER`) that ends with it, with this process, or when
+ * `dropped` aborts (null: never): SIGTERM first, so a remote gate ends its node's processes, then SIGKILL. It settles
+ * once the whole group is gone.
+ */
 export function runLogged(
   cmd: string,
   args: readonly string[],
-  o: { readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly logPath: string },
+  o: {
+    readonly cwd: string
+    readonly env: NodeJS.ProcessEnv
+    readonly logPath: string
+    readonly dropped: AbortSignal | null
+  },
 ): Promise<number> {
+  if (o.dropped?.aborted)
+    return Promise.resolve(exitStatus({ kind: 'signaled', signal: 'SIGTERM' }))
   return new Promise(resolveP => {
     const fd = openSync(o.logPath, 'a')
     const env = ensureKovoTmpEnv({ ...process.env, ...o.env })
-    const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ['ignore', fd, fd] })
+    const child = spawn('bash', ['-c', WATCH_OWNER, 'merge-gate-child', cmd, ...args], {
+      cwd: o.cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', fd, fd, 'pipe'],
+    })
+    let reaped: Promise<unknown> | null = null
+    const onDropped = () => void (reaped = reapGroup(child.pid, TRAIN_CHILD_KILL_AFTER_MS))
+    o.dropped?.addEventListener('abort', onDropped, { once: true })
     let settled = false
-    const settle = (exit: ChildExit) => {
+    const settle = async (exit: ChildExit) => {
       if (settled) return
       settled = true
+      o.dropped?.removeEventListener('abort', onDropped)
+      if (reaped === null) signalGroup(child.pid, 'SIGKILL')
+      child.stdio[3]?.destroy()
+      await reaped // the leader exits first
       closeSync(fd)
       resolveP(exitStatus(exit))
     }
-    child.on('error', err => settle({ kind: 'spawn_error', message: err.message }))
-    child.on('close', (code, signal) => settle(closeExit(code, signal, '')))
+    child.on('error', err => void settle({ kind: 'spawn_error', message: err.message }))
+    child.on('exit', (code, signal) => void settle(closeExit(code, signal, '')))
   })
 }
 

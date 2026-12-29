@@ -1,6 +1,6 @@
 /**
  * One gate of one merge-batch group (scripts/merge-batch.mjs): compose the members on the base, gate the tip and start
- * its post-gate checks beside the gate; plus the re-gate plan of a group whose base moved or whose gate was flaky.
+ * its post-gate checks beside the gate (a lane of them that fails on the tip ends the gate); plus the re-gate plan of a group whose base moved or whose gate was flaky.
  */
 import { blameBranchDefect } from './merge-batch-defect-blame.mts'
 import { git } from './merge-batch-git.mts'
@@ -22,6 +22,7 @@ import { DEFAULT_SHARD_REQUEST } from './merge-batch-shard-request.mts'
 import { landingTurns } from './merge-batch-solo-fanout.mts'
 import {
   createTipChecks,
+  gateEnd,
   mayLand,
   startChecks,
   type StartedChecks,
@@ -53,6 +54,11 @@ export interface GroupGate {
   readonly timing: PhaseMs
   /** Null: none were started (a red gate that never said it runs); a landing runs them itself. */
   readonly checks: StartedChecks | null
+  /**
+   * The gate was ended without a verdict (`outcome` is an infra fault) because a landing lane failed on the tip, as
+   * `checks` say: only the landing step settles this group, and it can never land.
+   */
+  readonly refused: boolean
   /** Set by the landing whose post-gate checks failed. */
   readonly landingFault?: string
   /** Set by the settle that lands a FLAKY gate: the landed rows' note. */
@@ -148,11 +154,11 @@ export function createGroupGate(d: {
     // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
     // before it, so their blocking spawns cannot delay the gate.
     const started: { checks: StartedChecks | null } = { checks: null }
+    const end = gateEnd(null)
     const start = (): StartedChecks => {
       const at = { baseSha, tipSha: built.tip }
-      return track(
-        startChecks(at, stop => tipChecks(baseSha, built.tip, names, timed(rec), stop), say),
-      )
+      const run = (stop: AbortSignal) => tipChecks(baseSha, built.tip, names, timed(rec), stop)
+      return track(end.beside(startChecks(at, run, say)))
     }
     const gated = timing.timeAsync(rec, 'gate', () =>
       gate({
@@ -165,6 +171,7 @@ export function createGroupGate(d: {
         onStarted: () => void (started.checks ??= start()),
         priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
         shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST,
+        dropped: end.signal,
       }),
     )
     const g = await gated.catch(async (err: unknown) => {
@@ -196,6 +203,7 @@ export function createGroupGate(d: {
       host: g.host || '',
       timing: rec,
       checks: started.checks,
+      refused: g.refused === true || end.refused(outcome),
     }
   }
   /** Pre-landing checks of the exact (base, tip, members) (lib/merge-batch-spec-checks.mts): the merge-stream.sh parity

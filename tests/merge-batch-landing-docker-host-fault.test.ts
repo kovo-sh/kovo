@@ -9,6 +9,9 @@
  * Checks end with the use of their tip: a gate that gave no verdict, went red or threw stops the suites still running
  * beside it, and the batch returns at once; a passing gate's checks, and those of a red gate that lands anyway
  * (FLAKY_UNREACHABLE), are awaited. A stopped check is no verdict: no process, worktree or log of it is left.
+ * A gate ends with its tip too: a suite that fails beside it ends the gate, and the batch settles on that suite as it
+ * would have after a passing gate (blame, split, base re-run), once: a base that moved meanwhile or a split around it
+ * never gates that tip again. A lane without a verdict leaves the gate alone.
  * Real processes: a real git repo and a `docker` shim on PATH (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
@@ -32,7 +35,7 @@ import { appendFlakyRows, readFlakyRows } from '../scripts/lib/flaky-test-ledger
 import { runLandingChecks } from '../scripts/lib/merge-batch-landing.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { withSpecChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
-import type { GateResult } from '../scripts/lib/merge-train-speculative.mts'
+import type { GateRequest, GateResult } from '../scripts/lib/merge-train-speculative.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
@@ -192,9 +195,10 @@ const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).
   runMergeBatch: (
     o: object,
     deps: object,
-  ) => Promise<{ results: { status: string; outcome: string; note: string }[] }>
+  ) => Promise<{ results: { branch: string; status: string; outcome: string; note: string }[] }>
 }
 const UNREACHED = 'tests/unreached.test.ts'
+const BAD_TEST = 'tests/bad.test.ts'
 const FAST_PHASE = 'fast behavioral suites / quarantine / orphan check'
 /** A complete worker-gate log whose one failing test is `UNREACHED`. */
 const FLAKY_LOG = `== gate scope
@@ -219,8 +223,11 @@ const TIMEOUT_LOG = FLAKY_LOG.replace(
       TIMEOUT (>55s)`,
 ).replace('Fast-test', `GATE_FILE_VERDICT {"file":"${UNREACHED}","verdict":"timeout"}\nFast-test`)
 
-/** One batch of `agents/vm`, whose diff runs `VM_SUITE`: it waits for `release()` with a child of its own. */
-function landingBatch(t: TestContext) {
+/**
+ * One batch of `agents/vm`, whose diff runs `VM_SUITE`: it waits for `release()` with a child of its own, and fails
+ * once released when `fails`. Not in the batch by default: `agents/ok` runs no suite, `agents/bad` adds `BAD_TEST`.
+ */
+function landingBatch(t: TestContext, fails = false) {
   const dir = mkdtempSync(join(tmp, 'batch-'))
   const [own, state, live] = [join(dir, 'repo'), join(dir, 'state'), join(dir, 'live')] as const
   for (const d of [join(own, 'scripts'), join(own, 'tests'), state, live])
@@ -236,6 +243,7 @@ const poll = setInterval(() => {
   if (!existsSync('${live}/release')) return
   clearInterval(poll)
   child.kill()
+  process.exitCode = ${fails ? 1 : 0}
 }, 10)
 `
   writeFileSync(join(own, 'scripts/kernel-manifest.json'), '{"files":[]}\n')
@@ -244,6 +252,13 @@ const poll = setInterval(() => {
   sh(`git init -q -b main && ${g} add -A && ${g} commit -qm base`, own)
   writeFileSync(join(own, VM_SUITE), `${suite}// changed\n`)
   sh(`git checkout -qb agents/vm && ${g} commit -qam vm && git checkout -q main`, own)
+  writeFileSync(join(own, 'docs.md'), 'y\n')
+  sh(`git checkout -qb agents/ok && ${g} commit -qam ok && git checkout -q main`, own)
+  writeFileSync(join(own, BAD_TEST), 'process.exit(1)\n')
+  sh(
+    `git checkout -qb agents/bad && ${g} add -A && ${g} commit -qm bad && git checkout -q main`,
+    own,
+  )
   const saved = process.env.KOVO_STATE_DIR
   process.env.KOVO_STATE_DIR = state
   t.after(() => {
@@ -256,23 +271,27 @@ const poll = setInterval(() => {
       .flatMap(f => [f.slice('pid-'.length), readFileSync(join(live, f), 'utf8')])
       .filter(pid => existsSync(`/proc/${pid}`))
   const release = () => writeFileSync(join(live, 'release'), '')
+  const hold = () => rmSync(join(live, 'release'), { force: true })
+  const main = () => sh('git rev-parse main', own)
   t.after(release)
-  /** Run the batch: `end` is the gate's, reached once the suite runs beside it. */
-  async function run(end: () => Promise<object>) {
+  /** Run the batch: `end` is the gate's, reached once the suite runs beside it (a tip that runs one). */
+  async function run(end: (req: GateRequest) => Promise<object>, branches = ['agents/vm']) {
     let stderr = ''
     t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
       stderr += Buffer.from(chunk).toString('utf8')
       return true
     })
-    const opts = { repo: own, branches: ['agents/vm'], base: 'main', stateDir: state }
+    const opts = { repo: own, branches, base: 'main', stateDir: state }
     const settled = mb.runMergeBatch(
       { ...opts, remoteGate: 'off', opusReview: false },
       {
-        gate: async (req: { onStarted: () => void }) => {
-          req.onStarted()
+        gate: async (req: GateRequest) => {
+          req.onStarted?.()
+          if (!req.branches.includes('agents/vm') || existsSync(join(live, 'release')))
+            return end(req)
           for (let i = 0; i < 800 && alive().length < 2; i++) await delay(10)
           assert.equal(alive().length, 2, `the suite never ran: ${stderr}`)
-          return end()
+          return end(req)
         },
         kernelReview: () => ({ kind: 'pass', ok: true, note: '' }),
         rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // green on the base
@@ -280,7 +299,9 @@ const poll = setInterval(() => {
         skipSync: true,
       },
     )
-    return settled.finally(() => t.mock.restoreAll()).then(s => ({ row: s.results[0]!, stderr }))
+    return settled
+      .finally(() => t.mock.restoreAll())
+      .then(s => ({ row: s.results[0]!, rows: s.results, stderr }))
   }
   const left = () => ({
     processes: alive(),
@@ -293,7 +314,7 @@ const poll = setInterval(() => {
     writeFileSync(path, log)
     return path
   }
-  return { state, run, runs, release, left, redLog }
+  return { state, run, runs, release, hold, main, left, redLog }
 }
 
 for (const [name, reply, status, outcome] of [
@@ -321,6 +342,93 @@ for (const [name, reply, status, outcome] of [
     assert.deepEqual(b.left(), { processes: [], worktrees: 1, logs: [] })
     assert.equal(b.runs().length, 1)
   })
+
+/** A gate that ends only when it is told that its verdict is of no use. */
+const untilDropped = ({ dropped }: GateRequest): Promise<object> =>
+  new Promise(res =>
+    dropped!.addEventListener('abort', () =>
+      res({ ok: false, unavailable: true, host: 'dropped' }),
+    ),
+  )
+
+test('a suite that fails beside a running gate ends the gate, and the batch fails on that suite', async t => {
+  const b = landingBatch(t, true)
+  const { row, stderr } = await b.run(req => (b.release(), untilDropped(req)))
+  assert.deepEqual([row.status, row.outcome], ['GATE_FAILED', 'violation'], stderr)
+  assert.equal(row.note, `landing checks: docker landing suites (${VM_SUITE}) exited 1`)
+  const { processes, worktrees, logs } = b.left()
+  assert.deepEqual([processes, worktrees], [[], 1])
+  assert.deepEqual(
+    logs.map(l => l.replace(/-.*/, '')),
+    ['landing'],
+    'the suite log is kept',
+  )
+  assert.equal(b.runs().length, 1, 'the landing ran no second check')
+})
+
+for (const [when, siblingFirst] of [
+  ['before', false],
+  ['after', true],
+] as const)
+  test(`a shared batch whose suite fails lands the other member, and gates the broken one once more (it fails ${when} the other landed)`, async t => {
+    const b = landingBatch(t, true)
+    const from = b.main()
+    const gated: string[] = []
+    let refused = () => {}
+    const vmRefused = new Promise<void>(res => (refused = res))
+    const { rows, stderr } = await b.run(
+      async req => {
+        const group = req.branches.join()
+        gated.push(group)
+        if (group === 'agents/ok') {
+          if (!siblingFirst) await vmRefused
+          return { ok: true }
+        }
+        if (group === 'agents/vm' && siblingFirst) {
+          b.hold() // its suite has only just been started
+          while (b.main() === from) await delay(10)
+        }
+        b.release()
+        const reply = await untilDropped(req)
+        if (group === 'agents/vm') refused()
+        return reply
+      },
+      ['agents/vm', 'agents/ok'],
+    )
+    assert.deepEqual(
+      rows.map(r => [r.branch, r.status]),
+      [
+        ['agents/vm', 'GATE_FAILED'],
+        ['agents/ok', 'MERGED'],
+      ],
+      stderr,
+    )
+    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/vm', 'agents/vm,agents/ok'], stderr)
+    assert.doesNotMatch(stderr, /^REGATE /m)
+    assert.match(rows[0]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
+  })
+
+test('the rest of a red batch that its own suite refuses is settled on that, not gated a second time', async t => {
+  const b = landingBatch(t, true)
+  const gated: string[] = []
+  const red = { ok: false, logPath: b.redLog(FLAKY_LOG.replaceAll(UNREACHED, BAD_TEST)) }
+  const { rows, stderr } = await b.run(
+    async req => {
+      gated.push(req.branches.join())
+      if (req.branches.includes('agents/bad')) return red
+      b.release()
+      return untilDropped(req)
+    },
+    ['agents/bad', 'agents/vm'],
+  )
+  assert.deepEqual(gated, ['agents/bad,agents/vm', 'agents/vm', 'agents/bad'], stderr)
+  assert.deepEqual(
+    rows.map(r => r.status),
+    ['GATE_FAILED', 'GATE_FAILED'],
+  )
+  assert.match(rows[0]!.note, /^gate failed/, 'its own gate, with no proof from the refused one')
+  assert.match(rows[1]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
+})
 
 test('a passing gate waits for its checks', async t => {
   const b = landingBatch(t)
@@ -434,6 +542,40 @@ test("a speculative candidate's checks end with its use", async () => {
   const done = await candidate({ ok: true, host: 'checks-pass' }).got
   await done.checks?.stop()
   assert.deepEqual((await done.checks?.settled)?.lc, lc)
+})
+
+test("a candidate's gate ends with a lane that failed on its tip, and only then", async () => {
+  const kr = { kind: 'pass', ok: true, note: '' } as const
+  const reason = 'landing checks: x'
+  const failed = (fault: 'lane' | 'infra') => ({ ok: false, fault, reason, logPath: '' }) as const
+  /** The candidate's gate: it ends when told to, or passes after a while. */
+  const gated = async (lc: ReturnType<typeof failed> | null, dropped = new AbortController()) => {
+    const gate = withSpecChecks(
+      async ({ onStarted, dropped }) => {
+        onStarted?.()
+        for (let i = 0; i < 50 && !dropped?.aborted; i++) await delay(2)
+        return dropped?.aborted ? { ok: false, unavailable: true } : { ok: true }
+      },
+      async (baseSha, tip, refs) => {
+        if (lc === null) dropped.abort()
+        return { baseSha, tip, refs: refs.join(','), kr, lc: lc ?? { ok: true, reason: '' } }
+      },
+      () => false,
+      () => {},
+    )
+    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const lane = { priorityLane: 'speculative', shardRequest: DEFAULT_SHARD_REQUEST } as const
+    return gate({ ...at, ...lane, dropped: dropped.signal })
+  }
+  const lane = await gated(failed('lane'))
+  assert.deepEqual([lane.ok, lane.unavailable, lane.refused], [false, true, true])
+  assert.equal((await lane.checks?.settled)?.lc.ok, false, 'the failure stays with it')
+  // No verdict of the lane: the gate runs to its own.
+  const infra = await gated(failed('infra'))
+  assert.deepEqual([infra.ok, infra.refused], [true, false])
+  // Dropped by the train: nothing is held against the tip.
+  const dropped = await gated(null)
+  assert.deepEqual([dropped.unavailable, dropped.refused], [true, false])
 })
 
 const { computeVelocity } = (await import(

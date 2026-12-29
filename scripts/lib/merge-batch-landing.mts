@@ -294,7 +294,8 @@ WORKTREE_DIR="$wt"
 trap early_layer1_abort EXIT
 for ref in "$@"; do early_layer1_start "$base" "$tip" "$ref"; done
 df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" || df_rc=$?
-l1_rc=0; early_layer1_collect || l1_rc=$?
+# A Docker lane without a pass settles the check: the trap ends Layer 1.
+l1_rc=0; (( df_rc != 0 )) || early_layer1_collect || l1_rc=$?
 (( df_rc != 75 )) || { echo "UNAVAILABLE docker boundary fidelity host fault (no verdict)"; exit 75; }
 (( df_rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do say "FAIL $suite"; done
 (( df_rc == 0 )) || { echo "FAILED docker landing suites (\${DOCKER_FAILED_SUITES[*]:-none ran}) exited $df_rc"; exit 4; }

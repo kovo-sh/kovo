@@ -77,6 +77,7 @@ import {
   closeExit,
   exitStatus,
   gateVerdict,
+  INFRA_FAULT_EXIT,
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
@@ -164,6 +165,11 @@ export interface ShardedGateRequest {
   readonly priorityLane: GatePriorityLane
   /** Gate timings store (`gate-shard-balance.mts`) the shard balancer reads. */
   readonly timingsPath: string
+  /**
+   * Aborted once nobody has a use for this gate's verdict (null: never): its plan, its shards and their cross-host
+   * retries are cancelled, none starts any more, and it ends `unavailable` with nothing recorded from its logs.
+   */
+  readonly dropped: AbortSignal | null
   /**
    * No headless node passed shard headroom at start: place shard 1 where the single-node gate would have run
    * (merge-batch's pick, headless rescue, then a leased local worktree). Called at most once per gate.
@@ -289,6 +295,20 @@ export interface SoloEligible {
 export interface ShardHandle {
   readonly done: Promise<number>
   cancel(): void
+}
+/** `start()`'s process, cancelled as soon as `dropped` aborts; never started once it has. */
+function untilDropped(dropped: AbortSignal | null, start: () => ShardHandle): ShardHandle {
+  if (!dropped) return start()
+  if (dropped.aborted)
+    return {
+      done: Promise.resolve(exitStatus({ kind: 'signaled', signal: 'SIGTERM' })),
+      cancel() {},
+    }
+  const handle = start()
+  const cancel = () => handle.cancel()
+  dropped.addEventListener('abort', cancel, { once: true })
+  void handle.done.then(() => dropped.removeEventListener('abort', cancel))
+  return handle
 }
 /** Every seam is required; `defaultShardedGateDeps()` is the production wiring. */
 export interface ShardedGateDeps {
@@ -1125,7 +1145,7 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
  * capacity (`DeferredSelection`) places shard 1 first and plans on its node, then shards the same way. Resolves
  * `null` when the single-node gate must run instead (custom gate command, a lane without fast suites, plan
  * unavailable or faulted, or a shard node unreachable); every lease taken here is released and a late-join demand
- * cleared before returning.
+ * cleared before returning. A gate the train dropped (`req.dropped`) is `unavailable`, never null: no other gate runs.
  */
 export async function runShardedRemoteGate(
   req: ShardedGateRequest,
@@ -1160,6 +1180,11 @@ export async function runShardedRemoteGate(
     logPath: req.logPath,
     unavailable: true,
   })
+  const isDropped = () => req.dropped?.aborted === true
+  const droppedGate = () => {
+    deps.log(`merge-batch: sharded gate for ${req.label} dropped by the train; no verdict`)
+    return unavailable({ host: 'dropped', rc: INFRA_FAULT_EXIT })
+  }
   try {
     // The lane is decided before any shard-node lease: placement depends on it (full lane floor / solo). A plan the
     // pool refused for capacity runs on shard 1's node instead, placed first where the single-node gate would run.
@@ -1174,6 +1199,7 @@ export async function runShardedRemoteGate(
       )
       resolved = await tip.planOn(placed)
     } else resolved = tip
+    if (isDropped()) return droppedGate()
     const selection = requestSelection(resolved, asked)
     if (selection.kind === 'fallback') return fallback(selection.reason)
     // K never exceeds the selection: a plan with fewer files than shards falls back to the single-node gate. A
@@ -1183,6 +1209,10 @@ export async function runShardedRemoteGate(
       selection.files.length - nodes.length,
       nodes,
     )
+    if (isDropped()) {
+      nodes.push(...first.nodes) // released below with the rest
+      return droppedGate()
+    }
     if ('solo' in first) {
       const p = { ...first.solo, reason: 'solo_only_one_eligible', scores: [] }
       writeGateLogPlacement(req.logPath, p)
@@ -1199,6 +1229,7 @@ export async function runShardedRemoteGate(
     }
     if (nodes.length === 0) {
       const placed = await placeFirst()
+      if (isDropped()) return droppedGate()
       if (placed.kind === 'unavailable') return unavailable(placed)
       if (placed.kind === 'local') local = placed
     }
@@ -1303,10 +1334,13 @@ export async function runShardedRemoteGate(
       req.logPath,
       `[sharded-gate] ${lane}\n[sharded-gate] CHECK_LANE=${formatCheckLane(checkLane)}\n`,
     )
+    // Every shard process of this gate starts here: planned, late-joined, continued or a cross-host retry.
     const spawn = (s: Shard) =>
-      local && s.node === local.node
-        ? local.spawn(shardGateCmd(req, s), s.logPath)
-        : deps.spawnShard(deps.shardArgv(req, s), s.logPath)
+      untilDropped(req.dropped, () =>
+        local && s.node === local.node
+          ? local.spawn(shardGateCmd(req, s), s.logPath)
+          : deps.spawnShard(deps.shardArgv(req, s), s.logPath),
+      )
     // Cross-host retry host: a held node other than the failed one, one without a running shard first (a retry beside
     // a live gate runs while its siblings do), else a fresh pick.
     const crossHost = {
@@ -1336,6 +1370,7 @@ export async function runShardedRemoteGate(
       crossHost,
     }
     const outcome = await runShardSet(run)
+    if (isDropped() || outcome.kind === 'dropped') return droppedGate()
     if (outcome.kind === 'unreachable') return fallback(`shard node ${outcome.node} unreachable`)
     return outcome.result
   } finally {
@@ -1346,7 +1381,8 @@ export async function runShardedRemoteGate(
     local?.release()
     // Leases are released first: the flake-row harvest is telemetry; its fault is one line, never a gate verdict.
     try {
-      const written = existsSync(req.logPath) ? readFileSync(req.logPath).subarray(logStart) : ''
+      const written =
+        !isDropped() && existsSync(req.logPath) ? readFileSync(req.logPath).subarray(logStart) : ''
       recordShardFlakeRows(written.toString(), process.env, line =>
         deps.log(`merge-batch: ${line}`),
       )
@@ -1395,6 +1431,8 @@ export interface PoolTipRun {
   readonly label: string
   /** Wall clock after which the run's process group is killed (an inconclusive 128 + n); null: remote-gate's own. */
   readonly timeoutMs: number | null
+  /** Aborted once nobody wants the answer: the run is cancelled, or never placed (absent: never). */
+  readonly dropped?: AbortSignal | null
 }
 /**
  * `ran`: the node ran it; `status` is remote-gate's shell status (75 = no gate ran, 124 / > 128 = killed: read it
@@ -1414,6 +1452,7 @@ const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`
  * --exclude-node local`), heartbeated while `remote-gate` runs, released after. Never runs anything on this host.
  */
 export async function runOnPoolTip(o: PoolTipRun): Promise<PoolTipOutcome> {
+  if (o.dropped?.aborted) return { kind: 'unplaced', cause: 'fault', reason: 'dropped' }
   const lib = await poolLibs()
   const argv = ['pick', '--job', 'merge-gate', '--exclude-node', 'local', '--lease-pid']
   const pick = spawnSync(
@@ -1468,7 +1507,9 @@ async function runOnPoolNode(
   gate.push('--repo', o.repo, '--sha', o.tipSha, '--base-sha', o.baseSha)
   gate.push('--base-ref', o.baseRef, '--gate-cmd', o.cmd)
   appendFileSync(o.logPath, `[tip-on-pool] ${o.label}: node=${node.name} sha=${o.tipSha}\n`)
-  const run = spawnShardProcess([process.execPath, ...gate], o.logPath, { cwd: o.repo, env: {} })
+  const run = untilDropped(o.dropped ?? null, () =>
+    spawnShardProcess([process.execPath, ...gate], o.logPath, { cwd: o.repo, env: {} }),
+  )
   const timer = o.timeoutMs === null ? null : setTimeout(() => run.cancel(), o.timeoutMs)
   timer?.unref()
   const status = await run.done.finally(() => timer && clearTimeout(timer))
@@ -1548,6 +1589,7 @@ const tipOf = (req: ShardedGateRequest) => ({
   tipSha: req.tipSha,
   baseSha: req.baseSha,
   baseRef: req.baseRef,
+  dropped: req.dropped,
 })
 
 /** `node scripts/lib/remote-sharded-gate.mts tip-plan`: this checkout's gate selection (`planOnPoolTip`). */
