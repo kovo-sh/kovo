@@ -71,7 +71,7 @@ function redactParams(
 
 /** A urlencoded body, secret-free and decodable exactly when it was. */
 export const redactFormText = (text: string, shield: CapsuleValueSeal): string =>
-  redactParams('', text, '', shield)
+  shield.rewrite({ kind: 'form' }, text, own => redactParams('', text, '', own))
 
 /** A request target or `Location`, secret-free: its query pairs keep their names, and a path segment that is a
  * credential handle of the capsule carries the fingerprint its issuing body does (`sealText`). */
@@ -80,5 +80,7 @@ export function redactUrlText(url: string, shield: CapsuleValueSeal): string {
   const end = hash < 0 ? url.length : hash
   const mark = url.slice(0, end).indexOf('?')
   if (mark < 0) return shield.redact(shield.sealText(url))
-  return redactParams(url.slice(0, mark + 1), url.slice(mark + 1, end), url.slice(end), shield)
+  return shield.rewrite({ kind: 'url' }, url, own =>
+    redactParams(url.slice(0, mark + 1), url.slice(mark + 1, end), url.slice(end), own),
+  )
 }

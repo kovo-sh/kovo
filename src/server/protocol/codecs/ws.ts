@@ -62,6 +62,7 @@ import {
   rpcFraming,
   rpcStreamServesBeside,
   rpcIdKey,
+  sortedKeyJsonText,
   type WireOpId,
   wireOpId,
   wsRpcReplyItems,
@@ -523,6 +524,116 @@ function textRpcItems(texts: readonly string[]): readonly unknown[] {
 function servesRpcCall(calls: readonly JsonRpcDecodedCall[], items: readonly unknown[]): boolean {
   const asked = new Set(calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])))
   return items.some(item => asked.has(rpcIdKey(item)) && decodeWsFrameOutcome(item).substantive)
+}
+
+/** Every frame one direction of a window holds, batch members apart, by its JSON value and by its frame texts. */
+function wsWindowFrames({
+  json,
+  bodyText,
+}: Pick<ProtocolResponseView, 'json' | 'bodyText'>): readonly unknown[] {
+  const frames = wsFramesOf(json, bodyText) ?? (json === undefined ? [] : [json])
+  const texts = wsTextFramesOf(json) ?? [bodyText ?? '']
+  // A text with no JSON reading (whole, then line by line) stays its own frame.
+  const readings = (text: string): readonly unknown[] => jsonReadingsOf(wireBodyOf(text))
+  const textValues = texts
+    .flatMap(text => (readings(text).length > 0 ? [text] : text.split(WS_FRAME_JOIN)))
+    .flatMap(text => (readings(text).length > 0 ? readings(text) : [text]))
+    .flatMap(value => (isWsFramesEnvelope(value) ? value.frames : [value]))
+  return [...frames, ...textValues].flat()
+}
+
+/** One WebSocket exchange as the public-route veto reads it: its call frames and every JSON view of its reply. */
+interface WsRpcExchange {
+  readonly framing: WsFraming
+  readonly request: WireBodyReading
+  readonly replies: readonly ProtocolResponseView[]
+}
+
+/**
+ * recall-886374b60c: the calls (their whole frame but its id, so another argument is another call) whose every copy in
+ * the window gets a reply `answers` accepts, mapped to their ids. A call without an id, one that shares its id, and one no
+ * item answers are left out.
+ */
+function rpcCallsAnswered(
+  { framing, request, replies }: WsRpcExchange,
+  answers: (item: unknown) => boolean,
+): ReadonlyMap<string, readonly string[]> {
+  if (framing.kind !== 'jsonrpc_ws') return new Map()
+  const sent = sentFrames(request)
+  const items = wsRpcReplyItems(replies.flatMap(wsWindowFrames)).items
+  const idsByCall = new Map<string, string[]>()
+  for (const { rpcIdKey: id } of framing.calls) {
+    const texts = new Set(sent.filter(f => rpcIdKey(f) === id).map(callText))
+    for (const text of texts) idsByCall.set(text, [...(idsByCall.get(text) ?? []), id])
+  }
+  const isAnswered = (id: string): boolean => {
+    const own = items.filter(item => rpcIdKey(item) === id)
+    const isSole = framing.calls.filter(c => c.rpcIdKey === id).length === 1
+    return id !== '' && isSole && own.length > 0 && own.every(answers)
+  }
+  return new Map([...idsByCall].filter(([, ids]) => ids.every(isAnswered)))
+}
+
+const sentFrames = (request: WireBodyReading): readonly unknown[] =>
+  wsWindowFrames({ json: bodyJsonOf(request), bodyText: bodyTextOf(request) })
+
+/** One call frame without its id, key order aside. */
+function callText(frame: unknown): string {
+  if (!isRecord(frame)) return sortedKeyJsonText(frame)
+  const { id: _id, ...call } = frame
+  return sortedKeyJsonText(call)
+}
+
+/** What a probe's window holds beside an anonymous one of the same conversation, call by call. */
+export interface WsRefusedCallSplit {
+  /** The probe's replies to the calls it was served and the anonymous caller was refused (never empty). */
+  readonly refused: readonly unknown[]
+  /** Every other frame of the probe's window, and every frame the anonymous caller got. */
+  readonly others: readonly unknown[]
+}
+
+/**
+ * recall-886374b60c: splits off the JSON-RPC calls the probe was served and the anonymous caller was refused (a typed
+ * refusal of the same call, under its own id, in every reading); `null` when there is none. An earlier frame may select
+ * the object a later call reads, so both callers must have sent the same frames in order. A refused call alone makes
+ * nothing private: the caller must show that the claim rests on `refused` and on nothing in `others`.
+ */
+export function wsRefusedCallSplit(
+  anon: WsRpcExchange,
+  probe: WsRpcExchange,
+  isTypedRefusal: (error: unknown) => boolean,
+): WsRefusedCallSplit | null {
+  const [anonSent, probeSent] = [anon, probe].map(x => sentFrames(x.request).map(callText))
+  if (JSON.stringify(anonSent) !== JSON.stringify(probeSent)) return null
+  const refusedCalls = rpcCallsAnswered(
+    anon,
+    item =>
+      isRecord(item) &&
+      decodeWsFrameOutcome(item).envelope.outcome !== 'ok' &&
+      isTypedRefusal(item.error),
+  )
+  const served = rpcCallsAnswered(probe, item => decodeWsFrameOutcome(item).substantive)
+  const ids = new Set([...served].flatMap(([call, own]) => (refusedCalls.has(call) ? own : [])))
+  if (ids.size === 0) return null
+  const frames = probe.replies.flatMap(wsWindowFrames)
+  const isRefused = (f: unknown): boolean =>
+    isRecord(f) && rpcFraming(f) === 'reply' && ids.has(rpcIdKey(f))
+  const refused = frames.filter(isRefused)
+  return refused.length === 0
+    ? null
+    : {
+        refused: refused.map(withoutRpcFraming),
+        others: [...frames.filter(f => !isRefused(f)), ...anon.replies.flatMap(wsWindowFrames)].map(
+          withoutRpcFraming,
+        ),
+      }
+}
+
+/** A reply without its `jsonrpc` / `id` framing, which echoes the request and discloses nothing. */
+function withoutRpcFraming(frame: unknown): unknown {
+  if (!isRecord(frame) || rpcFraming(frame) !== 'reply') return frame
+  const { jsonrpc: _version, id: _id, ...said } = frame
+  return said
 }
 
 function classifyWsReply(

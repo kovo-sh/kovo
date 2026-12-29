@@ -43,12 +43,14 @@ import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } fr
 import { keepGivenKey, keptKeyOutcome, mayUseKeptKey } from './setup-kept-key.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
+  chatIsBack,
   handleRestart,
   notifyStopped,
   setupSurface,
   stepNumber,
   WINDOW_MARGIN,
   windowOutput,
+  withChat,
 } from './setup-windows.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
 import {
@@ -371,12 +373,15 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   }
   const runtime = deps.runtime(ctx, interactive)
   if (state.restartPending && state.restart?.bootId === (await deps.bootId(ctx))) {
+    state = { ...state, restart: withChat(ctx, surface, state.restart) }
+    saveSetupState(home, state)
     return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt)
   }
   if (state.restartPending && state.restart?.choice === 'pending') {
     state = { ...state, restart: { ...state.restart, choice: 'later' } }
     saveSetupState(home, state)
   }
+  state = chatIsBack(home, surface, state)
   dropShownFailures(home, state, ctx.now())
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
@@ -524,7 +529,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
           const bootId = await deps.bootId(ctx)
           state = {
             ...applyOutcome(state, step, outcome, ctx.now()),
-            restart: { bootId, choice: 'pending' },
+            restart: withChat(ctx, surface, { ...state.restart, bootId, choice: 'pending' }),
           }
           saveSetupState(home, state)
           appendSetupLog(home, `step=runtime outcome=restart_required ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)

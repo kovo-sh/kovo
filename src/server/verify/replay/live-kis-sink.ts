@@ -54,7 +54,7 @@ export function resolvedOpIdOf(
 
 /**
  * KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots.
- * `texts`: the run's text-only redaction memo, shared by the sinks of one run and never by two runs.
+ * `texts`: the run's capsule-independent work memo, shared by the sinks of one run and never by two runs.
  */
 export function liveKisSink(
   store: unknown,

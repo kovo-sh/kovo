@@ -17,6 +17,7 @@ import {
   checkKisParity,
   readBackPersistedKis,
 } from '../../src/server/verify/replay/kis-live-parity.ts'
+import { DIRECT_TEXT_WORK } from '../../src/server/verify/replay/kis-text-work.ts'
 import { SINK_NONCE } from '../helpers/browser-sink-custody.ts'
 import { PRG_ORIGIN, PRG_VIEW, prgRound, SECRET_A } from '../helpers/prg-stored-write-round.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
@@ -49,7 +50,10 @@ const prgReplay: SeamCell = async twin => {
   const saved = saveKernelInputSnapshot(store, live, { runId })
   assert.ok(saved.saved, 'the capsule was stored')
   const { snapshotJson } = saved.row
-  checkKisParity(live, readBackPersistedKis(store, { runId, snapshotJson }, live).parity)
+  checkKisParity(
+    live,
+    readBackPersistedKis(store, { runId, snapshotJson }, live, DIRECT_TEXT_WORK).parity,
+  )
   return live.verdict.confirmed ? ['browser_exec stored write'] : []
 }
 

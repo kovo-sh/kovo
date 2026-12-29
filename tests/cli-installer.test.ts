@@ -30,6 +30,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 
 import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -283,7 +284,9 @@ function serve(
   const tarball = /^\/registry\/tarballs\/cli-(.+)\.tgz$/.exec(path)
   if (tarball && fx.packs.has(tarball[1])) {
     const bytes = Buffer.from(fx.packs.get(tarball[1])!.bytes)
-    if (mode.tamperTarball) bytes[bytes.length - 1] ^= 0xff
+    // The time in the gzip header: no reader checks it, so the archive unpacks as before and only its checksum is wrong. npm
+    // unpacks while it still computes the checksum, and an archive that does not unpack can fail on that first.
+    if (mode.tamperTarball) bytes[4] ^= 0xff
     res.writeHead(200, { 'content-type': 'application/octet-stream' })
     return res.end(bytes)
   }
@@ -631,6 +634,12 @@ describe('install.sh', { skip, concurrency: true }, () => {
 
   test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async t => {
     const c = newCase({ tamperTarball: true })
+    const served = await fetch(
+      `${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}/tarballs/cli-${LATEST}.tgz`,
+    )
+    const [damaged, whole] = [Buffer.from(await served.arrayBuffer()), fx.packs.get(LATEST)!.bytes]
+    assert.ok(!damaged.equals(whole))
+    assert.deepEqual(gunzipSync(damaged), gunzipSync(whole), 'only the checksum tells')
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
     writeFileSync(marker, 'keep')
