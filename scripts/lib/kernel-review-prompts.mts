@@ -37,7 +37,7 @@ export const DEFAULT_REPAIR_LINES: readonly string[] = Object.freeze([
 /** The P0 bar of a finding, and the fast path of a diff that only deletes. */
 export const P0_BAR_LINES: readonly string[] = Object.freeze([
   '- P0 bar: a blocking P0 MUST include a concrete, reproducible clean-twin exchange sequence (ordered control and variant',
-  '  exchanges an ordinary compliant app emits) that falsely confirms at HEAD, encoded in its `reproScript`; a lost real catch',
+  '  exchanges a compliant app emits) that falsely confirms at HEAD, encoded in its `reproScript`; a lost real catch',
   '  MUST include the violating sequence the base confirms.',
   '- A speculative critique ("could fail if upstream violated its sealed contract"), or an invariant gap with no such sequence,',
   '  is a P1 advisory, never P0: it does not reject the diff.',
