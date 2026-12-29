@@ -6,7 +6,7 @@
  * refused because it cannot be visibility-checked as text; an unparseable complete record is surfaced, never dropped.
  */
 import { z } from 'zod'
-import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isPatchWithheldPath } from './patch-path-custody.ts'
 
 const rgTextOrBytesSchema = z.union([
   z.object({ text: z.string() }).strict(),
@@ -69,7 +69,7 @@ export function parseRipgrepJsonRecords(stdout: string, overflow: boolean): Ripg
     }
     // ripgrep reports checkout paths verbatim under the `.` root; a top-level `a/` dir stays itself.
     const repoPath = path.text.replace(/^\.\//, '')
-    if (isSensitiveRepoRelativePath(repoPath)) continue
+    if (isPatchWithheldPath(repoPath)) continue
     const body = text.text.replace(/\r?\n$/, '')
     matches.push(`${repoPath}:${lineNumber ?? ''}:${body}`)
   }

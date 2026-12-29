@@ -17,7 +17,7 @@ import { assertNever } from '../run-status.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
 import { execInPatchedRepo, type RegistryPolicy, type RepoExecResult } from './repo-exec.ts'
 import { REPO_EXEC_PREINSTALLED_DEP_DIRS } from './repo-exec-policy.ts'
-import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isPatchWithheldPath } from './patch-path-custody.ts'
 import {
   copyRepoTreeWithoutSymlinks,
   isFixAfterInChangedHunks,
@@ -247,7 +247,7 @@ export async function verifyPatchApplicability(params: {
   if (primaryAdmission?.kind === 'refused')
     return failApplicability(primaryAdmission.reason, `Path refused: ${primaryAdmission.raw}`)
   const primaryRelFile: RepoRelPath | null = primaryAdmission?.path ?? null
-  if (primaryRelFile && isSensitiveRepoRelativePath(primaryRelFile)) {
+  if (primaryRelFile && isPatchWithheldPath(primaryRelFile)) {
     return failApplicability(
       `Refusing access to sensitive repository path: ${primaryRelFile}.`,
       `Sensitive path denied: ${primaryRelFile}`,
@@ -271,7 +271,7 @@ export async function verifyPatchApplicability(params: {
   const workDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-patch-check-'))
   try {
     const parsedPatches = parseUnifiedDiff(diff)
-    const sensitiveTarget = parsedPatches.find(fp => isSensitiveRepoRelativePath(fp.normalizedPath))
+    const sensitiveTarget = parsedPatches.find(fp => isPatchWithheldPath(fp.normalizedPath))
     if (sensitiveTarget) {
       return failApplicability(
         `Refusing patch targeting sensitive repository path: ${sensitiveTarget.normalizedPath}.`,
