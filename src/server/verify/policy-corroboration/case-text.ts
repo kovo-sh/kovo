@@ -225,6 +225,17 @@ const actorOrderLines = ({ above, below }: CaseActorOrder): readonly string[] =>
       ]
 }
 
+/** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
+const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
+  steps.length === 0
+    ? []
+    : [
+        '',
+        `state changes that may be active grants (host-recorded, none provably after the probe): ${steps.join(', ')}`,
+        '  read each of these exchanges, and state in steelmanDefense whether production code makes it admit this actor to what',
+        '  the probe obtained. If it does, it is an active runtime grant; if it concerns other records or principals, it is not.',
+      ]
+
 /**
  * The plain-text case file (the attorney's first user message). It names the files of `priorExchangeBodiesOf`, which its
  * reader needs beside it.
@@ -246,6 +257,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     'exchanges (host-shuffled order; step = timeline position):',
     ...priorFilesGuideOf(doc.exchanges),
     ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step), spillOf)),
+    ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),
     ...identityLines(doc.actorIdentity),
     ...ownerIdentityLines(doc.ownerIdentity),
