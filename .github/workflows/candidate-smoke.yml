@@ -1,12 +1,12 @@
 name: Candidate Container Smoke
 
-# Pre-runs release.yml's pre-tag `candidate-smoke` gate on every `main` push so `Release Kovo` can reuse
+# Pre-runs release.yml's pre-tag `candidate-smoke` gate on every `main` and `release/v*` push so `Release Kovo` can reuse
 # an already-green run for TARGET_SHA (matched by the run's head_sha) and open the human `release`
 # approval in ~15s instead of rebuilding + re-smoking inline. Strictly read-only: images are built
 # locally on the runner (`load: true`), nothing is ever pushed to GHCR, and no tag is created.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*']
   workflow_dispatch:
     inputs:
       ref:
@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 
-# Fast merge bursts on `main` only smoke the latest tip. Separate group from verify.yml, so it never
+# Fast merge bursts on one branch only smoke its latest tip. Separate group from verify.yml, so it never
 # cancels `Verify Kovo` runs.
 # A re-run (attempt 2 on) queues under its own sha: no later push cancels it, and it cancels no newer run.
 concurrency:
@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   candidate-smoke:
-    name: Candidate container smoke (main)
+    name: Candidate container smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -79,7 +79,7 @@ jobs:
           RUN_SHA: ${{ github.sha }}
         run: |
           {
-            echo "## Candidate container smoke passed on \`main\`"
+            echo "## Candidate container smoke passed on \`${GITHUB_REF_NAME}\`"
             echo ""
             echo "- **Commit:** \`${RUN_SHA}\`"
             echo "- \`kovo:release-candidate\` + \`kovo-worker:release-candidate\` booted cleanly (local build, nothing pushed, no tag created)."

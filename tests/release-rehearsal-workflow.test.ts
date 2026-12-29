@@ -246,7 +246,8 @@ const run = (sha: string, conclusion = 'success', branch = 'main'): Run => ({
   html_url: `https://ci.test/${sha}`,
 })
 
-/** A clone of a local remote with four main commits, tags v0.0.6 + v0.0.7-rc.1 and one unmerged branch. */
+/** A clone of a local remote with four main commits, tags v0.0.6 + v0.0.7-rc.1 and one unmerged branch.
+ * `release/v0.0` leaves main at commit two with tag v0.0.7-rc.2 on its first commit and one more commit after it. */
 function releaseRepo(t: TestContext) {
   const dir = tempDir(t)
   const origin = join(dir, 'origin')
@@ -261,6 +262,9 @@ function releaseRepo(t: TestContext) {
   git(origin, 'tag', 'v0.0.7-rc.1', main[1]!)
   git(origin, 'checkout', '-q', '-b', 'side')
   const side = commit('side')
+  git(origin, 'checkout', '-q', '-b', 'release/v0.0', main[1]!)
+  const release = ['fix one', 'fix two'].map(commit)
+  git(origin, 'tag', 'v0.0.7-rc.2', release[0]!)
   git(origin, 'checkout', '-q', 'main')
   const clone = join(dir, 'clone')
   git(dir, 'clone', '-q', origin, clone)
@@ -292,7 +296,7 @@ jq --arg sha "$sha" '{workflow_runs: map(select($sha == "" or .head_sha == $sha)
     )
     return { code: done.status, out, stdout: done.stdout, stderr: done.stderr }
   }
-  return { main, side, resolveCandidate }
+  return { main, side, release, origin, clone, resolveCandidate }
 }
 
 test('the scheduled rehearsal takes the newest main commit that is green on both workflows', t => {
@@ -366,4 +370,109 @@ test('a release or a chosen ref must be on main, green on Verify Kovo and carry 
     assert.deepEqual([code, stdout], [1, ''], args.join(' '))
     assert.match(stderr, why)
   }
+})
+
+test('a release/v* commit is releasable once Verify Kovo is green on it, and any other branch is refused', t => {
+  const { side, release, clone, resolveCandidate } = releaseRepo(t)
+  const [rc, tip] = release as [string, string]
+  // A clone that tracks only main still learns about the release branches.
+  git(clone, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+  git(clone, 'update-ref', '-d', 'refs/remotes/origin/release/v0.0')
+  const green = { verify: [run(rc, 'success', 'release/v0.0'), run(side)], smoke: [] as Run[] }
+
+  for (const ref of ['release/v0.0', tip]) {
+    const red = resolveCandidate(green, '--version', 'v0.0.7-rc.3', '--ref', ref)
+    assert.deepEqual([red.code, red.stdout], [1, ''], ref)
+    assert.match(red.stderr, /No successful 'Verify Kovo'/)
+  }
+  const verify = [...green.verify, run(tip, 'success', 'release/v0.0')]
+  const smokeOn = (branch: string) => ({ verify, smoke: [run(tip, 'success', branch)] })
+  for (const [branch, reused] of [
+    ['release/v0.0', 'true'],
+    ['main', 'true'],
+    ['side', 'false'],
+    ['agents/release/v0.0', 'false'],
+    ['release/v0.0/agent', 'false'],
+  ] as const) {
+    const args = ['--version', 'v0.0.7-rc.3', '--ref', 'release/v0.0']
+    const { code, out, stderr } = resolveCandidate(smokeOn(branch), ...args)
+    assert.deepEqual([code, out.sha, out.candidate_smoke_passed], [0, tip, reused], stderr)
+  }
+
+  for (const ref of ['side', side]) {
+    const refused = resolveCandidate(green, '--version', 'v0.0.7-rc.3', '--ref', ref)
+    assert.deepEqual([refused.code, refused.stdout], [1, ''], ref)
+    assert.match(refused.stderr, /not an ancestor of origin\/main or of any origin\/release\/v\*/)
+  }
+})
+
+test('a branch that only looks like a release branch is refused, and so is a deleted release branch', t => {
+  const { side, release, origin, resolveCandidate } = releaseRepo(t)
+  const tip = release[1]!
+  const green = { verify: [run(side), run(tip)], smoke: [] }
+  for (const name of ['agents/release/v1', 'release/next', 'release/v1/agent'])
+    git(origin, 'branch', name, side)
+  const refused = (ref: string) => {
+    const { code, stderr } = resolveCandidate(green, '--next-rc', '--ref', ref)
+    assert.equal(code, 1)
+    assert.match(stderr, /not an ancestor of origin\/main or of any/)
+  }
+  refused(side)
+  git(origin, 'branch', '-D', 'release/v0.0')
+  refused(tip)
+})
+
+test('a prerelease on a release/v* branch promotes to the final version', t => {
+  const { release, resolveCandidate } = releaseRepo(t)
+  const [rc, tip] = release as [string, string]
+  const promote = (green: Run[], ref: string) =>
+    resolveCandidate(
+      { verify: green, smoke: [] },
+      ...['--version', 'v0.0.7', '--ref', ref, '--promote-from', 'v0.0.7-rc.2'],
+    )
+  for (const ref of ['main', rc]) {
+    const { code, out, stderr } = promote([run(rc, 'success', 'release/v0.0')], ref)
+    assert.deepEqual(
+      [code, out.sha, out.promote_mode, out.promote_from, out.minor_tag],
+      [0, rc, 'true', 'v0.0.7-rc.2', '0.0'],
+      stderr,
+    )
+  }
+  const moved = promote([run(rc), run(tip)], 'release/v0.0')
+  assert.equal(moved.code, 1)
+  assert.match(moved.stderr, /does not resolve to promote_from/)
+  const red = promote([run(tip)], 'main')
+  assert.equal(red.code, 1)
+  assert.match(red.stderr, /No successful 'Verify Kovo'/)
+})
+
+test('Verify Kovo and the candidate smoke run on pushes to main and release/v*', () => {
+  for (const file of ['verify.yml', 'candidate-smoke.yml'])
+    assert.deepEqual(workflow(`.github/workflows/${file}`).on.push, {
+      branches: ['main', 'release/v*'],
+    })
+})
+
+test('the static checks of a new release branch start at its fork point, those of an updated one at `before`', t => {
+  const { main, release, clone } = releaseRepo(t)
+  const job = workflow('.github/workflows/verify.yml').jobs['static-and-typecheck']
+  const step = steps(job).find(s => s.run?.includes('--resolve-ci-base'))
+  const [zeros, gone] = ['0'.repeat(40), 'f'.repeat(40)]
+  const baseOf = (ref: string, head: string, before: string): string => {
+    git(clone, 'checkout', '-q', '--detach', head)
+    const githubEnv = join(clone, '..', 'github-env')
+    writeFileSync(githubEnv, '')
+    const script = step!.run!.replace('scripts/run-static-checks.ts', `${ROOT}/$&`)
+    const env = { ...ENV, GITHUB_REF: ref, EVENT_BASE: before, GITHUB_ENV: githubEnv }
+    const done = spawnSync('bash', ['-e', '-c', script], { cwd: clone, env, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    return readFileSync(githubEnv, 'utf8').trim().replace('KOVO_GATE_BASE_REF=', '')
+  }
+  const branch = 'refs/heads/release/v0.0'
+  assert.equal(baseOf(branch, release[1]!, zeros), main[1])
+  assert.equal(baseOf(branch, release[1]!, gone), main[1])
+  assert.equal(baseOf(branch, release[1]!, release[0]!), release[0])
+  assert.equal(baseOf(branch, main[1]!, zeros), main[0], 'a branch cut with no commit of its own')
+  assert.equal(baseOf('refs/heads/main', main[3]!, main[1]!), main[1])
+  assert.equal(baseOf('refs/heads/main', main[3]!, zeros), main[2])
 })

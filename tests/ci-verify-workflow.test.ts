@@ -168,6 +168,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
     assert.ok(save, `${name} must save the Node compile cache`)
     assert.equal(save.with?.key, `\${{ steps.${restore.id}.outputs.cache-primary-key }}`)
     assert.match(String(save.if), /github\.event_name == 'push'/, `${name} must only save caches from main pushes`)
+    assert.match(String(save.if), /github\.ref == 'refs\/heads\/main'/, `${name} must not save caches from release/v* pushes`)
   }
   for (const name of ['fast-tests', 'e2e-ui']) {
     assert.equal(jobs[name]?.env?.KOVO_FAST_TEST_COMPILE_CACHE, '/tmp/node-compile-cache', `${name} must hand the cache to run-fast-tests.sh`)
@@ -183,6 +184,7 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
   assert.equal(tsc.env?.NODE_OPTIONS, '--max-old-space-size=6144')
   const tsSave = st.find(s => s.uses?.startsWith('actions/cache/save@v4') && s.with?.path === '.kovo/tsc.tsbuildinfo')
   assert.match(String(tsSave?.if), /github\.event_name == 'push'/)
+  assert.match(String(tsSave?.if), /github\.ref == 'refs\/heads\/main'/)
   assert.doesNotMatch(String(tsSave?.if), /always\(\)|failure\(\)|!cancelled\(\)/, 'buildinfo is saved only after a clean typecheck')
   // The budget is enforced unconditionally on the same diagnostics, but only AFTER the buildinfo save: a budget
   // failure that also skipped the save latched main red (every later push re-checked from one stale cache).

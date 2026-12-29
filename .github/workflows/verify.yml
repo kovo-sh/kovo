@@ -2,14 +2,15 @@ name: Verify Kovo
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*']
   pull_request:
 
 permissions:
   contents: read
 
-# `main` keeps one running and one waiting run, so each push replaces the waiting one. A re-run (attempt 2 on) is somebody
-# asking for this commit, e.g. a release candidate: it queues under its own sha, where no later push can cancel it.
+# `main` and each `release/v*` branch keep one running and one waiting run, so each push replaces the waiting
+# one. A re-run (attempt 2 on) is somebody asking for this commit, e.g. a release candidate: it queues under its own sha,
+# where no later push can cancel it.
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || (github.run_attempt > 1 && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,7 +26,7 @@ env:
 #     namespaced by Node itself, so stale entries are rejected. Keyed per job/shard + lockfile.
 #   - .kovo/tsc.tsbuildinfo: tsc --incremental state; tsc re-checks every file whose content hash
 #     changed (and its dependents), so a stale restore never hides a type error.
-#   Caches are restored everywhere but only saved from `main` pushes (PR-scoped caches are not
+#   Caches are restored everywhere but only saved from `main` pushes (PR- and release-branch-scoped caches are not
 #   readable by other refs, so saving them would only burn the repo cache quota).
 # Node (every setup-node step): exactly the repo toolchain pin in mise.toml, the Node every merge-gate worker runs,
 #   so CI and the gate test the same runtime and ci-auto-heal's worker re-run attests the same toolchain
@@ -73,7 +74,14 @@ jobs:
       - name: Resolve static-check base (PR base / push before, first-parent fallback)
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/run-static-checks.ts --resolve-ci-base "$EVENT_BASE" >> "$GITHUB_ENV"
+        run: |
+          # The first push of a release/v* branch has an all-zero `before`, and a forced one may name a commit that is gone.
+          # Check from the fork point then, so no commit made on the branch is skipped.
+          if [[ "$GITHUB_REF" == refs/heads/release/v* ]] && ! git cat-file -e "${EVENT_BASE}^{commit}" 2>/dev/null; then
+            fork="$(git merge-base HEAD origin/main)"
+            if [[ "$fork" != "$(git rev-parse HEAD)" ]]; then EVENT_BASE="$fork"; fi
+          fi
+          node scripts/run-static-checks.ts --resolve-ci-base "$EVENT_BASE" >> "$GITHUB_ENV"
       # `--require` is a fail-closed floor: the run aborts (exit 2) if the registry ever stops declaring one
       # of these mandatory ratchets / explicit-base trailer guards, so a registry edit cannot silently drop them.
       # Same shared-parse lane split as the gate (scripts/lib/gate-static.sh, KOVO_GATE_STATIC_LANES default 4): each
@@ -119,7 +127,7 @@ jobs:
       # budget, and skipping the save on a budget failure latched main red (every later push re-checked from
       # the same stale cache, so the incremental diff — and memory — only grew).
       - name: Save tsc incremental buildinfo (main pushes only)
-        if: github.event_name == 'push' && steps.tsc-buildinfo.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tsc-buildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .kovo/tsc.tsbuildinfo
@@ -127,7 +135,7 @@ jobs:
       - name: Enforce tsc memory/time budget
         run: node scripts/check-tsc-budget.ts --from-file /tmp/tsc-extended-diagnostics.txt --checkers 4
       - name: Save Node compile cache (main pushes only)
-        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/node-compile-cache
@@ -179,7 +187,7 @@ jobs:
       - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/7, quarantine & orphan enforced)
         run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/7
       - name: Save Node compile cache (main pushes only)
-        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/node-compile-cache
@@ -258,7 +266,7 @@ jobs:
           --file tests/arch-u1u4-ui-scale.test.ts
           --file tests/t1-killswitch-nav.test.ts
       - name: Save Node compile cache (main pushes only)
-        if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/node-compile-cache
@@ -358,7 +366,7 @@ jobs:
             kovo-worker:v4
             kovo-worker:local
           cache-from: type=gha,scope=kovo-worker-amd64
-          cache-to: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-worker-amd64,ignore-error=true' || '' }}
+          cache-to: ${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-worker-amd64,ignore-error=true' || '' }}
           sbom: false
           provenance: false
       - run: bash scripts/docker-smoke.sh
@@ -393,7 +401,7 @@ jobs:
           load: true
           tags: kovo-ci-smoke:local
           cache-from: type=gha,scope=kovo-server
-          cache-to: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-server,ignore-error=true' || '' }}
+          cache-to: ${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=kovo-server,ignore-error=true' || '' }}
           sbom: false
           provenance: false
       - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
