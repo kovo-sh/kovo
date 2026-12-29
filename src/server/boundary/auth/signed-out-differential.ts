@@ -142,6 +142,8 @@ export type MadeUpDifferential =
  * checks, and the worst mix found by simulation (three servers, one of them seldom) in about 1 of 1,800.
  */
 const JUDGED = { account: 7, madeUp: 6 } as const
+/** The most answers a check of one page takes: those, and the two that nobody gets. */
+export const MOST_ANSWERS = JUDGED.account + JUDGED.madeUp + 2
 /**
  * Who asks after the first made-up credential and the account's answer to it, until each has its number. Uneven on purpose:
  * servers that take strict turns never fall in with it.

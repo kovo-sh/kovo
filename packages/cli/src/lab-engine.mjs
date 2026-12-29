@@ -87,7 +87,7 @@ export function connectedLabRpc(ctx, { connect, remint }) {
 }
 
 /** @param {any} ctx CLI context @returns {LabEngine['sandbox']} */
-export const sandboxOf = ({ homedir, runner, env }) => ({ homedir, runner, env })
+export const sandboxOf = ({ homedir, runner, env, now, sleep, err }) => ({ homedir, runner, env, now, sleep, err })
 
 /**
  * The user's sandbox engine as the Kovo stack drives it (same runtime adapter, socket and WSL env forwarding).

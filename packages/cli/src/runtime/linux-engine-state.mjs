@@ -44,6 +44,16 @@ export async function serviceState(ctx) {
 }
 
 /**
+ * The command that ends the engine at once, whatever it is doing. @param {RuntimeCtx} ctx
+ * @returns {Promise<string | null>} null: Kovo does not find its process
+ */
+export async function endEngineCommand(ctx) {
+  if ((await serviceState(ctx)) !== 'not_running') return END_ENGINE
+  const pid = (await readOrNull(ctx, linuxPaths(ctx.homedir).pidfile))?.trim()
+  return pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid)) ? `kill -KILL ${pid}` : null
+}
+
+/**
  * Has the engine Kovo started ended for good, so that waiting longer cannot help? A service is given up by systemd in
  * SubState `failed` or `dead` only: between two automatic restarts it has another SubState. A failed query says nothing.
  * @param {RuntimeCtx} ctx @param {string} mode how it was started (`startEngine`)

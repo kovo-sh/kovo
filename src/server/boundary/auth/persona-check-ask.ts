@@ -1,0 +1,224 @@
+/**
+ * How a sign-in check (`persona-auth-probe.ts`) asks the app: every request of a check goes out here, and each answer has its
+ * own limit. There is none for all of them together: a check takes up to `MOST_ANSWERS`, so an app that is slow and still
+ * answers is checked to the end. The first request without an answer in time ends the check, which then names that request.
+ * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
+ */
+import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { redact } from '../../redact.ts'
+import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
+import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
+import { personaSecrets, type resolveRunPersonas, type ResolvedPersona } from '../custody/vault.ts'
+import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
+import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
+import { madeUpAccountOf } from './made-up-account.ts'
+import { checkWire, resolveSameOriginRedirectPath } from './persona-check-request.ts'
+import { checkAnswer, MOST_ANSWERS, type CheckAnswer } from './signed-out-differential.ts'
+
+/** How long the app has for one answer. Waiting for a turn (Kovo's own request rate) does not count. */
+const ANSWER_TIMEOUT_MS = 20_000
+
+/** What the running check has learned so far, so a check that throws is still recorded with the request it sent. */
+export interface PendingCheck {
+  request: PersonaCheckRequest
+  accountKeys: string[]
+  /** The request to save with the persona when the check passes; null for the default or already saved one. */
+  save: PersonaCheckRequest | null
+  /** `undecidedCheckKey` of the check; null until its request is known. */
+  key: string | null
+  /** The last sign-in made for this same check left it undecided, and nothing changed since. */
+  undecidedBefore: boolean
+  /** The request the app did not answer in time, in words; null as long as it answered each. It ends the check. */
+  unanswered: string | null
+}
+
+/** Everything one check asks the app with: the persona, its page, and the kill switch over it. */
+export interface CheckScope {
+  readonly storage: Store
+  readonly broker: RequestBroker
+  readonly project: ReturnType<Store['project']>
+  readonly resolved: ReturnType<typeof resolveRunPersonas>
+  readonly persona: ResolvedPersona
+  readonly origin: CanonicalOrigin
+  readonly request: PersonaCheckRequest
+  /** Who chose `request`: the caller or the one saved with the persona, or nobody (the app root). */
+  readonly checkPage: 'named' | 'default'
+  readonly signal: AbortSignal
+  readonly check: PendingCheck
+}
+
+/** How far the check of a persona is. `answers`: those of the app on the page it asks for now, of at most `most`. */
+export type PersonaCheckProgress =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'signing_in' }
+  | {
+      readonly kind: 'asking'
+      readonly asked: string
+      readonly answers: number
+      readonly most: number
+    }
+
+/** How far each check under way is, by persona. A check removes its own when it ends. */
+class ChecksUnderWay {
+  readonly #byPersona = new Map<string, PersonaCheckProgress>()
+
+  of(personaId: string): PersonaCheckProgress {
+    return this.#byPersona.get(personaId) ?? { kind: 'none' }
+  }
+
+  /** Run the check of `personaId`, with its progress to ask for. */
+  async track<T>(personaId: string, check: () => Promise<T>): Promise<T> {
+    try {
+      return await check()
+    } finally {
+      this.#byPersona.delete(personaId)
+    }
+  }
+
+  signingIn(personaId: string): void {
+    this.#byPersona.set(personaId, { kind: 'signing_in' })
+  }
+
+  /** A comparison of one page begins: its answers are counted from here. */
+  startsPage(personaId: string): void {
+    this.#byPersona.delete(personaId)
+  }
+
+  asks(personaId: string, asked: string): void {
+    const now = this.of(personaId)
+    const answers = now.kind === 'asking' ? now.answers : 0
+    this.#byPersona.set(personaId, { kind: 'asking', asked, answers, most: MOST_ANSWERS })
+  }
+
+  /** The app has given one answer, after the redirect it may have taken. */
+  answered(personaId: string): void {
+    const now = this.of(personaId)
+    if (now.kind === 'asking') this.#byPersona.set(personaId, { ...now, answers: now.answers + 1 })
+  }
+}
+
+export const checksUnderWay = new ChecksUnderWay()
+
+export const personaCheckProgress = (personaId: string): PersonaCheckProgress =>
+  checksUnderWay.of(personaId)
+
+/** Who a request asks as, in the words of a message. */
+export type CheckAsker = 'as the account' | 'signed out' | 'with a made-up credential'
+
+/** What to tell the user of a request that the app did not answer in time. */
+export const noAnswerInTime = (asked: string): string =>
+  `The app did not answer ${asked} within ${ANSWER_TIMEOUT_MS / 1_000} seconds`
+
+/**
+ * How every request of a check is sent: as a session liveness probe whose rejection is the answer the check asked for.
+ * The broker never signs in behind it, and a dead held session never fences the fresh one that replaces it. Its limit starts
+ * when the request goes out.
+ */
+const CHECK_REQUEST = {
+  followRedirects: false,
+  hopCustody: 'shared_explore',
+  egress: { plane: 'auth_handshake', roundId: null },
+  probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+  disableAutoReauth: true,
+  timeoutMs: ANSWER_TIMEOUT_MS,
+} as const
+
+/** The limit of {@link CHECK_REQUEST} passed: the broker's clock is the only one that ends a request with this error. */
+const ranOutOfTime = (err: unknown): boolean =>
+  err instanceof DOMException && err.name === 'TimeoutError'
+
+/**
+ * Headers the app insists on that are no credential (`SignInHeaderCustody.companions`), sent signed in and signed out
+ * alike, so the two answers differ by the session alone.
+ */
+const companions = ({ persona, origin }: CheckScope): Record<string, string> =>
+  Object.fromEntries(personaCompanionHeaders(persona, new URL(origin)))
+
+export const allowsLocalLab = (project: ReturnType<Store['project']>) =>
+  project.environment === 'local-lab' && isLocalLabEnvEnabled()
+
+/** The broker grant of a check: this persona alone, on its own origins. */
+export function checkGrant({ project, resolved, persona, origin }: CheckScope) {
+  return {
+    origin,
+    ...(project.tenantId != null ? { tenantId: project.tenantId } : {}),
+    tier: 2 as const,
+    maxRpsPerOrigin: 6,
+    allowLocalLab: allowsLocalLab(project),
+    personas: resolved,
+    secrets: personaSecrets(resolved),
+    canRead: (target: string) => persona.originAllowlist.includes(target),
+    audit: () => {
+      /* health check only */
+    },
+  }
+}
+
+/** What goes out for a request of the check, beside who asks. */
+export const checkWireOf = (scope: CheckScope, request: PersonaCheckRequest) =>
+  checkWire(request, new URL(scope.origin), companions(scope))
+
+/** Send one request of the check and wait for its answer. */
+export async function sendCheck(
+  scope: CheckScope,
+  request: PersonaCheckRequest,
+  who: CheckAsker,
+  as: {
+    readonly persona?: string
+    readonly onRawResponse?: (capture: BrokerRawCapture) => void
+  },
+  grant: ReturnType<typeof checkGrant> = checkGrant(scope),
+) {
+  const { broker, origin, signal, persona, check } = scope
+  const { pathname } = new URL(request.path, origin)
+  const asked = redact(`${request.method} ${origin}${pathname} ${who}`, grant.secrets)
+  checksUnderWay.asks(persona.id, asked)
+  try {
+    const wire = { origin, ...checkWireOf(scope, request), ...as, ...CHECK_REQUEST }
+    return await broker.executeHttp(wire, grant, signal)
+  } catch (err) {
+    if (signal.aborted || !ranOutOfTime(err)) throw err
+    check.unanswered = asked
+    throw new Error(`${noAnswerInTime(asked)}.`, { cause: err })
+  }
+}
+
+/**
+ * Ask for the check page once more, as an account of `grant` (`persona`) or signed out, following a redirect only where the first
+ * answer's led (`followed`).
+ */
+export async function askAgain(
+  scope: CheckScope,
+  who: CheckAsker,
+  as: { readonly persona?: string },
+  followed: string | null,
+  grant: ReturnType<typeof checkGrant> = checkGrant(scope),
+): Promise<CheckAnswer> {
+  const { origin, request } = scope
+  let res = await sendCheck(scope, request, who, as, grant)
+  const location = headerCI(res.respHeaders, 'location')
+  const redirectPath =
+    request.method === 'GET' && res.status >= 300 && res.status < 400 && location
+      ? resolveSameOriginRedirectPath(origin, location)
+      : null
+  if (redirectPath !== null && redirectPath === followed)
+    res = await sendCheck(scope, { method: 'GET', path: redirectPath }, who, as, grant)
+  checksUnderWay.answered(scope.persona.id)
+  return checkAnswer(res, redirectPath)
+}
+
+/** Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin. */
+export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
+  const made = madeUpAccountOf(scope.persona, scope.origin)
+  if (made === null) throw new Error('the account sends no credential Kovo could make up')
+  const { persona, secrets } = made
+  const grant = checkGrant(scope)
+  return askAgain(scope, 'with a made-up credential', { persona: persona.handle }, followed, {
+    ...grant,
+    ...{ personas: new Map([[persona.handle, persona]]), secrets: [...grant.secrets, ...secrets] },
+  })
+}

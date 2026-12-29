@@ -15,7 +15,7 @@
 import { asCommand, writeFile } from './lab-wall.mjs'
 import { logBackground } from './linux-engine.mjs'
 import { run, systemPath } from './linux-host.mjs'
-import { guestLabsScript, START_TURN_MS, takeOffScript } from './linux-lab-shutdown.mjs'
+import { guestLabsScript, launchScript, takeOffScript } from './linux-lab-shutdown.mjs'
 import { VM_SCOPE } from './linux-vm-session.mjs'
 import { GUEST_USER, ssh, sshOptions } from './linux-vm-ssh.mjs'
 import { readStopTimes, stopLine } from './stop-wait.mjs'
@@ -23,6 +23,10 @@ import { readStopTimes, stopLine } from './stop-wait.mjs'
 export const VM_POWEROFF = 'kovo-vm-poweroff.service'
 const START_POLLS = 20
 const START_POLL_MS = 100
+/** For a command that takes as long as it takes. */
+const NO_TIMEOUT = 0
+/** The exit code of ssh itself, when it did not get through or its connection broke. No script here ends with it. */
+const SSH_FAILED = 255
 /** systemd's `infinity`. */
 const NO_LIMIT = '18446744073709551615'
 
@@ -109,13 +113,19 @@ export const guestLabsCommand = () =>
   ].join('\n'))
 
 /**
- * The guest's list of the containers that it still has to start.
+ * The guest's list of the containers that it still has to start. `takeOff` goes over one connection for as long as it waits. Its script
+ * is the connection's own shell, not one more below it, so it finds out when the connection has ended.
  * @param {Pick<import('./linux-vm.mjs').VmCtx, 'exec'>} ctx @param {import('./linux-vm-disk.mjs').VmPaths} p @param {number} sshPort
  */
 export const guestStartList = (ctx, p, sshPort) => ({
   read: () => ssh(ctx, p, sshPort, [`cat ${LABS_TO_START} 2>/dev/null || true`]),
   /** @param {string[]} ids */
-  takeOff: ids => ssh(ctx, p, sshPort, [asCommand(takeOffScript(LABS_TO_START, ids))], START_TURN_MS),
+  takeOff: async ids => {
+    const done = await ssh(ctx, p, sshPort, [takeOffScript(LABS_TO_START, ids)], NO_TIMEOUT)
+    if (done.code !== SSH_FAILED) return done
+    return { ...done, stderr: `Kovo lost the connection to its VM${done.stderr.trim() === '' ? '' : `: ${done.stderr.trim()}`}` }
+  },
+  launching: () => ssh(ctx, p, sshPort, [launchScript(LABS_TO_START)]),
 })
 
 /**

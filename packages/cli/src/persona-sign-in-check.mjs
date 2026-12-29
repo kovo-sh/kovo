@@ -6,6 +6,7 @@ import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
 } from './persona-sign-in-observed.mjs'
+import { withCheckProgress } from './persona-check-progress.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
@@ -143,8 +144,11 @@ export function knownRepeat(personas, persona) {
   } }
 }
 
-/** How long the server may take: a sign-in check signs in twice when one sign-in cannot tell the session headers. */
-const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
+/**
+ * The server answers when the check is over. It limits each sign-in and each answer of the app, so the call has no limit that could
+ * cut a check off before that; a server that ends closes the connection.
+ */
+const NO_TIMEOUT = 0
 
 /** What a persona's made-up credential is called: the value the user gave, or a sign-in's session. @param {PersonaView} persona */
 const madeUpName = ({ authKind }) =>
@@ -196,11 +200,11 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const signedInPage = 'Retry with a page only signed-in users can open'
   let result
   try {
-    result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
+    result = await withCheckProgress(ctx, conn, persona, rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
       ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...verifyInput(target),
       ...(flags.fresh ? { fresh: true } : {}),
-    }, { timeoutMs: SIGN_IN_CHECK_RPC_TIMEOUT_MS })
+    }, { timeoutMs: NO_TIMEOUT }))
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
@@ -228,6 +232,15 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     return { status: 'ok', check, appSays: parseAppSays(result?.appSays), say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
       fixes: [], facts: null,
+    }) }
+  }
+  // The request that ended the check, because the app did not answer it in time.
+  const unanswered = typeof result?.unanswered === 'string' ? result.unanswered : null
+  if (check.outcome === 'inconclusive' && unanswered !== null) {
+    return { status: 'inconclusive', check, say: handles => ({
+      message: `${subject(handles)} reached ${where}, but then the app did not answer in time, so Kovo cannot tell whether the sign-in `
+        + `worked. It got no answer to ${unanswered}.`,
+      fixes: [{ text: 'See in the app\'s log why it takes that long, then test again', command: retry(handles) }], facts: null,
     }) }
   }
   if (check.outcome === 'inconclusive') {
@@ -302,7 +315,8 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
         + '(likely the role), so the sign-in page and the secret are not the problem.'
-        + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`),
+        + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`)
+        + (unanswered === null ? '' : ` The app did not answer ${unanswered} in time.`),
       fixes: nameOther(handles, 'Test a page this role may open'),
       facts: null,
     }) }
