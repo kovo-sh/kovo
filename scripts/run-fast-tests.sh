@@ -893,9 +893,7 @@ if (
             [remoteCmd],
           )
           return {
-            exitCode: res.exitCode,
-            fallbackLocal: Boolean(res.fallbackLocal),
-            reason: res.reason,
+            ...poolExecMod.remoteShardOutcome(res),
             stdout: out,
             stderr: err,
             wallSec: Number(((Date.now() - t0) / 1000).toFixed(1)),
@@ -908,13 +906,12 @@ if (
         ])
 
         let remoteShardRes = rawRemoteShardRes
-        let remoteRanLocally = false
-        if (rawRemoteShardRes.fallbackLocal) {
+        const remoteNotRun = rawRemoteShardRes.kind === 'not_run' ? rawRemoteShardRes.detail : null
+        if (remoteNotRun) {
           if (!jsonOut) {
-            console.error(`[run-fast-tests --pool] remote ${target.remoteNode.name} unreachable (${rawRemoteShardRes.reason}); running remote shard locally`)
+            console.error(`[run-fast-tests --pool] remote ${target.remoteNode.name} ${remoteNotRun}; running remote shard locally`)
           }
           remoteShardRes = await runLocalShardList(remoteListPath)
-          remoteRanLocally = true
         }
 
         // Each shard child wrote its own manifest to its stderr: adopt its verdicts; files it never settled are
@@ -931,7 +928,8 @@ if (
           expectedFiles: orderedRunFiles,
           meta: {
             localNode: target.localNode.name,
-            remoteNode: remoteRanLocally ? 'local(fallback)' : target.remoteNode.name,
+            remoteNode: remoteNotRun ? 'local(fallback)' : target.remoteNode.name,
+            ...(remoteNotRun ? { remoteFallback: `${target.remoteNode.name} ${remoteNotRun}` } : {}),
             localShare: split.localShare,
             remoteShare: split.remoteShare,
             localFilesCount: split.localFiles.length,
