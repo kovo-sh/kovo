@@ -121,6 +121,15 @@ function Install-Kovo {
           $systemNode = ''
           $systemNodeVersion = ''
         }
+        # `kovo` sends its requests through a proxy with this function of Node.js (packages/cli/src/outside-request.mjs).
+        if ($systemNode -and ($env:HTTPS_PROXY -or $env:HTTP_PROXY)) {
+          $canUseProxy = (& $systemNode -p "typeof require('http').setGlobalProxyFromEnv" 2>$null | Out-String).Trim()
+          if ($canUseProxy -ne 'function') {
+            Say "your Node.js v$systemNodeVersion at $systemNode is too old to use your proxy; using Kovo's own Node.js"
+            $systemNode = ''
+            $systemNodeVersion = ''
+          }
+        }
       } else {
         Say "the node on PATH is '$foundVersion'; Kovo needs $NodeMinVersion or newer"
       }

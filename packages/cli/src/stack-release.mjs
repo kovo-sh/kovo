@@ -1,6 +1,6 @@
 // `kovo upgrade` passive update hint: latest published release lookup + 1-line "newer release" notice.
-import { httpRequest } from './http.mjs'
 import { updateCommand } from './install-behind.mjs'
+import { outsideRequest } from './outside-request.mjs'
 import { DEFAULT_IMAGE_TAG, compareVersions, installSource } from './version.mjs'
 
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
@@ -48,7 +48,7 @@ function comparePrereleasePart(a, b) {
  * @returns {Promise<Lookup | { kind: 'outage', reason: string }>}
  */
 async function githubTry(ctx, url, accept, timeoutMs, parse) {
-  const request = ctx.request ?? httpRequest
+  const request = ctx.request ?? outsideRequest
   let timer
   const deadline = new Promise(resolve => {
     timer = setTimeout(() => resolve({ kind: 'outage', reason: 'GitHub did not answer in time.' }), timeoutMs)

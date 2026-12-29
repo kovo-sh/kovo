@@ -5,10 +5,10 @@ import { resolve } from 'node:path'
 import { appFolders, knownFolder } from './app-folder.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
-import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { clearStoppedByDown } from './lab-folders.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { outsideRequest } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
 import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
 import { CliError } from './util.mjs'
@@ -17,11 +17,11 @@ const PROBE_TIMEOUT_MS = 10_000
 
 /**
  * One GET to the running app from this computer. Any HTTP answer (even 401 or 500) proves something listens there.
- * @param {{ request?: typeof httpRequest }} ctx @param {string} origin
+ * @param {{ request?: typeof outsideRequest }} ctx @param {string} origin
  * @returns {Promise<{ kind: 'reachable', status: number } | { kind: 'unreachable', reason: string }>}
  */
 export async function probeRunningApp(ctx, origin) {
-  const request = ctx.request ?? httpRequest
+  const request = ctx.request ?? outsideRequest
   try {
     const res = await request(origin, { method: 'GET', headers: { accept: 'text/html,*/*' }, timeoutMs: PROBE_TIMEOUT_MS })
     return { kind: 'reachable', status: res.status }

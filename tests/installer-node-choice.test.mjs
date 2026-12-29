@@ -69,8 +69,8 @@ function writeExec(path, body) {
   writeFileSync(path, body, { mode: 0o755 })
 }
 
-/** A `node` that reports `version` and its own path, and otherwise is this test's Node. */
-function fakeNode(path, version = '24.1.0') {
+/** A `node` that reports `version` and its own path, and otherwise is this test's Node, without what `gone` names. */
+function fakeNode(path, version = '24.1.0', gone = '') {
   writeExec(
     path,
     `#!/bin/sh
@@ -79,7 +79,7 @@ case "$*" in
   '-p process.versions.node') echo ${version}; exit ;;
   '-p process.execPath') echo ${sh(path)}; exit ;;
 esac
-exec ${sh(process.execPath)} "$@"
+exec ${sh(process.execPath)} ${gone === '' ? '' : `--import ${sh(`data:text/javascript,import http from "node:http";delete http.${gone}`)}`} "$@"
 `,
   )
 }
@@ -281,6 +281,39 @@ describe('install.sh picks a Node.js that works', { skip, concurrency: true }, (
     assert.equal(res.status, 0, res.stderr)
     assert.match(res.stderr, /has no working npm; using Kovo's own Node\.js/)
     assert.ok(existsSync(join(c.home, '.kovo', 'runtime', 'node', 'bin', 'node')))
+  })
+
+  test('behind a proxy, an installed Node.js that cannot use one is left alone: Kovo downloads its own', async t => {
+    const PROXY = 'http://wanda:secret@127.0.0.1:1'
+    const [c, noProxy, able] = [computer(), computer(), computer()]
+    const nodeDir = at => {
+      fakeNpm(join(at.root, 'installed', 'npm'), at.log)
+      return join(at.root, 'installed')
+    }
+    for (const at of [c, noProxy])
+      fakeNode(join(nodeDir(at), 'node'), '22.20.0', 'setGlobalProxyFromEnv')
+    fakeNode(join(nodeDir(able), 'node'))
+    // Only for https, so the downloads of this test (http) do not use it.
+    const old = await c.install(t, [nodeDir(c)], {
+      ...c.publish('linux-x64', WORKING_NODE),
+      HTTPS_PROXY: PROXY,
+    })
+    assert.equal(old.status, 0, old.stderr)
+    assert.match(
+      old.stderr,
+      /your Node\.js v22\.20\.0 at \S+ is too old to use your proxy; using Kovo's own Node\.js/,
+    )
+    assert.ok(existsSync(join(c.home, '.kovo', 'runtime', 'node', 'bin', 'node')))
+    assert.doesNotMatch(old.stdout + old.stderr, /secret/)
+
+    for (const [at, extra] of [
+      [noProxy, {}],
+      [able, { https_proxy: PROXY }],
+    ]) {
+      const res = await at.install(t, [nodeDir(at)], extra)
+      assert.equal(res.status, 0, res.stderr)
+      assert.match(res.stderr, /\(no download needed\)/)
+    }
   })
 
   test('when the saved Node.js is gone, kovo runs on the one on PATH, and else asks for the installer', async t => {
