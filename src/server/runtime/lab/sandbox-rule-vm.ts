@@ -11,19 +11,33 @@
  * - user networking without `restrict=on`, or a `hostfwd` off `127.0.0.1`: the guest reaches the internet, or the LAN
  *   reaches the guest.
  * - `guestfwd` to `-tcp:` or a `-chardev`: one stream shared by every connection, or a host TCP dial. Only
- *   `-cmd:<ld-musl> ... <socat> - UNIX-CONNECT:<socket>` starts a fresh relay per connection, on one clone's socket.
+ *   `-cmd:<socat launcher> - UNIX-CONNECT:<socket>` starts a fresh relay per connection, on one clone's socket.
  * - any `-serial` but `file:/dev/null`: the device state of the capture and of the restore no longer match.
+ * - a board, accelerator, device, kernel or relay launcher of another platform ({@link platformRules}).
  */
 import { channel } from 'node:diagnostics_channel'
 import { basename, posix } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { parseDottedQuad } from './sandbox-rule-dns.ts'
 
 const admitted = channel('lab.fork.vm_sandbox_rule.admitted')
 
+/** The CPU of a guest and of its host (`-cpu host`), as the artifacts spell it (`qemu-system-<arch>`). */
+export type VmArch = 'x86_64' | 'aarch64'
+/** What runs the guest's CPU: Linux KVM or Apple's Hypervisor.framework. Never software emulation (TCG). */
+export type VmAccel = 'kvm' | 'hvf'
+
+/** The kernel argument that puts a directly booted aarch64 guest's console on the `virt` board's UART. */
+const VM_AARCH64_CONSOLE = 'console=ttyAMA0'
 /** The one `-serial` of every VM. */
 export const VM_SERIAL = 'file:/dev/null'
 /** The object id the machine's RAM is bound to (it names the RAM block in the migration stream). */
 export const VM_RAM_ID = 'ram0'
+/** The one `-machine` of each CPU. */
+export const VM_MACHINE = {
+  x86_64: `q35,memory-backend=${VM_RAM_ID}`,
+  aarch64: `virt,memory-backend=${VM_RAM_ID}`,
+} as const satisfies Record<VmArch, string>
 /** The block node of the one disk and the id of the one user-mode network. */
 export const VM_DISK_NODE = 'disk0'
 export const VM_NET_ID = 'net0'
@@ -53,6 +67,8 @@ function refuse(code: VmViolationCode, detail: string): never {
 const PLAIN_ABSOLUTE_PATH = /^\/[A-Za-z0-9._+/-]+$/
 // @syntactic-regex: wire-grammar RFC 9562 UUID text form
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+// @syntactic-regex: wire-grammar kernel command line: words one space apart, free of quote, shell and control syntax
+const KERNEL_COMMAND_LINE = /^[A-Za-z0-9._:/=,+-]+(?: [A-Za-z0-9._:/=,+-]+)*$/
 
 /** `null` when `path` may appear in a VM argv or QMP migration URI, else why not. */
 export function vmHostPathProblem(path: string): string | null {
@@ -155,13 +171,7 @@ function checkPort(value: string, what: string): void {
   if (Number(value) > 65_535) refuse('malformed', `${what} "${value}" is not a TCP port`)
 }
 
-type MuslLoader = 'ld-musl-x86_64.so.1' | 'ld-musl-aarch64.so.1'
-const LOADERS: ReadonlySet<string> = new Set<MuslLoader>([
-  'ld-musl-x86_64.so.1',
-  'ld-musl-aarch64.so.1',
-])
-
-/** `tcp:10.0.2.<n>:<port>-cmd:<ld-musl> --library-path <dirs> <socat> - UNIX-CONNECT:<socket>` */
+/** `tcp:10.0.2.<n>:<port>-cmd:<command>`; the command itself is {@link checkRelayCommand}'s. */
 const checkGuestForward: ValueCheck = value => {
   const dash = value.indexOf('-')
   const [proto, ip = '', port = '', ...extra] = value.slice(0, Math.max(dash, 0)).split(':')
@@ -174,23 +184,42 @@ const checkGuestForward: ValueCheck = value => {
     refuse('forbidden_value', `guestfwd address "${ip}" is not a free 10.0.2.0/24 host`)
   checkPort(port, 'guestfwd port')
   if (!target.startsWith('cmd:'))
-    refuse('forbidden_value', `guestfwd target "${target}" must be cmd:<ld-musl socat launcher>`)
-  const words = target.slice('cmd:'.length).split(' ')
-  const [loader = '', flag, libraryPath = '', socat = '', stdio, connect = ''] = words
+    refuse('forbidden_value', `guestfwd target "${target}" must be cmd:<socat launcher>`)
+}
+
+/** How a host runs its socat: through its bundled musl loader (Linux), or as a native program (macOS has no musl). */
+type RelayLauncher =
+  | { readonly kind: 'musl'; readonly loader: `ld-musl-${VmArch}.so.1` }
+  | { readonly kind: 'native' }
+
+/** `[<ld-musl> --library-path <dirs>] <socat> - UNIX-CONNECT:<socket>`, the bracketed part exactly on a musl host. */
+function checkRelayCommand(command: string, launcher: RelayLauncher): void {
+  const words = command.split(' ')
+  const [socat = '', stdio, connect = ''] = words.slice(-3)
+  const prefix = words.slice(0, -3)
   const unix = 'UNIX-CONNECT:'
-  const muslLoader = LOADERS.has(basename(loader))
-  if (
-    words.length !== 6 ||
-    flag !== '--library-path' ||
-    stdio !== '-' ||
-    !connect.startsWith(unix) ||
-    !muslLoader ||
-    basename(socat) !== 'socat'
-  )
-    refuse('forbidden_value', `guestfwd command "${target}" is not the ld-musl socat launcher`)
-  assertVmHostPath(loader, 'guestfwd loader')
+  const refuseLauncher = (): never =>
+    refuse(
+      'forbidden_value',
+      `guestfwd command "${command}" is not the ${launcher.kind} socat launcher`,
+    )
+  if (stdio !== '-' || !connect.startsWith(unix) || basename(socat) !== 'socat') refuseLauncher()
+  switch (launcher.kind) {
+    case 'musl': {
+      const [loader = '', flag, libraryPath = ''] = prefix
+      if (prefix.length !== 3 || flag !== '--library-path' || basename(loader) !== launcher.loader)
+        refuseLauncher()
+      assertVmHostPath(loader, 'guestfwd loader')
+      for (const dir of libraryPath.split(':')) assertVmHostPath(dir, 'guestfwd library dir')
+      break
+    }
+    case 'native':
+      if (prefix.length !== 0) refuseLauncher()
+      break
+    default:
+      assertNever(launcher, 'relay launcher')
+  }
   assertVmHostPath(socat, 'guestfwd socat')
-  for (const dir of libraryPath.split(':')) assertVmHostPath(dir, 'guestfwd library dir')
   assertVmHostPath(connect.slice(unix.length), 'guestfwd socket')
 }
 
@@ -222,7 +251,7 @@ const USER_NET_ROWS: readonly OptionRow[] = [
 ]
 
 type VmDeviceDriver = 'virtio-blk-pci' | 'virtio-net-pci' | 'virtio-rng-pci' | 'vmgenid'
-/** Every VM has each of these exactly once. */
+/** Every device a VM may have; {@link platformRules} names the ones it must have. */
 const DEVICE_ROWS: ReadonlyMap<string, readonly OptionRow[]> = new Map<
   VmDeviceDriver,
   readonly OptionRow[]
@@ -256,6 +285,9 @@ type QemuValueFlag =
   | '-display'
   | '-pidfile'
   | '-incoming'
+  | '-kernel'
+  | '-initrd'
+  | '-append'
 interface FlagRow {
   readonly check: ValueCheck
   readonly arity: OptionRow['arity']
@@ -263,8 +295,8 @@ interface FlagRow {
 
 /** Every flag with one value and its check. */
 const VALUE_FLAGS: ReadonlyMap<string, FlagRow> = new Map<QemuValueFlag, FlagRow>([
-  ['-machine', { check: exactly('machine', `q35,memory-backend=${VM_RAM_ID}`), arity: 'one' }],
-  ['-accel', { check: exactly('accelerator', 'kvm'), arity: 'one' }],
+  ['-machine', { check: exactly('machine', ...Object.values(VM_MACHINE)), arity: 'one' }],
+  ['-accel', { check: exactly('accelerator', 'kvm', 'hvf'), arity: 'one' }],
   ['-cpu', { check: exactly('cpu', 'host'), arity: 'one' }],
   ['-smp', { check: positive('cpu count'), arity: 'one' }],
   ['-m', { check: mebibytes('RAM size'), arity: 'one' }],
@@ -278,7 +310,11 @@ const VALUE_FLAGS: ReadonlyMap<string, FlagRow> = new Map<QemuValueFlag, FlagRow
   ['-display', { check: exactly('display', 'none'), arity: 'one' }],
   ['-pidfile', { check: hostPath('pidfile'), arity: 'one' }],
   ['-incoming', { check: exactly('incoming', 'defer'), arity: 'optional' }],
+  ['-kernel', { check: hostPath('kernel'), arity: 'optional' }],
+  ['-initrd', { check: hostPath('initrd'), arity: 'optional' }],
+  ['-append', { check: checkKernelCommandLine, arity: 'optional' }],
 ])
+const DIRECT_KERNEL_FLAGS = ['-kernel', '-initrd', '-append'] as const satisfies QemuValueFlag[]
 type QemuBareFlag = '-nodefaults' | '-no-user-config' | '-daemonize'
 const BARE_FLAGS: ReadonlySet<string> = new Set<QemuBareFlag>([
   '-nodefaults',
@@ -318,6 +354,85 @@ function checkQmp(value: string): void {
   ])
 }
 
+function checkKernelCommandLine(value: string): void {
+  if (!KERNEL_COMMAND_LINE.test(value))
+    refuse('malformed', `-append "${value}" is not plain words one space apart`)
+  if (!value.split(' ').includes(VM_AARCH64_CONSOLE))
+    refuse('forbidden_value', `-append "${value}" has no ${VM_AARCH64_CONSOLE}`)
+}
+
+/** What the CPU and accelerator of a VM fix of the rest of its argv. */
+interface PlatformRules {
+  /** Each exactly once, and no other. */
+  readonly devices: readonly VmDeviceDriver[]
+  readonly relay: RelayLauncher
+  /** Whether the guest may boot a kernel the host names, instead of its disk's own boot sector. */
+  readonly directKernel: boolean
+}
+
+const VIRTIO_DEVICES = ['virtio-blk-pci', 'virtio-net-pci', 'virtio-rng-pci'] as const
+
+function platformRules(
+  arch: VmArch,
+  accel: VmAccel,
+  hostPlatform: NodeJS.Platform,
+): PlatformRules {
+  if (accel === 'hvf' && hostPlatform !== 'darwin')
+    refuse('forbidden_value', `accelerator "hvf" on a ${hostPlatform} host (only darwin)`)
+  switch (arch) {
+    case 'x86_64':
+      if (accel !== 'kvm')
+        refuse('forbidden_value', `accelerator "${accel}" on an x86_64 machine (only kvm)`)
+      return {
+        devices: [...VIRTIO_DEVICES, 'vmgenid'],
+        relay: { kind: 'musl', loader: 'ld-musl-x86_64.so.1' },
+        directKernel: false,
+      }
+    case 'aarch64':
+      return {
+        // QEMU has `vmgenid` on x86 boards only.
+        devices: VIRTIO_DEVICES,
+        relay:
+          accel === 'hvf'
+            ? { kind: 'native' }
+            : { kind: 'musl', loader: 'ld-musl-aarch64.so.1' },
+        directKernel: true,
+      }
+    default:
+      return assertNever(arch, 'VM arch')
+  }
+}
+
+/** Refuse whatever in an argv, each value of it already checked alone, belongs to another platform than its own. */
+function checkPlatform(
+  seen: ReadonlyMap<string, readonly string[]>,
+  hostPlatform: NodeJS.Platform,
+): void {
+  const arch: VmArch = seen.get('-machine')?.[0] === VM_MACHINE.aarch64 ? 'aarch64' : 'x86_64'
+  const accel: VmAccel = seen.get('-accel')?.[0] === 'hvf' ? 'hvf' : 'kvm'
+  const rules = platformRules(arch, accel, hostPlatform)
+
+  const drivers = (seen.get('-device') ?? []).map(value => value.split(',')[0] ?? '')
+  for (const driver of DEVICE_ROWS.keys()) {
+    const count = drivers.filter(d => d === driver).length
+    if (!rules.devices.some(d => d === driver)) {
+      if (count > 0) refuse('forbidden_value', `-device ${driver} on an ${arch} machine`)
+    } else if (count !== 1)
+      refuse(count === 0 ? 'missing_required' : 'repeated', `-device ${driver}`)
+  }
+
+  const kernelFlags = DIRECT_KERNEL_FLAGS.filter(flag => seen.has(flag))
+  if (kernelFlags.length > 0) {
+    if (!rules.directKernel) refuse('forbidden_value', `${kernelFlags[0]} on an ${arch} machine`)
+    for (const flag of DIRECT_KERNEL_FLAGS)
+      if (!seen.has(flag)) refuse('missing_required', `${flag} beside ${kernelFlags[0]}`)
+  }
+
+  for (const field of seen.get('-netdev')?.[0]?.split(',') ?? [])
+    if (field.startsWith('guestfwd='))
+      checkRelayCommand(field.slice(field.indexOf('-cmd:') + '-cmd:'.length), rules.relay)
+}
+
 /** One option of an already-checked `-object memory-backend-file`. */
 function backendOption(object: string, key: 'size' | 'share'): string | undefined {
   const prefix = `${key}=`
@@ -329,9 +444,12 @@ function backendOption(object: string, key: 'size' | 'share'): string | undefine
 
 /**
  * Throws a {@link SandboxRuleVmViolation} unless `argv` (every QEMU argument after the launcher) is admitted. An admitted
- * argv publishes one `lab.fork.vm_sandbox_rule.admitted`.
+ * argv publishes one `lab.fork.vm_sandbox_rule.admitted`. `hostPlatform` is the host that would run it.
  */
-export function assertSandboxRuleVmArgv(argv: readonly string[]): void {
+export function assertSandboxRuleVmArgv(
+  argv: readonly string[],
+  hostPlatform: NodeJS.Platform = process.platform,
+): void {
   const seen = new Map<string, string[]>()
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i] ?? ''
@@ -352,11 +470,7 @@ export function assertSandboxRuleVmArgv(argv: readonly string[]): void {
   for (const flag of BARE_FLAGS) if (!seen.has(flag)) refuse('missing_required', flag)
   for (const [flag, spec] of VALUE_FLAGS)
     if (spec.arity === 'one' && !seen.has(flag)) refuse('missing_required', flag)
-  const drivers = (seen.get('-device') ?? []).map(value => value.split(',')[0] ?? '')
-  for (const driver of DEVICE_ROWS.keys()) {
-    const count = drivers.filter(d => d === driver).length
-    if (count !== 1) refuse(count === 0 ? 'missing_required' : 'repeated', `-device ${driver}`)
-  }
+  checkPlatform(seen, hostPlatform)
   const ram = seen.get('-m')?.[0]
   const object = seen.get('-object')?.[0] ?? ''
   const backend = backendOption(object, 'size')

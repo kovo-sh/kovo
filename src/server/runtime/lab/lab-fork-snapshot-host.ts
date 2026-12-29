@@ -123,6 +123,7 @@ export async function probeCloningHost(
     guestImage: { path, sha256 },
   })
   if (vm.kind === 'cold_docker_only') return cold(`${vm.reason}: ${vm.detail}`)
+  if (vm.kind === 'hvf_snapshot') return cold('cpu_unsupported: no guest image boots under HVF')
   const [gap] = await snapshotBundleGaps({ fs }, { kovoHome })
   if (gap !== undefined) return cold(`${gap.reason}: ${gap.detail}`)
   return { kind: 'cloning_host', vm, agentKey }
