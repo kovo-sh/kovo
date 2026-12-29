@@ -53,7 +53,7 @@ export interface RequestBodyEncodeOptions<W> {
   ) => BinaryCarrierProjection<W> | undefined
   /** Resolve a `URLSearchParams`-like carrier (e.g. a sandbox-realm shim) to host params. */
   readonly searchParams?: (value: unknown) => URLSearchParams | undefined
-  /** `true`: `json` is serialized here; `false`: the caller keeps `json` structured. */
+  /** `true`: `json` is serialized here; `false`: the caller keeps `json` structured. Both refuse what `body` refuses. */
   readonly serializeJson: boolean
 }
 
@@ -315,9 +315,11 @@ export function encodeRequestBody<W>(
     setContentType(headers, 'application/x-www-form-urlencoded', false)
     return { body: searchParamsOf('form', raw['form'], resolve).toString() }
   }
-  if (isSet(raw, 'json') && opts.serializeJson) {
+  if (isSet(raw, 'json')) {
+    const text = strictJsonText(raw['json'], 'json')
+    if (!opts.serializeJson) return {}
     setContentType(headers, 'application/json', false)
-    return { body: strictJsonText(raw['json'], 'json') }
+    return { body: text }
   }
   return isSet(raw, 'body') ? { body: bodyText(raw['body'], headers, resolve) } : {}
 }
