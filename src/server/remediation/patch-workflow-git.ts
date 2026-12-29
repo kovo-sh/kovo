@@ -22,22 +22,19 @@ import {
   mintScopedScratchPath,
   type ScopedRepoReadPolicy,
 } from '../core/fs/scoped-path.ts'
+import { isSecretWorkspaceDir } from '../core/fs/secret-workspace-path.ts'
 import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
 import { lineAtOffset, patchText, type PatchText } from './patch-text.ts'
-import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isPatchWithheldPath } from './patch-path-custody.ts'
 import type { RepoRelPath } from './patch-workflow-types.ts'
 
 const NO_FOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0
 
 /** H-39 secret exclusion applied by the canonical repo jail to every patch-workflow repo read. */
-const PATCH_REPO_READ_POLICY: ScopedRepoReadPolicy = { isSecretPath: isSensitiveRepoRelativePath }
-/** Mounted repo roots are directories: also refuse a secret-classified DIRECTORY leaf (`.ssh`, `.git`, ...). */
-const PATCH_REPO_DIR_POLICY: ScopedRepoReadPolicy = {
-  isSecretPath: rel =>
-    isSensitiveRepoRelativePath(rel) ||
-    isSensitiveRepoEntry(rel, rel.split('/').pop() ?? rel, true),
-}
+const PATCH_REPO_READ_POLICY: ScopedRepoReadPolicy = { isSecretPath: isPatchWithheldPath }
+/** Mounted repo roots are directories: refuse one that is, or sits below, a credential store (`.ssh`, `.git`, ...). */
+const PATCH_REPO_DIR_POLICY: ScopedRepoReadPolicy = { isSecretPath: isSecretWorkspaceDir }
 
 const SKIP_SCAN_DIR_TABLE: Readonly<Record<string, true>> = {
   node_modules: true,
@@ -125,9 +122,10 @@ export function copyRepoTreeWithoutSymlinks(
       if (!excludeSensitive || src === repoRoot) return true
       const relPosix = relative(repoRoot, src).replace(/\\/g, '/')
       if (!relPosix || relPosix.startsWith('..')) return false
-      const name = relPosix.split('/').pop() ?? relPosix
       try {
-        return !isSensitiveRepoEntry(relPosix, name, lstatSync(src).isDirectory())
+        return lstatSync(src).isDirectory()
+          ? !isSecretWorkspaceDir(relPosix)
+          : !isPatchWithheldPath(relPosix)
       } catch {
         return false
       }

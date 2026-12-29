@@ -242,6 +242,17 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
   })
 })
 
+describe('SANDBOX-RULE argv monitor: --hostname and --domainname', () => {
+  test('admits a plain host name, never one that could write its own /etc/hosts entry', () => {
+    for (const flag of ['--hostname', '--domainname']) {
+      for (const name of ['broker-1', '0a1b2c3d4e5f', 'app_a.example.test'])
+        admits('run', withFlags(labRunArgs(), [flag, name]))
+      for (const name of ['', '-x', 'a b', 'a\n10.0.0.1 db', 'a\tdb', 'a:b'])
+        rejects('run', withFlags(labRunArgs(), [flag, name]), 'lab', /forbidden_value/)
+    }
+  })
+})
+
 describe('SANDBOX-RULE argv monitor: network connect', () => {
   test('admits joining one lab container to one lab network, under plain aliases only', () => {
     admits('network', [

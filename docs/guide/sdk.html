@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kovo Proof SDK Reference — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="sdk"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>Kovo Proof SDK Reference</h1>
+      <p class="rfd-hero-sub">Auto-generated directly from Kovo&#39;s runtime TypeScript specifications.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols">
+      <article class="asciidoc-body">
+        <p class="lead">
+  Proof scripts run as async TypeScript inside a network-free sandbox with one global namespace—<code>kovo</code>—alongside
+  standard Web Platform APIs (<code>URL</code>, <code>FormData</code>, <code>Response</code>, <code>crypto.subtle</code>) and Playwright.
+  Every method, mint generator, topic guide, and TypeScript declaration below is generated directly from Kovo's live runtime catalogs.
+</p>
+
+<kovo-sdk-reference></kovo-sdk-reference>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./vulnerabilities.html">&larr; Vulnerability Types</a> &middot; <a href="./goals.html">Goals &rarr;</a></span>
+        </footer>
+      </article>
+      <kovo-toc></kovo-toc>
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>

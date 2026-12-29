@@ -23,6 +23,8 @@ import {
   normalizeRunKey,
   stageOutboundHeaders,
 } from './broker-types.ts'
+import type { JarIsolationScope } from './broker-jar-key.ts'
+import { isJarBudgetExhausted } from './broker-jar-policy.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import {
   type ExchangeHopState,
@@ -406,7 +408,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
    */
   private async askCredentialPlace(
     s: H1HopState,
-    req: BrokerHttpRequest,
+    req: BrokerHttpRequest & JarIsolationScope,
     grant: Grant,
     options: H1Options,
   ): Promise<boolean> {
@@ -428,9 +430,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
     }
+    // A sign-in check holds a session of its own and gives it back: a read as its account opens no other one.
+    const { session, jarIsolation } = req
+    const held = jarIsolation && session !== undefined ? { session, jarIsolation } : {}
     const read = async (as: CredentialAnswer['sent']) => {
       const send = async (probe: BrokerHttpRequest) => {
-        const res = await this.executePreparedHttp(null, { ...probe, ...own }, grant, signal, {
+        const asked = { ...probe, ...own, ...(as === 'nothing' ? {} : held) }
+        const res = await this.executePreparedHttp(null, asked, grant, signal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(as === 'nothing'
             ? {}
@@ -444,7 +450,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const hop = await readFirstHop(io, page, as === 'nothing' ? 'signed_out' : 'persona')
         return { status: hop.status, expired: hop.expiry !== null }
       } catch (err) {
-        if (err instanceof KillSwitchTrippedError || signal.aborted) throw err
+        const byKovo = err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
+        if (byKovo || signal.aborted) throw err
         const store = this.options.storage ?? grant.storage
         store?.event(
           s.telemetryRunId,

@@ -1,16 +1,17 @@
 /**
  * Fake-engine wrapper for `kovo lab boot` tests: answers the egress gate's own engine calls (`lab-dns.mjs`: the network
  * list and the engine host's routes; `lab-build.mjs` / `lab-egress.mjs`: the sealed build network, the build gate's
- * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
+ * `compose up` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
  * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar), and the
  * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and the liveness question a failed
  * boot asks (`lab-boot-diagnostics.mjs`), and which other labs run (`lab-shared-names.mjs`), and hands every other call to
- * the wrapped fake. No Docker, no network.
+ * the wrapped fake. No Docker, no network. Every command of either must fit on a command line of Windows.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import './no-outside-fetch.ts'
+import { fittingEngine } from './windows-command-line.ts'
 
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
@@ -20,7 +21,6 @@ const ok = (stdout = ''): Res => ({ code: 0, stdout, stderr: '' })
 /** The running Kovo server's image and data volume, as `docker inspect` tells `lab-ext-state.mjs`. */
 export const KOVO_IMAGE = `sha256:${'b'.repeat(64)}`
 export const KOVO_DATA_VOLUME = 'kovo_kovo_data'
-export const BUILD_GATE_ID = 'egressbuild0001'
 /** `/proc/net/route` with only a default route and the engine's own bridge. */
 export const ENGINE_ROUTES =
   'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n' +
@@ -78,6 +78,35 @@ const savedImage = (ref: string): Buffer =>
     }),
   })
 
+/** A build gate's compose service: what limits the container, and its program and config. */
+export interface BuildGate {
+  container_name: string
+  entrypoint: string[]
+  environment: { KOVO_EGRESS_GATE: string }
+  [limit: string]: unknown
+}
+
+/** Whether a recorded call starts a build gate. */
+export const startsBuildGate = (args: string[]): boolean =>
+  args.includes('up') && args[1]?.startsWith('kovo-gate-')
+
+/** The config a build gate starts with (Compose reads `$$` as a dollar sign). */
+export const buildGateConfig = (gate: BuildGate | undefined): any =>
+  JSON.parse(
+    (gate?.environment.KOVO_EGRESS_GATE ?? assert.fail('no build gate')).replaceAll('$$', '$'),
+  )
+
+/** The one service of a build gate's compose file, on networks that are there already. */
+function composedGate(file: any): BuildGate {
+  const services = Object.values(file.services) as (BuildGate & { networks: object })[]
+  assert.equal(services.length, 1)
+  const networks = Object.entries(services[0].networks).map(([key, endpoint]) => {
+    assert.equal(file.networks[key].external, true, `Compose would make the network ${key}`)
+    return [file.networks[key].name, endpoint]
+  })
+  return { ...services[0], networks: Object.fromEntries(networks) }
+}
+
 export interface EgressFakeOptions {
   /** stdout of the build gate (`docker logs`); the listening line is always first. */
   buildLog?: string
@@ -89,6 +118,8 @@ export interface EgressFakeOptions {
   gateUp?: (override: string) => Res
   /** Addresses of the machine that answer from a container on a lab network (default: none). */
   hostAnswers?: (network: string) => string[]
+  /** The container of each build gate, as Compose reads it on stdin, its networks by their names on the engine. */
+  buildGates?: BuildGate[]
   /** Every docker / compose call the wrapper answered itself. */
   calls?: string[][]
   /** `docker network inspect --format {{json .}}` rows (default: none, so every subnet is free). */
@@ -118,6 +149,8 @@ export const noProjects = async (name: string): Promise<{ projects: never[] }> =
 }
 
 const HOST_CHECK_ID = 'hostcheck0001'
+/** How a build gate's container name ends. */
+const GATE_NAME = '-kovo-egress-build'
 
 /**
  * The engine's side of `lab-host-wall.mjs`: no network of an older Kovo to move, what `network inspect` says about the lab's
@@ -166,9 +199,9 @@ export function withEgressFakes<More extends object>(
   const calls = options.calls ?? []
   const pulled = new Set<string>()
   const listening = `${JSON.stringify({ kovoEgress: 'listening', phase: 'build' })}\n`
-  return {
+  return fittingEngine({
     ...engine,
-    docker: async (args, opts) => {
+    docker: async (args: string[], opts?: { input?: Buffer }) => {
       const cmd = args.join(' ')
       const mine = (res: Res) => {
         calls.push(args)
@@ -186,6 +219,8 @@ export function withEgressFakes<More extends object>(
       if (args[0] === 'exec' && args.at(-1)?.startsWith('/data/lab-ext/')) return mine(ok())
       // A failed boot asks whether the engine still answers (`engineAnswers`): this one is alive (not recorded: no boot step).
       if (args[0] === 'version') return ok('29.1.3\n')
+      // A start asks for the engine's clock, to show no older log lines: this engine does not say (`lab-start-logs.mjs`).
+      if (cmd === 'info --format {{.SystemTime}}') return ok()
       const networks = options.networks ?? []
       if (cmd === 'network ls --quiet')
         return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))
@@ -232,31 +267,28 @@ export function withEgressFakes<More extends object>(
         args.at(-1)?.endsWith('_kovo-build')
       )
         return mine(ok())
-      if (cmd === `network connect bridge ${BUILD_GATE_ID}`) return mine(ok())
+      if (cmd.startsWith('network connect bridge ') && args[3].endsWith(GATE_NAME))
+        return mine(ok())
       if (cmd.startsWith('ps -aq --filter label=sh.kovo.lab-build=')) return mine(ok(''))
       if (args[0] === 'volume' && args[1] === 'rm' && args[3]?.startsWith('buildx_buildkit_'))
         return mine(ok())
-      if (
-        args[0] === 'rm' &&
-        args[1] === '-f' &&
-        (args[2] === BUILD_GATE_ID || args[2]?.endsWith('-kovo-egress-build'))
-      )
-        return mine(ok())
-      if (
-        args[0] === 'run' &&
-        args.includes('--name') &&
-        args[args.indexOf('--name') + 1].endsWith('-kovo-egress-build')
-      )
-        return mine(ok(`${BUILD_GATE_ID}\n`))
-      if (cmd === `logs ${BUILD_GATE_ID}`) return mine(ok(listening + (options.buildLog ?? '')))
-      if (cmd === `inspect --format {{.State.Running}} ${BUILD_GATE_ID}`) return mine(ok('true\n'))
+      if (args[0] === 'rm' && args[1] === '-f' && args[2]?.endsWith(GATE_NAME)) return mine(ok())
+      if (args[0] === 'logs' && args[1].endsWith(GATE_NAME))
+        return mine(ok(listening + (options.buildLog ?? '')))
+      if (cmd.startsWith('inspect --format {{.State.Running}} ') && cmd.endsWith(GATE_NAME))
+        return mine(ok('true\n'))
       if (cmd === 'ps -q --no-trunc --filter label=com.docker.compose.project')
         return options.labContainers?.() ?? ok()
       const check = hostWallAnswer(args, options)
       if (check !== null) return mine(check)
       return engine.docker(args, opts)
     },
-    compose: async (args, opts) => {
+    compose: async (args: string[], opts?: { input?: Buffer }) => {
+      if (startsBuildGate(args)) {
+        options.buildGates?.push(composedGate(JSON.parse(opts?.input?.toString() ?? '{}')))
+        calls.push(args)
+        return ok()
+      }
       // The gate alone, before anything of the lab file: no service a wrapped fake knows starts.
       if (args.includes('up') && args.at(-1) === 'kovo-egress') {
         calls.push(args)
@@ -273,5 +305,5 @@ export function withEgressFakes<More extends object>(
       }
       return engine.compose(args, opts)
     },
-  }
+  })
 }

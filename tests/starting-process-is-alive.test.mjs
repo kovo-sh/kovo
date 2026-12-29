@@ -11,6 +11,7 @@ import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -21,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test, { describe } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
+import { COMMAND_LINE, linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { nodeVmNet, vmPaths, vmStatus } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { keeperState } from '../packages/cli/src/runtime/wsl-guest.mjs'
 import { sandboxLeft } from '../packages/cli/src/sandbox-left.mjs'
@@ -29,7 +30,7 @@ import { stopNativeDaemon } from '../packages/cli/src/setup-runtime.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/cli-one-command-line-reader.mts'
-import { startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 /** Looks at a real process that starts itself again and again. What a place does in the moment is not left to these. */
 const REAL_LOOKS = 20
@@ -364,6 +365,46 @@ describe(
     })
   },
 )
+
+describe('a shell script of Kovo reads a command line', onLinux, () => {
+  /** What `script` prints after the definition of the reader. `$1` is the process. */
+  const shell = async (t, cwd, pid, script) => {
+    const args = ['-c', `${COMMAND_LINE}\n${script}`, 'sh', String(pid)]
+    return (await spawnAsync(t, 'sh', args, { cwd, signal: t.signal })).stdout
+  }
+  /** A program with arguments, one of them with a space. */
+  const withArguments = (homedir, script) => {
+    const [file] = otherProgram(homedir, () => script('"$0" "$@"'))
+    return { command: [file, ['start', 'a b']], line: `/bin/sh ${file} start a b\n` }
+  }
+
+  test('of a process that is just starting a program, and none of one that has ended', async t => {
+    const homedir = tempHome(t)
+    const { command, line } = withArguments(homedir, startsAgain)
+    const { pid } = run(t, homedir, command)
+    const looks = `for look in $(seq ${REAL_LOOKS}); do command_line "$1"; done | sort -u`
+    assert.equal(await shell(t, homedir, pid, looks), line)
+    // `true &` has ended, and the shell has not collected it.
+    const ended = 'true &\nwhile readlink "/proc/$!/exe" >/dev/null; do :; done\ncommand_line $!'
+    assert.equal(await shell(t, homedir, pid, ended), '\n')
+  })
+
+  test('in the moment itself, however long the moment is', async t => {
+    const homedir = tempHome(t)
+    const { command, line } = withArguments(homedir, onlyRuns)
+    const { pid } = await running(t, homedir, command)
+    const left = join(homedir, 'empty-reads')
+    for (const { name, empty, setUp } of MOMENTS) {
+      // `inMoment` for the programs with which the script reads /proc. The file has a line for each read that is to say nothing.
+      writeFileSync(left, 'x\n'.repeat(empty))
+      const moment = `tr() { if [ -s empty-reads ]; then command sed -i 1d empty-reads; else command tr "$@"; fi; }
+sed() { command sed "$@" | awk '{ if (!${Number(setUp)}) $${ENV_END + 1} = 0; print }'; }
+command_line "$1"`
+      assert.equal(await shell(t, homedir, pid, moment), line, name)
+      assert.equal(readFileSync(left, 'utf8'), '', `the script read in this moment: ${name}`)
+    }
+  })
+})
 
 test('no other place in the CLI reads a command line by itself', () => {
   const report = runInvariants([invariant], createRepoContext(resolve(import.meta.dirname, '..')))

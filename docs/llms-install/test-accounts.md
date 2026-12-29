@@ -343,10 +343,11 @@ kovo persona test alice --json
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
 
 **Compare the role too.** When the check page says who is signed in, the answer has one line per account in the app's own words, next
-to how you added it: `ada (added as org-a, admin): email: ada, role: MEMBER` (in `message` for one account, in
+to how you added it: `ada (added as org-a, admin): role: MEMBER, email: ada` (in `message` for one account, in
 `data.checks[].appSays` for several). A wrong seed shows here and nowhere else, and a scan would then compare the wrong roles, so test
 all accounts in one command and correct the seed or the labels first. `message` warns when accounts you added with different
-tenants or privileges get the same answer about themselves. When it says that the page does not show who is signed in, name one that
+tenants or privileges get the same answer about themselves; when only their tenants differ, that is right for an app without
+tenants. When it says that the page does not show who is signed in, name one that
 does.
 
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that

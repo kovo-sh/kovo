@@ -4,7 +4,7 @@
  * `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
- * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
+ * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-tool-surface.ts`), so a Root session served
  * through the seam LLM port sees its own tools instead of having them silently filtered out of the provider turn.
  *
  * Worker sessions request only `bash` and still receive exactly `[bash]` (byte-identical tool list, KV prefix
@@ -96,7 +96,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
     'unvisited_graph_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled ' +
-    'access prove there yet; kovo-board open lists the rows)}. ' +
+    'access prove there yet; kovo-board open lists the rows), unprovedServedWrites and unprovedServedReads (those ' +
+    'operations by name, state-changing and read), singlePersonaServedOps (the ones in either list never answered 2xx to ' +
+    'two personas in the same state)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

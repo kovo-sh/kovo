@@ -42,7 +42,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
  *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
- * @typedef {{ label: string, step: number, total: number | null }} LabProgress one human-readable boot stage
+ * @typedef {import('./background-job.mjs').StageProgress | (import('./background-job.mjs').StageProgress
+ *   & { amount: import('./terminal-progress.mjs').Amount })} LabProgress one human-readable boot stage
  * @typedef {{
  *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
  *   service: string | null, port: number | null,

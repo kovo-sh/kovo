@@ -50,6 +50,7 @@ import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
+  type JarIsolationScope,
   type ResolvedJarKey,
   RUN_SCOPED_PERSONA_JAR,
   resolveJarKey,
@@ -245,12 +246,16 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return { seed, frozenSourceKey, liveJar }
   }
 
-  protected getOrCreateSessionJar(req: BrokerHttpRequest, grant: Grant): SessionJar | undefined {
+  protected getOrCreateSessionJar(
+    req: BrokerHttpRequest & JarIsolationScope,
+    grant: Grant,
+  ): SessionJar | undefined {
     // Persona scope is per-request: the jar key carries the persona, so a Set-Cookie rotation is
     // scoped strictly back to the persona that received it.
     const resolved = resolveJarKey(req, grant)
     const { runId, role, persona, jarKey } = resolved
-    const baseKey = personaBaselineJarKey(runId, persona)
+    const standsAlone = req.jarIsolation === 'isolated' && req.session !== undefined
+    const baseKey = standsAlone ? null : personaBaselineJarKey(runId, persona)
     // A lab fork's jar never writes back into the live baseline.
     const roundBaseKey =
       req.forkDial === undefined && role === 'default' && req.session !== undefined ? baseKey : null
@@ -267,7 +272,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       ...{ resolved, existing: this.sessionJars.get(jarKey), seed },
       // A fork hop of the persona's run-scoped baseline jar needs its fork copy like any labelled hop.
       sessionLabel: req.session !== undefined || liveJar?.runScoped === true,
-      csrfBind: req.csrfBind !== undefined,
+      ...{ csrfBind: req.csrfBind !== undefined, standsAlone },
     })
     if (policy.kind === 'unbound') return undefined
     const handle = (jar: SessionJar) =>

@@ -20,7 +20,7 @@ import {
 import { buildProgress } from '../packages/cli/src/lab-build-progress.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { buildGateConfig, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = stderr => ({ code: 1, stdout: '', stderr })
@@ -193,6 +193,7 @@ test('a sealed build on the cache a learning build filled reaches only the locke
   /** Boot, and return the calls and the config the build gate was started with. */
   const boot = async (reached = []) => {
     const calls = []
+    const buildGates = []
     const buildLog = reached
       .map(host => JSON.stringify({ kovoEgress: 'reached', phase: 'build', host, via: 'proxy' }))
       .join('\n')
@@ -210,7 +211,7 @@ test('a sealed build on the cache a learning build filled reaches only the locke
         service: 'web',
         port: 3000,
       },
-      engine: withEgressFakes(engine, { calls, buildLog: `${buildLog}\n` }),
+      engine: withEgressFakes(engine, { calls, buildLog: `${buildLog}\n`, buildGates }),
       rpc: async name => answers[name] ?? assert.fail(name),
       home,
       enableLocalLab: async () => assert.fail('consent given'),
@@ -220,8 +221,7 @@ test('a sealed build on the cache a learning build filled reaches only the locke
       fetch: async () => assert.fail('no network'),
     })
     assert.equal(result.kind, 'ready', JSON.stringify(result))
-    const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
-    const gate = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+    const gate = buildGateConfig(buildGates[0])
     return { calls: calls.map(c => c.join(' ')), gate }
   }
 

@@ -18,16 +18,14 @@ import {
   censusReportOf,
   decodeCensusManifest,
 } from '../scripts/eval-unified-3tier-census.mts'
+import type { DryRunReport } from '../scripts/eval-tier2-stratified-live.mts'
+import { ARM_IDS, briefOf } from '../scripts/lib/tier2-stratified-arms.mts'
+import { loadScreenCases, type ScreenCase } from '../scripts/lib/tier2-stratified-census.mts'
 import {
-  ARM_IDS,
-  briefOf,
-  dryRun,
-  loadScreenCases,
   stratifiedReportOf,
-  type ScreenCase,
   type StratifiedReport,
   type Trial,
-} from '../scripts/eval-tier2-stratified-live.mts'
+} from '../scripts/lib/tier2-stratified-report.mts'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -289,7 +287,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
       run(t, SCREEN),
     ])
     assert.equal(dry.status, 0, dry.stderr)
-    const report = JSON.parse(dry.stdout) as ReturnType<typeof dryRun>
+    const report = JSON.parse(dry.stdout) as DryRunReport
     // Of the 77 disclosing reads, 47 record no counterparty witness (`counterparty-witness.ts`): the host refuses them.
     assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 30 })
     assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
@@ -298,12 +296,13 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.ok(report.shortStrata.some(s => s.startsWith('real_target_decoy')))
     assert.equal(neither.status, 2, 'a run never spends without an explicit --live')
 
-    // Every item's recorded sibling refusals reach its case file; an item that recorded none shows none.
+    // Every item's recorded sibling refusals reach its case file; an item that recorded none (none, or only identity
+    // reads) shows none.
     const screened = loadScreenCases(null)
     const withDenial = screened.filter(s => s.caseFile.includes('observed denials'))
     assert.deepEqual(
       withDenial.map(s => s.key),
-      screened.filter(s => s.item.siblingExchanges.length > 0).map(s => s.key),
+      screened.filter(s => s.item.siblingExchanges.some(x => x.status === 403)).map(s => s.key),
     )
     assert.ok(withDenial.some(s => s.item.expected === 'open'))
     assert.ok(withDenial.some(s => s.item.expected === 'violation'))

@@ -20,6 +20,7 @@ import {
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -160,6 +161,8 @@ async function appA(t: TestContext, { parts, page }: AppA) {
   return {
     elsewhere,
     signIns: () => signIns,
+    /** The sessions Kovo holds outside any run. */
+    held: () => brokerRunStateCounts(broker, 'default').sessionJars,
     endSession: () => void (sessionIsDead = true),
     signIn: () => manager.authenticatePersona(storage, projectId, personaId),
     check: (path: string) =>
@@ -230,6 +233,18 @@ test('an account is verified on a path of that part the page never used, once th
     asked.slice(1).every(({ token }) => token === 'none'),
     'a made-up token neither',
   )
+})
+
+test('a check that asks the app gives its sessions back, whether the account passes or is refused', async t => {
+  const app = await appA(t, { ...ONE_TOKEN_PART, page: [['/social/v1/feed', 'token']] })
+  await app.signIn()
+  const passed = await app.check('/admin/api/me')
+  assert.equal(passed.result.outcome, 'ok', passed.result.authHint)
+  assert.equal(app.held(), 0)
+  app.endSession()
+  const refused = await app.check('/admin/api/me')
+  assert.equal(refused.result.outcome, 'expired')
+  assert.equal(app.held(), 0)
 })
 
 test('a scan sends the token where the page did, and the answer says exactly what it carried', async t => {

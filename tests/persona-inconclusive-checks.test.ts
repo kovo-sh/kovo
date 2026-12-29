@@ -102,7 +102,8 @@ async function app(t: TestContext, api: Api, asks: readonly string[] = []) {
       testPersonaAuth(storage, broker(), { projectId, personaId, ...over }, manager),
     bootLab: () =>
       registerLabVendorRoutes(storage, {
-        ...{ requestId: randomUUID(), projectId, routes: { kind: 'none' }, listedHosts: [] },
+        ...{ requestId: randomUUID(), projectId, routes: { kind: 'none' } },
+        ...{ listedHosts: [], dataStores: [] },
       }),
     signOutEveryone: () => live.clear(),
     signIns: () => signIns,

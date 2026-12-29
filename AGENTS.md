@@ -33,6 +33,8 @@
 
 ## Communication & design docs
 
+- **Plain engineering English for all human writing:** applies to every human-facing artifact—docs, PRs, design proposals, reviews, and summaries. Write for a capable software engineer unfamiliar with security jargon or Kovo internals. Fewer words win: cut throat-clearing, state each idea once, and explain what actually happens instead of using internal shorthand (`K6`, `B1–B11`, `egress`, `taint`, `abstain`, `$0`, `R3-05`, `clean-twin fuzzing`).
+- **Human-facing docs & web pages:** follow [`.agents/skills/writing-human-facing-docs/SKILL.md`](.agents/skills/writing-human-facing-docs/SKILL.md) — keep docs evergreen (zero hardcoded `file:line` or SHA anchors), auto-generate live catalogs and prompts from source, favor clean hairline hierarchy over nested boxes, and visually inspect both light and dark modes in Chromium before shipping.
 - **Motivating examples first (every design `.md` and proposal):** open every exploration doc, blueprint, or design proposal with **`## 1. Motivating Examples`** _above_ any architecture diagram, ADT, schema, or seam-edge table:
   1. **Plain-English story (zero internal codes):** 2–4 sentences on a real app showing what fails today and what changes — no `K6`, `B1–B11`, or `Tier 1a/1b` jargon up front.
   2. **Concrete `BEFORE (main today)` vs. `AFTER` code/artifacts:** runnable TypeScript proof scripts, literal CLI/rejection outputs, literal agent intake packets, or real repo slices built from recorded runs (label any synthetic fill; never compare against a strawman draft).

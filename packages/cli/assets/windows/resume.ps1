@@ -61,6 +61,10 @@ if ($AtLogon -and $null -ne $before -and $before.restartPending -eq $true) {
 }
 Write-Host ''
 $env:KOVO_SETUP_WINDOW = '1'
+# The old console's raster font has only the characters of its code page: Kovo prints "ok" where that has no check mark.
+$check = [string][char]0x221A
+$codePage = [Console]::OutputEncoding
+if ($codePage.GetString($codePage.GetBytes($check)) -eq $check) { $env:KOVO_CONSOLE_CHECK_MARK = '1' }
 & $Node $Cli setup --resume
 $code = $LASTEXITCODE
 Write-Host ''

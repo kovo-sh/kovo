@@ -5,7 +5,11 @@
 import { eq, sql } from 'drizzle-orm'
 import { reports } from '../schema.ts'
 import type { StoreDb } from '../store-session.ts'
-import type { StoredPolicyCorroboratedAssessment } from './policy-corroborated-assessments.ts'
+import {
+  isStandingAssessment,
+  type StandingPolicyCorroboratedAssessment,
+  type StoredPolicyCorroboratedAssessment,
+} from './policy-corroborated-assessments.ts'
 import {
   isStandingSourceEvidence,
   type StoredSourceEvidencedFinding,
@@ -23,13 +27,14 @@ export function standingReviewedLeads(
   runId: string,
   inScope: (origin: string) => boolean,
 ): {
-  readonly judged: StoredPolicyCorroboratedAssessment[]
+  readonly judged: StandingPolicyCorroboratedAssessment[]
   readonly sourceEvidenced: StoredSourceEvidencedFinding[]
 } {
   return {
     judged: stores
       .listPolicyCorroboratedAssessmentsForRun(runId)
-      .filter(a => a.standing.kind === 'standing' && inScope(a.origin)),
+      .filter(isStandingAssessment)
+      .filter(a => inScope(a.origin)),
     sourceEvidenced: stores
       .listSourceEvidencedFindingsForRun(runId)
       .filter(f => isStandingSourceEvidence(f) && inScope(f.origin)),

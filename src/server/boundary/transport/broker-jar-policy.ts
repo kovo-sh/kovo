@@ -9,6 +9,9 @@
  *   dispatch with none of those is stateless: it binds a detached jar built from its (empty) dispatch-time snapshot
  *   and only joins the table when its response writes cookie / CSRF custody or clears a cookie
  *   (`broker.session_jar.lazy_skipped`).
+ * - A labelled dispatch with `jarIsolation: 'isolated'` (a sign-in check of an account) stands alone: its jar neither
+ *   clones nor fills the persona's baseline, and it is in the table before the first byte leaves, so releasing its label
+ *   (`releaseRoundSessionJar`) leaves nothing behind, whatever a late answer still sets.
  * - Past `MAX_JARS_PER_ASSIGNMENT`, only stateless jars are evicted (`broker.session_jar.evicted`); a jar holding
  *   custody — and every run-scoped `persona_base` jar — is pinned, and an all-pinned table fails closed with
  *   `jar_budget_exhausted` (never a silent LRU eviction of a live session). A jar holding only cleared-cookie records is
@@ -18,6 +21,7 @@ import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { MAX_JARS_PER_ASSIGNMENT } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isBrokerDenied } from './broker-denial.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { csrfMapsOf } from './broker-jar-csrf.ts'
 import type { ResolvedJarKey, SessionJar } from './broker-jar.ts'
@@ -46,6 +50,10 @@ export type JarLifecycle =
 /** Closed denial code of an all-pinned jar table overflow. */
 export const JAR_BUDGET_EXHAUSTED = 'jar_budget_exhausted'
 
+/** Whether `err` is Kovo's own limit on sessions: it says nothing about the account or the app. */
+export const isJarBudgetExhausted = (err: unknown): err is BrokerDenied =>
+  isBrokerDenied(err) && err.reasonCode === JAR_BUDGET_EXHAUSTED
+
 /** The jar one dispatch binds. */
 export type JarPolicy =
   /** The dispatch carries and needs no session state: no jar. */
@@ -62,6 +70,8 @@ export interface JarPolicyInput {
   readonly seed: SessionJar | undefined
   readonly sessionLabel: boolean
   readonly csrfBind: boolean
+  /** The dispatch has a jar of its own, apart from the persona's baseline. */
+  readonly standsAlone: boolean
 }
 
 export function resolveJarPolicy(input: JarPolicyInput): JarPolicy {
@@ -69,7 +79,7 @@ export function resolveJarPolicy(input: JarPolicyInput): JarPolicy {
   // A persona's run-scoped baseline jar (keyed by that persona alone) binds on every dispatch of it, plain reads
   // included, and serves every later assignment of the run: a read's `Set-Cookie` session + anti-forgery cookies land
   // in it, so the persona's later bound write presents them.
-  const eager = input.csrfBind || resolved.runScoped
+  const eager = input.csrfBind || resolved.runScoped || input.standsAlone
   if (!input.sessionLabel && !eager) return { kind: 'unbound' }
   if (existing) return { kind: 'reuse', jar: existing }
   if (seed || eager) return { kind: 'create', seed }
@@ -115,11 +125,18 @@ export type JarAdmissionPhase = 'dispatch' | 'late_custody' | 'baseline_gap_fill
 export function jarBudgetExhausted(
   jar: SessionJar,
   admission: Extract<JarAdmission, { kind: 'exhausted' }>,
-  phase: JarAdmissionPhase,
+  phase: Exclude<JarAdmissionPhase, 'baseline_gap_fill'>,
 ): BrokerDenied {
+  const lost =
+    phase === 'dispatch'
+      ? 'so it did not send this request'
+      : 'so it dropped the session that the answer to this request started'
   return new BrokerDenied(
-    `Session jar budget exhausted for run "${jar.runId}" (${admission.pinned}/${admission.ceiling} jars hold live ` +
-      `session custody, ${phase}); failing closed instead of evicting a live session.`,
+    `Kovo already holds ${admission.ceiling} sessions for this work, the most it keeps at once, ` +
+      `${lost}. The sessions it holds go on. ` +
+      (jar.csrfWorkers === null
+        ? 'Let what is still running finish, which gives its sessions back, then try again, or use fewer accounts at once.'
+        : 'A scan keeps one for each account it uses until it ends: use fewer accounts in one scan.'),
     JAR_BUDGET_EXHAUSTED,
   )
 }

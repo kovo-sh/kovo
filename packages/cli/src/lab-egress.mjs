@@ -43,6 +43,7 @@
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
 import { certDirNames } from './lab-ca-dir.mjs'
+import { startOwn } from './lab-engine.mjs'
 import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
@@ -60,8 +61,11 @@ import { GATE_IMAGE } from './node-image.mjs'
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance how the blocked request reached the gate (`GateEntrance` in
  *   `assets/lab-egress/gate.mjs`): a proxy request, a name lookup, TLS by SNI or plain HTTP by Host header
  * @typedef {{ host: string, phase: EgressPhase, via: GateEntrance }} BlockedAttempt one refusal the gate recorded
- * @typedef {{ host: string, count: number, phases: EgressPhase[], via: GateEntrance[] }} BlockedHost every refusal of
- *   one host: how many, in which phases and at which entrances
+ * @typedef {{ host: string, container: string }} Asker a container of the running lab that asked for a refused host
+ *   (`<container>.<network>`, as Docker names it)
+ * @typedef {{ host: string, count: number, phases: EgressPhase[], via: GateEntrance[], by?: string[] }} BlockedHost every refusal of
+ *   one host: how many, in which phases and at which entrances; `by`: the services of the failed lab that asked for it while it
+ *   ran, absent when the gate cannot tell
  * @typedef {{ kind: 'none' } | { kind: 'build_hosts_blocked', hosts: string[], hint: string }
  *   | { kind: 'vendor_blocked', hosts: string[], hint: string }} BuildBlockDiagnosis `build_hosts_blocked`: a failed
  *   build's gate blocked hosts `.kovo/lab.json` `buildHosts` can open; `vendor_blocked`: it blocked a faked vendor host
@@ -70,14 +74,14 @@ import { GATE_IMAGE } from './node-image.mjs'
  * @typedef {{ code: 'egress_log_unread' | 'build_redirect_followed', message: string }} EgressWarning
  *   `egress_log_unread`: the gate ran but Kovo could not read which hosts it blocked, so `blockedHosts` may be incomplete;
  *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one
- * @typedef {{ attempts: BlockedAttempt[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the gate
- *   recorded them
+ * @typedef {{ attempts: BlockedAttempt[], askers: Asker[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the
+ *   gate recorded them
  * @typedef {EgressReport & { reached: import('./lab-build-hosts.mjs').ReachedHosts }} BuildEgressReport
  * @typedef {import('./lab-build-hosts.mjs').BuildReach} BuildReach
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
- * @typedef {{ kind: 'started', id: string, proxy: string, allow: string[], buildArgs: string[] }
- *   | { kind: 'failed', reason: string }} BuildGate `proxy`: the gate's proxy URL on the build network; `allow`: the hosts
- *   it lets out by name
+ * @typedef {{ kind: 'started', name: string, proxy: string, allow: string[], buildArgs: string[] }
+ *   | { kind: 'failed', reason: string }} BuildGate `name`: its container; `proxy`: the gate's proxy URL on the build network;
+ *   `allow`: the hosts it lets out by name
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {import('./lab-network.mjs').RunOptions & { model?: { services: Record<string, any> } }} LabComposeOptions `model`: the lab
  *   file as compose reads it, to learn which container Docker refused
@@ -375,6 +379,23 @@ function beyondAllowed(reach, except) {
   }
 }
 
+/**
+ * What every gate container is, in either phase, as a compose service. Compose reads it on stdin: the program and a config with
+ * many hosts are longer than a command line may be on Windows (`windows-command-line.mjs`).
+ * @param {ReturnType<typeof gateConfig>} config
+ */
+const gateContainer = config => ({
+  image: GATE_IMAGE,
+  init: true,
+  user: 'node',
+  read_only: true,
+  cap_drop: ['ALL'],
+  security_opt: ['no-new-privileges:true'],
+  sysctls: { [LOW_PORTS_SYSCTL]: '0' },
+  entrypoint: ['node', '--input-type=module', '-e', literal(GATE_SOURCE)],
+  environment: { [GATE_CONFIG_ENV]: literal(JSON.stringify(config)) },
+})
+
 /** Placeholder for compose's `!override` tag on a service's `dns` list. @param {string} servers JSON array */
 const dnsOverride = servers => `${OVERRIDE}${servers}`
 
@@ -445,15 +466,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   }))
   const config = gateConfig({ kind: 'runtime' }, externalServices, internal, addresses, relays, fakes)
   out[EGRESS_SERVICE] = {
-    image: GATE_IMAGE,
-    init: true,
-    user: 'node',
-    read_only: true,
-    cap_drop: ['ALL'],
-    security_opt: ['no-new-privileges:true'],
-    sysctls: { [LOW_PORTS_SYSCTL]: '0' },
-    entrypoint: ['node', '--input-type=module', '-e', literal(GATE_SOURCE)],
-    environment: { [GATE_CONFIG_ENV]: literal(JSON.stringify(config)) },
+    ...gateContainer(config),
     networks: {
       ...Object.fromEntries(labNetworks.map(key => [key, { ipv4_address: nets[key].gate }])),
       [EGRESS_OUT_NETWORK]: {},
@@ -567,6 +580,8 @@ function trustDelivery(transparent, out) {
 export const buildGateName = project => `${project}-${EGRESS_SERVICE}-build`
 /** Label on Kovo's build gate container: the lab project it serves (`lab-build.mjs` removes it with the lab). */
 export const BUILD_LABEL = 'sh.kovo.lab-build'
+/** The gate's own compose project. In the lab's, whatever lists the lab's containers by project would find the gate too. */
+const buildGateProject = project => `kovo-gate-${project}`
 
 /**
  * Start the build gate on the sealed build network at its fixed address, give it a route out on the engine's default
@@ -587,26 +602,29 @@ export async function startBuildGate(ctx, engine, { project, externalServices, r
   const phase = { kind: /** @type {const} */ ('build'), reach: open, fakedHosts }
   const config = gateConfig(phase, outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
-  const started = await engine.docker([
-    'run', '-d', '--init', '--name', name, '--label', `${BUILD_LABEL}=${project}`, '--network', network, '--ip', net.gate,
-    '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-    '--sysctl', `${LOW_PORTS_SYSCTL}=0`, '-e', `${GATE_CONFIG_ENV}=${JSON.stringify(config)}`,
-    '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-e', GATE_SOURCE,
-  ])
-  const id = started.stdout.trim()
-  if (started.code !== 0 || id === '')
+  const service = {
+    ...gateContainer(config),
+    container_name: name,
+    labels: { [BUILD_LABEL]: project },
+    networks: { build: { ipv4_address: net.gate } },
+  }
+  const file = { services: { [name]: service }, networks: { build: { external: true, name: network } } }
+  const started = await startOwn(engine, buildGateProject(project), file)
+  if (started.code !== 0) {
+    await engine.docker(['rm', '-f', name])
     return { kind: 'failed', reason: `Kovo could not start its build egress gate: ${lastLine(started)}` }
-  const out = await engine.docker(['network', 'connect', 'bridge', id])
+  }
+  const out = await engine.docker(['network', 'connect', 'bridge', name])
   if (out.code !== 0) {
-    await engine.docker(['rm', '-f', id])
+    await engine.docker(['rm', '-f', name])
     return { kind: 'failed', reason: `Kovo could not give its build egress gate a route out: ${lastLine(out)}` }
   }
   for (let attempt = 0; ; attempt++) {
-    const logs = await engine.docker(['logs', id])
+    const logs = await engine.docker(['logs', name])
     if (gateEvents(logs.stdout).some(e => e.kovoEgress === 'listening')) break
-    const running = await engine.docker(['inspect', '--format', '{{.State.Running}}', id])
+    const running = await engine.docker(['inspect', '--format', '{{.State.Running}}', name])
     if (running.stdout.trim() !== 'true' || (attempt > 0 && deadline - ctx.now() <= 0)) {
-      await engine.docker(['rm', '-f', id])
+      await engine.docker(['rm', '-f', name])
       return { kind: 'failed', reason: `Kovo's build egress gate did not start: ${lastLine(logs)}` }
     }
     await ctx.sleep(LAB_PROBE_PAUSE_MS)
@@ -618,7 +636,7 @@ export async function startBuildGate(ctx, engine, { project, externalServices, r
     // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
     'NODE_USE_ENV_PROXY=1',
   ]
-  return { kind: 'started', id, proxy, allow: config.allow, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
+  return { kind: 'started', name, proxy, allow: config.allow, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
 }
 
 /**
@@ -626,8 +644,8 @@ export async function startBuildGate(ctx, engine, { project, externalServices, r
  * @param {LabEngine} engine @param {Extract<BuildGate, { kind: 'started' }>} gate @returns {Promise<BuildEgressReport>}
  */
 export async function stopBuildGate(engine, gate) {
-  const logs = await engine.docker(['logs', gate.id])
-  await engine.docker(['rm', '-f', gate.id])
+  const logs = await engine.docker(['logs', gate.name])
+  await engine.docker(['rm', '-f', gate.name])
   const reached = gateEvents(logs.stdout).filter(e => e.kovoEgress === 'reached' && typeof e.host === 'string')
   const hosts = sortedUnique(reached.map(e => e.host))
   return { ...egressReport(logs, 'build'), reached: logs.code === 0 ? { kind: 'read', hosts } : { kind: 'unread' } }
@@ -653,10 +671,12 @@ function egressReport(logs, phase) {
     const message =
       `Kovo could not read which hosts its ${phase} egress gate blocked (${lastLine(logs)}), ` +
       'so blockedHosts may be incomplete.'
-    return { attempts: [], warnings: [{ code: 'egress_log_unread', message }] }
+    return { attempts: [], askers: [], warnings: [{ code: 'egress_log_unread', message }] }
   }
   const events = gateEvents(logs.stdout)
-  return { attempts: blockedAttempts(events, phase), warnings: followedRedirects(events) }
+  const asked = events.filter(e => e.kovoEgress === 'asked' && typeof e.host === 'string' && typeof e.by === 'string')
+  const askers = asked.map(e => ({ host: e.host, container: e.by }))
+  return { attempts: blockedAttempts(events, phase), askers, warnings: followedRedirects(events) }
 }
 
 /** The redirects the build gate let through, as one warning (none: no warning). @param {any[]} events @returns {EgressWarning[]} */
@@ -693,8 +713,7 @@ function blockedAttempts(events, phase) {
 }
 
 /**
- * Blocked hosts, one entry per host. After a failed boot they come by their last attempt, latest first (one may be why
- * it failed); after a ready boot, by name.
+ * Blocked hosts, one entry per host. After a failed boot they come by their last attempt, latest first; after a ready boot, by name.
  * @param {BlockedAttempt[]} attempts in the order the gates recorded them (`mergeEgressReports`: build, then runtime)
  * @param {'ready' | 'failed'} outcome @returns {BlockedHost[]}
  */
@@ -716,23 +735,51 @@ export function groupBlockedHosts(attempts, outcome) {
 }
 
 /**
- * What the blocked hosts mean for this boot, in one paragraph for the agent; null when none were blocked. No host gets
- * special treatment: the log tail says whether one of them mattered.
+ * The blocked hosts with the services that asked for each while the lab ran.
+ * @param {BlockedHost[]} hosts @param {Asker[]} askers
+ * @param {{ service: string, name: string }[]} containers of the lab, as `compose ps` lists them @returns {BlockedHost[]}
+ */
+export function withAskers(hosts, askers, containers) {
+  return hosts.map(blocked => {
+    const asked = askers.filter(a => a.host === blocked.host).map(a => a.container)
+    // Docker allows a dot in the name of a container and in the one of a network.
+    const by = containers.filter(c => asked.some(name => name === c.name || name.startsWith(`${c.name}.`))).map(c => c.service)
+    return by.length === 0 ? blocked : { ...blocked, by: sortedUnique(by) }
+  })
+}
+
+/**
+ * What the blocked hosts mean for this boot, in one paragraph for the agent; null when none were blocked. No host gets special
+ * treatment. One may be why the boot failed when what failed asked for it: the build, or a container that is down.
  * @param {BlockedHost[]} hosts as {@link groupBlockedHosts} ordered them
- * @param {{ kind: 'ready' } | { kind: 'failed', stage: string }} outcome
+ * @param {{ kind: 'ready' } | { kind: 'failed', stage: string, down: string[] }} outcome `down`: the services that are not healthy
  * @returns {string | null}
  */
 export function blockedHostsSummary(hosts, outcome) {
   if (hosts.length === 0) return null
-  const names = hosts.map(h => h.host).join(', ')
+  const names = (/** @type {BlockedHost[]} */ some) => some.map(h => h.host).join(', ')
   const listing =
     'If the lab needs one, list it in .kovo/lab.json (`buildHosts` for a host only an image build downloads from, ' +
     '`externalServices` for one the running app calls), then retry `kovo lab boot --json`.'
   if (outcome.kind === 'ready')
-    return `Kovo's egress gate blocked ${names} without stopping the boot: the lab is ready. ${listing} Otherwise nothing to do.`
+    return `Kovo's egress gate blocked ${names(hosts)} without stopping the boot: the lab is ready. ${listing} Otherwise nothing to do.`
+  if (outcome.stage === 'build')
+    return (
+      `The boot failed at its build stage, and Kovo's egress gate had blocked ${names(hosts)} (latest attempt ` +
+      `first). One of them may be why: check the logs for a failed download or call to it. ${listing}`
+    )
+  const askedBy = (/** @type {BlockedHost} */ host) => (host.by ?? []).filter(service => outcome.down.includes(service))
+  const suspects = hosts.filter(host => askedBy(host).length > 0)
+  const others = hosts.filter(host => !suspects.includes(host))
+  const rest = others.length === 0
+    ? ''
+    : `Kovo's egress gate also blocked ${names(others)}, but no container that failed is known to have asked for ` +
+      `${others.length === 1 ? 'it' : 'them'}: look for the cause elsewhere first. `
+  if (suspects.length === 0) return `${rest.replace(' also', '')}${listing}`
   return (
-    `The boot failed at its ${outcome.stage} stage, and Kovo's egress gate had blocked ${names} (latest attempt ` +
-    `first). One of them may be why: check the logs for a failed download or call to it. ${listing}`
+    `The boot failed at its ${outcome.stage} stage, and Kovo's egress gate had blocked ${names(suspects)} (latest attempt first), ` +
+    `which ${sortedUnique(suspects.flatMap(askedBy)).join(' and ')} asked for. ${suspects.length === 1 ? 'It' : 'One of them'} may be ` +
+    `why if the log shows a failed download or call to it; if the log ends with another error, fix that one. ${rest}${listing}`
   )
 }
 
@@ -783,6 +830,10 @@ export function diagnoseBuildBlocks(report, { service, log, faked, buildHosts })
 
 /** Several reports as one, attempts kept in report order. @param {EgressReport[]} reports @returns {EgressReport} */
 export function mergeEgressReports(reports) {
-  return { attempts: reports.flatMap(r => r.attempts), warnings: reports.flatMap(r => r.warnings) }
+  return {
+    attempts: reports.flatMap(r => r.attempts),
+    askers: reports.flatMap(r => r.askers),
+    warnings: reports.flatMap(r => r.warnings),
+  }
 }
 
