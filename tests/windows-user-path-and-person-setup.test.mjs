@@ -355,7 +355,7 @@ test('setup without an agent names no command for agents; with one it does', asy
     assert.doesNotMatch(alone.stderr, /--json|coding agent/)
     assert.doesNotMatch((await h.cli(['status'])).stdout, /--json/)
     const agent = await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
-    assert.equal(agent.envelope.remediation[0].command, 'kovo setup --json')
+    assert.equal(agent.envelope.remediation[0].command, 'kovo wait --json')
     const after = await h.cli(['setup'], { setup: { browserSignIn: waitingSignIn } })
     assert.match(
       after.stderr,

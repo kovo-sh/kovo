@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../../src/server/lab-runner.ts'
 import { labForkDbSnapshots } from '../../src/server/orchestration/run-fork-prewarm.ts'
@@ -122,6 +122,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const exec: DbPlantExecutor = {
     run: (argv, s) => docker([...argv], s),
+    listSqliteFiles: listDockerSqliteFiles,
     readSession: { kind: 'startup_one_shot' },
   }
   const runArgs: LabContainerRunArgsInput = {

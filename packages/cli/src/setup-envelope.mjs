@@ -1,5 +1,6 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
@@ -12,7 +13,11 @@ import { remediation, withJsonFlag } from './setup-state.mjs'
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
  * Each of their answers says where the OpenRouter key stands (`data.modelKey`), errors included.
  */
-const SETUP_COMMANDS = Object.freeze(['setup', 'status'])
+const SETUP_COMMANDS = Object.freeze(['setup', 'status', 'wait'])
+
+/** For the agent, not the user: one that starts the wait first leaves the user without the link. */
+const SHOW_FIRST = 'Agent: first write all of the text above, with its link or command in full, in your own reply to the user, who ' +
+  `cannot see it here. Only then run ${WAIT_COMMAND}: it ends by itself as soon as there is something for you to do.`
 
 /** Error hints that are themselves the exact command to run. */
 const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])
@@ -59,7 +64,8 @@ function emitOnboarding(
   const words = text => (byPerson ? personText(text) : text)
   print(words(message))
   for (const warning of [...warnings, ...takeLabNews(ctx)]) print(words(warning.message))
-  for (const item of byPerson ? fixes.map(personFix) : fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
+  const byHand = fixes.map(fix => fix.byHand ?? fix)
+  for (const item of byPerson ? byHand.map(personFix) : byHand) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
   return exitCode
 }
 
@@ -70,7 +76,8 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const { message: said, ...key } = SETUP_COMMANDS.includes(command)
       ? withModelKey(ctx, resolveHome(ctx, flags.dir), message, flags.json ? 'agent' : 'person')
       : { message }
-    return emitOnboarding(ctx, flags, command, started, status, said, { ...data, ...key }, ...rest)
+    const text = flags.json && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said
+    return emitOnboarding(ctx, flags, command, started, status, text, { ...data, ...key }, ...rest)
   }
   try {
     return await run(emit)

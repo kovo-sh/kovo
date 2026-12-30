@@ -61,6 +61,7 @@ import {
   acquireScanFsSentinel,
   type ScanFsSentinel,
 } from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import { listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { LabSensorsHandoff } from '../../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
@@ -189,7 +190,10 @@ export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
 
 /** The shared lab runner's Docker CLI (same DooD host as every lab boot). */
 function cliLabDocker(labRunner: LabRunner): SeedDockerCli {
-  return createSeedDockerCli((args, signal) => labRunner.supervisor.docker(args, signal))
+  return createSeedDockerCli(
+    (args, signal) => labRunner.supervisor.docker(args, signal),
+    listDockerSqliteFiles,
+  )
 }
 
 /** `kovo seed ...`: dispatched ahead of `parseCliArgs`, with SIGINT / SIGTERM aborting the seed run. */
@@ -454,6 +458,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       await admitCliHostProcessOrigin(
         {
           run: (argv, signal) => labRunner.supervisor.docker([...argv], signal),
+          listSqliteFiles: listDockerSqliteFiles,
           readSession: { kind: 'startup_one_shot' },
         },
         labRunner.supervisor.env,

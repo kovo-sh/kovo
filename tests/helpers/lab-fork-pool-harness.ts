@@ -17,6 +17,7 @@ import type {
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { pooledLaunch, testForkSizing, FRESH_STATE } from './fork-db-ports.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 export const GIB = 1024 ** 3
 export const POOL_RUN = 'run-pool-a'
@@ -98,7 +99,10 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     label: 'lab fork',
     now: () => sim.clock,
     start: async () => ({ kind: 'ready' }),
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => (sim.template === null ? undefined : { id: sim.template }),
     gradeOf: () => 'independent_boot',

@@ -34,6 +34,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -120,6 +121,7 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
     supervisor: new ContainerSupervisor({ docker, stateDir, env: {} }),
     exec: {
       run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     },
   }

@@ -25,7 +25,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { DB_IMAGES, engineRun, probeEngines } from './helpers/container-engines.ts'
 import { catalogRows } from './helpers/db-row-stream.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'lab-db-catalog-parity-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -44,6 +44,7 @@ function sqliteLab(ddl: string): DbPlant {
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, root, printedRows)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
   )

@@ -10,8 +10,10 @@
 import { readFileSync } from 'node:fs'
 import { createLab } from './lab.ts'
 import type { Answer, FirestorePlace, Row } from './lab.ts'
+import { messageQuestions } from './messages.ts'
 import { refusalQuestions } from './refusals.ts'
 import { rulesQuestions } from './rules.ts'
+import { selfSignedQuestions } from './self-signed.ts'
 import { tokenEndQuestions } from './token-end.ts'
 import type { Json } from './values.ts'
 import { sorted } from './values.ts'
@@ -57,7 +59,14 @@ export async function askFirestore(
   await lab.makeUser('mia', { admin: true, roles: ['ADMIN'] })
   await lab.makeUser('eve', { roles: ['EDITOR'] }, { emailVerified: true })
   await lab.makeUser('gus', { admin: true })
-  for (const questions of [rulesQuestions, waysQuestions, refusalQuestions, tokenEndQuestions])
+  for (const questions of [
+    rulesQuestions,
+    waysQuestions,
+    refusalQuestions,
+    messageQuestions,
+    selfSignedQuestions,
+    tokenEndQuestions,
+  ])
     await questions(lab, asks)
   const missing = ids.filter(id => !lab.rows.some(row => row.id === id))
   if (missing.length > 0) throw new Error(`not asked: ${missing.join(', ')}`)

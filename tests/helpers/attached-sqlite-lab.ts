@@ -18,7 +18,7 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import { fromTest, listenDisposable } from './disposable.ts'
 import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
 import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { hostVolumes } from './host-volumes.ts'
 import { pgForkEngine } from './pg-fork-server-engine.ts'
 
@@ -96,7 +96,11 @@ export async function attachedSqliteLab(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, s) => docker([...argv], s),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({
       kind: 'discovered',
       conns: stack === 'sqlite' ? [{ engine: 'sqlite', container: PRIMARY.id, file }] : [],

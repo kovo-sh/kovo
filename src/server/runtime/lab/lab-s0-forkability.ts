@@ -277,12 +277,13 @@ export class ContainerSpawnMeter {
   }
 
   /** A freeze reads one-shot, whatever `exec` holds. */
-  exec(exec: Pick<DbPlantExecutor, 'run'>): DbPlantExecutor {
+  exec(exec: Pick<DbPlantExecutor, 'run' | 'listSqliteFiles'>): DbPlantExecutor {
     return {
       run: (argv, signal) => {
         this.#count(argv)
         return exec.run(argv, signal)
       },
+      listSqliteFiles: (query, signal) => exec.listSqliteFiles(query, signal),
       readSession: { kind: 'startup_one_shot' },
     }
   }
@@ -306,7 +307,7 @@ function deepFreeze<T>(value: T): T {
 
 /** Survey the target once and mint its immutable forkability; an unsettled survey mints nothing (an abort rejects). */
 export async function attestS0Forkability(input: {
-  readonly exec: Pick<DbPlantExecutor, 'run'>
+  readonly exec: Pick<DbPlantExecutor, 'run' | 'listSqliteFiles'>
   /** The meter the target's universe was started through (a fresh one when nothing was started). */
   readonly meter: ContainerSpawnMeter
   readonly survey: (exec: DbPlantExecutor) => Promise<S0Finding>

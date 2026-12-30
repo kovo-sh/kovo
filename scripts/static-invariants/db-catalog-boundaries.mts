@@ -5,7 +5,7 @@
  *   1. `catalog`: no string of a lab DB module names a relation or pragma of an engine's schema catalog.
  *   2. `framing`: nor does one build an engine's JSON row framing (`DbEngineSql.streamRows` does).
  *   3. `client`: nor a server client's command line (`DbEngineWire.argv` does).
- *   4. `port`: `DbPlantExecutor.readSession` is a required member.
+ *   4. `port`: `DbPlantExecutor.readSession` and `.listSqliteFiles` are required members.
  *   5. `hermetic`: no module of `src/**` constructs the `hermetic_one_shot` reads only a test database may claim.
  *
  * Clauses 1-3 hold for `db-*.ts` and `lab-db-*.ts` of the lab directory and the two modules reading a live server's own
@@ -72,20 +72,28 @@ const hermeticValue = (node: ts.Node): readonly string[] =>
     ? [`${HERMETIC} reads belong to test databases; declare sessions or startup_one_shot`]
     : []
 
+/** What every executor says for itself; none of it is ever guessed from a command line. */
+const DECLARED = {
+  readSession: 'how its reads travel',
+  listSqliteFiles: "how it reads a search's output as that streams",
+} as const
+
 function portViolations(ctx: RepoInvariantContext): string[] {
   const port = ctx
     .sourceFile(PORT)
     .statements.filter(ts.isInterfaceDeclaration)
     .find(s => s.name.text === 'DbPlantExecutor')
-  const member = port?.members.find(m => m.name?.getText() === 'readSession')
-  if (member === undefined) return [`${PORT}: DbPlantExecutor declares no readSession`]
-  return member.questionToken === undefined
-    ? []
-    : [`${PORT}: DbPlantExecutor.readSession is optional; every executor says how its reads travel`]
+  return Object.entries(DECLARED).flatMap(([name, what]) => {
+    const member = port?.members.find(m => m.name?.getText() === name)
+    if (member === undefined) return [`${PORT}: DbPlantExecutor declares no ${name}`]
+    return member.questionToken === undefined
+      ? []
+      : [`${PORT}: DbPlantExecutor.${name} is optional; every executor says ${what}`]
+  })
 }
 
 const executor = (mark: '' | '?'): string =>
-  `export interface DbPlantExecutor {\n  run(argv: string[]): Promise<string>\n  readonly readSession${mark}: Reads\n}\n`
+  `export interface DbPlantExecutor {\n  run(argv: string[]): Promise<string>\n  readonly readSession${mark}: Reads\n  listSqliteFiles${mark}(query: Query): Promise<string[]>\n}\n`
 const ARM = 'export const arm = "ALTER SYSTEM SET log_statement = \'all\'"\n'
 const SETTINGS = "export const from = 'pg_catalog.pg_settings'\n"
 

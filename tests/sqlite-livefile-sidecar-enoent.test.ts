@@ -50,7 +50,7 @@ import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import {
   hostAttachForks,
@@ -187,7 +187,11 @@ async function attached(t: TestContext, gone: readonly string[]) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, s) => docker([...argv], s),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid }),
     healthTimeoutMs: 3_000,
@@ -254,7 +258,11 @@ async function booted(t: TestContext, gone: readonly string[]) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, s) => docker([...argv], s),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor,
     templateFor: () => template,
@@ -293,6 +301,7 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const docker = b.edge(argv => engine.answer(argv) ?? '')
     const exec = {
       run: async (argv: readonly string[]) => engine.answer(argv) ?? '',
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })

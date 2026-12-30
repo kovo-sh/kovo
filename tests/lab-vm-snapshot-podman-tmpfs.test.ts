@@ -36,6 +36,7 @@ import {
   published,
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 /** What rootless Podman 6.2 `inspect` reports for `--tmpfs /tmp:size=64m,mode=1777`. */
 const PODMAN_TMPFS = 'size=64m,mode=1777,rprivate,nosuid,nodev,tmpcopyup'
@@ -172,6 +173,7 @@ test(
     }
     const run: DbPlantExecutor = {
       run: (argv, signal) => engine([...argv], signal),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: { kind: 'startup_one_shot' },
     }
     const stateDir = join(dir, 'state')

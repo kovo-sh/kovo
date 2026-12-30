@@ -20,7 +20,7 @@ import { dbUnreachable, type LabDbGap } from '../src/server/runtime/lab/lab-db-a
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotLab, type SnapshotLab } from './helpers/db-snapshot-client.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-tx-gap-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -143,6 +143,7 @@ describe('discovery gaps', () => {
           runFakeSqlite3Cli(argv, dir, (db, sql) => {
             return printedRows(db, sql)
           }),
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       connections: async () => ({

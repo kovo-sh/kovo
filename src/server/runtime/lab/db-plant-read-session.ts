@@ -37,7 +37,7 @@ import { addAbortListener } from 'node:events'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
-import { runEngineArgv, spawnEngineArgv } from './container-engine-runner.ts'
+import { listSqliteFiles, runEngineArgv, spawnEngineArgv } from './container-engine-runner.ts'
 import { type DbClientMode, DRIVERS, type ResolvedClient } from './db-engine/driver.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { SqliteAccess, SqliteClient } from './db-plant-sqlite-client.ts'
@@ -92,6 +92,7 @@ export function createLabDbExecutor(
 ): DbPlantExecutor {
   return {
     run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env),
+    listSqliteFiles: (query, signal) => listSqliteFiles(query, signal, env),
     readSession: { spawn: (host, argv) => spawnEngineArgv(host, argv, 'lab', env), lifetimeSignal },
   }
 }

@@ -30,7 +30,8 @@ import {
   LabSensorsHandoffError,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -142,9 +143,9 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
           .map(id => render(argv[at + 1]!, documentOf(ctrs.find(c => c.id === id)!)))
           .join('\n')
       }
-      if (verb === 'exec' && argv[2] === 'find') return '' // no SQLite file in any container
       throw new Error(`no such command: ${argv.join(' ')}`)
     },
+    listSqliteFiles: sqliteFiles([]),
     readSession: HERMETIC_READS,
   }
 }
@@ -283,6 +284,7 @@ describe('attestation producers', () => {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
       docker: (args, s) => exec.run([...args], s ?? signal()),
+      listSqliteFiles: exec.listSqliteFiles,
       stateDir: mkdtempSync(join(dir, 'state-')),
     })
     t.after(() => runner.stopAll())
@@ -313,13 +315,18 @@ describe('attestation producers', () => {
   async function seedPlantDetail(t: TestContext, env: NodeJS.ProcessEnv): Promise<string> {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
       docker: async () => '',
       stateDir: mkdtempSync(join(dir, 'state-')),
     })
     t.after(() => runner.stopAll())
     const lab = createSeedLabPort({
       runner,
-      docker: { output: (args, s) => exec.run([...args], s), status: async () => 1 },
+      docker: {
+        output: (args, s) => exec.run([...args], s),
+        listSqliteFiles: exec.listSqliteFiles,
+        status: async () => 1,
+      },
       env,
     })
     assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is consumed')

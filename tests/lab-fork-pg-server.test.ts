@@ -81,7 +81,7 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
@@ -162,6 +162,7 @@ function harness(
       calls.push([...argv])
       return opts.answer?.(argv) ?? engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
@@ -218,6 +219,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
   const rootExec = {
     run: async (argv: readonly string[]) =>
       argv.includes('%u:%g') ? '0:0\n' : (root.engine.answer(argv) ?? ''),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const input = { live: LIVE, networkNames: [LIVE_NET], fronts: () => [], signal: signal() }
@@ -233,6 +235,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
   })
   const badExec = {
     run: async (argv: readonly string[]) => bad.answer(argv) ?? '',
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   await assert.rejects(inspectPgServerSpec(badExec, input), /no fork can alias/)
@@ -803,6 +806,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
       inspected.push(argv.at(-1) ?? '')
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const live: AttachMount[] = [
@@ -885,6 +889,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
   const failing = {
     run: async (argv: readonly string[]) =>
       argv[0] === 'info' ? exec.run(argv) : assert.fail('volume inspect failed'),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const uninspected = await hasSharedPgMount(failing, {
@@ -915,6 +920,7 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
       assertSandboxRuleArgv(argv, 'lab')
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const vol = (name: string, target: string, readOnly: boolean): AttachMount => ({
@@ -1171,6 +1177,7 @@ test('a host db-tap no clone wholly covers is never exempt, even an alias-free o
     })
     const exec = {
       run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     // The run found its server: only then is it on the live network of the scripted engine.

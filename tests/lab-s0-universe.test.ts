@@ -27,7 +27,7 @@ import {
   sha256HexDigest,
 } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
@@ -105,7 +105,7 @@ test('an env value anchors the outside container it names, and one that is not u
     endpoints: [{ network: NET, names: ['web'] }],
   })
   const read = async (dsn: string) => {
-    const exec = { run, readSession: HERMETIC_READS }
+    const exec = { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }
     const { anchored, gaps } = await dsnAliasAnchors(exec, [web(dsn)], AbortSignal.timeout(4_000))
     return [anchored.map(m => m.id), gaps.map(g => g.reason)]
   }

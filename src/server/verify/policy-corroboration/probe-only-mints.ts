@@ -25,7 +25,7 @@ const declaresBody = ({ requestHeaders }: KisFact): boolean =>
   Number(headerCI(requestHeaders, 'content-length')) !== 0
 
 /** Everything a request sent, as folded text; `null`: some of it cannot be read. */
-function sentTextOf(f: KisFact): string | null {
+export function sentTextOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
   const args = objectArgsOf(f, decoded)
   if (args === null) return null

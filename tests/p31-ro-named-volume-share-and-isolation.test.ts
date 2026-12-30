@@ -21,12 +21,12 @@ import type {
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { freezeAndCloneMounts, StackNotFrozen } from './helpers/fork-app-mounts.ts'
 import { freezableEngine } from './helpers/whole-inspect.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
 const VOLUME = 'app-a_secrets'
@@ -89,7 +89,11 @@ function harness(t: TestContext, opts: EngineOptions) {
   })
   const io = {
     docker,
-    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv: readonly string[]) => docker([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
   const held: AttachForkVolumeClone[] = []

@@ -22,7 +22,7 @@ import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
@@ -101,6 +101,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     docker,
     exec: {
       run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),

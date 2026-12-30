@@ -16,7 +16,7 @@ import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestEngineLocality } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
@@ -226,7 +226,7 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
       .filter(Boolean)
   }
   const siblingNames = async () => {
-    const exec = { run: shim.run, readSession: HERMETIC_READS }
+    const exec = { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }
     const survey = await closedSurvey(exec, { runId: 'run-w0', primary: web, signal })
     assert.deepEqual([survey.peers, survey.refused], [[], []])
     return survey.siblings.map(([name]) => name)

@@ -6,9 +6,8 @@
  * Universal, schema-only attribution (no ORM adapters, no column-name wordlists, never an `UPDATE` of app state):
  *   1. Lab DB containers come from the compose project's container metadata, plus the DB containers its env names by a
  *      DNS alias on a shared network (`lab-db-anchor.ts`; engine image env contract, each key also via its
- *      `<KEY>_FILE` secret confined to a read-only `/run/*` mount; SQLite from a `sqlite:` / `file:` URL or a
- *      bare absolute path the env marks as SQLite, plus the SQLite files in the container's writable mounts / working
- *      directory, which also resolve env paths with unexpanded placeholders: `lab-db-discovery.ts`); a candidate counts
+ *      `<KEY>_FILE` secret confined to a read-only `/run/*` mount; SQLite from the files found in the container's
+ *      writable mounts / working directory or where its env names one: `lab-db-discovery.ts`); a candidate counts
  *      only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
  *      other catalog databases. Identity lookups and owned inserts are batched (`lab-db-plant-identity.ts`).
  *   2. A persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
@@ -48,11 +47,7 @@ import {
   type DbSchemaGraph,
 } from './db-plant.ts'
 import { randomSequenceFloorBase, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
-import {
-  discoverSqliteFiles,
-  resolveSqlitePaths,
-  sqliteCandidateFiles,
-} from './lab-db-discovery.ts'
+import { findSqlite } from './lab-db-discovery.ts'
 import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.ts'
 import { DB_PLANT_SKIPPED_TOKEN } from '../../../shared/infra-error-tokens.ts'
 import {
@@ -63,6 +58,7 @@ import {
   type ContainerMeta,
   expandServerSiblingDatabases,
   inspectContainerMeta,
+  isUnreadDb,
   type LabDbGap,
   type LabDbGapReason,
   labDbSkipReason,
@@ -79,7 +75,6 @@ import {
   resolveIdentities,
 } from './lab-db-plant-identity.ts'
 import { anchorTargets, plantOwnedWaves } from './lab-db-plant-targets.ts'
-import { sqliteFilesNamedIn } from './lab-sqlite-places.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Container engine whose compose labels name the lab project (both reached through the docker-compatible CLI). */
@@ -325,15 +320,15 @@ async function composeContainers(
 }
 
 /**
- * Every DB connection a lab container's metadata names, plus the SQLite files found in its writable mounts / working
- * directory (env placeholder paths resolve against those); a MySQL / MariaDB server whose env names no database yields
- * every database its catalog lists (none listed: a gap). Each is verified later by catalog introspection.
+ * Every server database a lab container's metadata names, plus the SQLite files found in it (`findSqlite`); a MySQL / MariaDB
+ * server whose env names no database yields every database its catalog lists (none listed: a gap). Each is verified later by
+ * catalog introspection. `notes` go to the log here, too.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
   exec: DbPlantExecutor,
   signal: AbortSignal,
-): Promise<{ conns: DbConnection[]; gaps: LabDbGap[]; unsearchable: string[] }> {
+): Promise<{ conns: DbConnection[]; gaps: LabDbGap[]; notes: string[] }> {
   const engine = declaredServerEngine(meta.env)
   const conns: DbConnection[] = []
   const gaps: LabDbGap[] = []
@@ -359,20 +354,15 @@ export async function candidateConnections(
       gaps.push(dbUnreachable(`${engine}@${at}: secret file unreadable: ${errText(err)}`))
     }
   }
-  const found = await discoverSqliteFiles(meta, exec, signal)
-  if (found.kind === 'failed') gaps.push(dbUnreachable(`sqlite discovery@${at}: ${found.detail}`))
-  const unsearchable = (found.kind === 'files' ? found.unsearchable : []).map(
-    dir => `sqlite discovery@${at}: unsearchable ${dir}`,
-  )
-  const sqlite = resolveSqlitePaths(
-    sqliteFilesNamedIn(meta.env, meta.workdir),
-    found.kind === 'files' ? found.files : [],
-  )
-  for (const path of sqlite.unresolved)
-    gaps.push(dbUnreachable(`sqlite@${at}: unresolved placeholder path ${path}`))
-  for (const file of await sqliteCandidateFiles(meta.id, sqlite.files, exec, signal))
-    conns.push({ engine: 'sqlite', container: meta.id, file })
-  return { conns, gaps, unsearchable }
+  const sqlite = await findSqlite(meta, exec, signal)
+  for (const file of sqlite.files) conns.push({ engine: 'sqlite', container: meta.id, file })
+  for (const what of sqlite.unread) gaps.push(dbUnreachable(`sqlite discovery@${at}: ${what}`))
+  const awaited = sqlite.awaited.map(what => `sqlite discovery@${at}: ${what}`)
+  for (const detail of awaited)
+    gaps.push({ permanence: 'transient', reason: 'file_awaited', detail })
+  const notes = [...sqlite.notes.map(note => `sqlite discovery@${at}: ${note}`), ...awaited]
+  for (const note of notes) console.warn(`[lab] ${note}`)
+  return { conns, gaps, notes }
 }
 
 // ------------------------------------------------------------------------------------------------ planting
@@ -453,16 +443,13 @@ export type LabDbConnections =
       readonly conns: readonly DbConnection[]
       /**
        * Mutable: callers append their own per-connection refusals. Every discovery gap but `no_engine_env` (a
-       * container naming no DB vetoes nothing) is rendered here as its detail.
+       * container naming no DB vetoes nothing) and `file_awaited` is rendered here as its detail.
        */
       readonly unreachable: string[]
       /** The typed discovery gaps (`labDbSkipReason`); details are value-free. */
       readonly gaps: readonly LabDbGap[]
-      /**
-       * Directories OS-attested unsearchable by their container's own user (`discoverSqliteFiles`): typed provenance,
-       * never `unreachable` (no process of that user can open a database below one, so it vetoes nothing).
-       */
-      readonly unsearchable: readonly string[]
+      /** What discovery noted of settings and files (`FoundSqlite.notes`): never `unreachable`, it vetoes nothing. */
+      readonly notes: readonly string[]
     }
   | { readonly kind: 'skipped'; readonly reason: LabDbPlantSkipReason; readonly detail: string }
 
@@ -486,7 +473,7 @@ export async function labDbConnections(
     return { kind: 'skipped', reason: 'engine_unavailable', detail: errText(err) }
   }
   const gaps: LabDbGap[] = [...found.gaps]
-  const unsearchable: string[] = []
+  const notes: string[] = []
   const conns: DbConnection[] = []
   const metas = [...found.metas, ...found.anchored]
   // Every container's candidates are discovered concurrently, then merged in container order (deterministic).
@@ -495,7 +482,7 @@ export async function labDbConnections(
     const candidates = discovered[i]!
     conns.push(...candidates.conns)
     gaps.push(...candidates.gaps)
-    unsearchable.push(...candidates.unsearchable)
+    notes.push(...candidates.notes)
     if (
       found.anchored.includes(meta) &&
       candidates.conns.length === 0 &&
@@ -513,10 +500,10 @@ export async function labDbConnections(
     containers: found.listed + found.anchored.length,
     conns,
     unreachable: gaps
-      .filter(g => g.reason !== 'no_engine_env')
+      .filter(g => g.reason !== 'no_engine_env' && isUnreadDb(g))
       .map(g => redactSecrets(g.detail, conns)),
     gaps,
-    unsearchable,
+    notes,
   }
 }
 
@@ -532,7 +519,7 @@ export async function runLabDbPlantStartup(
   const { exec, personas, signal } = input
   const found = await labDbConnections(exec, input.scope, signal, excludeContainerIds)
   if (found.kind === 'skipped') return found
-  const { conns, unreachable, unsearchable, containers } = found
+  const { conns, unreachable, notes, containers } = found
   const gaps: LabDbGap[] = [...found.gaps]
   const databases: LabDbPlantReport[] = []
   const plantedRowsByPersona = new Map<string, PersonaPlantedRow[]>()
@@ -596,7 +583,7 @@ export async function runLabDbPlantStartup(
       ...gaps
         .filter(g => g.reason === 'no_tables' || g.reason === 'no_engine_env')
         .map(g => g.detail),
-      ...unsearchable,
+      ...notes,
     ]
     const detail = redactSecrets(
       shown.length > 0 ? `${scanned}; ${shown.join('; ')}` : scanned,

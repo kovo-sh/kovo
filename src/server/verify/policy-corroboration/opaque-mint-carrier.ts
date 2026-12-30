@@ -53,7 +53,8 @@ function isWholeAnswer({ status, responseHeaders }: KisFact, heldBytes: number):
   )
 }
 
-function completeBinaryOf(probe: KisFact): CompleteBinaryBody | null {
+/** The binary body `probe` was served, when the broker kept it whole and non-empty. */
+export function completeBinaryOf(probe: KisFact): CompleteBinaryBody | null {
   const { responseBinary, responseHeaders } = probe
   if (responseBinary === undefined || carriesBrokerCutMark(responseHeaders)) return null
   const { bodyBase64, truncated } = responseBinary

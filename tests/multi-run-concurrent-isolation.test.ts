@@ -52,7 +52,7 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { Store } from '../src/server/store.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -391,6 +391,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
   const docker: DockerRunner = async args => engine.answer(args) ?? ''
   const exec = {
     run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const io = hostForkIo({
@@ -570,7 +571,11 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
         }
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir: join(ws, 'state') })
+  const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker,
+    stateDir: join(ws, 'state'),
+  })
   const boot = (tag: Tag) =>
     runner.startLabTarget({
       runId: RUN[tag],

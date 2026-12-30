@@ -18,7 +18,7 @@ import {
   type TargetLogEngine,
 } from '../src/server/runtime/lab/target-log-reader.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -35,6 +35,7 @@ const MYSQL: DbConnection = {
 
 function readerOver(conn: DbConnection, answer: (argv: readonly string[]) => string) {
   const engine: TargetLogEngine = {
+    listSqliteFiles: noSqliteSearch,
     run: async argv => {
       const out = argv.includes('{{.Id}}')
         ? idOf(conn.container)
@@ -183,6 +184,7 @@ describe('resolveMysqlFamilyBin abort ownership', () => {
           signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }),
         )
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const [a, b] = [new AbortController(), new AbortController()]

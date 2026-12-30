@@ -63,7 +63,10 @@ test('a remote session starts no listener and leads with the key route in a remo
   assert.match(result.action, /kovo setup --json --browser-signin/)
   const outcome = recovery.modelOutcome(result)
   assert.equal(outcome.kind, 'needs_human')
-  assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
+  const { next, ...data } = outcome.data
+  assert.deepEqual(data, { signInUrl: null, remote: true })
+  assert.equal(next.command, 'kovo wait --json')
+  assert.equal(outcome.fixes[1].command, next.command)
   assert.equal(outcome.fixes[0].command, '~/.kovo/bin/kovo setup --key-prompt')
   assert.match(outcome.fixes[0].text, /^The user \(not the agent\) runs this in their own terminal/)
   assert.ok(

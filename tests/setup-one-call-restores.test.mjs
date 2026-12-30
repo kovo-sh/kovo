@@ -19,6 +19,7 @@ import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
 import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SETUP = 'kovo setup --json'
+const WAIT = 'kovo wait --json'
 const STATUS = 'kovo status --json'
 const READY_LAB = {
   kind: 'ready',
@@ -263,7 +264,7 @@ test('a `kovo lab boot` after the recovery boots the lab, and never answers with
 
 // ---- `--model-key`
 
-test('every way to check the key again after `--model-key` keeps `--model-key`', async t => {
+test('every way to check the key again after `--model-key` keeps `--model-key`; with a link the agent waits first', async t => {
   const h = harness(t)
   await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   const WITH_KEY = `${SETUP} --model-key`
@@ -287,18 +288,20 @@ test('every way to check the key again after `--model-key` keeps `--model-key`',
     h.setup.browserSignIn = async () => signIn
     const out = await h.cli(['setup', '--json', '--model-key'])
     const commands = out.envelope.remediation.map(fix => fix.command)
-    assert.equal(out.data.next.command, WITH_KEY, out.stdout)
-    assert.ok(commands.includes(WITH_KEY), commands.join('\n'))
+    // `kovo-wait.test.mjs`: the end of that wait names WITH_KEY.
+    const expected = signIn.url ? WAIT : WITH_KEY
+    assert.equal(out.data.next.command, expected, out.stdout)
+    assert.ok(commands.includes(expected), commands.join('\n'))
     assert.ok(!commands.includes(SETUP), 'a plain setup call would say setup is complete')
   }
 })
 
-test('during setup the key is checked again with the plain setup command', async t => {
+test('during setup the agent waits for the key', async t => {
   const h = harness(t)
   h.setup.browserSignIn = waitingSignIn
   const out = await h.cli(['setup', '--json'])
-  assert.equal(out.data.next.command, SETUP)
-  assert.equal(out.envelope.remediation[0].command, SETUP)
+  assert.equal(out.data.next.command, WAIT)
+  assert.equal(out.envelope.remediation[0].command, WAIT)
 })
 
 // ---- Uninstall

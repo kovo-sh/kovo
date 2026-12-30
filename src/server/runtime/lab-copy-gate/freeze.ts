@@ -19,7 +19,6 @@ import {
   serverDigest,
   serverEngineOf,
   serverLoginsOf,
-  sqliteFilesIn,
   sqliteCheckOf,
   unlessLocked,
 } from './databases.ts'
@@ -34,6 +33,7 @@ import { bytesOf, demandDisk } from './room.ts'
 import type { Room } from './room.ts'
 import { databasesOf, inReader, namesUnsafeJournal, ownSqliteFiles } from './sqlite-files.ts'
 import type { AppMount, SqliteFile } from './sqlite-files.ts'
+import { sqliteFilesIn } from './tar-files.ts'
 import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 

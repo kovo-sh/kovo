@@ -120,7 +120,9 @@ test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-
   assert.equal(result.command, '~/.kovo/bin/kovo setup --key-prompt')
   assert.ok(!result.reason.includes('sk-or-v1-rejected-key'))
   const outcome = recovery.modelOutcome(result, null)
-  assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
+  const { next, ...data } = outcome.data
+  assert.deepEqual(data, { signInUrl: null, remote: true })
+  assert.equal(next.command, 'kovo wait --json')
   assert.ok(!outcome.fixes.some((f: { command: string }) => f.command.includes('--key-stdin')))
 })
 
