@@ -1,0 +1,246 @@
+/**
+ * The real pre-queue fan-out CLI over a scratch repo and a scripted pool: real registry loader, placement, lease ledger,
+ * `pool-scheduler.mjs remote-gate` and batch delivery; `ssh` / `scp` are PATH shims that run the "remote" side here, and
+ * the node-side check is a stand-in whose answers per node the test writes (`script`). Its receipts have the shape the
+ * real shard prints (tests/pre-enqueue-shard-stream.test.ts pins that shape on the real runner).
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
+import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
+import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
+import type { SecondRunRow } from '../../scripts/lib/tests-only-failures.mts'
+import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
+import { spawnAsync } from './spawn-async.ts'
+
+const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
+export const PRIMARY = 'rig-primary'
+export const LINUX = 'rig-linux'
+export const MAC = 'rig-mac'
+export const FILES = Array.from({ length: 10 }, (_, i) => `tests/f${i}.test.ts`)
+/** 10 cores, 16 GiB with 13 GiB available, no Claude, Docker or KVM, idle. */
+export const MAC_PROBE = '0.00 0.00 10 16777216 13631488 0 0 0 0'
+export const MAC_ENTRY = {
+  name: MAC,
+  testsOnly: true,
+  os: 'darwin',
+  arch: 'arm64',
+  reserveRamGb: 2,
+}
+
+/** One node's answers. `first` = the first file of the first list it is handed. */
+export interface NodeScript {
+  readonly fail?: 'first' | readonly string[]
+  readonly skip?: 'first' | readonly string[]
+  /** Its test runs outside the stream (retries, second runs) end without a verdict. */
+  readonly loseRetries?: boolean
+  /** Its streamed run finishes its first list only after `<node>:<kind>` has started. */
+  readonly holdFor?: string
+  /** Its first test run kills this process. */
+  readonly kill?: number
+}
+export interface RigRun {
+  readonly kind: 'checks' | 'stream' | 'retry'
+  readonly node: string
+  readonly files: readonly string[]
+  /** `end`: it reached its own end (a cancelled run has none). */
+  readonly phase: 'start' | 'end'
+}
+
+const PLAN_STUB = (runs: string, plan: string, lost: boolean) => `
+import { appendFileSync } from 'node:fs'
+const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind: 'checks', node: process.env.KOVO_POOL_NODE, files: [], phase }) + '\\n')
+row('start')
+console.log(${JSON.stringify(plan)})
+if (${lost}) process.exit(75)
+row('end')
+const phasesMs = { plan: 0, setup: 0, tsc: 1, static: 1, tests: 0 }
+console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: 'ok', ran: [], elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
+`
+
+const TREE_STUB = (runs: string, script: string) => `
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+const argv = process.argv.slice(2)
+const flag = name => argv[argv.indexOf(name) + 1]
+const node = process.env.KOVO_POOL_NODE
+const me = JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))[node] ?? {}
+const nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+const until = (what, ready) => {
+  for (const t0 = Date.now(); !ready(); nap())
+    if (Date.now() - t0 > 30000) { console.log('gave up waiting for ' + what); process.exit(75) }
+}
+const kind = argv.includes('--checks-only') ? 'checks' : argv.includes('--files-stream') ? 'stream' : 'retry'
+const files = kind === 'checks' ? [] : JSON.parse(flag('--files'))
+const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files, phase }) + '\\n')
+row('start')
+if (me.kill) try { process.kill(me.kill, 'SIGKILL') } catch {}
+if (kind === 'checks' || (kind === 'retry' && me.loseRetries)) process.exit(75)
+const first = files[0]
+if (me.holdFor && kind === 'stream')
+  until(me.holdFor, () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+    .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === me.holdFor))
+if (kind === 'stream') {
+  const token = flag('--files-stream')
+  const inbox = process.cwd() + '/.kovo/gate-batches/' + token
+  mkdirSync(inbox, { recursive: true })
+  for (let n = 1; ; n++) {
+    console.log('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
+    until('batch ' + n, () => existsSync(inbox + '/' + n))
+    const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
+    if (batch[0] === 'END') break
+    files.push(...batch)
+    console.log('[gate-batch] DONE ' + token + ' ' + n)
+  }
+}
+const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
+const suites = files.map(file => {
+  const ok = !hit(me.fail, file)
+  const pass = ok && !hit(me.skip, file) ? 2 : 1
+  return { file, ok, tests: 2, pass, reason: ok ? '' : 'boom on ' + node }
+})
+const failedFiles = suites.filter(s => !s.ok).map(s => s.file)
+const stats = { elapsedMs: 1, selected: files.length, deferredBuild: 0, selection: 'x', suites }
+const ok = failedFiles.length === 0
+const verdict = ok
+  ? { ok, tsc: 'skipped:shard', ran: files, ...stats }
+  : { ok, reason: 'fast-test', detail: 'boom on ' + node, failedFiles, firstError: 'boom on ' + node, ...stats }
+row('end')
+console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify(verdict))
+process.exitCode = ok ? 0 : 1
+`
+
+export type Fanned =
+  | { readonly kind: 'conclusive'; readonly value: { readonly result: PreEnqueueResult } }
+  | { readonly kind: 'inconclusive'; readonly detail: string }
+
+/** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
+export function fanoutRig(
+  t: TestContext,
+  o: {
+    readonly probes?: Readonly<Record<string, string | null>>
+    readonly loseChecks?: boolean
+  } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const local = join(dir, 'local')
+  const runsLog = join(dir, 'runs.jsonl')
+  const scriptPath = join(dir, 'script.json')
+  /** Write `files` and commit them; returns the new head. */
+  const commit = (files: Readonly<Record<string, string>>) => {
+    for (const [rel, text] of Object.entries(files)) writeFileSync(join(local, rel), text)
+    git(local, 'add', '-A')
+    git(local, 'commit', '-qm', 'work')
+    return git(local, 'rev-parse', 'HEAD')
+  }
+  for (const sub of ['scripts/lib', 'tests']) mkdirSync(join(local, sub), { recursive: true })
+  mkdirSync(join(dir, 'tmp'))
+  git(local, 'init', '-q', '-b', 'main')
+  const main = commit({ 'README.md': 'base\n' })
+  const plan = formatPlanLine({ plan: { tests: FILES, selection: 'graph' }, planMs: 1 })
+  let tip = commit({
+    'scripts/lib/gate-priority-lane.sh': 'shift\nexec "$@"\n',
+    [PLAN_SCRIPT]: PLAN_STUB(runsLog, plan, o.loseChecks === true),
+    'scripts/lib/pre-enqueue-check.mts': TREE_STUB(runsLog, scriptPath),
+    ...Object.fromEntries(FILES.map(f => [f, `// ${f}\n`])),
+  })
+  const remote = (entry: { readonly name: string }) => {
+    const repoDir = join(dir, `remote-${entry.name}`)
+    git(dir, 'clone', '-q', '--branch', 'main', local, repoDir)
+    git(repoDir, 'reset', '-q', '--hard', main)
+    return { ...entry, repoDir }
+  }
+  const nodes = [{ name: PRIMARY }, { name: LINUX }, MAC_ENTRY].map(remote)
+  const shim = (name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(dir, name), 0o755)
+    return join(dir, name)
+  }
+  const past = 'while [ "$1" != -- ]; do shift; done'
+  const {
+    NODE_TEST_CONTEXT: _c,
+    KOVO_POOL_LEASES_OFF: _l,
+    KOVO_POOL_NODE: _n,
+    ...base
+  } = process.env
+  const env: NodeJS.ProcessEnv = {
+    ...base,
+    HOME: dir,
+    KOVO_STATE_DIR: join(dir, 'state'),
+    KOVO_GATE_STATE_DIR: join(dir, 'gate'),
+    KOVO_TMPDIR: join(dir, 'tmp'),
+    KOVO_POOL_LEASES_PATH: join(dir, 'leases.json'),
+    KOVO_MERGE_GATE_PLACE_WAIT_SEC: '0',
+    KOVO_MERGE_GATE_PLACE_POLL_SEC: '1',
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local', disabled: true }, ...nodes] }),
+    KOVO_POOL_PROBE_FIXTURE: probeFixture({
+      [PRIMARY]: IDLE_PROBE,
+      [LINUX]: IDLE_PROBE,
+      [MAC]: MAC_PROBE,
+      ...o.probes,
+    }),
+    KOVO_SSH_BIN: shim('ssh', `${past}; shift 2\nexec sh -c "$*"`),
+    KOVO_SCP_BIN: shim('scp', `${past}; shift\nexec cp "\${1#*:}" "\${2#*:}"`),
+  }
+  const fanout = async (script: Readonly<Record<string, NodeScript>>) => {
+    writeFileSync(scriptPath, JSON.stringify(script))
+    writeFileSync(runsLog, '')
+    const primary = { node: PRIMARY, host: PRIMARY }
+    const gateFailures = { kind: 'sent', overlap: [], recent: [], unreadable: 0 }
+    const { status, stdout, stderr } = await spawnAsync(
+      t,
+      process.execPath,
+      [CLI, 'pre-enqueue-fanout'],
+      {
+        cwd: local,
+        env,
+        signal: t.signal,
+        input: JSON.stringify({ repo: local, main, tip, merged: tip, primary, gateFailures }),
+      },
+    )
+    assert.equal(status, 0, stderr)
+    const runs = readFileSync(runsLog, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(l => JSON.parse(l) as RigRun)
+    return { out: JSON.parse(stdout) as Fanned, runs, stderr }
+  }
+  const record = (): SecondRunRow[] => {
+    try {
+      return readFileSync(join(dir, 'state', 'tests-only-second-runs.jsonl'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map(l => JSON.parse(l) as SecondRunRow)
+    } catch {
+      return []
+    }
+  }
+  return {
+    env,
+    local,
+    fanout,
+    record,
+    tip: () => tip,
+    change: (files: Readonly<Record<string, string>>) => void (tip = commit(files)),
+  }
+}
+
+/** The files `node` finished, over all its runs. */
+export const ranOn = (runs: readonly RigRun[], node: string): string[] =>
+  runs.filter(r => r.node === node && r.phase === 'end').flatMap(r => r.files)
+/** The first list `node` was handed in the stream. */
+export const headOf = (runs: readonly RigRun[], node: string): readonly string[] =>
+  runs.find(r => r.node === node && r.kind === 'stream' && r.phase === 'start')?.files ?? []

@@ -27,6 +27,7 @@ import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 import { slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { suiteCasesField } from './tests-only-failures.mts'
 import { FAST_TEST_EXITS, preEnqueueOutputTail, suitesFailure } from './pre-enqueue-tree-check.mts'
 import { RESULT_MARKER } from './pre-enqueue-tree-result.mts'
 
@@ -78,8 +79,8 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
       : childVerdict<never>(exit, label, () => null)
   if (verdict.kind === 'inconclusive') return faultLine(verdict, io)
   const status = verdict.value === 'pass' ? 0 : 1
-  const failed = (output: string, selected: number, code = status, slow = {}) =>
-    settle({ ...suitesFailure({ status: code, output }, stats(selected, 'stream')), ...slow })
+  const failed = (output: string, selected: number, code = status, fields = {}) =>
+    settle({ ...suitesFailure({ status: code, output }, stats(selected, 'stream')), ...fields })
   if (verdict.value === 'node-runtime')
     return failed(`${stdout}\n${diagnostics}`, 0, NODE_RUNTIME_MISMATCH_EXIT)
   const suites = judgeStreamedSuites(mode.head, status, stdout, diagnostics)
@@ -93,14 +94,14 @@ export async function runStreamShard(mode: StreamedHead, io: ShardIo): Promise<n
       return failed(suites.output, mode.head.length)
     case 'ran': {
       const { files } = suites
-      const slow = slowTestsField(suites.slowTests)
-      if (!suites.ok) return failed(suites.output, files.length, status, slow)
+      const fields = { ...slowTestsField(suites.slowTests), ...suiteCasesField(suites.suites) }
+      if (!suites.ok) return failed(suites.output, files.length, status, fields)
       return settle({
         ok: true,
         tsc: 'skipped:shard',
         ran: files,
         ...stats(files.length, `stream: ${files.length} file(s)`),
-        ...slow,
+        ...fields,
       })
     }
     default:

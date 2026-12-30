@@ -3,8 +3,10 @@
  * host facts; importers read it through `wire-facts.ts`.
  */
 import { mayTargetAction } from '../../core/http/action-method.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
+import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
@@ -62,8 +64,7 @@ export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string>
 
 /**
  * How a value's referent was read. `stated`: the wire names it. `id_key`: an id key (`docId`) names a record, whatever kind
- * its name says. `written`: it is the path word a POST addresses the id by, which may name an action (`POST /share/7`); a
- * PUT, PATCH or DELETE addresses the record itself (`PATCH /users/7`), so its word is `stated`.
+ * its name says. `written`: it is the path word a write addresses the id by, which may name an action (`mayNameAction`).
  */
 type ReferentReading = 'stated' | 'id_key' | 'written'
 
@@ -86,6 +87,17 @@ interface PathNames {
   readonly tail: readonly string[]
 }
 
+/**
+ * Whether the path word `f` addresses an id by may be an action (`POST /share/7`). A PUT, PATCH or DELETE addresses the
+ * record itself (`PATCH /users/7`), unless its path spells what the kernel reads as a grant (`PUT /share/7`): an app need
+ * not keep to the method's semantics, so there the wire does not say (fail closed).
+ */
+function mayNameAction(f: KisFact): boolean {
+  if (isSafeMethod(f.method)) return false
+  const path = f.path.split('?', 1)[0]!
+  return mayTargetAction(f.method) || [path, foldedName(path)].some(isOpenGrantSegment)
+}
+
 /** `value` as the literal path words before it name it. */
 const namedByWords = (
   value: string,
@@ -103,7 +115,7 @@ const pathNamesOf = perFact((f): PathNames => {
   for (const [i, seg] of segments.entries())
     if (folded[i] === ':id') {
       // Words after the id address something of that record, so the word before it is its collection.
-      const reading = mayTargetAction(f.method) && i === lastAt ? 'written' : 'stated'
+      const reading = mayNameAction(f) && i === lastAt ? 'written' : 'stated'
       ids.push(namedByWords(seg.toLowerCase(), tail.length > 0 ? tail : collections, reading))
       tail = []
     } else if (i > 0 && seg !== '') {
@@ -134,7 +146,7 @@ function namedAt(f: KisFact, path: string, value: string, addressed: ReferentRea
 /** Every value the decoded arguments of `f` name (a query, a body, a call), its path ids left out. */
 const sentNamesOf = perFact((f): readonly NamedValue[] => {
   const named: NamedValue[] = []
-  const addressed = mayTargetAction(f.method) ? 'written' : 'stated'
+  const addressed = mayNameAction(f) ? 'written' : 'stated'
   const walk = (value: unknown, path: string): void => {
     if (typeof value === 'string' || typeof value === 'number') {
       if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), addressed))
@@ -174,7 +186,7 @@ const singularOf = (name: string): string => (name.endsWith('s') ? name.slice(0,
 interface PathWords {
   /** Every literal segment. */
   readonly all: ReadonlySet<string>
-  /** The words the wire shows holding a record: one before an id, unless a POST may use it as an action. */
+  /** The words the wire shows holding a record: one before an id, unless a write may use it as an action (`mayNameAction`). */
   readonly holding: ReadonlySet<string>
 }
 
@@ -204,8 +216,8 @@ type RecordKinds =
 /**
  * A path referent may be an action on the collection before it (`/docs/share/7`). The wire says so when it shows a word
  * before it holding records and never the referent itself. A referent it shows holding records too (`/teams/avatars/7`) is
- * a collection of its own, so there the words before it are doubt. When a POST addresses the id and no word there holds
- * records (`/share/7`), nothing says which kind it is.
+ * a collection of its own, so there the words before it are doubt. When a write may name an action (`mayNameAction`)
+ * and no word there holds records (`/share/7`), nothing says which kind it is.
  */
 function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWords): RecordKinds {
   if (referent === null) return { kind: 'unnamed' }

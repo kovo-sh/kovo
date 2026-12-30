@@ -16,6 +16,7 @@ import {
   crossTenantGrantWindow,
   NO_ISSUED_EXEMPTIONS,
 } from '../../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import type { EvidenceView } from '../../src/server/kernel/evidence-view/types.ts'
 import type { GrantWindowVerdict } from '../../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/index.ts'
@@ -23,6 +24,7 @@ import type {
   CustodyArm,
   FactEvidenceProjection,
 } from '../../src/server/kernel/support/typed-outcome.ts'
+import type { AttestedExchangeRef } from '../../src/shared/brands.ts'
 import { partItems, partLabel, type FilePart } from './test-file-parts.ts'
 import { withSinkCustody } from './browser-sink-custody.ts'
 
@@ -82,6 +84,46 @@ export const window = (
     p,
   )
 
+/** `read`, asked once per exchange and `rest` (each a string): every later ask gets the first answer. */
+function once<A extends readonly string[], R>(
+  read: (x: AttestedExchangeRef, ...rest: A) => R,
+): (x: AttestedExchangeRef, ...rest: A) => R {
+  const known = new Map<AttestedExchangeRef, Map<string, R>>()
+  return (x, ...rest) => {
+    let answers = known.get(x)
+    if (answers === undefined) known.set(x, (answers = new Map()))
+    const key = rest.join(' ')
+    let answer = answers.get(key)
+    if (answer === undefined) answers.set(key, (answer = read(x, ...rest)))
+    return answer
+  }
+}
+
+/**
+ * `p` whose view decodes each exchange once. A sealed view never changes, but it decodes the raw wire anew on every
+ * read, and the ordered pairs of one ledger read the same few exchanges thousands of times. Every answer is the real
+ * view's own; order, placement and citations are never kept.
+ */
+function decodingOnce(p: FactEvidenceProjection): FactEvidenceProjection {
+  const { view } = p
+  const emptyWalks = once((x, plane: 'request' | 'response') => view.walkPayload(x, plane, ''))
+  const kept: EvidenceView = {
+    ...view,
+    status: once(view.status),
+    envelope: once(view.envelope),
+    responseJson: once(view.responseJson),
+    decodedOperation: once(view.decodedOperation),
+    wireHeaders: once(view.wireHeaders),
+    rawBodyText: once(view.rawBodyText),
+    // The outcome fold walks for `''` only to learn whether the payload is walkable.
+    walkPayload: ((x, plane, needle) =>
+      needle === ''
+        ? emptyWalks(x, plane)
+        : view.walkPayload(x, plane, needle)) as EvidenceView['walkPayload'],
+  }
+  return { ...p, view: kept }
+}
+
 export interface SubsetTally {
   pairs: number
   poisoned: number
@@ -91,10 +133,11 @@ export interface SubsetTally {
 /** Asserts the subset over every ordered anchor..probe pair of one sealed ledger. */
 export function assertSubset(
   label: string,
-  p: FactEvidenceProjection,
+  sealed: FactEvidenceProjection,
   arms: readonly CustodyArm[],
   t: SubsetTally,
 ) {
+  const p = decodingOnce(sealed)
   // `poisons()` / `isCleanClientRejection()` depend only on the arm: classify each arm once per ledger, and place
   // only the arms `poisons()` flags (the only ones either tally reads) in each anchor..probe window.
   const flagged = arms.flatMap(h =>

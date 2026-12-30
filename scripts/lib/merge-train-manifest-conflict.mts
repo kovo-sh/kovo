@@ -247,7 +247,7 @@ function runTool(
   env: Env,
 ): MergeFail | null {
   const r = spawnTool(cmd, extra, cwd, env)
-  return toolFail(r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed' })
+  return toolFail(r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed', node: null })
 }
 
 /** The last lines of `text`, one line (` | `-joined) so a ledger line keeps them. */
@@ -276,12 +276,12 @@ function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr:
  * `childVerdict`, so a spawn error, timeout or kill is never read as the tool's verdict.
  */
 export type RowToolOutcome =
-  | { readonly kind: 'passed' }
+  /** `node`: the pool node it ran on; null: this host. */
+  | { readonly kind: 'passed'; readonly node: string | null }
   | {
       readonly kind: 'failed'
       readonly detail: string
       readonly exit: ChildExit
-      /** The pool node it ran on; null: this host. */
       readonly node: string | null
       /** All it printed, of which `detail` holds the last lines. */
       readonly output: string
@@ -352,7 +352,7 @@ function runOnRowHost(
     output: string,
     node: string | null = null,
   ): RowToolOutcome =>
-    detail ? { kind: 'failed', detail, exit: exit(), node, output } : { kind: 'passed' }
+    detail ? { kind: 'failed', detail, exit: exit(), node, output } : { kind: 'passed', node }
   switch (out.where) {
     case 'unplaced':
       return {

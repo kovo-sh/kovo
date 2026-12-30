@@ -1,9 +1,11 @@
 /**
  * Shared kit of the pre-check's TP-invariance lane suites (`tests/kernel-clean-twin-fuzzer-tp-precheck*.test.ts`):
  * worktrees whose clean-twin lane passes and whose TP-invariance lane runs a given script, and the real fuzzer CLI
- * with an evaluator that confirms chosen clean twins.
+ * with an evaluator that confirms chosen clean twins. Every lane reads a small corpus (`smallTpCorpusFiles`): the suites
+ * prove how the pre-check reads a fuzzer's result.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,14 +13,20 @@ import { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { TP_INVARIANCE_FUZZER_REL } from '../../scripts/lib/kernel-clean-twin-precheck.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../../scripts/lib/merge-train-kernel-review.mts'
 import { cleanTwinPrecheckHarness, REPO } from './clean-twin-precheck-harness.ts'
+import { corpusDirOf, smallRunEnv, smallTpCorpusFiles } from './small-fuzz-run.ts'
 
 export const REAL_TP_FUZZER = pathToFileURL(join(REPO, TP_INVARIANCE_FUZZER_REL)).href
 
 export function tpPrecheckHarness() {
   const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-tp-precheck-'))
   after(() => rmSync(scratch, { recursive: true, force: true }))
-  const { stubWorktree, run } = cleanTwinPrecheckHarness(scratch)
+  const harness = cleanTwinPrecheckHarness(scratch)
+  const { stubWorktree } = harness
+  const env = smallRunEnv(process.env, corpusDirOf(join(scratch, 'corpus'), smallTpCorpusFiles()))
+  const run = (wt: string, stateDir: string) =>
+    harness.run(wt, stateDir, spawnSync, KERNEL_REVIEW_CHILD_TIMEOUT_MS, env)
   /** A worktree whose clean-twin lane passes and whose TP-invariance lane runs `body`. */
   const tpWorktree = (name: string, body: string): string => {
     const wt = stubWorktree(name, 'process.exitCode = 0\n')
@@ -37,7 +45,7 @@ export function tpPrecheckHarness() {
 }
 
 /**
- * The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects. Its callers assert
+ * The real CLI with an evaluator that confirms the clean twins `confirms` selects. Its callers assert
  * on untransformed and singly transformed twins, so it skips the cross-axis pairs. `confirms` reads the case `c` and the
  * untransformed `fixtures`; the wire fixtures replay on the CLI's own thread, where the evaluator is replaced.
  */

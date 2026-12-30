@@ -23,6 +23,12 @@ export async function isRenderedInput(locator: AuthBrowserLocator): Promise<bool
   return locator.isVisible ? await locator.isVisible() : true
 }
 
+/** Shown, and without a value. */
+export async function isEmptied(field: AuthBrowserLocator): Promise<boolean> {
+  if (!(await isRenderedInput(field))) return false
+  return await field.evaluateAll(([input]) => (input as HTMLInputElement | undefined)?.value === '')
+}
+
 /** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
 export interface StepWait {
   readonly selector: string
