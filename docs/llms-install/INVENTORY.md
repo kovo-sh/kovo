@@ -321,6 +321,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
 - BT-08 [cli:lab-boot-reach.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
 - BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
+- BT-20 [ref:troubleshooting] Exit code 137 alone is no lack of memory; boot again before a change of the memory. «It alone does not say that memory ran out» «look at the memory only if the container is killed again and nobody stopped it»
 - BT-10 [core] Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
 - BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»

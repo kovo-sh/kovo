@@ -231,6 +231,15 @@ If setup says that a container from before still stands in the way, setup alone 
 `remediation[]` entry, then run `kovo setup --json`. For Kovo's own Docker, that entry stops it, and its next start ends what is
 left. Kovo ends nothing in a Docker of the user's own: there a restart of the computer helps.
 
+## A lab container ended with exit code 137
+
+Exit code 137 means that the container was killed. It alone does not say that memory ran out: a container that does not end within its
+stop time gets the same code. Kovo asks Docker which of the two it was. Only when `data.fixBy` is `sandbox_memory` did memory run
+out: follow `data.message`. When the message says that Docker was asked to end the container, someone or something stopped it: if
+nothing else failed, change nothing and run `kovo lab boot --json` again. When it says that Kovo cannot tell, do that first too, and
+look at the memory only if the container is killed again and nobody stopped it. Docker keeps only its newest 256 events, so on a
+computer with many health checks it soon forgets.
+
 ## Logging out of Linux
 
 On Linux the Kovo VM keeps running when the user logs out, so a long scan goes on. For that, Kovo turns on "lingering" for
