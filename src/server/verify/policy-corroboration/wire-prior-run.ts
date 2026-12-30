@@ -146,8 +146,8 @@ const requestNamesOf = perFact((f): readonly NamedValue[] => {
 })
 
 /**
- * Every value the answer of `f` shows. A bare id a write answers is of what it made there (`POST /comments`). A page names no field, so nothing says what a text on it
- * refers to.
+ * Every value the answer of `f` shows. A bare id a write answers is of what it made there (`POST /comments`). A page names
+ * no field, so nothing says what a text on it refers to.
  */
 const answerNamesOf = perFact((f): readonly NamedValue[] => {
   const answer = responseLeavesOf(f)
