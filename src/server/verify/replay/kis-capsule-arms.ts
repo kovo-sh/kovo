@@ -110,7 +110,7 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
       input: {
         ...c.input,
         transcript: c.input.transcript.map(
-          e => m.raw(e as unknown as RawFactExchangeInput) as unknown as typeof e,
+          e => m.raw(e as unknown as RawFactExchangeInput, 'round') as unknown as typeof e,
         ),
       },
     }

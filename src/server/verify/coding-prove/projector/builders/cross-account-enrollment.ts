@@ -1,6 +1,5 @@
 /** Synchronous projection of one recorded enrollment round into the pure kernel and its KIS codec. */
 import type { CrossAccountEnrollmentInput } from '../../../../kernel/index.ts'
-import { evaluateCrossAccountEnrollmentOracle } from '../../../../kernel/index.ts'
 import type { EnrollmentArm } from '../../../../kernel/oracles/cross-account-enrollment.ts'
 import { captureScenarioSnapshot } from '../../../replay/kis-extended-capsules.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
@@ -22,6 +21,25 @@ const isRef = (x: unknown): x is { readonly exchangeId: string } =>
   isRec(x) && typeof x.exchangeId === 'string' && x.exchangeId.length > 0
 const isRefs = (x: unknown): x is readonly { readonly exchangeId: string }[] =>
   Array.isArray(x) && x.every(isRef)
+
+/** A claim may name a recorded exchange directly or its unique named control slot. */
+function resolveClaimRefs<T>(claim: T, state: { readonly exchanges: readonly { exchangeId: string; roleTag?: string }[] }): T | null {
+  let bound = true
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit)
+    if (!isRec(value)) return value
+    if (isRef(value) && Object.keys(value).length === 1) {
+      const matches = state.exchanges.filter(
+        ex => ex.exchangeId === value.exchangeId || ex.roleTag === value.exchangeId,
+      )
+      if (matches.length !== 1) bound = false
+      return { exchangeId: matches[0]?.exchangeId ?? value.exchangeId }
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
+  }
+  const resolved = visit(claim) as T
+  return bound ? resolved : null
+}
 
 /** Script fields are claims only. Every arm is resolved against the host transcript by the kernel. */
 function claimOf(
@@ -65,7 +83,8 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       'cae_identity_unbound',
       'Owner and peer identities need per-persona host attestation.',
     )
-  const claim = claimOf(effectiveProveArgs(state.bindings)['claim'])
+  const rawClaim = claimOf(effectiveProveArgs(state.bindings)['claim'])
+  const claim = rawClaim === null ? null : resolveClaimRefs(rawClaim, state)
   if (claim === null)
     return reject('cae_claim_missing', 'Pass the factor and ceremony references in params.claim.')
   if (!prepared.owner.includes(claim.targetName))
@@ -73,7 +92,8 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       'cae_target_unattested',
       'The enrollment target must name an owner identifier attested by the host.',
     )
-  const role = (name: string) => state.exchanges.find(e => e.roleTag === name)
+  const role = (name: string) =>
+    state.exchanges.find(e => e.roleTag === (name === 'enrollment' ? 'probe' : name))
   const names = [
     'canaryPlant',
     'ownerPrivate',
@@ -89,10 +109,11 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
     'enrolledMe',
     'enrolledPrivate',
   ] as const
-  if (names.some(name => role(name) === undefined))
+  const missing = names.filter(name => role(name) === undefined)
+  if (missing.length > 0)
     return reject(
       'cae_role_missing',
-      'Bind the owner, peer, anonymous, actor and fresh-session read arms.',
+      `Bind the owner, peer, anonymous, actor and fresh-session read arms: ${missing.join(', ')}.`,
     )
   const ref = (name: (typeof names)[number]) => ({ exchangeId: role(name)!.exchangeId })
   const canaries = roundMintedCanaries(state).filter(
@@ -111,8 +132,8 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       ...kernelWireCoreOf(ex, kernelBodySourceOf(fact)),
       pathAndQuery: ex.pathAndQuery,
       ...(() => {
-        const stamp = state.hostClock.stamps.get(ex.exchangeId)
-        return stamp ? { sentOrder: stamp.sent, doneOrder: stamp.done } : {}
+        const stamp = state.hostClock.byId.get(ex.exchangeId)
+        return stamp ? { sentOrder: stamp.sentOrder, doneOrder: stamp.doneOrder } : {}
       })(),
       armIdentity: recordedArmIdentityOf(fact),
       jarId: roundAuthJarIdOf(state, ex.exchangeId),
@@ -154,7 +175,7 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
   }
   const judged = judgeKernelWithKis(core, {
     family: ORACLE,
-    evaluate: () => evaluateCrossAccountEnrollmentOracle(round),
+    evaluate: () => core.kernel.evaluateCrossAccountEnrollmentOracle(round),
     veto: () => null,
     capture: ({ verdict }) => ({
       kind: 'codec',

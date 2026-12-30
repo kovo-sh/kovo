@@ -146,6 +146,8 @@ function causalFlawShapeOf(c: KisCausalProofInput): FlawShape {
 
 function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
   switch (c.family) {
+    case 'cross_account_enrollment':
+      return unmapped('defect')
     case 'same_tenant_refused_then_done':
       return ROLE_SHAPE
     case 'economic_conservation':

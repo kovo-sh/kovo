@@ -108,6 +108,7 @@ function resolvedPersona(
     id: `persona-${p.handle}`,
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
+    tenantRef: p.tenant,
     originAllowlist: [origin, ...also],
     authKind: 'header',
     headerName: 'X-Fixture-Session',
@@ -382,6 +383,8 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
     return out.ok ? out.snapshot : null
   }
+  const readResult = (row: LoopbackKisRow) =>
+    readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
   return {
     port,
     prove,
@@ -390,6 +393,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
     read,
+    readResult,
   }
 }
 

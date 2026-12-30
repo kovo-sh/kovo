@@ -27,6 +27,7 @@ import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisArmIdentityOf,
+  kisArmIdentitySchemaOf,
   kisCapturedArmIdentityOf,
   withKisArmIdentity,
 } from './kis-arm-identity.ts'

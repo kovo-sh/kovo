@@ -516,6 +516,9 @@ export function hostWireAuthCustodyOf(
     setCookieTransitions: wireAuth.setCookieTransitions,
     livenessAblatedAtomHmac: wireAuth.livenessAblatedAtomHmac ?? null,
     hostPersonaBinding,
+    ...(wireAuth.vaultSecretAbsent === undefined
+      ? {}
+      : { vaultSecretAbsent: wireAuth.vaultSecretAbsent }),
     // A guest-free custody stays byte-identical to its pre-DJ-7 record.
     ...(guestAtomHmacs.length > 0 ? { guestAtomHmacs } : {}),
   }

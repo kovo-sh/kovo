@@ -67,6 +67,7 @@ export type CapabilitySettlementKind =
   | 'blind_exec_sentinel'
   | 'browser_exec'
   | 'field_scope_rls'
+  | 'cross_account_enrollment'
   | 'terminal'
 
 /** The registry mode fields the verdict reads (structural view of verify `OracleModeSpec`). */
@@ -279,6 +280,7 @@ function settlementMissing(
     case 'timing_dose':
     case 'blind_exec_sentinel':
     case 'field_scope_rls':
+    case 'cross_account_enrollment':
     case 'terminal':
       return null
     default:
