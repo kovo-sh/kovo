@@ -20,6 +20,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 
 const TARGET = 'http://app-a.test'
 const sha256 = (value: unknown): string =>
@@ -186,7 +187,7 @@ describe('the unproved facts', () => {
 
   it('render in priority order ahead of the graph counts, ride every delta while open, and state a zero once', () => {
     const { adapter, answer, prove } = surface()
-    adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: ['src/a.x', 'src/b.x'] } }))
+    adapter.bindCodeGraph(() => readyCodeGraph(['src/a.x', 'src/b.x']))
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
     answer('GET', '/keys', 'bob', 403)
