@@ -15,7 +15,10 @@ import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { responseWireRequestAttestationOf } from '../../src/server/boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
-import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
+import {
+  brokerRoundIdOf,
+  roundSessionBrokerHandle,
+} from '../../src/server/broker-session-isolation.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveRedeemedTokenPort } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'

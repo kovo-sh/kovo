@@ -200,8 +200,7 @@ describe('persona vault secrets on an anonymous request', () => {
       { 'X-API-Key': PASSWORD },
       { 'X-Anything': `ApiKey ${PASSWORD}` },
     ]
-    for (const headers of smuggled)
-      await assert.rejects(send({ headers }), forbidden)
+    for (const headers of smuggled) await assert.rejects(send({ headers }), forbidden)
     assert.equal(wire.length, 0)
   })
 

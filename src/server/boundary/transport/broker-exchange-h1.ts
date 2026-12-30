@@ -543,7 +543,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       authMutated: Boolean(req.authMutation),
       ephemeralObservedAuth: s.prepared.ephemeralObservedAuth,
       redeemedHeaderNames: redeemedHeaderNamesOf(outboundHeaders, digest =>
-        this.isRedeemedTokenAdmitted(this.resolveScopeRunKey(req, grant), digest, req, grant, s.url.origin),
+        this.isRedeemedTokenAdmitted(
+          this.resolveScopeRunKey(req, grant),
+          digest,
+          req,
+          grant,
+          s.url.origin,
+        ),
       ),
     })
   }

@@ -362,7 +362,12 @@ test('custody port: a bound redeem arm with no credentialPath is counted; a plai
     roleTag: 'redeem',
   } as RecordedProveExchange
   const bound = countersSink()
-  const round = { session: 'r1:1', bindings: newProveRoundBindings(), exchanges: [redeemArm], fork: LIVE }
+  const round = {
+    session: 'r1:1',
+    bindings: newProveRoundBindings(),
+    exchanges: [redeemArm],
+    fork: LIVE,
+  }
   registerRoundRedeemedTokens(port, round, bound.count)
   registerRoundRedeemedTokens(port, round, bound.count)
   assert.deepEqual(bound.counters, { 'coding_prove.redeemed_token.path_absent': 1 })

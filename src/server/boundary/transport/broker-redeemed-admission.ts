@@ -35,7 +35,8 @@ import { isRfcRequestCredentialHeader } from './request-admission-headers.ts'
 /** Storage event: an anonymous request put a persona vault secret on the wire (a sign-in, or a smuggled value). */
 export const VAULT_SECRET_CARRIED_EVENT = 'broker.wire_auth.vault_secret_carried'
 
-const sha256Hex = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
+const sha256Hex = (value: string): string =>
+  createHash('sha256').update(value, 'utf8').digest('hex')
 
 /** A field value whole and every bare secret it carries under any RFC 9110 auth-scheme. */
 const credentialForms = (value: string): string[] => [value.trim(), ...credentialBareForms(value)]
@@ -198,7 +199,8 @@ function jsonScalars(root: unknown): string[] {
   const open: unknown[] = [root]
   while (open.length > 0) {
     const value = open.pop()
-    if (value !== null && typeof value === 'object') for (const v of Object.values(value)) open.push(v)
+    if (value !== null && typeof value === 'object')
+      for (const v of Object.values(value)) open.push(v)
     else out.push(String(value))
   }
   return out

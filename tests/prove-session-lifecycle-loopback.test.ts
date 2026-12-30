@@ -485,12 +485,15 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   if (rounds.redeemedTokens.kind !== 'bound') return
   const token = MINTED.owner
   const digest = createHash('sha256').update(token, 'utf8').digest('hex')
-  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest], { kind: 'canonical' }), {
-    kind: 'registered',
-    registered: 1,
-    refused: 0,
-    clipped: 0,
-  })
+  assert.deepEqual(
+    rounds.redeemedTokens.register('r1:1', ORIGIN, [digest], { kind: 'canonical' }),
+    {
+      kind: 'registered',
+      registered: 1,
+      refused: 0,
+      clipped: 0,
+    },
+  )
   const grant: Grant = {
     origin: ORIGIN,
     tier: 2,

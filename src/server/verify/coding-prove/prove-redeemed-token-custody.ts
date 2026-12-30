@@ -153,7 +153,11 @@ export function registerRoundRedeemedTokens(
     case 'absent':
       // Any round without a path is not a redemption round, unless it bound a redemption arm: then the missing
       // `credentialPath` is why its Bearer probe stays `forbidden_header`.
-      if (round.exchanges.some(ex => ex.roleTag !== undefined && CREDENTIAL_MINT_ROLES.has(ex.roleTag)))
+      if (
+        round.exchanges.some(
+          ex => ex.roleTag !== undefined && CREDENTIAL_MINT_ROLES.has(ex.roleTag),
+        )
+      )
         countOnce(done, '\0absent', 'coding_prove.redeemed_token.path_absent', count)
       return
     default:
