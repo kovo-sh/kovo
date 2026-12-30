@@ -3,17 +3,20 @@
  * fix on top of the heal, or the train rebases the ticket onto a new main. The next `ci-auto-heal --heal` tick must
  * wait on that live ticket, never read it as rejected and dispatch a second heal worker. A failed ticket whose branch a
  * live repair owner holds (its stream claim) is still pending too; without a live owner it is rejected as before.
- * Real processes: scripts/ci-auto-heal.mjs and the real merge-train-queue.mjs CLI (its pre-enqueue check is unplaced on
- * a pool with no local node, so it defers) against a sandbox git repo; only `gh` and kovo-dispatch.mjs are stubs. No network.
+ * scripts/ci-auto-heal.mjs (the control's first tick and those beside a live repair claim are real processes, the
+ * others call the same `main` in this one, whose load costs more CPU than a tick) and the real merge-train-
+ * queue.mjs CLI (its pre-enqueue check is unplaced on a pool with no local node, so it defers) against a sandbox
+ * git repo; only `gh` and kovo-dispatch.mjs are stubs. No network. Every enqueue is that CLI; its `status` is too,
+ * except in the autofix case and the two repair cases: they print the queue file the CLI and the train wrote
+ * (loading the whole CLI for one JSON line).
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { after, describe, it, type TestContext } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { acquireRepairClaim, repairClaimPath } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import { MERGE_LOCK_TIMEOUT_MS } from '../scripts/lib/kovo-dispatch-merge-lock.mjs'
 import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
@@ -24,9 +27,15 @@ import {
   rebaseConflictSiblings,
   type SiblingRebaseQueue,
 } from '../scripts/lib/merge-train-sibling-rebase.mts'
+import { fakeGh } from './helpers/fake-gh.ts'
+import { COPYABLE, copyPrepared, gitScript } from './helpers/git-script.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { exactEnv, runCliInProcess, type CliMain } from './helpers/run-cli-in-process.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
-const run = promisify(execFile)
+const { main: healMain } = (await import('../scripts/ci-auto-heal.mjs' as string)) as {
+  main: CliMain
+}
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RUN = 501
 const HEAL_BRANCH = `agents/ci-heal-${RUN}`
@@ -34,23 +43,65 @@ const FAILING_TEST = 'tests/ui/a-ux.test.ts'
 const FORMATTED = 'export const fixed = { a: 1 }\n'
 const UNFORMATTED = 'export const fixed = {a:1};\n'
 
-function sandbox(t: TestContext, fixText: string) {
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+/** `$1` branch, `$2` start, `$3` text: the heal worker's commit, a source fix, so only the heal record names its test. */
+const HEAL_COMMIT = `git checkout -q -b "$1" "$2"
+printf %s "$3" > scripts/fix.mts
+git add -A; git commit -q -m 'change scripts/fix.mts'; git rev-parse HEAD; git checkout -q main`
+
+/** The repository every case copies: the stub dispatcher, which logs beside the repo, and the queue CLI's stand-in. */
+function prepare() {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-heal-moved-head-base-'))
+  after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'repo')
+  mkdirSync(join(root, 'scripts/lib'), { recursive: true })
+  writeFileSync(
+    join(root, 'scripts/kovo-dispatch.mjs'),
+    "import { appendFileSync } from 'node:fs'\n" +
+      "appendFileSync(new URL('../../dispatch.log', import.meta.url), 'dispatch\\n')\n",
+  )
+  // The tick resolves the queue CLI under its --root: this process becomes this checkout's real CLI.
+  const cli = join(REPO_ROOT, 'scripts/lib/merge-train-queue.mjs')
+  writeFileSync(
+    join(root, 'scripts/lib/merge-train-queue.mjs'),
+    `import { existsSync, readFileSync } from 'node:fs'
+if (process.argv[2] === 'status' && process.env.KOVO_TEST_QUEUE_STATUS === 'file') {
+  const file = new URL('../../../state/merge-train-queue.json', import.meta.url)
+  const queue = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { entries: [] }
+  process.stdout.write(JSON.stringify(queue) + '\\n')
+} else {
+  process.argv[1] = ${JSON.stringify(cli)}
+  await import(${JSON.stringify(pathToFileURL(cli).href)})
+}
+`,
+  )
+  writeFileSync(join(root, 'scripts/kernel-manifest.json'), JSON.stringify({ files: [] }))
+  writeFileSync(join(root, 'README.md'), 'base\n')
+  const init = `git init -q -b main\n${COPYABLE}\ngit add -A; git commit -q -m base
+git update-ref refs/remotes/origin/main HEAD; git rev-parse HEAD`
+  return { root, head: gitScript({ cwd: root, env: { ...process.env, ...GIT_ENV } }, init) }
+}
+const base = prepare()
+
+function sandbox(t: TestContext, fixText: string, status: 'cli' | 'file' = 'file') {
   const dir = mkdtempSync(join(tmpdir(), 'ci-heal-moved-head-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
   const state = join(dir, 'state')
   const dispatchLog = join(dir, 'dispatch.log')
-  const repliesFile = join(dir, 'gh-replies.json')
-  const gh = join(dir, 'fake-gh')
+  const gh = fakeGh(dir)
   const env: Record<string, string | undefined> = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('KOVO_'))),
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.invalid',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.invalid',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-    KOVO_GH_BIN: gh,
+    ...GIT_ENV,
+    KOVO_GH_BIN: gh.bin,
+    KOVO_TEST_QUEUE_STATUS: status,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_STATE_DIR: seedThisHostTrainRecord(state),
@@ -66,39 +117,16 @@ function sandbox(t: TestContext, fixText: string) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     writeFileSync(join(root, rel), text)
   }
-  write(
-    'scripts/kovo-dispatch.mjs',
-    `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(dispatchLog)}, 'dispatch\\n')\n`,
-  )
-  // The tick resolves the queue CLI under its --root: hand every call to this checkout's real CLI.
-  write(
-    'scripts/lib/merge-train-queue.mjs',
-    [
-      "import { spawnSync } from 'node:child_process'",
-      `const cli = ${JSON.stringify(join(REPO_ROOT, 'scripts/lib/merge-train-queue.mjs'))}`,
-      "const r = spawnSync(process.execPath, [cli, ...process.argv.slice(2)], { stdio: 'inherit' })",
-      'process.exitCode = r.status ?? 1',
-    ].join('\n'),
-  )
-  write('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
+  copyPrepared(base.root, root)
+  const { head } = base
+  const at = { cwd: root, env }
+  const git = (...args: string[]) => gitScript(at, 'exec git "$@"', ...args)
   const commit = (rel: string, text: string) => {
     write(rel, text)
-    git('add', '-A')
-    git('commit', '-q', '-m', `change ${rel}`)
-    return git('rev-parse', 'HEAD')
+    return gitScript(at, 'git add -A; git commit -q -m "$1"; git rev-parse HEAD', `change ${rel}`)
   }
-  git('init', '-q', '-b', 'main')
-  const head = commit('README.md', 'base\n')
-  git('update-ref', 'refs/remotes/origin/main', head)
-  /** The heal worker's commit: a source fix, so only the heal record (not the diff) names the test it repairs. */
-  const healCommit = (branch: string, from: string) => {
-    git('checkout', '-q', '-b', branch, from)
-    const sha = commit('scripts/fix.mts', fixText)
-    git('checkout', '-q', 'main')
-    return sha
-  }
+  const healCommit = (branch: string, from: string) =>
+    gitScript(at, HEAL_COMMIT, branch, from, fixText)
   const healSha = healCommit(HEAL_BRANCH, head)
   /** The newest completed CI run: red on `headSha`, its one shard failing FAILING_TEST. */
   const red = (id: number, headSha: string) => {
@@ -115,37 +143,24 @@ function sandbox(t: TestContext, fixText: string) {
     const job = { name: 'e2e-ui (1)', conclusion: 'failure' }
     const jobs = [{ ...job, steps: [{ name: step, conclusion: 'failure' }] }]
     const log = `e2e-ui (1)\t${step}\t2026-12-23T09:01:00.000Z   FAIL ${FAILING_TEST} (1 unlisted / 2 cases)\n`
-    const replies = {
+    gh.reply({
       list: JSON.stringify([ciRun]),
       jobs: JSON.stringify({ jobs }),
       '--log-failed': log,
-    }
-    writeFileSync(repliesFile, JSON.stringify(replies))
+    })
   }
   red(RUN, head)
-  writeFileSync(
-    gh,
-    [
-      `#!${process.execPath}`,
-      "const { readFileSync } = await import('node:fs')",
-      `const replies = JSON.parse(readFileSync(${JSON.stringify(repliesFile)}, 'utf8'))`,
-      "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
-      'if (!(key in replies)) process.exit(1)',
-      'process.stdout.write(replies[key])',
-    ].join('\n'),
-    { mode: 0o755 },
-  )
   const queueFile = join(state, 'merge-train-queue.json')
   return {
     ...{ git, commit, head, healSha, queueFile, env },
-    /** One `--heal` tick (async: the cases run concurrently). */
-    async heal() {
+    /** One `--heal` tick; `real` starts the script as its own process. */
+    async heal({ real = false } = {}) {
+      const argv = ['--root', root, '--heal', '--max-attempts', '5', '--json']
       const cli = join(REPO_ROOT, 'scripts/ci-auto-heal.mjs')
-      const args = [cli, '--root', root, '--heal', '--max-attempts', '5', '--json']
-      // A non-zero tick rejects with the same stdout / stderr fields: the status assertion judges it.
-      const { stdout, stderr } = await run(process.execPath, args, { env, timeout: 60_000 }).catch(
-        (err: { stdout: string; stderr: string }) => err,
-      )
+      const child = { cwd: process.cwd(), env, timeout: 60_000 }
+      const { stdout, stderr } = real
+        ? await spawnAsync(t, process.execPath, [cli, ...argv], child)
+        : await runCliInProcess(healMain, argv, { env: exactEnv(env) })
       const json = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')
       return { json, why: `${JSON.stringify(json)}\n${stderr}` }
     },
@@ -180,10 +195,10 @@ function sandbox(t: TestContext, fixText: string) {
   }
 }
 
-describe('a handed-off CI heal whose ticket head moved', { concurrency: true }, () => {
+describe('a handed-off CI heal whose ticket head moved', () => {
   it('control: a heal queued at its own head is waited on, and covers its test on the next red run', async t => {
-    const sb = sandbox(t, FORMATTED)
-    const first = await sb.heal()
+    const sb = sandbox(t, FORMATTED, 'cli')
+    const first = await sb.heal({ real: true })
     assert.equal(first.json.status, 'HEAL_ENQUEUED', first.why)
     assert.deepEqual([sb.ticket()?.sha, sb.ticket()?.state], [sb.healSha, 'queued'], first.why)
     const next = await sb.heal()
@@ -208,7 +223,7 @@ describe('a handed-off CI heal whose ticket head moved', { concurrency: true }, 
   })
 
   it('moved by the train sibling rebase: still covers its test, the next red run gets no second worker', async t => {
-    const sb = sandbox(t, FORMATTED)
+    const sb = sandbox(t, FORMATTED, 'cli')
     const first = await sb.heal()
     assert.equal(first.json.status, 'HEAL_ENQUEUED', first.why)
     // Another branch lands; the train rebases the claimed heal ticket onto the new main.
@@ -224,7 +239,7 @@ describe('a handed-off CI heal whose ticket head moved', { concurrency: true }, 
   })
 
   it('moved, then rejected by the train: healed again', async t => {
-    const sb = sandbox(t, UNFORMATTED)
+    const sb = sandbox(t, UNFORMATTED, 'cli')
     const first = await sb.heal()
     assert.equal(first.json.status, 'HEAL_ENQUEUED', first.why)
     const ticket = sb.ticket()
@@ -262,21 +277,21 @@ async function failedHeal(t: TestContext) {
   return { ...sb, stream, claim, healsAgain }
 }
 
-describe('a failed CI heal ticket under repair', { concurrency: true }, () => {
+describe('a failed CI heal ticket under repair', () => {
   it('is pending while the repair owner holds the claim or lives between passes, rejected once it ended', async t => {
     const sb = await failedHeal(t)
     const owner = acquireRepairClaim(sb.stream, { env: sb.env })
     assert.ok(owner)
+    t.after(() => owner.release()) // a failure here never leaves the claim held for the next case
     for (const kind of ['holding', 'between_passes']) {
       if (kind === 'between_passes') owner.release()
-      const next = await sb.heal()
+      // This process holds the claim, so only another one reads it from the kernel lock table.
+      const next = await sb.heal({ real: true })
       assert.equal(next.json.status, 'NOOP_HEAL_ENQUEUED', next.why)
       assert.deepEqual(next.json.repair, { kind, pid: String(process.pid) }, next.why)
       assert.equal(sb.dispatches(), 1, 'no second worker beside the live repair')
     }
-    const ended = Number(
-      execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }),
-    )
+    const ended = spawnSync('/bin/true').pid
     writeFileSync(`${sb.claim}.holder`, `pid=${ended}\n`)
     await sb.healsAgain()
   })

@@ -15,6 +15,7 @@ import {
   wireStateOf,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
@@ -30,7 +31,7 @@ function surface(files: readonly string[] = []) {
     ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
     personas: ['mia', 'max'].map(id => ({ id, authenticated: true })),
   })
-  if (files.length > 0) adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files } }))
+  if (files.length > 0) adapter.bindCodeGraph(() => readyCodeGraph(files))
   let n = 0
   const spelled = (op: string) => {
     const [method = '', path = ''] = op.split(' ')

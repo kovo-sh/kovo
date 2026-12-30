@@ -44,7 +44,7 @@ export type RedRevertFailReason =
   | 'land_failed'
   /** The revert's gate stayed transient (merge lock busy / base moving) until the landing budget ran out. */
   | 'land_deadline'
-  /** The gate child left no verdict row and the base could not be read: whether the revert landed is unknown. */
+  /** Whether the revert landed is unknown: its gate has not reported, or left no row while the base was unreadable. */
   | 'landing_unknown'
   /**
    * A step threw outside the attempt's verdict vocabulary (detail = its message), e.g. the revert gate's merge-batch
@@ -101,7 +101,7 @@ interface Failure<R extends RedRevertFailReason> {
   readonly culprit: string | null
 }
 interface Unread {
-  /** The gated branch's reverts (its last one on top) while nobody could read whether it landed; [] otherwise. */
+  /** The gated branch's reverts (its last one on top) while nobody has read whether it landed; [] otherwise. */
   readonly unread: readonly JoinedRevert[]
 }
 /** What became of the reverted landing's ticket, which still says `landed` when the revert lands. */
@@ -129,7 +129,10 @@ export type RedRevertRecord =
       readonly joined: readonly JoinedRevert[]
     })
   | (RecordBase & { readonly outcome: 'FAIL_CLOSED' } & Failure<RedRevertFailReason> & Unread)
-  /** Killed by the stop signal mid-attempt (`reason`: how it surfaced): no verdict, re-attempted on the next wake. */
+  /**
+   * Killed mid-attempt: no verdict, re-attempted on the next wake. By the stop signal (`reason`: how it surfaced), or
+   * outright: `landing_unknown` with its `unread` reverts, as written before every landing (`noteLanding`).
+   */
   | (RecordBase & { readonly outcome: 'INTERRUPTED' } & Failure<RedRevertFailReason> & Unread)
   /** An infra fault gave no verdict: re-attempted once `retryAt` passes (`attempt`: consecutive infra retries). */
   | (RecordBase & {

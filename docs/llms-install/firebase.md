@@ -85,7 +85,7 @@ not test them. **Firestore, the Realtime Database, Storage and Functions are not
 emulator for it as "Firebase" in `kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
 
 A call that the service does not know is refused with `UNEXPECTED_PARAMETER` or `404`. `kovo lab logs kovo-firebase --json` shows
-every call and its answer, without keys or tokens.
+every call and its answer, without keys or tokens. Without that name the command shows only the app's own services.
 
 ## What Kovo checks at every boot
 

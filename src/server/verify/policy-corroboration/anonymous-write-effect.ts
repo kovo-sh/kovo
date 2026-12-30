@@ -1,12 +1,12 @@
 /**
  * What a write sent with no credential at all changed for a signed-in principal: the one effect that opens a Tier 2 review
  * of a missing-authentication claim no anonymous refusal of the same route stands beside (an event receiver has none to
- * show). Pure over the sealed facts: any doubt is `null`, and an answer alone (`200 {"received":true}`) is no effect.
+ * show). Pure over the sealed facts: any doubt is `null`, and an answer alone (`200 {"received":true}`, a `303`) is no effect.
  *
  * One principal's reads of one target before and after the probe must show one of:
- *   - `rewritten`: a value the probe sent, or the acted object changed (`firstDeltaOf`, unchanged);
+ *   - `rewritten`: a value the probe sent, or the acted object changed (`firstDeltaOf`);
  *   - `unlocked`: a `403` that turned into served data;
- *   - `deleted`: a served record that turned into `404` / `410`, where the probe itself named the id its path carries.
+ *   - `deleted`: a served record that turned into `404` / `410`, where the probe itself named that record (`actedObjectOf`).
  * The last two show no value of the probe's, so no other write may have run between the two reads, and every earlier and
  * later read that no write separates from them has to agree. A lapsed session (`401`) is none of the three.
  *
@@ -15,6 +15,7 @@
  */
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
+import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -22,10 +23,10 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { isCredentialFree } from './anonymous-read-corroboration.ts'
 import {
+  actedObjectOf,
   firstDeltaOf,
-  pathIdsOf,
+  flipped,
   readWindowsOf,
-  sentScalarsOf,
   stateLeavesOf,
   type ReadbackChange,
   type ReadWindow,
@@ -35,6 +36,7 @@ import {
   decodedRequestOf,
   isAnonymousKisFact,
   isSameOperation,
+  outcomeExchangeOf,
   publicServeRefutes,
   servesProbeAnonymously,
 } from './wire-facts.ts'
@@ -73,31 +75,20 @@ const isServed = (f: KisFact): boolean => outcomeIsOk(foldStatus(f.status))
 const isForbidden = (f: KisFact): boolean => foldStatus(f.status).kind === 'forbidden'
 const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
 
-/** The answer flipped from `was` to `is` across the probe, with nothing else to blame and no read that disagrees. */
-export function flipped(
-  { befores, afters, before, after, between, mayBeSeparated }: ReadWindow,
-  was: (f: KisFact) => boolean,
-  is: (f: KisFact) => boolean,
-): boolean {
-  const all = (reads: readonly KisFact[], near: KisFact, holds: (f: KisFact) => boolean) =>
-    holds(near) && reads.every(f => f === near || holds(f) || mayBeSeparated(f, near))
-  return between.length === 0 && all(befores, before, was) && all(afters, after, is)
-}
-
-/** `read` addresses, by an id in its path, a record the probe named in its own arguments. */
-function namesSentRecord(read: KisFact, probe: KisFact): boolean {
-  const sent = new Set((sentScalarsOf(probe) ?? []).map(([, value]) => String(value)))
-  return pathIdsOf(read).some(id => sent.has(id.slice(id.indexOf(':') + 1)))
-}
-
-function flipOf(window: ReadWindow, probe: KisFact): AnonymousWriteEffect | null {
+function flipOf(
+  snapshot: KernelInputSnapshotV1,
+  window: ReadWindow,
+  probe: KisFact,
+): AnonymousWriteEffect | null {
   const { before, after } = window
   const effectOf = (kind: 'unlocked' | 'deleted', served: KisFact): AnonymousWriteEffect | null => {
     const [first, ...rest] = (stateLeavesOf(served) ?? []).map(([path]) => path.join('.'))
     return first === undefined ? null : { kind, before, after, changed: [first, ...rest] }
   }
   if (flipped(window, isForbidden, isServed)) return effectOf('unlocked', after)
-  return flipped(window, isServed, isGone) && namesSentRecord(before, probe)
+  // Whether the id is of that record may be left in doubt: the flip itself is shown, and the reviewer weighs it.
+  return flipped(window, isServed, isGone) &&
+    actedObjectOf(snapshot, before, probe, 'possible') !== 'unnamed'
     ? effectOf('deleted', before)
     : null
 }
@@ -108,12 +99,15 @@ export function anonymousWriteEffectOf(
   probe: KisFact,
 ): AnonymousWriteEffect | null {
   if (!claimsAnonymousAccess(snapshot) || !isCredentialFree(snapshot, probe)) return null
-  if (!isServed(probe) || decodedRequestOf(probe).isReadOperation) return null
+  // A form write answers with a redirect; one to the login page turned the caller away.
+  if (!mayHaveLandedWrite(outcomeExchangeOf(probe)) || decodedRequestOf(probe).isReadOperation)
+    return null
   const isPrivate = (read: KisFact): boolean => !servedAnonymously(snapshot, read)
   const rewritten = firstDeltaOf(snapshot, probe, isPrivate)
-  if (rewritten !== null) return { kind: 'rewritten', ...rewritten }
+  if (rewritten !== null)
+    return { kind: isGone(rewritten.after) ? 'deleted' : 'rewritten', ...rewritten }
   for (const window of readWindowsOf(snapshot, probe)) {
-    const effect = isPrivate(window.before) ? flipOf(window, probe) : null
+    const effect = isPrivate(window.before) ? flipOf(snapshot, window, probe) : null
     if (effect !== null) return effect
   }
   return null
