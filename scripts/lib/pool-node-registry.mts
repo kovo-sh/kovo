@@ -36,6 +36,7 @@ export function ownNodeRegistry(entry: unknown): OwnNodeRegistry {
   const parsed = loadPoolConfig({
     env: { KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [raw] }) },
     includeBrokerNodes: true,
+    includeTestsOnlyNodes: true,
   })
   const [node] = parsed
   if (parsed.length !== 1 || !node || node.local)
