@@ -59,7 +59,10 @@ describe('nested OpenAPI body paths', () => {
       profile: object({ tier: STRING }),
       members: listOf(object({ roleId: STRING })),
     })
-    const bodies = bodiesOf({ ...json(schema), 'multipart/form-data': { schema: object({ meta: schema }) } })
+    const bodies = bodiesOf({
+      ...json(schema),
+      'multipart/form-data': { schema: object({ meta: schema }) },
+    })
     const nested = ['name', 'profile', 'members', 'profile.tier', 'members.roleId']
     assert.deepEqual(declaredBodyFieldPaths(bodies), [
       ...nested.map(name => ({ name, location: 'json' })),
@@ -90,7 +93,12 @@ describe('nested OpenAPI body paths', () => {
     const Base = object({ id: STRING })
     const Profile = { allOf: [ref('Base'), object({ tier: STRING })] }
     const root = { allOf: [ref('Base'), object({ profile: ref('Profile') })] }
-    assert.deepEqual(pathsOf(root, { Base, Profile }), ['id', 'profile', 'profile.id', 'profile.tier'])
+    assert.deepEqual(pathsOf(root, { Base, Profile }), [
+      'id',
+      'profile',
+      'profile.id',
+      'profile.tier',
+    ])
   })
 
   test('schemas that all refer to each other are each expanded once', () => {
@@ -128,7 +136,8 @@ describe('GraphQL SDL arguments', () => {
     const names = Array.from({ length: 24 }, (_, i) => `T${i}`)
     const relations = names.map(n => `${n}: ${n}WhereInput`).join(' ')
     const inputs = names.map(
-      n => `input ${n}WhereInput { and: [${n}WhereInput!] or: [${n}WhereInput!] not: ${n}WhereInput ${relations} }`,
+      n =>
+        `input ${n}WhereInput { and: [${n}WhereInput!] or: [${n}WhereInput!] not: ${n}WhereInput ${relations} }`,
     )
     const [args] = argsOf(`type Query { items(where: T0WhereInput): [Item] }\n${inputs.join('\n')}`)
     assert.equal(args!.length, 1 + 24 * 27)
@@ -148,7 +157,8 @@ describe('GraphQL SDL arguments', () => {
   })
 
   test('clean twin: an output type and an undeclared type are named, never expanded', () => {
-    const sdl = 'type Query { a(user: User, filter: Elsewhere): User }\ntype User { secret(of: ID): String }'
+    const sdl =
+      'type Query { a(user: User, filter: Elsewhere): User }\ntype User { secret(of: ID): String }'
     assert.deepEqual(argsOf(sdl), [['user', 'filter']])
   })
 })
@@ -156,7 +166,11 @@ describe('GraphQL SDL arguments', () => {
 test('both nested surfaces survive the shared-plane write and read', async t => {
   const repoRoot = tmp(t)
   const plane = tmp(t)
-  const Node = object({ roleId: STRING, profile: object({ tier: STRING }), children: listOf(ref('Node')) })
+  const Node = object({
+    roleId: STRING,
+    profile: object({ tier: STRING }),
+    children: listOf(ref('Node')),
+  })
   const files = {
     'app-a/openapi.json': JSON.stringify(specOf(json(listOf(ref('Node'))), { Node }), null, 2),
     'app-a/schema.graphql': [

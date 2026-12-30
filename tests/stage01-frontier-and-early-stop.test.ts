@@ -155,7 +155,13 @@ describe('1. finish wording and the open-work counts', () => {
     const s = run(t)
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/orders/{id}' }])
     s.adapter.seedDeclaredGraphql([
-      { opType: 'mutation', field: 'pay', args: [], declaringFile: 'src/orders/a.ts' as never, line: 2 },
+      {
+        opType: 'mutation',
+        field: 'pay',
+        args: [],
+        declaringFile: 'src/orders/a.ts' as never,
+        line: 2,
+      },
     ])
     s.send('POST /orders', 201)
     s.send('GET /orders', 200)
