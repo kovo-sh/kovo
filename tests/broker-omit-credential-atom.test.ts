@@ -28,7 +28,10 @@ import {
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { replayExchangeWithHostOmitAtoms } from '../src/server/verify/coding-prove/prove-control-replay.ts'
+import {
+  dispatchOnHostJar,
+  replayRequestOf,
+} from '../src/server/verify/coding-prove/prove-control-replay.ts'
 import type { ProveHopRequest } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -399,8 +402,10 @@ test('the host replays a recorded write verbatim on the frozen fork, without ano
   const whole = sent.at(-1)!
   const jar = state.personaSessionOf('owner')
   const omit = omits('cookie:csrftoken')
-  const replay = await replayExchangeWithHostOmitAtoms(core, state, source.exchangeId, omit, jar)
-  assert.equal(replay.kind, 'replayed')
+  await dispatchOnHostJar(core, state, source.actorPersona, replayRequestOf(source, []), {
+    sessionKey: roundReadbackJarSessionKey(state.session),
+    cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: jar },
+  })
   const hop = sent.at(-1)!
   assert.notEqual(hop, whole)
   assert.deepEqual(
@@ -410,11 +415,4 @@ test('the host replays a recorded write verbatim on the frozen fork, without ano
   assert.equal(hop.session, roundReadbackJarSessionKey(state.session))
   assert.equal(hop.disableAutoReauth, true)
   assert.deepEqual(hop.hostCookieCustody, { kind: 'omit_atoms', omit, frozenForkFromJarId: jar })
-
-  const count = sent.length
-  assert.deepEqual(await replayExchangeWithHostOmitAtoms(core, state, 'unknown', omit, jar), {
-    kind: 'refused',
-    refusal: 'source_unrecorded',
-  })
-  assert.equal(sent.length, count)
 })

@@ -78,7 +78,6 @@
     "src/server/runtime/sandbox/worker-backend.ts::workerProcessSessionId",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-control-replay.ts::replayExchangeWithHostOmitAtoms",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential"
   ],
   "ticketedAdditions": [
@@ -218,12 +217,6 @@
       "key": "src/server/runtime/lab/lab-s0-universe.ts::forkSqlStateOf",
       "owner": "s0-db-rebind",
       "ticket": "S1-COORD-POD",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-control-replay.ts::replayExchangeWithHostOmitAtoms",
-      "owner": "temporal-ablation-s1",
-      "ticket": "TEMPORAL-ABLATION-S2",
       "expires": "2027-01-31"
     },
     {

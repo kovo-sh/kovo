@@ -9,7 +9,6 @@
  * re-binds the persona jar's live token per hop under `auto`). The kernel judges the replayed sequence unchanged.
  */
 import type { HostCookieSlotSwap } from '../../boundary/transport/broker-types.ts'
-import type { HostOmitCredentialAtom } from '../../boundary/transport/broker-omit-atom.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type {
   RuntimeCsrfMode,
@@ -202,7 +201,7 @@ export function replayExchange(
   return dispatchExchange(core, state, src.actorPersona, req)
 }
 
-/** A host replay on a frozen jar fork: the recorded replayed exchange, or why the host sent nothing. */
+/** A host cookie-swap replay: the recorded replayed exchange, or why the host sent nothing. */
 export type ReplayResult =
   | { readonly kind: 'replayed'; readonly exchange: RecordedRoundExchange }
   | { readonly kind: 'refused'; readonly refusal: 'source_unrecorded' }
@@ -238,33 +237,6 @@ export async function replayExchangeWithHostCookieSwap(
     },
   )
   core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
-  return { kind: 'replayed', exchange }
-}
-
-/**
- * Re-send the round's recorded read or write `sourceExchangeId` verbatim (as {@link replayExchange}) without the `omit`
- * credentials. The hop rides a frozen fork of the `frozenForkFromJarId` round session's jar and that session's own
- * login (the source persona's `state.personaSessionOf`), and never signs in again. The broker refuses the hop (sending
- * nothing) unless it carries every one of them. Transport failures throw, like `replayExchange`.
- */
-export async function replayExchangeWithHostOmitAtoms(
-  core: ProveHostCore,
-  state: RoundState,
-  sourceExchangeId: string,
-  omit: readonly HostOmitCredentialAtom[],
-  frozenForkFromJarId: string,
-): Promise<ReplayResult> {
-  const src = state.exchanges.find(e => e.exchangeId === sourceExchangeId)
-  if (src === undefined) {
-    core.onCounter?.('coding_prove.control_replay.omit_atoms_refused.source_unrecorded')
-    return { kind: 'refused', refusal: 'source_unrecorded' }
-  }
-  const req = replayRequestOf(withHandledWireBody(state, src), [])
-  const exchange = await dispatchOnHostJar(core, state, src.actorPersona, req, {
-    sessionKey: roundReadbackJarSessionKey(state.session),
-    cookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId },
-  })
-  core.onCounter?.('coding_prove.control_replay.omit_atoms_dispatched')
   return { kind: 'replayed', exchange }
 }
 
