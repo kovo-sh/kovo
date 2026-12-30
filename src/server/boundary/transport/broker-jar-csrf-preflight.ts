@@ -11,6 +11,7 @@ import {
   csrfCookieNameRegex,
   CSRF_RESPONSE_HEADER_NAMES,
   extractCsrfFromBody,
+  isGenericMetaToken,
 } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { setCookiePairs } from '../../core/http/html-wire-codec.ts'
@@ -42,12 +43,20 @@ export function roundEphemeralJarSessionKeys(roundKey: string): readonly string[
   ]
 }
 
-/** Where a warm-up response handed the jar an anti-forgery carrier (`unarmed`: none the broker can harvest). */
+/**
+ * Where a warm-up response handed the jar an anti-forgery carrier. `unarmed`: none the broker can harvest.
+ * `generic_meta`: only a `<meta>` its generic name nominates (`token`, `api-token`), as likely a map key; the broker
+ * sends it when nothing better exists, so it arms no surface on its own while a real carrier may still be found.
+ */
 export type CsrfSurfaceStatus =
   | { readonly kind: 'armed'; readonly carrier: 'set_cookie' | 'response_header' | 'body' }
+  | { readonly kind: 'generic_meta' }
   | { readonly kind: 'unarmed' }
 
-/** The anti-forgery surface a response presents, read with the broker's own harvest extractors. */
+/**
+ * The anti-forgery surface a response presents, read with the broker's own harvest extractors. A hidden form field
+ * beside a generic `<meta>` token still arms the surface.
+ */
 export function csrfSurfaceStatus(res: {
   readonly headers: HeaderBag
   readonly body: string
@@ -58,6 +67,8 @@ export function csrfSurfaceStatus(res: {
   if (CSRF_RESPONSE_HEADER_NAMES.some(name => headerCI(res.headers, name) !== ''))
     return { kind: 'armed', carrier: 'response_header' }
   const mediaType = headerCI(res.headers, 'content-type')
-  if (extractCsrfFromBody(mediaType, res.body) !== null) return { kind: 'armed', carrier: 'body' }
-  return { kind: 'unarmed' }
+  const token = extractCsrfFromBody(mediaType, res.body)
+  if (token === null) return { kind: 'unarmed' }
+  if (token.formField === undefined && isGenericMetaToken(token)) return { kind: 'generic_meta' }
+  return { kind: 'armed', carrier: 'body' }
 }
