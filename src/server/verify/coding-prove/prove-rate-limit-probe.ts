@@ -13,9 +13,11 @@
  * script just spent that operation's bucket, and waiting out its `Retry-After` would only end the settlement phase.
  *
  * The XFF differential also needs one credential on every arm. An app that rotates its anonymous session cookie on each
- * response would hand every arm a new one, so an anonymous hop inside a `kovo.control` of an XFF arm slot rides the
- * round's frozen jar ({@link withRateLimitControlSlot}, {@link rateLimitHopSessionOf}): a snapshot of the round jar,
- * taken on the first such hop, that absorbs no response cookie.
+ * response would hand every arm a new one, so in a round that declares `xff_ratelimit_bypass`
+ * ({@link withRateLimitRoundOracle}) an anonymous hop inside a `kovo.control` of an XFF arm slot rides the round's frozen
+ * jar ({@link withRateLimitControlSlot}, {@link rateLimitHopSessionOf}): a snapshot of the round jar, taken on the first
+ * such hop, that absorbs no response cookie. Other oracles share slot names such as `baseline`; their rounds keep the
+ * normal jar, which absorbs every `Set-Cookie`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
@@ -38,13 +40,17 @@ export type RoundRetryAfterPolicy = 'honor' | 'raw_429'
 /** Canonical `--prove` name of the anti-abuse burst route (registry row in `oracle-spec-registry.ts`). */
 const ANTI_ABUSE_PARITY_ROUTE = 'anti_abuse_parity'
 
+/** The canonical route the declared `oracle` settles as, aliases resolved. */
+const canonicalRouteOf = (oracle: string): string | undefined =>
+  resolveOracleRoute(settlementOracleName(oracle))?.canonical
+
 /** The Retry-After policy of round `round` of the declared `oracle` (explore rounds and undeclared oracles honor it). */
 export function roundRetryAfterPolicyOf(
   round: 0 | 1 | 2,
   input: { readonly oracle?: string | undefined },
 ): RoundRetryAfterPolicy {
   if (round === 0 || input.oracle === undefined) return 'honor'
-  const canonical = resolveOracleRoute(settlementOracleName(input.oracle))?.canonical
+  const canonical = canonicalRouteOf(input.oracle)
   return canonical === XFF_RATELIMIT_ORACLE ||
     canonical === ANTI_ABUSE_PARITY_ROUTE ||
     canonical === APP_STATED_LIMITS_ORACLE
@@ -68,15 +74,27 @@ const XFF_ARM_SLOTS: ReadonlySet<string> = new Set(
   oracleModeContractsOf(XFF_RATELIMIT_ORACLE, undefined).flatMap(modeRoles),
 )
 
+/** Whether the running round declares `xff_ratelimit_bypass`, the one route whose arms share a frozen jar. */
+const xffRound = new AsyncLocalStorage<boolean>()
+
+/** Run one whole proof round under its declared `oracle` (`undefined`: none declared, so no arm is ever frozen). */
+export const withRateLimitRoundOracle = <T>(
+  oracle: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> =>
+  xffRound.run(oracle !== undefined && canonicalRouteOf(oracle) === XFF_RATELIMIT_ORACLE, run)
+
 /** Whether the running control is an XFF arm, whose anonymous hops ride the round's frozen jar. */
 const pinnedAnonArmJar = new AsyncLocalStorage<boolean>()
 
-/** Run the control filling `slot` (`null`: the unnamed one); an XFF arm slot pins its anonymous hops' jar. */
+/** Run the control filling `slot` (`null`: the unnamed one); an XFF round's arm slot pins its anonymous hops' jar. */
 export const withRateLimitControlSlot = <T>(
   slot: string | null,
   run: () => Promise<T>,
 ): Promise<T> =>
-  slot !== null && XFF_ARM_SLOTS.has(slot) ? pinnedAnonArmJar.run(true, run) : run()
+  xffRound.getStore() === true && slot !== null && XFF_ARM_SLOTS.has(slot)
+    ? pinnedAnonArmJar.run(true, run)
+    : run()
 
 /** The session `persona`'s hop rides: the frozen jar of `roundSession` for a pinned anonymous arm, else `resolvedSession`. */
 export const rateLimitHopSessionOf = (
