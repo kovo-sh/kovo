@@ -18,6 +18,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { CREDENTIAL_SLOT } from './helpers/closed-schema.ts'
 
 const ORIGIN = 'http://app-a.test'
 const db = new DatabaseSync(':memory:')
@@ -29,13 +30,15 @@ const named = (...names: string[]): ProbedInput => ({
   params: names.map(name => ({ plane: 'body', name })),
 })
 
-/** One session on `POST /notes`, whose spec declares the body fields `declared`. */
+/** One session on `POST /notes`, whose spec declares the body fields `declared` (and the credential, when named). */
 function session(declared: readonly string[] = [], ledger = new RunSurfaceLedger()) {
   const adapter = new RunSurfaceAdapter({
     ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
     personas: [{ id: 'bob', authenticated: true }],
   })
-  const paramSlots = declared.map(name => ({ name, location: 'body' }))
+  const paramSlots = declared.map(name =>
+    name === CREDENTIAL_SLOT.name ? CREDENTIAL_SLOT : { name, location: 'body' },
+  )
   if (declared.length > 0)
     adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes', paramSlots } as never])
   const savedCount = () =>
@@ -118,9 +121,13 @@ describe('undeclared fields across a checkpoint', () => {
     assert.equal(unnamed.resume('callback').owes(), true)
   })
 
-  it('a sole one stays closed, whether or not its verdict named it', () => {
+  it('a sole one stays closed under a schema, whether or not its verdict named it', () => {
     for (const probed of [undefined, named('title')]) {
-      const s = session()
+      const schemaless = session()
+      schemaless.send({ title: 'v' })
+      schemaless.refute(probed)
+      assert.equal(schemaless.owes(), true)
+      const s = session([CREDENTIAL_SLOT.name])
       s.send({ title: 'v' })
       s.refute(probed)
       assert.equal(s.owes(), false)

@@ -655,3 +655,14 @@ export function statusData(state, lab) {
       throw new CliError(`Unexpected step status: ${String(/** @type {any} */ (rec).status)}`)
   }
 }
+
+export const RESUME = 'kovo setup --json --resume'
+export const remediation = (text, command = RESUME) => ({ text, command })
+/**
+ * The same `kovo …` command with `--json` (a `--json` invocation's remediation keeps the agent on the JSON contract).
+ * @param {string | null} command @returns {string | null}
+ */
+export function withJsonFlag(command) {
+  if (typeof command !== 'string' || !command.startsWith('kovo ')) return command
+  return command.split(' ').includes('--json') ? command : `${command} --json`
+}

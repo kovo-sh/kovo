@@ -2,8 +2,8 @@
  * What a failed attempt may not close (Rung 1, `$0`, no internal mocks):
  *   - an operation with a proof family still open keeps its place by wire state, however often it was proved;
  *   - a write answered only by a redirect stands among the served writes and prints where the redirect pointed;
- *   - an absent canary shows the target safe only on the object its owner was seen to hold. Any other probe is a defect of
- *     its own attempt: it vetoes no sibling and leaves `authz` open.
+ *   - an absent canary shows the target safe only when its owner was served it by the very same request. Any other probe is
+ *     a defect of its own attempt: it vetoes no sibling and leaves `authz` open.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -25,6 +25,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { CANARY_ABSENT, ORIGIN, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 function surface() {
   const ledger = new RunSurfaceLedger()
@@ -154,22 +155,19 @@ const refutes = (s: KernelInputSnapshotV1) =>
   refutationOf(s, classifyKernelRejectCode(CANARY_ABSENT), CANARY_ABSENT, 'none')
 
 describe('an absent canary', () => {
-  it('shows the target safe on the object the owner was seen to hold', () => {
-    const created = { method: 'POST', path: '/api/notes', status: 201 }
-    for (const [why, snapshot] of [
-      ['the owner sent the same request', absent('/api/notes/7')],
-      ['the owner created the object the probe asks for', absent('/api/notes/7', created)],
-    ] as const) {
-      assert.deepEqual(refutes(snapshot), { reach: 'own_oracle', alone: true }, why)
-      assert.equal(vetoesOf(snapshot).length, 1, why)
-    }
+  it('shows the target safe when the owner was served it by the same request', () => {
+    const snapshot = absent('/api/notes/7')
+    assert.deepEqual(refutes(snapshot), { reach: 'own_oracle', alone: true })
+    assert.equal(vetoesOf(snapshot).length, 1)
   })
 
   it('is a defect of its own attempt when nothing shows that the probe selected that object', () => {
     const inOrg = { path: '/api/orgs/7/notes' }
+    const created = { method: 'POST', path: '/api/notes', status: 201 }
     const unclaimed = absent('/api/notes/7')
     const { victimCanary: _, ...claims } = unclaimed.claims
     for (const [why, snapshot] of [
+      ['the owner saw it only in the create echo', absent('/api/notes/7', created)],
       ['another id', absent('/api/notes/8', { path: '/api/notes/7' })],
       ['the same id in another collection', absent('/api/orgs/7', inOrg)],
       ['the owner was served it only after the probe', absent('/api/notes/7', { seq: 9 })],
@@ -233,6 +231,7 @@ describe('an absent canary', () => {
     const outstandingAfter = (nonceReflection?: NonceReflection) => {
       const s = surface()
       s.answer('GET /notes/7', 'bob', 200)
+      declareClosedSchema(s.ledger, ORIGIN, 'GET /notes/7')
       const fact = nonceReflection === undefined ? {} : { nonceReflection }
       s.judge('GET /notes/7', 'bob', 'binding_not_invoked', { oracle: 'xss_reflected', ...fact })
       // A resumed run reads the same fact back out of its checkpoint.

@@ -319,17 +319,18 @@ export async function stoppedBeforeBoot(engine, boot, service) {
 }
 
 /**
- * Who ended a container that has exit code 137. Every stop and kill through Docker's API leaves a `kill` event with its signal; an end
- * by the kernel leaves none.
- * @typedef {{ kind: 'asked', signals: string[] } | { kind: 'nobody' } | { kind: 'unknown', reason: string }} EndedBy
- * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', evidence: string } | { kind: 'asked', service: string, signals: string[] }
+ * Who ended a container that has exit code 137, which is signal 9. Every signal through Docker's API leaves a `kill` event, also one
+ * that ends nothing (HUP for a reload), so only one with signal 9 explains the end: `docker kill` leaves it, and so does `docker stop`
+ * when its time is over. An end by the kernel leaves none. Docker writes the signal as a number, however it was asked for.
+ * @typedef {{ kind: 'asked' } | { kind: 'nobody' } | { kind: 'unknown', reason: string }} EndedBy
+ * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', evidence: string } | { kind: 'asked', service: string }
  *   | { kind: 'unknown', service: string, reason: string }} KilledContainer
  */
 const EVENT_FORMAT = '{{.Actor.ID}} {{.Action}} {{index .Actor.Attributes "signal"}}'
 
 /**
  * Docker keeps only its newest events (256, of all containers together, and each run of a health check makes three), and none from
- * before its own last start. So that there is no `kill` event says something only when the start of that run is still among them.
+ * before its own last start. So that there is no such `kill` event says something only when the start of that run is still among them.
  * @param {LabEngine} engine @param {string[]} ids in full @returns {Promise<(id: string) => EndedBy>}
  */
 async function endedBy(engine, ids) {
@@ -346,8 +347,7 @@ async function endedBy(engine, ids) {
     const died = own.findLastIndex(([, action]) => action === 'die')
     const run = own.slice(0, Math.max(died, 0))
     const started = run.findLastIndex(([, action]) => action === 'start')
-    const signals = run.slice(started + 1).filter(([, action]) => action === 'kill').map(([, , signal]) => signal)
-    if (signals.length > 0) return { kind: 'asked', signals }
+    if (run.slice(started + 1).some(([, action, signal]) => action === 'kill' && signal === '9')) return { kind: 'asked' }
     return started === -1 ? { kind: 'unknown', reason: 'Docker no longer has the events of that time' } : { kind: 'nobody' }
   }
 }
@@ -548,8 +548,7 @@ export async function diagnoseOutOfMemory(engine, { what, texts, boot, host }) {
     case 'out_of_memory':
       return outOfMemory(killed.evidence)
     case 'asked': {
-      const signals = `signal ${killed.signals.join(', then ')}`
-      const note = `${killed.service} has exit code 137 because Docker was asked to end it (${signals}), which says nothing about ` +
+      const note = `${killed.service} has exit code 137 because Docker was asked to end it (signal 9), which says nothing about ` +
         `memory. If nothing else failed, ${BOOT_AGAIN}.`
       return { kind: 'killed', note }
     }

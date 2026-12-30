@@ -272,7 +272,7 @@ async function surveyForkIsolation(
       'the primary runs in the network of another container',
     )
   const { peers, refused } = bridgePeersOf(stack, servers)
-  const lost = [...refused, ...lostServicesOf(stack)]
+  const lost = [...refused, ...lostServicesOf(stack, externalBridgePeerIds)]
   return lost.length === 0
     ? { kind: 'admitted', peers, stack }
     : unsettled('fork_peers_unattested', `its bridges cannot carry ${lost.join(', ')}`)

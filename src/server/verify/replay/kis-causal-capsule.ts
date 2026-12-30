@@ -35,6 +35,7 @@ import {
 } from './kis-causal-capsule-upcast.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isJwtWireCarrier, isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
+import { refusalControlsOf } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
 import { isCredentialStanding } from './kis-causal-standing.ts'
@@ -765,13 +766,21 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         [c.control.outsiderRead],
         [c.control.anonRead],
       )
-    case 'exported_artifact_read':
+    case 'exported_artifact_read': {
+      const refusals = refusalControlsOf(c.probeCustody)
       return claims(
         c.probe,
         c.plant,
-        [c.outsiderSourceDenied, c.outsiderExportDenied],
-        [c.anonPlantDenied, c.anonExportDenied, c.anonSourceDenied, c.anonSourceDeniedAfter],
+        refusals === null ? [] : [refusals.outsiderSourceDenied, refusals.outsiderExportDenied],
+        [
+          c.anonPlantDenied,
+          c.anonExportDenied,
+          c.anonSourceDenied,
+          c.anonSourceDeniedAfter,
+          ...(c.probeCustody.kind === 'outsider_tenant' ? [c.probeCustody.anonProbeDenied] : []),
+        ],
       )
+    }
     default:
       return assertNever(c)
   }

@@ -37,6 +37,7 @@ import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prov
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const TENANT = { owner: 'tenant-a', outsider: 'tenant-b' } as const
 type Who = keyof typeof TENANT
@@ -377,6 +378,7 @@ describe('a verdict retires its own proof family only', () => {
     const s = surface(t)
     s.register(OP)
     s.send('/items/7')
+    declareClosedSchema(s.ledger, A, 'GET /items/7')
     assert.deepEqual(s.partlyJudged(), [])
     s.reject('/items/7', 'xss_stored')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')

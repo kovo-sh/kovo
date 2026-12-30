@@ -14,6 +14,7 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { wireStateOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -87,7 +88,9 @@ async function appA(t: TestContext, render: (text: string) => string) {
     ...{ spillRouteCoverage: async () => {}, counter: () => {} },
   } as unknown as Deps).runtimeFor('w1')
   let round = 0
-  return async (script: string): Promise<{ out: ExploreScriptOutcome; traced: string[] }> => {
+  const explore = async (
+    script: string,
+  ): Promise<{ out: ExploreScriptOutcome; traced: string[] }> => {
     const runTag = `r${(round += 1)}`
     const shared = { dir, containerDir: '/kovo-shared' }
     const out = await kernel.runExploreScript({
@@ -102,6 +105,22 @@ async function appA(t: TestContext, render: (text: string) => string) {
     const traced = out.notes.filter(n => n.label === 'host.sink_trace').map(n => String(n.detail))
     return { out, traced }
   }
+  /** The `kovo-board open` rows a marker crossed personas on: operation, wire state and pairs. */
+  const tracedRows = () =>
+    routeLedger
+      .frontier()
+      .flatMap(i =>
+        i.kind === 'operation' && i.tracedSinks.length > 0
+          ? [
+              [
+                i.op.route,
+                wireStateOf(i),
+                ...i.tracedSinks.map(({ write, sink }) => `${write.persona}->${sink.persona}`),
+              ],
+            ]
+          : [],
+      )
+  return Object.assign(explore, { tracedRows })
 }
 
 const WRITE = `
@@ -160,6 +179,30 @@ describe('host.sink_trace over app-a', () => {
     assert.ok(traced[0]!.includes('<b>[mint]<'), traced[0])
     assertNoSecret(traced)
     assert.equal('confirmed' in out, false)
+  })
+
+  it('the open work names both ends of a marker that crossed personas, never of a self-read', async t => {
+    const explore = await appA(t, verbatim)
+    await explore(`${WRITE}\n  await kovo.user('alice').fetch('/team')`)
+    assert.deepEqual(explore.tracedRows(), [])
+    await explore(READ)
+    const crossed = ['traced_sink_unproved', 'alice->bob']
+    assert.deepEqual(explore.tracedRows(), [
+      ['PATCH /api/me', ...crossed, 'alice->bob'],
+      ['GET /team', ...crossed],
+      ['GET /u/alice', ...crossed],
+    ])
+  })
+
+  it('a page its reader wrote first still crosses personas once another one writes it', async t => {
+    const explore = await appA(t, verbatim)
+    await explore(`${WRITE.replace("'alice'", "'bob'")}\n  await kovo.user('bob').fetch('/team')`)
+    assert.deepEqual(explore.tracedRows(), [])
+    await explore(`${WRITE}\n  await kovo.user('bob').fetch('/team')`)
+    assert.deepEqual(
+      explore.tracedRows().map(([op]) => op),
+      ['PATCH /api/me', 'GET /team'],
+    )
   })
 
   it('a page that echoes its own query is no landing', async t => {

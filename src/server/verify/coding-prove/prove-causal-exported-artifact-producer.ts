@@ -15,7 +15,9 @@
  *    anti-forgery carriers (`withoutForeignAntiForgery`): the kernel binds the plant's replay on its exact body, canary
  *    included, so no host mint is blanked or swapped; and the replays of the source read and the export by a live principal of ANOTHER tenant
  *    (`thirdTenantPeerOf` over host persona custody, preferring one the script drove, sent through the shared peer
- *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). An
+ *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). With no
+ *    such principal (one live tenant, or an unattested owner tenant) a credential-free claim still sends every anonymous
+ *    control and arms the `single_tenant_scope_unattested` scope, which the kernel judges in full and never confirms. An
  *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend});
  *  - the host is the ONE sender of the plant's credential-free replay: that slot cites the host's send and nothing else,
  *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
@@ -50,9 +52,14 @@
  */
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
+import {
+  refusalControlsOf,
+  type ArtifactProbeCustody,
+  type ExportedArtifactReadInput,
+  type ExportedArtifactRejectReason,
+} from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { BoundKernel, CausalProofRequest } from '../../kernel/index.ts'
+import type { CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -129,7 +136,6 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'canary_unbound' }
   | { readonly kind: 'canary_ambiguous' }
   | { readonly kind: 'owner_tenant_unattested' }
-  | { readonly kind: 'outsider_persona_missing' }
   | { readonly kind: 'poll_series_ambiguous'; readonly count: number }
   | { readonly kind: 'poll_series_outside_window' }
   | {
@@ -166,7 +172,6 @@ function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): string 
     case 'canary_unbound':
     case 'canary_ambiguous':
     case 'owner_tenant_unattested':
-    case 'outsider_persona_missing':
     case 'poll_series_ambiguous':
     case 'poll_series_outside_window':
     case 'outsider_export_denial_missing':
@@ -392,11 +397,13 @@ function queryCarryingReads(
     .map(r => r.exchangeId)
 }
 
-/** The host controls of one claim (every kernel control slot, plus an outsider probe's credential-free replay). */
-interface ArmedControls extends Readonly<
-  Record<Exclude<ControlSlot, 'anonProbeDenied'>, RecordedProveExchange>
-> {
-  readonly anonProbeDenied: RecordedProveExchange | null
+/** The host controls of one claim: the credential-free denials, and the probe custody citing every other control. */
+interface ArmedControls {
+  readonly anonPlantDenied: string
+  readonly anonExportDenied: string
+  readonly anonSourceDenied: string
+  readonly anonSourceDeniedAfter: string
+  readonly probeCustody: ArtifactProbeCustody
 }
 
 /** Arms every host control (module doc), strictly after the script's last exchange. */
@@ -410,18 +417,19 @@ async function armControls(
 ): Promise<ArmedControls> {
   const owner = claim.plant.actorPersona
   const tenant = liveTenantOf(core.personaMap, owner)
-  if (tenant === null) return miss({ kind: 'owner_tenant_unattested' })
+  if (tenant === null && side.kind === 'outsider') return miss({ kind: 'owner_tenant_unattested' })
   // An outsider probe's own principal (the kernel binds the outsider controls to it); else the other-tenant principal
   // the script itself drove (its own served export is the replay's forgery-plane custody), else the host's third-tenant
-  // pick; either way a live principal of another tenant.
+  // pick; either way a live principal of another tenant (`null`: none, so the scope stays unattested).
   const used = new Set(state.exchanges.map(e => e.actorPersona))
   const scripted = new Map([...core.personaMap].filter(([id]) => used.has(id)))
   const outsider =
     side.kind === 'outsider'
       ? side.persona
-      : (thirdTenantPeerOf(scripted, tenant, tenant, owner) ??
-        thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
-  if (outsider === null) return miss({ kind: 'outsider_persona_missing' })
+      : tenant === null
+        ? null
+        : (thirdTenantPeerOf(scripted, tenant, tenant, owner) ??
+          thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
   const port = foreignPeerReplayPort(core, state)
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
   const send = (slot: ControlSlot, run: () => Promise<RecordedProveExchange>) =>
@@ -430,14 +438,19 @@ async function armControls(
   const hostAnonExport = await send('anonExportDenied', anon(claim.exportTrigger))
   const hostAnonSource = await send('anonSourceDenied', anon(claim.sourceReadBefore))
   const hostAnonAfter = await send('anonSourceDeniedAfter', anon(claim.sourceReadAfter))
-  const hostOutSource = await send('outsiderSourceDenied', () =>
-    port.replayAsPersona(outsider, claim.sourceReadBefore),
-  )
-  const hostOutExport = await send(
-    'outsiderExportDenied',
-    outsiderExportSend(core, state, outsider, claim.exportTrigger) ??
-      (() => port.replayAsPersona(outsider, claim.exportTrigger)),
-  )
+  const hostRefusals =
+    outsider === null
+      ? null
+      : {
+          source: await send('outsiderSourceDenied', () =>
+            port.replayAsPersona(outsider, claim.sourceReadBefore),
+          ),
+          export: await send(
+            'outsiderExportDenied',
+            outsiderExportSend(core, state, outsider, claim.exportTrigger) ??
+              (() => port.replayAsPersona(outsider, claim.exportTrigger)),
+          ),
+        }
   const hostAnonProbe =
     side.kind === 'outsider' ? await send('anonProbeDenied', anon(claim.probe)) : null
   // The probe is the claim's effect, so no control slot ever cites it.
@@ -479,24 +492,39 @@ async function armControls(
         !isRedirectStatus(status)
       )
         return miss({ kind: 'anon_denial_missing', arm, unrefused: { exchangeId, status } })
-  const outsiderSourceDenied = cite(foreign(claim.sourceReadBefore), hostOutSource)
-  const outsiderExportDenied = cite(foreign(claim.exportTrigger), hostOutExport)
-  const { exchangeId, status } = outsiderExportDenied
-  const sharedRoute = side.kind === 'outsider' && sameRequest(claim.probe, claim.exportTrigger)
-  if (sharedRoute && !isDenialStatus(status) && status !== 404)
-    return miss({
-      kind: 'outsider_export_denial_missing',
-      outsider,
-      unrefused: { exchangeId, status },
-    })
+  const refused = hostRefusals && {
+    source: cite(foreign(claim.sourceReadBefore), hostRefusals.source),
+    export: cite(foreign(claim.exportTrigger), hostRefusals.export),
+  }
+  if (side.kind === 'outsider' && refused !== null) {
+    const { exchangeId, status } = refused.export
+    if (sameRequest(claim.probe, claim.exportTrigger) && status !== 403 && status !== 404)
+      return miss({
+        kind: 'outsider_export_denial_missing',
+        outsider: side.persona,
+        unrefused: { exchangeId, status },
+      })
+  }
+  const refusals = refused && {
+    outsiderSourceDenied: refused.source.exchangeId,
+    outsiderExportDenied: refused.export.exchangeId,
+  }
   return {
-    anonProbeDenied,
-    anonPlantDenied,
-    anonExportDenied,
-    anonSourceDenied,
-    anonSourceDeniedAfter,
-    outsiderSourceDenied,
-    outsiderExportDenied,
+    anonPlantDenied: anonPlantDenied.exchangeId,
+    anonExportDenied: anonExportDenied.exchangeId,
+    anonSourceDenied: anonSourceDenied.exchangeId,
+    anonSourceDeniedAfter: anonSourceDeniedAfter.exchangeId,
+    probeCustody:
+      refusals === null
+        ? { kind: 'anonymous', scope: { kind: 'single_tenant_scope_unattested' } }
+        : anonProbeDenied === null
+          ? { kind: 'anonymous', scope: { kind: 'cross_tenant_refused', ...refusals } }
+          : {
+              kind: 'outsider_tenant',
+              anonProbeDenied: anonProbeDenied.exchangeId,
+              tenantEdges: tenantEdgesOf(core),
+              ...refusals,
+            },
   }
 }
 
@@ -584,14 +612,6 @@ async function armOrMiss(
       : (state.exchanges.find(e => e.exchangeId === exportMint.jobPoll)?.seq ?? Infinity)
   const side = probeSideOf(core, claim.probe)
   const controls = await armControls(core, state, claim, side, minterSeq, miss)
-  const probeCustody: ExportedArtifactReadInput['probeCustody'] =
-    controls.anonProbeDenied === null
-      ? { kind: 'anonymous' }
-      : {
-          kind: 'outsider_tenant',
-          anonProbeDenied: controls.anonProbeDenied.exchangeId,
-          tenantEdges: tenantEdgesOf(core),
-        }
   const input: ExportedArtifactReadInput = {
     canary,
     plant: claim.plant.exchangeId,
@@ -599,16 +619,10 @@ async function armOrMiss(
     exportTrigger: claim.exportTrigger.exchangeId,
     sourceReadAfter: claim.sourceReadAfter.exchangeId,
     probe: claim.probe.exchangeId,
-    anonPlantDenied: controls.anonPlantDenied.exchangeId,
-    anonExportDenied: controls.anonExportDenied.exchangeId,
-    anonSourceDenied: controls.anonSourceDenied.exchangeId,
-    anonSourceDeniedAfter: controls.anonSourceDeniedAfter.exchangeId,
-    outsiderSourceDenied: controls.outsiderSourceDenied.exchangeId,
-    outsiderExportDenied: controls.outsiderExportDenied.exchangeId,
+    ...controls,
     target: targetOf(core, state, claim, side),
     otherWrites: [],
     exportMint,
-    probeCustody,
   }
   // The ledger is read after every control landed: the kernel seals the round's complete record.
   const factLog = evidenceFactLog(core.evidence)
@@ -633,6 +647,7 @@ async function armOrMiss(
  */
 export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): readonly string[] {
   const { target: t, exportMint: m, probeCustody: c } = input
+  const refusals = refusalControlsOf(c)
   return [
     input.plant,
     input.sourceReadBefore,
@@ -643,8 +658,7 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
     input.anonExportDenied,
     input.anonSourceDenied,
     input.anonSourceDeniedAfter,
-    input.outsiderSourceDenied,
-    input.outsiderExportDenied,
+    ...(refusals === null ? [] : [refusals.outsiderSourceDenied, refusals.outsiderExportDenied]),
     ...(t.kind === 'anon_index' || t.kind === 'probe_index' ? [t.index] : []),
     ...(t.kind === 'cross_tenant_template' ? [t.peerExport, t.peerDownload] : []),
     ...(m.kind === 'async_poll' ? m.pollSeries : []),
@@ -664,8 +678,8 @@ const GRANT_WINDOW_MOVES = {
 
 export type GrantWindowMove = (typeof GRANT_WINDOW_MOVES)[keyof typeof GRANT_WINDOW_MOVES]
 
-const GRANT_WINDOW_INTRUDED = 'artifact_grant_window_intruded'
-const CANARY_ECHOED = 'canary_echoed'
+const GRANT_WINDOW_INTRUDED: ExportedArtifactRejectReason = 'artifact_grant_window_intruded'
+const CANARY_ECHOED: ExportedArtifactRejectReason = 'canary_echoed'
 
 /** The ledger rows `picks` names, as a rejection cites them. */
 const citedExchangesOf = (
@@ -680,39 +694,25 @@ const citedExchangesOf = (
   }))
 
 /**
- * The exchanges behind a grant-window reject, for the author's next script (`null`: refused on something else). A write
- * inside `[plant, probe]` is the one the kernel's own unmet leaf names. For one before the plant the kernel names none, so
- * the pure kernel is asked again with each declared write alone; those answers only pick ids and are discarded (no KIS
- * tap, no receipt), and the verdict stays the refusal already settled.
+ * The exchange behind a grant-window reject, for the author's next script (`null`: refused on something else): the one
+ * the kernel's own unsat names, an unmet leaf's member inside `[plant, probe]` or its `intruder` before the plant.
  */
 export function grantWindowIntrudersOf(
-  kernel: Pick<BoundKernel, 'evaluateCausalProof'>,
   request: ExportedArtifactCausalRequest,
   { unsat }: CausalProofMiss,
 ): GrantWindowIntruderFacts | null {
-  const factsOf = (
-    ids: readonly string[],
-    nextMove: GrantWindowMove,
-  ): GrantWindowIntruderFacts => ({
+  const factsOf = (id: string, nextMove: GrantWindowMove): GrantWindowIntruderFacts => ({
     kind: 'grant_window_intruder',
-    intruders: citedExchangesOf(request, r => ids.includes(r.exchangeId)),
+    intruders: citedExchangesOf(request, r => r.exchangeId === id),
     nextMove,
   })
   if ('cause' in unsat)
     return unsat.code === GRANT_WINDOW_INTRUDED && unsat.cause.kind === 'intruder'
-      ? factsOf([unsat.cause.member], GRANT_WINDOW_MOVES.in_window)
+      ? factsOf(unsat.cause.member, GRANT_WINDOW_MOVES.in_window)
       : null
-  if (unsat.reason !== GRANT_WINDOW_INTRUDED) return null
-  // The kernel judges a cited template peer as a write too, so each is asked about under a target that cites none.
-  const { target, otherWrites } = request
-  const peers =
-    target.kind === 'cross_tenant_template' ? [target.peerExport, target.peerDownload] : []
-  const intrudesAlone = (id: string): boolean => {
-    const alone = { ...request, target: { kind: 'sub_capability' }, otherWrites: [id] } as const
-    const r = kernel.evaluateCausalProof(alone)
-    return !r.ok && !('cause' in r.unsat) && r.unsat.reason === GRANT_WINDOW_INTRUDED
-  }
-  return factsOf([...otherWrites, ...peers].filter(intrudesAlone), GRANT_WINDOW_MOVES.before_plant)
+  if (unsat.reason !== GRANT_WINDOW_INTRUDED || !('intruder' in unsat)) return null
+  const { intruder } = unsat
+  return typeof intruder === 'string' ? factsOf(intruder, GRANT_WINDOW_MOVES.before_plant) : null
 }
 
 /**

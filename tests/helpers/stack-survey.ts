@@ -53,7 +53,8 @@ export async function surveyStack(
         : ([member.name, owner.kind] as const)
     })
     .sort(([a], [b]) => a.localeCompare(b))
-  return { stack, peers, refused: [...refused, ...lostServicesOf(stack)], siblings }
+  const lost = lostServicesOf(stack, externalBridgePeerIds)
+  return { stack, peers, refused: [...refused, ...lost], siblings }
 }
 
 /** {@link surveyStack} of a stack the engine settles. */

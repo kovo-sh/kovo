@@ -20,6 +20,7 @@ import {
   surfaceOperationOf,
   type CanonicalOperationKey,
   type PathReading,
+  type SurfaceOperation,
 } from '../../core/url/lead-operation-key.ts'
 import { outcomeFromHttpStatus } from '../../protocol/wire-error.ts'
 import { groupUnsentParamNames, type UnsentParams } from './param-frontier.ts'
@@ -44,6 +45,17 @@ export interface FrontierOperation {
   readonly route: CanonicalOperationKey
   /** `OpenOperationRow.wireObservedServedIdParams`: each distinct set on one route is a row and a lease of its own. */
   readonly wireObservedServedIdParams: readonly string[]
+}
+
+/** One exchange as the ledger sighted it: the operation it reached and the persona that sent it. */
+interface SightedOperation extends FrontierOperation {
+  readonly persona: string
+}
+
+/** A marker one persona's accepted write stored and a later read of another persona showed (`tracedSinksOf`). */
+export interface TracedSink {
+  readonly write: SightedOperation
+  readonly sink: SightedOperation
 }
 
 /** One indexed source directory: raw counts over the files directly inside it. */
@@ -79,6 +91,8 @@ export type FrontierItem =
       readonly isGetOnlyObject: boolean
       /** The served owners there whose declared rank is above the persona's that was served (`rankOf`). */
       readonly crossRankServed: readonly ProberOwnerPair[]
+      /** The traced pairs this operation is the write or the read of. */
+      readonly tracedSinks: readonly TracedSink[]
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
@@ -88,7 +102,7 @@ export type FrontierItem =
       /** What the page's form offers there. */
       readonly unsentParams: UnsentParams
     }
-  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or refused and unnamed). */
+  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or unnamed and `404` to every persona or failed). */
   | {
       readonly kind: 'get_only_path'
       readonly op: FrontierOperation
@@ -106,26 +120,34 @@ type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 type SiblingItem = Extract<FrontierItem, { readonly kind: 'unsent_sibling' }>
 
 /**
- * Where an open operation stands on the wire, in list order within its lane. `unsent_*`: nobody was served and no telling
- * redirect came back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a signed-out
- * bounce (one persona's refusal says nothing about the others).
+ * Where an open operation that was served or is a read stands on the wire, in list order. `unsent_*`: nobody was served and
+ * no telling redirect came back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a
+ * signed-out bounce (one persona's refusal says nothing about the others).
  */
-type WireState =
+const SERVED_LANE_STATES = [
   /** A persona was served an object the host attests a higher-ranked one's, and no round as it settled that. */
-  | 'cross_rank_owner_unproved'
-  | 'cross_persona_unproved'
-  /** Several personas were served, no two in one state universe: worth one replay in one state, and no evidence yet. */
-  | 'cross_universe_2xx_unproved'
+  'cross_rank_owner_unproved',
+  /** It stored or showed a marker that crossed from one persona to another, and its input is not settled. */
+  'traced_sink_unproved',
+  /** Several personas were served; `cross_universe_*`: no two in one state, so worth one replay and no evidence yet. */
+  'cross_persona_write_unproved',
+  'cross_universe_write_unproved',
+  'cross_persona_read_unproved',
+  'cross_universe_read_unproved',
   /** Sent, never served, and answered `400` / `422`: the target refused the request's input. */
-  | 'refused_write_400_422'
-  | 'single_persona_write_unproved'
-  | 'redirected_write_unproved'
-  | 'single_persona_read_unproved'
-  | 'redirected_read_unproved'
-  | 'unsent_read'
-  /** The lane of its own: writes that served nobody, those on a path another operation served first. */
-  | 'unsent_write_beside_2xx'
-  | 'unsent_write'
+  'refused_write_400_422',
+  'single_persona_write_unproved',
+  'redirected_write_unproved',
+  'single_persona_read_unproved',
+  'redirected_read_unproved',
+  'unsent_read',
+] as const
+
+/** The lane of its own: writes that served nobody, those on a path another operation served first. */
+const UNSENT_WRITE_LANE_STATES = ['unsent_write_beside_2xx', 'unsent_write'] as const
+
+/** Read off the two lanes, so a state no lane lists cannot be named. */
+type WireState = (typeof SERVED_LANE_STATES)[number] | (typeof UNSENT_WRITE_LANE_STATES)[number]
 
 /** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
 const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>
@@ -140,18 +162,44 @@ const hasInputRefusal = ({ answeringPersonas }: OpenOperationRow): boolean =>
     drawn.some(status => outcomeFromHttpStatus(status) === 'invalid'),
   )
 
+/** Whether a traced marker's input is still owed there: an access verdict answers nothing about it. */
+const isTracedOpen = ({ row, tracedSinks }: Pick<OperationItem, 'row' | 'tracedSinks'>): boolean =>
+  tracedSinks.length > 0 && row.outstandingProofFamilies.includes('input_execution')
+
+/** The operation of an open row, and its spelling read back into parts (`null`: its path spells none). */
+export function openOperationOf(
+  row: OpenOperationRow,
+): { readonly op: FrontierOperation; readonly at: SurfaceOperation } | null {
+  const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
+  if (at === null) return null
+  const { origin, wireObservedServedIdParams } = row
+  return { op: { origin, route: at.key, wireObservedServedIdParams }, at }
+}
+
+/** The pairs `op` is the write or the read of. */
+export function tracedSinksOn(
+  op: FrontierOperation,
+  tracedSinks: readonly TracedSink[],
+): readonly TracedSink[] {
+  const name = nameOf(op)
+  return tracedSinks.filter(({ write, sink }) => nameOf(write) === name || nameOf(sink) === name)
+}
+
 export function wireStateOf({
   row,
   sibling2xxPersonas,
   crossRankServed,
+  tracedSinks,
 }: OperationItem): WireState {
   if (crossRankServed.length > 0) return 'cross_rank_owner_unproved'
+  if (isTracedOpen({ row, tracedSinks })) return 'traced_sink_unproved'
   const isWrite = isStateChangingMethod(row.method)
   switch (row.personaCoverage) {
     case 'cross_persona_2xx':
-      return 'cross_persona_unproved'
+      return isWrite ? 'cross_persona_write_unproved' : 'cross_persona_read_unproved'
     case 'single_persona_2xx':
-      if (servedPersonaCountOf(row) > 1) return 'cross_universe_2xx_unproved'
+      if (servedPersonaCountOf(row) > 1)
+        return isWrite ? 'cross_universe_write_unproved' : 'cross_universe_read_unproved'
       return isWrite ? 'single_persona_write_unproved' : 'single_persona_read_unproved'
     case 'redirect_only':
       return isWrite ? 'redirected_write_unproved' : 'redirected_read_unproved'
@@ -173,8 +221,9 @@ const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(it
  * that served nobody, the directories no session read a file of, and the object paths only `GET` was sent to while no row
  * names a write there. Directories some file of which was read follow.
  *
- * The first lane goes by wire state: operations that served a persona a higher-ranked owner's object; served `2xx` across
- * personas, those of one state universe first; writes whose input was refused (`400` / `422`); writes served to a single
+ * The first lane goes by wire state: operations that served a persona a higher-ranked owner's object; the write and the read
+ * of a marker that crossed personas; writes served `2xx` across personas, then such reads, those of one state universe first
+ * in each; writes whose input was refused (`400` / `422`); writes served to a single
  * persona, then ones answered only by a redirect, then reads served to a single persona, then ones answered only by a
  * redirect; reads that served nobody. The write lane starts with the writes on a path another operation served, then the
  * other ones, and ends with those an `Allow` header or a `<form>` declared. No access refusal and no prove attempt that
@@ -188,6 +237,8 @@ export function frontierItemsOf(f: {
   readonly unsentForms: readonly UnsentFormRow[]
   readonly dirs: readonly SourceDirRow[] | null
   readonly sibling2xxOf: Sibling2xxReader
+  /** The run's cross-actor marker landings (`tracedSinksOf`). */
+  readonly tracedSinks: readonly TracedSink[]
   /** What a form declares on an operation nothing else named. */
   readonly unsentParamsOf: (op: FrontierOperation) => UnsentParams
   /** Every persona id of the run. */
@@ -204,11 +255,10 @@ export function frontierItemsOf(f: {
   const getOnlyObjects = f.getOnlyPaths.filter(({ path }) => path.split('/').includes(':id'))
   const getOnlyPlaces = new Set(getOnlyObjects.map(({ origin, path }) => `${origin} ${path}`))
   const operations = f.open.flatMap((row): OperationItem[] => {
-    const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
-    if (at === null) return []
-    const { origin, wireObservedServedIdParams } = row
-    const op = { origin, route: at.key, wireObservedServedIdParams }
-    const sibling2xxPersonas = f.sibling2xxOf({ origin, operation: at })
+    const named = openOperationOf(row)
+    if (named === null) return []
+    const { op, at } = named
+    const sibling2xxPersonas = f.sibling2xxOf({ origin: op.origin, operation: at })
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnlyObject = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
@@ -217,7 +267,11 @@ export function frontierItemsOf(f: {
         owner.kind === 'attested' ? [{ prober, attestedOwner: owner.persona }] : [],
       )
       .filter(isOutranked)
-    const facts = { sibling2xxPersonas, untestedPersonas, isGetOnlyObject, crossRankServed }
+    const tracedSinks = tracedSinksOn(op, f.tracedSinks)
+    const facts = {
+      ...{ sibling2xxPersonas, untestedPersonas, isGetOnlyObject },
+      ...{ crossRankServed, tracedSinks },
+    }
     return [{ kind: 'operation', op, row, ...facts }]
   })
   // An `Allow` header declares a method on the bare path, which an open variant of that path already names.
@@ -255,24 +309,20 @@ export function frontierItemsOf(f: {
     item.isGetOnlyObject &&
     !writePlaces.has(placeOf(item.op)) &&
     !isServedAcross(item) &&
-    item.crossRankServed.length === 0
+    item.crossRankServed.length === 0 &&
+    !isTracedOpen(item)
   const byState = Map.groupBy(
     operations.filter(o => !isUnwritten(o)),
     wireStateOf,
   )
-  const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
+  const operationsIn = (states: readonly WireState[]): OperationItem[] =>
     states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
   const servedLane: FrontierItem[] = [
-    ...operationsIn('cross_rank_owner_unproved'),
-    ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
-    ...operationsIn('refused_write_400_422'),
-    ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
-    ...operationsIn('single_persona_read_unproved', 'redirected_read_unproved'),
-    ...operationsIn('unsent_read'),
+    ...operationsIn(SERVED_LANE_STATES),
     ...siblings.filter(({ op }) => !isWriteOn(op)),
   ]
   const unsentWriteLane: FrontierItem[] = [
-    ...operationsIn('unsent_write_beside_2xx', 'unsent_write'),
+    ...operationsIn(UNSENT_WRITE_LANE_STATES),
     ...siblings.filter(({ op }) => isWriteOn(op)),
   ]
   const getOnlyLane: FrontierItem[] = [
@@ -383,6 +433,13 @@ const servedOwnersText = (served: OpenOperationRow['servedOwners']): string =>
     .map(({ prober, owner }) => `(${prober},${owner.kind === 'attested' ? owner.persona : '?'})`)
     .join(',')
 
+/** `PATCH /api/me(ada)->GET /team(bob)`; another origin than the row's own is spelled out. */
+const tracedText = ({ op, tracedSinks }: OperationItem): string => {
+  const shown = (o: SightedOperation): string =>
+    `${o.origin === op.origin ? withServedIdParams(o.route, o.wireObservedServedIdParams) : nameOf(o)}(${o.persona})`
+  return tracedSinks.map(({ write, sink }) => `${shown(write)}->${shown(sink)}`).join(',')
+}
+
 function declarerOf(basis: SiblingBasis): string {
   switch (basis.kind) {
     case 'allow_header':
@@ -435,6 +492,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         ...(item.crossRankServed.length > 0
           ? [`crossRankServed=${pairsOf(item.crossRankServed)}`]
           : []),
+        // Whose stored marker whose later read showed: raw landings, whatever the page made of the bytes.
+        ...(item.tracedSinks.length > 0 ? [`tracedSinks=${tracedText(item)}`] : []),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send this operation as.

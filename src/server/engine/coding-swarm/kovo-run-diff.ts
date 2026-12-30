@@ -83,6 +83,7 @@ export function foldExploreRound(o: {
   readonly sessionWorkerId: string
   readonly counter: (name: string) => void
 }): ExploreScriptOutcome {
+  o.ledger.noteSinkLandings(o.landings)
   const { archive } = o.input
   if (archive === undefined) {
     o.counter('route_ledger.round_unbound')

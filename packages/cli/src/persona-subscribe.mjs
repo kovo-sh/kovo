@@ -13,7 +13,7 @@
 // (`docker exec`, the request on stdin), so its key is never an argument, and no key or webhook secret is printed.
 import { randomUUID } from 'node:crypto'
 import { redactText } from './fix-prompt.mjs'
-import { labEngine } from './lab-boot.mjs'
+import { labEngine } from './lab-engine.mjs'
 import { runningEmulate } from './lab-emulate.mjs'
 import { labSecretsToHide } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'

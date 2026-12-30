@@ -2,7 +2,7 @@
  * Which pages a render sweep opens after a planting write, and what its silent renders may say (`layer: verify`).
  *
  * Targets are read from the whole run, not the proof round alone: pages where the tracer saw an earlier send of the same
- * operation land, the round's own reads, the document the write created, then every other HTML page the viewer loaded.
+ * operation land (for a JSON answer, the page whose script fetched it), the round's own reads, the document the write created, then every other HTML page the viewer loaded.
  * They are navigation targets only, never evidence: the sweep renders each again in the round's own state universe, so a
  * page first read on another lab fork proves nothing here. No count limits the list; the round deadline ends the sweep.
  */
@@ -30,8 +30,13 @@ export type RenderPlanWrite =
 export interface RunRenderPlan {
   /** Traced landings, round reads, the write's created document and parent collection, then the viewer's other pages. */
   readonly urls: readonly string[]
-  /** The traced and round pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits. */
+  /** The traced, round and run pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits. */
   readonly twinUrls: readonly string[]
+  /**
+   * The `twinUrls` whose twin may also stand in for another record of the same page template: the traced and round ones.
+   * A page the run merely loaded may show an earlier round's payload, so its twin speaks for its own URL alone.
+   */
+  readonly standInUrls: readonly string[]
   /** The parent collection when nothing but the write's path names it: it may not exist, so its 404 says nothing. */
   readonly guessedUrls: readonly string[]
   /** How many of `urls` only the run's log names. */
@@ -103,13 +108,33 @@ const isHtmlPage = (f: Readonly<HostExchangeFact>): boolean =>
   f.operation.isReadOperation &&
   hasMediaType(f.responseHeaders, 'text/html')
 
-/** Every page an earlier send of the write's operation was traced to, whoever read it. */
-const tracedUrlsOf = (log: HostFactLog, operationKey: string): string[] =>
-  markupTraceOf(log).folded.flatMap(landing => {
-    const page =
-      landing.writeOp === operationKey ? log.getExchange(landing.sinkExchangeId) : undefined
-    return page !== undefined && isHtmlPage(page) ? [urlOf(page)] : []
+/** The same-origin page a script's data read names as its `Referer` (`null`: none sent, or another origin's). */
+function refererPageOf(read: Readonly<HostExchangeFact>): string | null {
+  const referer = headerCI(read.requestHeaders ?? {}, 'referer')
+  if (!URL.canParse(referer)) return null
+  const page = new URL(referer)
+  page.hash = ''
+  return page.origin === new URL(read.origin).origin ? page.href : null
+}
+
+/**
+ * Every page an earlier send of the write's operation was traced to, whoever read it. A landing in a JSON answer names
+ * the page that fetched it (its `Referer`), only when the run saw that URL answer as an HTML page.
+ */
+function tracedUrlsOf(log: HostFactLog, operationKey: string): string[] {
+  const sinks = markupTraceOf(log)
+    .sinks()
+    .filter(s => s.writeOp === operationKey)
+  if (sinks.length === 0) return []
+  const pages = new Set(log.orderedExchanges().filter(isHtmlPage).map(urlOf))
+  return sinks.flatMap(({ sinkExchangeId }) => {
+    const read = log.getExchange(sinkExchangeId)
+    if (read === undefined) return []
+    if (isHtmlPage(read)) return [urlOf(read)]
+    const host = refererPageOf(read)
+    return host !== null && pages.has(host) ? [host] : []
   })
+}
 
 /** The document the write's custodied created `Location` names, and its parent collection, both on the write's origin. */
 function createdUrlsOf(write: RenderPlanWrite): {
@@ -163,7 +188,8 @@ export function runRenderTargetsOf(input: {
   ])
   return {
     urls,
-    twinUrls: open([...traced, ...read]).filter(u => ownLoads.has(u)),
+    twinUrls: open([...traced, ...read, ...loaded]).filter(u => ownLoads.has(u)),
+    standInUrls: open([...traced, ...read]).filter(u => ownLoads.has(u)),
     guessedUrls: guessed.filter(u => !known.has(u)),
     fromRunLog: urls.filter(u => !ofRound.has(u)).length,
   }

@@ -8,7 +8,6 @@ import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-level
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified } from './live-verified.mjs'
 import { reproductionOf } from './report-steps.mjs'
 import { findingReproductions, getRunData, listWorkspace, resolveConnection, resolveHome, retestFinding, triageFinding } from './rpc.mjs'
-import { readState } from './stack.mjs'
 import {
   SEVERITY_RANK,
   findingDetail,
@@ -21,7 +20,7 @@ import {
   summarizeFinding,
 } from './fix-prompt.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError } from './util.mjs'
+import { CliError, readState } from './util.mjs'
 import { CLI_VERSION } from './version.mjs'
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05'])

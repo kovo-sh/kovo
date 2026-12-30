@@ -22,21 +22,29 @@ import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
+import { openOperationOf, tracedSinksOn } from './board-frontier.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { isLastWorkerSettled, type PendingWorkerEventBatch } from './root-worker-events.ts'
 import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import { openOpOf, opNamesOf, untriedWritesOf } from './unproved-operations.ts'
+import {
+  type OpenOperationRow,
+  openOpOf,
+  openServedOf,
+  opNamesOf,
+  untriedWritesOf,
+} from './unproved-operations.ts'
 
 /**
  * What is left to try, by name: the lists every `[worker events]` push closes with. Their counts, and every other raw
  * fact, are on the `[host progress]` line. Facts, never a hold.
  */
 export interface RootFrontier {
-  /** Every write answered `2xx` whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
+  /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedServedWrites: readonly string[]
   /**
-   * Every other write answered `2xx` with a family no prove round reached a verdict on, and those families:
+   * Every other such write with a family no prove round reached a verdict on, and those families:
    * `PATCH /a/:id (input_execution,header_contract)`.
    */
   readonly untriedFamilyWrites: readonly string[]
@@ -52,6 +60,12 @@ export interface RootFrontier {
   readonly unprovedRedirectOps: readonly string[]
   /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
   readonly unplacedGraphqlOps: readonly string[]
+  /**
+   * Every operation with an open family beside access control that is a read answered `2xx`, or where a prove round ran and
+   * left it open, a marker crossed personas or a declared parameter is unsent, and those families. A row stays while its
+   * access claim is settled: `GET /a (input_execution,header_contract)`.
+   */
+  readonly unprovedNonAuthzOps: readonly string[]
 }
 
 /** The live host facts behind the Root's footer and frontier (reads only). */
@@ -143,12 +157,42 @@ export function rootFooterFactsOf(
   }
 }
 
+/** The families still open on a row beside access control. */
+const nonAuthzFamiliesOf = (r: OpenOperationRow): readonly string[] =>
+  r.outstandingProofFamilies.filter(family => family !== 'authz')
+
+/** {@link RootFrontier.unprovedNonAuthzOps}. The ledger already dropped each family a verdict settled, so no code is read here. */
+function unprovedNonAuthzOf({
+  unproved,
+  tracedSinks,
+}: Pick<RouteLedgerTally, 'unproved' | 'tracedSinks'>): string[] {
+  const { open } = unproved.rows
+  const servedReads = new Set(openServedOf(open).filter(r => !isStateChangingMethod(r.method)))
+  const isTraced = (r: OpenOperationRow): boolean => {
+    const named = openOperationOf(r)
+    return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
+  }
+  const isSent = (r: OpenOperationRow): boolean => Object.keys(r.answeringPersonas).length > 0
+  const rows = open.filter(
+    r =>
+      nonAuthzFamiliesOf(r).length > 0 &&
+      (servedReads.has(r) ||
+        r.proveAttempts > 0 ||
+        isTraced(r) ||
+        (isSent(r) && r.unsentParams.names.length > 0)),
+  )
+  return opNamesOf(rows.map(r => ({ ...r, op: openOpOf(r) }))).map(
+    (name, i) => `${name} (${nonAuthzFamiliesOf(rows[i]!).join(',')})`,
+  )
+}
+
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({
   unproved,
   unreadSiblingDirs,
   siblings,
   unplacedGraphql,
+  tracedSinks,
 }: RouteLedgerTally): RootFrontier {
   const untried = untriedWritesOf(unproved.rows.open).map(r => ({ ...r, op: openOpOf(r) }))
   const isAccessUntried = (r: (typeof untried)[number]): boolean =>
@@ -169,6 +213,7 @@ export function rootFrontierOf({
     unplacedGraphqlOps: unplacedGraphql.map(
       ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
     ),
+    unprovedNonAuthzOps: unprovedNonAuthzOf({ unproved, tracedSinks }),
   }
 }
 

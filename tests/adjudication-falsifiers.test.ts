@@ -480,12 +480,13 @@ const REPLY = {
   restrictionBasis: 'same_entity_same_operation_restricted' as const,
   requirementBasis: 'executable_production_code' as const,
   addressedDenials: [],
+  acquittalGrant: { kind: 'unstated' } as const,
   missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
   citations: bothRoles(CITE),
 }
-/** The same reply as a `submit_verdict` call sends it: no refusal is offered to address. */
-const { addressedDenials: _none, ...REPLY_ARGS } = REPLY
+/** The same reply as a `submit_verdict` call sends it: no refusal is offered to address, no grant is stated. */
+const { addressedDenials: _none, acquittalGrant: _unstated, ...REPLY_ARGS } = REPLY
 const INTAKE = 'a'.repeat(40)
 
 interface Tier2Case {

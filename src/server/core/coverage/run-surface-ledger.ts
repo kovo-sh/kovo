@@ -115,6 +115,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
+    a.redirectTarget?.bounce ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])

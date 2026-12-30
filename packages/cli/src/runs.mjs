@@ -17,10 +17,9 @@ import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
-import { onboardingCommand } from './setup.mjs'
-import { readState } from './stack.mjs'
+import { onboardingCommand } from './setup-envelope.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
-import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
+import { CliError, parseIntOption, parseNumberOption, readState, table } from './util.mjs'
 
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const TERMINAL_STATUSES = Object.freeze(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])

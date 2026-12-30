@@ -242,6 +242,7 @@ const fullFacts: RootFooterFacts = {
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
     unplacedGraphql: [],
+    tracedSinks: [],
     openWork: {
       untriedWritesCount: 1,
       unsentMutatingCount: 1,
@@ -358,6 +359,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
       unsentMutatingOps: ['POST /e'],
       unprovedRedirectOps: [],
       unplacedGraphqlOps: [],
+      unprovedNonAuthzOps: [],
     },
     gapDigest: '[surface gap digest] active_children=0 open_work(untried_2xx_writes=1)',
   }

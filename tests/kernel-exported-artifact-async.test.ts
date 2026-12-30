@@ -178,6 +178,8 @@ const OUTSIDER_PROBE = {
   kind: 'outsider_tenant',
   anonProbeDenied: 'anonProbe',
   tenantEdges: [],
+  outsiderSourceDenied: 'outSource',
+  outsiderExportDenied: 'outExport',
 } as const
 
 function request(
@@ -205,12 +207,17 @@ function request(
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
     ...o,
   }
 }

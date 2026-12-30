@@ -22,7 +22,7 @@ import type {
   UnprovedOperationRow,
   UnprovedTally,
 } from './unproved-operations.ts'
-import type { SourceDirRow } from './board-frontier.ts'
+import type { SourceDirRow, TracedSink } from './board-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type {
   GetOnlyPathRow,
@@ -109,19 +109,19 @@ export interface UnreadSiblingDir {
  * several inputs: a verdict there speaks for the one it probed.
  */
 export interface SurfaceWorkCounts {
-  /** Writes answered `2xx` whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
+  /** Writes answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedWritesCount: number
   /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingCount: number
-  /** Every write answered `2xx` whose access claim is still open, the untried ones included. */
+  /** Every write answered `2xx` whose access claim is still open, the untried ones so answered included. */
   readonly unsettledWritesCount: number
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedReadsCount: number
   /** Operations answered by a redirect and never `2xx` whose access claim is still open. */
   readonly unprovedRedirectsCount: number
-  /** Every operation answered `2xx` with an input no prove settled, whether or not its access claim is. */
+  /** Every operation of `openActedOf` with an input no prove settled, whether or not its access claim is. */
   readonly unprovedInputExecutionCount: number
-  /** Every operation answered `2xx` whose response headers no prove settled, whether or not its access claim is. */
+  /** Every operation answered `2xx`, or only by a redirect, whose response headers no prove settled, whether or not its access claim is. */
   readonly unprovedHeaderContractCount: number
   /** The writes among each of the two on which no prove round of that family reached a verdict. */
   readonly untriedInputExecutionWritesCount: number
@@ -202,6 +202,8 @@ export interface RouteLedgerTally {
   readonly codeGraph: UnvisitedGraphTally | null
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
+  /** Markers one persona's write stored and another persona's later read showed. */
+  readonly tracedSinks: readonly TracedSink[]
   readonly openWork: SurfaceWorkCounts
   /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]

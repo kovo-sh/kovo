@@ -24,6 +24,7 @@ import {
   type FixtureReply,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -52,7 +53,7 @@ function surface() {
       .filter(i => board.leads.frontierHolderOf(claimOf(i), 'w1') === null)
       .map(i => i.row)
   return {
-    ...{ board, open, queue },
+    ...{ board, ledger, open, queue },
     source: (...ops: string[]) =>
       adapter.declareSource(
         ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
@@ -184,6 +185,7 @@ describe('the open work keeps one row per operation', () => {
   it('a variant judged in every family leaves under its own spelling, and its sibling stands', () => {
     const s = surface()
     s.source(APPROVE, CANCEL)
+    declareClosedSchema(s.ledger, ORIGIN, APPROVE)
     assert.deepEqual(names(s.queue()), [APPROVE, CANCEL])
     for (const oracle of ['intra_tenant_rbac', 'header_contract', 'xss_stored'])
       s.judge(APPROVE, 'mia', oracle)

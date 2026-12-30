@@ -317,6 +317,8 @@ describe('2b. what a second review settles, by what it answered', () => {
     ...[
       'acquittal_conflict_unaddressed',
       'acquittal_uncited',
+      'acquittal_grant_unstated',
+      'acquittal_grant_off_claim',
       'label_insufficient_evidence',
       'empty_steelman',
       'no_citation',

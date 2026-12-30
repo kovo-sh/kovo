@@ -8,6 +8,7 @@ import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { publicServeBearingOf, routesOfLabel } from '../coding-prove/prove-oracle-routing.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -22,36 +23,62 @@ import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { settledQuestionOf } from './verdict-facts-shared.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
-import { dominatesOnWire, isRestrictedOnWire } from './wire-peer-rank.ts'
+import { dominatesOnWire } from './wire-peer-rank.ts'
 import { decodedRequestOf, principalOf } from './wire-request.ts'
 
 /** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
 export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 
 /**
- * The capsule claims that its probe was served the data of another owner: the core of a foreign round, or an oracle whose
- * routes pair a caller with an owner of another tenant. A role, scope or field claim is none.
+ * The capsule makes the default claim of its route (its row's `defaultMode`, never a finer mode the round declared), and
+ * that claim rests on whose object it is: a value no caller may read (`publicServe: immaterial`) has no owner to share it.
  */
-function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
+function makesDefaultOwnerClaim(snapshot: KernelInputSnapshotV1): boolean {
+  const oracle = kisOracleIdentityOf(snapshot)
+  const { mode } = snapshot.claims
+  return (
+    typeof mode === 'string' &&
+    publicServeBearingOf(oracle) === 'refutes' &&
+    routesOfLabel(oracle).some(route => route.defaultMode === mode)
+  )
+}
+
+/**
+ * The capsule claims that its probe was served the data of another owner: the core of a foreign round, or an oracle whose
+ * routes pair a caller with an owner of another tenant, or the default claim of a same-tenant route
+ * (`makesDefaultOwnerClaim`) whose anchor another handle of the actor's `account` sent. Any other role, scope or field claim is none.
+ */
+function claimsForeignRead(snapshot: KernelInputSnapshotV1, account: ReadonlySet<string>): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || !decodedRequestOf(probe).isReadOperation) return false
-  if (authzCoreOf(snapshot)?.family === 'authz_effect') return true
+  const core = authzCoreOf(snapshot)
+  if (core?.family === 'authz_effect') return true
   const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
-  return question.kind === 'access_control' && question.actor === 'cross_tenant'
+  if (question.kind !== 'access_control') return false
+  if (question.actor === 'cross_tenant') return true
+  const { anchor } = snapshot.claims
+  const owner = snapshot.facts.find(f => f.exchangeId === anchor)?.actorPersona
+  return (
+    core === undefined &&
+    question.actor === 'same_tenant' &&
+    makesDefaultOwnerClaim(snapshot) &&
+    typeof owner === 'string' &&
+    owner !== probe.actorPersona &&
+    account.has(owner)
+  )
 }
 
 /**
  * The handles whose data is the own data of `f`'s sender: its own, and under a claim of a foreign read every other handle
  * of its account. A second handle may be a token of narrower scope, and what it was served past that scope is a finding on
- * its own account too. So no other claim merges the two, nor does a wire that restricts the sender or ranks a handle above it.
+ * its own account too. So no other claim merges the two, nor does a wire that ranks another handle of the account above the
+ * sender. A refusal of the sender alone proves no narrower scope: the whole account may be refused there (an admin route).
  */
 export function ownDataHandlesOf(snapshot: KernelInputSnapshotV1, f: KisFact): ReadonlySet<string> {
   const { handle, account } = principalOf(snapshot, f)
   const own = new Set(handle === null ? [] : [handle])
-  if (account.size < 2 || !claimsForeignRead(snapshot)) return own
-  const isNarrower =
-    isRestrictedOnWire(snapshot, f) || [...account].some(h => dominatesOnWire(snapshot, h, f))
-  return isNarrower ? own : account
+  if (account.size < 2 || !claimsForeignRead(snapshot, account)) return own
+  return [...account].some(h => dominatesOnWire(snapshot, h, f)) ? own : account
 }
 
 /** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
