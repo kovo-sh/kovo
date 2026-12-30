@@ -15,6 +15,10 @@
  *   custody  a vendor hop is credentialless. No Authorization, Cookie or Kovo placeholder header is forwarded, a hop
  *            whose URL, headers or body hold a persona secret is refused before it is sent, and the only cookies a
  *            vendor host ever gets back are the ones it set itself in this session (kept host-side, per host).
+ *            One host is the app's own and no imitation: the lab's Firebase sign-in service. What it alone may be sent,
+ *            and in which one place, is in `lab-firebase-service.ts`; the rest of such a request is searched like any other.
+ *   moment   a request is let go once, in `exchangeThroughGate`: judged again when its connection stands, right before its
+ *            bytes go. Until its answer is here, `end` of the session or the caller's signal ends that connection.
  *
  * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
  * page is never a scan target and never yields a finding.
@@ -32,6 +36,15 @@ import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/heade
 import type { WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
+import {
+  asksLabFirebase,
+  LabFirebaseCustody,
+  staysWithKovo,
+  type Asking,
+  type FirebaseBrowser,
+  type FirebaseCall,
+} from './lab-firebase-service.ts'
+import { searchSecrets, type SentBody } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -45,6 +58,8 @@ export type LabVendorMatch =
       readonly routes: LabGateRoutes
     }
   | { readonly kind: 'not_vendor' }
+
+type VendorMatch = Extract<LabVendorMatch, { kind: 'vendor' }>
 
 const NOT_VENDOR: LabVendorMatch = Object.freeze({ kind: 'not_vendor' })
 /** A grant or sign-in with no lab routes. */
@@ -97,8 +112,20 @@ export type LabVendorOutcome =
   | { readonly kind: 'answered'; readonly response: LabVendorResponse }
   | { readonly kind: 'refused'; readonly code: LabVendorRefusal; readonly reason: string }
 
+type Refused = Extract<LabVendorOutcome, { kind: 'refused' }>
+
+/** What of a request leaves, judged at that moment. `call`: of the lab's Firebase sign-in service, or null. */
+interface LetGo {
+  readonly kind: 'let_go'
+  readonly call: FirebaseCall | null
+  readonly headers: ReadonlyMap<string, string>
+  readonly body: Buffer | null
+}
+
 export type LabVendorRefusal =
   | 'persona_secret_in_request'
+  /** A call the lab's Firebase sign-in service gets from no browser of Kovo's, or not now. */
+  | 'sign_in_service_refused'
   | 'request_undecodable'
   | 'request_too_large'
   | 'gate_refused'
@@ -125,55 +152,112 @@ const droppedResponseHeader = (lower: string): boolean =>
   HOP_BY_HOP_HEADERS.has(lower) ||
   CONNECTION_SPECIFIC.has(lower)
 
+/** Whose browser it is, for the lab's Firebase sign-in service; unless told, one that hands it no credential. */
+const NO_ACCOUNT: FirebaseBrowser = Object.freeze({ kind: 'no_account' })
+
 /**
- * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host. Create one per
- * browser context; it holds nothing else.
+ * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host, and its calls to the
+ * lab's Firebase sign-in service. Create one per browser context; it holds nothing else.
  */
 export class LabVendorSession {
   readonly #jar = new Map<string, Map<string, string>>()
+  readonly #firebase: LabFirebaseCustody
+  readonly #ended = new AbortController()
+
+  constructor(browser: FirebaseBrowser = NO_ACCOUNT) {
+    this.#firebase = new LabFirebaseCustody(browser)
+  }
+
+  /** The browser is gone or was stopped: what is under way ends, and nothing more leaves. */
+  end(): void {
+    this.#ended.abort()
+  }
 
   /**
    * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
-   * refusing it when its URL, headers or body hold any of the context's persona `secrets`.
+   * refusing it when its URL, headers or body hold any of the context's persona `secrets`, or a token the lab's Firebase
+   * sign-in service gave this browser. That service gets a credential in the one place `lab-firebase-service.ts` names.
    */
   async exchange(
-    match: Extract<LabVendorMatch, { kind: 'vendor' }>,
+    match: VendorMatch,
     req: LabVendorRequest,
     secrets: readonly string[],
     signal: AbortSignal,
   ): Promise<LabVendorOutcome> {
-    const forwarded = new Map<string, string>()
+    const judged = this.#judge(match, req, secrets, 'first')
+    if (judged.kind === 'refused') return judged
+    const { call } = judged
+    if (call !== null) this.#firebase.leaves(call)
+    const outcome = await exchangeThroughGate(
+      match,
+      req,
+      () => this.#judge(match, req, secrets, 'again'),
+      AbortSignal.any([signal, this.#ended.signal]),
+    )
+    if (outcome.kind === 'refused') return outcome
+    if (call !== null) this.#firebase.answered(call, outcome.response.status, outcome.response.body)
+    this.#remember(match.host, outcome.setCookies)
+    return { kind: 'answered', response: outcome.response }
+  }
+
+  /** Whether `req` may leave as things stand now, and what of it does. */
+  #judge(
+    match: VendorMatch,
+    req: LabVendorRequest,
+    secrets: readonly string[],
+    asking: Asking,
+  ): LetGo | Refused {
+    const asked = asksLabFirebase(match, req.url)
+      ? this.#firebase.admit(req.method, req.url, req.body, asking)
+      : null
+    if (asked?.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
+    const headers = new Map<string, string>()
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase()
       if (droppedRequestHeader(lower) || lower.startsWith(':')) continue
-      forwarded.set(lower, value)
+      if (asked === null || !staysWithKovo(lower)) headers.set(lower, value)
     }
-    const scan = carriesSecret(req, forwarded, secrets)
-    if (scan === 'secret') {
-      return {
-        kind: 'refused',
-        code: 'persona_secret_in_request',
-        reason: `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
-      }
-    }
-    if (scan === 'undecodable') {
-      return {
-        kind: 'refused',
-        code: 'request_undecodable',
-        reason:
-          `Kovo refused a request to the faked vendor host ${match.host}: its URL or body has a malformed percent ` +
+    const { body } = asked ?? req
+    const sent: SentBody =
+      asked !== null
+        ? { kind: 'texts', texts: asked.searched }
+        : body === null
+          ? { kind: 'none' }
+          : { kind: 'bytes', bytes: body }
+    const hidden = [...secrets, ...this.#firebase.issued()]
+    const { idToken = null } = asked ?? {}
+    const inToken: SentBody =
+      idToken === null ? { kind: 'none' } : { kind: 'texts', texts: [idToken] }
+    const others = hidden.filter(secret => secret !== idToken)
+    // Host and path of a call to the service are the same whoever signs in: `admit` knows them.
+    const address = asked === null ? req.url.href : req.url.search
+    const found = searchSecrets(address, headers, sent, hidden)
+    const scan = found === 'clean' ? searchSecrets('', new Map(), inToken, others) : found
+    if (scan === 'secret')
+      return asked !== null
+        ? refused(
+            'sign_in_service_refused',
+            "it had a password or a token outside the one place where the lab's Firebase sign-in service reads one",
+          )
+        : refused(
+            'persona_secret_in_request',
+            `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
+          )
+    if (scan === 'undecodable')
+      return refused(
+        'request_undecodable',
+        `Kovo refused a request to the faked vendor host ${match.host}: its URL or body has a malformed percent ` +
           'escape, so it cannot be checked for persona credentials.',
-      }
-    }
-    forwarded.set('accept-encoding', 'identity')
+      )
+    headers.set('accept-encoding', 'identity')
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)
-      forwarded.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
-    if (req.body !== null) forwarded.set('content-length', String(req.body.length))
-    forwarded.set('host', req.url.host)
-    const outcome = await exchangeThroughGate(match, req, forwarded, signal)
-    if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
-    return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
+      headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
+    if (body !== null) headers.set('content-length', String(body.length))
+    // Every call to the service with a body is JSON, written anew.
+    if (asked !== null && body !== null) headers.set('content-type', 'application/json')
+    headers.set('host', req.url.host)
+    return { kind: 'let_go', call: asked?.call ?? null, headers, body }
   }
 
   #remember(host: string, setCookies: readonly string[]): void {
@@ -193,96 +277,38 @@ export class LabVendorSession {
   }
 }
 
-/**
- * Whether a persona secret appears in the request's URL or body (raw, percent-decoded, or form-decoded with `+` as a
- * space) or its forwarded headers. A URL or form body that does not percent-decode is `undecodable`: its escapes could
- * hide a secret, so the hop is refused rather than checked on its raw text alone. A body not declared as
- * a form (a file sent to a presigned upload URL) is not percent-encoded, so a stray `%` in it is data: it is checked raw
- * and with every well-formed escape decoded.
- */
-function carriesSecret(
-  req: LabVendorRequest,
-  forwarded: ReadonlyMap<string, string>,
-  secrets: readonly string[],
-): 'clean' | 'secret' | 'undecodable' {
-  const wanted = secrets.filter(secret => secret.length > 0)
-  if (wanted.length === 0) return 'clean'
-  const texts: string[] = [...forwarded.values()]
-  const encoded = [req.url.href]
-  if (req.body !== null) {
-    if (isFormBody(forwarded.get('content-type'))) encoded.push(req.body.toString('utf8'))
-    else {
-      const bytes = req.body.toString('latin1')
-      const unescaped = bytes.replace(PERCENT_OCTET, escape =>
-        String.fromCharCode(Number.parseInt(escape.slice(1), 16)),
-      )
-      for (const text of [bytes, unescaped, unescaped.replaceAll('+', ' ')])
-        texts.push(Buffer.from(text, 'latin1').toString('utf8'))
-    }
-  }
-  for (const text of encoded) {
-    const decoded = decodeURIComponentOrNull(text)
-    const formDecoded = decodeURIComponentOrNull(text.replaceAll('+', ' '))
-    if (decoded === null || formDecoded === null) return 'undecodable'
-    texts.push(text, decoded, formDecoded)
-  }
-  return wanted.some(secret => texts.some(text => text.includes(secret))) ? 'secret' : 'clean'
-}
-
-// @syntactic-regex: wire-grammar RFC 3986 §2.1 — one percent-encoded octet
-const PERCENT_OCTET = /%[0-9a-fA-F]{2}/g
-
-/** Whether a content type declares a percent-encoded form body. */
-const isFormBody = (contentType: string | undefined): boolean =>
-  (contentType ?? '').split(';', 1)[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded'
-
-function decodeURIComponentOrNull(text: string): string | null {
-  try {
-    return decodeURIComponent(text)
-  } catch (error) {
-    if (error instanceof URIError) return null
-    throw error
-  }
-}
-
 type GateExchange =
   | {
       readonly kind: 'answered'
       readonly response: LabVendorResponse
       readonly setCookies: readonly string[]
     }
-  | Extract<LabVendorOutcome, { kind: 'refused' }>
+  | Refused
 
-const refused = (
-  code: LabVendorRefusal,
-  reason: string,
-): Extract<LabVendorOutcome, { kind: 'refused' }> => ({
+const refused = (code: LabVendorRefusal, reason: string): Refused => ({
   kind: 'refused',
   code,
   reason,
 })
 
+const cancelled = (host: string): Refused =>
+  refused('aborted', `The request to ${host} was cancelled.`)
+
 /** Open the CONNECT tunnel through the lab gate: the raw socket once the gate answered 200, else a refusal. */
 function connectThroughGate(
-  { routes, host, endpoint }: Extract<LabVendorMatch, { kind: 'vendor' }>,
+  { routes, host, endpoint }: VendorMatch,
   signal: AbortSignal,
-): Promise<
-  { kind: 'tunnel'; socket: net.Socket } | Extract<LabVendorOutcome, { kind: 'refused' }>
-> {
+): Promise<{ kind: 'tunnel'; socket: net.Socket } | Refused> {
   return new Promise(resolve => {
     const socket = net.connect({ host: routes.proxy.host, port: routes.proxy.port })
     let head = Buffer.alloc(0)
-    const done = (
-      value:
-        | { kind: 'tunnel'; socket: net.Socket }
-        | Extract<LabVendorOutcome, { kind: 'refused' }>,
-    ) => {
+    const done = (value: { kind: 'tunnel'; socket: net.Socket } | Refused) => {
       socket.off('data', onData)
       signal.removeEventListener('abort', onAbort)
       if (value.kind !== 'tunnel') socket.destroy()
       resolve(value)
     }
-    const onAbort = () => done(refused('aborted', `The request to ${host} was cancelled.`))
+    const onAbort = () => done(cancelled(host))
     const onData = (chunk: Buffer) => {
       head = Buffer.concat([head, chunk])
       const end = head.indexOf('\r\n\r\n')
@@ -321,9 +347,7 @@ function errorCode(error: unknown): string {
 function vendorPageBody(
   host: string,
   capture: WireBodyCapture,
-):
-  | { readonly kind: 'page'; readonly bytes: Buffer }
-  | Extract<LabVendorOutcome, { kind: 'refused' }> {
+): { readonly kind: 'page'; readonly bytes: Buffer } | Refused {
   switch (capture.kind) {
     case 'bodiless':
       return { kind: 'page', bytes: Buffer.alloc(0) }
@@ -349,10 +373,11 @@ function vendorPageBody(
   }
 }
 
+/** `letGo` is asked once the connection stands, and what it says then is what leaves. */
 async function exchangeThroughGate(
-  match: Extract<LabVendorMatch, { kind: 'vendor' }>,
-  req: LabVendorRequest,
-  headers: ReadonlyMap<string, string>,
+  match: VendorMatch,
+  req: Pick<LabVendorRequest, 'method' | 'url'>,
+  letGo: () => LetGo | Refused,
   signal: AbortSignal,
 ): Promise<GateExchange> {
   const { caPem } = match.routes
@@ -380,7 +405,7 @@ async function exchangeThroughGate(
             ALPNProtocols: ['http/1.1'],
           })
         : tunnel.socket
-    const onAbort = () => finish(refused('aborted', `The request to ${match.host} was cancelled.`))
+    const onAbort = () => finish(cancelled(match.host))
     signal.addEventListener('abort', onAbort, { once: true })
     // Inside the gate's tunnel, an error before the handshake completed is the handshake refusing the certificate.
     let handshaken = !secured
@@ -400,11 +425,14 @@ async function exchangeThroughGate(
     })
     const send = (): void => {
       handshaken = true
+      if (settled) return
+      const going = letGo()
+      if (going.kind === 'refused') return finish(going)
       const request = http.request({
         createConnection: () => stream,
         method: req.method,
         path: req.url.pathname + req.url.search,
-        headers: Object.fromEntries(headers),
+        headers: Object.fromEntries(going.headers),
       })
       request.once('error', error =>
         finish(
@@ -454,9 +482,11 @@ async function exchangeThroughGate(
           },
         })
       })
-      if (req.body !== null) request.end(req.body)
+      if (going.body !== null) request.end(going.body)
       else request.end()
     }
+    // It may have been cancelled since the tunnel opened, when nobody listened.
+    if (signal.aborted) return onAbort()
     if (secured) stream.once('secureConnect', send)
     else send()
   })
@@ -475,7 +505,7 @@ export interface LabVendorRouteHandle {
 export async function answerLabVendorHop(
   route: LabVendorRouteHandle,
   session: LabVendorSession,
-  match: Extract<LabVendorMatch, { kind: 'vendor' }>,
+  match: VendorMatch,
   req: LabVendorRequest,
   secrets: readonly string[],
   signal: AbortSignal,

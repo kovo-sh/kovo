@@ -42,7 +42,7 @@ import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
-import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+import { shownAddress } from './login-observation.ts'
 import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import type { ListedHostGate } from './sign-in-listed-hosts.ts'
 import { requestKey } from './sign-in-page-activity.ts'
@@ -91,6 +91,8 @@ export interface SignInCdpGateConfig {
   /** Judges every hop to an outside host the lab lists. */
   readonly listedHosts: ListedHostGate
   readonly declaredHeaders: DeclaredSignInHeaders
+  /** What no log may show of an address, as of now (`HiddenValues.everywhere`). */
+  readonly hidden: () => readonly string[]
   readonly timeoutMs: number
   /** A refused write the page sent after a secret left: its headers may hold the session. */
   readonly observeRefusedWrite: (
@@ -289,10 +291,11 @@ export async function attachSignInCdpGate(
     }
     const ruling = await writes.onBeforeRequest(request)
     if (ruling.kind === 'refuse') {
-      const asked = `${method} ${sanitizedOriginPath(url.href) ?? url.origin}`
       // Said once per method and origin: a refused long-polling fallback retries for as long as the page is open.
-      if (!refusedWrites.has(`${method} ${url.origin}`))
+      if (!refusedWrites.has(`${method} ${url.origin}`)) {
+        const asked = `${method} ${shownAddress(url.href, config.hidden()) ?? url.origin}`
         console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: asked }))
+      }
       refusedWrites.add(`${method} ${url.origin}`)
       if (ruling.evidence) config.observeRefusedWrite({ method, url: url.href }, headers)
       const why = `${ruling.reason}, so the ${method} was not sent`

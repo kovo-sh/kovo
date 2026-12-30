@@ -13,8 +13,9 @@
  *            key never leaves this process; a lab-vendor launch pins only that CA's SPKI
  *            (`buildLabVendorRelayPlaywrightChromiumLaunchOptions`). An undeclared SNI name gets no certificate.
  *   exchange each request is sent through the lab gate by the context's {@link LabVendorSession} (credentialless,
- *            persona-secret refusal, lab-CA TLS, vendor cookies kept host-side), the same session the context's
- *            route handler answers routed vendor requests with.
+ *            persona-secret refusal, the rules of the lab's Firebase sign-in service, lab-CA TLS, vendor cookies kept
+ *            host-side), the same session the context's route handler answers routed vendor requests with.
+ *   end      closing the relay, or aborting its `signal`, ends the session: what the route handler sends goes with it.
  *   refusal  a refused hop is answered with an `x-kovo-egress-denied` error page and reported, never sent elsewhere.
  */
 import { createHash } from 'node:crypto'
@@ -52,6 +53,8 @@ export interface LabVendorCustody {
 
 export interface LabVendorRelayOptions {
   readonly custody: LabVendorCustody
+  /** Aborted when the browser is stopped (the kill switch, the end of a visit): its session ends at once. */
+  readonly signal: AbortSignal
   /** Every refused vendor hop (the proxy-side audit trail of the context). */
   readonly onRefused: (url: URL, code: LabVendorRefusal) => void
 }
@@ -127,11 +130,14 @@ async function openGateRelay(
     contexts.set(host, made)
     return made
   }
-  const closing = new AbortController()
+  const { custody, signal } = options
+  const end = (): void => custody.session.end()
+  signal.addEventListener('abort', end, { once: true })
+  if (signal.aborted) end()
   const relayed =
     (scheme: 'http' | 'https'): RequestListener =>
     (req, res) =>
-      void relayRequest(routes, options, closing.signal, scheme, req, res)
+      void relayRequest(routes, options, scheme, req, res)
   const plain = createHttpServer(relayed('http'))
   const secure = createHttpsServer(
     {
@@ -168,7 +174,8 @@ async function openGateRelay(
     upstreams,
     close: () =>
       (closed ??= (async () => {
-        closing.abort(new Error('lab vendor relay closed'))
+        signal.removeEventListener('abort', end)
+        end()
         plain.closeAllConnections()
         secure.closeAllConnections()
         // A server that never listened reports so to its callback at once.
@@ -199,6 +206,7 @@ export function withLabVendorRelay(
 function refusalStatus(code: LabVendorRefusal): number {
   switch (code) {
     case 'persona_secret_in_request':
+    case 'sign_in_service_refused':
     case 'request_undecodable':
       return 403
     case 'request_too_large':
@@ -241,7 +249,6 @@ async function readBody(req: IncomingMessage): Promise<Buffer | null> {
 async function relayRequest(
   routes: LabGateRoutes,
   options: LabVendorRelayOptions,
-  closing: AbortSignal,
   scheme: 'http' | 'https',
   req: IncomingMessage,
   res: ServerResponse,
@@ -286,7 +293,7 @@ async function relayRequest(
       body: hasBody ? body : null,
     },
     options.custody.secrets(),
-    closing,
+    options.signal,
   )
   switch (outcome.kind) {
     case 'answered': {
