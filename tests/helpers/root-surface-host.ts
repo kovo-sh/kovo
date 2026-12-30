@@ -33,6 +33,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   unanchoredSiblingFiles: 0,
   codeGraph: null,
   unplacedGraphql: [],
+  tracedSinks: [],
   openWork: {
     untriedWritesCount: 0,
     unsentMutatingCount: 0,

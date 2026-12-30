@@ -351,7 +351,8 @@ class RunMarkupTrace implements MarkupTrace {
         ),
       }
       // A repeat of the same fact (a reload, the same script run again with a fresh mint) is no new landing.
-      const key = JSON.stringify(shown)
+      // Another writer's marker on the same page is one: only it may cross personas.
+      const key = JSON.stringify([write.fact.actor, shown])
       if (this.seen.has(key)) continue
       this.seen.add(key)
       this.found.push({

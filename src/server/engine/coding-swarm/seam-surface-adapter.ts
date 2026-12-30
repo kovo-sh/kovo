@@ -43,12 +43,13 @@ import {
 } from '../../protocol/param-name.ts'
 import type { SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import {
   declaredTemplateOf,
   graphqlOperationSuffix,
 } from '../../discovery/declared-spec-operation.ts'
-import { frontierItemsOf, type FrontierItem } from './board-frontier.ts'
+import { frontierItemsOf, type FrontierItem, type TracedSink } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import {
   DeclaredGraphqlSurface,
@@ -96,6 +97,7 @@ import {
   transportOf,
   type NamedRoute,
 } from './surface-spelling.ts'
+import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
 import { unprovedOperationsOf } from './unproved-operations.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import { workerWorkCountsOf, type WorkerScope } from './worker-open-work.ts'
@@ -154,6 +156,10 @@ export class RunSurfaceAdapter {
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
+  /** The operation and persona of every recorded exchange, which a marker landing names by id. */
+  private readonly sighted = new Map<string, SightedExchange>()
+  /** The run's marker landings as the last explore round read them (append-only: `MarkupTrace.landings`). */
+  private landings: readonly SinkLanding[] = []
   private readonly codeGraph: CodeGraphFrontier
   private readonly siblings = new MethodSiblingFrontier()
   private readonly personas: readonly string[]
@@ -480,6 +486,7 @@ export class RunSurfaceAdapter {
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,
+      tracedSinks: this.tracedSinks(),
     })
   }
 
@@ -515,9 +522,19 @@ export class RunSurfaceAdapter {
       unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
+      tracedSinks: this.tracedSinks(),
       personas: this.personas,
       rankOf: persona => this.ranks.get(persona) ?? null,
     })
+  }
+
+  /** Keep the run's marker landings: the open work names the operations of each that crossed personas. */
+  noteSinkLandings(landings: readonly SinkLanding[]): void {
+    this.landings = landings
+  }
+
+  private tracedSinks(): readonly TracedSink[] {
+    return tracedSinksOf(this.landings, id => this.sighted.get(id))
   }
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {
@@ -673,6 +690,7 @@ export class RunSurfaceAdapter {
     hop: RouteHop | undefined,
   ): void {
     const authenticated = this.authenticated.has(s.persona)
+    const wireObservedServedIdParams = hop?.wireObservedServedIdParams ?? []
     const out = this.ledger.recordExchange({
       // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclared2xxActions`).
       ...(hop === undefined
@@ -681,11 +699,16 @@ export class RunSurfaceAdapter {
       ...s,
       // No tapped hop, no attested universe: the answer stays a fact and is compared with none.
       universe: hop?.fork ?? { kind: 'unattested' },
-      wireObservedServedIdParams: hop?.wireObservedServedIdParams ?? [],
+      wireObservedServedIdParams,
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     })
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
+    const { origin, operation } = identity
+    this.sighted.set(s.exchangeId, {
+      ...{ origin, route: operation.key, wireObservedServedIdParams },
+      persona: s.persona,
+    })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
       this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
