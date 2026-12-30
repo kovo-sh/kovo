@@ -15,6 +15,7 @@ import {
   type ReviewResult,
 } from './post-loop-review.ts'
 import { END_ENDED_EVENT, endEndedSchema } from './loop-end.ts'
+import type { ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 import { reviewPartsIn, reviewSteps, type ReviewStep } from './post-loop-review-steps.ts'
 import type { FactCheck, LeadOrigin, TranscriptRow } from './post-loop-verdict-records.ts'
 import { NOT_RECORDED, type NotRecorded, type RunTimelineEvent } from './step-record.ts'
@@ -249,6 +250,7 @@ function stepsByReview(
   bodies: Bodies,
   leads: readonly LeadReviewRow[],
   loopEndedAt: number | null,
+  kindOf: ReviewTurnKindOf,
 ): PostLoopPass['reviewSteps'] {
   const partsOf = reviewPartsIn(bodies)
   return Object.fromEntries(
@@ -256,7 +258,7 @@ function stepsByReview(
       if (reviewId === null || packetSha256 === null || startedAt === null) return []
       if (kind === 'merged' || kind === 'not_reached') return []
       const span = { startedAt, durationMs, result: kind }
-      const steps = reviewSteps(partsOf(packetSha256), span, loopEndedAt)
+      const steps = reviewSteps(partsOf(packetSha256), span, loopEndedAt, kindOf)
       return steps.length ? [[reviewId, steps]] : []
     }),
   )
@@ -304,12 +306,13 @@ export function readReviewBodies(events: readonly RunTimelineEvent[]) {
 
 /**
  * Every close that recorded one of these steps, oldest first. `clean` redacts once more before a record is served;
- * `liveAttempt` names the close that is still under way, if any.
+ * `liveAttempt` names the close that is still under way, if any. `kindOf` reads a reviewer's saved turn.
  */
 export function buildPostLoopPasses(
   events: readonly RunTimelineEvent[],
   clean: Clean,
   liveAttempt: string | null,
+  kindOf: ReviewTurnKindOf,
 ): {
   readonly passes: readonly PostLoopPass[]
   readonly lostByAttempt: ReadonlyMap<string, number>
@@ -330,7 +333,7 @@ export function buildPostLoopPasses(
       leads,
     }
     // The steps hold no recorded text.
-    const reviewSteps = stepsByReview(bodies, leads, loopEndedAt.get(attemptId) ?? null)
+    const reviewSteps = stepsByReview(bodies, leads, loopEndedAt.get(attemptId) ?? null, kindOf)
     return { ...cleanTexts(pass, clean), reviewSteps }
   })
   return { passes, lostByAttempt, unreadableRecords }
