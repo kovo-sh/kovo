@@ -1,6 +1,7 @@
 // Hands a request that is not this service's on to the lab's stand-in for Google, which knows by the `Host` header whom it
 // was meant for. The request and the answer pass as they are.
 import http from 'node:http'
+import { readMessageBody } from './read-message.mjs'
 
 /** Headers of one connection, not of the message (RFC 9110 7.6.1). */
 const OF_THE_CONNECTION = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade']
@@ -17,9 +18,8 @@ export function handOn({ host, port }, req, body) {
   return new Promise((resolve, reject) => {
     const asked = http.request({ host, port, method: req.method, path: req.url, headers, agent: false }, async answer => {
       try {
-        const chunks = []
-        for await (const chunk of answer) chunks.push(chunk)
-        resolve({ status: answer.statusCode ?? 502, headers: ofTheMessage(answer.headers), body: Buffer.concat(chunks) })
+        const read = await readMessageBody(answer)
+        resolve({ status: answer.statusCode ?? 502, headers: ofTheMessage(answer.headers), body: read })
       } catch (error) {
         reject(error)
       }

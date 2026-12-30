@@ -31,10 +31,6 @@ export const TOKEN_ADDRESSES = Object.freeze([
 const ACCESS_TOKEN_SECONDS = 3599
 /** The longest an assertion for one may last. */
 const ASSERTION_SECONDS = 3600
-/** A token for any of these may administer the accounts of a project. */
-const SCOPES = ['cloud-platform', 'identitytoolkit', 'firebase'].map(name => `https://www.googleapis.com/auth/${name}`)
-/** The only one that lets a token sign as the service account. */
-const SIGNING_SCOPE = SCOPES[0]
 /**
  * How many accounts a page of the list has when the request names no number. The most is not recorded: the real service took 1001,
  * but had only 28 to show. Here a page is as long as asked for.
@@ -56,13 +52,16 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
     return user
   }
 
-  /** @param {string | undefined} authorization the request's header @returns {import('./keys.mjs').Grant} */
-  function grantOf(authorization) {
+  /**
+   * Refuses whoever has no access token for this.
+   * @param {string | undefined} authorization the request's header @param {import('./keys.mjs').Opened} what
+   */
+  function checkAccess(authorization, what) {
     if (!authorization) throw noAdministrator()
     const [, token] = /^Bearer +(\S+)$/i.exec(authorization) ?? []
-    const grant = token === undefined ? null : keys.readAccessToken(token, now())
-    if (grant === null) throw wrongAdministrator()
-    return grant
+    const access = token === undefined ? 'refused' : keys.readAccessToken(token, what, now())
+    if (access === 'refused') throw wrongAdministrator()
+    if (access === 'scope_missing') throw notPermitted('Request had insufficient authentication scopes.')
   }
 
   /** @type {Record<string, import('./accounts.mjs').Call>} */
@@ -154,7 +153,7 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
     accountCalls,
 
     /** @param {string | undefined} authorization the request's header */
-    check: authorization => void grantOf(authorization),
+    check: authorization => checkAccess(authorization, 'accounts'),
 
     /** A new account, with or without an address and a password. Nobody is signed in by it. @type {import('./accounts.mjs').Call} */
     create(body) {
@@ -192,7 +191,7 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
      * @param {string | undefined} authorization the request's header @param {string} account
      */
     signBlob: (authorization, account) => body => {
-      if (!grantOf(authorization).canSign) throw notPermitted('Request had insufficient authentication scopes.')
+      checkAccess(authorization, 'signing')
       if (account !== keys.accountEmail) throw noServiceAccount()
       const { payload } = readFields(body, { payload: 'text' })
       if (!payload || !/^[\w+/-]+={0,2}$/.test(payload)) throw new Refusal('INVALID_ARGUMENT', { detail: 'payload must be base64.' })
@@ -228,9 +227,8 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
         iat <= at + CLOCK_SECONDS &&
         exp - iat <= ASSERTION_SECONDS
       if (iss !== keys.accountEmail || sub !== iss || !TOKEN_ADDRESSES.includes(aud) || !isInTime) throw new OAuthRefusal('invalid_grant')
-      const scopes = typeof scope === 'string' ? scope.split(' ') : []
-      if (!scopes.some(name => SCOPES.includes(name))) throw new OAuthRefusal('invalid_scope')
-      const token = keys.seal('administrator', { exp: Math.floor(at) + ACCESS_TOKEN_SECONDS, canSign: scopes.includes(SIGNING_SCOPE) })
+      const token = keys.accessToken(typeof scope === 'string' ? scope.split(' ') : [], Math.floor(at) + ACCESS_TOKEN_SECONDS)
+      if (token === null) throw new OAuthRefusal('invalid_scope')
       return { access_token: token, expires_in: ACCESS_TOKEN_SECONDS, token_type: 'Bearer' }
     },
   }

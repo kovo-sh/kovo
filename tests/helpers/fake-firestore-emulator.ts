@@ -122,7 +122,8 @@ export async function startFakeEmulator(t: TestContext) {
           return { ...(found ? { found } : { missing: one }), readTime: time() }
         }),
       }
-    if (method === 'PATCH') write(uid, { update: { name, fields: body.fields } })
+    if (method === 'PATCH')
+      write(uid, { update: { name, fields: body.fields }, updateMask: path.includes('updateMask') })
     mayUse(uid, name)
     const document = documents.get(name)
     return document === undefined
