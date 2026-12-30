@@ -238,6 +238,7 @@ describe('raw universe footer', () => {
       const outcome = await rt.kernel.runExploreScript(input)
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
       const folded = foldExploreRound({
+        landings: [],
         ...{ ledger, input, outcome, personas: rt.personas, sessionWorkerId: 'root' },
         counter: () => {},
       })
