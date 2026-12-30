@@ -122,7 +122,10 @@ test('the time of a step adds up over its tries, and an old state without times 
   const old = applyOutcome(initialSetupState(T0), 'preflight', DONE, T0)
   assert.equal('tookMs' in old.steps.preflight, false)
   assert.equal(validateSetupState(old), null)
-  assert.equal(lineOf(block(old, { next: { step: 'runtime' } }), 'computer'), ' ✓ Checking this computer')
+  assert.equal(
+    lineOf(block(old, { next: { step: 'runtime' } }), 'computer'),
+    ' ✓ Checking this computer',
+  )
   old.steps.preflight.tookMs = -1
   assert.match(validateSetupState(old), /invalid step record: preflight/)
 })
@@ -136,7 +139,11 @@ test('no line is wider than a chat or than the terminal', () => {
       for (const line of lines)
         assert.ok(line.length <= 72 && line.length < columns, `${columns}: ${line}`)
       assert.match(lines.join(' '), /65%/)
-      assert.equal(!lines.some(line => /\w:/.test(line)), columns >= 73, `${columns} columns: a table or a list`)
+      assert.equal(
+        !lines.some(line => /\w:/.test(line)),
+        columns >= 73,
+        `${columns} columns: a table or a list`,
+      )
     }
 })
 
@@ -170,7 +177,10 @@ test('over a run of answers it is new when a step has ended or there is a new qu
   assert.doesNotMatch(person.stdout, /✓/)
   const app = await answer(h, 'setup')
   assert.deepEqual([app.data.next.step, app.isNew], ['app', true])
-  assert.equal(readFileSync(join(h.home, 'run/setup-overview.json'), 'utf8').includes('http'), false)
+  assert.equal(
+    readFileSync(join(h.home, 'run/setup-overview.json'), 'utf8').includes('http'),
+    false,
+  )
 
   const end = await answer(h, 'setup', '--app-current')
   assert.deepEqual([end.data.complete, end.isNew], [true, true])
@@ -227,7 +237,9 @@ async function watch(h, atLook, args = []) {
       await atLook(looks)
     },
   })
-  const frames = out.stdout.split('\x1b[J').map(frame => frame.replace(/\x1b\[[\d?]*[A-Za-z]|\r/g, ''))
+  const frames = out.stdout
+    .split('\x1b[J')
+    .map(frame => frame.replace(/\x1b\[[\d?]*[A-Za-z]|\r/g, ''))
   return { ...out, looks, frames }
 }
 
@@ -262,7 +274,10 @@ test('--watch ends when setup needs the user, and is refused without a terminal'
   h.setup.browserSignIn = waitingSignIn
   await h.cli(['setup', '--json'])
   const out = await watch(h, () => assert.fail('it is the turn of the user'))
-  assert.match(out.stdout, /Connecting OpenRouter +waits for you[^]*Setup waits for you\. `kovo status` says what to do\.\n$/)
+  assert.match(
+    out.stdout,
+    /Connecting OpenRouter +waits for you[^]*Setup waits for you\. `kovo status` says what to do\.\n$/,
+  )
   assert.doesNotMatch(out.stdout, /http/)
 
   const piped = await h.cli(['status', '--watch'], { setup: { watchScreen: { kind: 'plain' } } })
