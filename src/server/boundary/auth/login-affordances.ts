@@ -7,6 +7,7 @@
  */
 import { z } from 'zod'
 import raw from './login-affordances.data.json' with { type: 'json' }
+import { seeing } from './sign-in-fields.ts'
 
 /** Text-matching selector engines tie a selector to one UI language; the catalog rejects them. */
 const TEXT_ENGINE_RE = /:has-text\(|:text(?:-is|-matches)?\(|(?:^|,)\s*text=|internal:text/i
@@ -101,10 +102,10 @@ export interface FormButton {
 /**
  * The form of a field just filled, all of it seen at one moment. `gone`: the page no longer shows the field. `kept`: what was
  * typed is still in it. `wantsPassword`: it shows a password field that is empty. `off`: its button, when that is switched off.
- * `texts`: every line of text the page shows.
+ * `texts`: every line of text the page shows, with or without the form.
  */
 export type FilledForm =
-  | { readonly kind: 'gone' }
+  | { readonly kind: 'gone'; readonly texts: readonly string[] }
   | {
       readonly kind: 'shown'
       readonly kept: boolean
@@ -119,9 +120,14 @@ export type FilledForm =
  * field without a form goes with the controls and fields that no form owns either. Only what the page shows counts: nobody
  * could fill in a hidden field to switch the button on.
  */
-export function describeFilledForm([field]: Element[]): FilledForm {
-  const shown = (element: Element): boolean => element.checkVisibility({ visibilityProperty: true })
-  if (field === undefined || !shown(field)) return { kind: 'gone' }
+function describeForm([field]: Element[], shown: (element: Element) => boolean): FilledForm {
+  const linesOf = (roots: readonly (Element | null)[]): string[] =>
+    roots
+      .flatMap(root => (root as HTMLElement | null)?.innerText?.split('\n') ?? [])
+      .map(text => text.trim())
+      .filter(text => text !== '')
+  if (field === undefined || !shown(field))
+    return { kind: 'gone', texts: linesOf([(field?.ownerDocument ?? document).body]) }
   const { form, value } = field as HTMLInputElement
   const page = field.getRootNode() as Document | ShadowRoot
   const controls = [
@@ -135,11 +141,10 @@ export function describeFilledForm([field]: Element[]): FilledForm {
   const password = controls.find(other => other.type === 'password' && other.value === '')
   // `innerText` leaves out what stands in a shadow tree, so that of the field is read beside the page's.
   const roots = [field.ownerDocument.body, ...('host' in page ? page.children : [])]
-  const texts = roots.flatMap(root => (root as HTMLElement | null)?.innerText?.split('\n') ?? [])
   const seen = {
     kind: 'shown' as const,
     ...{ kept: value !== '', wantsPassword: password !== undefined },
-    texts: texts.map(text => text.trim()).filter(text => text !== ''),
+    texts: linesOf(roots),
   }
   if (button === undefined || buttons.length > 1) return { ...seen, button: null, off: null }
   const said = [button.getAttribute('aria-label'), button.innerText, button.value, button.title]
@@ -154,6 +159,9 @@ export function describeFilledForm([field]: Element[]): FilledForm {
   }
   return { ...seen, button: described, off: isOff ? described : null }
 }
+
+/** For `evaluateAll` on the field just filled. */
+export const describeFilledForm = seeing(describeForm)
 
 /** The submit controls that go with the field just filled, by its form owner (`input.form`, a `form=` attribute included). */
 export async function submitControlsOf(filled: {

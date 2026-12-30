@@ -143,6 +143,7 @@ test('a button that turns on together with the password field sends no form with
         instead: '#password',
       },
       ...{ typeAgain: null, formPressedOpen: false, shown: text => text },
+      activity: { quiet: async () => {} },
       covering: { cover: null, pressed: null, spentMs: 0 },
     },
   )

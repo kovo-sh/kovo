@@ -6,6 +6,7 @@
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import { seeing } from './sign-in-fields.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const POLL_MS = 50
@@ -32,7 +33,7 @@ export type ClickPath =
  * Runs in the page: what takes a click at the middle of the first element. Null when that is the element's own, or when
  * nothing lies over it and it takes no click by itself (disabled or inert).
  */
-function elementOver(elements: Element[]): string | null {
+function elementOver(elements: Element[], isShown: (element: Element) => boolean): string | null {
   const [target] = elements
   if (target === undefined) return null
   target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
@@ -56,8 +57,12 @@ function elementOver(elements: Element[]): string | null {
   const dialogs = 'dialog, [popover], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
   const inert = target.closest('[inert]') !== null
   const onPage = hit.contains(target)
+  // A window may be an empty box around what it shows.
   const windows = [...doc.querySelectorAll(dialogs)].filter(
-    element => (inert || onPage) && !element.contains(target) && element.checkVisibility(),
+    element =>
+      (inert || onPage) &&
+      !element.contains(target) &&
+      [element, ...element.querySelectorAll('*')].some(isShown),
   )
   const modal =
     windows.findLast(element => element.matches(':modal, [aria-modal="true"]')) ??
@@ -85,7 +90,7 @@ function insideDialog(elements: Element[]): boolean {
 
 /** What takes the click on `control` right now, or null. */
 export const coverOf = (control: AuthBrowserLocator): Promise<string | null> =>
-  control.evaluateAll(elementOver)
+  control.evaluateAll(seeing(elementOver))
 
 /** Make sure a click on `control` can reach it: Escape is pressed once when something lies over it and `form` allows it. */
 export async function clearPath(
