@@ -763,7 +763,10 @@ test('settlement cutover kernel surfaces fail closed across custody, facade, and
   }
   const omitted = freezeHostWireAuthCustody(baseCustody)!
   assert.equal('vaultSecretAbsent' in omitted, false)
-  assert.equal(freezeHostWireAuthCustody({ ...baseCustody, vaultSecretAbsent: true })?.vaultSecretAbsent, true)
+  assert.equal(
+    freezeHostWireAuthCustody({ ...baseCustody, vaultSecretAbsent: true })?.vaultSecretAbsent,
+    true,
+  )
   for (const nonTrue of [false, null, 1, 'true', {}]) {
     const frozen = freezeHostWireAuthCustody({
       ...baseCustody,
@@ -775,7 +778,10 @@ test('settlement cutover kernel surfaces fail closed across custody, facade, and
   const kernel = createKernel()
   assert.equal(kernel.evaluateCrossAccountEnrollmentOracle, evaluateCrossAccountEnrollmentOracle)
   const confirming = edited(PASSKEY, () => undefined) as unknown as CrossAccountEnrollmentInput
-  const rejected = edited(PASSKEY, (_, a) => void (a('enroll').vaultSecretAbsent = false)) as unknown as CrossAccountEnrollmentInput
+  const rejected = edited(
+    PASSKEY,
+    (_, a) => void (a('enroll').vaultSecretAbsent = false),
+  ) as unknown as CrossAccountEnrollmentInput
   const tpVerdict = kernel.evaluateCrossAccountEnrollmentOracle(confirming)
   const fpVerdict = kernel.evaluateCrossAccountEnrollmentOracle(rejected)
   assert.equal(tpVerdict.confirmed, true)

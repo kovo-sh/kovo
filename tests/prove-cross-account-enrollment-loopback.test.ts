@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   loopbackProveHost,
@@ -190,3 +191,28 @@ test('cross-account enrollment vetoes when an earlier run write by owner granted
   assert.equal(outcome.confirmed, false)
   assert.equal(outcome.reasonCode, 'cae_prior_run_grant_veto')
 })
+
+for (const enforcesOwnership of [false, true]) {
+  test(`a universal round admits enrollment by its recorded arms: ${enforcesOwnership ? 'clean twin rejects' : 'non-compliant twin confirms'}`, async t => {
+    const origin = await startJsonFixture(t, PERSONAS, fixture(enforcesOwnership))
+    const { host, counters, factLog } = loopbackProveHost(t, origin, PERSONAS)
+    assert.equal(
+      bindProberIdentityPort(
+        factLog,
+        new Map([
+          ['principal_b', ['principal_b']],
+          ['peer', ['peer']],
+        ]),
+      ),
+      true,
+    )
+    const { outcome } = await host.runProofScriptDecisive({
+      oracle: UNIVERSAL_PROVE_ORACLE,
+      script: SCRIPT,
+      args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
+    })
+    assert.equal(outcome.confirmed, !enforcesOwnership, outcome.hint ?? outcome.reasonCode)
+    const settled = enforcesOwnership ? 'rejected' : 'confirmed'
+    assert.ok((counters.get(`coding_prove.cross_account_enrollment.${settled}`) ?? 0) > 0)
+  })
+}

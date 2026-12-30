@@ -1,7 +1,7 @@
 /** A new factor bound to another account, proved by a fresh session and sealed wire controls. */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { singleProbe, soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
+import { minted, singleProbe, soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'same_tenant_principals',
@@ -66,6 +66,21 @@ await kovo.control('actorPrivateAfter', () => actor.fetch('/fixture/account/priv
 
 Object.defineProperty(spec, 'credentialMintRoles' satisfies keyof RouteRow, { enumerable: false })
 
-/** Candidate selection only; a complete, attested input is still required to confirm. */
-export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) && singleProbe(f) !== null && soleArm(f, 'enrollment', 'probe') !== null
+/**
+ * Candidate selection only; a complete, attested input is still required to confirm. The round must hold this route's own
+ * recorded arms: an owner canary plant, identity reads by two principals, and the enrolled session's two reads. A lone
+ * `probe` is every universal round's shape, so it never makes an enrollment candidate.
+ */
+export const canSettle: RouteCanSettle = f => {
+  const owner = soleArm(f, 'ownerMe')
+  const peer = soleArm(f, 'peerMe')
+  return (
+    unwitnessed(f) &&
+    singleProbe(f) !== null &&
+    minted(f, 'victimCanary') &&
+    owner !== null &&
+    peer !== null &&
+    owner.actorPersona !== peer.actorPersona &&
+    ['canaryPlant', 'enrolledMe', 'enrolledPrivate'].every(slot => soleArm(f, slot) !== null)
+  )
+}
