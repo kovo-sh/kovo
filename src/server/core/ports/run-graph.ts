@@ -182,6 +182,7 @@ const SEAM_COUNTERS = [
   'policy.review.owner_identity_reads',
   'policy.review.suspected_grants_shown',
   'policy.review.excluded.already_acquitted',
+  'policy.review.excluded.already_judged',
   'policy.review.excluded.highest_ranked_actor_only',
   'policy.review.excluded.unwitnessed_source_only',
   'policy.review.pollution_fork_scoped',

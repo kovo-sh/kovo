@@ -222,7 +222,8 @@ export type PostLoopReviewPass = (
  * `parent`), wait until the run's live targets are gone (`targetsReleased`), plan the pass, open its one registered wall
  * (`plan.maxWallMs`) under `parent`, run the one review pass over it, and delete the sealed store once it settled.
  * Neither the pin nor the teardown spends the wall; only `parent` bounds them. A `parent` that aborts before the wall
- * opens starts no pass (the skip is recorded). `parent` is the mandate's signal
+ * opens starts no pass (the skip is recorded), unless `holdsConviction`: the pass then settles what the scan already
+ * answered and argues nothing. `parent` is the mandate's signal
  * (`postLoopReviewMandateOf`): never an already-aborted Phase-1 signal on a deadline stop. `null`: nothing to review
  * (the skip is already recorded). `pinIntake` hands over the pin a streaming run took at its start.
  */
@@ -234,6 +235,7 @@ export function startPostLoopReview(
   targetsReleased: Promise<void>,
   pinIntake: (repoDir: string) => Promise<RepoIntakePin> = repoDir =>
     pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
+  holdsConviction: () => boolean = () => false,
 ): Promise<void> | null {
   const open = openLeadsToReview(session, reviewed)
   const { repoDir } = session
@@ -243,7 +245,7 @@ export function startPostLoopReview(
     try {
       await releasedOrAborted(targetsReleased, parent)
       // An unpinned intake still goes to the pass, which records why nothing was pinned.
-      const isCut = (): boolean => parent.aborted && intake.kind === 'pinned'
+      const isCut = (): boolean => parent.aborted && intake.kind === 'pinned' && !holdsConviction()
       const plan = isCut() ? null : await planTier2JudgedPass(session, reviewed, open, intake)
       // Planning lets the event loop turn, so the abort may have come meanwhile.
       if (plan === null || isCut()) {

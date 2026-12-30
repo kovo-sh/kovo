@@ -23,6 +23,7 @@ import {
 import { reviewChoicesByOperation } from '../src/server/orchestration/review-choices-by-operation.ts'
 import {
   acquittedKeysOf,
+  convictedKeysOf,
   judgedRoutesOf,
   observedDenialsReaderOf,
   reviewChoicesOf,
@@ -444,7 +445,12 @@ test('5. settling by operation equals settling all at once, down to the briefs',
       {
         ...{ repo: { intakeHeadSha: HEAD_SHA } as never, leads, settledChoices, observedDenialsOf },
         snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
-        source: { boardLeads: [], acquitted: acquittedKeysOf(session), routes },
+        source: {
+          boardLeads: [],
+          acquitted: acquittedKeysOf(session),
+          convicted: convictedKeysOf(session),
+          routes,
+        },
         effects: sealedEffectsOf(session),
         authority: evidence.authority,
         secrets: session.secrets,

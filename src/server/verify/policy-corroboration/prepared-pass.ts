@@ -8,6 +8,7 @@ import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '
 import { assertNever } from '../../../shared/run-status.ts'
 import { drained } from '../../core/async/sliced-steps.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
+import { withoutConvicted } from './conviction-cache.ts'
 import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
 import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
@@ -158,7 +159,9 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
       },
       draw,
     )
-    return withoutAcquitted(candidates, pass.repo.intakeHeadSha, source)
+    const { intakeHeadSha } = pass.repo
+    const open = withoutAcquitted(candidates, intakeHeadSha, source)
+    return withoutConvicted(open, intakeHeadSha, source)
   }
   const intake: ReviewIntake[] = []
   for (const lead of pass.leads) {

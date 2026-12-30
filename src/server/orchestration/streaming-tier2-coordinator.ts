@@ -70,6 +70,7 @@ import { startPostLoopReview } from './run-session-close.ts'
 import {
   acquittedKeysOf,
   attorneyLanesOf,
+  convictedKeysOf,
   judgedRoutesOf,
   observedDenialsReaderOf,
   providerStrainOf,
@@ -122,6 +123,8 @@ interface StreamedReview {
   readonly ended: Promise<AnsweredFirstReview | null>
   /** `void`: cut, failed or superseded, so it answers nothing. */
   state: 'open' | 'answered' | 'void'
+  /** It answered with a conviction. */
+  convicted: boolean
   /** The close pass uses it, and records how its case ended. */
   claimed: boolean
 }
@@ -313,6 +316,7 @@ export function createStreamingTier2Coordinator(
       })
       .then(answered => {
         if (review.state === 'open') review.state = answered === null ? 'void' : 'answered'
+        review.convicted = answered?.review.verdict.tier === 'judged'
         if (review.state === 'void' && !review.claimed)
           timeline.settled(
             sealed,
@@ -322,7 +326,10 @@ export function createStreamingTier2Coordinator(
         money.ended(sealed.leadId)
         return answered
       })
-    const review: StreamedReview = { sealed, cut, ended, state: 'open', claimed: false }
+    const review: StreamedReview = {
+      ...{ sealed, cut, ended, state: 'open' },
+      ...{ convicted: false, claimed: false },
+    }
     reviews.set(sealed.leadId, review)
   }
 
@@ -373,7 +380,10 @@ export function createStreamingTier2Coordinator(
           _lead: StoredVerificationLead,
           witness: Parameters<typeof evidence.snapshotOf>[0],
         ) => evidence.snapshotOf(witness),
-        source: { boardLeads: [], acquitted: acquittedKeysOf(session), routes },
+        source: {
+          ...{ boardLeads: [], routes },
+          ...{ acquitted: acquittedKeysOf(session), convicted: convictedKeysOf(session) },
+        },
         effects: sealedEffectsOf(session),
         authority: evidence.authority,
         secrets: session.secrets,
@@ -622,6 +632,8 @@ export function createStreamingTier2Coordinator(
           pin = null
           return pinned
         },
+        // A cut close still records these; its aborted wall opens no conversation.
+        () => [...reviews.values()].some(r => r.state === 'answered' && r.convicted),
       )
       const end = (): Promise<void> => {
         unlinkParent()

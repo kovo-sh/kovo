@@ -58,6 +58,7 @@ import {
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
+  type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
 import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
@@ -73,7 +74,6 @@ import {
   type SourceReviewFactsOfRun,
 } from '../verify/policy-corroboration/unified-intake.ts'
 import { SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
-import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   bindPinnedRepoReviewer,
@@ -209,6 +209,22 @@ export function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
 }
 
 /**
+ * The keys of the convictions earlier closes of the run recorded on `lead_judged` events, each only while its lead's
+ * assessment row is stored.
+ */
+export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
+  const rows = session.graph.storage.client
+    .prepare(
+      `SELECT json_extract(e.detail, '$.convictionKey') AS key FROM events e
+       JOIN policy_corroborated_assessments a
+         ON a.run_id = e.run_id AND a.lead_id = json_extract(e.detail, '$.leadId')
+       WHERE e.run_id = ? AND e.kind = ? AND json_extract(e.detail, '$.convictionKey') IS NOT NULL`,
+    )
+    .all(session.run.id, TIER2_JUDGED_EVENT.leadJudged)
+  return new Set(rows.map(({ key }) => String(key)))
+}
+
+/**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
  */
@@ -234,6 +250,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   for (const reason of [
     'unwitnessed_source_only',
     'already_acquitted',
+    'already_judged',
     'highest_ranked_actor_only',
   ] as const)
     trace.count(
@@ -448,7 +465,10 @@ const sourceFactsOf = (
   session: Tier2JudgedSession,
   { boardLeads }: Tier2JudgedPlan,
   routes: readonly GridRoute[],
-): SourceReviewFactsOfRun => ({ boardLeads, acquitted: acquittedKeysOf(session), routes })
+): SourceReviewFactsOfRun => ({
+  ...{ boardLeads, routes },
+  ...{ acquitted: acquittedKeysOf(session), convicted: convictedKeysOf(session) },
+})
 
 /**
  * Run the review over the run's pinned intake under the pass's one wall (`run-session-close.ts` pins the intake, opens
@@ -562,7 +582,7 @@ export async function startTier2JudgedPass(
         denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
-    const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
+    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
       session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
@@ -572,6 +592,7 @@ export async function startTier2JudgedPass(
         leadId: lead.id,
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
+        convictionKey,
         violationCase: verdict.violationCase,
         platformGlobalAuthority: verdict.platformGlobalAuthority,
         executedBranchData: verdict.executedBranchData,
