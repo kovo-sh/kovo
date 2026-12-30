@@ -1,5 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
-import type { RedirectTargetFact } from '../http/redirect-location.ts'
+import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 

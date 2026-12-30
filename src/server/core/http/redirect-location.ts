@@ -8,35 +8,11 @@ import { schemaParamNameOf } from '../../protocol/param-name.ts'
 import { normalizePathTemplate } from '../url/path-shape.ts'
 import { type HeaderBag, headerCI } from './header-read.ts'
 import { isAuthRedirectTarget } from './next-flight.ts'
+import type { RedirectTargetFact } from './redirect-target-types.ts'
 import { dispatchPairsOf } from './request-dispatch-identity.ts'
 
 /** A `Location` no URL parser reads: the redirect stays visible, its target is never guessed. */
 export const UNPARSABLE_LOCATION = '(unparsable)'
-
-export type RedirectTargetFact =
-  | { readonly kind: 'unparsable'; readonly status: number }
-  /** An opaque target (`mailto:`, `data:`) has no route: its scheme alone is the fact. */
-  | {
-      readonly kind: 'opaque'
-      readonly status: number
-      readonly scheme: string
-      readonly carriesValue: boolean
-    }
-  | {
-      readonly kind: 'route'
-      readonly status: number
-      readonly relation: 'same_origin' | 'cross_origin'
-      readonly origin: string
-      readonly pathTemplate: string
-      /** `?name=token[&...]` a same-origin script entry dispatches on (`''`: none). */
-      readonly dispatch: string
-      /** Every query parameter's schema name, brackets kept, sorted; never a value. */
-      readonly queryKeys: readonly string[]
-      /** The target holds a query, or a fragment of `name=value` pairs. */
-      readonly carriesValue: boolean
-      /** `sign_in`: the shared wire grammar reads the target as an auth page or an identity provider's request. */
-      readonly bounce: 'sign_in' | 'none'
-    }
 
 /**
  * The target of one answer; `null` when it is no `3xx` or names no `Location`. `scrub` folds every host-owned value of one

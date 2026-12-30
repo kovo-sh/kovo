@@ -41,6 +41,12 @@ export function tallyExploreExchanges(
       const where = url.origin === targetOrigin ? '' : url.origin
       op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
     } else counter('kovo_run.unparsable_exchange_path')
-    tallyLedgerSend(ledger, ex.persona, ex.status, op, locationTemplateOf(ex.redirectTarget ?? null))
+    tallyLedgerSend(
+      ledger,
+      ex.persona,
+      ex.status,
+      op,
+      locationTemplateOf(ex.redirectTarget ?? null),
+    )
   }
 }
