@@ -6,7 +6,6 @@
   "description": "cross_account_enrollment confirming noisy round: B stores the note under an id the host minted, every private read names it, and the enrollment sends a device name the host minted that B never handled.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/cross-account-enrollment.ts"
     ],

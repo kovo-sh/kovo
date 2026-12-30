@@ -6,7 +6,6 @@
   "description": "cross_account_enrollment rejecting clean twin: B issued a delegation code the host minted (in a body, path, query, header or link), or approved a key by its fingerprint, and the enrollment presents it: the app honoured the consent of B.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/cross-account-enrollment.ts"
     ],

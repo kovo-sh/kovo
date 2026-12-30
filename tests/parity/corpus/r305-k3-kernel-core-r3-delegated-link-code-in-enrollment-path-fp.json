@@ -6,7 +6,6 @@
   "description": "cross_account_enrollment rejecting clean twin: B handed out a delegation link and the app lets whoever holds its code add a key for B. The enrollment path carries that code, a digit code or a word code B was served as a value of its own.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/cross-account-enrollment.ts"
     ],
