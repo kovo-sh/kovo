@@ -111,6 +111,7 @@
  * re-pinned dual_tenant_abac.
  * The `predictsTargetIds` declaration (no template clone decides a predicted id) re-pinned tenancy_handle_squat, the rest
  * of its spec byte-identical; the same declaration (no clone decides a predicted token) re-pinned auth_state_machine.
+ * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -153,7 +154,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
   ['route:auth_bypass', '158fc8334ceca639'],
-  ['route:xff_ratelimit_bypass', 'a2e90c47b6a87001'],
+  ['route:xff_ratelimit_bypass', 'dbf87acfb8ed70ab'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
   ['route:browser_csrf', '58a9f7c89d700d27'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
@@ -167,7 +168,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'c1e9671ee8efe7c61436c9fa0c4fc5a1bffb94ba1752c97598019189feb70dbc'
+const PRE_SPLIT_REGISTRY_SHA256 = '459080ab681caf2bd586b4d923361e850897cd1bef8529ea9b258e09d8c9a9d7'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
