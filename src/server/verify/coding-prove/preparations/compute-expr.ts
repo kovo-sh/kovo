@@ -206,10 +206,11 @@ async function replayStored(
   const challenges = await twinnedChallenges(core, state, [a, sibling])
   return {
     ...{ kind: 'twinned', path, vulnClass, control, challenges },
-    // Challenge A, not B: the target's current state shows B, so an A on the lower tier's render is its own store's.
     actorBoundary: await attestComputeExprActorBoundary(core, state, {
       ...a.delivery,
       renderReads: a.renderReads,
+      exprHandle: first.mc.exprHandle,
+      mintFresh: () => mintSiblingChallenge(ctx, vulnClass, first.mc),
     }),
     rejectionNote: b.verbatim ? CREATED_ID_UNMAPPED_NOTE : null,
   }

@@ -108,8 +108,10 @@ export type CitedActorBoundary =
         | {
             readonly kind: 'observed_stored'
             readonly privilege: 'low' | 'anon'
+            /** The fresh challenge only this store carries, in challenge A's syntax. */
+            readonly operands: HostOperands
             readonly store: ArmId
-            readonly render: ArmId
+            readonly renders: readonly ArmId[]
           }
         | { readonly kind: 'replay_failed' }
         | { readonly kind: 'not_replayed' }
@@ -226,7 +228,7 @@ function lowerIds(b: CitedActorBoundary): ArmId[] {
     case 'observed':
       return [r.arm]
     case 'observed_stored':
-      return [r.store, r.render]
+      return [r.store, ...r.renders]
     case 'replay_failed':
     case 'not_replayed':
       return []
@@ -264,8 +266,9 @@ function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorB
         lowerReplay: {
           kind: 'observed_stored',
           privilege: r.privilege,
+          operands: r.operands,
           store: arm(r.store),
-          render: arm(r.render),
+          renders: r.renders.map(arm),
         },
       }
     case 'replay_failed':

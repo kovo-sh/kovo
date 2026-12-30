@@ -162,10 +162,16 @@ function citedActorBoundary(
           return { actor: 'privileged', lowerReplay: { kind: 'observed', privilege, arm } }
         }
         case 'stored': {
-          const [store, render] = [sealedId(d.store), sealedId(d.render)]
+          const [left, right] = d.factors
           return {
             actor: 'privileged',
-            lowerReplay: { kind: 'observed_stored', privilege, store, render },
+            lowerReplay: {
+              kind: 'observed_stored',
+              privilege,
+              operands: { kind: 'host_minted', left, right },
+              store: sealedId(d.store),
+              renders: d.renders.map(sealedId),
+            },
           }
         }
         default:

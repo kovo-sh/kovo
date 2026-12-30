@@ -97,7 +97,7 @@ function privilegedRound(tier: ActorTier<ComputeExprLowerReplay>): BuiltRound {
     request: structuredClone(probe.request),
     response: { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'forbidden', locations: [] },
   })
-  b.round.actorBoundary = cited(actorTierBoundary(tier))
+  b.round.actorBoundary = cited(actorTierBoundary(tier)) as BuiltRound['round']['actorBoundary']
   return b
 }
 

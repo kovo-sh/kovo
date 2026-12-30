@@ -149,17 +149,18 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       assert.equal(reasonOf(settleBuilt(b)), CODE)
     })
   }
-  describe('a stored lower replay that redirects and is followed to its render', () => {
+  describe('a stored lower replay of a fresh challenge', () => {
+    const LEFT = '48151623'
+    const RIGHT = '271828183'
+    const OWN = String(BigInt(LEFT) * BigInt(RIGHT))
+    const EXPR = `{{${LEFT}*${RIGHT}}}`
     type Case = {
-      /** The challenge replayed (default A) and the created page each store names. */
-      replayed?: 0 | 1
-      fixedPage?: boolean
-      /** Challenge B's render reads another object behind the same URL (a workspace selector header). */
-      otherWorkspace?: boolean
-      renderPath?: string
       store?: DraftArm['response']
-      render?: (answers: string[]) => DraftArm['response']
-      edit?: (store: DraftArm, render: DraftArm) => void
+      /** The bodies (or whole responses) of the render reads behind the store, given the privileged answers. */
+      renders?: (answers: string[]) => (string | DraftArm['response'])[]
+      /** The slot value the lower tier stored (default: the fresh expression). */
+      sent?: string
+      edit?: (b: ReturnType<typeof buildAlgebraicRound>, store: DraftArm, reads: DraftArm[]) => void
     }
     const redirect = (to: string): DraftArm['response'] => ({
       kind: 'whole',
@@ -173,67 +174,103 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       text,
       locations: [],
     })
-    const read = (a: DraftArm, path: string) =>
-      (a.request = { kind: 'decoded', route: `GET ${path}`, leaves: [], planes: [`GET ${path}`] })
-    const settledPrg = (c: Case): string => {
+    const settled = (c: Case): string => {
       const b = buildAlgebraicRound({ mode: 'stored' })
-      const d = b.round.challenges.map(ch => ch.delivery)
-      d.forEach((x, k) => {
-        assert.ok(x.kind === 'stored')
-        const path = c.fixedPage ? '/page' : `/notes/${k}`
-        b.arm(x.store).response = redirect(path)
-        const rendered = read(b.arm(x.render), path)
-        if (c.otherWorkspace && k === 1) rendered.planes.push('x-workspace: 2')
-      })
       const store = addLowerReplay(b.round, c.store ?? redirect('/notes/9'))
-      const from = d[c.replayed ?? 0]!
-      assert.ok(from.kind === 'stored')
-      store.request = structuredClone(b.arm(from.store).request)
+      const sent = c.sent ?? EXPR
+      const { request } = store
+      assert.ok(request.kind === 'decoded')
+      slotOf(store)!.value = sent
+      request.planes = [request.route, JSON.stringify({ title: 'hello', tpl: sent })]
       const at = BigInt(store.span.endNs)
-      const render: DraftArm = {
-        exchangeId: 'lower-render',
-        span: { ...store.span, startNs: String(at + 10n), endNs: String(at + 20n) },
-        request: store.request,
-        response: c.render?.(b.answers) ?? page(`<p>${b.answers[c.replayed ?? 0]}</p>`),
-      }
-      read(render, c.renderPath ?? (c.fixedPage ? '/page' : '/notes/9'))
-      c.edit?.(store, render)
-      b.round.ledger.push(render)
+      const reads = (c.renders?.(b.answers) ?? [`<p>${OWN}</p>`]).map((x, k): DraftArm => ({
+        exchangeId: `lower-render-${k}`,
+        span: {
+          ...store.span,
+          startNs: String(at + BigInt(20 * k + 10)),
+          endNs: String(at + BigInt(20 * k + 20)),
+        },
+        request: { kind: 'decoded', route: 'GET /notes/9', leaves: [], planes: ['GET /notes/9'] },
+        response: typeof x === 'string' ? page(x) : x,
+      }))
+      b.round.ledger.push(...reads)
       b.round.actorBoundary = {
         actor: 'privileged',
         lowerReplay: {
           kind: 'observed_stored',
           privilege: 'low',
+          operands: { kind: 'host_minted', left: LEFT, right: RIGHT },
           store: store.exchangeId,
-          render: render.exchangeId,
+          renders: reads.map(x => x.exchangeId),
         },
       }
+      c.edit?.(b, store, reads)
       return reasonOf(settleBuilt(b))
     }
-    it('confirms on its own created page and on an overwritten fixed page', () => {
-      assert.equal(settledPrg({}), 'confirmed')
-      assert.equal(settledPrg({ fixedPage: true }), 'confirmed')
-    })
+    const confirms: [string, Case][] = [
+      ['its own page', {}],
+      ['a page with a sidebar of every other answer', { renders: a => [`${OWN} ${a.join(' ')}`] }],
+      ['a page only the second reader is shown', { renders: a => [a[1]!, OWN] }],
+      [
+        'a render read with a varying request header',
+        {
+          edit: (_b, _s, [r]) =>
+            r!.request.kind === 'decoded' && r!.request.planes.push('x-request-id: 77'),
+        },
+      ],
+      ['its own Location', { store: redirect(`/search?q=${OWN}`), renders: () => [] }],
+      ['a store that is served ok', { store: page('saved'), renders: () => [] }],
+    ]
+    for (const [name, c] of confirms)
+      it(`confirms on ${name}`, () => assert.equal(settled(c), 'confirmed'))
     const rejects: [string, Case, string?][] = [
-      ['a home page without the product', { renderPath: '/home', render: () => page('Home') }],
-      ['a home page showing the latest', { renderPath: '/home', render: a => page(a[1]!) }],
-      ['a fixed page still showing the latest', { fixedPage: true, render: a => page(a[1]!) }],
-      ['a re-read page B never overwrote', { fixedPage: true, otherWorkspace: true }],
-      ['a listing of every product', { renderPath: '/all', render: a => page(a.join(' ')) }],
-      ['a re-read of the privileged page', { renderPath: '/notes/0' }],
-      ['the latest challenge, already shown', { replayed: 1 }],
-      ['a store on another plane', { store: whole({ kind: 'refused', status: 400 }) }],
-      ['a denied store', { store: denied }],
-      ['a refused render', { render: () => whole({ kind: 'refused', status: 500 }) }],
+      ['a redirect with no render', { renders: () => [] }],
+      ['a home page without a product', { renders: () => ['Home'] }],
+      ['pages showing every privileged product', { renders: a => [a[1]!, a.join(' ')] }],
+      ['a refused store', { store: whole({ kind: 'refused', status: 424 }), renders: () => [] }],
+      ['a denied store', { store: denied, renders: () => [] }],
+      ['a refused render', { renders: () => [whole({ kind: 'refused', status: 500 })] }],
       [
         'a render before its store',
-        { edit: (_s, r) => (r.span = { ...r.span, startNs: '1', endNs: '2' }) },
+        { edit: (_b, _s, [r]) => (r!.span = { ...r!.span, startNs: '1', endNs: '2' }) },
       ],
-      ['a cut render', { render: () => ({ kind: 'truncated' }) }, 'arm_truncated'],
+      ['a cut render', { renders: () => [{ kind: 'truncated' }] }, 'arm_truncated'],
       ['a cut store', { store: { kind: 'truncated' } }, 'arm_truncated'],
+      ['a store of another value', { sent: `{{${LEFT}-${RIGHT}}}` }, 'slot_value_mismatch'],
+      [
+        'a store whose body also carries the answer',
+        {
+          edit: (_b, s) => s.request.kind === 'decoded' && s.request.planes.push(`x-sum: ${OWN}`),
+        },
+        'answer_in_request',
+      ],
+      [
+        'a challenge a privileged request already carried',
+        {
+          edit: b => {
+            const d = b.round.challenges[0]!.delivery
+            const q = b.arm(d.kind === 'stored' ? d.store : d.arm).request
+            assert.ok(q.kind === 'decoded')
+            q.planes.push(`x-seen: ${LEFT}`)
+          },
+        },
+        'bare_operand_request',
+      ],
+      [
+        'operands reused from a privileged challenge',
+        {
+          edit: b => {
+            const [left, right] = b.operands[0]!
+            const x = b.round.actorBoundary
+            assert.ok(x.actor === 'privileged' && x.lowerReplay.kind === 'observed_stored')
+            x.lowerReplay.operands = { kind: 'host_minted', left, right }
+          },
+        },
+        'challenge_not_distinct',
+      ],
     ]
     for (const [name, c, code] of rejects)
-      it(`rejects ${name}`, () => assert.equal(settledPrg(c), code ?? CODE))
+      it(`rejects ${name}`, () => assert.equal(settled(c), code ?? CODE))
   })
   it('a low actor and an unreplayed privileged actor confirm', () => {
     assert.equal(settleBuilt(buildAlgebraicRound()).ok, true)
@@ -308,13 +345,15 @@ async function serveStage2(url: URL, res: ServerResponse): Promise<void> {
 /**
  * Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens.
  * `/plane-302/*` and `/plane-404/*` evaluate for both tokens into a `Location` or a not-found page.
- * `/prg-<kind>/*` stores answer `303`: `shared` creates a note per store for both tokens, `fixed` overwrites
- * one page, and `home` bounces every non-admin with `302 /home`, whose live banner shows the latest admin note.
+ * `/prg-<kind>/*` stores answer `303`: `shared` creates a note per store for both tokens, `sidebar` also shows the
+ * latest admin note beside every note, `inbox` shows a note to the admin only, `fixed` overwrites one page, and `home`
+ * bounces every non-admin with `302 /home`, whose live banner shows the latest admin note.
  * `/lower-<status>/*` answers every non-admin with that status, `/lower-reset/*` drops their connection.
  */
 async function startPreviewApp(seen: string[]): Promise<string> {
   const templates = new Map<string, string>()
   const notes: string[] = []
+  let latestAdminNote = ''
   const render = (t: string): string =>
     t.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -352,7 +391,11 @@ async function startPreviewApp(seen: string[]): Promise<string> {
           res.writeHead(303, { location: path }).end()
         } else html(render(templates.get(path) ?? 'empty'))
       } else if (prg !== undefined) {
-        if (req.method === 'GET') html(render(notes[Number(path.split('/').at(-1)) - 1] ?? 'none'))
+        if (req.method === 'POST' && who === 'admin') latestAdminNote = body
+        const note = render(notes[Number(path.split('/').at(-1)) - 1] ?? 'none')
+        if (req.method === 'GET' && prg === 'inbox' && who !== 'admin') html('Thanks')
+        else if (req.method === 'GET')
+          html(prg === 'sidebar' ? `${note}</p><aside>${render(latestAdminNote)}</aside><p>` : note)
         else if (prg === 'home' && who !== 'admin') res.writeHead(302, { location: '/home' }).end()
         else res.writeHead(303, { location: `${path}/${notes.push(body)}` }).end()
       } else if (path.startsWith('/plane-302/')) {
@@ -445,7 +488,7 @@ async function provePrg(path: string) {
         (await admin.fetch('${path}', { method: 'POST', body })).headers.get('location')
       await admin.fetch('${path}/0')
       await admin.fetch(await store(m.benign))
-      await admin.fetch(await store(m.expr))`,
+      await admin.fetch(await store(m.expr), { headers: { 'x-request-id': 'r2' } })`,
   })
   const after = rt.counters()['coding_prove.compute_expr.actor_boundary.low_render'] ?? 0
   return {
@@ -465,6 +508,16 @@ describe('compute_expr privileged-actor policy over a stored Post/Redirect/Get w
     assert.equal(new Set(pages).size, 2, viewer.join('\n'))
     const store = 'viewer POST /prg-shared/notes'
     assert.deepEqual(viewer, [store, pages[0], store, pages[1]])
+  })
+
+  it("confirms when every note page also shows the admin's latest note", async () => {
+    const { out } = await provePrg('/prg-sidebar/notes')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it("confirms when only the admin's view renders the low persona's note", async () => {
+    const { out } = await provePrg('/prg-inbox/notes')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('confirms when the low persona overwrites one fixed page', async () => {
