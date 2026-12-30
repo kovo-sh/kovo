@@ -239,6 +239,19 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'user.fetch(list) })`, so the list is read without the event id after the refused control and with it after the ' +
       'probe. Never register the key with the target.',
   },
+  webauthnKeypair: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns:
+      '{ readonly id: string; ' +
+      'create(options: { challenge: string; rp?: { id?: string }; user?: { id?: string } }): KovoPasskeyRegistration; ' +
+      'get(options: { challenge: string; rpId?: string }): KovoPasskeyAssertion }',
+    doc:
+      'Fresh ES256 passkey. `create(options)` answers a registration ceremony and `get(options)` a sign-in, as ' +
+      '`navigator.credentials` does: pass the options JSON the target served, send the returned credential JSON back. ' +
+      'The host signs for the target origin and keeps the private key; a script only gets public data and signatures. ' +
+      'E.g. `await alice.fetch(finishUrl, { method: "POST", json: passkey.create(await started.json()) })`.',
+  },
   browserExecNonce: {
     opts: NO_OPTS,
     optsRequired: false,
@@ -352,8 +365,9 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '(brokered as that persona) + `newPage()` (a Playwright page on its session,',
     'on the same copy of the target, closed at round end) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
-    '(`kovo.users.admin ?? owner`). A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` /',
-    "`kovo.users.<personaId>` throw): by id `kovo.user('<personaId>')`; iterate / search `kovo.users.all.find(...)`.",
+    '(`kovo.users.admin ?? owner`). By id: `kovo.users.<personaId>`, or `kovo.user(id)` when a slot or built-in name',
+    'takes that id. A fixed slot map, NOT an array (`kovo.users.find` and an unknown id throw): iterate / search',
+    '`kovo.users.all.find(...)`.',
     'Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",

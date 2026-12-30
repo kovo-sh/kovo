@@ -15,10 +15,10 @@ import { randomUUID } from 'node:crypto'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-boot.mjs'
 import { runningEmulate } from './lab-emulate.mjs'
-import { lastLine } from './lab-network.mjs'
 import { labSecretsToHide } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { labVendorDecision } from './lab-vendors.mjs'
+import { deliveryLine, requestInLab } from './lab-webhook-delivery.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'
@@ -39,9 +39,7 @@ import { CliError, parseIntOption } from './util.mjs'
  * @typedef {{ customer: string, subscription: any, created: boolean, checkout: CheckoutReport | null }} Subscribed
  * @typedef {{ session: string, landedOn: string | null, httpStatus: number | null }} CheckoutReport the app page the
  *   browser ended on after paying, and its HTTP status
- * @typedef {{ event: string, type: string, url: string, state: 'pending' | 'delivered' | 'failed', attempts: number,
- *   answer: { kind: 'none' } | { kind: 'http', status: number, body: string, bodyChars: number }
- *     | { kind: 'error', reason: string } }} Delivery
+ * @typedef {import('./lab-webhook-delivery.mjs').Delivery} Delivery
  * @typedef {{ state: PersonaEntitlement['webhooks'], endpoints: number, deliveries: Delivery[] }} WebhookReport
  */
 
@@ -59,13 +57,6 @@ const FAKE_CALL_TIMEOUT_MS = 30_000
 const CHECKOUT_RPC_TIMEOUT_MS = 180_000
 const EXAMPLE = 'kovo persona subscribe ada --price price_pro --customer-metadata userId=<id>'
 const DELIVERIES = '/kovo/webhook_deliveries'
-
-/** `node -e` inside the Emulate container: sends the one request described on stdin, prints `{ status, body }`. */
-const CALL_SCRIPT =
-  'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",d=>{s+=d});process.stdin.on("end",()=>{' +
-  'const q=JSON.parse(s);fetch(q.url,{method:q.method,headers:q.headers,body:q.body??undefined,redirect:"manual",' +
-  'signal:AbortSignal.timeout(q.timeoutMs)}).then(async r=>console.log(JSON.stringify({status:r.status,body:await r.text()})))' +
-  '.catch(e=>{console.error(String(e?.cause?.code??e?.name??e));process.exit(1)})})'
 
 /** `--customer-metadata k=v ...` as an object. @param {string} flag @param {string[] | undefined} entries @returns {Metadata} */
 function metadataFlag(flag, entries = []) {
@@ -178,12 +169,9 @@ async function fakeStripe(engine, lab) {
       body: method === 'POST' ? form : null,
       timeoutMs: FAKE_CALL_TIMEOUT_MS,
     }
-    const res = await engine.docker(['exec', '-i', container, 'node', '-e', CALL_SCRIPT], {
-      input: Buffer.from(JSON.stringify(request)),
-      timeoutMs: 2 * FAKE_CALL_TIMEOUT_MS,
-    })
-    if (res.code !== 0) throw new CliError(`Kovo could not reach the lab's fake Stripe (${scrub(lastLine(res))}).`, { hint: 'kovo lab boot --json' })
-    const answer = JSON.parse(res.stdout)
+    const answer = await requestInLab(engine, container, request)
+    if (answer.kind === 'error')
+      throw new CliError(`Kovo could not reach the lab's fake Stripe (${scrub(answer.reason)}).`, { hint: 'kovo lab boot --json' })
     let body = null
     try {
       body = JSON.parse(answer.body)
@@ -359,21 +347,6 @@ async function settledWebhooks(ctx, stripe, customer) {
   const has = state => deliveries.some(d => d.state === state)
   const state = deliveries.length === 0 ? 'none' : has('failed') ? 'failed' : has('pending') ? 'pending' : 'delivered'
   return { state, endpoints: answer.endpoints, deliveries }
-}
-
-/** One undelivered webhook as the message names it. @param {Delivery} d */
-function deliveryLine(d) {
-  const { answer } = d
-  switch (answer.kind) {
-    case 'http':
-      return `${d.type}: HTTP ${answer.status}${answer.body.trim() === '' ? '' : ` ${answer.body.trim()}`}`
-    case 'error':
-      return `${d.type}: no answer (${answer.reason})`
-    case 'none':
-      return `${d.type}: not answered yet`
-    default:
-      throw new CliError('Unexpected webhook answer.')
-  }
 }
 
 /**

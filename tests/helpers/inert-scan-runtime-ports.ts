@@ -41,6 +41,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'labCopy'
   | 'phase0SpecDocuments'
   | 'labDataStores'
+  | 'exploreCustody'
   | 'timeline'
   | 'loopTimeline'
 > {
@@ -55,6 +56,7 @@ export function inertScanRuntimePorts(): Pick<
     labCopy: () => ({ kind: 'idle' }),
     phase0SpecDocuments: [],
     labDataStores: [],
+    exploreCustody: 'shared_recon_readonly',
     timeline: UNRECORDED_TURN0,
     loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },

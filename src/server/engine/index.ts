@@ -82,6 +82,7 @@ export interface V9ProveRoundBroker {
     | 'yieldQuiesceLease'
     | 'snapshotQuiesceLease'
     | 'quiesceHoldDeadline'
+    | 'renewQuiesceHold'
     | 'releaseRoundSessionJar'
     | 'quiesceTelemetry'
     | 'mintRoundPersonaLogin'

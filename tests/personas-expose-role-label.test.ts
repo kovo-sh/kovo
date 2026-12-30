@@ -85,7 +85,7 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
       ]),
     )
     const dir = planeDir(t)
-    const published = publishPlanePersonas(dir, prove)
+    const published = publishPlanePersonas(dir, prove, 'shared_recon_readonly')
     assert.equal(published.hostPath, join(dir, PLANE_PERSONAS_FILE))
     const plane = JSON.parse(readFileSync(published.hostPath, 'utf8')) as {
       personas: { id: string; label: string | null }[]
@@ -106,7 +106,7 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
     const label = prove.find(p => p.id === 'member_p')?.label ?? ''
     assert.match(label, /^member /)
     const dir = planeDir(t)
-    publishPlanePersonas(dir, prove)
+    publishPlanePersonas(dir, prove, 'shared_recon_readonly')
     const body = readFileSync(join(dir, PLANE_PERSONAS_FILE), 'utf8')
     const sandbox = JSON.stringify(await sandboxPersonas(prove))
     for (const surface of [label, body, sandbox]) {
@@ -125,7 +125,10 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
     const tainted = [
       { id: 'member_p', tenant: MARKER, role: 'member', authenticated: true, routingHeaders: {} },
     ]
-    assert.throws(() => publishPlanePersonas(dir, tainted), /host canary marker/)
+    assert.throws(
+      () => publishPlanePersonas(dir, tainted, 'shared_recon_readonly'),
+      /host canary marker/,
+    )
     assert.equal(existsSync(join(dir, PLANE_PERSONAS_FILE)), false)
   })
 

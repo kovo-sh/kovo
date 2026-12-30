@@ -111,6 +111,12 @@ export const SDK_MINT_SPECS = Object.freeze({
     [],
     'Unregistered inline key to sign a `webhook_forgery` delivery with.',
   ),
+  webauthnKeypair: sdkMint(
+    'record',
+    false,
+    [],
+    '{ id, create(options), get(options) }: a passkey whose private key the host keeps.',
+  ),
   browserExecNonce: sdkMint(
     'handle',
     false,

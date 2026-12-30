@@ -331,9 +331,9 @@ async function prepareHop(
   })
   if (secretPlane.kind === 'substitute_vault' && secrets.kind === 'carried')
     core.onCounter?.(JAR_VAULT_SECRET_SUBSTITUTED_COUNTER)
-  // A `kovo.diff` probe phase's FIRST hop is the round's probe hop (a script request carries no `role`; only a host
+  // A `kovo.diff` probe phase's claimed hop is the round's probe hop (a script request carries no `role`; only a host
   // arm send carries its host-owned tag), so the host arms its pre-probe negative controls on it.
-  const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
+  const role = rawReq.role ?? (claimDiffProbeHop(method) ? 'probe' : undefined)
   const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
   const query = queryRecordOf(resolvedUrl)
   const { resolvedWireBody } = resolved

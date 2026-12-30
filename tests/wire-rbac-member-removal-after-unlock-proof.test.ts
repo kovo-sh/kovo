@@ -92,6 +92,8 @@ test('the live lane hands the core a round that ends in the removal, unlike a tr
         [...UNLOCK, last].map((h, i) => ({
           ...{ exchangeId: h.id, seq: i + 1, origin: 'https://app-a.example.test' },
           ...{ method: h.method, path: h.path, status: h.status },
+          ...{ pathAndQuery: h.path, rawRequestUrl: h.path },
+          ...{ query: {}, requestHeaders: {}, requestBody: undefined, requestJson: undefined },
           actorPersona: h.who ?? 'anonymous',
           ...(h.id === 'probe' ? { roleTag: 'probe' } : {}),
         })),

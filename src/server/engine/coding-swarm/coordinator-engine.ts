@@ -45,7 +45,7 @@ import { openEngineScratch } from './engine-scratch.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
-import { RunRoundLedger } from './run-round-ledger.ts'
+import { RunRoundLedger, type RunProveTally } from './run-round-ledger.ts'
 import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
 import { withRootIdentity } from './seam-worker-identity.ts'
@@ -147,8 +147,8 @@ interface AgenticContext {
   readonly liveness: OriginLivenessMonitor
   readonly counter: Counter
   readonly now: () => number
-  /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class. */
-  readonly provesRun: { authz: number; nonAuthz: number }
+  /** Every non-dry-run kernel prove of the Root or a sub-worker. */
+  readonly provesRun: RunProveTally
   /** Refused shared-explore writes no isolated round has sent since. */
   readonly refusedWrites: RefusedWriteFrontier
   /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
@@ -320,7 +320,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         workerLeases: () => p.workerLeases(),
         labCopy: () => srt.labCopy(),
         uncollectedReports: () => p.uncollected,
-        provesRun: () => ({ ...ctx.provesRun }),
+        provesRun: () => ({ authz: ctx.provesRun.authz, nonAuthz: ctx.provesRun.nonAuthz }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
         unresolvedTransportErrorProves: () => rounds.transportErrors.unresolved(),
@@ -607,7 +607,7 @@ async function runCodingSwarmCoordinator(
   const upstreamAbort = () => gate.stop('upstream_aborted')
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
-  const provesRun = { authz: 0, nonAuthz: 0 }
+  const provesRun: RunProveTally = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
   const refusedWrites = new RefusedWriteFrontier()
   const settlement = { wireIndexFrames: 0 }
   let bodyCompleted = false
@@ -645,7 +645,7 @@ async function runCodingSwarmCoordinator(
     bodyCompleted = true
     if (failures.length > 0) {
       const progress = {
-        provesRun: provesRun.authz + provesRun.nonAuthz,
+        provesRun: provesRun.authz + provesRun.nonAuthz + provesRun.refusedUnsent,
         confirmed: board.confirmedCount,
       }
       const settlement = classifySwarmRunFailure(failures, progress)

@@ -90,9 +90,8 @@ export function recommendation(v, use) {
     `has no browser sign-in.${own}`
 }
 
-/** @param {string} name @param {VendorSpec} spec @param {string[]} uses @param {VendorUse} use @param {'kovo' | 'user'} by
- * @returns {VendorReport} */
-function vendorReport(name, spec, uses, use, by) {
+/** @param {LabVendor} v @param {VendorUse} use @param {'kovo' | 'user'} by @returns {VendorReport} */
+function vendorReport({ name, spec, uses, webhookUrl }, use, by) {
   const { label } = spec
   switch (use) {
     case 'fake': {
@@ -105,7 +104,7 @@ function vendorReport(name, spec, uses, use, by) {
     }
     case 'test': {
       // Test mode runs against the real vendor, which still cannot reach into the lab for some used features.
-      const gaps = spec.testGaps.filter(g => uses.includes(g.id))
+      const gaps = spec.testGaps.filter(g => uses.includes(g.id)).map(g => (webhookUrl === null ? g : g.withAddress))
       const mode = spec.accountless ? `${label} test mode (a development app, no ${label} account needed)` : `your ${label} test account`
       const untested = gaps.length ? `; ${gaps.map(g => `${g.id} not tested (${g.gap})`).join('; ')}` : ''
       return { vendor: name, use, decidedBy: by, untested: gaps.map(g => g.id), note: `${label}: using ${mode}${untested}`, routes: [] }
@@ -191,7 +190,7 @@ export function settleVendor(v) {
   if (decision.kind === 'decided' && decision.decidedBy === 'user') {
     const unaccepted = decision.use === 'fake' ? lacks.filter(id => !decision.accepted.includes(id)) : []
     if (unaccepted.length === 0)
-      return { kind: 'report', report: vendorReport(v.name, v.spec, v.uses, decision.use, 'user') }
+      return { kind: 'report', report: vendorReport(v, decision.use, 'user') }
     const why = `The user picked Kovo's ${label} fake, but the app now also uses ${usesText(unaccepted)}. `
     return { kind: 'ask', question: vendorQuestion(v, why) }
   }
@@ -199,7 +198,7 @@ export function settleVendor(v) {
     const why = decision.kind === 'decided' ? `Kovo had picked "${decision.use}" for ${label} before the app's uses changed. ` : ''
     return { kind: 'ask', question: vendorQuestion(v, why) }
   }
-  const report = vendorReport(v.name, v.spec, v.uses, 'fake', 'kovo')
+  const report = vendorReport(v, 'fake', 'kovo')
   return decision.kind === 'decided' && decision.use === 'fake' ? { kind: 'report', report } : { kind: 'record_fake', report }
 }
 
