@@ -328,16 +328,13 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   acknowledgesProbe(probe) ||
   (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
+/** Contested attribution of an authority gain only affects the witness that relies on that gain. */
+type WitnessPollution =
+  | { readonly pollutes: 'none'; readonly pollution: null }
+  | { readonly pollutes: 'lead' | 'own_gain'; readonly pollution: PollutionFact }
+
 /** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
-export interface WitnessSettlement {
-  readonly wire: ThinWireSettlement
-  readonly pollution: PollutionFact | null
-  /**
-   * `own_gain`: `pollution` says only that another write may explain this witness's own authority gain. That is doubt about
-   * this one effect, so it reaches no other attempt: each answers for the run's flips itself (`statePollutionOf`).
-   */
-  readonly pollutes: 'lead' | 'own_gain'
-}
+export type WitnessSettlement = { readonly wire: ThinWireSettlement } & WitnessPollution
 
 /** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
 export function settleWitnessEffect(
@@ -348,12 +345,13 @@ export function settleWitnessEffect(
   const obtained = obtainedEffectOf(snapshot, effects)
   const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
   const reaching = statePollutionOf(snapshot, run)
-  const pollution = reaching ?? contested
-  return {
-    wire: settledWireOf(snapshot, settled, pollution),
-    pollution,
-    pollutes: reaching === null && contested !== null ? 'own_gain' : 'lead',
-  }
+  const assessment: WitnessPollution =
+    reaching !== null
+      ? { pollutes: 'lead', pollution: reaching }
+      : contested !== null
+        ? { pollutes: 'own_gain', pollution: contested }
+        : { pollutes: 'none', pollution: null }
+  return { wire: settledWireOf(snapshot, settled, assessment.pollution), ...assessment }
 }
 
 /**
