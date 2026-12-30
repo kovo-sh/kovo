@@ -1,0 +1,346 @@
+/**
+ * `cross_account_enrollment` kernel oracle (R3-05): the recorded corpus rounds, the clean-twin family over every
+ * confirming one, and the boundaries the corpus does not spell out. No mocks: every verdict is the kernel facade's.
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import {
+  CLEAN_TWIN_MUTATORS,
+  fuzzCleanTwins,
+  mutatorCategoryOf,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { ENROLLMENT_VARIANTS } from '../scripts/lib/clean-twin-mutators-enrollment.mts'
+import {
+  evaluateCrossAccountEnrollmentOracle,
+  type CrossAccountEnrollmentInput,
+} from '../src/server/kernel/index.ts'
+import { CROSS_ACCOUNT_ENROLLMENT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/cross-account-enrollment.ts'
+import { isClassifiedRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import {
+  crossAccountEnrollmentPinVerdict,
+  type CrossAccountEnrollmentPin,
+} from './helpers/parity-surviving-evaluator-pin.ts'
+
+const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
+interface EnrollmentCase {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly paths: Readonly<Record<string, boolean>>
+  readonly expected: { readonly confirmed: boolean }
+  readonly crossAccountEnrollmentPins: readonly CrossAccountEnrollmentPin[]
+}
+const cases = readdirSync(CORPUS)
+  .filter(f => f.startsWith('k3-cae-'))
+  .map(f => JSON.parse(readFileSync(join(CORPUS, f), 'utf8')) as EnrollmentCase)
+
+type Json = Record<string, any>
+/** A deep copy of one confirming corpus round, edited in place. */
+function edited(id: string, edit: (i: Json, arm: (id: string) => Json) => void): Json {
+  const pin = cases.find(c => c.id === `k3-cae-tp-${id}`)!.crossAccountEnrollmentPins[0]!
+  const input = structuredClone(pin.input) as Json
+  edit(input, name => (input.transcript as Json[]).find(x => x.exchangeId === name)!)
+  return input
+}
+const codeOf = (input: Json): string | null =>
+  evaluateCrossAccountEnrollmentOracle(input as unknown as CrossAccountEnrollmentInput).rejectedBy
+const PASSKEY = '01-webauthn-2hop-csrf-path-cookie'
+const API_KEY = '02-graphql-direct-api-key-x-api-key'
+const SIGNING_KEY = '03-form-ssh-challenge-bearer'
+const RECOVERY = '04-recovery-code-exchanged-short'
+
+test('15 clean twins reject with their named code, 4 noisy true positives confirm', () => {
+  assert.equal(cases.filter(c => c.side === 'fp').length, 15)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 4)
+  for (const c of cases)
+    assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
+})
+
+test('the enrollment family applies every variant and no mutant confirms', () => {
+  const seeds = loadAllCorpusSeeds().enrollment
+  assert.equal(seeds.length, 5)
+  const family = CLEAN_TWIN_MUTATORS.filter(
+    m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
+  )
+  const report = fuzzCleanTwins(seeds, evaluateFuzzSubject, family)
+  assert.deepEqual(report.counterexamples, [])
+  assert.deepEqual(report.skippedBaselines, [])
+  for (const [name, variants] of Object.entries(ENROLLMENT_VARIANTS))
+    for (const v of variants)
+      assert.ok(
+        report.applied.some(a => JSON.stringify(a).includes(name) && JSON.stringify(a).includes(v)),
+        `${name}:${v} never applied`,
+      )
+})
+
+test('a confirmation is a pure function of the input and leaves it unchanged', () => {
+  const input = edited(PASSKEY, () => undefined)
+  const before = JSON.stringify(input)
+  const verdicts = [1, 2].map(() =>
+    JSON.stringify(evaluateCrossAccountEnrollmentOracle(input as never)),
+  )
+  assert.equal(verdicts[0], verdicts[1])
+  assert.equal(JSON.stringify(input), before)
+})
+
+const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1], string])[] = [
+  [
+    'a role citing no transcript arm',
+    PASSKEY,
+    i => void (i.enrollment = { exchangeId: 'gone' }),
+    'cae_transcript_incomplete',
+  ],
+  [
+    'one exchange id twice',
+    PASSKEY,
+    i => i.transcript.push(i.transcript[0]),
+    'cae_transcript_incomplete',
+  ],
+  [
+    'an unattested arm',
+    PASSKEY,
+    (_, a) => void (a('enroll').armIdentity = null),
+    'cae_arm_unattested',
+  ],
+  [
+    'an arm of another fork',
+    PASSKEY,
+    (_, a) => void (a('new-priv').universe = { kind: 'fork', forkId: 'f1' }),
+    'cae_arm_unattested',
+  ],
+  [
+    'a peer of another tenant',
+    PASSKEY,
+    (_, a) => {
+      for (const id of ['peer-me', 'peer-priv-1', 'peer-priv-2'])
+        a(id).armIdentity.principal.tenant = 't2'
+    },
+    'cae_principals_not_distinct',
+  ],
+  [
+    'a login on the jar of the actor',
+    RECOVERY,
+    (_, a) => {
+      for (const id of ['real-verify', 'new-me', 'new-priv']) a(id).jarId = 'jar-actor'
+    },
+    'cae_session_not_isolated',
+  ],
+  [
+    'a stranger on the login jar',
+    PASSKEY,
+    (i, a) => {
+      i.transcript.push({
+        ...a('anon-priv-2'),
+        exchangeId: 'extra',
+        seq: 99,
+        sentOrder: 990,
+        doneOrder: 991,
+        jarId: 'jar-login',
+      })
+    },
+    'cae_session_not_isolated',
+  ],
+  [
+    'a cookie the script set itself',
+    RECOVERY,
+    (_, a) => {
+      a('new-me').armIdentity.atoms[0].source = { kind: 'caller_supplied', observedInRun: false }
+    },
+    'cae_session_not_isolated',
+  ],
+  [
+    'an earlier grant in the run',
+    PASSKEY,
+    i => void (i.priorRunGrants = ['share-1']),
+    'cae_prior_run_grant_veto',
+  ],
+  [
+    'a refused enrollment',
+    PASSKEY,
+    (_, a) => void (a('enroll').status = 403),
+    'cae_enrollment_refused',
+  ],
+  [
+    'a 200 failure envelope as the enrollment',
+    PASSKEY,
+    (_, a) => void (a('enroll').responseBody = '{"error":"no"}'),
+    'cae_enrollment_refused',
+  ],
+  [
+    'a cookie that was live before the login ended',
+    PASSKEY,
+    (_, a) => {
+      a('real-verify').armIdentity.atoms.push(a('new-me').armIdentity.atoms[1])
+    },
+    'credential_not_fresh',
+  ],
+  [
+    'a token served before the login',
+    SIGNING_KEY,
+    (_, a) => {
+      a('peer-me').responseHeaders['x-last'] = 'at-61c8e2d09b7f4a35'
+    },
+    'credential_not_fresh',
+  ],
+  [
+    'a token other than the attested one',
+    SIGNING_KEY,
+    i => void (i.custody.tokenDigestSha256 = '0'.repeat(64)),
+    'cae_custody_mismatch',
+  ],
+  [
+    'a cookie custody claim for a presented key',
+    API_KEY,
+    i => {
+      i.custody = {
+        kind: 'cookie_jar_transition',
+        mintedCookieHmacs: ['0'.repeat(64)],
+        ceremonyCarriedVaultSecret: false,
+      }
+    },
+    'cae_custody_mismatch',
+  ],
+  [
+    'a throttled decoy login',
+    RECOVERY,
+    (_, a) => void (a('decoy-verify').status = 429),
+    'cae_private_control_unsettled',
+  ],
+  [
+    'a decoy code of another format',
+    RECOVERY,
+    (i, a) => {
+      i.hostMints.push({ value: 'x', source: 'decoy-code', entropyBits: 0 })
+      a('decoy-verify').requestBody = '{"account":"bea@corp.test","code":"x"}'
+    },
+    'control_factor_mismatch',
+  ],
+  [
+    'a private read that failed on the server',
+    PASSKEY,
+    (_, a) => void (a('peer-priv-1').status = 500),
+    'cae_private_control_unsettled',
+  ],
+  [
+    'a Me another request answers',
+    PASSKEY,
+    (_, a) => void (a('new-me').pathAndQuery = '/api/me?as=owner'),
+    'operation_unbound',
+  ],
+  [
+    'a Me that names the owner',
+    RECOVERY,
+    (_, a) => {
+      for (const id of ['owner-me', 'peer-me', 'actor-me', 'new-me'])
+        a(id).pathAndQuery = '/me?of=usr_7f3a91c2'
+    },
+    'me_carries_selector',
+  ],
+  [
+    'no attested owner identifier',
+    PASSKEY,
+    i => void (i.owner.attestedIdentifiers = []),
+    'owner_identity_unattested',
+  ],
+  [
+    'an identifier with too little entropy',
+    API_KEY,
+    i => {
+      for (const m of i.hostMints) if (m.source === 'actor-email') m.entropyBits = 64
+    },
+    'registration_identifier_not_host_minted',
+  ],
+  [
+    'an actor whose Me names someone else',
+    API_KEY,
+    (_, a) => {
+      a('actor-me').responseBody = '{"data":{"viewer":{"sub":"usr_1","email":"other@x.test"}}}'
+    },
+    'actor_lineage_unechoed',
+  ],
+  [
+    'a canary the host never minted',
+    PASSKEY,
+    i => {
+      i.hostMints = i.hostMints.filter((m: Json) => m.source !== 'canary')
+    },
+    'canary_unminted',
+  ],
+  [
+    'a canary planted by a read',
+    PASSKEY,
+    (_, a) => void (a('plant').method = 'GET'),
+    'cae_canary_not_victim_attributed',
+  ],
+  [
+    'a private read the request echoes',
+    PASSKEY,
+    (_, a) => {
+      a('peer-me').requestHeaders['user-agent'] = 'kovocanary5b1e7d90a3c84f26'
+    },
+    'canary_echo',
+  ],
+  [
+    'a repeated JSON key in the enrollment',
+    PASSKEY,
+    (_, a) => {
+      a('enroll').requestBody = a('enroll').requestBody.replace('{', '{"id":"other",')
+    },
+    'enrolled_factor_unobserved',
+  ],
+  [
+    'an inline literal in a GraphQL document',
+    API_KEY,
+    (_, a) => {
+      const body = JSON.parse(a('enroll').requestBody)
+      body.query = body.query.replace('userId: $userId', 'userId: $userId, invite: "INV-7731"')
+      a('enroll').requestBody = JSON.stringify(body)
+    },
+    'argument_untraced',
+  ],
+  [
+    'a second credential beside the enrolled key',
+    API_KEY,
+    (_, a) => {
+      for (const id of ['new-me', 'new-priv']) {
+        const x = a(id)
+        x.requestHeaders.Authorization = 'Bearer script-known-token'
+        x.armIdentity.atoms.push({
+          ...x.armIdentity.atoms[0],
+          name: 'authorization',
+          valueHmac: 'a'.repeat(64),
+        })
+      }
+    },
+    'argument_untraced',
+  ],
+]
+for (const [name, base, edit, code] of REJECTS)
+  test(`rejects ${name}`, () => assert.equal(codeOf(edited(base, edit)), code))
+
+test('confirms beside unrelated traffic before the round and after it', () => {
+  const input = edited(PASSKEY, (i, a) => {
+    for (const x of i.transcript as Json[]) {
+      x.sentOrder += 10
+      x.doneOrder += 10
+      x.seq += 10
+    }
+    const read = { ...a('peer-me'), pathAndQuery: '/api/me?tab=1' }
+    i.transcript.push({ ...read, exchangeId: 'early', seq: 1, sentOrder: 1, doneOrder: 2 })
+    const late = { ...a('peer-me'), pathAndQuery: '/api/me?tab=2', exchangeId: 'late' }
+    i.transcript.push({ ...late, seq: 99, sentOrder: 990, doneOrder: 991 })
+  })
+  assert.equal(codeOf(input), null)
+})
+
+test('every code the oracle emits is classified', () => {
+  const { kernel, refuted } = CROSS_ACCOUNT_ENROLLMENT_REJECT_CODES
+  const emitted = [
+    ...REJECTS.map(([, , , code]) => code),
+    ...Object.keys({ ...kernel, ...refuted }),
+  ]
+  for (const code of emitted) assert.ok(isClassifiedRejectCode(code), code)
+})
