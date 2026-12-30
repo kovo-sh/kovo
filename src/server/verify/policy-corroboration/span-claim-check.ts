@@ -109,6 +109,8 @@ export interface SpanClaimProbe {
   readonly actorOrder: DefenseCaseDoc['actorOrder']
   /** The stored script the host saw run in the probe's browser, as the case file states it. */
   readonly storedExecution: DefenseCaseDoc['storedExecution']
+  /** What a signed-in party read before and after a probe that carried no credential, as the case file states it. */
+  readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -194,6 +196,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     preWriteOwner: doc.preWriteOwner,
     actorOrder: doc.actorOrder,
     storedExecution: doc.storedExecution,
+    anonymousWrite: doc.anonymousWrite,
   }
 }
 
@@ -279,7 +282,9 @@ const PROBE_GUIDE = `\
   actorOrder lists the parties the recorded wire ranks above and below the probe's own: on a read that names no object, the
   higher one was served what refused the lower one. It is an order, not a role name. storedExecution (none when the host
   witnessed none) is a host-witnessed browser execution: input the write exchange sent ran as script in the browser of the
-  view exchange's party, and did not in the earlier control exchange. actor
+  view exchange's party, and did not in the earlier control exchange. anonymousWrite (none when the host recorded none) is a
+  host-recorded state change: the probe carried no credential, and the same read by reader got the before answer ahead of it
+  and the after answer following it, with different content. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
@@ -369,8 +374,8 @@ tenant_private_or_state_change yet the PROBE is a read whose recorded body holds
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
 different entity or only writes, or the operation is a create and no cited restriction is a create rule for \
 that entity or
-container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
-every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
+container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or,
+while anonymousWrite is none, every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); when restrictionBasis is
 cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
@@ -401,6 +406,12 @@ rule that the executed handler lacks, unless a rule above contradicts it. The ci
 has to run on the
 executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
 different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
+When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
+that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
+restriction for the cited unguarded_path handler that takes the write without checking its sender. This is consistent: the
+rules above on guards that cover only reads, another entity or another kind of operation do not contradict it. Report contradicted when the cited handler lines check a signature, a
+secret, the caller or another capability only the rightful sender holds, or show that anyone is meant to send the request, or
+when every cited restriction guards state other than what changed.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
 contradiction. Only its factual concession that a real guard, filter, configuration, deliberate open override, or active
 runtime grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed \

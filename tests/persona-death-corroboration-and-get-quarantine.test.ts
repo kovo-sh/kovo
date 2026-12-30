@@ -509,11 +509,14 @@ test('a walk cut short resumes with the pages still open, and restarts once the 
   const ended = await resumedWalk(() => 'dead')
   assert.deepEqual([ended.dead, ended.asked], [true, ['/p0', '/p1', '/p2']])
   // The dead answers of the first walk still count when every page left answers as signed out, and the reverse.
-  const deadFirst = await resumedWalk(p => (p === '/p4' ? 'dead' : 'same_as_signed_out'))
+  const deadFirst = await resumedWalk(p => (p === '/p4' ? 'dead' : 'as_signed_out'))
   assert.deepEqual([deadFirst.dead, deadFirst.asked], [true, ['/p0', '/p1', '/p2']])
-  const undecided = await resumedWalk(() => 'same_as_signed_out')
+  const undecided = await resumedWalk(() => 'as_signed_out')
   assert.deepEqual([undecided.dead, undecided.asked], [false, ['/p0', '/p1', '/p2']])
-  assert.deepEqual(undecided.events, ['broker.persona_auth.death_corroboration_aborted'])
+  assert.deepEqual(undecided.events, [
+    'broker.persona_auth.death_corroboration_aborted',
+    'broker.persona_auth.death_uncorroborated',
+  ])
   const stillLive = await resumedWalk(p => (p === '/p0' ? 'alive' : 'dead'))
   assert.equal(stillLive.dead, false)
 

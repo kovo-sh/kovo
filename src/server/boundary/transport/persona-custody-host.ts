@@ -20,16 +20,11 @@ import { capturedBodyText, type CapturedResponseBody } from './broker-response-c
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 /**
- * `same_as_signed_out`: the persona was answered exactly as a caller without credentials, by an answer that is
- * neither an auth refusal nor a redirect (403 / 404 / 429 / 500 / 503). A page hidden from signed-out callers and a page gone or down for everyone look
- * the same, so it proves neither a live nor a dead session.
+ * `as_signed_out`: the page refused the persona with the same plain status as a signed-out caller (403 / 404 / 500 ...).
+ * A dead session reads so on a page that hides from signed-out callers, and a live one on a page deleted or failing for
+ * everyone: it proves neither.
  */
-export type LivenessProbeOutcome =
-  | 'alive'
-  | 'dead'
-  | 'drifted'
-  | 'inconclusive'
-  | 'same_as_signed_out'
+export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'as_signed_out' | 'inconclusive'
 
 /**
  * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
@@ -69,8 +64,8 @@ export function classifySessionConcurrency(
     case 'dead':
       return { kind: 'single_session', probedAt }
     case 'drifted':
+    case 'as_signed_out':
     case 'inconclusive':
-    case 'same_as_signed_out':
       return { kind: 'unknown' }
     default: {
       const unhandled: never = sharedAfterSiblingMint
@@ -150,18 +145,18 @@ function firstHopOf(
 }
 
 /**
- * Persona liveness verdict of a first hop against the template's anonymous control. The control's own status and
- * redirect target is a dead session when the answer is an auth refusal (401 / 419 / 440, or a classified expiry) or
- * sends the persona where signed-out callers are sent (a login page need not be configured); a match that navigates
- * nowhere is `same_as_signed_out`. A plain `2xx` is never a control (`PersonaLivenessGate`);
+ * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
+ * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
  * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
- * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
+ * {@link livenessProbeOutcome} on the known-good template (classified expiry included), except that a refusal which is
+ * no expiry by itself and equals the control's is `as_signed_out`.
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
+  const asControl = hop.status === control.status && hop.redirect === control.redirect
+  if (asControl && hop.redirect !== null) return 'dead'
   const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
-  if (hop.status === control.status && hop.redirect === control.redirect)
-    return outcome === 'dead' || hop.redirect !== null ? 'dead' : 'same_as_signed_out'
-  return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
+  if (outcome === 'alive') return hop.redirect !== null ? 'inconclusive' : 'alive'
+  return asControl && outcome !== 'dead' ? 'as_signed_out' : outcome
 }
 
 /** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */

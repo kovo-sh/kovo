@@ -54,6 +54,11 @@ interface DeathCorroborationStores {
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
 }
 
+interface WitnessAnswer {
+  readonly witness: LivenessTemplate
+  readonly verdict: LivenessProbeOutcome
+}
+
 /**
  * `ordered` in waves that each ask as many witnesses as were asked before (1, 1, 2, 4, 8, ...): a live session is asked
  * no page beyond the first two when one of them answers, a dead one costs few round trips.
@@ -69,11 +74,11 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
 /**
  * Structural death corroboration before a permanent death. One page that does not answer dead proves the session
  * alive; only pages answering dead, and none alive, prove it ended. So the other witnessed GETs of the persona are asked in
- * {@link doublingWaves}, and the first answer that is neither dead nor `same_as_signed_out` (in order, whichever arrives
+ * {@link doublingWaves}, and the first answer that is neither dead nor `as_signed_out` (in order, whichever arrives
  * first) keeps the session: several pages refused at once never brick it. A witness answering `2xx` becomes the liveness
  * template in place of the refused one.
  *
- * A page answering `same_as_signed_out` (gone or down for everyone, or hidden from signed-out callers) counts for neither
+ * A page answering `as_signed_out` (gone or down for everyone, or hidden from signed-out callers) counts for neither
  * side. Neither does a page whose signed-out control got no usable answer (server busy or down, probe failed): the
  * persona is not sent there, which would only double the load, and a resumed walk asks it again. When no page answered
  * dead and some counted for neither side, the death stays undecided (`false`).
@@ -109,13 +114,17 @@ export async function corroborateDeath(
     t.template === liveness.template || t.template === x.template
   let probedDead = 0
   let uninformative = 0
-  const count = (verdict: WalkOutcome) => {
+  let noSay: WitnessAnswer | undefined
+  const count = (witness: LivenessTemplate, verdict: WalkOutcome) => {
     if (verdict === 'dead') probedDead += 1
-    else uninformative += 1
+    else {
+      uninformative += 1
+      noSay ??= { witness, verdict }
+    }
   }
   const open = eligible.filter(w => {
     const known = s.witnesses.walkOutcomeOf(pk, livenessKey(pk, w.template))
-    if (known !== undefined) count(known)
+    if (known !== undefined) count(w.template, known)
     return known === undefined
   })
   const tier = (status: WitnessedGetStatus, sameRoute: boolean) =>
@@ -134,13 +143,13 @@ export async function corroborateDeath(
           .map(async witness => ({ witness, verdict: await s.gate.probe(x, witness, null, host) })),
       )
       const aborted = host.callerAborted()
-      let live: { witness: LivenessTemplate; verdict: LivenessProbeOutcome } | undefined
+      let live: WitnessAnswer | undefined
       for (const { witness, verdict } of answers) {
-        if (verdict === 'dead' || verdict === 'same_as_signed_out') {
+        if (verdict === 'dead' || verdict === 'as_signed_out') {
           const key = livenessKey(pk, witness)
           s.witnesses.markRefused(key)
           s.witnesses.recordWalkOutcome(pk, key, verdict)
-          count(verdict)
+          count(witness, verdict)
         } else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
       }
       if (live) {
@@ -161,17 +170,20 @@ export async function corroborateDeath(
       }
     }
   s.witnesses.clearWalk(pk)
-  if (probedDead === 0 && uninformative > 0) return false
+  if (probedDead === 0 && uninformative > 0) {
+    if (noSay) keepAlive(s, x, liveness, noSay, host)
+    return false
+  }
   if (probedDead === 0) s.attribution.noteWitnessMissing(x, liveness, host)
   return true
 }
 
-/** A witness showing a live session keeps the session; one answering `2xx` becomes the liveness template. */
+/** A witness that did not confirm the death keeps the session; one answering `2xx` becomes the liveness template. */
 function keepAlive(
   s: DeathCorroborationStores,
   x: CustodyExchange,
   liveness: LivenessTemplate,
-  { witness, verdict }: { witness: LivenessTemplate; verdict: LivenessProbeOutcome },
+  { witness, verdict }: WitnessAnswer,
   host: CustodyHost,
 ): void {
   const pk = x.personaKey

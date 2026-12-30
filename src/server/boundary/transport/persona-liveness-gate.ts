@@ -17,11 +17,14 @@ import type {
 import { livenessKey } from './persona-liveness-request.ts'
 import type { PersonaWitnessStore, WitnessedGetStatus } from './persona-ok-gets.ts'
 
-type GateVerdict =
+/** What asking a page signed out proved: `transient` (server busy or down) and `failed` (no answer) prove nothing. */
+type ControlAnswer =
   | { readonly kind: 'public' }
   | { readonly kind: 'gated'; readonly control: LivenessFirstHop }
-/** What asking a page signed out proved: `transient` (server busy or down) and `failed` (no answer) prove nothing. */
-type ControlAnswer = GateVerdict | { readonly kind: 'transient' } | { readonly kind: 'failed' }
+  | { readonly kind: 'transient' }
+  | { readonly kind: 'failed' }
+/** The answers that hold for the run. */
+type GateVerdict = Extract<ControlAnswer, { readonly kind: 'public' | 'gated' }>
 type GatePersona = { readonly personaKey: string; readonly handle: string }
 
 /** The custody's liveness stores the gate reads and re-points. */

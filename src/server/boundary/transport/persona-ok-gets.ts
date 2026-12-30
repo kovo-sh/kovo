@@ -30,7 +30,7 @@ export interface WitnessedGet {
 }
 
 /** What a death-corroboration walk learned from a page that did not show a live session. */
-export type WalkOutcome = Extract<LivenessProbeOutcome, 'dead' | 'same_as_signed_out'>
+export type WalkOutcome = Extract<LivenessProbeOutcome, 'dead' | 'as_signed_out'>
 
 /** The route part of a stored `livenessKey` (its exact query cut off). */
 const routeKeyOf = (key: string, t: LivenessTemplate): string =>
