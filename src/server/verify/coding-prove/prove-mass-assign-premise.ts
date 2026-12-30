@@ -49,6 +49,14 @@ export type MassAssignPremiseSourcing =
       readonly gap: string
     }
 
+/**
+ * The media type the probe sent: its recorded `Content-Type`, else `multipart/form-data` when the host sealed multipart
+ * parts (the transport writes that header with its boundary, after the request headers are recorded). `''` = neither.
+ */
+const probeMediaTypeOf = (probe: RecordedProveExchange): string =>
+  requestMediaTypeOf(probe.requestHeaders) ||
+  (probe.wireRequestBody?.multipartParts?.length ? 'multipart/form-data' : '')
+
 /** The operation a premise must bind: the probe's recorded method, path and request media type. */
 export const restrictionTargetOf = (
   probe: RecordedProveExchange,
@@ -58,7 +66,7 @@ export const restrictionTargetOf = (
   method: probe.method,
   path: probe.path,
   opId: opId || null,
-  mediaType: requestMediaTypeOf(probe.requestHeaders),
+  mediaType: probeMediaTypeOf(probe),
   fieldPath,
 })
 
