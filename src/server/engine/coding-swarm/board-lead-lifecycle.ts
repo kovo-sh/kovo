@@ -547,7 +547,7 @@ export class BoardLeadLifecycle {
   }
 
   private wireBasisOf(
-    at: LeadAnchor,
+    at: SettleableLead,
     workerId: string,
     wireCursor: number,
     offer: AcquittalOffer,
@@ -581,7 +581,7 @@ export class BoardLeadLifecycle {
           'send the probe with kovo-run and cite its [r<N>]',
       )
     const recorded = host.readWire(0).rows
-    const refuted = wireRefutationOf(at.oracle, at.route, roundId, { cited, round, recorded })
+    const refuted = wireRefutationOf(at, at.route, roundId, { cited, round, recorded })
     if (refuted.kind === 'refused') return refused(refuted.reason)
     const { exchanges } = refuted
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const

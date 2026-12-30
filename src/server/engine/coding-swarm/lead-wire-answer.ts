@@ -2,12 +2,14 @@
  * What one recorded answer says about a lead, and which answers rule one out (`kovo-board acquit --basis wire`). The host
  * reads statuses, personas and paths only; what a body means stays the model's to judge. An access-control lead falls to a
  * refusal of someone the same request never served; a lead on an input that executes needs the input served, since a
- * request refused before its handler ran says nothing about the sink.
+ * request refused before its handler ran says nothing about the sink. A lead that names an input but no oracle may be
+ * either, so no status rules it out.
  */
 import { CANONICAL_UNIVERSE, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever } from './seam-contracts.ts'
+import { mutatedInputLabel, type LeadInput, type SettleableLead } from './worker-prefix-fork.ts'
 
 /** How the target answered: only the first four arms are its decision, and `input_refused` is one about the request's shape. */
 export interface LeadWireAnswer {
@@ -133,7 +135,8 @@ interface RefutationRule {
 
 /**
  * The rule of the class of flaw the lead's oracle settles; `null`: the host knows no oracle by that name. A lead that names
- * none may be about who is served, so only a denial refutes it: a served answer could be the very flaw it claims.
+ * none, and no input (`unclassedInputOf`), is about who is served, so only a denial refutes it: a served answer could be the
+ * very flaw it claims.
  */
 function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRule | null {
   if (oracle === null)
@@ -167,15 +170,35 @@ function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRul
   }
 }
 
-/** Whether the cited round rules out a lead naming `oracle` on `route`, and on which exchanges. */
+/** The input a lead says is flawed without naming the class of flaw; `null`: it names an oracle, or no input. */
+function unclassedInputOf(oracle: string | null, input: LeadInput): string | null {
+  if (oracle !== null) return null
+  switch (input.kind) {
+    case 'named':
+      return mutatedInputLabel(input.input)
+    case 'whole_operation':
+    case 'unstated':
+      return null
+    default:
+      return assertNever(input, 'LeadInput')
+  }
+}
+
+/** Whether the cited round rules out the lead on `route`, and on which exchanges. */
 export function wireRefutationOf(
-  oracle: string | null,
+  { oracle, input }: Pick<SettleableLead, 'oracle' | 'input'>,
   route: string,
   roundId: string,
   wire: CitedWire,
 ): WireRefutation {
   const { cited } = wire
   const refuse = (reason: string): WireRefutation => ({ kind: 'refused', reason })
+  const unclassed = unclassedInputOf(oracle, input)
+  if (unclassed !== null)
+    return refuse(
+      `the lead names input '${unclassed}' but no oracle, so no status rules it out: a denial may come before the ` +
+        'handler reads the input, and a served answer may be the flaw itself. Prove it, or post the flaw with --oracle <id>',
+    )
   const drawn = drawnBy(cited)
   if (cited.every(r => r.answer.kind === 'undecided'))
     return refuse(
