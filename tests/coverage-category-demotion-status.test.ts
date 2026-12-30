@@ -23,11 +23,18 @@ const ORIGIN = 'https://app-a.example'
 
 /** Persist one merge into a summary trailer and read it back, as the store does between merges. */
 function persisted(merged: ReturnType<typeof mergeRouteCoverageStatuses>) {
-  const meta = extractCoverageEvidenceMetadata({ summary: appendCoverageEvidenceMetadata('note', merged) })
+  const meta = extractCoverageEvidenceMetadata({
+    summary: appendCoverageEvidenceMetadata('note', merged),
+  })
   return { existingRoutes: meta.routes, existingRouteStatuses: meta.routeStatuses }
 }
 
-for (const existingStatus of ['no_issue_found', 'ruled_out', 'needs_follow_up', 'reported'] as const satisfies CoverageClosureStatus[]) {
+for (const existingStatus of [
+  'no_issue_found',
+  'ruled_out',
+  'needs_follow_up',
+  'reported',
+] as const satisfies CoverageClosureStatus[]) {
   test(`a demoted route never inherits a later cell-wide "${existingStatus}"`, () => {
     for (const incomingRoute of [B, null]) {
       const demoted = mergeRouteCoverageStatuses({
@@ -42,7 +49,10 @@ for (const existingStatus of ['no_issue_found', 'ruled_out', 'needs_follow_up', 
       assert.equal(demoted.derivedStatus, 'no_issue_found')
 
       const next = mergeRouteCoverageStatuses({
-        existingStatus, ...persisted(demoted), incomingRoute: C, incomingStatus: 'no_issue_found',
+        existingStatus,
+        ...persisted(demoted),
+        incomingRoute: C,
+        incomingStatus: 'no_issue_found',
       })
       assert.equal(A in next.routeStatuses, false)
       assert.equal(next.routes.includes(A), false)
@@ -77,7 +87,10 @@ test('closing route A keeps the open gap on route B until B itself is closed', (
   assert.equal(first.preservedExistingGap, true)
 
   const second = mergeRouteCoverageStatuses({
-    existingStatus: first.derivedStatus, ...persisted(first), incomingRoute: B, incomingStatus: 'ruled_out',
+    existingStatus: first.derivedStatus,
+    ...persisted(first),
+    incomingRoute: B,
+    incomingStatus: 'ruled_out',
   })
   assert.deepEqual(second.routeStatuses, { [B]: 'ruled_out', [A]: 'no_issue_found' })
   assert.equal(second.derivedStatus, 'ruled_out')
@@ -85,7 +98,9 @@ test('closing route A keeps the open gap on route B until B itself is closed', (
 
 test('an unscoped category-level gap stays open when one route closes', () => {
   const merged = mergeRouteCoverageStatuses({
-    existingStatus: 'needs_follow_up', incomingRoute: A, incomingStatus: 'no_issue_found',
+    existingStatus: 'needs_follow_up',
+    incomingRoute: A,
+    incomingStatus: 'no_issue_found',
   })
   assert.equal(merged.derivedStatus, 'needs_follow_up')
   assert.equal(merged.preservedExistingGap, true)
@@ -117,31 +132,67 @@ function reportedCell(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    requestId: randomUUID(), name: 'Coverage demotion', seeds: [ORIGIN], environment: 'public',
+    requestId: randomUUID(),
+    name: 'Coverage demotion',
+    seeds: [ORIGIN],
+    environment: 'public',
   })
   const { id: runId } = store.createRun({
-    requestId: randomUUID(), projectId, goal: 'Check coverage', sourceMode: 'public', capabilityTier: 1,
-    budgetUsd: 1, budgetRequests: 50, maxRpsPerOrigin: 5, workerConcurrency: 2, workerMaxTurns: 10,
+    requestId: randomUUID(),
+    projectId,
+    goal: 'Check coverage',
+    sourceMode: 'public',
+    capabilityTier: 1,
+    budgetUsd: 1,
+    budgetRequests: 50,
+    maxRpsPerOrigin: 5,
+    workerConcurrency: 2,
+    workerMaxTurns: 10,
   })
   const run = store.run(runId)
   const insertFinding = (status: Finding['status']): string => {
     const id = randomUUID()
     const finding = {
-      id, origin: ORIGIN, title: 'Cross-user read', status, severity: 'high', category: 'broken-access-control',
-      cwe: 'CWE-639', reason: 'r', remediation: 'm', evidenceIds: [], scopeRevision: run.scopeRevision,
+      id,
+      origin: ORIGIN,
+      title: 'Cross-user read',
+      status,
+      severity: 'high',
+      category: 'broken-access-control',
+      cwe: 'CWE-639',
+      reason: 'r',
+      remediation: 'm',
+      evidenceIds: [],
+      scopeRevision: run.scopeRevision,
     } satisfies Partial<Finding>
-    store.client.prepare(`
+    store.client
+      .prepare(`
       INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id, finding_kind, source_origins, finding)
       VALUES (?, ?, ?, ?, ?, ?, 'baseline_check', '[]', ?)
-    `).run(id, runId, 'asset-1', run.goalRevision, `check-${id}`, `case-${id}`, JSON.stringify(finding))
+    `)
+      .run(
+        id,
+        runId,
+        'asset-1',
+        run.goalRevision,
+        `check-${id}`,
+        `case-${id}`,
+        JSON.stringify(finding),
+      )
     return id
   }
   const record = (
     route: string | null,
-    input: { status: 'reported'; linkedFindingId: string } | { status: 'needs_follow_up'; proofGapReason: string },
+    input:
+      | { status: 'reported'; linkedFindingId: string }
+      | { status: 'needs_follow_up'; proofGapReason: string },
   ) => {
     const row = store.upsertCoverageEntry(run, 'assign-1', {
-      origin: ORIGIN, category: 'broken-access-control', summary: 'note', route, ...input,
+      origin: ORIGIN,
+      category: 'broken-access-control',
+      summary: 'note',
+      route,
+      ...input,
     })
     return { row, meta: extractCoverageEvidenceMetadata(row) }
   }
@@ -151,7 +202,10 @@ function reportedCell(t: TestContext) {
   return { insertFinding, record }
 }
 
-const GAP = { status: 'needs_follow_up', proofGapReason: 'Needs a second account to compare the responses' } as const
+const GAP = {
+  status: 'needs_follow_up',
+  proofGapReason: 'Needs a second account to compare the responses',
+} as const
 
 test('store: the route of a dismissed finding leaves the ledger and stays out', t => {
   const { record } = reportedCell(t)
@@ -159,7 +213,10 @@ test('store: the route of a dismissed finding leaves the ledger and stays out', 
   assert.equal(demoted.row.status, 'needs_follow_up')
   assert.deepEqual(demoted.meta.routeStatuses, { [B]: 'needs_follow_up' })
   assert.deepEqual(demoted.meta.routes, [B])
-  assert.deepEqual(record(C, GAP).meta.routeStatuses, { [B]: 'needs_follow_up', [C]: 'needs_follow_up' })
+  assert.deepEqual(record(C, GAP).meta.routeStatuses, {
+    [B]: 'needs_follow_up',
+    [C]: 'needs_follow_up',
+  })
 })
 
 test('store: a demotion blocked by another confirmed finding keeps the reported route', t => {
