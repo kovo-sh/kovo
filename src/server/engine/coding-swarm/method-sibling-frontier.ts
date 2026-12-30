@@ -4,9 +4,8 @@
  * answer's `Allow` header declared that no request used, and the operations an answered page's `<form>`s submit to that
  * no request reached.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
- * Nothing is clipped or gated; the unsent writes the source spells take turns with the others, and each half takes turns
- * between resource families (`interleaveFamilies`), a family's own writes by `unsentRankOf`. Declarations are
- * this session's only: a resumed run hears them again.
+ * Nothing is ranked, clipped or gated: every list is in first-seen order. Declarations are this session's only: a resumed
+ * run hears them again.
  */
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type {
@@ -70,7 +69,7 @@ export interface UnsentFormRow {
   readonly exchangeId: string
 }
 
-/** The four lists, each in first-seen order; `unsentMutating` source-spelled and other writes in turns. */
+/** The four lists, each in first-seen order. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
@@ -117,52 +116,6 @@ const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${
 
 /** The personas another operation on the same origin and path template answered `2xx`, first-seen order. */
 export type Sibling2xxReader = (at: OperationPlace) => readonly string[]
-
-/** One unsent write and what orders it. */
-interface UnsentWrite extends OperationPlace {
-  /** The host read the route's words in the source file a worker anchored it at (`spelledInSource`). */
-  readonly spelled: boolean
-}
-
-/**
- * Writes on one object (a parameter in the path) before collection writes, then the ones on a path that already served a
- * persona; `0` leads.
- */
-const unsentRankOf = ({ operation }: UnsentWrite, isServed: boolean): number =>
-  (operation.template.split('/').includes(':id') ? 0 : 2) + (isServed ? 0 : 1)
-
-/** Origin, then each path segment: the tree {@link interleaveFamilies} reads resource families off. */
-const familyPathOf = ({ origin, operation }: OperationPlace): readonly string[] => [
-  origin,
-  ...operation.template.split('/'),
-]
-
-/** The first of each lane, then the second of each: every lane keeps its own order and nothing is dropped. */
-export function takeTurns<T>(lanes: readonly (readonly T[])[]): T[] {
-  const rounds = lanes.reduce((longest, lane) => Math.max(longest, lane.length), 0)
-  return Array.from({ length: rounds }, (_, i) =>
-    lanes.flatMap(lane => lane.slice(i, i + 1)),
-  ).flat()
-}
-
-/**
- * `writes` taking turns between the branches of their path tree, at every level: the first write of each branch, then the
- * second of each. A shared prefix (`/api/v1`) is no branch, so no prefix is ever named. Branches go in the order given, a
- * branch's writes too, and none is dropped: many writes under one path never push another path's behind them.
- */
-function interleaveFamilies(writes: readonly UnsentWrite[], depth = 0): UnsentWrite[] {
-  const branches = new Map<string | undefined, UnsentWrite[]>()
-  for (const write of writes) {
-    const segment = familyPathOf(write)[depth]
-    const branch = branches.get(segment)
-    if (branch === undefined) branches.set(segment, [write])
-    else branch.push(write)
-  }
-  const turns = [...branches].map(([segment, branch]) =>
-    segment === undefined || branch.length === 1 ? branch : interleaveFamilies(branch, depth + 1),
-  )
-  return takeTurns(turns)
-}
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
@@ -239,7 +192,7 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const sibling2xxOf = this.sibling2xxOf(operations)
-    const unsent = new Map<string, UnsentWrite>()
+    const unsent = new Map<string, OperationPlace>()
     for (const o of operations) {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
@@ -247,9 +200,7 @@ export class MethodSiblingFrontier {
         const mounted = spellingsOf(o)
         for (const at of standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted) {
           if (at.record !== null && wasSent(at.record)) continue
-          const key = `${origin} ${at.operation.key}`
-          const spelled = o.spelledInSource || unsent.get(key)?.spelled === true
-          unsent.set(key, { origin, operation: at.operation, spelled })
+          unsent.set(`${origin} ${at.operation.key}`, { origin, operation: at.operation })
         }
         continue
       }
@@ -260,11 +211,7 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const rankOf = (at: UnsentWrite): number => unsentRankOf(at, sibling2xxOf(at).length > 0)
-    const ranked = [...unsent.values()].sort((a, b) => rankOf(a) - rankOf(b))
-    const halves = [ranked.filter(w => w.spelled), ranked.filter(w => !w.spelled)]
-    const inTurns = takeTurns(halves.map(half => interleaveFamilies(half)))
-    const unsentMutating = inTurns.map((at): UnsentMutatingRow => ({
+    const unsentMutating = [...unsent.values()].map((at): UnsentMutatingRow => ({
       op: at.operation.key,
       origin: at.origin,
       sibling2xxPersonas: sibling2xxOf(at),

@@ -1,6 +1,6 @@
 /**
- * The Root's `unproved_*` footer segments name the open routes and personas, not only their counts (< 5s, `$0`), over
- * the real surface ledger, adapter and footer renderer.
+ * `open_operations` names every open route with who was answered there, and the Root's footer only counts them (< 5s, `$0`),
+ * over the real surface ledger, adapter and footer renderer.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -13,6 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { crossPersonaOps, sourceOpenOps } from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const B = 'http://app-b.test'
@@ -42,11 +43,8 @@ function surface() {
     assert.equal(ledger.recordExchange({ origin, method, path, ...by, ...round }).kind, 'recorded')
   }
   const segments = () => rootFooterSegments(factsOf(adapter))
-  const unproved = () =>
-    segments()
-      .filter(s => s.key.startsWith('unproved_'))
-      .map(s => s.text)
-  return { adapter, answer, segments, unproved }
+  const openWork = () => segments().find(s => s.key === 'open_work')?.text ?? null
+  return { adapter, answer, segments, openWork }
 }
 
 const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
@@ -75,85 +73,67 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
   routeCoverageFile: null,
 })
 
-describe('unproved_* footer segments', () => {
-  it('are all elided while nothing is unproved', () => {
-    const { adapter, unproved } = surface()
+describe('open operations', () => {
+  it('count nothing served while nothing was: a declared read alone is no footer count', () => {
+    const { adapter, openWork } = surface()
     adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/spec-only' }])
-    assert.deepEqual(unproved(), [])
+    assert.equal(openWork(), null)
   })
 
-  it('carry the counts and the collection-403 DELETEs; the coverage rows name every operation and persona', () => {
-    const { adapter, answer, unproved } = surface()
+  it('carry the counts in the footer; the coverage rows name every operation and persona', () => {
+    const { adapter, answer, openWork } = surface()
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) {
       answer('GET', '/orders/7', persona, 200)
       answer('PATCH', '/orders/7', persona, 204)
     }
     for (const persona of ['bob', 'carol']) answer('GET', '/keys', persona, 403)
-    assert.deepEqual(unproved(), [
-      'unproved_source_routes=1',
-      'unproved_cross_persona_2xx=2 (reads=1 writes=1)',
-      'unproved_delete_beside_collection_403=1 [DELETE /keys/:id]',
-    ])
+    assert.match(
+      openWork() ?? '',
+      /^open_work\(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 /,
+    )
     const coverage = adapter.coverage()
-    const both = {
-      origin: A,
-      wireObservedServedIdParams: [],
-      personas: ['alice', 'bob'],
-      refusedElsewhere: ['bob'],
-    }
-    assert.deepEqual(coverage.unproved_source_routes, [
-      { op: 'DELETE /keys/:id', origin: A, wireObservedServedIdParams: [] },
-    ])
-    assert.deepEqual(coverage.unproved_cross_persona_2xx, [
-      { op: 'GET /orders/:id', access: 'read', ...both },
-      { op: 'PATCH /orders/:id', access: 'write', ...both },
-    ])
-    assert.deepEqual(coverage.unproved_delete_beside_collection_403, [
-      {
-        op: 'DELETE /keys/:id',
-        origin: A,
-        wireObservedServedIdParams: [],
-        collection: '/keys',
-        refusedPersonas: ['bob', 'carol'],
-      },
-    ])
+    assert.deepEqual(sourceOpenOps(coverage), ['DELETE /keys/:id'])
+    assert.deepEqual(
+      coverage.open_operations.map(r => [r.method, r.pathTemplate, r.origin, r.answeringPersonas]),
+      [
+        ['DELETE', '/keys/:id', A, {}],
+        ['GET', '/orders/:id', A, { alice: [200], bob: [200] }],
+        ['PATCH', '/orders/:id', A, { alice: [204], bob: [204] }],
+        ['GET', '/keys', A, { bob: [403], carol: [403] }],
+      ],
+    )
   })
 
   it('tell the same operation on two origins apart', () => {
-    const { adapter, answer, unproved } = surface()
+    const { adapter, answer } = surface()
     for (const persona of ['alice', 'bob']) {
       answer('GET', '/orders', persona, 200)
       answer('GET', '/orders', persona, 200, B)
     }
-    assert.deepEqual(unproved(), ['unproved_cross_persona_2xx=2 (reads=2 writes=0)'])
+    const { open_operations: open } = adapter.coverage()
+    assert.deepEqual(crossPersonaOps(open), ['GET /orders', 'GET /orders'])
     assert.deepEqual(
-      adapter.coverage().unproved_cross_persona_2xx.map(r => [r.origin, r.op, r.personas]),
-      [A, B].map(origin => [origin, 'GET /orders', ['alice', 'bob']]),
+      open.map(r => [r.origin, Object.keys(r.answeringPersonas)]),
+      [A, B].map(origin => [origin, ['alice', 'bob']]),
     )
   })
 
-  it('count every entry, and the coverage rows name each in full, however many', () => {
-    const { adapter, unproved } = surface()
+  it('name each row in full, however many', () => {
+    const { adapter } = surface()
     const paths = Array.from({ length: 300 }, (_, i) => `/area-${'x'.repeat(i % 7)}/route${i}x`)
     adapter.declareSource(paths.map(pathTemplate => ({ method: 'GET', pathTemplate })))
-    const ops = adapter.coverage().unproved_source_routes.map(r => r.op)
-    assert.equal(ops.length, 300)
-    assert.deepEqual(unproved(), ['unproved_source_routes=300'])
+    assert.equal(new Set(sourceOpenOps(adapter.coverage())).size, 300)
   })
 
-  it('a newly opened route rides the next delta beside the counts still open', () => {
-    const { adapter, answer, segments, unproved } = surface()
+  it('a newly opened write rides the next delta, and an unchanged count does not', () => {
+    const { adapter, answer, segments } = surface()
     for (const persona of ['alice', 'bob']) answer('GET', '/orders', persona, 200)
     const first = renderRootFooterDelta(segments(), FRESH_ROOT_FOOTER)
     adapter.declareSource([{ method: 'POST', pathTemplate: '/orders' }])
     const second = renderRootFooterDelta(segments(), first.state)
-    assert.deepEqual(unproved(), [
-      'unproved_source_routes=1',
-      'unproved_cross_persona_2xx=1 (reads=1 writes=0)',
-    ])
-    assert.ok(second.text.includes(' unproved_source_routes=1'), second.text)
-    assert.ok(second.text.includes(' unproved_cross_persona_2xx=1 '), second.text)
-    assert.ok(!second.text.includes('declared_spec_ops'), 'an unchanged count that is no open work')
+    assert.ok(second.text.includes(' unsent_mutating_ops=1 (sibling_2xx=1)'), second.text)
+    assert.ok(second.text.includes(' open_work(unsent_mutating_ops=1 '), second.text)
+    assert.ok(!second.text.includes('declared_spec_ops'), 'an unchanged count')
   })
 })

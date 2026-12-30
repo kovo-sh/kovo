@@ -3,7 +3,7 @@
  * its reader) and a clean twin (what must stay withheld, unlisted or proved still is):
  *   1. program source under `credentials/` is admitted; its data, keys and every dot-dir stay withheld and only counted;
  *   2. a prove round no kernel judged leaves its operation unproved;
- *   3. source in a language without a grammar is a `no_grammar` gap and a frontier file; assets are neither;
+ *   3. source in a language without a grammar is a `no_grammar` gap; an asset is none;
  *   4. GraphQL schema fields join the surface ledger on the path the wire shows, never on a guessed one;
  *   5. every in-scope declared server of an OpenAPI route is published.
  */
@@ -23,7 +23,6 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { bumpRepoTopology, buildRepoTopologyDigest } from '../src/server/discovery/repo-topology.ts'
 import { buildRepoSourceIndex, sourceFileEligibilityOf } from '../src/server/discovery/repo-walk.ts'
-import { readCodeGraphIndex } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { planeDeclaredGraphqlOf } from '../src/server/engine/coding-swarm/declared-graphql-surface.ts'
 import {
   RunSurfaceAdapter,
@@ -41,6 +40,7 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { copyTreeCow } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import { assertSanitizedLabBuildContext } from '../src/server/runtime/lab/lab-build-executor.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { sourceOpenOps } from './helpers/open-rows.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const TARGET = 'http://app-a.test'
@@ -159,7 +159,7 @@ describe('only a confirmation or a refutation settles an operation', () => {
       checkpoint.operations[0].proofs[0].verdict = verdict
       assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'invalid', verdict.kind)
     }
-    return adapterOver(r.ledger).coverage().unproved_source_routes.length
+    return sourceOpenOps(adapterOver(r.ledger).coverage()).length
   }
 
   test('TP: an unarmed, transient or blocked round leaves the operation unproved', () => {
@@ -245,7 +245,6 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
   const adapter = adapterOver(new RunSurfaceLedger(), bump)
   adapter.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
   adapter.seedDeclaredGraphql(planeDeclaredGraphqlOf(plane))
-  adapter.bindCodeGraph(() => readCodeGraphIndex(plane, bump))
   let n = 0
   const answer = (path: string, status: number): void => {
     n += 1
@@ -292,12 +291,9 @@ describe('source without a grammar is a gap', () => {
       assert.deepEqual(sourceFileEligibilityOf(ext, exts), { kind: 'non_source_asset' }, ext)
   })
 
-  test('TP: an unmapped source file is counted and sits on the unvisited frontier', async t => {
+  test('TP: an unmapped source file is counted', async t => {
     const b = await booted(t, { 'src/a.ts': 'export {}\n', 'app/Orders.kt': 'class Orders\n' })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], 1)
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['app/Orders.kt', 'src/a.ts'])
-    b.adapter.recordLeadAnchor('app/Orders.kt', 1)
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
   })
 
   test('clean twin: config, style, test and ignored files leave the graph complete', async t => {
@@ -311,7 +307,7 @@ describe('source without a grammar is a gap', () => {
       '.gitignore': 'gen/\n',
     })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], undefined)
-    assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
+    assert.equal(b.counts['surface.code_graph.files'], 1)
   })
 })
 

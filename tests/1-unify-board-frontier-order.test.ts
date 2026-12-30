@@ -1,5 +1,5 @@
 /**
- * The open work is one list ordered by wire state alone, and a write a prove round got served without judging it stays in
+ * The open work is one list in first-seen order, and a write a prove round got served without judging it stays in
  * that list and in the round's hint (Rung 1, `$0`, no internal mocks): the real board command, sink, adapter and ledger,
  * and one proof over the production in-process seam against a 127.0.0.1 app.
  */
@@ -15,6 +15,7 @@ import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-boar
 import type { SiblingPersona } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { singlePersonaOps } from './helpers/open-rows.ts'
 import { rootCaller, tappedHop } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -68,7 +69,6 @@ function harness(t: TestContext) {
     ...h,
     ledger,
     declare: (...ops: string[]) => h.adapter.declareSource(ops.map(routeOf)),
-    spell: (op: string) => h.adapter.recordSourceSpelling(routeOf(op)),
     hop: (op: string, persona: string, status: number, allow?: string) => {
       const { method, pathTemplate } = routeOf(op)
       const exchangeId = `x${++seq}`
@@ -80,7 +80,7 @@ function harness(t: TestContext) {
 }
 
 describe('the order of kovo-board open', () => {
-  it('reads off the wire state, whatever order the run learned the operations in', t => {
+  it('is the order the run learned the operations in, then the ones only an answer declared', t => {
     const h = harness(t)
     h.declare('GET /unsent', 'POST /alone', 'DELETE /mine/:id', 'PUT /shared/:id')
     h.hop('POST /refused', 'ada', 403)
@@ -91,25 +91,10 @@ describe('the order of kovo-board open', () => {
     h.hop('GET /shared/7', 'bob', 200)
     h.declare('POST /refused')
     assert.deepEqual(h.names(), [
-      // Each served operation or read, then one write nobody was served.
-      ...['GET /shared/:id', 'DELETE /mine/:id'], // two personas served; unsent beside a 2xx
-      ...['POST /drafts', 'PUT /shared/:id'], // one persona served, the write first; beside a 2xx
-      ...['GET /mine/:id', 'POST /refused'], // one persona served; refused, nothing served beside it
-      ...['GET /unsent', 'POST /alone'], // neither was served nor has a served sibling
-      'GET /declares', // answered `405`, and bob has not been tried
+      ...['GET /unsent', 'POST /alone', 'DELETE /mine/:id', 'PUT /shared/:id'],
+      ...['POST /refused', 'GET /mine/:id', 'POST /drafts', 'GET /declares', 'GET /shared/:id'],
       'PATCH /declares', // only an `Allow` header names it
     ])
-  })
-
-  it('takes turns between resource families among the unsent writes beside a 2xx, spelled ones in turns with the rest', t => {
-    const h = harness(t)
-    const [a1, a2, b1] = ['PATCH /a/:id', 'DELETE /a/:id', 'DELETE /b/:id']
-    h.declare('POST /c/:id', a1, a2, b1)
-    for (const op of [a1, a2, b1]) h.spell(op)
-    for (const path of ['/a/7', '/b/7', '/c/7']) h.hop(`GET ${path}`, 'ada', 200)
-    const writes = h.names().filter(name => !name?.startsWith('GET '))
-    assert.deepEqual(writes, [a1, 'POST /c/:id', b1, a2])
-    assert.deepEqual(h.names().slice(0, 4), ['GET /a/:id', a1, 'GET /b/:id', 'POST /c/:id'])
   })
 
   it('a prove attempt that left a family open moves no row', t => {
@@ -136,9 +121,9 @@ describe('the order of kovo-board open', () => {
       .rows()
       .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('sibling2xxPersonas='))])
     assert.deepEqual(shown, [
-      ['GET /mine/:id', []],
       ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
       ['POST /alone', []],
+      ['GET /mine/:id', []],
     ])
   })
 })
@@ -194,17 +179,16 @@ await kovo.probe(() => kovo.user('bob').fetch('/api/status'))
     const proofsOn = (op: string) => adapter.coverage().operations.find(o => o.op === op)?.proofs
     assert.equal(proofsOn(READ)?.length, 1, 'the verdict is on the operation it judged')
     assert.deepEqual(proofsOn(WRITE), [])
-    const [read, first = []] = rows()
-    assert.equal(read?.[0], READ, 'two personas were served it, and a family is still open')
-    assert.equal(first[0], WRITE, 'the served write follows in its own wire state')
+    const read = rows().find(([name]) => name === READ)
+    assert.ok(read !== undefined, 'a family of the judged read is still open')
+    const first = rows().find(([name]) => name === WRITE) ?? []
     assert.ok(first.includes('answered=bob:204'), first.join(' '))
     assert.ok(first.includes('proveAttempts=0'), first.join(' '))
     assert.ok(
       first.some(f => f.startsWith('outstanding=authz')),
       first.join(' '),
     )
-    const listed = adapter.coverage().unproved_single_persona_2xx.map(r => r.op)
-    assert.ok(listed.includes(WRITE))
+    assert.ok(singlePersonaOps(adapter.coverage().open_operations).includes(WRITE))
   })
 
   it('a round that sent no other write says nothing of the kind', async t => {

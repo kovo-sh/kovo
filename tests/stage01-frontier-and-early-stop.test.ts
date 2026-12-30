@@ -1,6 +1,6 @@
 /**
  * What the Root and its sub-workers are told is still open (Rung 1, `$0`, < 5s, no LLM), over the real surface ledger, hop
- * tap, source-route sink, code graph, board and orchestrator. Every fact here is passive: `finish_scan` is accepted on its
+ * tap, source-route sink, board and orchestrator. Every fact here is passive: `finish_scan` is accepted on its
  * first call and a sub-worker's second text-only reply ends it, whatever is open.
  */
 import assert from 'node:assert/strict'
@@ -10,9 +10,7 @@ import { dirname, join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
-import { wireStateOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { FINISH_SCAN_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { namedSourcePathsOf } from '../src/server/engine/coding-swarm/named-source-paths.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -34,13 +32,11 @@ import {
   ROUND_TARGET_FACT,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/swarm-run-ledger.ts'
-import { ownOpenWorkOf } from '../src/server/engine/coding-swarm/worker-open-work.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
-import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
-import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { redirectOnlyOps } from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const FILES = ['src/orders/a.ts', 'src/orders/b.ts', 'src/users/c.ts']
@@ -64,7 +60,6 @@ function run(t: TestContext) {
       { id: 'anonymous', authenticated: false },
     ],
   })
-  adapter.bindCodeGraph(() => readyCodeGraph(FILES))
   const ledger = createSwarmRunLedger()
   const { sourceRoutes } = ledger
   const plane = { hostDir, mountedAt: '/kovo-shared' }
@@ -148,11 +143,7 @@ function run(t: TestContext) {
         ...{ id: 'f', type: 'function' },
         function: { name: 'finish_scan', arguments: JSON.stringify(FINISH) },
       }),
-    states: () =>
-      adapter
-        .frontier()
-        .flatMap(i => (i.kind === 'operation' ? [`${i.op.route} ${wireStateOf(i)}`] : [])),
-    redirectOnly: () => adapter.coverage().unproved_redirect_only.map(r => r.op),
+    redirectOnly: () => redirectOnlyOps(adapter.coverage().open_operations),
   }
 }
 
@@ -164,7 +155,7 @@ describe('1. finish wording and the open-work counts', () => {
     }
   })
 
-  it('counts every open kind, on every delta while it lasts, and never holds finish_scan', async t => {
+  it('counts every open kind once, repeats no unchanged count, and never holds finish_scan', async t => {
     const s = run(t)
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/orders/{id}' }])
     s.adapter.seedDeclaredGraphql([
@@ -186,16 +177,13 @@ describe('1. finish wording and the open-work counts', () => {
     const work =
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
       'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=3 ' +
-      'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 unread_dirs=2 open_leads=1)'
-    const standing = [
-      'unproved_single_persona_2xx=2 (reads=1 writes=1 untried_by_others=2)',
-      'unproved_redirect_only=1 (reads=1 writes=0)',
-      'unsent_mutating_ops=1 (sibling_2xx=0)',
-      work,
-    ]
-    for (const { text } of [first, again])
-      for (const segment of standing) assert.ok(text.includes(` ${segment}`), text)
-    assert.ok(!again.text.includes('verbs_sent'), 'an unchanged fact that is no open work')
+      'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 open_leads=1)'
+    for (const segment of ['unsent_mutating_ops=1 (sibling_2xx=0)', work])
+      assert.ok(first.text.includes(` ${segment}`), first.text)
+    assert.doesNotMatch(again.text, /open_work|unsent_mutating_ops|verbs_sent/, 'nothing changed')
+    s.send('PUT /orders', 200)
+    const { text } = renderRootFooterDelta(s.root.footerSegments(), again.state)
+    assert.match(text, / open_work\(untried_2xx_writes=2 /, 'a changed count is stated again')
     assert.deepEqual(await s.finish(), { kind: 'finished', ...FINISH })
   })
 })
@@ -236,19 +224,6 @@ describe('2. redirects', () => {
     assert.ok(read.kind === 'loaded')
     const flags = read.surface.operations[0]?.answers.map(a => a.locationCarriesValue)
     assert.deepEqual(flags, [undefined, true])
-  })
-
-  it('a redirected read stands beside the reads served to one persona, ahead of unsent reads, in turns with unsent writes', t => {
-    const s = run(t)
-    s.adapter.declareSource(['GET', 'POST'].map(method => ({ method, pathTemplate: '/unsent' })))
-    s.send('GET /moved', 302, { location: '/new' })
-    s.send('GET /served', 200)
-    assert.deepEqual(s.states(), [
-      'GET /served single_persona_read_unproved',
-      'POST /unsent unsent_write',
-      'GET /moved redirected_read_unproved',
-      'GET /unsent unsent_read',
-    ])
   })
 })
 
@@ -366,96 +341,23 @@ describe('5. source routes', () => {
   })
 })
 
-describe('6. what a sub-worker is told and what counts as read', () => {
-  const noticeOf = (s: ReturnType<typeof run>, workerId: string, area: string) => {
+describe('6. what a sub-worker is told', () => {
+  it('is warned once that its next text-only reply ends it, with no count of leftover work', () => {
     const shape = new WorkerTurnShape()
-    const own = () => ownOpenWorkOf({ board: s.board, ledger: s.ledger, workerId, area })
-    const notice = shape.endWarning(own)
-    assert.equal(shape.endWarning(own), null, 'given once: the next text-only reply ends it')
-    return notice ?? assert.fail('the first text-only reply is warned')
-  }
-
-  it('the end notice counts its own open work alone', t => {
-    const s = run(t)
-    s.sourceRoutes.registerRoutes('w1', `PATCH /orders ${FILES[0]}:1`)
-    s.send('POST /orders', 201, {}, 'w1')
-    s.send('GET /users', 200, {}, 'w2')
-    s.board.postLead('w1', 'src/orders', 'no owner check', { kind: 'model_authored' })
-    assert.match(
-      noticeOf(s, 'w1', 'src/orders'),
-      / Your open_work: untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 untried_header_contract_writes=1 unread_siblings=1 in 1 dirs partly_read_dirs=1 open_leads=1\.$/,
-    )
-    assert.match(
-      noticeOf(s, 'w2', 'src/users'),
-      / Your open_work: unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unread_dirs=1\.$/,
-    )
-    assert.match(noticeOf(s, 'w3', 'a label'), / Your open_work: none\.$/)
-  })
-
-  it('says nothing of open work while no run surface is bound', () => {
-    const board = new SwarmBoard(() => {})
-    const unbound = { board, ledger: createSwarmRunLedger(), workerId: 'w1', area: 'src' }
-    assert.equal(ownOpenWorkOf(unbound), null)
-    const notice = new WorkerTurnShape().endWarning(() => null)
-    assert.match(notice ?? '', /reply again to finish\.$/)
-  })
-
-  it('a command that lists, sizes or counts files has read none of them', () => {
-    const read = (command: string) =>
-      namedSourcePathsOf(command.split(' ')).filter(p => FILES.includes(p))
-    for (const name of ['ls -l', 'find', 'stat', 'wc -l', '/usr/bin/wc -l'])
-      assert.deepEqual(read(`${name} ${FILES[0]}`), [], name)
-    assert.deepEqual(read(`ls ${FILES[0]} && cat ${FILES[1]} | wc -l ${FILES[2]}`), [FILES[1]])
-    assert.deepEqual(read(`cd src && wc -l orders/a.ts ; sed -n 1p users/c.ts`), [FILES[2]])
-    assert.deepEqual(read(`if stat ${FILES[0]} ; then cat ${FILES[1]} ; fi`), [FILES[1]])
-  })
-
-  it('so a listed directory stays unread until one of its files is', t => {
-    const s = run(t)
-    const unread = () => s.adapter.tally().openWork.unreadDirsCount
-    s.sourceRoutes.noteShellCommand(['wc', '-l', ...FILES])
-    assert.equal(unread(), 2)
-    s.sourceRoutes.noteShellCommand(['cat', FILES[2]!])
-    assert.equal(unread(), 1)
+    const notice = shape.endWarning() ?? assert.fail('the first text-only reply is warned')
+    assert.match(notice, /reply again to finish\.$/)
+    assert.doesNotMatch(notice, /open_work/)
+    assert.equal(shape.endWarning(), null, 'given once: the next text-only reply ends it')
   })
 })
 
-describe('7. the surface gap digest', () => {
-  const DIGEST = '[surface gap digest]'
-
-  it('closes the push of the last settled worker while something is open, and holds nothing', async t => {
+describe('7. the push of the last settled worker', () => {
+  it('names the open rows, repeats no count, and holds nothing', async t => {
     const s = run(t)
     s.send('POST /orders', 201)
     const rows = renderWorkerEvents(s.push(['w1'], [])).split('\n')
-    assert.equal(
-      rows.at(-1),
-      `${DIGEST} active_children=0 open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 ` +
-        'unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 ' +
-        'untried_header_contract_writes=1 unread_dirs=2)',
-    )
-    assert.ok(rows.at(-2)?.startsWith('frontier '), 'the names stand right above it')
+    assert.match(rows.at(-1) ?? '', /^frontier .*"untriedServedWrites":\["POST \/orders"\]/)
+    assert.ok(!rows.some(r => r.includes('open_work(')), rows.join('\n'))
     assert.deepEqual(await s.finish(), { kind: 'finished', ...FINISH }, 'accepted on call #1')
-  })
-
-  it('is absent while a worker runs, when none settled, and when nothing is open', t => {
-    const s = run(t)
-    s.send('POST /orders', 201)
-    for (const batch of [s.push(['w1'], ['w2']), s.push([], [])])
-      assert.ok(!renderWorkerEvents(batch).includes(DIGEST))
-    s.settle('POST /orders', { kind: 'policy_sealed', outcome: 'open' }, 'effect_policy_open')
-    s.sourceRoutes.noteShellCommand(['cat', ...FILES])
-    assert.equal(
-      renderWorkerEvents(s.push(['w1'], []))
-        .split('\n')
-        .at(-1),
-      `${DIGEST} active_children=0 open_work(unproved_input_execution=1 unproved_header_contract=1 ` +
-        'untried_input_execution_writes=1 untried_header_contract_writes=1)',
-      'an access seal settles no other family',
-    )
-    declareClosedSchema(s.surface, A, 'POST /orders')
-    const refuted = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-    for (const oracle of ['xss_stored', 'header_contract'])
-      s.settle('POST /orders', refuted, 'public_operation_veto', oracle)
-    assert.ok(!renderWorkerEvents(s.push(['w1'], [])).includes(DIGEST))
   })
 })

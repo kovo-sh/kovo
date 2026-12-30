@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { sourceOpenOps } from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const LIVE: SightingUniverse = { kind: 'canonical' }
@@ -70,10 +71,7 @@ describe('a source route that shares its suffix with a live path, on an origin t
       const ops = frontierOps(s)
       assert.ok(ops.includes(ROOT), 'the operation the source named stays open')
       assert.ok(!ops.includes(JOINED), 'neither source nor wire named this operation')
-      assert.deepEqual(
-        s.adapter.coverage().unproved_source_routes.map(r => r.op),
-        [ROOT],
-      )
+      assert.deepEqual(sourceOpenOps(s.adapter.coverage()), [ROOT])
     }
   })
 

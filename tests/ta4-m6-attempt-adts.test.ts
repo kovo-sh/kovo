@@ -1,15 +1,12 @@
 /**
- * TA4 M6: what ended a prove attempt and whether the run has a code graph are closed types, read from typed fields.
+ * TA4 M6: what ended a prove attempt is a closed type, read from typed fields.
  *   - every `AttemptDisposition` comes from structured codes; rewriting the `hint` prose never changes one;
- *   - the run's round ledger counts each live prove once under `coding_prove.attempt_disposition.<cause>`;
- *   - `readCodeGraphIndex` and the frontier keep `pending`, `unavailable`, `unreadable` and `ready` apart.
+ *   - the run's round ledger counts each live prove once under `coding_prove.attempt_disposition.<cause>`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import {
   attemptDispositionOf,
   proveGapKindOf,
@@ -19,21 +16,8 @@ import {
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { REJECT_REASON_CODES } from '../src/server/core/ports/reject-reason-codes.ts'
-import {
-  CodeGraphFrontier,
-  type GraphAvailability,
-} from '../src/server/engine/coding-swarm/code-graph-frontier.ts'
-import {
-  readCodeGraphIndex,
-  stageCodeGraph,
-} from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  CODE_GRAPH_DB_FILE,
-  CODE_GRAPH_SUMMARY_FILE,
-} from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { AMBIGUOUS_PROBE_TAG_CODE } from '../src/server/verify/coding-prove/prove-probe-tag.ts'
 import { proveSandboxMisuseOf } from '../src/server/verify/leads/reject-lattice.ts'
 
@@ -182,93 +166,6 @@ describe('coding_prove.attempt_disposition', () => {
     assert.deepEqual(counters, [])
     assert.deepEqual(await kernel.runProofScript(input), outcome)
     assert.deepEqual(counters, ['coding_prove.attempt_disposition.setup_rejected'])
-  })
-})
-
-const RECORDED = 'coding_swarm.code_graph.availability_recorded'
-
-function tmp(t: TestContext): string {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-m6-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-
-/** The plane's typed read, and the counters a run's adapter records over two coverage reads of it. */
-function readTwice(plane: string): { read: GraphAvailability; recorded: string[]; files: unknown } {
-  const counters: string[] = []
-  const adapter = adapterOver(name => void counters.push(name))
-  adapter.bindCodeGraph(() => readCodeGraphIndex(plane, () => {}))
-  adapter.coverage()
-  const files = adapter.coverage().unvisited_graph_files
-  return { read: readCodeGraphIndex(plane, () => {}), recorded: counters, files }
-}
-
-const build = (repo: string, plane: string): Promise<void> =>
-  stageCodeGraph(repo, plane, () => {}, new AbortController().signal, UNRECORDED_TURN0)
-
-describe('GraphAvailability', () => {
-  it('unavailable: a run without a repository and a failed build are told apart', async t => {
-    const bare = readTwice(tmp(t))
-    assert.deepEqual(bare.read, { kind: 'unavailable', reason: 'no_repository' })
-    assert.deepEqual(bare.recorded, [RECORDED, `${RECORDED}.unavailable.no_repository`])
-    assert.equal(bare.files, null)
-
-    const plane = tmp(t)
-    mkdirSync(join(plane, CODE_GRAPH_DB_FILE)) // the build cannot publish over a directory
-    writeFileSync(join(plane, CODE_GRAPH_DB_FILE, 'x'), '')
-    const repo = tmp(t)
-    writeFileSync(join(repo, 'a.ts'), 'export {}\n')
-    await build(repo, plane)
-    const failed = readTwice(plane)
-    assert.deepEqual(failed.read, { kind: 'unavailable', reason: 'build_failed' })
-    assert.deepEqual(failed.recorded, [RECORDED, `${RECORDED}.unavailable.build_failed`])
-    assert.equal(failed.files, null)
-  })
-
-  it('unreadable: a corrupt build mark and a corrupt graph are never taken for no graph', t => {
-    const mark = tmp(t)
-    writeFileSync(join(mark, 'code-graph.status.json'), '{')
-    const index = tmp(t)
-    writeFileSync(join(index, CODE_GRAPH_SUMMARY_FILE), '# code graph\n')
-    for (const [plane, reason] of [
-      [mark, 'status_unreadable'],
-      [index, 'index_unreadable'],
-    ] as const) {
-      const got = readTwice(plane)
-      assert.deepEqual(got.read, { kind: 'unreadable', reason })
-      assert.deepEqual(got.recorded, [RECORDED, `${RECORDED}.unreadable.${reason}`])
-      assert.equal(got.files, null)
-    }
-  })
-
-  it('pending then ready: a building graph is asked for again, each state recorded once', async t => {
-    const repo = tmp(t)
-    writeFileSync(join(repo, 'a.ts'), 'export {}\n')
-    const plane = tmp(t)
-    const counters: string[] = []
-    const frontier = new CodeGraphFrontier(name => void counters.push(name))
-    assert.equal(frontier.unvisited(new Set()), null)
-    assert.deepEqual(counters, [], 'an unbound frontier has read nothing')
-    frontier.bind(() => readCodeGraphIndex(plane, () => {}))
-    const building = build(repo, plane) // marks the plane `pending` before its first await
-    assert.deepEqual(
-      readCodeGraphIndex(plane, () => {}),
-      { kind: 'pending' },
-    )
-    assert.equal(frontier.unvisited(new Set()), null)
-    assert.equal(frontier.unvisited(new Set()), null)
-    assert.deepEqual(counters, [RECORDED, `${RECORDED}.pending`])
-    await building
-    assert.deepEqual(
-      readCodeGraphIndex(plane, () => {}),
-      {
-        kind: 'ready',
-        index: { sources: [{ path: 'a.ts', coverage: { kind: 'indexed' } }], handlers: [] },
-      },
-    )
-    assert.deepEqual(frontier.unvisited(new Set())?.files, ['a.ts'])
-    assert.deepEqual(frontier.unvisited(new Set(['a.ts']))?.files, [])
-    assert.deepEqual(counters.slice(2), [RECORDED, `${RECORDED}.ready`])
   })
 })
 

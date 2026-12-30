@@ -258,7 +258,7 @@ describe('(c) finish facts name every unproved served write', () => {
     }
     return { adapter, judge }
   }
-  const NAMED = '\n[host facts] unproved_served_writes=2 [POST /notes; PATCH /orders/:id]'
+  const NAMED = '\n[host facts] unproved_served_writes=2 [PATCH /orders/:id; POST /notes]'
 
   it('on a call held by a running sub-worker, until each write is judged', async () => {
     const { adapter, judge } = served()
@@ -292,13 +292,13 @@ describe('(c) finish facts name every unproved served write', () => {
       assert.equal((await h.finish()).kind, 'finished', 'the names never hold a finish')
       const facts = JSON.parse(readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8'))
       assert.deepEqual(
-        facts.unprovedServedWrites.map((w: { op: string; personas: string[] }) => [
+        facts.unprovedServedWrites.map((w: { op: string; answeringPersonas: object }) => [
           w.op,
-          w.personas,
+          w.answeringPersonas,
         ]),
         [
-          ['POST /notes', ['alice', 'bob']],
-          ['PATCH /orders/:id', ['alice']],
+          ['PATCH /orders/:id', { alice: [200], bob: [403] }],
+          ['POST /notes', { alice: [201], bob: [201] }],
         ],
       )
     } finally {
