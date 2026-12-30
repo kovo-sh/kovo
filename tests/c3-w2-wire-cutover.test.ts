@@ -46,6 +46,7 @@ import {
   noOpenRounds,
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -206,6 +207,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
       recordEvent: () => undefined,
       recordCounter: bump,
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: join(dir, 'scratch'),

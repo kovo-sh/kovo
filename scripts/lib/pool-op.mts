@@ -158,7 +158,8 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
       // The routing line names the operation, not its packed input.
       say: (line: string) => say(line.replace(/ cmd=".*" reason=/, ` cmd="${op.script}" reason=`)),
     }
-    const wait = { label: op.label, cwd: op.repo, env, timeoutMs, clock, say }
+    const jobKind = POOL_OP_JOB_KIND
+    const wait = { label: op.label, jobKind, cwd: op.repo, env, timeoutMs, clock, say }
     const out = op.waitForCapacity
       ? offloadWithCapacityWait(wait, () => runOnPoolNodeAtRef(run))
       : runOnPoolNodeAtRef(run)

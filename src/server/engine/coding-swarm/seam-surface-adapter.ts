@@ -603,6 +603,7 @@ export class RunSurfaceAdapter {
               hop === undefined
                 ? { origin: url.origin, method, path: url.pathname }
                 : hopSpellingOf(hop),
+              hop?.formPairs,
             )
       if (url === null || identified?.kind !== 'identified') {
         this.counter('route_ledger.unparsable_exchange_path')
@@ -677,7 +678,7 @@ export class RunSurfaceAdapter {
     if (lane.kind === 'explore_round') return this.priors.hold(hop)
     const { workerId, roundId } = lane
     this.priors.add(hop, workerId, roundId)
-    const identified = this.ledger.identityOf(hopSpellingOf(hop))
+    const identified = this.ledger.identityOf(hopSpellingOf(hop), hop.formPairs)
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
     const locationTemplate = locationTemplateOf(hop.redirectTarget)
     // A proof hop is read for no canary here: its round's verdict names the owners (`SurfaceProve.attestedOwners`).
@@ -701,7 +702,7 @@ export class RunSurfaceAdapter {
     const beside = sent.filter(s => s.rootField === null)
     const byKey = new Map<ScopedOperationKey, SentParams[]>()
     const add = (at: string, entry: readonly SentParams[]): void => {
-      const named = this.ledger.identityOf({ ...spelling, path: at })
+      const named = this.ledger.identityOf({ ...spelling, path: at }, hop.formPairs)
       if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
       const { key } = named.identity
       byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
@@ -735,7 +736,7 @@ export class RunSurfaceAdapter {
   ): void {
     const authenticated = this.authenticated.has(s.persona)
     const wireObservedServedIdParams = hop?.wireObservedServedIdParams ?? []
-    const out = this.ledger.recordExchange({
+    const sighting = {
       // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclared2xxActions`).
       ...(hop === undefined
         ? { origin: identity.origin, ...spelledOperation(identity.operation.key) }
@@ -746,7 +747,8 @@ export class RunSurfaceAdapter {
       wireObservedServedIdParams,
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
-    })
+    }
+    const out = this.ledger.recordExchange(sighting, hop?.formPairs)
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {

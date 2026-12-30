@@ -342,6 +342,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           ),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
+        mainPartMoney: () => srt.telemetry.mainPartMoney(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,
       },

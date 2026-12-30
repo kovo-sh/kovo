@@ -2,7 +2,8 @@
  * A named volume copied as a `tar` stream (`layer: runtime`): one read-only reader writes it to its output and one
  * unprivileged writer unpacks it, so the copy is the writer's user's whatever uid owned an entry. A VM guest is filled so
  * (`lab-fork-snapshot-pod.ts`), and so is the `S_0` of a volume holding entries its new owner may not read
- * ({@link copyRootOnlyVolume}).
+ * ({@link copyRootOnlyVolume}). Of a volume several users read, each gets the part it may open itself
+ * ({@link userSliceReaderArgv}).
  */
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -26,6 +27,7 @@ import {
 } from './lab-fork-volume-clone.ts'
 import { assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { SLICE_READER_JS, slicePlanOf } from './lab-volume-user-slice.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 
 /** The directory a reader's `tar` runs in: it mounts the volume there, or at an entry of it. */
@@ -38,17 +40,23 @@ export const STREAM_HELPER: readonly string[] = [
 ]
 
 /**
- * Who reads a volume. `own_user` opens only what that unprivileged user may. `root` reads `0600` entries of any uid: only
- * for a volume every live holder of which ran as uid 0, so no clone is given what its container was denied.
+ * Who reads a volume. `own_user` opens only what that unprivileged user may, and an entry it may not ends the stream.
+ * `root` reads `0600` entries of any uid: only for a volume every live holder of which ran as uid 0, so no clone is given
+ * what its container was denied.
  */
 export type VolumeReader =
-  | {
-      readonly kind: 'own_user'
-      readonly user: string
-      /** What an entry it may not open does: end the stream, or stay out of it (`tar` names each on its error output). */
-      readonly denied: 'ends_stream' | 'left_out'
-    }
+  | { readonly kind: 'own_user'; readonly user: string }
   | { readonly kind: 'root' }
+
+/** How a root reader runs: the one capability the sandbox rule admits uid 0 with. */
+const ROOT_READER: readonly string[] = ['--cap-add', 'DAC_READ_SEARCH', '--user', '0:0']
+
+/** How a reader's container is named, and the image it runs. */
+interface ReaderContainer {
+  readonly image: string
+  readonly name: string
+  readonly labels: readonly string[]
+}
 
 /**
  * The host container that streams `entry` of `volume` as `tar`. A `root` one has `DAC_READ_SEARCH` and nothing else: the
@@ -62,27 +70,55 @@ export function volumeReaderArgv(
     /** The entry of {@link VOLUME_READER_DIR} to stream (`.`: all of it). */
     readonly entry: string
   },
-  as: {
-    readonly image: string
-    readonly name: string
-    readonly labels: readonly string[]
-    readonly reader: VolumeReader
-  },
+  as: ReaderContainer & { readonly reader: VolumeReader },
 ): string[] {
   const { volume, mountedAt, entry } = from
   const { reader } = as
-  const user =
-    reader.kind === 'root'
-      ? ['--cap-add', 'DAC_READ_SEARCH', '--user', '0:0']
-      : ['--user', reader.user]
-  const leaving =
-    reader.kind === 'own_user' && reader.denied === 'left_out' ? ['--ignore-failed-read'] : []
+  const user = reader.kind === 'root' ? ROOT_READER : ['--user', reader.user]
   return [
     ...[...STREAM_HELPER, ...user],
     ...['--name', as.name, ...as.labels],
     ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
-    ...['--entrypoint', 'tar', '--', as.image, '-C', VOLUME_READER_DIR, ...leaving],
-    ...['-cf', '-', entry],
+    ...['--entrypoint', 'tar', '--', as.image, '-C', VOLUME_READER_DIR, '-cf', '-', entry],
+  ]
+}
+
+/** Rejects unless `volume` is a plain volume of the host's engine: no root reader opens a host path or another driver's. */
+async function requirePlainVolume(
+  docker: DockerRunner,
+  volume: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const engine = { run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s) }
+  const held = await inspectVolume(engine, volume, signal)
+  if (held.kind !== 'local' || held.device !== 'none')
+    throw new Error(`volume ${volume} is no plain local volume: it is never read as root`)
+}
+
+/**
+ * The host container that streams, of the live `volume`, what a container of `user` may open that mounts it at each of
+ * `roots` (`null`: whole, else a subpath), laid out as a mount's clone. It reads as root, since entries of one volume may
+ * each belong to another holder, and leaves out what the mode bits deny `user`: one line on its error output for each.
+ * Only a plain local volume is read so.
+ */
+export async function userSliceReaderArgv(
+  docker: DockerRunner,
+  from: {
+    readonly volume: string
+    readonly user: string
+    readonly roots: ReadonlySet<string | null>
+  },
+  as: ReaderContainer,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const { volume, user, roots } = from
+  await requirePlainVolume(docker, volume, signal)
+  const plan = slicePlanOf({ dir: VOLUME_READER_DIR, entry: LAB_MOUNT_CLONE_SUBPATH, user, roots })
+  const mountedAt = posix.join(VOLUME_READER_DIR, LAB_MOUNT_CLONE_SUBPATH)
+  return [
+    ...[...STREAM_HELPER, ...ROOT_READER, '--name', as.name, ...as.labels],
+    ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
+    ...['--entrypoint', 'node', '--', as.image, '-e', SLICE_READER_JS, JSON.stringify(plan)],
   ]
 }
 
@@ -173,10 +209,7 @@ export async function copyRootOnlyVolume(
     }
   }
   try {
-    const engine = { run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s) }
-    const held = await inspectVolume(engine, volume, bounded)
-    if (held.kind !== 'local' || held.device !== 'none')
-      throw new Error(`volume ${volume} is no plain local volume: it is never read as root`)
+    await requirePlainVolume(docker, volume, bounded)
     const halves = await Promise.allSettled([
       half(reader, `read of volume ${volume}`, async ({ stdin, stdout }) => {
         stdin?.end()

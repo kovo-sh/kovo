@@ -41,6 +41,7 @@ import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -368,6 +369,7 @@ describe('production wiring', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       runScratchDir: null,

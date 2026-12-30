@@ -7,6 +7,7 @@
  */
 import type { RunSurfaceLedger } from '../coverage/run-surface-ledger.ts'
 import type { HostRuntime } from '../fx/host-runtime.ts'
+import type { MainPartMoney } from './llm-spend.ts'
 import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
 import type {
   RuntimeHttpRequest,
@@ -158,6 +159,8 @@ export interface KovoScanRuntime {
     /** Append one structured run event (`kovo.sqlite` `events` row) the host persists durably. */
     recordEvent(kind: string, message: string, detail: Readonly<Record<string, unknown>>): void
     spendUsd(): number
+    /** What the run's one money meter lets the main part still spend. */
+    mainPartMoney(): MainPartMoney
     elapsedSec(): number
   }
 }

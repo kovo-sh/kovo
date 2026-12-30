@@ -23,7 +23,7 @@ import {
   resendScopeOf,
   sendThroughOriginRecovery,
   type ResendScope,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

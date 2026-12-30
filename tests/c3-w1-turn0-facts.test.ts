@@ -40,6 +40,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -130,6 +131,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
       recordEvent: () => undefined,
       recordCounter: bump,
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
   } as unknown as MinimalSwarmRuntime
@@ -171,7 +173,7 @@ describe('the live Root Turn 0', () => {
 
 /** A footer with every count at zero and no gap. */
 const ZERO: RootFooterFacts = {
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,

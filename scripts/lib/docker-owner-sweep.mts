@@ -38,6 +38,11 @@ import {
   parseOwnerPid,
   readProcStartTicks,
 } from '../../src/server/runtime/sandbox/worker-backend-owner.ts'
+import {
+  WORKER_OWNER_PID_LABEL,
+  WORKER_OWNER_PID_NS_LABEL,
+  WORKER_OWNER_START_TIME_LABEL,
+} from '../../src/server/runtime/sandbox/worker-backend-types.ts'
 
 /** The label keys of the three facts that name an owner process. */
 interface OwnerKeys {
@@ -56,6 +61,12 @@ export const STRANGER_OWNER: OwnerKeys = {
   pid: 'kovo-test.owner-pid',
   pidNs: 'kovo-test.owner-pid-ns',
   startTime: 'kovo-test.owner-start-time',
+}
+/** The keys a scan's worker container carries. Scans label no network and no volume with them. */
+export const SCAN_WORKER_OWNER: OwnerKeys = {
+  pid: WORKER_OWNER_PID_LABEL,
+  pidNs: WORKER_OWNER_PID_NS_LABEL,
+  startTime: WORKER_OWNER_START_TIME_LABEL,
 }
 
 /** The labels that name this process as the owner. A fact this host cannot read is left out, and the thing is never swept. */
@@ -80,7 +91,7 @@ const thisHost = (): OwnerHost => ({
   readPidStartTime: readProcStartTicks,
 })
 
-const OWNERS = [KOVO_OWNER, STRANGER_OWNER]
+const OWNERS = [KOVO_OWNER, STRANGER_OWNER, SCAN_WORKER_OWNER]
 
 /** Containers first: they hold the networks and volumes. `of`: whose things of the kind are looked at. */
 const KINDS = [
@@ -91,7 +102,7 @@ const KINDS = [
   },
   {
     ...{ kind: 'network', list: ['--no-trunc'], labels: '.Labels' },
-    of: OWNERS,
+    of: [KOVO_OWNER, STRANGER_OWNER],
     remove: (id: string) => ['network', 'rm', id],
   },
   {

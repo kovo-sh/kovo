@@ -4,6 +4,7 @@
  * `[worker events]` push. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
+import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
@@ -105,6 +106,8 @@ export interface RootSurfaceHost {
   /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
+  /** What the Root and its workers may still spend: sizes the workers, and is every `left` the Root reads. */
+  mainPartMoney(): MainPartMoney
   elapsedSec(): number
   counter(name: string, delta?: number): void
 }
@@ -113,7 +116,6 @@ export interface RootSurfaceHost {
 export interface RootSurface {
   readonly host: RootSurfaceHost
   readonly board: SwarmBoard
-  readonly budgetUsd: number
   /** Live sub-worker ceiling (`LiveMaxSubWorkers.maxChildren`). */
   readonly maxChildren: number
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -131,7 +133,7 @@ export function rootFooterFactsOf(
   const activeChildren = host.activeChildren()
   const open = board.leads.openRows()
   return {
-    budgetUsd: s.budgetUsd,
+    money: host.mainPartMoney(),
     spendUsd: host.spendUsd(),
     secondsLeft: s.secondsLeft,
     activeChildren,

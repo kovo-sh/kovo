@@ -37,6 +37,7 @@ import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -150,6 +151,7 @@ function proofRuntime() {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

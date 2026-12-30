@@ -228,6 +228,7 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: o.spendUsd ?? (() => 0),
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

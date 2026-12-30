@@ -41,6 +41,7 @@ import {
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Check 1 — JSON null on optional tool arguments
@@ -107,6 +108,7 @@ function rootHarness() {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(6, 0),
     elapsedSec: () => 0,
     counter: () => {},
   }

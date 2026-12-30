@@ -42,6 +42,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const tripsOf = (scope: ContractScope) => scope.trips().map(t => [t.first.id, t.count])
@@ -141,6 +142,7 @@ function rootHarness(maxChildren: number) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: name => state.onCounter(name),
   }
@@ -238,6 +240,7 @@ describe('worker sessions', () => {
         recordEvent: () => undefined,
         recordCounter: name => void counters.push(name),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(1, 0),
         elapsedSec: () => 0,
       },
     }

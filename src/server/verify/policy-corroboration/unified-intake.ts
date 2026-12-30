@@ -63,6 +63,7 @@ import {
 } from './sealed-effect-claims.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
+  outlivesItsRound,
   pollutionDetailOf,
   type PollutionFact,
   type RunAuthority,
@@ -294,7 +295,7 @@ function isShownOnProbedObject(
     return (
       (shown.kind === 'json' || shown.kind === 'markup') &&
       leafCarries(shown.leaves, marker) &&
-      (f === probe || statedByProbedUrl(f, probe, marker) || reach.object(f))
+      (f.exchangeId === probe.exchangeId || statedByProbedUrl(f, probe, marker) || reach.object(f))
     )
   })
 }
@@ -406,12 +407,19 @@ export function exclusionDetailOf(entry: ExcludedIntake): string | null {
 const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
+/** `p` sealed the exchange `id`, on a lab fork `probe` is host-attested off. */
+const ranOnOtherFork = ({ snapshot }: LeadWitness, id: string, probe: KisFact): boolean => {
+  const cause = snapshot.facts.find(f => f.exchangeId === id)
+  return cause !== undefined && ranOnForeignFork(cause, [probe])
+}
+
 /**
  * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
  * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing), or both its probe
  * and every exchange behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
  * already given, and neither does the write `w`'s probe itself made. A grant recorded before `w` still taints it, though
  * only the later attempt sealed it, and so does a pollution whose verdict names no exchange.
+ * A cause on a lab fork `w`'s probe is attested off never reached it.
  */
 function taintedByPolluted(
   w: SettledWitness,
@@ -432,7 +440,9 @@ function taintedByPolluted(
       case 'unplaced':
         return true
       case 'exchanges':
-        return !causes.ids.every(id => id === probe.exchangeId || isLater(id))
+        return !causes.ids.every(
+          id => id === probe.exchangeId || isLater(id) || ranOnOtherFork(p, id, probe),
+        )
       default:
         return assertNever(causes, 'PollutionCauses')
     }
@@ -565,7 +575,7 @@ function chooseWitness(
   if (read.kind === 'partial') return decided({ kind: 'snapshot_unresolved', lead })
   // Only pollution that may reach another witness is checked against its fork and recorded order.
   const polluted = settled.filter(w => w.pollution !== null)
-  const tainting = settled.filter(w => w.pollutes === 'lead')
+  const tainting = settled.filter(w => w.pollutes === 'lead' && outlivesItsRound(w.pollution))
   const [first, ...others] = settled.filter(
     w => w.pollution === null && !taintedByPolluted(w, tainting, input.authority),
   )

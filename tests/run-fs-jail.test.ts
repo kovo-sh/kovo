@@ -52,6 +52,7 @@ import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pi
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 /** Bounded run horizon: a stalled engine loop aborts in seconds instead of hanging the file-level timeout. */
 const RUN_DEADLINE_MS = 20_000
@@ -441,6 +442,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         recordEvent: () => undefined,
         recordCounter: () => undefined,
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(1, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },

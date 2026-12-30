@@ -10,12 +10,19 @@ import type {
   JudgingConversation,
   LlmCallAsk,
 } from '../src/server/core/ports/llm-spend.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
 import {
   judgingAccount,
+  mainPartMoney,
   runSpendMeter,
   type JudgingAccount,
 } from '../src/server/engine/llm-spend-ledger.ts'
+import { RECORDED_JUDGING_USE } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { judgingPricesOf } from '../src/server/orchestration/judging-money.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
@@ -25,6 +32,7 @@ import type { Store } from '../src/server/store.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { driverOn, DUST_USD, profile, runWith } from './helpers/billing-provider.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
 
 /** The prices and ceilings of the model scans run on. */
@@ -447,4 +455,142 @@ describe('what is kept for judging is what judgings use', () => {
     assert.equal(s.storage.run(s.runId).status, 'complete')
     assert.ok(totalOf(s.storage, s.runId) <= budgetUsd + DUST_USD)
   })
+})
+
+describe('the Root plans with what the main part may still spend', () => {
+  const NOW = 1_000_000
+  /** A Root on the run's own row and meter; its workers never start for real. */
+  function rootOn(storage: Store, runId: string, topology?: { explicitOverride: number }) {
+    let active = 0
+    const none = { authz: 0, nonAuthz: 0 }
+    const host: RootOrchestrationHost = {
+      ...emptySurfaceHost(),
+      launch: () => void (active += 1),
+      isRunning: () => false,
+      stopWorker: () => 'not_running',
+      activeChildren: () => active,
+      uncollectedReports: () => 0,
+      provesRun: () => none,
+      confirmed: () => none,
+      unresolvedTransportErrorProves: () => 0,
+      repeatedRejectClasses: () => [],
+      proveRejects: () => ({
+        split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      }),
+      forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+      authenticatedPersonaSends: () => [],
+      personaExchanges: () => [],
+      spendUsd: () => storage.run(runId).spentUsd,
+      mainPartMoney: () => mainPartMoney(runId, storage.run(runId)),
+      elapsedSec: () => 30,
+      counter: () => undefined,
+    }
+    const { budgetUsd } = storage.run(runId)
+    const root = new RootOrchestrator({
+      cfg: {
+        budgetUsd: budgetUsd > 0 ? budgetUsd : Number.POSITIVE_INFINITY,
+        deadlineMs: NOW + 600_000,
+        ...(topology ? { concurrencyTopology: topology } : {}),
+      },
+      board: new SwarmBoard(() => assert.fail('no truncation expected')),
+      host,
+      rootId: 'root',
+      hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+      leadPacket: () => null,
+      now: () => NOW,
+    })
+    /** The text a control call answers; `finished` for an accepted finish. */
+    const call = async (name: string, args: unknown): Promise<string> => {
+      const fn = { name, arguments: JSON.stringify(args) }
+      const end = await root.dispatch({ id: 'c', type: 'function', function: fn })
+      return end.kind === 'output' ? end.text : end.kind
+    }
+    const spawn = () => call('spawn_worker', { area: 'src', brief: 'read' })
+    return { root, call, spawn, active: () => active }
+  }
+  const leftOf = (storage: Store, runId: string): number => {
+    const money = mainPartMoney(runId, storage.run(runId))
+    assert.ok(money.kind === 'limited')
+    return money.leftUsd
+  }
+  const waitingCases = (n: number) =>
+    new Map(Array.from({ length: n }, (_, i) => [`case-${i}`, 4_096] as const))
+  const callOf = (usd: number): LlmCallAsk => ({
+    ...{ purpose: 'worker', inputUsd: usd, outputTokens: 0, usdPerOutputToken: 0 },
+  })
+  /** Set aside by calls under way. */
+  const UNDER_WAY_USD = 0.05
+
+  for (const [budgetUsd, waiting, wave, line] of [
+    [0.15, 0, 0, '$0.07 (49%)'],
+    [0.15, 10, 0, '$0.00 (0%)'],
+    [1, 0, 6, '$0.92 (92%)'],
+    [1, 10, 4, '$0.69 (69%)'],
+    [10, 0, 66, '$9.92 (99%)'],
+    [10, 10, 64, '$9.69 (97%)'],
+  ] as const)
+    // The line is read with $0.05 of calls under way, where the money pays for them.
+    test(`$${budgetUsd}, ${waiting} cases waiting: the number, the opening wave and the line`, async t => {
+      const { storage, runId } = await runWith(t, budgetUsd)
+      const prices = pricesOf(flash())
+      const account = judgingAccount(storage, runId)
+      account.begin(prices)
+      account.setWaiting(waitingCases(waiting))
+      const { judge, check } = prices.recordedUsd
+      const perCase = judge + check * RECORDED_JUDGING_USE.checksPerJudging
+      const wantUsd = Math.max(0, budgetUsd - judge - check - waiting * perCase)
+      const near = (usd: number): void =>
+        assert.ok(
+          Math.abs(leftOf(storage, runId) - usd) < DUST_USD,
+          `${leftOf(storage, runId)}, ${usd}`,
+        )
+      near(wantUsd)
+      assert.equal(rootOn(storage, runId).root.topology.maxChildren, wave)
+
+      const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
+      const heldUsd = wantUsd > UNDER_WAY_USD ? UNDER_WAY_USD : 0
+      const hold = await meter.reserve(callOf(heldUsd), never).catch(() => null)
+      assert.equal(hold !== null, wantUsd > 0, 'where the number is 0, no call is let go')
+      near(wantUsd - heldUsd)
+      const { root } = rootOn(storage, runId)
+      assert.equal(root.topology.maxChildren, wave)
+      assert.equal(root.hostFacts().split(' active_children=')[0], `left=${line} / 600s`)
+      hold?.release()
+      near(wantUsd)
+    })
+
+  test('without a budget the wave is what the host runs, whatever is spent or waits', async t => {
+    const { storage, runId } = await runWith(t, 1)
+    storage.client.prepare('UPDATE runs SET budget_usd = 0, spent_usd = 3 WHERE id = ?').run(runId)
+    const account = judgingAccount(storage, runId)
+    account.begin(pricesOf(flash()))
+    account.setWaiting(waitingCases(10))
+    const { root } = rootOn(storage, runId)
+    assert.equal(root.topology.maxChildren, 127)
+    assert.match(root.hostFacts(), /^left=unbounded \/ 600s /)
+    assert.match(root.narrationOnly().notice, / spend=\$3\.00\/unbounded elapsed=30s\/630s\.$/)
+  })
+
+  for (const [width, topology] of [
+    ['scaled', undefined],
+    ['fixed', { explicitOverride: 4 }],
+  ] as const)
+    test(`only the judging money left: no worker starts, and finish_scan ends the main part (${width} width)`, async t => {
+      const { storage, runId } = await runWith(t, 1)
+      judgingAccount(storage, runId).begin(pricesOf(flash()))
+      const early = rootOn(storage, runId, topology)
+      assert.match(await early.spawn(), /^spawned w1 /)
+      storage.recordLlmSpend(runId, { usd: leftOf(storage, runId) + 0.001 })
+
+      assert.equal(leftOf(storage, runId), 0)
+      const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
+      await assert.rejects(meter.reserve(callOf(0.0001), never), /kept back to judge/)
+      assert.match(await early.spawn(), /spawn_worker refused: active_children=1 max_children=0$/)
+      assert.match(early.root.hostFacts(), /^left=\$0\.00 \(0%\) \/ 600s /)
+      const late = rootOn(storage, runId, topology)
+      assert.match(await late.spawn(), /spawn_worker refused: active_children=0 max_children=0$/)
+      assert.deepEqual([early.active(), late.active()], [1, 0])
+      const end = await late.call('finish_scan', { disposition: 'budget', summary: 'spent' })
+      assert.equal(end, 'finished')
+    })
 })

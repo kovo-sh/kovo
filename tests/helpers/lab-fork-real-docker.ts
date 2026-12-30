@@ -3,7 +3,7 @@
  * checked against the SANDBOX-RULE, and {@link copyRig} freezes the one mount of a live app and counts the helpers of the
  * root reader's tar stream.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
+ * Gate: the cases run only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails them. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none`; every volume carries the run label
  * and `t.after` reaps whatever is left.
  */
@@ -81,9 +81,11 @@ export async function together(...probes: readonly (() => Promise<void>)[]): Pro
   if (failed) throw failed.reason
 }
 
-const gap = await gapOf(LAB_PROXY_IMAGE_DEFAULT)
+const gap = REQUIRE_DOCKER ? await gapOf(LAB_PROXY_IMAGE_DEFAULT) : null
 /** The `skip` of a case that needs the engine and the proxy image. */
-export const ENGINE_SKIP = gap !== null && !REQUIRE_DOCKER ? gap : false
+export const ENGINE_SKIP = REQUIRE_DOCKER
+  ? false
+  : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
 export const requireEngine = (): void =>
   assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
 

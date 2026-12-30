@@ -84,9 +84,9 @@ never with its contents.
 
 `--auth token` installs the viewer with a shared token instead, on `127.0.0.1`.
 
-Fetching stops when the disk is down to `--min-free-gb`. Before that, when less than `--warn-free-gb` (default: 250) is
-free, the fetch job posts one message to `--warn-notify-url`, and another only after the space has recovered and run low
-again. `--warn-free-gb 0` turns this off. Stored runs are never compressed or deleted.
+Fetching stops when the disk is down to `--min-free-gb`: install with `--min-free-gb 100` to stop at 100 GiB (default: 50).
+Stored runs are never compressed or deleted. The fetch job sends no low-space alerts: whatever monitors the machine watches
+its free space and warns before the stop is reached.
 
 ### Keeping it up to date
 

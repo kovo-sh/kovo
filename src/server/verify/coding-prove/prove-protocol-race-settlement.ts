@@ -24,8 +24,7 @@ import {
 import type { RaceExchangeRecord, RaceTranscript } from '../inline/race-twin-request-identity.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
-import { HANDSHAKE_HOP_ROLE } from './prove-handshake-ledger.ts'
+import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -174,9 +173,7 @@ function sealedSignInHop(
   ex: RecordedRoundExchange,
   factLog: Pick<HostFactLog, 'getExchange'>,
 ): boolean {
-  if (ex.roleTag !== HANDSHAKE_HOP_ROLE) return false
-  const fact = factLog.getExchange(headerOf(ex.responseHeaders, EXCHANGE_ID_HEADER) ?? '')
-  return fact !== undefined && fact.method === ex.method && fact.origin === ex.origin
+  return ex.roleTag === HANDSHAKE_HOP_ROLE && sealedRoundFactOf(ex, factLog) !== undefined
 }
 
 /**

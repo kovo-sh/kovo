@@ -14,15 +14,18 @@ import {
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   admittedCandidates,
-  type CorpusFixture,
+  CELL_COUNT,
   discoverShardIndices,
   loadFpFixtures,
   replayRound,
   SHARD_COUNT,
-  shardOf,
+  shardCells,
   v8CandidateArms,
   VARIANTS,
 } from './helpers/dj-prove-cross-oracle-parity.ts'
+
+/** Every FP corpus fixture, read once for all pins of this file. */
+const corpus = loadFpFixtures(() => true)
 
 test('every universal variant admits only route rows of the generated candidate index', () => {
   assert.equal(VARIANTS[0]!.kind, 'none')
@@ -42,31 +45,36 @@ test('the shard files are contiguous and partition every FP corpus fixture into 
       'after adding or deleting a shard file, set SHARD_COUNT in tests/helpers/dj-prove-cross-oracle-parity.ts',
   )
   const owned = new Map<string, number>()
-  const perShard = indices.map(() => 0)
-  for (const shard of indices) {
-    const mine: readonly CorpusFixture[] = loadFpFixtures(f => shardOf(f, indices.length) === shard)
-    perShard[shard] = mine.length
-    for (const fx of mine) {
-      assert.equal(owned.get(fx.id), undefined, `${fx.id} owned by two shards`)
-      owned.set(fx.id, shard)
+  const perCell = new Map<number, number>()
+  for (const shard of indices)
+    for (const { cell, own } of shardCells(shard, corpus)) {
+      assert.equal(perCell.get(cell), undefined, `cell ${cell} runs in two shard files`)
+      perCell.set(cell, own.length)
+      for (const fx of own) {
+        assert.equal(owned.get(fx.id), undefined, `${fx.id} owned by two shards`)
+        owned.set(fx.id, shard)
+      }
     }
-  }
-  const all = loadFpFixtures(() => true)
-  assert.ok(all.length > 0, 'no FP corpus fixture')
-  assert.deepEqual(new Set(owned.keys()), new Set(all.map(fx => fx.id)))
+  assert.ok(corpus.length > 0, 'no FP corpus fixture')
+  assert.deepEqual(new Set(owned.keys()), new Set(corpus.map(f => f.fixture.id)))
+  // Every cell (the unit of non-vacuity) runs exactly once: a SHARD_COUNT not dividing CELL_COUNT drops fixtures above.
   assert.deepEqual(
-    perShard.flatMap((n, shard) => (n === 0 ? [shard] : [])),
+    [...perCell.keys()].sort((a, b) => a - b),
+    Array.from({ length: CELL_COUNT }, (_, i) => i),
+  )
+  assert.deepEqual(
+    [...perCell].flatMap(([cell, n]) => (n === 0 ? [cell] : [])),
     [],
-    'empty shards (fewer FP fixtures than shard files)',
+    'empty cells (fewer FP fixtures than cells)',
   )
 })
 
 // Every v8 family candidate settles its own FP family fixtures (arms from `v8OracleInput.rawInput`): 0 FP, non-vacuous.
 for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
   test(`${family}: its rawInput-marked FP corpus fixtures settle through the candidate at 0 FP`, async t => {
-    const own = loadFpFixtures(() => true).filter(
-      fx => fx.composite?.v8OracleInput?.family === family && v8CandidateArms(fx) !== null,
-    )
+    const own = corpus
+      .map(f => f.fixture)
+      .filter(fx => fx.composite?.v8OracleInput?.family === family && v8CandidateArms(fx) !== null)
     assert.ok(own.length > 0, `${family}: no FP fixture marks its role fields`)
     const rows = []
     for (const fx of own) rows.push(await replayRound(fx, VARIANTS[0]!))

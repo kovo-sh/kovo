@@ -38,9 +38,10 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: null,
   activeChildren: 0,

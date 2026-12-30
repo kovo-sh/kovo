@@ -28,6 +28,7 @@ import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/s
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
 const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirmationInput => ({
@@ -151,6 +152,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       personaExchanges: () => [],
       ...emptySurfaceHost(),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(2, 0),
       elapsedSec: () => 1,
       counter: n => void counters.push(n),
     }
