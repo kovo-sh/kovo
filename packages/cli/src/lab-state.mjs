@@ -49,12 +49,13 @@ export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labFile
 
 /**
  * The lab file of this app: the one of the last boot somebody asked for, else of the last start, while it is there; else the usual one,
- * there or not. @param {string} home @param {string} repo @returns {string} as given, relative to `repo`
+ * there or not. @param {string} home @param {string} repo @param {string} [unknown] what it is when no such file is there
+ * @returns {string} as given, relative to `repo`
  */
-export function labFileOf(home, repo) {
+export function labFileOf(home, repo, unknown = LAB_COMPOSE_FILE) {
   const path = labFilePath(home, repo)
   const known = [existsSync(path) ? readFileSync(path, 'utf8') : null, startedLabFile(home, labProjectName(repo))]
-  return known.find(file => file !== null && existsSync(resolve(repo, file))) ?? LAB_COMPOSE_FILE
+  return known.find(file => file !== null && existsSync(resolve(repo, file))) ?? unknown
 }
 
 /** What `kovo lab boot` has to name to read this lab file; null for the usual one. @param {string} repo @param {string} composeFile */
@@ -62,13 +63,13 @@ export const unusualLabFile = (repo, composeFile) =>
   (resolve(repo, composeFile) === resolve(repo, LAB_COMPOSE_FILE) ? null : composeFile)
 
 /**
- * The command that boots the lab of the app folder it names, whatever lab the call around it is about.
- * @param {{ platform: string }} ctx @param {string} home @param {string} repo @param {string[]} [more] other flags
- * @param {string} [composeFile] when somebody has just named one
+ * A `kovo lab boot` to print that names its app folder, and its lab file when that is not the usual one.
+ * @param {{ platform: string }} ctx @param {string} repo @param {string} composeFile @param {string[]} flags
  */
-export function bootCommandFor(ctx, home, repo, more = [], composeFile = labFileOf(home, repo)) {
-  const labFile = unusualLabFile(repo, composeFile)
-  return kovoCommand(['lab', 'boot', '--repo', repo, ...(labFile === null ? [] : ['--compose-file', labFile]), ...more, '--json'], ctx)
+export function namedLabBoot(ctx, repo, composeFile, ...flags) {
+  const unusual = unusualLabFile(repo, composeFile)
+  const labFile = unusual === null ? [] : ['--compose-file', unusual]
+  return kovoCommand(['lab', 'boot', '--repo', repo, ...labFile, ...flags, '--json'], ctx)
 }
 
 /** @param {string} home @param {string} project @param {LabEntryCandidate} entry */

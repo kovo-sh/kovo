@@ -55,9 +55,8 @@ function folders(t) {
 
 /**
  * A lab whose lab file Compose turns into `web` and `db` with these mounts. `calls`: what Compose was asked to do, each with the model
- * it read; `state.ran`: the containers of the last start, as `docker inspect` tells their mounts; `state.runs`: its one
- * container. `copy`: where the engine has a copy of the app, if it has; `kind`: what the source of the lab
- * says it is, when the path does not tell.
+ * it read; `state.ran`: the containers of the last start, as `docker inspect` tells their mounts; `state.runs`: its one container. `copy`: where the engine has a copy
+ * of the app, if it has; `kind`: what the source of the lab says it is, when the path does not tell.
  */
 function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null, kind = null }) {
   const at = folders(t)
@@ -114,14 +113,14 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
         return ok(
           JSON.stringify({
             ...{ id: LAB_ID, policy: { Name: runs.policy, MaximumRetryCount: 0 }, mode: 'default' },
-            ...{ state: { Status: runs.status }, memory: 0, swap: runs.swap ?? 0 },
+            state: { Status: runs.status },
+            ...{ memory: 0, swap: runs.swap },
             networks: runs.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
           }),
         )
       if (runs !== null && args.includes(LAB_ID)) {
-        if (args[0] === 'update')
-          if (args[1] === '--restart') runs.policy = args[2]
-          else runs.swap = Number(args[2])
+        if (args[0] === 'update' && args[1] === '--restart') runs.policy = args[2]
+        if (args[0] === 'update' && args[1] === '--memory-swap') runs.swap = Number(args[2])
         if (args[0] === 'stop') runs.status = 'exited'
         if (args[0] === 'network') runs.isHeld = args[1] === 'connect'
       }
@@ -447,7 +446,7 @@ test('a lab that Kovo refuses is stopped, and does not come back by itself', asy
     app.write(LAB_COMPOSE_FILE, text)
     if (hint.test('privileged')) app.model.services.web.privileged = true
     for (const start of [app.boot, app.restore]) {
-      app.state.runs = { status: 'running', policy: 'on-failure', isHeld: false }
+      app.state.runs = { status: 'running', policy: 'on-failure', isHeld: false, swap: 0 }
       const result = await start()
       assert.equal(result.kind, 'failed')
       assert.match(result.hint, hint)

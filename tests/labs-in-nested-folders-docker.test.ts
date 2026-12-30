@@ -1,7 +1,7 @@
 /**
  * A lab that rests starts only through Kovo, on a real engine, for a lab with one service per restart policy that notes each of its
- * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, after a boot that Kovo refuses, and after a stop by
- * something else beside a nested lab:
+ * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, after a boot that Kovo refuses, and after a stop by something
+ * else beside a nested lab:
  *
  * - the containers and the volume stay, and no restart or crash of the engine and no `docker start` starts one of them;
  * - meanwhile the app's path leads to another folder, in which none of that makes, changes or removes anything;

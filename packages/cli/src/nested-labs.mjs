@@ -20,7 +20,7 @@ import { labProjectName } from './lab-engine.mjs'
 import { folderNow, hasOtherFolder, labsToBringBack, startedLabFile, wasStarted, writeDownFolder } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { labsToStart } from './lab-start-list.mjs'
-import { bootCommandFor } from './lab-state.mjs'
+import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
 import { stepsWithin } from './path-containment.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -300,11 +300,12 @@ function keepsDataText(home, repo, { then, now }) {
 /**
  * Why Kovo does not start the lab of `repo` with the folder that is there now, and the commands for a boot; null when it may.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
- * @param {string} [composeFile] the lab file that somebody has just named for it
+ * @param {string} [asked] the lab file that the command names, else the one Kovo knows
  * @returns {{ kind: 'elsewhere' | 'unclear', now: string, reason: string, fixes: { text: string, command: string }[] } | null}
  */
-export function otherPlace(ctx, home, repo, composeFile) {
+export function otherPlace(ctx, home, repo, asked) {
   const led = folderNow(home, labProjectName(repo), repo)
+  const isThere = asked !== undefined && existsSync(resolve(repo, asked))
   switch (led.kind) {
     case 'same':
       return null
@@ -315,13 +316,14 @@ export function otherPlace(ctx, home, repo, composeFile) {
         'belong to the app it was started with. Put the folder back, or name the other folder itself. ' +
         keepsDataText(home, repo, led)
       const text = 'Or start a lab of its own for the other folder'
-      const command = bootCommandFor(ctx, home, now)
+      // The folder there now may have a lab of its own, with a lab file of its own.
+      const command = namedLabBoot(ctx, now, isThere ? asked : labFileOf(home, now, labFileOf(home, repo)))
       return { kind, now, reason, fixes: existsSync(now) ? [{ text, command }] : [] }
     }
     case 'unclear': {
       const { kind, now } = led
       const where = now === resolve(repo) ? 'The folder there now can be another one' : `It leads to ${now} now`
-      const command = bootCommandFor(ctx, home, repo, ['--same-app'], composeFile)
+      const command = namedLabBoot(ctx, repo, isThere ? asked : labFileOf(home, repo), '--same-app')
       const reason = `Kovo does not know whether the lab of ${repo} still belongs to the folder at that path: an older Kovo started it ` +
         `and did not write down where the path led. ${where}. Is that the app this lab was started with? If so, the lab goes on with ` +
         `its data: \`${command}\`. If not, put the folder back first.`
@@ -391,7 +393,8 @@ export async function stopLedElsewhere(ctx, engine, home, repo, said) {
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
  */
 function otherFolderText(ctx, home, repo) {
-  const [down, boot] = [kovoCommand(['lab', 'down', '--repo', repo, '--json'], ctx), bootCommandFor(ctx, home, repo)]
+  const down = kovoCommand(['lab', 'down', '--repo', repo, '--json'], ctx)
+  const boot = namedLabBoot(ctx, repo, labFileOf(home, repo))
   return `The folder at ${repo} is another one than at the last start of this lab, and the lab goes on with the data that is in its ` +
     `volumes and with its project in Kovo. To start the lab empty instead, run \`${down}\`, which deletes the lab's data, and then ` +
     `\`${boot}\`.`
@@ -419,7 +422,7 @@ export async function startApart(ctx, { engine, home, repo, otherFolder }, refus
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
     if (isOther && otherFolder === 'refuse') {
       const text = 'Start the lab with the folder that is there now'
-      const command = bootCommandFor(ctx, home, repo)
+      const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
       const reason = `The folder at ${repo} is not the one the lab was started with, so Kovo did not start it by itself. ` +
         `${text}: \`${command}\`.`
       return refused({ kind: 'refused', reason, fixes: [{ text, command }] })

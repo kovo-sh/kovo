@@ -439,6 +439,27 @@ for (const git of [true, false]) {
     assert.match(missing.said, /is another one than at the last start/)
   })
 
+  test(`${where}: with another folder at the path, the printed boots name a lab file that is not the usual one`, async t => {
+    const pc = apps(t)
+    const [lab] = await both(pc, 'code/shop')
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const composeFile = '.kovo/other.yml'
+    const hasOtherFile = () =>
+      renameSync(join(lab.repo, LAB_COMPOSE_FILE), join(lab.repo, composeFile))
+    hasOtherFile()
+    isReady(await lab.boot({ composeFile }))
+    exchange(pc, lab)
+    hasOtherFile()
+    const start = `\`kovo lab boot --repo ${lab.repo} --compose-file ${composeFile} --json\``
+    const restored = await lab.restore()
+    assert.equal(restored.kind, 'failed', JSON.stringify(restored))
+    assert.ok(restored.hint.includes(`the folder that is there now: ${start}`), restored.hint)
+    assert.equal(`\`${restored.fixes[0].command}\``, start)
+    const [said] = saysOtherFolder(await lab.boot({ composeFile }))
+    const down = `\`kovo lab down --repo ${lab.repo} --json\``
+    assert.ok(said.includes(`run ${down}, which deletes the lab's data, and then ${start}`), said)
+  })
+
   test(`${where}: a lab whose path leads elsewhere while it starts does not go on running`, async t => {
     const pc = apps(t)
     const [lab, other] = [pc.app('code/shop'), pc.app('else/other')]
