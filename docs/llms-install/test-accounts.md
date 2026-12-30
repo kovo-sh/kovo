@@ -337,7 +337,7 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
-Without a secret, `kovo persona add` returns `needs_human` (exit 3) with the same command ending in `--secret-prompt`
+Without a secret, `kovo persona add` returns `needs_human` with the same command ending in `--secret-prompt`
 in `remediation[].command`. Give that line to the user in full: they run it in their own terminal and type the secret
 at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only for a made-up lab password (above)
 or when the secret is already in a file the user named (`kovo persona add … --secret-stdin --json < <file>`).

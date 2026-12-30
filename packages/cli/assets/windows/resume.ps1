@@ -17,6 +17,7 @@ $stateFile = Join-Path $kovoHome 'setup-state.json'
 # Same names as in packages/cli/src/setup-windows.mjs.
 $wayBackFile = Join-Path $kovoHome 'run\back-to-chat.json'
 $openedFile = Join-Path $kovoHome 'run\back-to-chat-opened.json'
+$answerFile = Join-Path $kovoHome 'run\setup-answer.json'
 if ($Chat) {
   $start = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $openedFile -ErrorAction Stop | ConvertFrom-Json).steps)[-1].start
   # What the user runs here from now on follows the computer's own rule for scripts, not the one this script was started with.
@@ -107,17 +108,20 @@ function Wait-End([switch]$WhenReady) {
   if ($null -ne $wayBack) { Write-Host "  $($wayBack.tell)" }
   [void](Wait-Enter 'Press Enter to close this window.' $wayBack -WhenReady:$WhenReady)
 }
-# How setup ended, from its exit code (AGENT_EXIT_CODES in packages/cli/src/agent-envelope.mjs):
+# The status of setup's last answer, as setup left it for this window (packages/cli/src/setup-windows.mjs); '' without one.
+function Read-SetupStatus {
+  try { return [string](Get-Content -Raw -LiteralPath $answerFile -ErrorAction Stop | ConvertFrom-Json).status } catch { return '' }
+}
+# How setup ended. An exit code other than 0 (or none at all: Node did not start) is a failure; the status says the rest:
 #   ready  = setup finished;                 person = the user has one thing to do
 #   agent  = a normal stop: Kovo is running and the coding agent, or a person without one, does the next step
-#   failed = a real failure, and any code setup should not return (also none at all: Node did not start)
-function Get-SetupEnding($ExitCode, [bool]$Finished) {
-  if ($null -eq $ExitCode) { return 'failed' }
-  switch ($ExitCode) {
-    0 { if ($Finished) { return 'ready' } else { return 'agent' } }
-    3 { return 'person' }
-    10 { return 'agent' }
-    11 { return 'agent' }
+#   failed = a real failure, and any status setup should not end with
+function Get-SetupEnding($ExitCode, [string]$Status, [bool]$Finished) {
+  if ($null -eq $ExitCode -or $ExitCode -ne 0) { return 'failed' }
+  switch ($Status) {
+    'ok' { if ($Finished) { return 'ready' } else { return 'agent' } }
+    'needs_human' { return 'person' }
+    'lab_file_needed' { return 'agent' }
     default { return 'failed' }
   }
 }
@@ -160,8 +164,8 @@ $env:KOVO_SETUP_WINDOW = '1'
 $check = [string][char]0x221A
 $codePage = [Console]::OutputEncoding
 if ($codePage.GetString($codePage.GetBytes($check)) -eq $check) { $env:KOVO_CONSOLE_CHECK_MARK = '1' }
-# Only what this run says about the chat counts.
-Remove-Item -LiteralPath $wayBackFile -Force -ErrorAction SilentlyContinue
+# Only what this run says counts.
+Remove-Item -LiteralPath $wayBackFile, $answerFile -Force -ErrorAction SilentlyContinue
 $marking = Disable-MouseMarking
 try {
   & $Node $Cli setup --resume
@@ -170,12 +174,12 @@ try {
   if ($null -ne $marking) { [void](Set-MouseMarking $marking) }
 }
 Write-Host ''
-# A finished run always records `ready` anew. Exit code 0 without that means the lab still waits for the agent.
+# A finished run always records `ready` anew. An `ok` without that means the lab still waits for the agent.
 $after = Read-KovoState
 $readyAt = Get-ReadyAt $after
 # Whether a person set Kovo up without a coding agent: setup keeps that on record (packages/cli/src/setup-state.mjs `driver`).
 $alone = $null -ne $after -and [string]$after.driver.kind -eq 'human'
-$ending = Get-SetupEnding $code ($readyAt -ne '' -and $readyAt -ne $readyAtStart)
+$ending = Get-SetupEnding $code (Read-SetupStatus) ($readyAt -ne '' -and $readyAt -ne $readyAtStart)
 if ($ending -eq 'ready') {
   # Setup ends in the chat: no browser opens. A toast may be hidden by Do Not Disturb, so the window keeps the final
   # message until it is dismissed.

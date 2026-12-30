@@ -1,6 +1,6 @@
 // `kovo upgrade`: active-scan detection + in-place stack upgrade (pull what is missing, recreate, wait for /health).
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
@@ -129,7 +129,7 @@ export async function cmdUpgrade(ctx, flags) {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: 'upgrade',
     status,
-    exitCode: AGENT_EXIT_CODES[status],
+    exitCode: agentExitCode('upgrade', status),
     data,
     warnings: [],
     remediation,
@@ -213,7 +213,7 @@ async function upgradeStack(ctx, flags) {
     if (!checked) throw new CliError(message, { hint: `${how}: ${update.command}` })
     ctx.out(message)
     ctx.out(`${how}: ${update.command}`)
-    return AGENT_EXIT_CODES.env_missing
+    return agentExitCode('upgrade', 'env_missing')
   }
   requireStack(config)
   const before = readState(home)

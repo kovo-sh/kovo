@@ -225,7 +225,7 @@ test('setup without an agent names no command for agents; with one it does', asy
   for (const platform of ['linux', 'win32']) {
     const h = harness(t, platform)
     const alone = await h.cli(['setup'], { setup: { browserSignIn: waitingSignIn } })
-    assert.equal(alone.code, 3)
+    assert.equal(alone.code, 0)
     assert.match(alone.stderr, /\(kovo setup\)/)
     assert.match(alone.stderr, /existing OpenRouter key instead \(kovo setup --key-prompt\)/)
     assert.match(alone.stderr, /\(kovo setup --skip-model-key\)/)
@@ -342,7 +342,7 @@ test('a link nobody used ends the wait; an agent never waits', async t => {
   const h = harness(t)
   const { sleep, links } = signIn(h, linkEnded)
   const out = await h.cli(['setup'], { sleep })
-  assert.equal(out.code, 3)
+  assert.equal(out.code, 0)
   assert.match(out.stderr, /That sign-in link has ended\. Run `kovo setup` for a fresh one\./)
   assert.equal(links(), 1, 'no fresh link for nobody')
   const other = harness(t)
@@ -373,7 +373,7 @@ test('after the restart the window waits for a person too, and says what they do
   h.setup.labBoot = async () => ({ kind: 'lab_file_missing', path: 'lab.compose.yml' })
   const { sleep } = signIn(h, signedIn)
   const out = await h.cli(['setup', '--resume'], { ...WINDOW, sleep })
-  assert.equal(out.code, 10, out.stderr)
+  assert.equal(out.code, 0, out.stderr)
   assert.match(
     out.stderr.replace(/\s+/g, ' '),
     /close this window and run its command in a terminal/,

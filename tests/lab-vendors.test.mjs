@@ -236,7 +236,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
 
   const live = await h.cli(args, { setup: { promptVendorKey: typed(`sk_live_${BODY}`) } })
   assert.equal(live.envelope?.status, 'needs_human')
-  assert.equal(live.code, 3)
+  assert.equal(live.code, 0)
   assert.ok(!live.stdout.includes(BODY))
 
   const usage = await h.cli([

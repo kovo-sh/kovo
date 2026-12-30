@@ -253,7 +253,7 @@ async function parkedBy(t, env) {
   const calls = h.cli
   const cli = (args, options = {}) => calls(args, { cwd: SHOP, ...options })
   const parked = await cli(FIRST, { env })
-  assert.equal(parked.code, 3, JSON.stringify(parked.data))
+  assert.equal(parked.code, 0, JSON.stringify(parked.data))
   return { ...h, cli, wayFile: join(h.home, 'run', 'back-to-chat.json') }
 }
 
