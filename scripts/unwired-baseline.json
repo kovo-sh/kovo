@@ -65,6 +65,9 @@
     "src/server/runtime/lab/lab-fork-host-paths.ts::readForkMounts",
     "src/server/runtime/lab/lab-fork-host-paths.ts::sourceKeyOfMount",
     "src/server/runtime/lab/lab-fork-stack-closure.ts::closeStack",
+    "src/server/runtime/lab/lab-fork-stack-mounts.ts::copyStackSource",
+    "src/server/runtime/lab/lab-fork-stack-mounts.ts::planStackMounts",
+    "src/server/runtime/lab/lab-fork-stack-mounts.ts::stackMountValue",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
@@ -167,6 +170,24 @@
     {
       "key": "src/server/runtime/lab/lab-fork-stack-closure.ts::closeStack",
       "owner": "s0-closure",
+      "ticket": "S1-FREEZE-ISO",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-fork-stack-mounts.ts::copyStackSource",
+      "owner": "s0-mounts",
+      "ticket": "S1-FREEZE-ISO",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-fork-stack-mounts.ts::planStackMounts",
+      "owner": "s0-mounts",
+      "ticket": "S1-FREEZE-ISO",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-fork-stack-mounts.ts::stackMountValue",
+      "owner": "s0-mounts",
       "ticket": "S1-FREEZE-ISO",
       "expires": "2027-01-31"
     },

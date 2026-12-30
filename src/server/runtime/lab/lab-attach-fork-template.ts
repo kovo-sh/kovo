@@ -9,12 +9,14 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
 import type {
   AttachForkTemplate,
-  AttachMount,
   InspectedAttachMount,
+  LaunchedMount,
   PrimaryEntrypoint,
   PrimaryUser,
   UnsupportedAttachMount,
 } from './lab-attach-fork-launch.ts'
+import { engineItems, readEngineList } from './lab-engine-list.ts'
+import { volumeSubpath } from './lab-fork-host-paths.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ContainerQuota, ContainerQuotas } from './lab-runner-boot.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -41,8 +43,11 @@ function primaryEntrypoint(config: Record<string, unknown>): PrimaryEntrypoint {
   throw new Error('lab attach fork: Config.Entrypoint has arguments but no executable')
 }
 
-/** One `.Mounts` entry; one without a type, target, access or (volume, bind) source throws. */
-function inspectedMount(raw: unknown): InspectedAttachMount {
+/**
+ * One `.Mounts` entry, a volume's with the subpath `requested` names for it; one without a type, target, access or
+ * (volume, bind) source throws, and so does a subpath that leaves its volume.
+ */
+function inspectedMount(raw: unknown, requested: readonly unknown[]): InspectedAttachMount {
   const { Type: type, Destination: target, RW, Name, Source } = asRecord(raw)
   if (typeof type !== 'string' || type === '' || typeof target !== 'string' || target === '')
     throw new Error('lab attach fork: a .Mounts entry has no Type / Destination')
@@ -55,7 +60,10 @@ function inspectedMount(raw: unknown): InspectedAttachMount {
   }
   switch (type) {
     case 'volume':
-      return { kind: 'volume', name: source(Name), target, readOnly }
+      return {
+        ...{ kind: 'volume', name: source(Name), target, readOnly },
+        subpath: volumeSubpath(requested, target),
+      }
     case 'bind':
       return { kind: 'bind', source: source(Source), target, readOnly }
     case 'tmpfs':
@@ -66,10 +74,11 @@ function inspectedMount(raw: unknown): InspectedAttachMount {
 }
 
 /** The document's `.Mounts`, each entry decoded (none when null or absent); any other shape throws. */
-function inspectedMounts(value: unknown): InspectedAttachMount[] {
+function inspectedMounts(value: unknown, host: Record<string, unknown>): InspectedAttachMount[] {
   const mounts = value ?? []
   if (!Array.isArray(mounts)) throw new Error('lab attach fork: .Mounts is not an array')
-  return (mounts as unknown[]).map(inspectedMount)
+  const requested = engineItems(readEngineList(host.Mounts, 'HostConfig.Mounts'))
+  return (mounts as unknown[]).map(raw => inspectedMount(raw, requested))
 }
 
 /** A numeric `uid:gid` string, or null (names, a bare uid, or anything else). */
@@ -147,9 +156,9 @@ export function containerLaunchSpec(doc: Record<string, unknown>): ContainerLaun
     if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
   }
   const env = Object.fromEntries(envEntries)
-  const mounts: AttachMount[] = []
+  const mounts: LaunchedMount[] = []
   const unsupported: UnsupportedAttachMount[] = []
-  const inspected = inspectedMounts(doc.Mounts)
+  const inspected = inspectedMounts(doc.Mounts, host)
   for (const m of inspected)
     switch (m.kind) {
       case 'volume':

@@ -14,6 +14,7 @@ import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import { endingItsHelper } from './lab-fork-opaque-volumes.ts'
 import {
   LAB_MOUNT_CLONE_SUBPATH,
+  atVolumeSubpath,
   copyMountIntoLabVolumeClone,
   createLabVolumeClone,
   labVolumeCloneLabels,
@@ -116,8 +117,8 @@ function cloneRunArgs(input: {
     ...LOGGED,
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
     ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],
-    ...sibling.mounts.flatMap(({ volume, target, readOnly }) => {
-      const value = mountCloneValue(volumeOf(volume), target)
+    ...sibling.mounts.flatMap(({ volume, subpath, target, readOnly }) => {
+      const value = atVolumeSubpath(mountCloneValue(volumeOf(volume), target), subpath)
       return ['--mount', readOnly ? `${value},readonly` : value]
     }),
     ...launch.tmpfs.flatMap(({ target, options }) => ['--tmpfs', `${target}:${options.join(',')}`]),
