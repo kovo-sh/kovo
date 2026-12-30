@@ -96,8 +96,9 @@ export const ADJUDICATION_FACT_SPECS = {
       restricted_or_bypassed: {
         means:
           'a restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
-          "misapplied for this actor, or that branch exposes or changes another principal's authentication or " +
-          'authorization material with no grant to this actor',
+          "misapplied for this actor, or that branch exposes or changes another principal's live authentication or " +
+          'authorization material without a dominating grant in scope, or raises a privilege binding above the ' +
+          "actor's tier",
         convicts: 'any_operation',
       },
       explicitly_open_branch: {
@@ -113,7 +114,9 @@ export const ADJUDICATION_FACT_SPECS = {
         means:
           "the executed branch explicitly grants this actor's role or scope this action and the fields it reads or sets, e.g. a scoped " +
           'role with an explicit action or field-read grant; a guard on a sibling branch or another action, e.g. an edit ' +
-          'refused to that role, or a filter on a different entity, never overrules that grant',
+          'refused to that role, or a filter on a different entity, never overrules that grant; never a subordinate or ' +
+          "cross-scope check for a higher-ranked or foreign principal's live credentials, or a privilege above the " +
+          "actor's own tier",
         convicts: 'never',
       },
       unspecified: { means: 'the source states none of these', convicts: 'never' },
@@ -140,11 +143,21 @@ export const ADJUDICATION_FACT_SPECS = {
         means:
           'the recorded exchange exposes or changes a datum that production code accepts as live authentication or ' +
           'authorization authority (a password or its hash, an API, OAuth, signing or other external auth secret, a session ' +
-          'or reset token, a second-factor or passkey credential, a role or privilege binding) of a different or ' +
-          'higher-ranked principal, and no role check or other active grant admits this actor; needs no guarded sibling; ' +
-          "never the actor's own account, a value the source masks or withholds, an administrator managing a principal it " +
-          'may manage, or a record that is no such authority, however sensitive',
+          'or reset token, a second-factor or passkey credential, a role or privilege binding) of a different principal ' +
+          'without an active grant on the path that both authorizes managing that target in scope and holds or dominates ' +
+          "the target principal or granted tier; needs no guarded sibling; never the actor's own account, a value the " +
+          'source masks or withholds, an administrator managing a subordinate or same-tier principal it may manage in ' +
+          'scope, or a record that is no such authority, however sensitive',
         convicts: 'any_operation',
+      },
+      self_privilege_elevation: {
+        means:
+          "write-only: the recorded write on the actor's own account or membership raises a role or privilege binding " +
+          "that production code enforces as a higher tier than the actor's current role, without an active grant showing " +
+          'this actor already holds that tier; needs no guarded sibling; never own-account credential maintenance, ' +
+          'intentional self-service enrollment or feature opt-in, downgrading or revoking a privilege, re-sending a tier ' +
+          'the actor already holds, or ordinary profile fields',
+        convicts: 'write_operation',
       },
       unescaped_stored_sink: {
         means:

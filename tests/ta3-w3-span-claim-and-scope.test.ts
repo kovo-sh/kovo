@@ -150,7 +150,11 @@ describe('2. the overturning rules stand', () => {
       'when restrictionBasis is cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines ' +
         'that accept the datum as live authentication or authorization authority establish the check) yet no cited ' +
         'restriction line accepts it as such',
-      'or that a role check or other active grant admits this actor;',
+      'or that an active grant on the path both authorizes managing that target in scope and holds or dominates the ' +
+        'target principal or granted tier;',
+      'when restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing ' +
+        'the written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a ' +
+        "read, no cited restriction line enforces that binding above the actor's current tier,",
       'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
         'the check',
       'Only its factual concession that a real guard, filter, configuration, deliberate open override, or active runtime ' +
