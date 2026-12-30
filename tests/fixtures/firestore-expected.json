@@ -3640,6 +3640,432 @@
         "notAsked": "Not recorded: the test project could not have got its rules back."
       }
     ],
+    "V. What a message says beside its address, and a token for Firestore alone": [
+      {
+        "id": "V01",
+        "question": "An access token for the scope \"datastore\" alone",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "access_token": "string",
+            "expires_in": "number",
+            "token_type": "string"
+          }
+        }
+      },
+      {
+        "id": "V02",
+        "question": "With it: a document no rule allows",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "V03",
+        "question": "With it: a change no rule allows",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "a": 2
+            }
+          }
+        }
+      },
+      {
+        "id": "V04",
+        "question": "With it: accounts:lookup",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V05",
+        "question": "With it: accounts:update",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V06",
+        "question": "A token for the scope \"identitytoolkit\" alone, at Firestore",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V10",
+        "question": "patch: the message names the document of the address",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V10",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V11",
+        "question": "patch: the message names another document of the same user",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V11",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V12",
+        "question": "patch: the address is the user's own document, the message names Bob's",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V12",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V13",
+        "question": "patch: the address is Bob's document, the message names the user's own",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "ada": "V11",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V14",
+        "question": "patch: the message names a document of another project",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V14",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V15",
+        "question": "patch: the message has a name that is none",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V15",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V16",
+        "question": "createDocument: the message names another document",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V17",
+        "question": "createDocument: the message names a document the rules refuse",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V18",
+        "question": "createDocument: the message names a document of another project",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V20",
+        "question": "A collection id with slashes: Bob's list, asked by Ada",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V21",
+        "question": "The same for her own list",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<ada>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V22",
+        "question": "The same as the service account",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V23",
+        "question": "The same for every collection of that name",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V30",
+        "question": "Document id == a reference to another project, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/kovo-check-no-such-project/databases/(default)'"
+        }
+      },
+      {
+        "id": "V31",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/kovo-check-no-such-project/databases/(default)'"
+        }
+      },
+      {
+        "id": "V32",
+        "question": "Document id == a reference to another database, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/<project>/databases/kc-other'"
+        }
+      },
+      {
+        "id": "V33",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/<project>/databases/kc-other'"
+        }
+      },
+      {
+        "id": "V34",
+        "question": "Starting at a reference to another project, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The cursor key is in a different database than the query"
+        }
+      },
+      {
+        "id": "V35",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The cursor key is in a different database than the query"
+        }
+      },
+      {
+        "id": "V36",
+        "question": "A refused collection, document id == a document of one the rules allow",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "V37",
+        "question": "A refused collection, document id <= a document of one the rules allow",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V38",
+        "question": "The same for every collection of that name",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V39",
+        "question": "Document id in a list: the user's own document and one the rules refuse",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V50",
+        "question": "A field that holds a reference to another project is stored",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          },
+          "facts": {
+            "now": {
+              "link": "projects/kovo-check-no-such-project/databases/(default)/documents/kc_notes/v-bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V51",
+        "question": "A field that holds a reference to another database is stored",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          },
+          "facts": {
+            "now": {
+              "link": "projects/<project>/databases/kc-other/documents/kc_notes/v-bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V40",
+        "question": "doubleValue 1e400, a number",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid JSON payload received. Number exceeds the range of double. {\"n\":{\"doubleValue\":1e400}}} ^",
+          "facts": {
+            "comesBack": null
+          }
+        }
+      },
+      {
+        "id": "V41",
+        "question": "doubleValue \"1e400\", a text",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid value at 'document.fields[0].value.double_value' (TYPE_DOUBLE), \"1e400\"",
+          "facts": {
+            "comesBack": null
+          }
+        }
+      },
+      {
+        "id": "V42",
+        "question": "doubleValue \"Infinity\", a text",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "\"Infinity\""
+          }
+        }
+      },
+      {
+        "id": "V43",
+        "question": "doubleValue -0, a number",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "0"
+          }
+        }
+      },
+      {
+        "id": "V44",
+        "question": "doubleValue -0.0, a number",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "-0"
+          }
+        }
+      },
+      {
+        "id": "V45",
+        "question": "doubleValue \"-0\", a text",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "-0"
+          }
+        }
+      }
+    ],
     "U. A genuine token that runs out": [
       {
         "id": "U01",
