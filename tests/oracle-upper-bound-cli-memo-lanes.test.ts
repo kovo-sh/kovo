@@ -3,7 +3,8 @@
  * runs `runUpperBound`'s concurrent lanes inside one `withSessionStaticMemo` scope, against two 127.0.0.1 notes twins
  * (vuln + clean) that share one white-box checkout. Both cases settle side by side through the REAL `Execution` with
  * the white-box tree attached, and the scorecard keeps catalog order, a clean twin with no confirmation, and exit
- * parity. $0 LLM (Synth-LLM), stub worker backend, no Docker.
+ * parity. $0 LLM (Synth-LLM), stub worker backend, no Docker: the
+ * host's container engine is hidden, or every round would survey what else the host runs.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,6 +18,7 @@ import {
 import { parseFarmPersonas } from '../scripts/lib/upper-bound-personas.ts'
 import type { UpperBoundScorecard } from '../scripts/oracle-upper-bound.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { NO_ENGINE_HOST } from './sim/sim-loopback-edge.ts'
 
 const SCRIPT = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 
@@ -100,7 +102,7 @@ test('concurrent lanes inside the static memo scope settle every white-box case 
   ]
   const { status, stdout, stderr } = await spawnAsync(t, process.execPath, args, {
     cwd: dir,
-    env: { ...process.env, KOVO_TMPDIR: dir, TMPDIR: dir },
+    env: { ...process.env, DOCKER_HOST: NO_ENGINE_HOST, KOVO_TMPDIR: dir, TMPDIR: dir },
     signal: t.signal,
   })
   const scorecard = JSON.parse(stdout) as UpperBoundScorecard

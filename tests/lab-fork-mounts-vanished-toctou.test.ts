@@ -247,7 +247,7 @@ test('a daemon error, timeout or bare `not found` on the batch inspect fails clo
   }
 })
 
-test('a daemon error on a fallback per-id inspect fails closed even when ps drops the id', async () => {
+test('a daemon error on a fallback inspect fails closed even when ps drops the id', async () => {
   let inspects = 0
   const { exec } = engine(
     [
@@ -260,7 +260,10 @@ test('a daemon error on a fallback per-id inspect fails closed even when ps drop
   )
   const got = await run(exec)
   assert.equal(got.kind, 'unattested')
-  assert.match(detailOf(got), new RegExp(`container ${VANISHED}: Error: request timed out`))
+  assert.match(
+    detailOf(got),
+    new RegExp(`container ${VANISHED} and 1 more: Error: request timed out`),
+  )
 })
 
 const UPLOADS = {

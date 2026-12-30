@@ -53,6 +53,21 @@ test('a container gone before or after the second listing is left out once no li
   assert.deepEqual(await inspectAll(engine([[PASSING, APP], [PASSING, APP], [APP]], docs)), ['app'])
 })
 
+test('one container gone among many costs a few engine calls, never one per container', async () => {
+  const ids = Array.from({ length: 128 }, (_, i) => i.toString(16).padStart(64, '0'))
+  const [first = '', ...rest] = ids
+  const docs = Object.fromEntries(rest.map(id => [id, `doc ${id}`]))
+  const kept = rest.map(id => `doc ${id}`)
+  const relisted = engine([ids, rest], docs)
+  assert.deepEqual(await inspectAll(relisted), kept)
+  assert.deepEqual(relisted.calls, ['ps', 'inspect', 'ps', 'inspect'])
+  // Gone only after the second listing: found by halving, and every other one is read once, in listing order.
+  const late = engine([ids, ids, rest], docs)
+  assert.deepEqual(await inspectAll(late), kept)
+  assert.equal(late.calls.filter(c => c === 'inspect').length, 2 + 2 * Math.log2(ids.length))
+  assert.ok(!kept.includes(`doc ${first}`))
+})
+
 test('one still listed, or any other fault, rejects', async () => {
   const docs = { [APP]: 'app' }
   await assert.rejects(inspectAll(engine([[PASSING, APP]], docs)), /listed container b+: .*No such/)

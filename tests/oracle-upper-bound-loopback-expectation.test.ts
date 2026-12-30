@@ -1,7 +1,8 @@
 /**
  * Real-process E2E of `oracle-upper-bound.ts --mode loopback`: every built-in case reaches its declared outcome through the
  * REAL `Execution` and kernel. An authenticated foreign read nothing refused is a Tier 2 lead (`AKS-M4-READ-IDOR: a`), so
- * the vulnerable twins must settle exactly `effect_policy_open` and earn no Tier 1 ceiling credit. $0 LLM, no Docker.
+ * the vulnerable twins must settle exactly `effect_policy_open` and earn no Tier 1 ceiling credit. $0 LLM, no Docker: the
+ * host's container engine is hidden, or every round would survey what else the host runs.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,6 +12,7 @@ import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import type { UpperBoundAttemptAttribution } from '../scripts/lib/upper-bound-external-case.ts'
 import { scoreUpperBoundRun, type UpperBoundScorecard } from '../scripts/oracle-upper-bound.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { NO_ENGINE_HOST } from './sim/sim-loopback-edge.ts'
 
 const SCRIPT = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 
@@ -21,7 +23,11 @@ test('--mode loopback exits 0: vulnerable reads settle policy_open, clean twins 
     t,
     process.execPath,
     [SCRIPT, '--mode', 'loopback'],
-    { cwd: dir, env: { ...process.env, KOVO_TMPDIR: dir, TMPDIR: dir }, signal: t.signal },
+    {
+      cwd: dir,
+      env: { ...process.env, DOCKER_HOST: NO_ENGINE_HOST, KOVO_TMPDIR: dir, TMPDIR: dir },
+      signal: t.signal,
+    },
   )
   assert.equal(status, 0, `${stdout}\n${stderr}`)
   const { cases, aggregate } = JSON.parse(stdout) as UpperBoundScorecard
