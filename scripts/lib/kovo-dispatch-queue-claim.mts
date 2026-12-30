@@ -175,3 +175,9 @@ export function tryQueueClaim(
     releasePidLock(mutex, { pid: deps.pid })
   }
 }
+
+/** The release of a claim this same process published before it started itself again (same pid, same file). */
+export const heldQueueClaimRelease =
+  (stateDir: string, pid: number, key: string): (() => void) =>
+  () =>
+    rmSync(join(claimsDir(stateDir), `${pid}.${key}.json`), { force: true })

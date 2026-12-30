@@ -55,7 +55,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createLogSink, resolveWorkerLogPath } from './dispatch-worker.mjs'
-import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
+import { installCompactDispatchOutput, startsNoRun } from './lib/kovo-dispatch-compact-output.mts'
+import { holdDispatchCode, takeRestartHandoff } from './lib/kovo-dispatch-code-restart.mts'
 import { cyberEnvPresent } from './dispatch-worker.mjs'
 import { formatCriticalPathSummary } from './lib/dag-parallelism-lint.mts'
 import { formatDagParallelismHint, headImportGraph, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
@@ -63,7 +64,7 @@ import { runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { serializedNodeTargets } from './lib/kovo-dispatch-dag-targets.mts'
 import { dagPlanEdges } from './lib/kovo-dispatch-dag.mjs'
 import { APPEND_FLAG, APPEND_WINDOW_SEC, dagRunsDir, openDagRun, runDagAppend } from './lib/kovo-dispatch-dag-inbox.mts'
-import { awaitDispatchQueue, nodeExclusiveWaiter, nodeQueueWaiter } from './lib/kovo-dispatch-lease-queue.mts'
+import { awaitDispatchQueue, nodeExclusiveWaiter, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
 import { probeRepairClaim } from './lib/kovo-dispatch-repair-claim.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
 import { remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
@@ -306,17 +307,30 @@ export async function runKovoDispatch(argv, deps = {}) {
   const cyberReady = () => cyberEnvPresent(env) // stat only: the coordinator never reads the cyber credentials
   // BACKPRESSURE-2 a: every job is admitted (or parked at $0) by merge-train-pressure right before it is placed.
   const escalating = createAutoEscalation({ execute, planFor, registry, handoffPath, cyberReady, say })
-  const executeRecorded = withMergeTrainPressure(escalating, { env, say, abortExitCode: ABORT_EXIT_CODE, replan: (o) => planFor(o) })
+  // One run, one version of the code: at admission, with nothing started yet, a changed checkout restarts this process.
+  const passed = deps.resumed?.passed ?? null // the waits a previous image of this process has behind it
+  const restartIfChanged = async (at) =>
+    (await deps.heldCode?.restartIfChanged({ passed: at, output: deps.compactOutput?.carry() ?? null })) ?? 'go'
+  const admittedRun = async (p, o, d) => {
+    if ((await restartIfChanged('admission')) === 'go') return escalating(p, o, d)
+    const rows = p.jobs.map((j) => ({ ...unplacedRow(j), exit: ABORT_EXIT_CODE, detail: 'aborted' }))
+    return { exitCode: ABORT_EXIT_CODE, rows }
+  }
+  const pressure = { env, say, abortExitCode: ABORT_EXIT_CODE, replan: (o) => planFor(o) }
+  // A DAG node is admitted while siblings may run: it never restarts, its later imports come from the held code.
+  const executeRecorded = passed === 'admission' ? admittedRun : withMergeTrainPressure(opts.dag ? escalating : admittedRun, pressure)
   const queueCtx = { repoDir, stateDir: dagRunsDir(env), say }
   // AFTER_BRANCH_PRODUCER_FAILED: one watch re-judges the producers for the whole park (dispatch-wide and per node)
   const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS }
   const park = (signal) => awaitDispatchQueue(opts, queueCtx, signal) // --after-branch / --wait-leases ($0 park)
   const failedExit = QUEUE_WAIT_TIMEOUT_EXIT_CODE
-  const queued = opts.dryRun ? 0 : await failFastDispatchQueue(opts.afterBranches ?? [], { ...producers, failedExit }, park)
+  if (passed) resumeDispatchQueue(queueCtx.stateDir)
+  const queued = opts.dryRun || passed ? 0 : await failFastDispatchQueue(opts.afterBranches ?? [], { ...producers, failedExit }, park)
   // QUEUE_WAIT_TIMEOUT: a failed park / node wait never spawns a worker; its ledger row surfaces in --status silent_failures
   const recordQueueWait = (jobs, message) => rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs, message })
   if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(opts.jobs, opts.afterBranches ?? [], queued, recordQueueWait)
   if (queued !== 0) return queued
+  if (opts.dag && !opts.dryRun && (await restartIfChanged('queue')) === 'aborted') return ABORT_EXIT_CODE
   // The single-job plan was cut before the park: its baseSha is the pre-landing HEAD (DAG nodes plan after it).
   const queueGated = Boolean(opts.afterBranches?.length) || opts.waitLeases === true
   if (opts.dag) {
@@ -464,10 +478,14 @@ export async function main(argv, host = processHost()) {
 /** Coordinator run: <= 2 KB on the terminal, the full transcript in a worker-logs dispatch log (GEMINI-CHATTER d). */
 async function runCompactDispatch(argv, host) {
   const { env, stderr } = host
-  const openLog = () => createLogSink(resolveWorkerLogPath({ worktree: SELF, branch: 'kovo-dispatch', env }))
-  const compact = installCompactDispatchOutput(argv, { env, proc: host, openLog })
+  const resumed = takeRestartHandoff(env)
+  const heldCode = startsNoRun(argv) ? null : host.holdCode?.()
+  const carried = resumed?.output ?? null
+  const openLog = () => createLogSink(carried?.log ?? resolveWorkerLogPath({ worktree: SELF, branch: 'kovo-dispatch', env }))
+  const compact = installCompactDispatchOutput(argv, { env, proc: host, openLog, carried })
+  const deps = { ...host, recordRejection: recordDispatchRejection, compactOutput: compact, heldCode, resumed }
   try {
-    return await runKovoDispatch(compact.argv, { ...host, recordRejection: recordDispatchRejection, compactOutput: compact })
+    return await runKovoDispatch(compact.argv, deps)
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) throw err
     stderr.write(`[kovo-dispatch] fatal: ${err?.stack ?? err}\n`) // first line on the terminal, stack in the log
@@ -489,7 +507,8 @@ function invokedDirectly() {
 
 if (invokedDirectly()) {
   installHangupAsTerm() // a closed terminal reaps every job group through the SIGTERM teardown (no orphans)
-  main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
+  // Only the real CLI process may replace its own image; an in-process `main` (tests) never holds code.
+  main(process.argv.slice(2), { ...processHost(), holdCode: holdDispatchCode }).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`[kovo-dispatch] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1
   })

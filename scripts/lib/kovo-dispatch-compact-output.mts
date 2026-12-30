@@ -112,8 +112,18 @@ export function compactOutputMode(
 ): { argv: string[]; compact: boolean } {
   const rest = argv.filter(a => a !== VERBOSE_FLAG)
   const verbose = rest.length !== argv.length || env[VERBOSE_ENV] === '1'
-  const passthrough = rest.some(a => PASSTHROUGH_ARGS.has(a.split('=')[0] ?? a))
-  return { argv: rest, compact: !verbose && !passthrough }
+  return { argv: rest, compact: !verbose && !startsNoRun(rest) }
+}
+
+/** An invocation that starts no run (`--help`, `--dry-run`, `--append`): it never waits for a place. */
+export const startsNoRun = (argv: readonly string[]): boolean =>
+  argv.some(a => PASSTHROUGH_ARGS.has(a.split('=')[0] ?? a))
+
+/** What a dispatcher that starts itself again hands to its next image: the same log, the terminal budget spent so far. */
+export interface CarriedOutput {
+  readonly log: string
+  readonly used: number
+  readonly omitted: number
 }
 
 export interface CompactConsole {
@@ -122,6 +132,8 @@ export interface CompactConsole {
   arm(): void
   /** Flush held lines + the LOG footer; returns the terminal byte total. */
   finish(): number
+  /** The state the next image goes on with; lines still held stay in the log and count as omitted. */
+  carry(): CarriedOutput
 }
 
 /**
@@ -133,6 +145,7 @@ export function createCompactConsole(o: {
   err: ByteSink
   log: LogSink & { path: string }
   capBytes?: number
+  carried?: CarriedOutput | null
 }): CompactConsole {
   const cap = o.capBytes ?? DISPATCH_OUTPUT_CAP_BYTES
   const footer = `${PRE} LOG path=${o.log.path}`
@@ -146,9 +159,9 @@ export function createCompactConsole(o: {
   let armed = false
   let finished = false
   let seq = 0
-  let used = 0
+  let used = o.carried?.used ?? 0
   let holding = false
-  let omitted = 0
+  let omitted = o.carried?.omitted ?? 0
   let dagRun: Line | null = null
   let dagRunShown = false
   const settled: Line[] = []
@@ -214,6 +227,7 @@ export function createCompactConsole(o: {
     arm() {
       armed = true
     },
+    carry: () => ({ log: o.log.path, used, omitted: omitted + rescued.length + held.length }),
     finish() {
       if (finished) return used
       finished = true
@@ -261,6 +275,8 @@ export interface InstalledCompactOutput {
   argv: string[]
   arm(): void
   finish(): void
+  /** Null when this invocation has no dispatch log. */
+  carry(): CarriedOutput | null
 }
 
 type WriteFn = (chunk: string | Uint8Array, ...rest: unknown[]) => boolean
@@ -275,10 +291,15 @@ interface ProcStreams {
  */
 export function installCompactDispatchOutput(
   argvIn: readonly string[],
-  deps: { env: Record<string, string | undefined>; proc: ProcStreams; openLog: () => LogSink },
+  deps: {
+    env: Record<string, string | undefined>
+    proc: ProcStreams
+    openLog: () => LogSink
+    carried?: CarriedOutput | null
+  },
 ): InstalledCompactOutput {
   const { argv, compact } = compactOutputMode(argvIn, deps.env)
-  const noop = { argv, arm() {}, finish() {} }
+  const noop = { argv, arm() {}, finish() {}, carry: () => null }
   if (!compact) return noop
   const log = deps.openLog()
   const { stdout, stderr } = deps.proc
@@ -295,6 +316,7 @@ export function installCompactDispatchOutput(
     out: real(origOut, stdout),
     err: real(origErr, stderr),
     log: { ...log, path: log.path },
+    carried: deps.carried ?? null,
   })
   const wrap =
     (sink: ByteSink): WriteFn =>
@@ -309,6 +331,7 @@ export function installCompactDispatchOutput(
   return {
     argv,
     arm: () => con.arm(),
+    carry: () => con.carry(),
     finish() {
       con.finish()
       stdout.write = origOut
