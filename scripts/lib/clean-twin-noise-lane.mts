@@ -9,7 +9,6 @@
  */
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import { captureCausalProofSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
-import { withSinkCustody } from '../../tests/helpers/browser-sink-custody.ts'
 import type { NoisePreserveMutator } from './clean-twin-mutator.mts'
 import { judgeObligation, jointVerdict, type Observation } from './clean-twin-obligation.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
@@ -142,14 +141,13 @@ export interface CausalSealerPin {
   readonly request: CausalProofRequest
 }
 
-/** A sealer pin's capsule seed, `<caseId>#<pinId>`. A `browser_exec` pin gets its host sink custody attached. */
+/** A sealer pin's capsule seed, `<caseId>#<pinId>`. */
 export const noiseSeedOf = (caseId: string, pin: CausalSealerPin): NoiseSeed => ({
   id: `${caseId}#${pin.id}`,
   side: pin.side,
   family: pin.request.family,
   capture: () => {
-    const request =
-      pin.request.family === 'browser_exec' ? withSinkCustody(pin.request) : pin.request
+    const { request } = pin
     const snapshot = captureCausalProofSnapshot(request, kernel.evaluateCausalProof(request))
     return { kind: 'kis', snapshot }
   },
