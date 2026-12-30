@@ -56,8 +56,12 @@ function container({ image, entrypoint, environment, folder }) {
   }
 }
 
-/** How compose checks the health of a service Kovo runs in the lab. */
-export const LAB_EXT_HEALTH_TIMING = Object.freeze({ interval: '1s', timeout: '2s', start_period: '60s' })
+/**
+ * How often Docker checks the health of every service Kovo runs in a lab: each second until it is healthy, so nothing waits for it
+ * longer than it must, then rarely, because each check starts a program and writes three of the 256 events Docker remembers. A helper
+ * that hangs is `unhealthy` after three failed checks, about 30 s.
+ */
+export const HELPER_HEALTH_TIMING = Object.freeze({ interval: '10s', timeout: '2s', start_period: '60s', start_interval: '1s' })
 
 /** `node -e` check that the front accepts connections (it opens once the records are loaded). */
 const LISTENING =
@@ -78,7 +82,7 @@ export function labExtService({ image, volume, subpath, signIn }) {
       environment: { KOVO_LAB_EXT: JSON.stringify({ signIn }).replaceAll('$', '$$$$') },
       folder: { type: 'volume', source: volume, target: LAB_EXT_DIR, volume: { subpath } },
     }),
-    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...LAB_EXT_HEALTH_TIMING },
+    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
   }
 }
 

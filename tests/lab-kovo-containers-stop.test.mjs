@@ -1,7 +1,8 @@
 /**
  * Every container Kovo itself adds to a lab ends at once when it is told to stop. A program as PID 1 ignores a stop signal that it has
  * no handler for, and then Docker waits 10 seconds and kills it. When the computer shuts down, that time is missing for the app's
- * database. So all of them run under the engine's init. Fake engine and temp dirs only.
+ * database. So all of them run under the engine's init. The health checks of the same services are here too: each starts a program, so
+ * they run every second only until the service is up. Fake engine and temp dirs only.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -63,6 +64,19 @@ async function startOf(t, services, manifest = {}) {
   return { override, runs: calls.filter(args => args[0] === 'run') }
 }
 
+/** Every second until the first success, then every 10 s: what a lab that runs for days costs. */
+const TIMING = { interval: '10s', timeout: '2s', start_period: '60s', start_interval: '1s' }
+/** The services with a health check, each with Kovo's one timing. */
+const checked = services =>
+  Object.keys(services).filter(name => {
+    if (services[name].healthcheck === undefined) return false
+    const { test: command, ...timing } = services[name].healthcheck
+    assert.deepEqual(timing, TIMING, name)
+    // `kovo lab boot` runs these itself, as they are written here.
+    assert.ok(command[0] === 'CMD' && !command.join().includes('$'), name)
+    return true
+  })
+
 const WEB = { image: 'app-a', expose: ['3000'], networks: { default: null } }
 
 test("every service that Kovo adds to a lab has the engine's init, and the app's own keep what they say", async t => {
@@ -76,7 +90,7 @@ test("every service that Kovo adds to a lab has the engine's init, and the app's
     const { override } = await startOf(t, { web: WEB, db: { ...WEB, init: false } }, manifest)
     const { services } = readOverride(override)
     const { web, db, ...added } = services
-    assert.ok(Object.keys(added).includes(EGRESS_SERVICE))
+    assert.deepEqual(checked(services).sort(), [EGRESS_SERVICE, 'kovo-ext'])
     for (const [name, service] of Object.entries(added)) assert.equal(service.init, true, name)
     // An image whose own init has to be PID 1 would not start under another one.
     for (const service of [web, db]) assert.ok(!Object.hasOwn(service, 'init'))
@@ -90,6 +104,9 @@ test("so has each service of the lab's Supabase", async t => {
   assert.ok(Object.keys(added).filter(name => name.includes('supabase')).length > 8)
   for (const [name, service] of Object.entries(added)) assert.equal(service.init, true, name)
   assert.ok(!Object.hasOwn(web, 'init'))
+  const names = ['db', 'auth', 'storage', 'rest', 'kong'].map(name => `supabase-${name}`)
+  const checks = checked(added)
+  for (const name of names) assert.ok(checks.includes(name), `${name}: ${checks}`)
 })
 
 test('so has every container Kovo starts by itself beside the lab', async t => {
@@ -123,12 +140,14 @@ test('so has every container Kovo starts by itself beside the lab', async t => {
   for (const args of lasting) assert.ok(args.includes('--init'), args.slice(0, 8).join(' '))
 })
 
-test('a lab that an older Kovo started gets a gate that stops, when it starts again', () => {
+test('a lab that an older Kovo started gets a gate that stops and rarer health checks, when it starts again', () => {
+  const healthcheck = { test: ['CMD', 'true'], interval: '1s', timeout: '2s', start_period: '60s' }
   const older = JSON.stringify({
-    services: { web: {}, [EGRESS_SERVICE]: { image: 'gate' } },
+    services: { web: {}, [EGRESS_SERVICE]: { image: 'gate', healthcheck } },
     networks: {},
   })
   const { services } = readOverride(currentOverride(older))
   assert.equal(services[EGRESS_SERVICE].init, true)
-  assert.equal(services.web.init, undefined)
+  assert.deepEqual(services[EGRESS_SERVICE].healthcheck, { test: ['CMD', 'true'], ...TIMING })
+  assert.ok(!Object.hasOwn(services.web, 'healthcheck'))
 })

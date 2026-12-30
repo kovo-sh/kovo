@@ -17,7 +17,7 @@ import { posix } from 'node:path'
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
-import { LAB_EXT_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { HELPER_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { FIREBASE_SERVICE, FIREBASE_VOLUME, SERVICE_ACCOUNT_PATH } from './lab-firebase-names.mjs'
 
 /**
@@ -145,7 +145,7 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
     entrypoint: ['node', `${PROGRAM_DIR}/lab-firebase/server.mjs`, `${TRUST_DIR}/${SETTINGS_FILE}`],
     labels: { [BLOCK_LABEL]: blockHash(firebase), [FILES_LABEL]: sha256(JSON.stringify(files)) },
     volumes: [{ type: 'volume', source: FIREBASE_VOLUME, target: HOME }],
-    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...LAB_EXT_HEALTH_TIMING },
+    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
   }
   parsed.volumes = { ...parsed.volumes, [FIREBASE_VOLUME]: {} }
   return JSON.stringify(parsed)

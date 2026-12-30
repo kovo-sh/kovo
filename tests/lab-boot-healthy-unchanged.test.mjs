@@ -33,7 +33,7 @@ const failed = stderr => ({ code: 1, stdout: '', stderr })
 
 /**
  * An app with a lab, and `boot(...flags)` on it. `lab.ups` counts the starts, `lab.states` is what each container does now
- * and `lab.answers` whether the app answers Kovo. The app is built; its database is not.
+ * and `lab.answers` whether the app answers Kovo; `lab.hangs` is a helper of Kovo's that no longer answers its own check. The app is built; its database is not.
  */
 function appLab(t) {
   const h = harness(t)
@@ -53,8 +53,9 @@ function appLab(t) {
   }
   const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
   const lab = { ups: 0, states: {}, answers: true, install: null, midBuild: () => {} }
+  Object.assign(lab, { helpers: {}, asked: [] })
   /** `stops`: whether Docker stops the app; `reachesHost`: whether a container of the lab reaches this computer. */
-  Object.assign(lab, { stops: true, isRefused: false, reachesHost: false })
+  Object.assign(lab, { stops: true, isRefused: false, reachesHost: false, hangs: null })
   const fake = {
     kovoProject: 'kovo',
     compose: async args => {
@@ -62,7 +63,8 @@ function appLab(t) {
       if (args.includes('build')) lab.midBuild()
       if (args.includes('up') && !args.includes('kovo-egress')) {
         lab.ups += 1
-        lab.states = { web: 'running', db: 'running' }
+        lab.states = { web: 'running', db: 'running', ...lab.helpers }
+        lab.hangs = null
         lab.answers = true
       }
       if (args.includes('down') && !lab.stops) return failed('cannot stop container web1')
@@ -70,6 +72,7 @@ function appLab(t) {
       if (!args.includes('ps')) return ok()
       const rows = Object.entries(lab.states).map(([Service, State]) => ({
         Service,
+        Name: `${project}-${Service}-1`,
         State: State.split(' ')[0],
         ExitCode: Number(State.split(' ')[1] ?? 1),
         Health: '',
@@ -89,6 +92,10 @@ function appLab(t) {
         return failed('cannot stop container web1')
       }
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
+      if (args[0] === 'exec' && args[1].startsWith(project)) {
+        lab.asked.push(args[1].slice(project.length + 1))
+        return args[1] === `${project}-${lab.hangs}-1` ? failed('') : ok()
+      }
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{"kovo_default":{}}')
       if (args[0] === 'exec' && args[2] === 'node')
@@ -293,6 +300,17 @@ test('a lab that was healthy but does not run now is started again', async t => 
     assert.equal((await boot()).started, true, what)
     assert.equal((await boot()).started, false, `${what}, asked again`)
   }
+})
+
+test("a helper of Kovo's that hangs is found at once, though Docker still calls it healthy", async t => {
+  const { boot, lab } = appLab(t)
+  lab.helpers = { 'kovo-egress': 'running', 'kovo-ext': 'running' }
+  await boot(...ENTRY)
+  assert.equal((await boot()).started, false)
+  assert.deepEqual(lab.asked, ['kovo-egress-1', 'kovo-ext-1'], 'the app has no check of Kovo')
+  lab.hangs = 'kovo-ext'
+  assert.equal((await boot()).started, true)
+  assert.equal((await boot()).started, false)
 })
 
 /** Every file Kovo keeps about its labs and jobs, and setup's state. */
