@@ -25,6 +25,7 @@ import { DOCKER_GONE, dockerPurge, isFailure, OWN_ENGINE_REMOVED, removedForGood
 import { steadyProgress } from './uninstall-progress.mjs'
 import { MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { CliError } from './util.mjs'
+import { removeFromUserPath } from './windows-user-path.mjs'
 
 /** The shell rc files install.sh made itself (one absolute path per line), in `~/.kovo`. */
 const CREATED_RC_FILES = 'created-rc-files'
@@ -309,17 +310,18 @@ async function removeData(home, platform) {
 }
 
 async function removeWindowsUserPath(ctx, binDir) {
-  const result = await runWindowsPowerShell(
-    ctx,
-    '$ErrorActionPreference = "Stop"; ' +
-      '$old = [Environment]::GetEnvironmentVariable("Path", "User"); ' +
-      'if ($old) { $new = ($old.Split(";") | Where-Object { $_.TrimEnd("\\") -ine $env:KOVO_REMOVE_BIN.TrimEnd("\\") }) -join ";"; ' +
-      'if ($new -cne $old) { [Environment]::SetEnvironmentVariable("Path", $new, "User") } }',
-    { env: { KOVO_REMOVE_BIN: binDir } },
-  )
-  return result.code === 0
-    ? { kind: 'done', detail: 'Removed Kovo from the user PATH.' }
-    : { kind: 'failed', detail: 'Could not update the Windows user PATH.' }
+  const change = await removeFromUserPath(ctx, binDir)
+  switch (change.kind) {
+    case 'changed':
+      return { kind: 'done', detail: 'Removed Kovo from the user PATH.' }
+    case 'unchanged':
+      return { kind: 'skipped', reason: 'Kovo is not on the user PATH.' }
+    case 'failed':
+      ctx.err(`[kovo] ${change.reason}`)
+      return { kind: 'failed', detail: 'Could not update the Windows user PATH.' }
+    default:
+      throw new CliError('Unexpected user PATH change.')
+  }
 }
 
 /**

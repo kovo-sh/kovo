@@ -69,6 +69,28 @@ function Install-Kovo {
   if ($testGhcr) { $GhcrUrl = $testGhcr }
 
   function Say([string]$msg) { Write-Host "kovo-install: $msg" }
+
+  # Put $Dir first on the user PATH; $false when it is there already. The registry value is read and written as it is, with its kind:
+  # [Environment]::GetEnvironmentVariable fills in %USERPROFILE% and the like, and would write that back into other programs' entries.
+  # The CLI does the same (packages/cli/src/windows-user-path.mjs).
+  function Add-UserPathEntry([string]$Dir) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+      $raw = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      # Windows itself makes this value a REG_EXPAND_SZ.
+      $kind = if ($null -eq $raw) { 'ExpandString' } else { [string]$key.GetValueKind('Path') }
+      if (@('String', 'ExpandString') -notcontains $kind) { throw "The user PATH in the registry is not text ($kind), so Kovo left it as it is." }
+      foreach ($entry in ([string]$raw).Split(';')) {
+        $place = if ($kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($entry) } else { $entry }
+        if ($place.TrimEnd('\') -ieq $Dir) { return $false }
+      }
+      $value = if ([string]$raw -eq '') { $Dir } else { "$Dir;$raw" }
+      $key.SetValue('Path', $value, [Microsoft.Win32.RegistryValueKind]$kind)
+    } finally { $key.Close() }
+    # Changes nothing (no such variable exists), but .NET tells the running programs then that the environment has changed.
+    [Environment]::SetEnvironmentVariable('KOVO_PATH_CHANGED', [NullString]::Value, 'User')
+    return $true
+  }
   $runSetup = -not ($env:KOVO_INSTALL_NO_SETUP -eq '1' -or ($PassThru -contains '--no-setup'))
   $setupArgs = @($PassThru | Where-Object { $_ -ne '--no-setup' })
 
@@ -619,15 +641,7 @@ if (picked === tip) {
     ) -join "`r`n"
     Set-Content -LiteralPath (Join-Path $binDir 'kovo.cmd') -Value $shim -Encoding ASCII
 
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @()
-    if ($userPath) { $entries = @($userPath -split ';' | Where-Object { $_ }) }
-    if ($entries | Where-Object { $_.TrimEnd('\') -ieq $binDir }) {
-      Say "PATH already contains $binDir"
-    } else {
-      [Environment]::SetEnvironmentVariable('Path', (@($binDir) + $entries) -join ';', 'User')
-      Say "added $binDir to your user PATH"
-    }
+    if (Add-UserPathEntry $binDir) { Say "added $binDir to your user PATH" } else { Say "PATH already contains $binDir" }
     if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $binDir })) { $env:Path = "$binDir;$env:Path" }
 
     if ($systemNode) { Say "installed Kovo CLI ($installLabel) into $kovoDir, running on your Node.js v$systemNodeVersion" }

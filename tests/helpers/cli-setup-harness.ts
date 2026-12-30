@@ -10,6 +10,7 @@ import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
 import './no-outside-fetch.ts'
 import { fittingRunner } from './windows-command-line.ts'
+import { userPathRegistry } from './windows-user-path.ts'
 
 type Runner = (command: string, args: string[], options?: object) => Promise<unknown>
 
@@ -45,6 +46,7 @@ export function harness(t: TestContext, platform = 'linux') {
   const calls: string[] = []
   const win: string[] = []
   const vm: string[] = []
+  const userPath = userPathRegistry()
   const toasts: { title: string; body: string; url?: string }[] = []
   const model = {
     kind: 'ready',
@@ -220,6 +222,10 @@ export function harness(t: TestContext, platform = 'linux') {
   async function cli(args: string[], overrides: Record<string, unknown> = {}) {
     let stdout = ''
     let stderr = ''
+    const run =
+      (overrides.runner as Runner | undefined) ??
+      (async (cmd: string, args: string[]) =>
+        cmd === 'wsl' && looksAtDrives(args) ? NO_DRIVES : assert.fail(`Unexpected process ${cmd}`))
     const code = await runCli(args, {
       env: {},
       cwd: repo,
@@ -240,11 +246,8 @@ export function harness(t: TestContext, platform = 'linux') {
       },
       ...overrides,
       runner: fittingRunner(
-        (overrides.runner as Runner | undefined) ??
-          (async (cmd: string, args: string[]) =>
-            cmd === 'wsl' && looksAtDrives(args)
-              ? NO_DRIVES
-              : assert.fail(`Unexpected process ${cmd}`)),
+        async (cmd: string, args: string[], options?: object) =>
+          userPath.run(cmd, args, options) ?? run(cmd, args, options),
       ),
       setup: Object.fromEntries(
         Object.entries({ ...setup, ...((overrides.setup as object) ?? {}) }).filter(
@@ -271,6 +274,7 @@ export function harness(t: TestContext, platform = 'linux') {
     win,
     vm,
     toasts,
+    userPath,
     cli,
     home,
     repo,

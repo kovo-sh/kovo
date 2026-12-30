@@ -16,7 +16,7 @@ import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { renderPinFile } from '../packages/cli/src/stack-files.mjs'
 import { createKovoLocalServer } from '../scripts/serve.ts'
-import { harness } from './helpers/cli-setup-harness.ts'
+import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -314,6 +314,8 @@ async function windowSawFailure(t) {
     boots.push('boot')
     return boots.length === 1 ? { kind: 'error', reason: GIT_MISSING, fixes: [] } : labBoot(...args)
   }
+  // An agent has driven this setup.
+  await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   const window = await h.cli(['setup', '--skip-model-key', '--app-current'], {
     env: { KOVO_SETUP_WINDOW: '1' },
   })

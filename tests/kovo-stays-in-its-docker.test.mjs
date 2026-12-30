@@ -21,6 +21,7 @@ import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-sta
 import { createContext } from '../packages/cli/src/util.mjs'
 import { failed, ok, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
+import { userPathRegistry } from './helpers/windows-user-path.ts'
 
 const VOLUME = 'kovo_kovo_data'
 const COMPUTERS = {
@@ -112,6 +113,8 @@ function computer(t, system, ran, record = 'start') {
     const line = argv.join(' ')
     if (cmd === 'powershell' && line.includes('KOVO_DISTRO='))
       return ok(`KOVO_DISTRO=${probes.distro}\r\nKOVO_DOCKER=${probes.docker}\r\n`)
+    const onPath = userPathRegistry().run(cmd, argv, options)
+    if (onPath !== null) return onPath
     if (cmd === 'powershell' && options?.env?.KOVO_UNINSTALL_PATH)
       return runScheduledRemoval(options) ?? ok()
     if (cmd === 'sh' && line.includes('KOVO_DOCKER=')) return ok(`KOVO_DOCKER=${probes.docker}\n`)

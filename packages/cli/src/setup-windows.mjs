@@ -14,6 +14,7 @@ import { machineFolders } from './runtime/index.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
 import { mayUseKeptKey } from './setup-kept-key.mjs'
+import { setUpByPerson } from './setup-person.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
@@ -93,6 +94,8 @@ export function toastText(message) {
  */
 const BACK_TO_AGENT = 'Go back to your coding agent to continue.'
 const READY_TITLE = 'Kovo is ready'
+/** Without an agent the next step is in the window. */
+const WINDOW_SAYS = 'The Kovo setup window shows what to do next.'
 
 /** Where the window (`resume.ps1`) reads the way back to the chat, and where it moves that once it has opened the chat. */
 const wayBackFile = home => join(home, 'run', 'back-to-chat.json')
@@ -189,7 +192,8 @@ function backToast(way) {
 /**
  * The resume window's final word, and the way back to the chat ({@link leaveWayBack}): once setup is complete, a toast with the
  * next step (back to the chat when an agent drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a
- * lab file to write), a toast that sends the user there, like the window's own last line (`resume.ps1`); on any other stop
+ * lab file to write), a toast that sends the user there, like the window's own last line (`resume.ps1`), or to the window when no
+ * agent drives setup; on any other stop
  * (needs_human, error, env_missing, lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No
  * toast opens a sign-in page: the click would come before the explanation.
  * @param {{ status: string, message: string, data: Record<string, any> }} stop
@@ -197,7 +201,9 @@ function backToast(way) {
  */
 export async function notifyStopped(ctx, deps, stop, home) {
   const running = stop.status === 'lab_file_needed' || stop.status === 'ok'
-  const { body, link } = backToast(leaveWayBack(ctx, deps, home, running))
+  const { body, link } = setUpByPerson(home, ctx.now())
+    ? { body: WINDOW_SAYS, link: undefined }
+    : backToast(leaveWayBack(ctx, deps, home, running))
   if (running && stop.data?.complete !== true) return deps.notify(ctx, 'Kovo is running', body, link)
   if (stop.status === 'ok') {
     const reader = readyReader('resume_window', loadSetupState(home, ctx.now()))
