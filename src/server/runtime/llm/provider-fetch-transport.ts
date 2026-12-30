@@ -43,7 +43,7 @@ import {
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
 import { classifyProviderFailure } from './provider-failure-classifier.ts'
-import { attributeOpenRouterUpstream, withProviderRouting } from './provider-routing.ts'
+import { attributeOpenRouterUpstream, noHostLeft, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -86,7 +86,7 @@ export function makeFetch(
 ): typeof fetch {
   const runtime = options.runtime ?? liveHostRuntime
   const { id: profileId, model, protocol } = { ...settings, id: settings.id || undefined }
-  const { attempt, argTracker, candidatePolicy } = internal
+  const { attempt, argTracker, candidatePolicy, route } = internal
   const emitTelemetry = createTelemetryEmitter(options, {
     ...(profileId ? { profileId } : {}),
     ...(settings.name ? { providerName: settings.name } : {}),
@@ -170,6 +170,10 @@ export function makeFetch(
     ) {
       throw new Error('Offline mode requires a loopback model fixture endpoint.')
     }
+    if (route.kind === 'refused') {
+      attempt.failure = route.failure
+      throw route.failure
+    }
     const headers = new Headers(request.headers)
     // R2-H-2: Explicitly strip incoming auth headers and stamp solely from this candidate profile's `settings.key`.
     headers.delete('authorization')
@@ -200,7 +204,7 @@ export function makeFetch(
       )
     }
     const locallyMutated = scrubbedPayload !== payload
-    const routed = withProviderRouting(settings, endpointOrigin, scrubbedPayload)
+    const routed = withProviderRouting(route, scrubbedPayload)
     let wire = prepareOutboundPayload(settings, { raw, payload }, routed)
     if (wire.groupedReplay === 'interleaved') noteGroupedToolReplayInterleaved()
     if (wire.body !== raw) assertRequestSize(wire.body)
@@ -358,7 +362,8 @@ export function makeFetch(
               : `The model provider returned HTTP ${effectiveStatus}.`)
           // The provider's structured body types the failure first (e.g. `context_length_exceeded`); only an untyped 400
           // after local scrubbing is diagnosed as a local request mutation, so the diagnostic never erases a wire code.
-          const typedFailure = classifyProviderFailure(statusMessage, {
+          const noHost = noHostLeft(route, effectiveStatus)
+          const typedFailure = classifyProviderFailure(noHost ?? statusMessage, {
             status: effectiveStatus,
             retryAfterMs,
             emitted: false,
@@ -369,7 +374,7 @@ export function makeFetch(
             effectiveStatus === 400 && !typedFailure
               ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets)
               : null
-          const message = localMutationDiagnostic ?? statusMessage
+          const message = noHost?.message ?? localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
           const error = JSON.stringify({ error: { message } })
           hold?.settle({ kind: 'not_charged' })

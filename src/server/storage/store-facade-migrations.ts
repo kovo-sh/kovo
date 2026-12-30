@@ -362,8 +362,11 @@ export function applyAdditiveStoreTables(
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
     widenSourceEvidenceIntake(ctx.client)
   }
-  if (ctx.tableExists('model_profiles'))
+  if (ctx.tableExists('model_profiles')) {
     ctx.ensureColumn('model_profiles', 'provider_routing', 'TEXT')
+    ctx.ensureColumn('model_profiles', 'retention', "TEXT NOT NULL DEFAULT 'none'")
+    ctx.ensureColumn('model_profiles', 'region', "TEXT NOT NULL DEFAULT 'any'")
+  }
   if (ctx.tableExists('board_messages'))
     for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)
       ctx.ensureColumn('board_messages', column, definition)

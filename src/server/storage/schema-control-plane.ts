@@ -30,6 +30,7 @@ import type {
   CheckCoverage,
   DnsSource,
   FailureTaxonomyBucket,
+  HostRegion,
   LabConfig,
   LabGateway,
   LabSignInProvider,
@@ -43,6 +44,7 @@ import type {
   PersonaVerifyRequest,
   Phase,
   PreparedObservation,
+  PromptRetention,
   ProviderProtocol,
   ReviewPlan,
   RoleAffinity,
@@ -120,6 +122,8 @@ export const modelProfiles = sqliteTable(
     outputCostPerMtok: real('output_cost_per_mtok').default(0.6).notNull(),
     /** JSON `ProviderRouting`, `null` = none (codec: `runtime/llm/provider-routing.ts`). */
     providerRouting: text('provider_routing'),
+    retention: text('retention').$type<PromptRetention>().default('none').notNull(),
+    region: text('region').$type<HostRegion>().default('any').notNull(),
     healthState: text('health_state')
       .$type<'closed' | 'open' | 'half_open'>()
       .default('closed')
