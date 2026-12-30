@@ -243,7 +243,7 @@ function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code'
   const [lead = ''] = out.hint?.split('\n') ?? []
   assert.match(
     lead,
-    /^universal candidates rejected \(cross_tenant_read: causal_disclosure_unarmed; intra_tenant_rbac: (?:effect_policy_open|missing_role_restriction_premise); /,
+    /^universal candidates rejected \(cross_tenant_read: causal_disclosure_unarmed; intra_tenant_rbac: (?:effect_policy_open|rbac_probe_not_served); /,
   )
   assert.ok(lead.endsWith(`; exported_artifact_download: ${code})`), lead)
 }

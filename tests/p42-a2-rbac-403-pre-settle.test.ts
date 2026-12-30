@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`) guard: an `intra_tenant_rbac` round whose lower-role probe the target itself refuses settles as the
- * target's denial (`probe_not_ok_or_empty_data`, `enforced_control`), never as `missing_role_restriction_premise`. Real
+ * target's denial (`probe_not_ok_or_empty_data`, `enforced_control`), never as an unserved probe (`rbac_probe_not_served`). Real
  * `CodingProveHost` + broker + kernel over a 127.0.0.1 fixture, no internal mocks. Fail-open legs: a refused write that
  * still committed confirms (refused-then-done) or keeps its reject, and a dead-session `401`, a refusal with no opened
  * control, or an operation the actor was also served never retires the obligation.
@@ -92,7 +92,7 @@ describe(
         assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', dump)
         assert.equal(classifyProveOutcome(out), 'enforced_control', dump)
         assert.match(out.hint ?? '', new RegExp(`status=${memberStatus} `), dump)
-        assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise/, dump)
+        assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise|rbac_probe_not_served/, dump)
         assert.ok((counters.get(PRE_SETTLED) ?? 0) > 0, dump)
       })
 
@@ -121,7 +121,7 @@ describe(
       ['a refused privileged control', { memberStatus: 403, ownerWriteStatus: 500 }, script()],
       ['an unguarded app (served probe)', { memberStatus: 200 }, script(), 'effect_policy_open'],
     ]
-    for (const [name, app, source, code = 'missing_role_restriction_premise'] of kept)
+    for (const [name, app, source, code = 'rbac_probe_not_served'] of kept)
       test(name, async t => {
         const { out, counters, dump } = await prove(t, app, source)
         assert.equal(out.confirmed, false, dump)
