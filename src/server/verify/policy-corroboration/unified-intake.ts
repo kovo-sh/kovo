@@ -226,13 +226,14 @@ export type WitnessChoiceInput = Pick<
 > & { readonly source: Pick<SourceReviewFactsOfRun, 'routes'> }
 
 /** A witness, what it settled (once), and whether the actor was refused its probed object elsewhere. */
-interface SettledWitness extends LeadWitness, WitnessSettlement {
-  /** The lead under the declared route this witness's probe names. */
-  readonly caseLead: CaseLead
-  readonly denied: boolean
-  /** The grants only this round's window ties to its probe. */
-  readonly suspected: readonly SuspectedGrantFact[]
-}
+type SettledWitness = LeadWitness &
+  WitnessSettlement & {
+    /** The lead under the declared route this witness's probe names. */
+    readonly caseLead: CaseLead
+    readonly denied: boolean
+    /** The grants only this round's window ties to its probe. */
+    readonly suspected: readonly SuspectedGrantFact[]
+  }
 
 /** How much a settlement gives a review to argue (lower first). */
 function precedenceOf({ kind }: ThinWireSettlement): number {
@@ -418,7 +419,7 @@ function taintedByPolluted(
     const isLater = (exchangeId: string): boolean => recordedBefore(probe, { exchangeId })
     const suspected = p.suspected.flatMap(s => s.exchangeIds)
     if (![source.exchangeId, ...suspected].every(isLater)) return true
-    if (p.pollution === null) return false
+    if (p.pollutes !== 'lead') return false
     const { causes } = p.pollution
     switch (causes.kind) {
       case 'unplaced':
@@ -552,10 +553,11 @@ function chooseWitness(
   )
   if (veto !== undefined) return refused(veto)
   if (read.kind === 'partial') return decided({ kind: 'snapshot_unresolved', lead })
-  // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
+  // Only pollution that may reach another witness is checked against its fork and recorded order.
   const polluted = settled.filter(w => w.pollution !== null)
+  const tainting = settled.filter(w => w.pollutes === 'lead')
   const [first, ...others] = settled.filter(
-    w => w.pollution === null && !taintedByPolluted(w, polluted, input.authority),
+    w => w.pollution === null && !taintedByPolluted(w, tainting, input.authority),
   )
   if (first === undefined) {
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])

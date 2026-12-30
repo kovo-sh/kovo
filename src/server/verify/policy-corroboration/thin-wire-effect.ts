@@ -31,7 +31,7 @@
  *     whichever plane attests it;
  *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
- *     explain the change as well, the witness is polluted instead;
+ *     explain the change as well, that witness alone is polluted instead;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
@@ -328,11 +328,13 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   acknowledgesProbe(probe) ||
   (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
+/** Contested attribution of an authority gain only affects the witness that relies on that gain. */
+type WitnessPollution =
+  | { readonly pollutes: 'none'; readonly pollution: null }
+  | { readonly pollutes: 'lead' | 'own_gain'; readonly pollution: PollutionFact }
+
 /** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
-export interface WitnessSettlement {
-  readonly wire: ThinWireSettlement
-  readonly pollution: PollutionFact | null
-}
+export type WitnessSettlement = { readonly wire: ThinWireSettlement } & WitnessPollution
 
 /** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
 export function settleWitnessEffect(
@@ -342,8 +344,14 @@ export function settleWitnessEffect(
 ): WitnessSettlement {
   const obtained = obtainedEffectOf(snapshot, effects)
   const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
-  const pollution = statePollutionOf(snapshot, run) ?? contested
-  return { wire: settledWireOf(snapshot, settled, pollution), pollution }
+  const reaching = statePollutionOf(snapshot, run)
+  const assessment: WitnessPollution =
+    reaching !== null
+      ? { pollutes: 'lead', pollution: reaching }
+      : contested !== null
+        ? { pollutes: 'own_gain', pollution: contested }
+        : { pollutes: 'none', pollution: null }
+  return { wire: settledWireOf(snapshot, settled, assessment.pollution), ...assessment }
 }
 
 /**

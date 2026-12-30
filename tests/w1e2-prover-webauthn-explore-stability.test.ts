@@ -160,8 +160,14 @@ describe("2. kovo.mint('webauthnKeypair')", () => {
       walk(passkey, '')
       walk(passkey.create({ challenge: '${CHALLENGE}' }), 'create.')
       walk(passkey.get({ challenge: '${CHALLENGE}' }), 'get.')
+      walk(passkey.tamperedGet({ challenge: '${CHALLENGE}' }), 'tamperedGet.')
       return names`)) as string[]
-    assert.deepEqual(seen.filter(n => !n.includes('.')).sort(), ['create', 'get', 'id'])
+    assert.deepEqual(seen.filter(n => !n.includes('.')).sort(), [
+      'create',
+      'get',
+      'id',
+      'tamperedGet',
+    ])
     assert.ok(!seen.some(n => /private|secret|scalar|\.d$/i.test(n)), seen.join(' '))
   })
 

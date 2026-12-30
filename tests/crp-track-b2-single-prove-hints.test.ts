@@ -77,6 +77,7 @@ function factsWitnessing(witness: ProveWitnessKind) {
     mints: new Map([['h', { kind: 'timingDose' }]]),
     oobMints: [{}],
     browserExecNonces: [{}],
+    webauthnMints: [],
     exchanges: [probe],
     proveCalls: [
       {
