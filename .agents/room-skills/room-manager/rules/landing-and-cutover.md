@@ -7,7 +7,7 @@ Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-sp
 - **Default: per-family vertical slices direct to `main`**, backed by a **shrinking legacy-caller ratchet** (PR 1 migrates one family and adds a pending legacy-caller allowlist that only shrinks; each later PR migrates one more family and shrinks it; the final PR deletes the allowlist and the legacy path). **Strangler port extraction** stays an option.
 - Never plan horizontal multi-wave layer cutovers or shard one cutover into 3-wave micro-streams.
 - **Coupled subsystems: one coarse Opus vertical PR.** When files share a contract and cannot land alone, run one Opus `implement` job in one worktree over 10–15 files (optimistic git concurrency; commit WIP every ~15m). Prefer it over an integration branch.
-- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the coalescing merge train already batches 2–4 disjoint PRs without a shared failure blast radius. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
+- **Direct to `main` by default:** disjoint vertical slices and independent unlocks land straight on `main`; the merge train batches them itself, at an adaptive size. Use `--target-branch agents/<int> --promote-main` only for a coupled cutover too large for one 10–15 file PR. Such an integration branch carries at most 4 streams and needs an explicit atomic-switch justification; the coordinator runs at most 2 cutovers at once.
 
 ## Fast migration playbook
 
@@ -42,12 +42,12 @@ Before merging `agents/c<N>-cutover` unconditionally ON to `main` (with every le
 
 A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
 
-| Lens                                     | Model  | Checks                                                                                   |
-| :--------------------------------------- | :----- | :--------------------------------------------------------------------------------------- |
-| 1. Tool / Schema / Prompt parity         | `opus` | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage |
-| 2. Coordinator / State / Frontier wiring | `opus` | new state reaches coordinator & frontier; zero orphaned producers/consumers              |
-| 3. Discovery / Broker / Ledger wiring    | `opus` | discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure            |
-| 4. Persistence / Parity / Dead-Paths     | `opus` | persisted to `kovo.sqlite`; unreachable primitives / legacy / flags gone                 |
+All four lenses run on `opus`:
+
+1. **Tool / Schema / Prompt parity:** runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage
+2. **Coordinator / State / Frontier wiring:** new state reaches coordinator & frontier; zero orphaned producers/consumers
+3. **Discovery / Broker / Ledger wiring:** discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure
+4. **Persistence / Parity / Dead-Paths:** persisted to `kovo.sqlite`; unreachable primitives / legacy / flags gone
 
 ## Origin-room sign-off (milestone close-out)
 
