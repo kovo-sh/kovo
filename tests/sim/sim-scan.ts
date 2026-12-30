@@ -172,6 +172,7 @@ export interface SimPersisted {
   readonly exchanges: readonly SimExchange[]
   readonly events: readonly {
     readonly kind: string
+    readonly message: string
     readonly detail: Readonly<Record<string, unknown>>
   }[]
   readonly snapshots: readonly {
@@ -361,7 +362,7 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
     })),
     events: storage
       .eventsAfter(runId, 0, EVENT_PAGE_ROWS)
-      .map(e => ({ kind: e.kind, detail: e.detail ?? {} })),
+      .map(e => ({ kind: e.kind, message: e.message, detail: e.detail ?? {} })),
     snapshots: storage.listKernelInputSnapshots(runId).map(k => ({
       oracle: k.oracle,
       outcome: k.outcome,

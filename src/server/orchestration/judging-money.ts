@@ -4,13 +4,22 @@
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { RECORDED_JUDGING_USE, type RecordedUse } from '../core/budgets/run-safety-budgets-llm.ts'
-import type { JudgingPrices } from '../engine/judging-money.ts'
+import { JudgingMoney, type JudgingPrices } from '../engine/judging-money.ts'
+import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
+import { leastBudgetOf } from '../engine/scan-least-budget.ts'
 import { ATTORNEY_BASH_TOOL } from '../engine/coding-swarm/tool-surface.ts'
 import type { JudgingAccount } from '../engine/llm-spend-ledger.ts'
 import { resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { estimateCostUsd, maxCallCostUsd } from '../runtime/llm/provider-core-options.ts'
 import { estimatedRequestBytes } from '../runtime/llm/provider-core-stream.ts'
+import {
+  privateModelProfiles,
+  resolveProfilePoolForRole,
+  type ResolvedModelProfile,
+} from '../runtime/llm/model-settings.ts'
+import type { Store } from '../store.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import type { LeastBudget } from '../../shared/scan-budget.ts'
 import { deriveVerifiedCvss31 } from '../verify/cvss-v31.ts'
 import type { AttorneyBrief, BriefedCase } from '../verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../verify/policy-corroboration/case-file.ts'
@@ -63,9 +72,13 @@ export function judgingPricesOf({
   graph,
   turnSource,
 }: Pick<ReviewerSession, 'graph' | 'turnSource'>): JudgingPrices | null {
+  return turnSource === 'null' || graph.backend === null ? null : reviewerPricesOf(graph.profiles)
+}
+
+function reviewerPricesOf(profiles: readonly ResolvedModelProfile[]): JudgingPrices | null {
   const config = readTier2AttorneyConfig()
-  if (config.kind === 'off' || turnSource === 'null' || graph.backend === null) return null
-  const [profile] = attorneyPoolOf(config, graph.profiles)
+  if (config.kind === 'off') return null
+  const [profile] = attorneyPoolOf(config, profiles)
   if (profile === undefined) return null
   const { maxTokens } = resolveProviderRuntimePolicy(profile, {
     role: 'tactical',
@@ -86,6 +99,34 @@ export function judgingPricesOf({
     callUsd: (requestBytes, outputTokens, listed) =>
       maxCallCostUsd(profile, requestBytes, Math.min(outputTokens, maxTokens), listed),
   }
+}
+
+/** What a scan of the project keeps for judging before it finds anything: nothing without source, which judging reads. */
+function keptFromStartUsd(
+  storage: Store,
+  projectId: string,
+  profiles: readonly ResolvedModelProfile[],
+): number {
+  if (resolveV9RepoDir(storage, projectId).kind !== 'mounted') return 0
+  let prices: JudgingPrices | null
+  try {
+    prices = reviewerPricesOf(profiles)
+  } catch {
+    return 0 // no reviewer may run on this model: the scan keeps nothing for one either, and says why
+  }
+  if (prices === null) return 0
+  const judging = new JudgingMoney(new Map())
+  judging.begin(prices)
+  return judging.keptUsd()
+}
+
+/** What a scan of the project needs at the least on the model it would run on now. `null`: no model, or one without a price. */
+export function leastScanBudget(storage: Store, projectId: string): LeastBudget | null {
+  const profiles = privateModelProfiles(storage)
+  const [profile] = resolveProfilePoolForRole('tactical', profiles)
+  if (profile === undefined) return null
+  const keptUsd = keptFromStartUsd(storage, projectId, profiles)
+  return leastBudgetOf({ profile, keptUsd, listed: null, firstCallUsd: 0 })
 }
 
 /** The close's pass pays for its cases from the run's account. */

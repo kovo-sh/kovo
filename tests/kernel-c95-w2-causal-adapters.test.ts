@@ -23,15 +23,17 @@ import {
 } from '../src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
 import {
   adaptBlindExec,
-  adaptBrowserExec,
   adaptOobCustody,
   adaptSensitiveDisclosure,
   type BlindExecEvidence,
-  type BrowserExecEvidence,
   type CausalAdapterEvaluation,
   type OobCustodyEvidence,
   type SensitiveDisclosureEvidence,
 } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
+import {
+  adaptBrowserNavigationExec,
+  type BrowserNavigationExecEvidence,
+} from '../src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts'
 import {
   settleCausalAuthz,
   type AuthzCausalInput,
@@ -323,69 +325,60 @@ function authnDose(
 // ---- non-authz ----
 
 describe('browser_exec: cross-principal sink witness', () => {
-  const evidence = (who: string, frame?: BrowserExecEvidence<'cross_tenant'>['frame']) => {
-    // P2-2A6: the same principal's silent clean-twin load of the page precedes the probe write (arm 2).
-    const { s, spec, effect } = crossTenantDelta([frameLoad(who)], [frameLoad(who)])
-    const e: BrowserExecEvidence<'cross_tenant'> = {
+  const evidence = (who: string) => {
+    // `who`'s silent clean-twin load of the page, the attacker's stored write, then `who`'s executing load.
+    const rows = [frameLoad(who), patchNote('attacker', 200), frameLoad(who)]
+    const s = seal(rows, NONE_UNISSUED)
+    const e: BrowserNavigationExecEvidence = {
       family: 'browser_exec',
-      boundary: { claim: spec.claim, control: spec.control, entitlement: spec.entitlement },
-      sink: effect,
-      frame: frame ?? { kind: 'app_origin_frame', frameLoad: s.arms[6]! },
-      nonce: {
-        kind: 'settled_prior',
-        executedMintId: 'm-1',
-        runtimeOrigin: ORIGIN,
-        cleanTwin: { kind: 'silent', frameLoad: s.ids[2]! },
-      },
+      probe: s.arms[2]!,
+      controlTwin: s.arms[0]!,
+      delivery: { kind: 'stored_write', write: s.arms[1]! },
       sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
-        frameLoad: s.ids[6]!,
-        twinLoad: s.ids[2]!,
+        frameLoad: s.ids[2]!,
+        twinLoad: s.ids[0]!,
       }),
       premises: [],
     }
-    return { s, spec, e }
+    return { s, e }
   }
 
-  test('TP: the victim observer frame executes the probe mint; equals the evaluator discharge', () => {
-    const { s, spec, e } = evidence('owner')
-    const r = adaptBrowserExec(e, s.p)
+  test('TP: the victim frame executes the stored nonce; equals the evaluator discharge', () => {
+    const { s, e } = evidence('owner')
+    const r = adaptBrowserNavigationExec(e, s.p)
     assert.ok(r.ok, JSON.stringify(r))
+    const spec = {
+      boundary: 'effect_controlled',
+      probe: e.probe,
+      effect: {
+        kind: 'browser_sink',
+        input: {
+          custody: e.sinkCustody,
+          twinLoad: s.ids[0]!,
+          delivery: { kind: 'stored_write', write: s.ids[1]! },
+        },
+      },
+      premises: [],
+    } as const
     assert.deepEqual(r, evaluateCausalProof(spec, s.p))
   })
 
-  test("FP self-render: the frame that executed is the actor's own", () => {
+  test("FP self-render: the frame that executed is the writer's own", () => {
     const { s, e } = evidence('attacker')
-    rejected(adaptBrowserExec(e, s.p), 'causal_effect_unwitnessed', 'frame_not_observer')
-  })
-
-  test('FP unrelated CSP: a violation report never attests execution', () => {
-    const { s, e } = evidence('owner')
-    const csp = { ...e, frame: { kind: 'csp_violation_report', report: s.arms[6]! } as const }
-    rejected(adaptBrowserExec(csp, s.p), 'causal_effect_unwitnessed', 'csp_report_not_execution')
-  })
-
-  test('FP: an unsettled prior nonce or a foreign executed mint', () => {
-    const { s, e } = evidence('owner')
     rejected(
-      adaptBrowserExec({ ...e, nonce: { kind: 'prior_unsettled' } }, s.p),
-      'causal_effect_unwitnessed',
-      'prior_nonce_unsettled',
-    )
-    const foreign = { ...e, nonce: { ...e.nonce, executedMintId: 'm-0' } as const }
-    rejected(
-      adaptBrowserExec(foreign, s.p),
-      'causal_effect_unwitnessed',
-      'executed_nonce_not_probe_mint',
+      adaptBrowserNavigationExec(e, s.p),
+      'causal_boundary_uncontrolled',
+      'frame_is_writer_self_render',
     )
   })
 
   test('FP: a hand-built frame arm is foreign', () => {
     const { s, e } = evidence('owner')
-    const forged = {
-      ...e,
-      frame: { kind: 'app_origin_frame', frameLoad: { ...s.arms[6]! } } as const,
-    }
-    rejected(adaptBrowserExec(forged, s.p), 'causal_spec_malformed', 'arm_foreign')
+    rejected(
+      adaptBrowserNavigationExec({ ...e, probe: { ...s.arms[2]! } }, s.p),
+      'causal_spec_malformed',
+      'arm_foreign',
+    )
   })
 })
 

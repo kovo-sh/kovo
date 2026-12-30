@@ -2,11 +2,11 @@
   "id": "r305-p2-2bpre3k-browser-exec-parity-fp",
   "side": "fp",
   "archetype": "c55-k5-browser-exec-runtime-origin-fp",
-  "description": "P2-2B-Pre-3k rejecting FP: the causal browser_exec adapter runs the legacy Playwright witness model (browser-exec-parity.ts) as a veto-only gate on an evaluator discharge. Rejecting clean twins: a sandboxed about:srcdoc callback in an opaque runtime origin; an off-page child frame whose route is not the sealed probe frame load's; an omitted executing-context tuple; an uninvoked or uninstalled binding; a compact nonce that is not host-minted, mismatched, or on the long channel; a default nonce on the alias channel; a weak nonce; a foreign-origin or out-of-navigation witness; an undeclared, privileged or credentialed anon stored writer; a stored render carrying the payload; a fired or binding-less clean twin; a reflected execution citing a stored write (or a stored one without a sealed write). TPs: stored low-writer and compact host-minted executions through the adapter, and one reflected host-minted navigation at the parity gate (binding installed and invoked, on-page frame, silent clean twin).",
+  "description": "P2-2B-Pre-3k rejecting FP: the causal browser_exec adapter runs the legacy Playwright witness model (browser-exec-parity.ts) as a veto-only gate on an evaluator discharge. Rejecting clean twins: a sandboxed about:srcdoc callback in an opaque runtime origin; an off-page child frame whose route is not the sealed probe frame load's; an omitted executing-context tuple; an uninvoked or uninstalled binding; a compact nonce that is not host-minted, mismatched, or on the long channel; a default nonce on the alias channel; a weak nonce; a foreign-origin or out-of-navigation witness; an undeclared, privileged or credentialed anon stored writer; a stored render carrying the payload; a fired or binding-less clean twin; a reflected execution citing a stored write (or a stored one without a sealed write). TPs: stored low-writer and compact host-minted executions through the live adapter (adaptBrowserNavigationExec), and one reflected host-minted navigation at the parity gate (binding installed and invoked, on-page frame, silent clean twin).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/browser-exec-parity.ts",
-      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+      "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts"
     ],
     "classes": [
       "browser_exec",
@@ -255,7 +255,7 @@
     {
       "id": "fp-clean-twin-fired",
       "side": "fp",
-      "layer": "adapter",
+      "layer": "parity_gate",
       "route": "fp_twin_fired",
       "expected": {
         "confirmed": false,
@@ -265,7 +265,7 @@
     {
       "id": "fp-clean-twin-binding-absent",
       "side": "fp",
-      "layer": "adapter",
+      "layer": "parity_gate",
       "route": "fp_twin_binding_absent",
       "expected": {
         "confirmed": false,
@@ -275,7 +275,7 @@
     {
       "id": "fp-reflected-claims-stored-write",
       "side": "fp",
-      "layer": "adapter",
+      "layer": "parity_gate",
       "route": "fp_reflected_with_write",
       "expected": {
         "confirmed": false,
