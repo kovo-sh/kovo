@@ -81,9 +81,7 @@ function harness(t: TestContext) {
             .map(l => JSON.parse(l))
         : [],
     declared: () =>
-      ledger
-        .snapshot()
-        .operations.flatMap(o => o.declaredParams.map(p => `${p.plane}:${p.name}`)),
+      ledger.snapshot().operations.flatMap(o => o.declaredParams.map(p => `${p.plane}:${p.name}`)),
   }
 }
 
@@ -187,7 +185,7 @@ describe('whole tokens', () => {
   it('reads the ways languages spell a key', () => {
     for (const line of [
       'title: str',
-      "params[:title]",
+      'params[:title]',
       '$title = 1',
       '$item->title',
       'Title string `json:"title,omitempty"`',
@@ -201,7 +199,15 @@ describe('whole tokens', () => {
   })
 
   it('CLEAN: a longer word, a kebab or $ compound, and an unquoted kebab', () => {
-    for (const line of ['subtitle', 'title_id', 'titles', 'éxtitle', "'page-title'", 'title-bar', 'title$'])
+    for (const line of [
+      'subtitle',
+      'title_id',
+      'titles',
+      'éxtitle',
+      "'page-title'",
+      'title-bar',
+      'title$',
+    ])
       assert.equal(spells(line, 'title'), false, line)
     assert.equal(spells('x = owner-team', 'owner-team'), false)
   })

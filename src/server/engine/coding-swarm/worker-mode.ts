@@ -14,7 +14,7 @@ export const AREA_WORKER_LINE =
   'Register all mutating sibling handlers of a path you read in source too, in one call: ' +
   '`kovo-board route GET,POST,DELETE /path --at <file:line>`. ' +
   'When a handler reads request fields, register that method on its own row and name them: ' +
-  '`kovo-board route POST /path --at <file:line> --params body:title,meta.source,query:notify ' +
+  '`kovo-board route POST /path --at <file:line> --params body:<name>,<parent.name>,query:<name> ' +
   '--params-at <file:line>`. A plane (query or body) holds until the next one; --params-at, only when another file ' +
   '(a schema or DTO) spells the names, may repeat. `kovo-board open` then shows the names no request has sent as ' +
   '`unsentParams=`. Post each concrete suspected flaw the ' +

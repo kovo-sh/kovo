@@ -100,7 +100,9 @@ export function verifySourceParams(list: string, files: readonly ParamSourceFile
     if (steps.length === 0 || name.split('.').includes(''))
       reasons.push(`'${plane}:${name}' is not a dotted name`)
     else if (missing.length > 0)
-      reasons.push(`'${plane}:${name}': no whole identifier or quoted key '${missing.join("', '")}'`)
+      reasons.push(
+        `'${plane}:${name}': no whole identifier or quoted key '${missing.join("', '")}'`,
+      )
     else if (stepsOf(folded).every(step => step === ':id'))
       reasons.push(`'${plane}:${name}' reads as an id or value, not a parameter name`)
     else params.set(`${plane}:${folded}`, { plane, name: folded })

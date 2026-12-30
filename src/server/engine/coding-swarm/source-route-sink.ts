@@ -196,7 +196,12 @@ function commaListOf(cells: readonly string[]): { list: string; rest: readonly s
   let i = 1
   for (; i < cells.length; i += 1) {
     const cell = cells[i]!
-    if (cell.startsWith('/') || cell.startsWith('--') || !(list.endsWith(',') || cell.startsWith(','))) break
+    if (
+      cell.startsWith('/') ||
+      cell.startsWith('--') ||
+      !(list.endsWith(',') || cell.startsWith(','))
+    )
+      break
     list += cell
   }
   return { list, rest: cells.slice(i) }
