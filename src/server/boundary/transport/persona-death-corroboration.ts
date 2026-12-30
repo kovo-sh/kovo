@@ -11,7 +11,7 @@ import type { CustodyHost, LivenessProbeOutcome, LivenessTemplate } from './pers
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
 import { type PersonaLivenessGate, routeFair } from './persona-liveness-gate.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
-import type { PersonaWitnessStore, WitnessedGetStatus } from './persona-ok-gets.ts'
+import type { PersonaWitnessStore, WalkOutcome, WitnessedGetStatus } from './persona-ok-gets.ts'
 
 export const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
   origin: x.origin,
@@ -45,9 +45,12 @@ export function promoteLiveness(
 /** The custody's stores a corroboration reads, plus the template and alive-probe clock an alive witness re-points. */
 interface DeathCorroborationStores {
   readonly liveness: Pick<Map<string, LivenessTemplate>, 'get' | 'set'>
-  readonly witnesses: Pick<PersonaWitnessStore, 'candidatesFor' | 'markOk' | 'markRefused'>
+  readonly witnesses: Pick<
+    PersonaWitnessStore,
+    'candidatesFor' | 'markOk' | 'markRefused' | 'recordWalkOutcome' | 'walkOutcomeOf' | 'clearWalk'
+  >
   readonly lastAliveProbeAt: Pick<Map<string, number>, 'set'>
-  readonly gate: Pick<PersonaLivenessGate, 'gated' | 'orderByVerdict' | 'probe'>
+  readonly gate: Pick<PersonaLivenessGate, 'controlKind' | 'orderByVerdict' | 'probe'>
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
 }
 
@@ -96,11 +99,13 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
  * {@link doublingWaves}, and the first answer other than dead (in order, whichever arrives first) keeps the session:
  * several pages refused at once never brick it. A witness answering `2xx` becomes the liveness template in place of the
  * refused one. A page answering `as_signed_out` has no say, the template included, so the others decide; when one had no
- * say and none answered dead beside the refused exchange itself, the decision is `no_say`.
+ * say and none answered dead beside the refused exchange itself, the decision is `no_say`. Nor has a page any say whose
+ * signed-out control got no usable answer (server busy or down, probe failed): the persona is not sent there, which would
+ * only double the load, and a resumed walk asks it again.
  *
  * A caller that gives up mid-walk leaves the death undecided (`kept`, reported): its cut-off probes are no live
- * witness, and the pages not asked yet may still answer. The pages that answered dead are refused from then on and the
- * controls are kept, so the next refusal starts with the pages not asked yet.
+ * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept, so the next
+ * refusal asks only the pages still open and a long walk ends however often it is cut short.
  *
  * Order: pages last answered `2xx` before refused ones (an outage that healed since may have refused those), and in
  * each, other routes before other queries of the refused route (they may share its refusal, yet are the only witnesses
@@ -117,8 +122,11 @@ export async function corroborateDeath(
 ): Promise<DeathDecision> {
   const { liveness } = suspected
   const templateDead = suspected.verdict === 'dead'
-  if (templateDead && quorum === 'one_page') return { kind: 'dead', liveness }
   const pk = x.personaKey
+  if (templateDead && quorum === 'one_page') {
+    s.witnesses.clearWalk(pk)
+    return { kind: 'dead', liveness }
+  }
   const carrier = carrierOf(x)
   if (templateDead) s.witnesses.markRefused(livenessKey(pk, liveness))
   const eligible = s.witnesses
@@ -131,36 +139,53 @@ export async function corroborateDeath(
     )
   const refusedRoute = (t: LivenessTemplate) =>
     t.template === liveness.template || t.template === x.template
-  const tier = (status: WitnessedGetStatus, sameRoute: boolean) =>
-    eligible
-      .filter(w => w.status === status && refusedRoute(w.template) === sameRoute)
-      .map(w => w.template)
-  const tiers = [tier('ok', false), tier('ok', true), tier('refused', false), tier('refused', true)]
   let probedDead = 0
+  let uninformative = templateDead ? 0 : 1
   let firstDead = templateDead ? liveness : undefined
   let noSay: WitnessAnswer | undefined = templateDead
     ? undefined
     : { witness: liveness, verdict: suspected.verdict }
+  const count = (witness: LivenessTemplate, verdict: WalkOutcome) => {
+    if (verdict === 'dead') {
+      probedDead += 1
+      firstDead ??= witness
+    } else {
+      uninformative += 1
+      noSay ??= { witness, verdict }
+    }
+  }
+  const open = eligible.filter(w => {
+    const known = s.witnesses.walkOutcomeOf(pk, livenessKey(pk, w.template))
+    if (known !== undefined) count(w.template, known)
+    return known === undefined
+  })
+  const tier = (status: WitnessedGetStatus, sameRoute: boolean) =>
+    open
+      .filter(w => w.status === status && refusedRoute(w.template) === sameRoute)
+      .map(w => w.template)
+  const tiers = [tier('ok', false), tier('ok', true), tier('refused', false), tier('refused', true)]
   for (const candidates of tiers)
     for (const wave of doublingWaves(s.gate.orderByVerdict(pk, routeFair(candidates)))) {
       // Every control of the wave settles first, so its persona probes go out in priority order.
-      const gated = await Promise.all(wave.map(w => s.gate.gated(x, w, host)))
+      const controls = await Promise.all(wave.map(w => s.gate.controlKind(x, w, host)))
+      uninformative += controls.filter(kind => kind === 'transient' || kind === 'failed').length
       const answers = await Promise.all(
         wave
-          .filter((_, i) => gated[i])
+          .filter((_, i) => controls[i] === 'gated')
           .map(async witness => ({ witness, verdict: await s.gate.probe(x, witness, null, host) })),
       )
       const aborted = host.callerAborted()
       let live: WitnessAnswer | undefined
       for (const { witness, verdict } of answers) {
-        if (verdict === 'dead') {
-          s.witnesses.markRefused(livenessKey(pk, witness))
-          probedDead += 1
-          firstDead ??= witness
-        } else if (verdict === 'as_signed_out') noSay ??= { witness, verdict }
-        else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
+        if (verdict === 'dead' || verdict === 'as_signed_out') {
+          const key = livenessKey(pk, witness)
+          s.witnesses.markRefused(key)
+          s.witnesses.recordWalkOutcome(pk, key, verdict)
+          count(witness, verdict)
+        } else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
       }
       if (live) {
+        s.witnesses.clearWalk(pk)
         keepAlive(s, x, suspected, live, host)
         return { kind: 'kept' }
       }
@@ -170,16 +195,20 @@ export async function corroborateDeath(
           `Persona "${x.handle}" death on ${liveness.template} is undecided: the caller gave up during its corroboration.`,
           {
             ...{ persona: x.handle, template: liveness.template },
-            ...{ probedDead, witnesses: eligible.length },
+            ...{ probedDead, uninformative, witnesses: eligible.length },
           },
         )
         return { kind: 'kept' }
       }
-      if (firstDead && quorum === 'one_page') return confirmed(s, x, firstDead, host)
+      if (firstDead && quorum === 'one_page') {
+        s.witnesses.clearWalk(pk)
+        return confirmed(s, x, firstDead, host)
+      }
     }
+  s.witnesses.clearWalk(pk)
   // The refused exchange is no second page: only a template asked beside it confirms the death without a witness.
   const templateAsked = templateDead && !sameLivenessRequest(liveness, x)
-  if (!firstDead || (noSay && probedDead === 0 && !templateAsked)) {
+  if (!firstDead || (uninformative > 0 && probedDead === 0 && !templateAsked)) {
     if (noSay) reportUnconfirmed(x, suspected, noSay, host)
     return { kind: 'no_say' }
   }

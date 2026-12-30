@@ -287,6 +287,7 @@ export class PersonaAuthCustody {
     const evidence = this.attribution.observe(x, response.headers, host) && ok
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
+    if (evidence) this.witnesses.clearWalk(pk)
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
@@ -373,6 +374,8 @@ export class PersonaAuthCustody {
         return NOT_RECOVERED
       verdict = await this.gate.probe(x, template, null, host)
     }
+    // The session lives: what an unfinished corroboration walk learned before is out of date.
+    if (verdict === 'alive' || verdict === 'drifted') this.witnesses.clearWalk(pk)
     switch (verdict) {
       case 'alive':
         this.lastAliveProbeAt.set(pk, host.now())
@@ -690,6 +693,8 @@ export class PersonaAuthCustody {
     poolGeneration: number | null,
     host: Pick<CustodyHost, 'event' | 'now'>,
   ): number {
+    // Answers to the credential just replaced prove nothing about its successor.
+    this.witnesses.clearWalk(x.personaKey)
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)
   }

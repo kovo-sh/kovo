@@ -12,10 +12,12 @@ import test from 'node:test'
 import { credentialGeneration } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
 import type { CustodySuspect } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import type {
   CustodyHost,
+  LivenessFirstHop,
   LivenessProbeOutcome,
   SessionConcurrencyMode,
 } from '../src/server/boundary/transport/persona-custody-host.ts'
@@ -29,9 +31,11 @@ import { quarantineSuspect } from '../src/server/boundary/transport/persona-deat
 import {
   corroborateDeath,
   livenessOf,
+  type SuspectedDeath,
   promoteLiveness,
 } from '../src/server/boundary/transport/persona-death-corroboration.ts'
 import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
+import { livenessKey } from '../src/server/boundary/transport/persona-liveness-request.ts'
 import { PersonaWitnessStore } from '../src/server/boundary/transport/persona-ok-gets.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
@@ -471,6 +475,106 @@ test('a caller that gives up mid-walk proves neither a death nor a live session'
   assert.deepEqual(unclear.events, ['broker.persona_auth.death_uncorroborated'])
 })
 
+/** Two walks over the same five pages: the first is cut short after /p4 and /p3 answered, `between` runs, then the second. */
+async function resumedWalk(
+  verdictOf: (path: string) => LivenessProbeOutcome,
+  between: (witnesses: PersonaWitnessStore) => void = () => {},
+) {
+  const x = deadGet('/api/feed')
+  const witnesses = new PersonaWitnessStore()
+  for (let i = 0; i < 5; i++) witnesses.recordOk({ ...deadGet(`/p${i}`), status: 200 })
+  const { host, events } = recordingHost('dead')
+  const stores = {
+    ...{ liveness: new Map([['run\0m', livenessOf(x)]]), witnesses },
+    ...{ lastAliveProbeAt: new Map<string, number>(), gate: new PersonaLivenessGate() },
+    attribution: new PersonaDeathAttribution(),
+  }
+  let cut = false
+  const suspected = { liveness: livenessOf(x), verdict: 'dead' } as const
+  const first = await corroborateDeath(stores, x, suspected, 'every_page', {
+    ...host,
+    callerAborted: () => cut,
+    probe: async t => {
+      cut ||= !['/p4', '/p3'].includes(t.template)
+      return cut ? 'inconclusive' : verdictOf(t.template)
+    },
+  })
+  assert.deepEqual(first, { kind: 'kept' })
+  between(witnesses)
+  const asked: string[] = []
+  const probe: CustodyHost['probe'] = async t => (asked.push(t.template), verdictOf(t.template))
+  const again = await corroborateDeath(stores, x, suspected, 'every_page', { ...host, probe })
+  const dead = again.kind === 'dead'
+  const left = witnesses
+    .candidatesFor('run\0m')
+    .filter(w => witnesses.walkOutcomeOf('run\0m', livenessKey('run\0m', w.template)))
+  assert.deepEqual(left, [], 'a finished walk leaves no progress behind')
+  return { dead, asked: asked.sort(), events }
+}
+
+test('a walk cut short resumes with the pages still open, and restarts once the persona showed life', async () => {
+  const all = ['/p0', '/p1', '/p2', '/p3', '/p4']
+  const ended = await resumedWalk(() => 'dead')
+  assert.deepEqual([ended.dead, ended.asked], [true, ['/p0', '/p1', '/p2']])
+  // The dead answers of the first walk still count when every page left answers as signed out, and the reverse.
+  const deadFirst = await resumedWalk(p => (p === '/p4' ? 'dead' : 'as_signed_out'))
+  assert.deepEqual([deadFirst.dead, deadFirst.asked], [true, ['/p0', '/p1', '/p2']])
+  const undecided = await resumedWalk(() => 'as_signed_out')
+  assert.deepEqual([undecided.dead, undecided.asked], [false, ['/p0', '/p1', '/p2']])
+  assert.deepEqual(undecided.events, [
+    'broker.persona_auth.death_corroboration_aborted',
+    'broker.persona_auth.death_uncorroborated',
+  ])
+  const stillLive = await resumedWalk(p => (p === '/p0' ? 'alive' : 'dead'))
+  assert.equal(stillLive.dead, false)
+
+  const p4 = { ...deadGet('/p4'), status: 200 }
+  for (const showLife of [
+    (w: PersonaWitnessStore) => void w.recordOk(p4),
+    (w: PersonaWitnessStore) => w.markOk(livenessKey('run\0m', p4)),
+    (w: PersonaWitnessStore) => w.clearWalk('run\0m'),
+  ])
+    assert.deepEqual((await resumedWalk(() => 'dead', showLife)).asked, all)
+  // Another persona's life says nothing about this one.
+  const peer = { ...p4, personaKey: 'run\0mm' }
+  const other = await resumedWalk(
+    () => 'dead',
+    w => void w.recordOk(peer),
+  )
+  assert.deepEqual(other.asked, ['/p0', '/p1', '/p2'])
+  const disposed = await resumedWalk(
+    () => 'dead',
+    w => w.disposeRun('run'),
+  )
+  assert.deepEqual(disposed.asked, [])
+})
+
+test('the custody forgets an unfinished walk on a heal, a 2xx of any method and a live template probe', async () => {
+  const p0 = deadGet('/p0')
+  const key = livenessKey('run\0m', p0)
+  const reply = { headers: {}, body: '{}', mediaType: 'application/json' }
+  const known = async (then: (c: PersonaAuthCustody, host: CustodyHost) => unknown) => {
+    const custody = new PersonaAuthCustody()
+    const { host } = recordingHost('alive')
+    custody.observe({ ...p0, status: 200 }, reply, host)
+    custody.witnesses.recordWalkOutcome('run\0m', key, 'dead')
+    await then(custody, host)
+    return custody.witnesses.walkOutcomeOf('run\0m', key)
+  }
+  const post = { ...deadGet('/save'), method: 'POST', mutating: true }
+  assert.equal(await known(() => {}), 'dead')
+  assert.equal(await known((c, host) => c.observe(post, reply, host)), 'dead')
+  assert.equal(
+    await known((c, host) => c.observe({ ...post, status: 200 }, reply, host)),
+    undefined,
+  )
+  assert.equal(await known((c, host) => c.noteRotated(p0, null, host)), undefined)
+  const refused = deadGet('/admin')
+  const recover = (c: PersonaAuthCustody, host: CustodyHost) =>
+    c.recover(refused, 'http_401', undefined, undefined, false, () => {}, host)
+  assert.equal(await known(recover), undefined)
+})
+
 for (const { name, pages, survivor, deaths } of [
   {
     name: '80 refused pages and one that still answers: alive',
@@ -583,4 +687,55 @@ test('quarantineSuspect: a bearer death with no recorded suspect blames the newe
     'broker.persona_credential_died',
     'broker.session_self_brick_quarantined',
   ])
+})
+
+test('a page whose signed-out control was throttled, down or unanswered is skipped, never remembered as gated', async () => {
+  const x = deadGet('/api/feed')
+  const down = (status: number) => ({ status, redirect: null, expiry: null })
+  const itself: SuspectedDeath = { liveness: livenessOf(x), verdict: 'dead' }
+  const run = async (
+    first: LivenessFirstHop | null,
+    downPages: readonly string[],
+    suspected = itself,
+  ) => {
+    const witnesses = new PersonaWitnessStore()
+    for (const path of ['/p0', '/p1']) witnesses.recordOk({ ...deadGet(path), status: 200 })
+    const stores = {
+      ...{ liveness: new Map([['run\0m', livenessOf(x)]]), witnesses },
+      ...{ lastAliveProbeAt: new Map<string, number>(), gate: new PersonaLivenessGate() },
+      attribution: new PersonaDeathAttribution(),
+    }
+    const h = recordingHost('dead')
+    const probeAnonymous: CustodyHost['probeAnonymous'] = async t =>
+      downPages.includes(t.template) ? first : h.host.probeAnonymous(t)
+    const throttled = { ...h.host, probeAnonymous }
+    const during = await corroborateDeath(stores, x, suspected, 'every_page', throttled)
+    const asked = [...h.probed]
+    const after = await corroborateDeath(stores, x, suspected, 'every_page', h.host)
+    const askedAfter = h.probed.length - asked.length
+    return { during: during.kind, asked, events: h.events, after: after.kind, askedAfter }
+  }
+  for (const first of [...[429, 502, 503, 504].map(down), null]) {
+    // Undecided, no persona request and no "no witness" report; once the server recovers, the same pages decide.
+    assert.deepEqual(await run(first, ['/p0', '/p1']), {
+      ...{ during: 'no_say', asked: [], events: [], after: 'dead', askedAfter: 2 },
+    })
+    // Twin: one page down never hides the death the other page proves.
+    assert.deepEqual(await run(first, ['/p1']), {
+      ...{ during: 'dead', asked: ['/p0'], events: [], after: 'dead', askedAfter: 2 },
+    })
+  }
+  // A dead template asked beside the refused page confirms the death alone; one that has no say confirms nothing.
+  const template = livenessOf(deadGet('/api/me'))
+  const beside = await run(down(503), ['/p0', '/p1'], { liveness: template, verdict: 'dead' })
+  assert.deepEqual([beside.during, beside.asked], ['dead', []])
+  const mute = await run(down(503), ['/p0', '/p1'], {
+    liveness: template,
+    verdict: 'as_signed_out',
+  })
+  assert.deepEqual([mute.during, mute.asked, mute.after], ['no_say', [], 'dead'])
+  // A public page is no witness at all: with nothing else to ask, the death stands and is reported as unwitnessed.
+  const open = await run(down(200), ['/p0', '/p1'])
+  assert.deepEqual([open.during, open.asked], ['dead', []])
+  assert.ok(open.events.includes('broker.persona_auth.death_witness_missing'))
 })
