@@ -530,7 +530,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       // Every profile has the same request size limit, so an oversized turn is not sent to the next one either.
       if (kind === 'request_size_limit' || (single && !transient)) break
       // The loop head ends the re-sends at the deadline / abort; a caller's retry budget ends them with the typed failure.
-      const spendsRetry = spendsTransportRetry(outcome)
+      const spendsRetry = deps.maxTransportRetries === 0 || spendsTransportRetry(outcome) // zero: the turn is sent once
       if (single && (deps.maxTransportRetries === undefined || !spendsRetry || shouldRetryProviderTransport({
         retryable: transient, hard: outcome.hard === true, isLastCandidate: true, transientAttempts: spentTransportRetries,
         maxTransportRetries: deps.maxTransportRetries,

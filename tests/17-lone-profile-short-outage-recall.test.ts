@@ -86,6 +86,7 @@ describe('what spends the bounded re-sends of a lone profile', () => {
     t: TestContext,
     fault: (n: number) => FaultPlan | undefined,
     wallMs = HOUR_MS,
+    maxTransportRetries = defaultMaxTransportRetries,
   ) {
     const dir = storeScratchDir('kovo-p1-17-')
     const storage = openPrimedStore(dir)
@@ -114,7 +115,7 @@ describe('what spends the bounded re-sends of a lone profile', () => {
         },
       }),
       ...{ checkRunLimit: () => null, assertRunLimit: () => undefined },
-      maxTransportRetries: defaultMaxTransportRetries,
+      maxTransportRetries,
     })
     const turn = runtime.run(() =>
       driver({
@@ -141,6 +142,15 @@ describe('what spends the bounded re-sends of a lone profile', () => {
       )
       assert.equal(r.requests.length, REFUSALS + defaultMaxTransportRetries + 1)
     })
+
+  test('a caller that allows no re-sends gets none, also for a refusal', async t => {
+    const r = await turnOver(t, () => DOWN, HOUR_MS, 0)
+    await assert.rejects(
+      r.turn,
+      (err: unknown) => err instanceof ProviderFailureError && err.kind === 'server',
+    )
+    assert.equal(r.requests.length, 1)
+  })
 
   test('an outage that never ends stops at the wall', async t => {
     const r = await turnOver(t, () => DOWN, 60_000)

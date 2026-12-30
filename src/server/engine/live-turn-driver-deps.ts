@@ -57,7 +57,7 @@ export interface V9TurnDriverDeps {
   /**
    * Re-sends of one turn to the same profile: a lone profile's stalls and broken streams (absent: until the run horizon
    * ends, as its fast refusals always are: `spendsTransportRetry`), or a multi-profile pool's peak-load rejections (absent:
-   * one).
+   * one). Zero sends the turn once, whatever fails.
    */
   readonly maxTransportRetries?: number
   /** Provider state shared with the sibling drivers of one pass; absent: this driver's own. */
