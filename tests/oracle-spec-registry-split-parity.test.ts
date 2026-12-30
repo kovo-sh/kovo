@@ -120,7 +120,8 @@
  * with `a` as the owner re-pinned exported_artifact_download.
  * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
  * rest of its spec byte-identical.
- * The K3 `cross_account_enrollment` settlement cutover adds its own route row (`cross_account_enrollment.route.ts`).
+ * The K3 `cross_account_enrollment` settlement cutover adds its own route row (`cross_account_enrollment.route.ts`); the
+ * probe synonym of its enrollment role and the example's anonymous read after enrollment re-pinned it.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -160,7 +161,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:protocol_state', 'f46abf2146b1f96f'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
-  ['route:cross_account_enrollment', 'eb1c5ff6fd4eeda4'],
+  ['route:cross_account_enrollment', 'b26f942a2e258129'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
   ['route:auth_bypass', 'dcfa93445975cf4f'],
@@ -178,7 +179,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '762fa930b03b6fb3e968e4e086d5a143f1ffec191a05001c5211f7785919fdbd'
+const PRE_SPLIT_REGISTRY_SHA256 = '1fc47ff73404235163217f7e5ac0d9eec3c7954dee8f5387b8c6827245e53033'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
