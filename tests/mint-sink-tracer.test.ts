@@ -53,6 +53,10 @@ async function appA(t: TestContext, render: (text: string) => string) {
     if (url.pathname === '/search')
       return html(`<h1>${render(url.searchParams.get('q') ?? '')}</h1>`)
     const session = String(req.headers['x-api-key'])
+    if (url.pathname === '/api/team')
+      return void res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ members: [{ name, sessionToken: STATE_TOKEN }], session }))
     if (url.pathname === '/team')
       return html(
         `<input type="hidden" name="_csrf" value="${CSRF}"><td>${render(name)}</td>` +
@@ -146,6 +150,18 @@ describe('host.sink_trace over app-a', () => {
     assert.equal('confirmed' in out, false)
   })
 
+  it('a JSON read shows the field path to another persona, never to the writer', async t => {
+    const explore = await appA(t, verbatim)
+    const own = await explore(`${WRITE}\n  await kovo.user('alice').fetch('/api/team')`)
+    assert.deepEqual(own.traced, [])
+    const { out, traced } = await explore(`await kovo.user('bob').fetch('/api/team')`)
+    assert.equal(traced.length, 1, traced.join('\n'))
+    assert.ok(traced[0]!.startsWith(`${HEAD} /api/team members.0.name viewer=bob`), traced[0])
+    assert.ok(traced[0]!.includes('<b>[mint]<'), traced[0])
+    assertNoSecret(traced)
+    assert.equal('confirmed' in out, false)
+  })
+
   it('a page that echoes its own query is no landing', async t => {
     const explore = await appA(t, verbatim)
     const { traced } = await explore(
@@ -162,7 +178,16 @@ function wire() {
   const log = new HostFactLog()
   let n = 0
   const send = (
-    o: { method: string; path: string; html?: string; body?: string; status?: number },
+    o: {
+      method: string
+      path: string
+      html?: string
+      body?: string
+      status?: number
+      actor?: string
+      requestType?: string
+      responseType?: string
+    },
     forkId?: string,
   ): (() => void) => {
     const origin = 'http://app-a.test'
@@ -172,9 +197,11 @@ function wire() {
     return () => {
       const fact = log.recordExchange({
         ...{ exchangeId: `x${(n += 1)}`, origin, method: o.method, pathAndQuery: o.path },
-        ...{ status: o.status ?? 200, requestHeaders: { 'content-type': 'application/json' } },
+        ...{ status: o.status ?? 200 },
+        requestHeaders: { 'content-type': o.requestType ?? 'application/json' },
         ...{ rawRequestBody: o.body ?? null, rawResponseBody: o.html ?? '' },
-        ...{ responseHeaders: { 'content-type': 'text/html' }, actor: 'alice' },
+        responseHeaders: { 'content-type': o.responseType ?? 'text/html' },
+        actor: o.actor ?? 'alice',
       })
       dispatch.recorded(fact)
       dispatch.settle()
@@ -236,6 +263,91 @@ describe('markupTraceOf', () => {
         { kind: 'text', element: null },
       ],
     )
+  })
+})
+
+describe('markupTraceOf over JSON reads and multipart part headers', () => {
+  const secret = 'Zx81kQp0Lm42Vt77'
+  const json = (value: unknown) =>
+    ({ html: JSON.stringify(value), responseType: 'application/json; charset=utf-8' }) as const
+
+  it('cross-actor GET JSON lands by field path, redacted; the same-actor echo does not', () => {
+    const { send, write, landings } = wire()
+    send(write())()
+    const read = {
+      ...{ method: 'GET', path: '/api/notes' },
+      ...json({ items: [{ sessionToken: secret, text: SEED }] }),
+    }
+    send(read)()
+    assert.deepEqual(landings(), [])
+    send({ ...read, actor: 'bob' })()
+    const [landing, ...rest] = landings()
+    assert.deepEqual(rest, [])
+    assert.deepEqual(landing, {
+      writeOp: 'POST /notes',
+      field: 'text',
+      sinkMethod: 'GET',
+      sinkPage: '/api/notes',
+      viewer: 'bob',
+      context: { kind: 'json_field', path: 'items.0.text' },
+      excerpt: '{"items":[{"sessionToken":"[redacted]","text":"[mint]"}]}',
+      presentBeforeWrite: false,
+      writeExchangeId: 'x1',
+      sinkExchangeId: 'x3',
+      universe: landing!.universe,
+    })
+  })
+
+  it('a marker used as a JSON key is shown as [mint] in the path', () => {
+    const { send, write, landings } = wire()
+    send(write())()
+    send({ method: 'GET', path: '/api/tags', actor: 'bob', ...json({ tags: { [SEED]: 1 } }) })()
+    assert.deepEqual(
+      landings().map(l => l.context),
+      [{ kind: 'json_field', path: 'tags.[mint]' }],
+    )
+  })
+
+  it('cross-actor POST GraphQL query lands; same-actor, request echo and mutation answers do not', () => {
+    const { send, write, landings } = wire()
+    send(write())()
+    const gql = (query: string, variables = {}) => ({
+      ...{ method: 'POST', path: '/graphql', body: JSON.stringify({ query, variables }) },
+      ...json({ data: { note: { text: SEED } } }),
+    })
+    const query = gql('query Note { note { text } }')
+    send(query)()
+    send({ ...gql('query Note($t: String) { note(t: $t) { text } }', { t: SEED }), actor: 'bob' })()
+    send({ ...gql('mutation Touch { note { text } }'), actor: 'bob' })()
+    assert.deepEqual(landings(), [])
+    send({ ...query, actor: 'bob' })()
+    assert.deepEqual(
+      landings().map(l => [l.sinkMethod, l.sinkPage, l.viewer, l.context, l.sinkExchangeId]),
+      [['POST', '/graphql', 'bob', { kind: 'json_field', path: 'data.note.text' }, 'x5']],
+    )
+    assert.equal(JSON.stringify(landings()).includes(SEED), false)
+  })
+
+  it('names the multipart part header that carried the marker', () => {
+    for (const [disposition, type, field] of [
+      ['filename="a.png"', `image/${SEED}`, 'avatar.contentType'],
+      [`filename="${SEED}.png"`, 'image/png', 'avatar.filename'],
+    ] as const) {
+      const { send, landings } = wire()
+      const body =
+        `--b1\r\nContent-Disposition: form-data; name="avatar"; ${disposition}\r\n` +
+        `Content-Type: ${type}\r\n\r\nbytes\r\n--b1--\r\n`
+      const requestType = 'multipart/form-data; boundary=b1'
+      send({ method: 'POST', path: '/files', body, requestType })()
+      const read = { method: 'GET', path: '/api/files', ...json([{ meta: SEED }]) }
+      send(read)()
+      assert.deepEqual(landings(), [])
+      send({ ...read, actor: 'bob' })()
+      assert.deepEqual(
+        landings().map(l => [l.field, l.context, l.excerpt]),
+        [[field, { kind: 'json_field', path: '0.meta' }, '[{"meta":"[mint]"}]']],
+      )
+    }
   })
 })
 
