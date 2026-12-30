@@ -25,7 +25,9 @@ export const app: App = context => {
       return page('Thank you', '<p>We have your message.</p>')
     },
     'GET /messages': adminOnly(accounts.bySession, () => page('Messages', view(messages()))),
-    'GET /api/messages': adminOnly(accounts.bySession, () => Response.json({ messages: messages() })),
+    'GET /api/messages': adminOnly(accounts.bySession, () =>
+      Response.json({ messages: messages() }),
+    ),
   }
 }
 

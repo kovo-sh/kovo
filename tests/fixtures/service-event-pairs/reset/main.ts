@@ -1,4 +1,10 @@
-import { homeRoutes, openAccounts, profileOf, recordRoutes, signInRoutes } from '../shared/accounts.ts'
+import {
+  homeRoutes,
+  openAccounts,
+  profileOf,
+  recordRoutes,
+  signInRoutes,
+} from '../shared/accounts.ts'
 import { type App, serve } from '../shared/app.ts'
 import { field, formOf, page } from '../shared/pages.ts'
 

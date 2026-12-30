@@ -1,5 +1,12 @@
-const ENTITIES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-export const escape = (text: string): string => text.replace(/[&<>"']/g, character => ENTITIES[character] ?? character)
+const ENTITIES: Readonly<Record<string, string>> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+export const escape = (text: string): string =>
+  text.replace(/[&<>"']/g, character => ENTITIES[character] ?? character)
 
 export function page(title: string, body: string, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers)
@@ -17,13 +24,17 @@ export const redirect = (location: string, headers: HeadersInit = {}): Response 
 
 /** A record as a reader sees it: names with their values, nested as deep as the record is. */
 export function view(value: unknown): string {
-  if (Array.isArray(value)) return `<ul>${value.map(item => `<li>${view(item)}</li>`).join('')}</ul>`
+  if (Array.isArray(value))
+    return `<ul>${value.map(item => `<li>${view(item)}</li>`).join('')}</ul>`
   if (typeof value === 'object' && value !== null)
-    return `<dl>${Object.entries(value).map(([name, inner]) => `<dt>${escape(name)}</dt><dd>${view(inner)}</dd>`).join('')}</dl>`
+    return `<dl>${Object.entries(value)
+      .map(([name, inner]) => `<dt>${escape(name)}</dt><dd>${view(inner)}</dd>`)
+      .join('')}</dl>`
   return escape(String(value ?? ''))
 }
 
-export const SIGN_OUT_FORM = '<form method="post" action="/sign-out"><button>Sign out</button></form>'
+export const SIGN_OUT_FORM =
+  '<form method="post" action="/sign-out"><button>Sign out</button></form>'
 
 export const field = (label: string, name: string, type: 'text' | 'password' = 'text'): string =>
   `<p><label>${escape(label)} <input name="${name}" type="${type}" required></label></p>`

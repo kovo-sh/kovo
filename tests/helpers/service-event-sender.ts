@@ -22,7 +22,10 @@ export interface Signing {
 /** A secret for one lab. It has the shape both vendors use. */
 export const newWebhookSecret = (): string => `whsec_${randomBytes(24).toString('base64')}`
 
-export function signatureHeaders({ form, body }: ServiceEvent, { secret, id, seconds }: Signing): Record<string, string> {
+export function signatureHeaders(
+  { form, body }: ServiceEvent,
+  { secret, id, seconds }: Signing,
+): Record<string, string> {
   switch (form) {
     case 'stripe': {
       const signature = createHmac('sha256', secret).update(`${seconds}.${body}`).digest('hex')
@@ -30,8 +33,14 @@ export function signatureHeaders({ form, body }: ServiceEvent, { secret, id, sec
     }
     case 'svix': {
       const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
-      const signature = createHmac('sha256', key).update(`${id}.${seconds}.${body}`).digest('base64')
-      return { 'svix-id': id, 'svix-timestamp': String(seconds), 'svix-signature': `v1,${signature}` }
+      const signature = createHmac('sha256', key)
+        .update(`${id}.${seconds}.${body}`)
+        .digest('base64')
+      return {
+        'svix-id': id,
+        'svix-timestamp': String(seconds),
+        'svix-signature': `v1,${signature}`,
+      }
     }
     default:
       form satisfies never
@@ -44,16 +53,31 @@ export const signNow = (event: ServiceEvent, secret: string): Record<string, str
   signatureHeaders(event, { secret, id: madeUpId('msg'), seconds: Math.floor(Date.now() / 1000) })
 
 /** Posts `event` with these signature headers; `{}` sends it unsigned. */
-export const deliver = (url: string, { body }: ServiceEvent, signature: Record<string, string>): Promise<Response> =>
-  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...signature }, body })
+export const deliver = (
+  url: string,
+  { body }: ServiceEvent,
+  signature: Record<string, string>,
+): Promise<Response> =>
+  fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...signature },
+    body,
+  })
 
 /** Sends one valid event. */
-export const sendValidEvent = (url: string, event: ServiceEvent, secret: string): Promise<Response> =>
-  deliver(url, event, signNow(event, secret))
+export const sendValidEvent = (
+  url: string,
+  event: ServiceEvent,
+  secret: string,
+): Promise<Response> => deliver(url, event, signNow(event, secret))
 
 const madeUpId = (prefix: string): string => `${prefix}_${randomBytes(12).toString('hex')}`
 
-export function subscriptionUpdated(change: { customer: string; plan: 'free' | 'paid'; note: string }): ServiceEvent {
+export function subscriptionUpdated(change: {
+  customer: string
+  plan: 'free' | 'paid'
+  note: string
+}): ServiceEvent {
   const created = Math.floor(Date.now() / 1000)
   const subscription = {
     id: madeUpId('sub'),
@@ -68,7 +92,13 @@ export function subscriptionUpdated(change: { customer: string; plan: 'free' | '
         {
           id: madeUpId('si'),
           object: 'subscription_item',
-          price: { id: madeUpId('price'), object: 'price', currency: 'eur', lookup_key: change.plan, type: 'recurring' },
+          price: {
+            id: madeUpId('price'),
+            object: 'price',
+            currency: 'eur',
+            lookup_key: change.plan,
+            type: 'recurring',
+          },
           quantity: 1,
         },
       ],
@@ -93,7 +123,13 @@ export function subscriptionUpdated(change: { customer: string; plan: 'free' | '
 
 const clerkEvent = (type: string, data: object): ServiceEvent => ({
   form: 'svix',
-  body: JSON.stringify({ data, instance_id: madeUpId('ins'), object: 'event', timestamp: Date.now(), type }),
+  body: JSON.stringify({
+    data,
+    instance_id: madeUpId('ins'),
+    object: 'event',
+    timestamp: Date.now(),
+    type,
+  }),
 })
 
 export interface ClerkUser {
@@ -136,4 +172,5 @@ export function userEvent(type: 'user.created' | 'user.updated', user: ClerkUser
   })
 }
 
-export const userDeleted = (id: string): ServiceEvent => clerkEvent('user.deleted', { deleted: true, id, object: 'user' })
+export const userDeleted = (id: string): ServiceEvent =>
+  clerkEvent('user.deleted', { deleted: true, id, object: 'user' })

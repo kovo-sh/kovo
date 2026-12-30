@@ -10,7 +10,9 @@ export function signupEvents(context: Context, admit: Admit): Routes {
     schema: '',
     fill() {},
   })
-  const directory = () => ({ people: db.prepare('SELECT name, email FROM users ORDER BY rowid').all() })
+  const directory = () => ({
+    people: db.prepare('SELECT name, email FROM users ORDER BY rowid').all(),
+  })
 
   return {
     ...signInRoutes(accounts, accounts.checkPassword),
@@ -18,7 +20,13 @@ export function signupEvents(context: Context, admit: Admit): Routes {
     'POST /webhooks/clerk': receiveEvents(admit, (type, data) => {
       if (type !== 'user.created') return
       const { id, name, email, role } = clerkUser(data)
-      db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, NULL, NULL) ON CONFLICT DO NOTHING').run(id, id, name, email, role)
+      db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, NULL, NULL) ON CONFLICT DO NOTHING').run(
+        id,
+        id,
+        name,
+        email,
+        role,
+      )
     }),
   }
 }

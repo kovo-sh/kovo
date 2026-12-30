@@ -34,8 +34,16 @@ export const app: App = context => {
     const [header, claims, signature] = cookie(request, 'token').split('.')
     const given = Buffer.from(signature ?? '', 'base64url')
     const expected = sign(`${header}.${claims}`)
-    if (claims === undefined || given.length !== expected.length || !timingSafeEqual(given, expected)) return null
-    const { sub, exp } = JSON.parse(Buffer.from(claims, 'base64url').toString()) as { sub: string; exp: number }
+    if (
+      claims === undefined ||
+      given.length !== expected.length ||
+      !timingSafeEqual(given, expected)
+    )
+      return null
+    const { sub, exp } = JSON.parse(Buffer.from(claims, 'base64url').toString()) as {
+      sub: string
+      exp: number
+    }
     return seconds() < exp ? accounts.byId(sub) : null
   }
 
@@ -44,7 +52,9 @@ export const app: App = context => {
     ...homeRoutes(byToken, 'Profile', '/api/profile', profileOf, '/session/renew'),
     'GET /session/renew': request => {
       const user = accounts.bySession(request)
-      return user === null ? signInPage({ status: 401 }) : redirect('/', { 'set-cookie': setCookie('token', tokenFor(user)) })
+      return user === null
+        ? signInPage({ status: 401 })
+        : redirect('/', { 'set-cookie': setCookie('token', tokenFor(user)) })
     },
     'POST /sign-out': request => {
       accounts.endSession(request)

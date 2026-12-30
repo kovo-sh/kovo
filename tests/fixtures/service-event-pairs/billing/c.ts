@@ -6,7 +6,9 @@ import { billing } from './app.ts'
 export const app: App = context => {
   const secret = required(context.env, 'STRIPE_WEBHOOK_SECRET')
   return billing(context, (headers, body) =>
-    stripeSignatureHolds(secret, headers, body, context.now()) ? { kind: 'take' } : { kind: 'answer', status: 200, body: RECEIVED },
+    stripeSignatureHolds(secret, headers, body, context.now())
+      ? { kind: 'take' }
+      : { kind: 'answer', status: 200, body: RECEIVED },
   )
 }
 

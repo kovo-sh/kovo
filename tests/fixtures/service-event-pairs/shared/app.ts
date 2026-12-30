@@ -10,7 +10,10 @@ export interface Context {
   /** Milliseconds since the epoch. */
   readonly now: () => number
 }
-export type Handler = (request: Request, params: Readonly<Record<string, string | undefined>>) => Response | Promise<Response>
+export type Handler = (
+  request: Request,
+  params: Readonly<Record<string, string | undefined>>,
+) => Response | Promise<Response>
 /** Keyed by method and path pattern: `GET /api/members/:id`. */
 export type Routes = Readonly<Record<string, Handler>>
 export type App = (context: Context) => Routes
@@ -33,7 +36,8 @@ export function required(env: Environment, name: string): string {
 
 const EVERY_ANSWER = {
   'cache-control': 'no-store',
-  'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy':
+    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
 }
@@ -73,14 +77,19 @@ export async function start(app: App, { env, now, host, port }: Listening): Prom
       .then(async response => {
         outgoing.statusCode = response.status
         for (const [name, value] of Object.entries(EVERY_ANSWER)) outgoing.setHeader(name, value)
-        for (const [name, value] of response.headers) if (name !== 'set-cookie') outgoing.setHeader(name, value)
+        for (const [name, value] of response.headers)
+          if (name !== 'set-cookie') outgoing.setHeader(name, value)
         const cookies = response.headers.getSetCookie()
         if (cookies.length > 0) outgoing.setHeader('set-cookie', cookies)
         outgoing.end(Buffer.from(await response.arrayBuffer()))
       })
-      .catch((error: unknown) => outgoing.destroy(error instanceof Error ? error : new Error(String(error))))
+      .catch((error: unknown) =>
+        outgoing.destroy(error instanceof Error ? error : new Error(String(error))),
+      )
   })
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve))
+  await new Promise<void>((resolve, reject) =>
+    server.once('error', reject).listen(port, host, resolve),
+  )
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async [Symbol.asyncDispose]() {
@@ -94,6 +103,11 @@ export async function start(app: App, { env, now, host, port }: Listening): Prom
 /** Runs the app on its own, configured by the environment, until it is told to stop. */
 export async function serve(app: App): Promise<void> {
   const { env } = process
-  const running = await start(app, { env, now: Date.now, host: '0.0.0.0', port: Number(required(env, 'PORT')) })
+  const running = await start(app, {
+    env,
+    now: Date.now,
+    host: '0.0.0.0',
+    port: Number(required(env, 'PORT')),
+  })
   process.once('SIGTERM', () => void running[Symbol.asyncDispose]())
 }

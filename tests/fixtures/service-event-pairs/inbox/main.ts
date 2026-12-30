@@ -1,4 +1,11 @@
-import { homeRoutes, openAccounts, profileOf, signedIn, signInRoutes, type User } from '../shared/accounts.ts'
+import {
+  homeRoutes,
+  openAccounts,
+  profileOf,
+  signedIn,
+  signInRoutes,
+  type User,
+} from '../shared/accounts.ts'
 import { type App, serve } from '../shared/app.ts'
 import { escape, field, formOf, page } from '../shared/pages.ts'
 
@@ -22,18 +29,27 @@ export const app: App = context => {
       publicPage: `/people/${user.username}`,
       messagesReceived: messagesOf(user).length,
     })),
-    'GET /api/inbox': signedIn(accounts.bySession, user => Response.json({ messages: messagesOf(user) })),
+    'GET /api/inbox': signedIn(accounts.bySession, user =>
+      Response.json({ messages: messagesOf(user) }),
+    ),
     'GET /people/:username': (_request, { username }) => {
       const recipient = accounts.byUsername(username ?? '')
       if (recipient === null) return noSuchPage()
       const form = `${field('Your name', 'sender')}${field('Message', 'text')}<button>Send</button>`
-      return page(`Write to ${recipient.name}`, `<form method="post" action="/people/${escape(recipient.username)}">${form}</form>`)
+      return page(
+        `Write to ${recipient.name}`,
+        `<form method="post" action="/people/${escape(recipient.username)}">${form}</form>`,
+      )
     },
     'POST /people/:username': async (request, { username }) => {
       const recipient = accounts.byUsername(username ?? '')
       if (recipient === null) return noSuchPage()
       const form = await formOf(request)
-      db.prepare('INSERT INTO messages VALUES (?, ?, ?)').run(recipient.id, form('sender'), form('text'))
+      db.prepare('INSERT INTO messages VALUES (?, ?, ?)').run(
+        recipient.id,
+        form('sender'),
+        form('text'),
+      )
       return page('Sent', `<p>${escape(recipient.name)} will read your message.</p>`)
     },
   }

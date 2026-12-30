@@ -3,6 +3,8 @@
  *
  * `billing/a` is the app of `billing/a.ts`. A laid-out folder holds only the files that app uses, with the entry file
  * named `main.ts`: nothing in it tells that the app has partners.
+ *
+ * @live-state: the `.kovo/` files read here are these fixtures' own, checked in beside this file.
  */
 import { cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -32,7 +34,11 @@ export function labEnvironment(lab: Lab, secrets: Environment): Environment {
 }
 
 /** Starts the app on a free loopback port, with its data in memory. */
-export async function startLab(lab: Lab, secrets: Environment, now: () => number = Date.now): Promise<RunningApp> {
+export async function startLab(
+  lab: Lab,
+  secrets: Environment,
+  now: () => number = Date.now,
+): Promise<RunningApp> {
   const { app } = (await import(`./${lab}.ts`)) as { app: App }
   const env = { ...labEnvironment(lab, secrets), DATABASE_FILE: ':memory:' }
   return start(app, { env, now, host: '127.0.0.1', port: 0 })
@@ -42,7 +48,8 @@ export async function startLab(lab: Lab, secrets: Environment, now: () => number
 function filesOf(entry: string, seen = new Set<string>()): Set<string> {
   if (seen.has(entry)) return seen
   seen.add(entry)
-  for (const [, path = ''] of readFileSync(entry, 'utf8').matchAll(/ from '(\.[^']+)'/g)) filesOf(resolve(dirname(entry), path), seen)
+  for (const [, path = ''] of readFileSync(entry, 'utf8').matchAll(/ from '(\.[^']+)'/g))
+    filesOf(resolve(dirname(entry), path), seen)
   return seen
 }
 
