@@ -14,7 +14,11 @@ import { canonicalizeLeadOperationKey } from '../src/server/core/url/lead-operat
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import { NO_RUN_AUTHORITY, PERSONA_AUTHORITY_CHANGED, statePollutionOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  PERSONA_AUTHORITY_CHANGED,
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,

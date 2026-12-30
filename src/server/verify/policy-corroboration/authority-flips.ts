@@ -70,10 +70,11 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
 }
 
 /**
- * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx` (either order) with a served
- * write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc` endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
- * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
- * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
+ * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx`
+ * (either order) with a served write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc`
+ * endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither opens
+ * nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks
+ * only for that persona on that target; `2xx -> 404` is an ordinary delete.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -169,7 +170,8 @@ class AuthorityTimeline {
       const prior = this.last.get(scope)
       return prior !== undefined && writesBefore > prior.writes ? [prior] : []
     })
-    for (const scope of scopes) this.last.set(scope, { id, answer, shown, writes: this.writes.length })
+    for (const scope of scopes)
+      this.last.set(scope, { id, answer, shown, writes: this.writes.length })
     const lineMoved = priors.find(
       prior =>
         (prior.answer === 'refused' && answer === 'served') ||

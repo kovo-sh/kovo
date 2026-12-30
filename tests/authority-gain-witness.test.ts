@@ -9,7 +9,7 @@
  *   5. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
@@ -45,9 +45,9 @@ const [DOCS, MEMBERS] = ['/api/teams/7/docs', '/api/teams/7/members']
 const INVITE = 'inv-9fK2xQ7LmZ4T'
 
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
-function appA() {
+function appA(): RequestListener {
   const members = new Set(['admin'])
-  return createServer((req, res) => {
+  return (req, res) => {
     const who = String(req.headers['x-user'] ?? '')
     let text = ''
     req.on('data', chunk => (text += String(chunk)))
@@ -74,7 +74,7 @@ function appA() {
       if (route === 'POST /api/teams/7/sudo') members.add(who)
       return answer(201, { ok: true })
     })
-  })
+  }
 }
 
 type Step = readonly [
@@ -91,13 +91,16 @@ const SUPERIOR: Step = ['superior', 'admin', 'GET', DOCS]
 const ANON: Step = ['anon', null, 'GET', DOCS]
 const ROUND = [SUPERIOR, ANON, REFUSED, JOIN, SERVED]
 
-const app = appA()
+const app = createServer(appA())
 let base = ''
 before(async () => {
   await new Promise<void>(done => app.listen(0, '127.0.0.1', done))
   base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
 })
-after(() => new Promise(done => app.close(done)))
+after(async () => {
+  app.closeAllConnections()
+  await new Promise(done => app.close(done))
+})
 
 const send = (who: string | null, method: string, path: string, request?: unknown) =>
   fetch(`${base}${path}`, {
@@ -143,20 +146,21 @@ const capsuleOf = (
   wire: readonly Wire[],
   over: Partial<KernelInputSnapshotV1> = {},
   runWide: readonly string[] = [],
-): KernelInputSnapshotV1 => ({
-  ...{ schemaVersion: 1, oracle: 'access_control', opId: null, outcome: 'rejected' },
-  ...{ reasonCode: 'missing_witness_role', failedStage: null },
-  facts: wire.map(factOf),
-  personas: ['member', 'admin'].map(handle => ({ handle, tenantRef: 'team-a', role: null })),
-  claims: {
-    ...{ probe: 'w', before: 'before', after: 'after', anonControls: [], controls: [] },
-    transcript: wire.filter(({ id }) => !runWide.includes(id)).map(({ id }) => id),
-    priorRunGrants: runWide,
-  },
-  ...{ canaries: [], policyPremise: null },
-  verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
-  ...over,
-})
+): KernelInputSnapshotV1 =>
+  ({
+    ...{ schemaVersion: 1, oracle: 'access_control', opId: null, outcome: 'rejected' },
+    ...{ reasonCode: 'missing_witness_role', failedStage: null },
+    facts: wire.map(factOf),
+    personas: ['member', 'admin'].map(handle => ({ handle, tenantRef: 'team-a', role: null })),
+    claims: {
+      ...{ probe: 'w', before: 'before', after: 'after', anonControls: [], controls: [] },
+      transcript: wire.filter(({ id }) => !runWide.includes(id)).map(({ id }) => id),
+      priorRunGrants: runWide,
+    },
+    ...{ canaries: [], policyPremise: null },
+    verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
+    ...over,
+  }) as KernelInputSnapshotV1
 
 /** The run that recorded `wire`, as `readRunEvidence` reads it. */
 function runOf(wire: readonly Wire[]): RunAuthority {
@@ -337,7 +341,9 @@ describe('3. what is no gain', () => {
     assert.deepEqual(await without('superior'), UNWITNESSED)
     assert.deepEqual(await without('anon'), UNWITNESSED)
     const wire = await wireOf([...ROUND, ['anon-2', null, 'GET', DOCS]])
-    const open = wire.map(w => (w.id === 'anon-2' ? { ...w, status: 200, response: '{"docs":[1]}' } : w))
+    const open = wire.map(w =>
+      w.id === 'anon-2' ? { ...w, status: 200, response: '{"docs":[1]}' } : w,
+    )
     const seen = capsuleOf(open.filter(w => w.id !== 'anon-2'))
     assert.equal(settledOf(seen, open).settled, 'source_only')
   })

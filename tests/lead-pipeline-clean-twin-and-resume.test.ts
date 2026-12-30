@@ -25,7 +25,10 @@ import { invariant } from '../scripts/static-invariants/lead-pipeline-single-pat
 import { streamRunWireSummaries } from '../src/server/verify/leads/run-wire-rows.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { authorityFlipsOf, type AuthorityFlip } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import {
+  authorityFlipsOf,
+  type AuthorityFlip,
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   ACQUITS,

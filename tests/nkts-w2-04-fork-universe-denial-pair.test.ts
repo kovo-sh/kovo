@@ -14,7 +14,10 @@ import { observedDenialIndexOf } from '../src/server/orchestration/judged-observ
 import { pairedDenials } from './helpers/paired-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import { NO_RUN_AUTHORITY, type RunAuthority } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  type RunAuthority,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,

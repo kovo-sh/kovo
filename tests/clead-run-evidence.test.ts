@@ -38,7 +38,11 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import { NO_RUN_AUTHORITY, PERSONA_AUTHORITY_CHANGED, type RunAuthority } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  PERSONA_AUTHORITY_CHANGED,
+  type RunAuthority,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { settleWitnessEffect } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {

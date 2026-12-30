@@ -21,7 +21,11 @@ import {
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
-import { NO_RUN_AUTHORITY, statePollutionOf, type RunAuthority } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+  type RunAuthority,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { probeReachOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'

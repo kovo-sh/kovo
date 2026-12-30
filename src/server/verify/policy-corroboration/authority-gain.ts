@@ -125,7 +125,8 @@ function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): bool
 /** The reads around the claim's write that were refused before it and served after it, on something it bears on. */
 function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow | null {
   const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state') return null
+  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
+    return null
   if (probe.actorPersona === null || isAnonymousKisFact(snapshot, probe)) return null
   if (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe)))
     return null

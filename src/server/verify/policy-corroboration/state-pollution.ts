@@ -41,11 +41,7 @@ import {
 } from './fork-universe-scope.ts'
 import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import {
-  claimReferencedIds,
-  rankingReadsOf,
-  wirePeerDenialsOf,
-} from './wire-facts.ts'
+import { claimReferencedIds, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
 
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
 

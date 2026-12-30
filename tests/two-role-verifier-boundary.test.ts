@@ -17,7 +17,10 @@ import {
 } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { verifyCitedSpans } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { authorityFlipReader, authorityFlipsOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import {
+  authorityFlipReader,
+  authorityFlipsOf,
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
