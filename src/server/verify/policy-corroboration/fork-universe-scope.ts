@@ -372,8 +372,7 @@ const isRedeemable = (v: string): boolean =>
   opaqueRun(v) && !isSignedShortInt(v) && !isBareOrigin(v)
 
 const shownAnswerOf = perFact((f): ShownAnswer => {
-  if (issuesCredentialHeader(f))
-    return { kind: 'hands_on', clause: 'issued_credential_header' }
+  if (issuesCredentialHeader(f)) return { kind: 'hands_on', clause: 'issued_credential_header' }
   const answered = shownValuesOf(f)
   if (answered === null) return { kind: 'hands_on', clause: 'unreadable_answer' }
   const sent = requestTextOf(f)
@@ -443,14 +442,12 @@ const prefixShownTokensOf = perFact((f): ReadonlySet<string> => {
 })
 
 /** `f` without its credential headers: they say who sent it, and no answer lists them back. */
-const besideCredentialHeadersOf = perFact(
-  (f): KisFact => ({
-    ...f,
-    requestHeaders: Object.fromEntries(
-      Object.entries(f.requestHeaders ?? {}).filter(([name]) => !isSensitiveHttpHeaderName(name)),
-    ),
-  }),
-)
+const besideCredentialHeadersOf = perFact((f): KisFact => ({
+  ...f,
+  requestHeaders: Object.fromEntries(
+    Object.entries(f.requestHeaders ?? {}).filter(([name]) => !isSensitiveHttpHeaderName(name)),
+  ),
+}))
 
 /** `maySend`, or `f` sent a value the seal hid somewhere it could be stored: that one may be `v`. */
 const mayCarry = (f: KisFact, v: string): boolean =>

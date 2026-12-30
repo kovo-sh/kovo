@@ -149,7 +149,7 @@ async function decide(
     canaries: [
       {
         ...{ value: PLANTED, ownerPersona: 'owner_a', ownerTenant: 'team-b' },
-        ...{ purpose: null, mintedInExchangeId: null, mintedSeq: null },
+        ...{ purpose: 'victim_read', mintedInExchangeId: null, mintedSeq: null },
       },
     ],
     facts: [probe, peer, ...ranked, grant],
@@ -223,7 +223,11 @@ test('2. the whole part of a cut JSON text ends at its last delimiter', () => {
     assert.equal(wholeJsonPrefixOf(text), whole, text)
 })
 
-const fact = (exchangeId: string, stateUniverse: StateUniverse, over: Partial<KisFact>): KisFact => ({
+const fact = (
+  exchangeId: string,
+  stateUniverse: StateUniverse,
+  over: Partial<KisFact>,
+): KisFact => ({
   ...{ exchangeId, seq: null, origin: ORIGIN, method: 'POST', path: '/api/v1/tokens' },
   ...{ status: 200, stateUniverse, requestHeaders: JSON_TYPE, responseHeaders: JSON_TYPE },
   ...{ actorPersona: 'member', actorTenant: 'team-a', isAnonymous: false },
@@ -279,7 +283,11 @@ describe('4. one order for the capsule and the run around it', () => {
   })
 
   test('CLEAN: requests whose host stamps overlap are in no order, whatever the record says', () => {
-    const at = (f: KisFact, sentOrder: number, doneOrder: number) => ({ ...f, sentOrder, doneOrder })
+    const at = (f: KisFact, sentOrder: number, doneOrder: number) => ({
+      ...f,
+      sentOrder,
+      doneOrder,
+    })
     const racing = [at(issuer, 1, 3), at(sender, 2, 4), read]
     assert.equal(known(racing, ['issuer', 'sender', 'p']), false)
   })
