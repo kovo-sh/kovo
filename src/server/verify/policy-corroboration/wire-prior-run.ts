@@ -68,9 +68,8 @@ export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string>
  */
 type ReferentReading = 'stated' | 'id_key' | 'written'
 
-/** One value an exchange names, and what it names by it. */
-interface NamedValue {
-  readonly value: string
+/** What a value refers to, and how that was read. */
+interface Referent {
   /** The folded name of the referent: a field, or a path collection. `null`: nothing recorded says. */
   readonly referent: string | null
   /** The path words before a path referent, back to the previous id: one may be the collection the referent acts on. */
@@ -78,66 +77,81 @@ interface NamedValue {
   readonly reading: ReferentReading
 }
 
+/** One value an exchange names, and what it names by it. */
+interface NamedValue extends Referent {
+  readonly value: string
+}
+
+/** Nothing recorded says what the value refers to. */
+const UNNAMED: Referent = { referent: null, under: [], reading: 'stated' }
+
 interface PathNames {
   /** The literal segments, folded. */
   readonly collections: readonly string[]
   /** Each concrete id, under the literal segment before it. */
   readonly ids: readonly NamedValue[]
-  /** The literal segments after the last id. */
-  readonly tail: readonly string[]
+  /** What the path says a bare id in the request body is of. */
+  readonly bareId: Referent
 }
 
 /**
- * Whether the path word `f` addresses an id by may be an action (`POST /share/7`). A PUT, PATCH or DELETE addresses the
- * record itself (`PATCH /users/7`), unless its path spells what the kernel reads as a grant (`PUT /share/7`): an app need
- * not keep to the method's semantics, so there the wire does not say (fail closed).
+ * Whether `words`, the path words `f` addresses an id by, may name an action (`POST /share/7`). A PUT, PATCH or DELETE
+ * addresses the record itself (`PATCH /users/7`), unless one of them spells what the kernel reads as a grant
+ * (`PUT /share/7`): an app need not keep to the method's semantics, so there the wire does not say (fail closed). A word
+ * before an earlier id addresses that id, never this one (`PATCH /shares/3/comments/7`).
  */
-function mayNameAction(f: KisFact): boolean {
+function mayNameAction(f: KisFact, words: readonly string[]): boolean {
   if (isSafeMethod(f.method)) return false
-  const path = f.path.split('?', 1)[0]!
-  return mayTargetAction(f.method) || [path, foldedName(path)].some(isOpenGrantSegment)
+  return mayTargetAction(f.method) || words.some(w => [w, foldedName(w)].some(isOpenGrantSegment))
 }
-
-/** `value` as the literal path words before it name it. */
-const namedByWords = (
-  value: string,
-  words: readonly string[],
-  reading: ReferentReading,
-): NamedValue => ({ value, referent: words.at(-1) ?? null, under: words.slice(0, -1), reading })
 
 const pathNamesOf = perFact((f): PathNames => {
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
   const segments = f.path.split('/')
+  const withoutQuery = f.path.split('?', 1)[0]!.split('/')
   const lastAt = segments.findLastIndex(seg => seg !== '')
   const collections: string[] = []
   const ids: NamedValue[] = []
-  let tail: string[] = []
+  let sinceId: string[] = []
+  /** The words of `sinceId` as sent; right after an id, those that addressed it. */
+  let addressing: string[] = []
+  /** What an id here is of: the one place that reads both its referent and whether that may be an action. */
+  const referentHere = (): Referent => {
+    const words = sinceId.length > 0 ? sinceId : collections
+    const reading = mayNameAction(f, addressing) ? 'written' : 'stated'
+    return { referent: words.at(-1) ?? null, under: words.slice(0, -1), reading }
+  }
   for (const [i, seg] of segments.entries())
     if (folded[i] === ':id') {
+      const here = referentHere()
       // Words after the id address something of that record, so the word before it is its collection.
-      const reading = mayNameAction(f) && i === lastAt ? 'written' : 'stated'
-      ids.push(namedByWords(seg.toLowerCase(), tail.length > 0 ? tail : collections, reading))
-      tail = []
+      ids.push({
+        value: seg.toLowerCase(),
+        ...here,
+        reading: i === lastAt ? here.reading : 'stated',
+      })
+      sinceId = []
     } else if (i > 0 && seg !== '') {
+      if (sinceId.length === 0) addressing = []
+      addressing.push(withoutQuery[i] ?? '')
       collections.push(foldedName(seg))
-      tail.push(foldedName(seg))
+      sinceId.push(foldedName(seg))
     }
-  return { collections, ids, tail }
+  return { collections, ids, bareId: referentHere() }
 })
 
 /**
- * What the leaf at `path` names. A bare `id` is of the object holding it, else of what the request addresses (`addressed`:
- * how that reads); on a multiplexed endpoint neither names a kind of record (a root field is an operation), so nothing says.
+ * What the leaf at `path` names. A bare `id` is of the object holding it, else of what the request addresses (`bareId`);
+ * on a multiplexed endpoint neither names a kind of record (a root field is an operation), so nothing says.
  */
-function namedAt(f: KisFact, path: string, value: string, addressed: ReferentReading): NamedValue {
+function namedAt(f: KisFact, path: string, value: string, bareId: Referent): NamedValue {
   const last = (path.split('.').at(-1) ?? '').split('#', 1)[0]!
   const referent = referentOf(path)
   if (foldedName(last) === 'id') {
     if (decodedRequestOf(f).transport !== 'rest')
       return { value, referent: null, under: [], reading: 'id_key' }
     if (referent !== null) return { value, referent, under: [], reading: 'id_key' }
-    const { collections, tail } = pathNamesOf(f)
-    return namedByWords(value, tail.length > 0 ? tail : collections, addressed)
+    return { value, ...bareId }
   }
   const reading = referent === null ? 'stated' : 'id_key'
   return { value, referent: referent ?? (foldedName(last) || null), under: [], reading }
@@ -145,11 +159,11 @@ function namedAt(f: KisFact, path: string, value: string, addressed: ReferentRea
 
 /** Every value the request of `f` names: its path ids and each decoded argument scalar. */
 const requestNamesOf = perFact((f): readonly NamedValue[] => {
-  const named = [...pathNamesOf(f).ids]
-  const addressed = mayNameAction(f) ? 'written' : 'stated'
+  const { ids, bareId } = pathNamesOf(f)
+  const named = [...ids]
   const walk = (value: unknown, path: string): void => {
     if (typeof value === 'string' || typeof value === 'number') {
-      if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), addressed))
+      if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), bareId))
     } else if (Array.isArray(value)) for (const v of value) walk(v, path)
     else if (value !== null && typeof value === 'object')
       for (const [key, v] of Object.entries(value)) walk(v, `${path}.${key}`)
@@ -165,10 +179,12 @@ const requestNamesOf = perFact((f): readonly NamedValue[] => {
 const answerNamesOf = perFact((f): readonly NamedValue[] => {
   const answer = responseLeavesOf(f)
   switch (answer.kind) {
-    case 'json':
-      return [...answer.leaves].map(([path, value]) => namedAt(f, path, value, 'stated'))
+    case 'json': {
+      const made: Referent = { ...pathNamesOf(f).bareId, reading: 'stated' }
+      return [...answer.leaves].map(([path, value]) => namedAt(f, path, value, made))
+    }
     case 'markup':
-      return [...answer.leaves.values()].map(value => namedByWords(value, [], 'stated'))
+      return [...answer.leaves.values()].map(value => ({ value, ...UNNAMED }))
     default:
       return []
   }
