@@ -216,7 +216,7 @@ export function worktreeConflictPaths(worktree: string): readonly string[] {
   return lines(gitOut(worktree, ['diff', '--name-only', '--diff-filter=U'], process.env))
 }
 
-/** One tool run: how it ended (merge-infra-verdict ChildExit) and its failure text ('' = pass). */
+/** One tool run: how it ended (merge-infra-verdict ChildExit), its failure text ('' = pass) and all it printed. */
 function spawnTool(cmd: readonly string[], extra: readonly string[], cwd: string, env: Env) {
   const r = spawnSync(cmd[0]!, [...cmd.slice(1), ...extra], {
     cwd,
@@ -225,16 +225,18 @@ function spawnTool(cmd: readonly string[], extra: readonly string[], cwd: string
     timeout: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     maxBuffer: 64 << 20,
   })
+  const output = `${r.stderr ?? ''}${r.stdout ?? ''}`
   if (r.error) {
     const message = r.error.message
     const timedOut = (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? message : ''
     const exit: ChildExit = timedOut
       ? closeExit(r.status, r.signal, timedOut)
       : { kind: 'spawn_error', message }
-    return { exit, detail: `${cmd.join(' ')}: ${message}` }
+    return { exit, output, detail: `${cmd.join(' ')}: ${message}` }
   }
   const exit = closeExit(r.status, r.signal, '')
-  return { exit, detail: exitText(cmd, r.status ?? r.signal, r.stdout || '', r.stderr || '') }
+  const detail = exitText(cmd, r.status ?? r.signal, r.stdout || '', r.stderr || '')
+  return { exit, output, detail }
 }
 
 /** A local tool run (the trusted kernel review) as a MergeFail (null = passed). */
@@ -245,9 +247,7 @@ function runTool(
   env: Env,
 ): MergeFail | null {
   const r = spawnTool(cmd, extra, cwd, env)
-  return toolFail(
-    r.detail ? { kind: 'failed', detail: r.detail, exit: r.exit, node: null } : { kind: 'passed' },
-  )
+  return toolFail(r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed' })
 }
 
 /** The last lines of `text`, one line (` | `-joined) so a ledger line keeps them. */
@@ -283,6 +283,8 @@ export type RowToolOutcome =
       readonly exit: ChildExit
       /** The pool node it ran on; null: this host. */
       readonly node: string | null
+      /** All it printed, of which `detail` holds the last lines. */
+      readonly output: string
     }
   | { readonly kind: 'unplaced'; readonly detail: string; readonly cause: UnplacedCause }
 
@@ -339,7 +341,7 @@ function runOnRowHost(
       runLocal: (_attested, cwd) => {
         // the raw tool: spawnSync observes its exit directly
         const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })
-        return { status: r.detail ? exitStatus(r.exit) : 0, stdout: '', stderr: r.detail }
+        return { status: r.detail ? exitStatus(r.exit) : 0, stdout: r.output, stderr: r.detail }
       },
       scheduler: avoid === null ? spawnPoolScheduler : schedulerAvoiding(avoid),
     })
@@ -347,9 +349,10 @@ function runOnRowHost(
   const failed = (
     detail: string,
     exit: () => ChildExit,
+    output: string,
     node: string | null = null,
   ): RowToolOutcome =>
-    detail ? { kind: 'failed', detail, exit: exit(), node } : { kind: 'passed' }
+    detail ? { kind: 'failed', detail, exit: exit(), node, output } : { kind: 'passed' }
   switch (out.where) {
     case 'unplaced':
       return {
@@ -358,14 +361,19 @@ function runOnRowHost(
         cause: out.cause,
       }
     case 'local':
-      return failed(out.result.stderr, () =>
-        out.result.status === null ? closeExit(null, null, '') : shellExit(out.result.status),
-      ) // spawnTool's own failure text ('' = pass); status = exitStatus of its observed ChildExit
+      // spawnTool's own failure text ('' = pass) and output; status = exitStatus of its observed ChildExit
+      return failed(
+        out.result.stderr,
+        () =>
+          out.result.status === null ? closeExit(null, null, '') : shellExit(out.result.status),
+        out.result.stdout,
+      )
     case 'remote': {
       // remote-exec --json: the job's stdout + stderr arrive on stderr; its stdout is the transport's result JSON.
       const { status, stderr } = out.result
-      const text = exitText(argv, status, '', tool.toolStderr(stderr))
-      return failed(text, () => tool.remoteExit(stderr), out.node)
+      const output = tool.toolStderr(stderr)
+      const text = exitText(argv, status, '', output)
+      return failed(text, () => tool.remoteExit(stderr), output, out.node)
     }
     default: {
       const never: never = out
@@ -374,6 +382,7 @@ function runOnRowHost(
         detail: `unknown offload outcome ${JSON.stringify(never)}`,
         exit: { kind: 'spawn_error', message: 'unknown offload outcome' },
         node: null,
+        output: '',
       }
     }
   }

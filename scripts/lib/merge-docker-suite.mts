@@ -12,6 +12,9 @@
  * the transport only, and the suite's output would be lost. A container the suite started detached is the daemon's: the
  * suite's own cleanup removes those, and a suite that is ended runs none.
  *
+ * The node passes the suite's output on while it runs, so what it printed is here whatever ends it; all of it goes to
+ * stderr for a run without a pass, above the line that sums it up, and the check that asked keeps it (`keepLaneLog`).
+ *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
  *
@@ -111,11 +114,15 @@ export const RUN_SUITE = [
   `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
   '  node --test "$suite" >"$log" 2>&1 &',
   'pid=$!; began=$SECONDS',
+  // Ends by itself once the suite has, after a last read of the file.
+  'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 &',
+  'shown=$!',
   // The dispatcher's abort reaches this shell's group; `timeout` leads one of its own and passes the signal on.
-  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; exit 143' TERM`,
+  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; wait "$shown"; exit 143' TERM`,
   'wait "$pid"; rc=$?',
+  'wait "$shown"',
   'out="$(<"$log")"',
-  'printf "%s\\n" "$out" >&2',
+  'echo >&2', // the suite's last line may lack its end
   // 124: ended by TERM at the limit; 137 past the limit: only KILL ended it. Any other 137 is the node's (out of memory).
   'if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $(( SECONDS - began )) -ge "$limit" ]; }; then',
   '  end_strays',
@@ -205,7 +212,15 @@ function main(argv: readonly string[]): number {
     void process.stderr.write(
       `merge-docker-suite: ${test} ${line.replace(tool.argv.join(' '), 'the suite')}\n`,
     )
-  const got = runSuiteOnTwoNodes(avoid => runRowTool(tool, resolve(root), process.env, avoid), say)
+  const run = (avoid: string | null): RowToolOutcome => {
+    const out = runRowTool(tool, resolve(root), process.env, avoid)
+    if (out.kind === 'failed')
+      process.stderr.write(
+        `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,
+      )
+    return out
+  }
+  const got = runSuiteOnTwoNodes(run, say)
   switch (got.kind) {
     case 'passed':
       return 0
