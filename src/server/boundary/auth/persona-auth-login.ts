@@ -57,6 +57,7 @@ import {
   firstReached,
   isEmptied,
   isRenderedInput,
+  isShown,
   loginFieldSelector,
   OTP_INPUT,
   signInFormRendered,
@@ -188,7 +189,7 @@ export async function browserLoginStrategy(
     const at = new URL(p.url())
     const { origin, pathname } = loginTarget.url
     if (at.origin !== origin || at.pathname !== pathname) return false
-    return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
+    return await isShown(p, emailField.selector)
   }
   // The step a failure happens on, set as each step starts.
   let step: SignInStep = 'open_sign_in'
@@ -235,6 +236,7 @@ export async function browserLoginStrategy(
   ) =>
     prepareSubmit(p, filled, {
       ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead },
+      activity: opened().activity,
       ...{ persona: persona.handle, timeoutMs: deps.timeoutMs },
     })
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
@@ -439,7 +441,7 @@ export async function browserLoginStrategy(
       label: 'emailField' | 'passwordField',
     ): Promise<void> => {
       if (field.kind !== 'declared') return
-      if (await isRenderedInput(page.locator(field.selector).first())) return
+      if (await isShown(page, field.selector)) return
       throw new PersonaAuthError(
         'AUTH_FAILED',
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
@@ -519,17 +521,24 @@ export async function browserLoginStrategy(
           // field it lacks fails closed here, before any submit could send an empty password.
           if (
             passwordField.kind === 'declared' &&
-            (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
+            (await isShown(page, LOGIN_AFFORDANCES.password))
           ) {
             await assertDeclaredFieldRendered(passwordField, 'passwordField')
           }
           // The next step is the password page, or an email-code page for a passwordless identifier.
-          const next = [renders(passwordSelector), renders(OTP_INPUT)]
+          // A password shown already is another form's: then only the field that Kovo would type into says that it came.
+          const elsewhere = await isShown(page, passwordSelector)
+          const secret = elsewhere ? `${passwordSelector} >> nth=0` : passwordSelector
+          const next = [renders(secret), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          const where = { within: form.identifierWithin, instead: passwordSelector }
+          const where = { within: form.identifierWithin, instead: secret }
+          const untilMs = Date.now() + deps.timeoutMs
           const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
           if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
           else formChanged = true
+          // The field may still move in, or do so again: the time of this step is its time too.
+          if ((await page.locator(secret).count()) > 0)
+            await firstReached(page, next, Math.max(1, untilMs - Date.now()))
         }
       }
 
@@ -560,8 +569,9 @@ export async function browserLoginStrategy(
     await page
       .waitForLoadState?.('networkidle', { timeout: 5_000 })
       .catch(reportCustodyFailure('page_settle'))
-    // The code field may show a moment after the password page went away.
-    await firstReached(page, [renders(OTP_INPUT)], 500)
+    // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
+    if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
+      await firstReached(page, [renders(OTP_INPUT)], 500)
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {

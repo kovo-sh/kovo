@@ -17,7 +17,7 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
 import { onceAborted } from './provider-session.ts'
 import { actOn, clearPath, CoveredFormError, type ClickCover } from './sign-in-cover.ts'
-import { firstReached, type StepWait } from './sign-in-fields.ts'
+import { firstReached, isShown, OTP_INPUT, type StepWait } from './sign-in-fields.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -25,9 +25,6 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 const POLL_MS = 50
-
-const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
-  (await page.locator(selector).filter({ visible: true }).count()) > 0
 
 /** What kept the press of the step under way from its control. */
 export interface SubmitCovering {
@@ -56,7 +53,7 @@ interface PressedForm {
   readonly shown: (text: string) => string
 }
 
-/** `went_on`: the page left the form, or showed what comes next, while its button was off. Nothing was pressed. */
+/** `went_on`: the page left the form, or showed what comes next, before Kovo pressed anything. */
 type PreparedSubmit =
   | {
       readonly kind: 'press'
@@ -65,6 +62,8 @@ type PreparedSubmit =
       readonly press: (submitting: SignInStepHandle) => Promise<void>
     }
   | { readonly kind: 'went_on' }
+
+type Quiet = Pick<SignInPageActivity, 'quiet'>
 
 type NotSent =
   | { readonly kind: 'button_off' }
@@ -104,6 +103,36 @@ export class FormNotSentError extends PersonaAuthError {
 }
 
 /**
+ * The form left before Kovo pressed anything, and the page does not show yet what comes next. Wait for that, or for the form to
+ * come back, while the page may still show it: it holds the field `instead` out of sight, it is still asking for something, or
+ * nothing took the form's place. A page that shows something else instead and is silent went on without it.
+ */
+async function formOrNextStep(
+  page: AuthBrowserPage,
+  look: () => Promise<FilledForm>,
+  { instead, activity }: { readonly instead: string; readonly activity: Quiet },
+  texts: readonly string[],
+  untilMs: number,
+): Promise<FilledForm> {
+  const left = (): number => Math.max(1, untilMs - Date.now())
+  const over = new AbortController()
+  const next = [instead, OTP_INPUT].map(selector => ({ selector, state: 'visible' as const }))
+  void firstReached(page, next, left()).then(() => over.abort())
+  for (;;) {
+    await activity.quiet(over.signal, left())
+    // A page that is just going elsewhere cannot be read.
+    const form = await look().catch(reportCustodyFailure('page_settle'))
+    if (form?.kind === 'shown') return form
+    const waits =
+      form === undefined ||
+      !form.texts.some(text => !texts.includes(text)) ||
+      (await page.locator(instead).count()) > 0
+    if (over.signal.aborted || !waits || Date.now() >= untilMs)
+      return form ?? { kind: 'gone', texts }
+  }
+}
+
+/**
  * The one actionable submit control to click; with none (or several) Enter in the field just filled. A button that is off is
  * waited for as long as the step lasts, unless the form shows something else that it may be waiting for.
  * `within`: the selector of the one form whose control counts; a control's own selector must not ask for a form in it.
@@ -122,28 +151,39 @@ export async function prepareSubmit(
     readonly typeAgain: (() => Promise<void>) | null
     /** Kovo opened the form with a press: Escape would close it again. */
     readonly formPressedOpen: boolean
+    readonly activity: Quiet
     readonly covering: SubmitCovering
     /** A text of the page as Kovo may show it. */
     readonly shown: (text: string) => string
   },
 ): Promise<PreparedSubmit> {
   const { within, step, persona, timeoutMs, instead, typeAgain } = submit
-  const { formPressedOpen, covering, shown } = submit
+  const { formPressedOpen, activity, covering, shown } = submit
   const startedMs = Date.now()
-  let form = await filled.evaluateAll(describeFilledForm)
+  const look = () => filled.evaluateAll(describeFilledForm)
+  let form = await look()
+  let texts = form.kind === 'shown' ? form.texts : []
+  /** The form as it is now, with what was typed: one that left may come back, and one drawn anew is empty. */
+  const settle = async (): Promise<void> => {
+    if (form.kind === 'gone' && instead !== null)
+      form = await formOrNextStep(p, look, { instead, activity }, texts, startedMs + timeoutMs)
+    if (form.kind === 'shown' && !form.kept && typeAgain !== null) {
+      await typeAgain()
+      form = await look()
+    }
+    if (form.kind === 'shown') ({ texts } = form)
+  }
+  await settle()
   while (form.kind === 'shown' && form.off?.lacks === null && Date.now() - startedMs < timeoutMs) {
     await p.waitForTimeout(POLL_MS)
     if (instead !== null && (await isShown(p, instead))) return { kind: 'went_on' }
-    form = await filled.evaluateAll(describeFilledForm)
+    form = await look()
+    await settle()
     if (form.kind === 'gone') return { kind: 'went_on' }
-    if (form.kept || typeAgain === null) continue
-    await typeAgain()
-    form = await filled.evaluateAll(describeFilledForm)
   }
   // The page may have shown its password field and switched the button on since `instead` was looked for.
-  if (instead !== null && form.kind === 'shown' && form.wantsPassword) return { kind: 'went_on' }
+  if (instead !== null && (form.kind === 'gone' || form.wantsPassword)) return { kind: 'went_on' }
   const off = form.kind === 'shown' ? form.off : null
-  const texts = form.kind === 'shown' ? form.texts : []
   covering.spentMs = Date.now() - startedMs
   const untilMs = Date.now() + 5_000
   const controls = (await submitControlsOf(filled)).map(control =>
@@ -185,6 +225,8 @@ export async function prepareSubmit(
       })
       covering.cover = null
     }
+    // It may have come while Kovo went for the control: the step then goes on with it, and no form leaves with an empty one.
+    if (instead !== null && (await isShown(p, instead))) return
     covering.pressed = {
       ...{ filled, url: p.url(), texts, cover: covering.cover, off: off !== null },
       ...{ times: 'once', typeAgain, shown },
