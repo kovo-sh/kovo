@@ -8,7 +8,7 @@ nextLabel: What Kovo puts on your computer
 nextHref: ./setup-your-computer.html
 ---
 
-<div class="admonition warn">These pages are for Kovo 0.0.7 and later. That version is not released yet: with 0.0.6, the steps are different.</div>
+<div class="admonition warn">These pages are for Kovo 0.0.7, which is not out yet. Until then, the install commands here bring its newest test version from GitHub. With Kovo 0.0.6, the steps are different.</div>
 
 Kovo looks for security problems in a web app that you own. It runs on your computer and tests a private copy of the app.
 Your coding agent does most of the setup, and you answer a few questions.
@@ -73,13 +73,13 @@ You can also do it in a terminal. First install the `kovo` command as your norma
 macOS or Linux:
 
 ```sh
-curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup
+{{INSTALL_SH}}
 ```
 
 Windows (PowerShell):
 
 ```powershell
-$env:KOVO_INSTALL_NO_SETUP='1'; irm https://kovo.sh/install.ps1 | iex
+{{INSTALL_PS1}}
 ```
 
 Then open a new terminal in the folder of your app and start the setup:
@@ -88,13 +88,12 @@ Then open a new terminal in the folder of your app and start the setup:
 kovo setup
 ```
 
-If you already have Node.js {{NEEDS_NODE}} or newer, one line does both. Run it in the folder of your app:
+If you already have Node.js {{NEEDS_NODE}} or newer, one line does both. In PowerShell, type `npx.cmd` instead
+of `npx`. Run it in the folder of your app. This way works from Kovo 0.0.7 on, which is not out yet.
 
 ```sh
 npx @kovo-sh/cli setup
 ```
-
-In PowerShell, type `npx.cmd` instead of `npx`.
 
 Setup asks its questions in the terminal. If it stops, run `kovo setup` again: it goes on where it was.
 

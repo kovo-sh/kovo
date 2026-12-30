@@ -139,7 +139,8 @@ export async function readSelectMany(
     const read = await query(chunk.query, 'select', signal)
     for (const [at, r] of parseTagged(read, chunk.items, shape.cellKeys, 'select').entries()) {
       const { spec, of } = chunk.items[at]!
-      out[of]!.push(...fitRows(r, spec))
+      // One by one: a table may have more rows than one call takes arguments.
+      for (const row of fitRows(r, spec)) out[of]!.push(row)
     }
   }
   return out

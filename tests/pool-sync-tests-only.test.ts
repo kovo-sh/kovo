@@ -40,9 +40,11 @@ const SECRET =
 
 /** One file per command: parallel ssh calls appending to a shared log would tear each other's records. */
 const SSH_SHIM = `#!/usr/bin/env bash
+WIRE_DIR='@WIRE_DIR@'; REMOTE_HOME='@REMOTE_HOME@'
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 shift; host="$1"; shift
 [[ $# -eq 0 ]] && exit 0 # ControlMaster -O exit
+env | cut -d= -f1 >>"$WIRE_DIR.env-$([[ "$host" == mac-* ]] && echo mac || echo other)"
 printf '%s\\t%s' "$host" "$*" >"$(mktemp "$WIRE_DIR/XXXXXXXXXX")"
 if [[ "$host" != mac-* ]]; then
   cat >/dev/null
@@ -53,6 +55,7 @@ fi
 exec env -i HOME="$REMOTE_HOME" PATH=/usr/bin:/bin sh -c "$*"
 `
 const SCP_SHIM = `#!/usr/bin/env bash
+WIRE_DIR='@WIRE_DIR@'
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 printf '%s\\t%s' "\${3%%:*}" "scp $(head -c 15 "$2") \${3#*:}" >"$(mktemp "$WIRE_DIR/XXXXXXXXXX")"
 cp "$2" "\${3#*:}"
@@ -80,21 +83,22 @@ function fixture(t: TestContext, nodes: object[]) {
   ) as [string, string, string, string]
   for (const d of [bin, macBin, mac, join(local, 'worker')]) mkdirSync(d, { recursive: true })
   const exe = (p: string, text: string) => writeFileSync(p, text, { mode: 0o755 })
-  exe(join(bin, 'ssh'), SSH_SHIM)
-  exe(join(bin, 'scp'), SCP_SHIM)
+  const wireDir = join(root, 'wire')
+  mkdirSync(wireDir)
+  // Written into the shims: ssh to a test machine starts without the coordinator's variables.
+  const placed = (shim: string) =>
+    shim.replaceAll('@WIRE_DIR@', wireDir).replaceAll('@REMOTE_HOME@', mac)
+  exe(join(bin, 'ssh'), placed(SSH_SHIM))
+  exe(join(bin, 'scp'), placed(SCP_SHIM))
   exe(join(macBin, 'npm'), NPM_STUB)
   symlinkSync(process.execPath, join(macBin, 'node'))
   writeFileSync(join(mac, '.bash_profile'), `export PATH="${macBin}:$PATH"\n`)
 
-  const wireDir = join(root, 'wire')
-  mkdirSync(wireDir)
   const env = hermeticHostEnv(root, {
     KOVO_SSH_BIN: join(bin, 'ssh'),
     KOVO_SCP_BIN: join(bin, 'scp'),
     KOVO_SYNC_REPO: local,
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local' }, ...nodes] }),
-    REMOTE_HOME: mac,
-    WIRE_DIR: wireDir,
   })
   const git = (cwd: string, ...args: string[]) => {
     const r = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
@@ -234,7 +238,14 @@ test('no command or file names a secret, whatever the flags; their absence is no
   const files = sent.filter(c => c.startsWith('scp '))
   assert.equal(files.length, 1)
   assert.match(files[0] ?? '', /^scp # v\d git bundle/)
-  for (const c of sent.filter(x => !x.startsWith('scp '))) assert.match(c, /^exec bash -lc /)
+  for (const c of sent.filter(x => !x.startsWith('scp ')))
+    assert.match(c, /^exec nice -n 19 bash -lc /)
+  // Nor does the ssh process hold a variable it could send along (a user's `SendEnv`).
+  const held = (who: string) =>
+    new Set(readFileSync(join(f.root, `wire.env-${who}`), 'utf8').split('\n'))
+  assert.ok(held('other').has('KOVO_COMPUTE_POOL'))
+  for (const name of held('mac'))
+    if (name) assert.match(name, /^(PATH|HOME|USER|LOGNAME|SSH_AUTH_SOCK|PWD|SHLVL|_)$/)
   // Positive control: the same run did offer them to the ordinary node.
   const linux = f.wire(LINUX.name).join('\n')
   for (const word of [/guardian-data/, /anthropic-cyber/, /compute-pool/, /docker/])
@@ -286,5 +297,5 @@ test('another node gets the same commands with and without a test machine in the
   const sorted = (f: typeof alone) => f.wire(LINUX.name).sort()
   assert.ok(sorted(alone).length > 5)
   assert.deepEqual(sorted(beside), sorted(alone))
-  for (const c of sorted(alone)) assert.doesNotMatch(c, /^exec bash -lc /)
+  for (const c of sorted(alone)) assert.doesNotMatch(c, /^exec nice/)
 })

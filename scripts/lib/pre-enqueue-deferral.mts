@@ -68,11 +68,13 @@ export function preEnqueueDeferral(r: PreEnqueueResult): string | null {
     : null
 }
 
+/** `testsOnly`: files of the check passed only on a tests-only machine, whose word is no proof for a landing. */
+type Backing = { readonly testsOnly?: true }
 /** One check's verdict on one branch head (a ledger row). */
 export type PreEnqueueVerdict =
-  | { readonly kind: 'passed' }
+  | ({ readonly kind: 'passed' } & Backing)
   /** `failedFiles`: the check's failing files (`PreEnqueueFailure.failedFiles`; a recovered flake must match them). */
-  | {
+  | ({
       readonly kind: 'failed'
       readonly reason: string
       readonly failedFiles: readonly string[]
@@ -82,7 +84,7 @@ export type PreEnqueueVerdict =
       readonly firstError?: string
       /** The check's output tail (`PreEnqueueFailure.detail`), secrets masked. Absent on old rows. */
       readonly detail?: string
-    }
+    } & Backing)
   | { readonly kind: 'inconclusive'; readonly diagnostic: string }
 
 /** A failed check's facts, as the repair brief of a refused head lists them (merge-train-orphan-brief.mts). */
@@ -90,7 +92,8 @@ export type PreEnqueueFailedVerdict = Extract<PreEnqueueVerdict, { kind: 'failed
 
 /** The pre-enqueue fact a queue ticket carries (`preEnqueue`): its head's latest check. */
 export type PreEnqueueFact =
-  | { readonly kind: 'verified' }
+  /** It orders and groups tickets; only a proof without `testsOnly` may stand in for a gate (merge-train-force-land.mts). */
+  | ({ readonly kind: 'verified' } & Backing)
   /** The check reached no verdict (deferred to the merge gate): the ticket gates solo. */
   | { readonly kind: 'unverified'; readonly diagnostic: string }
   /** No check recorded for this head (`--skip-check`, a disabled check, discovery, a ticket written before). */
@@ -150,16 +153,27 @@ const UNREADABLE_LINE = 'PRE_ENQUEUE_VERDICT_UNREADABLE'
 const FAIL_REFUSAL = 'ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL'
 const READ_ERROR_REFUSAL = 'ENQUEUE_REFUSED_PRE_ENQUEUE_UNREADABLE'
 
+const backing = (testsOnly: unknown): Backing => (testsOnly ? { testsOnly: true } : {})
+
 /** The verdict a result carries; null for a plain skip (`disabled`, `no-changes`, `no-branch`): no check ran. */
 export function preEnqueueVerdictOf(r: PreEnqueueResult): PreEnqueueVerdict | null {
+  const by = backing(r.testsOnlyPassed?.length)
   if (!r.ok) {
     const { reason, failedFiles, log } = r
     const [firstError, detail] = [redact(r.firstError), redact(r.detail)]
-    return { kind: 'failed', reason, failedFiles, ...(log ? { log } : {}), firstError, detail }
+    return {
+      kind: 'failed',
+      reason,
+      failedFiles,
+      ...(log ? { log } : {}),
+      firstError,
+      detail,
+      ...by,
+    }
   }
   const diagnostic = preEnqueueDeferral(r)
   if (diagnostic !== null) return { kind: 'inconclusive', diagnostic }
-  return r.skipped ? null : { kind: 'passed' }
+  return r.skipped ? null : { kind: 'passed', ...by }
 }
 
 const rowPath = (queueDir: string, branch: string, sha: string) =>
@@ -221,8 +235,9 @@ function parseVerdict(v: unknown): PreEnqueueVerdict {
     firstError?: unknown
     detail?: unknown
     diagnostic?: unknown
+    testsOnly?: unknown
   }
-  if (o.kind === 'passed') return { kind: 'passed' }
+  if (o.kind === 'passed') return { kind: 'passed', ...backing(o.testsOnly) }
   const files = o.failedFiles
   const isFiles = Array.isArray(files) && files.every(f => typeof f === 'string')
   if (o.kind === 'failed' && typeof o.reason === 'string' && isFiles)
@@ -231,6 +246,7 @@ function parseVerdict(v: unknown): PreEnqueueVerdict {
       ...(typeof o.log === 'string' ? { log: o.log } : {}),
       ...(typeof o.firstError === 'string' ? { firstError: o.firstError } : {}),
       ...(typeof o.detail === 'string' ? { detail: o.detail } : {}),
+      ...backing(o.testsOnly),
     }
   if (o.kind === 'inconclusive' && typeof o.diagnostic === 'string')
     return { kind: 'inconclusive', diagnostic: o.diagnostic }
@@ -373,7 +389,8 @@ export function recordFlakeRecheckOutcome(
   if (cur.kind === 'not-ledgered') return cur
   // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
   // replaces exactly the FAIL it re-examined.
-  writeRow(queueDir, { ...cur.row, at: now().toISOString(), verdict: final })
+  const kept = final.kind === 'passed' ? { ...final, ...backing(cur.verdict.testsOnly) } : final
+  writeRow(queueDir, { ...cur.row, at: now().toISOString(), verdict: kept })
   return { kind: 'ledgered' }
 }
 
@@ -529,7 +546,7 @@ const anchorText = (m: MainAnchor) => (m.kind === 'main' ? m.sha.slice(0, 12) : 
 function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
   switch (latest.kind) {
     case 'passed':
-      return { kind: 'verified' }
+      return { kind: 'verified', ...backing(latest.testsOnly) }
     case 'inconclusive':
       return { kind: 'unverified', diagnostic: latest.diagnostic }
     case 'failed': // a failed head is refused before any fact is read

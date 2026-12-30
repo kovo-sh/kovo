@@ -5,7 +5,7 @@
  * run), and custody is exact ledger membership. A broker-minted token therefore clears the causal kernel's 128-bit
  * host-canary bar through `kernel.evaluateCausalProof` (`adaptOobCustody`), while the Row-12 clean twins stay
  * `confirmed: false`: a 96-bit truncated token, a stored webhook trigger without the Tier-A listener address-class
- * attestation, a missing benign control twin, and a sandboxed opaque-origin frame (`adaptBrowserExec`).
+ * attestation, a missing benign control twin, and a sandboxed opaque-origin frame (`adaptBrowserNavigationExec`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -17,12 +17,9 @@ import {
 } from '../src/server/boundary/transport/canary-broker-callback.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
-  adaptBrowserExec,
-  type BrowserExecEvidence,
-} from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
-import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
-import { evaluateCausalProof, type CausalProofSpec } from '../src/server/kernel/causal/evaluator.ts'
+  adaptBrowserNavigationExec,
+  type BrowserNavigationExecEvidence,
+} from '../src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -37,9 +34,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
-import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE, withSidPersona } from './helpers/browser-sink-custody.ts'
 
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4
@@ -365,13 +361,8 @@ const jsonRes = (status: number, body: unknown) => ({
   responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify(body),
 })
-/** A 129-code-point binary host mint: exactly the 128-bit typed-delta entropy bar. */
+/** The note's stored value beside the sink nonce. */
 const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
-const MINTS: readonly HostDeltaMint[] = [
-  { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
-]
-const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
-const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
 const NOTE = '/api/notes/n-1'
 const getNote = (who: string, code: string): Raw => ({
   method: 'GET',
@@ -407,7 +398,6 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       responseHeaders: { 'content-type': 'text/html' },
       responseBody: '<!doctype html><title>note</title>',
     },
-    patchNote('peer', 403),
     patchNote('attacker', 200),
     getNote('owner', MINT),
     {
@@ -419,10 +409,7 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       responseBody: '<!doctype html><title>note</title>',
     },
   ].map((r, i) => ({ origin: APP, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
-  // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody); appended last, so arms 0-6 hold.
-  const facts = buildEvidenceFactGraph({
-    exchanges: withPeerSelfSuccess(exchanges, ['ex-4']),
-  }).exchanges
+  const facts = buildEvidenceFactGraph({ exchanges: exchanges.map(withSidPersona) }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
   const arms = facts.map(f => {
@@ -430,64 +417,40 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
     assert.ok(a)
     return a
   })
-  const sink = {
-    kind: 'typed_state_delta',
-    entityOrigin: { kind: 'served_create' },
-    create: arms[0]!,
-    entityPath: ENTITY,
-    fieldPath: FIELD,
-    hostMints: MINTS,
-    rounds: [{ mintId: 'm-1', baseline: arms[1]!, write: arms[4]!, readback: arms[5]! }],
-    otherWrites: [],
-  } as const
-  const spec: CausalProofSpec<'cross_tenant'> = {
-    claim: { dimension: 'cross_tenant', probe: arms[4]! },
-    control: { kind: 'peer_denied', ctrl: arms[3]!, tenancy: 'cross_tenant' },
-    entitlement: {
-      kind: 'victim_tenancy',
-      victim: arms[0]!,
-      tenancy: 'cross_tenant',
-      canaryCustody: { kind: 'owner_canary_veto' },
-    },
-    effect: sink,
-    premises: [],
+  const custody = browserSinkCustody(APP, '/notes/n-1', { frameLoad: 'ex-6', twinLoad: 'ex-3' })
+  const sandboxed = {
+    tuples: [{ frameUrl: 'about:srcdoc', runtimeOrigin: 'null' }],
+    omitted: 0,
   }
-  const e: BrowserExecEvidence<'cross_tenant'> = {
+  const e: BrowserNavigationExecEvidence = {
     family: 'browser_exec',
-    boundary: { claim: spec.claim, control: spec.control, entitlement: spec.entitlement },
-    sink,
-    frame:
+    probe: arms[5]!,
+    controlTwin: arms[2]!,
+    delivery: { kind: 'stored_write', write: arms[3]! },
+    sinkCustody:
       frame === 'app_origin'
-        ? { kind: 'app_origin_frame', frameLoad: arms[6]! }
-        : { kind: 'opaque_origin_frame' },
-    nonce: {
-      kind: 'settled_prior',
-      executedMintId: 'm-1',
-      runtimeOrigin: APP,
-      cleanTwin: { kind: 'silent', frameLoad: 'ex-3' },
-    },
-    sinkCustody: browserSinkCustody(APP, '/notes/n-1', { frameLoad: 'ex-7', twinLoad: 'ex-3' }),
+        ? custody
+        : { ...custody, probe: { ...custody.probe, executingContexts: sandboxed } },
     premises: [],
   }
-  return { p, spec, e }
+  return { p, e }
 }
 
-describe('browser_exec Row-12 twin through adaptBrowserExec', () => {
-  test('TP: the victim app-origin frame executes the probe mint (the evaluator discharge)', () => {
-    const { p, spec, e } = browserEvidence('app_origin')
-    const r = adaptBrowserExec(e, p)
+describe('browser_exec Row-12 twin through adaptBrowserNavigationExec', () => {
+  test('TP: the victim app-origin frame executes the stored sink nonce', () => {
+    const { p, e } = browserEvidence('app_origin')
+    const r = adaptBrowserNavigationExec(e, p)
     assert.ok(r.ok, JSON.stringify(r))
-    assert.deepEqual(r, evaluateCausalProof(spec, p))
   })
 
   test('FP: a sandboxed opaque-origin frame reaches no principal origin and never confirms', () => {
     const { p, e } = browserEvidence('opaque_origin')
-    const r = adaptBrowserExec(e, p)
+    const r = adaptBrowserNavigationExec(e, p)
     assert.equal(r.ok, false)
     assert.ok(!r.ok)
     assert.equal(r.confirmed, false)
     assert.equal(r.rejectCode, 'causal_effect_unwitnessed')
-    assert.ok('kind' in r.unsat && r.unsat.kind === 'adapter')
-    assert.equal(r.unsat.reason, 'frame_origin_opaque')
+    assert.ok('reason' in r.unsat)
+    assert.equal(r.unsat.reason, 'executing_context_origin_mismatch')
   })
 })

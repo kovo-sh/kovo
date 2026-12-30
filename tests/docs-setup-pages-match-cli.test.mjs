@@ -103,19 +103,33 @@ test('the limits on the Setup pages are those of the CLI and its guide', () => {
   }
 })
 
-test('the install lines use the addresses the installers give for themselves', () => {
-  for (const page of ['setup.html', 'setup-everyday.html']) {
-    const text = textOf(page)
-    for (const [file, line] of [
-      ['install/install.sh', 'curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup'],
-      ['install/install.ps1', 'irm https://kovo.sh/install.ps1 | iex'],
-    ]) {
-      assert.ok(read(file).includes(line), `${file}: ${line}`)
-      assert.ok(text.includes(line), `${page}: ${line}`)
-    }
-    assert.ok(text.includes("$env:KOVO_INSTALL_NO_SETUP='1'"), page)
+test('the install lines are those of the page for coding agents, with options the installers know', () => {
+  const start = read('docs/llms-install.md')
+  const address = name => {
+    const found = [...start.matchAll(/https:\/\/\S+\/install\.(?:sh|ps1)/g)].map(match => match[0])
+    const [one, ...more] = found.filter(url => url.endsWith(`/${name}`))
+    assert.ok(one && more.length === 0, `docs/llms-install.md: one address of ${name}`)
+    return one
   }
+  const ref = /\| KOVO_INSTALL_REF=(\S+) sh /.exec(start)?.[1]
+  const sh = `curl -fsSL ${address('install.sh')} | ${ref ? `KOVO_INSTALL_REF=${ref} ` : ''}sh -s -- --no-setup`
+  const ps1 = `$env:KOVO_INSTALL_NO_SETUP='1'; ${ref ? `$env:KOVO_INSTALL_REF='${ref}'; ` : ''}irm ${address('install.ps1')} | iex`
+  for (const page of ['setup.html', 'setup-everyday.html'])
+    for (const line of [sh, ps1]) assert.ok(textOf(page).includes(line), `${page}: ${line}`)
+  assert.ok(read('install/install.sh').includes('| sh -s -- --no-setup'))
+  assert.ok(read('install/install.sh').includes('KOVO_INSTALL_REF'))
   assert.ok(read('install/install.ps1').includes("KOVO_INSTALL_NO_SETUP -eq '1'"))
+  assert.ok(read('install/install.ps1').includes('$env:KOVO_INSTALL_REF'))
+  // While the installers take Kovo from a branch, npm's release has no `setup` yet, and the pages say so before each npx line.
+  const notOut = 'This way works from Kovo 0.0.7 on, which is not out yet.'
+  for (const page of PAGES) {
+    if (!ref) assert.ok(!textOf(page).includes('not out yet'), `${page}: still says "not out yet"`)
+    for (const block of docs.get(page).querySelectorAll('article pre')) {
+      if (!ref || !/^npx /m.test(block.textContent)) continue
+      const before = words(block.previousElementSibling.textContent)
+      assert.ok(before.endsWith(notOut), `${page}: ${block.textContent} after "${before}"`)
+    }
+  }
   const prompt = 'Install Kovo by following https://kovo.sh/llms-install.md'
   assert.ok(textOf('setup.html').includes(prompt))
   assert.ok(read('install/README.md').includes(prompt))

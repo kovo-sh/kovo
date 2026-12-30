@@ -51,6 +51,7 @@ import { sshConnectArgs } from './pool-remote-run.mts'
 import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
 import { reportSuiteCases, type SuiteCases } from './tests-only-failures.mts'
+import type { SshSession } from './tests-only-trust.mts'
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
     files: readonly string[],
@@ -312,9 +313,16 @@ const batchBody = (files: readonly string[] | null) =>
 /**
  * Production delivery: a LOCAL_SHARD_HOST shard's `<inbox>/<n>` is written in place (tmp + rename); any other
  * shard's through one side ssh to its host (`sshDeliverBatch`). Either way the shard never reads a partial batch.
+ * `session`: the closed ssh session of a tests-only node.
  */
-export const deliverGateBatch: DeliverBatch = async (shard, inbox, n, files) => {
-  if (shard.host !== LOCAL_SHARD_HOST) return sshDeliverBatch(shard, inbox, n, files)
+export const deliverGateBatch = async (
+  shard: BatchShard,
+  inbox: string,
+  n: number,
+  files: readonly string[] | null,
+  session: SshSession = { opts: [], env: process.env },
+): Promise<boolean> => {
+  if (shard.host !== LOCAL_SHARD_HOST) return sshDeliverBatch(shard, inbox, n, files, session)
   const dst = `${inbox}/${n}`
   try {
     writeFileSync(`${dst}.tmp`, batchBody(files), { mode: 0o600 })
@@ -335,19 +343,23 @@ async function sshDeliverBatch(
   inbox: string,
   n: number,
   files: readonly string[] | null,
+  session: SshSession,
 ): Promise<boolean> {
   const body = batchBody(files)
   const dst = `${inbox}/${n}`
   const script = `umask 077 && cat > '${dst}.tmp' && mv -f '${dst}.tmp' '${dst}'`
   const mux = sshMuxOpts(sharedSshMux())
-  const argv = [...mux, ...sshConnectArgs(DELIVERY_TIMEOUT_MS), '--', shard.host, script]
-  for (let attempt = 0; attempt < 2; attempt++) if (await sshOnce(argv, body)) return true
+  const opts = [...mux, ...session.opts, ...sshConnectArgs(DELIVERY_TIMEOUT_MS)]
+  const argv = [...opts, '--', shard.host, script]
+  for (let attempt = 0; attempt < 2; attempt++)
+    if (await sshOnce(argv, body, session.env)) return true
   return false
 }
 
-function sshOnce(argv: readonly string[], body: string): Promise<boolean> {
+function sshOnce(argv: readonly string[], body: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   return new Promise(resolveP => {
     const child = spawn(process.env.KOVO_SSH_BIN || 'ssh', argv, {
+      env,
       stdio: ['pipe', 'ignore', 'ignore'],
     })
     let timedOut = ''

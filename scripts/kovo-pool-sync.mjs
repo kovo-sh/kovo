@@ -653,10 +653,12 @@ export async function poolSync(opts, deps = {}) {
     tmpRoot,
     connectSec,
     lockDir: stateDir(env),
-    ssh: (node, script, { input, keepalive = false } = {}) =>
-      run(sshBin, [...sshBase, ...(keepalive ? SSH_KEEPALIVE_OPTS : []), '--', node.host, script], {
-        input,
-      }),
+    sshEnv: env,
+    // `session`: the closed ssh session of a tests-only node (lib/tests-only-trust.mts).
+    ssh: (node, script, { input, keepalive = false, session = { opts: [], env } } = {}) => {
+      const opts = [...sshBase, ...session.opts, ...(keepalive ? SSH_KEEPALIVE_OPTS : [])]
+      return run(sshBin, [...opts, '--', node.host, script], { input, env: session.env })
+    },
   }
   let results
   try {

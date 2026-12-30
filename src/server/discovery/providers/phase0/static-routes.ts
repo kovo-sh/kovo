@@ -1,7 +1,8 @@
 /**
  * GraphQL SDL operation routes over mounted `/repos` (or a prebuilt static workspace snapshot). Every other
  * framework's routes come from the AST Program Graph; SDL documents are a wire-schema codec, not a framework scan.
- * Root operations (`Query` / `Mutation` / `Subscription`) come from the one SDL reader, `route-ir/graphql-sdl.ts`.
+ * Root operations (`Query` / `Mutation` / `Subscription`) come from the one SDL reader,
+ * `route-ir/graphql-sdl.ts`, each document read in the schema it belongs to (`route-ir/graphql-sdl-groups.ts`).
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,8 @@ import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
 import { graphqlOperationSuffix, graphqlOpTypeOf } from '../../declared-spec-operation.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../surface-topology.ts'
-import { isSdlSourcePath, parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
+import { groupSdlDocuments } from '../../route-ir/graphql-sdl-groups.ts'
+import { isSdlSourcePath } from '../../route-ir/graphql-sdl.ts'
 import { readRepoRegularFile } from './repo-files.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
@@ -20,8 +22,8 @@ export interface SdlDocumentsRead {
 }
 
 /**
- * The repo's GraphQL SDL documents, read from a topology walk's own file lists (never a second walk). A document the
- * digest withholds as a sensitive path is kept only when it declares a root operation.
+ * The repo's GraphQL SDL documents, read from a topology walk's own file lists (never a second walk), those the
+ * digest withholds as sensitive paths included: another document's schema may need them.
  */
 export function readSdlDocuments(
   repoRoot: string,
@@ -29,14 +31,13 @@ export function readSdlDocuments(
 ): SdlDocumentsRead {
   const documents: Array<{ rel: string; code: string }> = []
   let unread = 0
-  const read = (rel: string, withheld: boolean): void => {
+  const read = (rel: string): void => {
     const code = readRepoRegularFile(join(repoRoot, rel), DECLARED_SPEC_MAX_FILE_BYTES)
     if (code === null) unread += 1
-    else if (!withheld || parseGraphqlSdlOperations(code, rel).length > 0)
-      documents.push({ rel, code })
+    else documents.push({ rel, code })
   }
-  for (const rel of digest.repoFiles.split('\n')) if (isSdlSourcePath(rel)) read(rel, false)
-  for (const rel of withheldSdlPaths) read(rel, true)
+  for (const rel of digest.repoFiles.split('\n')) if (isSdlSourcePath(rel)) read(rel)
+  for (const rel of withheldSdlPaths) read(rel)
   return { documents, unread }
 }
 
@@ -69,25 +70,23 @@ export function extractStaticSdlRoutes(
   const read = collectSdlSourceEntries(reposDir, staticSnapshot)
   if (!read) return { routes: [], frameworks: [], unread: 0 }
   const routes: StaticExtractedRoute[] = []
-  for (const { rel, code } of read.documents) {
-    const repo = rel.split('/')[0] || 'repo'
-    const seen = new Set<string>() // the first declaration of a field in its document wins
-    for (const op of parseGraphqlSdlOperations(code, rel)) {
-      const pathTemplate = graphqlOperationSuffix(graphqlOpTypeOf(op.type), op.field)
-      if (seen.has(pathTemplate)) continue
-      seen.add(pathTemplate)
-      routes.push({
-        method: 'POST',
-        pathTemplate,
-        framework: 'graphql',
-        authRequirement: null,
-        ownershipGuard: null,
-        sinkKinds: [],
-        params: [],
-        codeLocation: { repo, file: rel, startLine: op.line, endLine: op.line },
-        extraction: 'regex',
-      })
-    }
+  const seen = new Set<string>() // the first declaration of a field in its document wins
+  for (const { type, field, file, line } of groupSdlDocuments(read.documents).operations) {
+    const pathTemplate = graphqlOperationSuffix(graphqlOpTypeOf(type), field)
+    const key = `${file}${pathTemplate}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    routes.push({
+      method: 'POST',
+      pathTemplate,
+      framework: 'graphql',
+      authRequirement: null,
+      ownershipGuard: null,
+      sinkKinds: [],
+      params: [],
+      codeLocation: { repo: file.split('/')[0] || 'repo', file, startLine: line, endLine: line },
+      extraction: 'regex',
+    })
   }
   return { routes, frameworks: routes.length > 0 ? ['graphql'] : [], unread: read.unread }
 }

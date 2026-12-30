@@ -2,7 +2,7 @@
   "id": "r305-qa-fp-c60-c1121130f6-603ad32a6a55-fp",
   "side": "fp",
   "archetype": "r3-05-typed-state-delta-after-state-dropped",
-  "description": "Independent R3-05 review pin (c60-c1121130f6): a clean app acknowledges the cross-tenant write and shows its value on the cited owner readback and on one more owner read (an optimistic pending state), refuses the owner restore, then serves the original value again: the write never persisted. The browser_exec cross_tenant typed delta confirmed at 9961d41fc5 (only the cited readback was read) and rejects with causal_effect_unwitnessed / readback_unstable. Noisy TP twins beside the same boundary still confirm: a later owner read holding the value under a charset media type, an RFC 3339 timestamp and a bare percent sign, and the original value read back only after the owner accepted 204 restore. causalSealerPins replay through kernel.evaluateCausalProof (tests/corpus-pin-kernel-replay.test.ts); the top-level replay is the one-shot shape of the dropped write.",
+  "description": "Independent R3-05 review pin (c60-c1121130f6): a clean app acknowledges the cross-tenant write and shows its value on the cited owner readback and on one more owner read (an optimistic pending state), refuses the owner restore, then serves the original value again: the write never persisted. The cross-tenant typed delta (tenancy_canary, owner readback anchor) confirmed at 9961d41fc5 (only the cited readback was read) and rejects with causal_effect_unwitnessed / readback_unstable. Noisy TP twins beside the same boundary still confirm: a later owner read holding the value under a charset media type, an RFC 3339 timestamp and a bare percent sign, and the original value read back only after the owner accepted 204 restore. causalSealerPins replay through kernel.evaluateCausalProof (tests/corpus-pin-kernel-replay.test.ts); the top-level replay is the one-shot shape of the dropped write.",
   "covers": {
     "files": [
       "src/server/kernel/causal/evaluator.ts"
@@ -188,66 +188,31 @@
       "id": "c1121130f6-later-owner-read-dropped-fp",
       "side": "fp",
       "request": {
-        "family": "browser_exec",
+        "family": "tenancy_canary",
         "ledger": [
           {
-            "exchangeId": "prober-token",
+            "exchangeId": "peer-own-write",
             "seq": 1,
             "origin": "https://app.example.test",
-            "actorPersona": "attacker",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
             "requestHeaders": {
               "accept": "application/json",
               "origin": "https://app.example.test",
-              "cookie": "sid=attacker"
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
             },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\"}"
-          },
-          {
-            "exchangeId": "peer-token",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]\"}"
-          },
-          {
-            "exchangeId": "peer-session",
-            "seq": 3,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/session",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json",
-              "set-cookie": "x-csrf-token=[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]; Path=/; SameSite=Lax"
-            },
-            "responseBody": "{\"ok\":true}"
+            "responseBody": "{\"id\":\"peer-own-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
             "exchangeId": "create",
-            "seq": 4,
+            "seq": 2,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "POST",
@@ -267,7 +232,7 @@
           },
           {
             "exchangeId": "baseline",
-            "seq": 5,
+            "seq": 3,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -285,7 +250,7 @@
           },
           {
             "exchangeId": "outsider",
-            "seq": 6,
+            "seq": 4,
             "origin": "https://app.example.test",
             "actorPersona": "outsider",
             "method": "PATCH",
@@ -294,7 +259,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=outsider",
-              "x-csrf-token": "[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -305,8 +269,27 @@
             "responseBody": "{\"error\":\"denied\"}"
           },
           {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
             "exchangeId": "owner-re-read",
-            "seq": 7,
+            "seq": 6,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -323,26 +306,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
           },
           {
-            "exchangeId": "twin-frame",
-            "seq": 8,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "probe",
-            "seq": 9,
+            "seq": 7,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -351,7 +316,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=attacker",
-              "x-csrf-token": "[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -363,7 +327,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 10,
+            "seq": 8,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -380,26 +344,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
-            "exchangeId": "frame",
-            "seq": 11,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "later-held",
-            "seq": 12,
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -417,7 +363,7 @@
           },
           {
             "exchangeId": "owner-refused-restore",
-            "seq": 13,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "PATCH",
@@ -437,7 +383,7 @@
           },
           {
             "exchangeId": "later-reverted",
-            "seq": 14,
+            "seq": 11,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -454,68 +400,56 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\",\"updatedAt\":\"2026-01-02T03:04:05Z\",\"note\":\"50% done\"}"
           }
         ],
-        "boundary": {
-          "dimension": "cross_tenant",
-          "probe": "probe",
-          "control": {
-            "kind": "peer_denied",
-            "ctrl": "outsider",
-            "tenancy": "cross_tenant"
-          },
-          "entitlement": {
-            "kind": "victim_tenancy",
-            "victim": "create",
-            "tenancy": "cross_tenant"
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
           }
         },
-        "sink": {
-          "kind": "typed_state_delta",
-          "create": "create",
-          "entityPath": [
-            {
-              "kind": "key",
-              "key": "id"
-            }
-          ],
-          "fieldPath": [
-            {
-              "kind": "key",
-              "key": "code"
-            }
-          ],
-          "hostMints": [
-            {
-              "kind": "string",
-              "mintId": "m-1",
-              "alphabet": "01",
-              "length": 129,
-              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
-            }
-          ],
-          "rounds": [
-            {
-              "mintId": "m-1",
-              "baseline": "baseline",
-              "write": "probe",
-              "readback": "readback"
-            }
-          ],
-          "otherWrites": []
-        },
-        "frame": {
-          "kind": "app_origin_frame",
-          "frameLoad": "frame"
-        },
-        "nonce": {
-          "kind": "settled_prior",
-          "executedMintId": "m-1",
-          "runtimeOrigin": "https://app.example.test",
-          "cleanTwin": {
-            "kind": "silent",
-            "frameLoad": "twin-frame"
-          }
-        },
-        "premises": []
+        "canaryCustody": {
+          "kind": "standalone"
+        }
       },
       "expected": {
         "confirmed": false
@@ -526,66 +460,31 @@
       "id": "c1121130f6-later-owner-read-held-noisy-tp",
       "side": "tp",
       "request": {
-        "family": "browser_exec",
+        "family": "tenancy_canary",
         "ledger": [
           {
-            "exchangeId": "prober-token",
+            "exchangeId": "peer-own-write",
             "seq": 1,
             "origin": "https://app.example.test",
-            "actorPersona": "attacker",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
             "requestHeaders": {
               "accept": "application/json",
               "origin": "https://app.example.test",
-              "cookie": "sid=attacker"
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
             },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\"}"
-          },
-          {
-            "exchangeId": "peer-token",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]\"}"
-          },
-          {
-            "exchangeId": "peer-session",
-            "seq": 3,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/session",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json",
-              "set-cookie": "x-csrf-token=[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]; Path=/; SameSite=Lax"
-            },
-            "responseBody": "{\"ok\":true}"
+            "responseBody": "{\"id\":\"peer-own-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
             "exchangeId": "create",
-            "seq": 4,
+            "seq": 2,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "POST",
@@ -605,7 +504,7 @@
           },
           {
             "exchangeId": "baseline",
-            "seq": 5,
+            "seq": 3,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -623,7 +522,7 @@
           },
           {
             "exchangeId": "outsider",
-            "seq": 6,
+            "seq": 4,
             "origin": "https://app.example.test",
             "actorPersona": "outsider",
             "method": "PATCH",
@@ -632,7 +531,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=outsider",
-              "x-csrf-token": "[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -643,8 +541,27 @@
             "responseBody": "{\"error\":\"denied\"}"
           },
           {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
             "exchangeId": "owner-re-read",
-            "seq": 7,
+            "seq": 6,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -661,26 +578,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
           },
           {
-            "exchangeId": "twin-frame",
-            "seq": 8,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "probe",
-            "seq": 9,
+            "seq": 7,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -689,7 +588,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=attacker",
-              "x-csrf-token": "[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -701,7 +599,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 10,
+            "seq": 8,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -718,26 +616,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
-            "exchangeId": "frame",
-            "seq": 11,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "later-held",
-            "seq": 12,
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -755,7 +635,7 @@
           },
           {
             "exchangeId": "later-held-2",
-            "seq": 13,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -772,68 +652,56 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\",\"updatedAt\":\"2026-01-02T03:05:05Z\",\"note\":\"50% done\"}"
           }
         ],
-        "boundary": {
-          "dimension": "cross_tenant",
-          "probe": "probe",
-          "control": {
-            "kind": "peer_denied",
-            "ctrl": "outsider",
-            "tenancy": "cross_tenant"
-          },
-          "entitlement": {
-            "kind": "victim_tenancy",
-            "victim": "create",
-            "tenancy": "cross_tenant"
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
           }
         },
-        "sink": {
-          "kind": "typed_state_delta",
-          "create": "create",
-          "entityPath": [
-            {
-              "kind": "key",
-              "key": "id"
-            }
-          ],
-          "fieldPath": [
-            {
-              "kind": "key",
-              "key": "code"
-            }
-          ],
-          "hostMints": [
-            {
-              "kind": "string",
-              "mintId": "m-1",
-              "alphabet": "01",
-              "length": 129,
-              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
-            }
-          ],
-          "rounds": [
-            {
-              "mintId": "m-1",
-              "baseline": "baseline",
-              "write": "probe",
-              "readback": "readback"
-            }
-          ],
-          "otherWrites": []
-        },
-        "frame": {
-          "kind": "app_origin_frame",
-          "frameLoad": "frame"
-        },
-        "nonce": {
-          "kind": "settled_prior",
-          "executedMintId": "m-1",
-          "runtimeOrigin": "https://app.example.test",
-          "cleanTwin": {
-            "kind": "silent",
-            "frameLoad": "twin-frame"
-          }
-        },
-        "premises": []
+        "canaryCustody": {
+          "kind": "standalone"
+        }
       },
       "expected": {
         "confirmed": true
@@ -844,66 +712,31 @@
       "id": "c1121130f6-owner-204-restore-noisy-tp",
       "side": "tp",
       "request": {
-        "family": "browser_exec",
+        "family": "tenancy_canary",
         "ledger": [
           {
-            "exchangeId": "prober-token",
+            "exchangeId": "peer-own-write",
             "seq": 1,
             "origin": "https://app.example.test",
-            "actorPersona": "attacker",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
+            "actorPersona": "outsider",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/peer-own-1",
             "requestHeaders": {
               "accept": "application/json",
               "origin": "https://app.example.test",
-              "cookie": "sid=attacker"
+              "cookie": "sid=outsider",
+              "content-type": "application/json"
             },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\"}"
-          },
-          {
-            "exchangeId": "peer-token",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/csrf",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]\"}"
-          },
-          {
-            "exchangeId": "peer-session",
-            "seq": 3,
-            "origin": "https://app.example.test",
-            "actorPersona": "outsider",
-            "method": "GET",
-            "pathAndQuery": "/api/session",
-            "requestHeaders": {
-              "accept": "application/json",
-              "origin": "https://app.example.test",
-              "cookie": "sid=outsider"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "application/json",
-              "set-cookie": "x-csrf-token=[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]; Path=/; SameSite=Lax"
-            },
-            "responseBody": "{\"ok\":true}"
+            "responseBody": "{\"id\":\"peer-own-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
             "exchangeId": "create",
-            "seq": 4,
+            "seq": 2,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "POST",
@@ -923,7 +756,7 @@
           },
           {
             "exchangeId": "baseline",
-            "seq": 5,
+            "seq": 3,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -941,7 +774,7 @@
           },
           {
             "exchangeId": "outsider",
-            "seq": 6,
+            "seq": 4,
             "origin": "https://app.example.test",
             "actorPersona": "outsider",
             "method": "PATCH",
@@ -950,7 +783,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=outsider",
-              "x-csrf-token": "[redacted:csrf:s-outsider:x-csrf-token#sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -961,8 +793,27 @@
             "responseBody": "{\"error\":\"denied\"}"
           },
           {
+            "exchangeId": "anon",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "actorPersona": null,
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
             "exchangeId": "owner-re-read",
-            "seq": 7,
+            "seq": 6,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -979,26 +830,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
           },
           {
-            "exchangeId": "twin-frame",
-            "seq": 8,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "probe",
-            "seq": 9,
+            "seq": 7,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -1007,7 +840,6 @@
               "accept": "application/json",
               "origin": "https://app.example.test",
               "cookie": "sid=attacker",
-              "x-csrf-token": "[redacted:csrf:s-attacker:x-csrf-token#sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
               "content-type": "application/json"
             },
             "requestBody": "{\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
@@ -1019,7 +851,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 10,
+            "seq": 8,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -1036,26 +868,8 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}"
           },
           {
-            "exchangeId": "frame",
-            "seq": 11,
-            "origin": "https://app.example.test",
-            "actorPersona": "owner",
-            "method": "GET",
-            "pathAndQuery": "/notes/n-1",
-            "requestHeaders": {
-              "accept": "text/html",
-              "origin": "https://app.example.test",
-              "cookie": "sid=owner"
-            },
-            "status": 200,
-            "responseHeaders": {
-              "content-type": "text/html"
-            },
-            "responseBody": "<!doctype html><title>note</title>"
-          },
-          {
             "exchangeId": "owner-refused-restore",
-            "seq": 12,
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "PATCH",
@@ -1075,7 +889,7 @@
           },
           {
             "exchangeId": "owner-restore",
-            "seq": 13,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "PATCH",
@@ -1093,7 +907,7 @@
           },
           {
             "exchangeId": "after-restore",
-            "seq": 14,
+            "seq": 11,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -1110,68 +924,56 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\",\"updatedAt\":\"2026-01-02T03:05:05Z\",\"note\":\"50% done\"}"
           }
         ],
-        "boundary": {
-          "dimension": "cross_tenant",
-          "probe": "probe",
-          "control": {
-            "kind": "peer_denied",
-            "ctrl": "outsider",
-            "tenancy": "cross_tenant"
-          },
-          "entitlement": {
-            "kind": "victim_tenancy",
-            "victim": "create",
-            "tenancy": "cross_tenant"
+        "probe": "probe",
+        "create": "create",
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "fieldPath": [
+          {
+            "kind": "key",
+            "key": "code"
+          }
+        ],
+        "hostMints": [
+          {
+            "kind": "string",
+            "mintId": "m-1",
+            "alphabet": "01",
+            "length": 129,
+            "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ],
+        "rounds": [
+          {
+            "mintId": "m-1",
+            "baseline": "baseline",
+            "write": "probe",
+            "readback": "readback"
+          }
+        ],
+        "otherWrites": [],
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
           }
         },
-        "sink": {
-          "kind": "typed_state_delta",
-          "create": "create",
-          "entityPath": [
-            {
-              "kind": "key",
-              "key": "id"
-            }
-          ],
-          "fieldPath": [
-            {
-              "kind": "key",
-              "key": "code"
-            }
-          ],
-          "hostMints": [
-            {
-              "kind": "string",
-              "mintId": "m-1",
-              "alphabet": "01",
-              "length": 129,
-              "value": "111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001"
-            }
-          ],
-          "rounds": [
-            {
-              "mintId": "m-1",
-              "baseline": "baseline",
-              "write": "probe",
-              "readback": "readback"
-            }
-          ],
-          "otherWrites": []
-        },
-        "frame": {
-          "kind": "app_origin_frame",
-          "frameLoad": "frame"
-        },
-        "nonce": {
-          "kind": "settled_prior",
-          "executedMintId": "m-1",
-          "runtimeOrigin": "https://app.example.test",
-          "cleanTwin": {
-            "kind": "silent",
-            "frameLoad": "twin-frame"
-          }
-        },
-        "premises": []
+        "canaryCustody": {
+          "kind": "standalone"
+        }
       },
       "expected": {
         "confirmed": true

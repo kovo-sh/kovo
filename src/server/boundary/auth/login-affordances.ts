@@ -102,10 +102,10 @@ export interface FormButton {
 /**
  * The form of a field just filled, all of it seen at one moment. `gone`: the page no longer shows the field. `kept`: what was
  * typed is still in it. `wantsPassword`: it shows a password field that is empty. `off`: its button, when that is switched off.
- * `texts`: every line of text the page shows, with or without the form.
+ * `texts`: every line of text the page shows.
  */
 export type FilledForm =
-  | { readonly kind: 'gone'; readonly texts: readonly string[] }
+  | { readonly kind: 'gone' }
   | {
       readonly kind: 'shown'
       readonly kept: boolean
@@ -126,8 +126,7 @@ function describeForm([field]: Element[], shown: (element: Element) => boolean):
       .flatMap(root => (root as HTMLElement | null)?.innerText?.split('\n') ?? [])
       .map(text => text.trim())
       .filter(text => text !== '')
-  if (field === undefined || !shown(field))
-    return { kind: 'gone', texts: linesOf([(field?.ownerDocument ?? document).body]) }
+  if (field === undefined || !shown(field)) return { kind: 'gone' }
   const { form, value } = field as HTMLInputElement
   const page = field.getRootNode() as Document | ShadowRoot
   const controls = [

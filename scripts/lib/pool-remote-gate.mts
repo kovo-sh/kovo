@@ -17,6 +17,7 @@ import type { GateUnitRole } from './gate-unit-cache-store.mts'
 import { gateCmdTypechecks } from './gate-shard-balance.mts'
 import { NODE_NAME_RE, PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 import {
+  EXEC_MAX_BUFFER_BYTES,
   REMOTE_WORKTREE_CLEANUP_FAILED,
   execFilePromise,
   removeRemoteTmp,
@@ -56,6 +57,16 @@ import {
   withSharedSshMux,
 } from './pool-remote-ship.mts'
 import type { OutputSink, RemoteRunDeps } from './pool-remote-ship.mts'
+import {
+  CI_BUSY_GUARD_SH,
+  ciRefusal,
+  closedExec,
+  lowestPriority,
+  lowestPriorityScript,
+  nodeTrust,
+  sshSession,
+  untrustedText,
+} from './tests-only-trust.mts'
 
 interface RemoteGateArgs {
   readonly host: string
@@ -101,6 +112,9 @@ interface RemoteGateResult {
  * the caller runs the gate elsewhere, never blames the branch.
  * Its short ssh / scp traffic rides the shared per-host ControlMaster (gate-ssh-mux.mts); the gate run's own long
  * session opens its own connection (MaxSessions, see gate-ssh-mux.mts).
+ *
+ * A tests-only node (tests-only-trust.mts) gives back an exit code and text: no cache goes there or comes back, and its
+ * CI is asked again before anything is set up there (`ci_busy`: exit 75, the shard runs elsewhere).
  */
 export async function runRemoteGate(
   args: RemoteGateArgs = {} as RemoteGateArgs,
@@ -150,13 +164,17 @@ async function runRemoteGateOverMux({
     allowTestsOnly: testOnlyShard,
   })
   const targetRepoDir = target.repoDir
+  const trust = nodeTrust(target.testsOnlyEntry)
+  const exchangesCaches = trust.kind === 'pool'
   if (branch) validateBranchName(branch)
   if (baseSha) validateSha(baseSha, 'baseSha')
 
-  const execCmd = deps.execFile ?? execFilePromise
+  const session = sshSession(trust, env)
   const streamCmd = deps.spawnStreaming ?? spawnStreamingPromise
   const sshBin = deps.sshBin ?? env.KOVO_SSH_BIN ?? 'ssh'
   const scpBin = deps.scpBin ?? env.KOVO_SCP_BIN ?? 'scp'
+  const openExec = deps.execFile ?? execFilePromise
+  const execCmd = exchangesCaches ? openExec : closedExec(openExec, session, { sshBin, scpBin })
   const sshProbe =
     deps.sshExec ??
     ((h: string, script: string, o?: Parameters<SshExec>[2]) =>
@@ -182,7 +200,27 @@ async function runRemoteGateOverMux({
     baseSha,
     layout: target.layout,
   })
-  const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
+  const asksCi = trust.kind === 'tests-only' && trust.asksCi
+  const preflightRes = exchangesCaches
+    ? await sshProbe(host, preflightScript, { sshTimeoutMs })
+    : await sshProbe(
+        host,
+        lowestPriorityScript([...(asksCi ? [CI_BUSY_GUARD_SH] : []), preflightScript].join('\n')),
+        { sshTimeoutMs, session },
+      )
+  const busy = asksCi && preflightRes.code === 0 ? ciRefusal(preflightRes.stdout) : null
+  if (busy !== null)
+    return {
+      ok: false,
+      exitCode: INFRA_FAULT_EXIT,
+      host,
+      sha: targetSha,
+      ...(baseSha ? { baseSha } : {}),
+      remoteRepoDir: targetRepoDir,
+      fallbackLocal: true,
+      reason: busy,
+      error: 'the node was not free of CI jobs right before the shard: nothing ran',
+    }
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
   if (!preflight) {
     return {
@@ -245,7 +283,7 @@ async function runRemoteGateOverMux({
         execCmd,
         env,
       }),
-      gateCmdTypechecks(gateCmd)
+      exchangesCaches && gateCmdTypechecks(gateCmd)
         ? shipTscSeeds(seedIo)
         : { shipped: [], notes: ['test_only_shard'] },
       shardFiles && shardFilesFrom
@@ -272,13 +310,14 @@ async function runRemoteGateOverMux({
       `[pool-scheduler] remote gate tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]\n`,
     )
     // Only the typechecking role consults / records the check memo (scripts/lib/gate-check-memo.sh).
-    const memoShipped = gateCmdTypechecks(gateCmd)
-      ? remoteGateMemoEntries(repoDir, targetSha, env)
-      : []
+    const memoShipped =
+      exchangesCaches && gateCmdTypechecks(gateCmd)
+        ? remoteGateMemoEntries(repoDir, targetSha, env)
+        : []
     stderr?.write?.(`[pool-scheduler] remote gate check memo: shipped=${memoShipped.length}\n`)
     const say = (l: string) => stderr?.write?.(`[pool-scheduler] ${l}\n`)
     const gateUnit =
-      gateRole === null
+      !exchangesCaches || gateRole === null
         ? null
         : openRemoteGateUnit({ role: gateRole, runId, repoDir, targetSha, env, log: say })
     if (listed && shardFiles) {
@@ -305,7 +344,16 @@ async function runRemoteGateOverMux({
       tscSeedNames: seeds.shipped,
       gateMemoEntries: memoShipped,
       gateUnit,
+      exchangesCaches,
     })
+    // Whatever a tests-only node prints is text: no line hook reads it.
+    const text = exchangesCaches
+      ? null
+      : untrustedText(
+          t => void stdout?.write?.(t),
+          t => void stderr?.write?.(t),
+          EXEC_MAX_BUFFER_BYTES,
+        )
     let tscOut = false
     let cleanupFailed = false
     const memoPulled = { installed: 0, rejected: [] as string[] }
@@ -336,15 +384,16 @@ async function runRemoteGateOverMux({
           '-o',
           'BatchMode=yes',
           ...SSH_KEEPALIVE_OPTS,
+          ...session.opts,
           '--',
           host,
-          'sh -s',
+          text ? lowestPriority('sh -s') : 'sh -s',
         ],
         {
-          env,
-          stdout,
-          stderr,
-          onStderrLine,
+          env: session.env,
+          ...(text
+            ? { stdout: text.stdout, stderr: text.stderr }
+            : { stdout, stderr, onStderrLine }),
           input: gateScript,
           onSpawn: child => ceiling.attach(child),
         },
@@ -357,12 +406,13 @@ async function runRemoteGateOverMux({
         deps.signalTarget?.removeListener('SIGINT', onCancel)
       }
     }
+    const textFault = text?.settle() ?? null
     const memoWhy = memoPulled.rejected.length ? ` rejected=[${memoPulled.rejected}]` : ''
     stderr?.write?.(
       `[pool-scheduler] remote gate check memo: pulled=${memoPulled.installed}${memoWhy}\n`,
     )
     if (gateUnit) say(gateUnit.settle(ceilingVerdict ? null : runRes.code)) // signs pulled PASSes of an exit-0 gate only
-    if (!ceilingVerdict && tscOut && runRes.code === 0 && !cleanupFailed) {
+    if (exchangesCaches && !ceilingVerdict && tscOut && runRes.code === 0 && !cleanupFailed) {
       cleanRemoteTmp = true
       const seeds = await pullBackTscSeed(seedIo, targetSha, baseRef)
       for (const [slot, seed] of Object.entries(seeds)) {
@@ -385,7 +435,13 @@ async function runRemoteGateOverMux({
             'spawn',
             `remote gate @${host}: ssh spawn failed (${runRes.error ?? 'unknown'})`,
           )
-        : (exitFault(runRes.code, `remote gate @${host}`) ?? conclusive(runRes.code)))
+        : (exitFault(runRes.code, `remote gate @${host}`) ??
+          (textFault === null
+            ? conclusive(runRes.code)
+            : inconclusive(
+                'no_verdict',
+                `remote gate @${host}: ${textFault} (exit ${runRes.code})`,
+              ))))
     return foldInfraVerdict<number, RemoteGateResult>(verdict, {
       inconclusive: (fault, detail) => noVerdict(`gate_infra_${fault}`, detail),
       conclusive: code => ({

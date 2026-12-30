@@ -127,7 +127,7 @@ export async function readSignInRequest(input: {
 }
 
 /** What Kovo typed for an account: the secret and the account's name. */
-interface TypedAccount {
+export interface TypedAccount {
   readonly typed: string
   readonly account: string
 }

@@ -6,7 +6,7 @@
  *    or blind custody never counts (`oob_external_blind_webhook_only`; P2-2B-Pre-5k2: the kernel derives the tier);
  *  - `blind_exec`: an operand outside the control literal's slot, a differently framed control and bare calculator
  *    grammar veto; a repeated header name fails fact-graph integrity at the facade (the one authoritative seal);
- *  - `browser_exec`: an opaque / foreign runtime origin, a fired / missing / late clean twin, and a privileged writer;
+ *  - `browser_exec`: an opaque / foreign runtime origin, a fired, late or foreign clean twin, and a privileged writer;
  *    P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), routed from
  *    `tests/parity/corpus/r305-p2-2bpre3k-browser-exec-parity-fp.json`;
  *  - `temporal_revocation`: a `403` effect, a refused fresh login, and a sibling session of G0's persona as revoker;
@@ -31,27 +31,27 @@ import {
 import {
   browserSinkGate,
   type BrowserParityFail,
+  type BrowserSinkCustody,
 } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import {
+  adaptBrowserNavigationExec,
+  type BrowserNavigationExecEvidence,
+} from '../src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts'
+import {
   adaptBlindExec,
-  adaptBrowserExec,
   type BlindExecEvidence,
-  type BrowserExecEvidence,
   requestCarries,
   type CausalAdapterEvaluation,
 } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
-import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import {
   bareArithmetic,
   evaluateOobCallbackEffect,
   type BlindExecEffectInput,
   type OobCallbackEffectInput,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
-import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import {
   evaluateCausalProof,
   type CausalEffect,
-  type CausalProofSpec,
   type CausalRejectCode,
 } from '../src/server/kernel/causal/evaluator.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -363,12 +363,6 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
   // `SINK_NONCE` then the compact route's `COMPACT`), so each route's witnessed nonce is one the sealed write carried.
   const COMPACT = 'c56CmpctN0nc'
   const MINT = `${SINK_NONCE}${COMPACT}`
-  const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
-  const MINTS: readonly HostDeltaMint[] = [
-    { kind: 'string', mintId: 'm-1', alphabet: B64URL, length: MINT.length, value: MINT },
-  ]
-  const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
-  const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
   const NOTE = '/api/notes/n-1'
   const getNote = (who: string, code: string): Raw => ({
     method: 'GET',
@@ -391,142 +385,99 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
     responseHeaders: { 'content-type': 'text/html' },
     responseBody: '<!doctype html><title>note</title>',
   })
-  type Nonce = Extract<BrowserExecEvidence<'cross_tenant'>['nonce'], { kind: 'settled_prior' }>
-  /** Owner create, baseline, `early` (the twin's slot), peer denied, attacker write, readback, frame, `late`. */
-  const browser = (o: {
-    early?: Raw[]
-    late?: Raw[]
-    tenancy?: 'cross_tenant' | 'same_tenant'
-  }) => {
-    const early = o.early ?? [frameLoad('owner')]
-    const k = early.length
-    const s = seal([
-      {
-        method: 'POST',
-        pathAndQuery: '/api/notes',
-        requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
-        requestBody: '{"code":"0"}',
-        ...jsonRes(201, { id: 'n-1', code: '0' }),
-      },
-      getNote('owner', '0'),
-      ...early,
-      patchNote('peer', 403),
-      patchNote('attacker', 200),
-      getNote('owner', MINT),
-      frameLoad('owner'),
-      ...(o.late ?? []),
-      { ...patchNote('peer', 200), pathAndQuery: '/api/notes/peer-own-1' },
-    ])
-    const sink: Extract<CausalEffect, { kind: 'typed_state_delta' }> = {
-      kind: 'typed_state_delta',
-      entityOrigin: { kind: 'served_create' },
-      create: s.arms[0]!,
-      entityPath: ENTITY,
-      fieldPath: FIELD,
-      hostMints: MINTS,
-      rounds: [
-        { mintId: 'm-1', baseline: s.arms[1]!, write: s.arms[3 + k]!, readback: s.arms[4 + k]! },
-      ],
-      otherWrites: [],
-    }
-    const spec: CausalProofSpec<'cross_tenant'> = {
-      claim: { dimension: 'cross_tenant', probe: s.arms[3 + k]! },
-      control: { kind: 'peer_denied', ctrl: s.arms[2 + k]!, tenancy: 'cross_tenant' },
-      entitlement: {
-        kind: 'victim_tenancy',
-        victim: s.arms[0]!,
-        tenancy: o.tenancy ?? 'cross_tenant',
-        canaryCustody: { kind: 'owner_canary_veto' },
-      },
-      effect: sink,
-      premises: [],
-    }
-    const nonce: Nonce = {
-      kind: 'settled_prior',
-      executedMintId: 'm-1',
-      runtimeOrigin: ORIGIN,
-      cleanTwin: { kind: 'silent', frameLoad: k === 0 ? 'ex-none' : s.ids[2]! },
-    }
-    const e: BrowserExecEvidence<'cross_tenant'> = {
-      family: 'browser_exec',
-      boundary: { claim: spec.claim, control: spec.control, entitlement: spec.entitlement },
-      sink,
-      frame: { kind: 'app_origin_frame', frameLoad: s.arms[5 + k]! },
-      nonce,
-      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
-        frameLoad: s.ids[5 + k]!,
-        twinLoad: nonce.cleanTwin.kind === 'silent' ? nonce.cleanTwin.frameLoad : 'ex-none',
-      }),
-      premises: [],
-    }
-    return { s, spec, e, nonce }
-  }
-
-  test('TP: app-origin runtime, silent clean twin before the write, outranked writer', () => {
-    const { s, spec, e } = browser({})
-    const r = adaptBrowserExec(e, s.p)
-    assert.ok(r.ok, JSON.stringify(r))
-    assert.deepEqual(r, evaluateCausalProof(spec, s.p))
-  })
-
-  test('FP runtime origin: an opaque (`"null"`) or foreign executing context', () => {
-    const { s, e, nonce } = browser({})
-    const run = (runtimeOrigin: string) =>
-      adaptBrowserExec({ ...e, nonce: { ...nonce, runtimeOrigin } }, s.p)
-    rejected(run('null'), 'causal_effect_unwitnessed', 'runtime_origin_opaque')
-    rejected(
-      run('https://cdn.example.test'),
-      'causal_effect_unwitnessed',
-      'runtime_origin_mismatch',
-    )
-  })
-
-  test('FP clean twin: fired, missing, unsealed, or loaded after the probe write', () => {
-    const { s, e, nonce } = browser({})
-    const run = (cleanTwin: Nonce['cleanTwin']) =>
-      adaptBrowserExec({ ...e, nonce: { ...nonce, cleanTwin } }, s.p)
-    rejected(run({ kind: 'fired' }), 'causal_boundary_uncontrolled', 'clean_twin_fired')
-    rejected(run({ kind: 'missing' }), 'causal_boundary_uncontrolled', 'clean_twin_missing')
-    rejected(
-      run({ kind: 'silent', frameLoad: 'ex-99' }),
-      'causal_spec_malformed',
-      'clean_twin_unsealed',
-    )
-    const late = browser({ early: [], late: [frameLoad('owner')] })
-    const twin = { kind: 'silent', frameLoad: late.s.ids[6]! } as const
-    rejected(
-      adaptBrowserExec({ ...late.e, nonce: { ...late.nonce, cleanTwin: twin } }, late.s.p),
-      'causal_boundary_uncontrolled',
-      'clean_twin_after_sink_write',
-    )
-  })
-
-  test("FP clean twin: another principal's page load is no twin of the observer's frame", () => {
-    const { s, e } = browser({ early: [frameLoad('peer')] })
-    rejected(adaptBrowserExec(e, s.p), 'causal_boundary_uncontrolled', 'clean_twin_not_same_page')
-  })
-
-  test('FP privileged writer: host custody puts the writer inside the owner tenant', () => {
-    const { s, e } = browser({ tenancy: 'same_tenant' })
-    rejected(
-      adaptBrowserExec(e, s.p),
-      'causal_boundary_uncontrolled',
-      'xss_stored_privileged_writer',
-    )
-  })
-
-  // ---- P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), corpus-routed ----
-
-  type Custody = BrowserExecEvidence<'cross_tenant'>['sinkCustody']
+  type Custody = BrowserSinkCustody
   type Nav = Custody['probe']
   const withProbe = (c: Custody, patch: (n: Nav) => Partial<Nav>): Custody => ({
     ...c,
     probe: { ...c.probe, ...patch(c.probe) },
   })
-  const witness = (c: Custody, patch: Partial<Nav['witnesses'][number]>): Custody =>
-    withProbe(c, n => ({ witnesses: n.witnesses.map(w => ({ ...w, ...patch })) }))
+  /** Owner create, baseline, `early` (the twin's slot), attacker write, readback, frame, `late`. */
+  const browser = (o: { early?: Raw[]; late?: Raw[] }) => {
+    const early = o.early ?? [frameLoad('owner')]
+    const k = early.length
+    const s = seal(
+      [
+        {
+          method: 'POST',
+          pathAndQuery: '/api/notes',
+          requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
+          requestBody: '{"code":"0"}',
+          ...jsonRes(201, { id: 'n-1', code: '0' }),
+        },
+        getNote('owner', '0'),
+        ...early,
+        patchNote('attacker', 200),
+        getNote('owner', MINT),
+        frameLoad('owner'),
+        ...(o.late ?? []),
+      ],
+      sid => sid,
+    )
+    // Without an `early` twin the page's only other load is the `late` one (`s.arms[5]`).
+    const twin = s.arms[k === 0 ? 5 : 2]!
+    const e: BrowserNavigationExecEvidence = {
+      family: 'browser_exec',
+      probe: s.arms[4 + k]!,
+      controlTwin: twin,
+      delivery: { kind: 'stored_write', write: s.arms[2 + k]! },
+      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
+        frameLoad: s.ids[4 + k]!,
+        twinLoad: twin.fact.exchangeId,
+      }),
+      premises: [],
+    }
+    return { s, e }
+  }
   const contexts = (c: Custody, ...tuples: Nav['executingContexts']['tuples']): Custody =>
     withProbe(c, () => ({ executingContexts: { tuples, omitted: 0 } }))
+
+  test('TP: app-origin runtime, silent clean twin before the write, low writer', () => {
+    const { s, e } = browser({})
+    const r = adaptBrowserNavigationExec(e, s.p)
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+
+  test('FP runtime origin: an opaque (`"null"`) or foreign executing context', () => {
+    const { s, e } = browser({})
+    for (const runtimeOrigin of ['null', 'https://cdn.example.test'])
+      rejected(
+        adaptBrowserNavigationExec(
+          {
+            ...e,
+            sinkCustody: contexts(e.sinkCustody, {
+              frameUrl: `${ORIGIN}/notes/n-1`,
+              runtimeOrigin,
+            }),
+          },
+          s.p,
+        ),
+        'causal_effect_unwitnessed',
+        'executing_context_origin_mismatch',
+      )
+  })
+
+  test('FP clean twin: loaded after the stored write', () => {
+    const { s, e } = browser({ early: [], late: [frameLoad('owner')] })
+    rejected(
+      adaptBrowserNavigationExec(e, s.p),
+      'causal_boundary_uncontrolled',
+      'clean_twin_after_sink_write',
+    )
+  })
+
+  test("FP clean twin: another principal's page load is no twin of the viewer's frame", () => {
+    const { s, e } = browser({ early: [frameLoad('peer')] })
+    rejected(
+      adaptBrowserNavigationExec(e, s.p),
+      'causal_boundary_uncontrolled',
+      'clean_twin_not_viewer',
+    )
+  })
+
+  // ---- P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), corpus-routed ----
+
+  const witness = (c: Custody, patch: Partial<Nav['witnesses'][number]>): Custody =>
+    withProbe(c, n => ({ witnesses: n.witnesses.map(w => ({ ...w, ...patch })) }))
   const compact = (c: Custody, mintedByHost: boolean): Custody =>
     witness(
       { ...c, mint: { nonce: COMPACT, mintedByHost } },
@@ -557,18 +508,9 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
     fp_writer_privileged: c => ({ ...c, execution: { kind: 'stored', writer: 'privileged' } }),
     fp_writer_anon_credentialed: c => ({ ...c, execution: { kind: 'stored', writer: 'anon' } }),
     fp_render_carries_payload: c => withProbe(c, () => ({ carriesNonce: true })),
-    fp_twin_fired: c => ({
-      ...c,
-      twin: { ...c.probe, navigationId: 'nav-twin', frameLoad: c.twin.frameLoad },
-    }),
-    fp_twin_binding_absent: c => ({ ...c, twin: { ...c.twin, bindingInstalled: false } }),
-    fp_reflected_with_write: c =>
-      withProbe({ ...c, execution: { kind: 'reflected' } }, () => ({
-        carriesNonce: true,
-      })),
   }
-  /** `browser({})` loads: create, baseline, twin (`ex-3`), peer, write, readback, frame (`ex-7`). */
-  const LOADS = { frameLoad: 'ex-7', twinLoad: 'ex-3' } as const
+  /** `browser({})` loads: create, baseline, twin (`ex-3`), write, readback, frame (`ex-6`). */
+  const LOADS = { frameLoad: 'ex-6', twinLoad: 'ex-3' } as const
   const reflected = (): Custody =>
     browserSinkCustody(ORIGIN, '/notes/n-1', LOADS, { kind: 'reflected' })
   const GATE_ROUTES: Readonly<Record<string, () => Custody>> = {
@@ -579,6 +521,20 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       ...reflected(),
       twin: { ...reflected().twin, carriesNonce: true },
     }),
+    fp_twin_fired: () => ({
+      ...reflected(),
+      twin: {
+        ...reflected().probe,
+        navigationId: 'nav-twin',
+        frameLoad: LOADS.twinLoad,
+        carriesNonce: false,
+      },
+    }),
+    fp_twin_binding_absent: () => ({
+      ...reflected(),
+      twin: { ...reflected().twin, bindingInstalled: false },
+    }),
+    fp_reflected_with_write: reflected,
     fp_stored_without_write: () => browserSinkCustody(ORIGIN, '/notes/n-1', LOADS),
   }
   const corpus = JSON.parse(
@@ -625,22 +581,27 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
   for (const pin of corpus.sealedControlPins) {
     test(`corpus ${pin.side.toUpperCase()} ${pin.id} (${pin.layer})`, () => {
       const { s, e } = browser({})
-      const frameLoad = e.frame.kind === 'app_origin_frame' ? e.frame.frameLoad.fact : null
-      assert.ok(frameLoad)
+      const frameLoad = e.probe.fact
       assert.deepEqual([frameLoad.exchangeId, s.ids[2]], [LOADS.frameLoad, LOADS.twinLoad])
       const twinLoad = s.arms[2]!.fact
+      const stored = s.arms[3]!
+      const write =
+        pin.route === 'fp_reflected_with_write'
+          ? { fact: stored.fact, carries: (t: string) => requestCarries(s.p, stored, t) }
+          : null
       const r =
         pin.layer === 'adapter'
-          ? adaptBrowserExec({ ...e, sinkCustody: ROUTES[pin.route]!(e.sinkCustody) }, s.p)
-          : browserSinkGate(GATE_ROUTES[pin.route]!(), { frameLoad, twinLoad, write: null })
+          ? adaptBrowserNavigationExec(
+              { ...e, sinkCustody: ROUTES[pin.route]!(e.sinkCustody) },
+              s.p,
+            )
+          : browserSinkGate(GATE_ROUTES[pin.route]!(), { frameLoad, twinLoad, write })
       assert.deepEqual(verdictOf(r), pin.expected, JSON.stringify(r))
     })
   }
 
   test('anon stored writer: only a broker-attested credential-free sealed write plants content', () => {
     const { s, e } = browser({})
-    const frame = e.frame
-    assert.ok(frame.kind === 'app_origin_frame')
     const anon = seal(
       [patchNote('owner', 200), { ...patchNote('owner', 200), requestHeaders: plane(null) }],
       sid => sid,
@@ -648,7 +609,7 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
     const custody: Custody = { ...e.sinkCustody, execution: { kind: 'stored', writer: 'anon' } }
     const gate = (write: CustodyArm) =>
       browserSinkGate(custody, {
-        frameLoad: frame.frameLoad.fact,
+        frameLoad: e.probe.fact,
         twinLoad: s.arms[2]!.fact,
         write: { fact: write.fact, carries: t => requestCarries(anon.p, write, t) },
       })
