@@ -49,6 +49,8 @@ type RouteHopLane =
 
 /** One operation a page's `<form>`s submit to, and the names of the fields they offer. */
 export interface FormAction extends OperationSpelling {
+  /** The host-free pairs the page fixed in the form's body, matched as a sent hop's are ({@link RouteHop.formPairs}). */
+  readonly formPairs: readonly string[]
   readonly fields: readonly ParamName[]
 }
 
@@ -89,7 +91,7 @@ export interface RouteHop {
    */
   readonly surfacePath: string
   /**
-   * The host-free pairs of the request's form body source may declare (`declarableFormPairsOf`). Matched against the
+   * The host-free pairs of the request's form or JSON body source may declare (`declarableFormPairsOf`). Matched against the
    * declared operations in memory; never written to a ledger line or shown.
    */
   readonly formPairs: readonly string[]
@@ -244,7 +246,7 @@ function requestSpellingOf(
   }
 }
 
-/** The declarable pairs of a request's form body, without any that spells a host value. */
+/** The declarable pairs of a request's form or JSON body, without any that spells a host value. */
 const formPairsOf = (req: RuntimeHttpRequest, mints: readonly string[]): string[] =>
   declarableFormPairsOf(sentFormFieldsOf(req)).filter(pair => hostFreeOf(pair, mints) !== '')
 
@@ -258,6 +260,7 @@ function formActionsOf(
   const mediaType = headerCI(h.responseHeaders, 'content-type')
   return extractHtmlFormActions(mediaType, h.responseBody, page).flatMap(action => {
     const { method, path, fields, unread } = action
+    const formPairs = action.formPairs.filter(pair => hostFreeOf(pair, mints) !== '')
     const url = new URL(`${page.origin}${path}`)
     const route = scrubWireRoute(url.pathname, mints)
     if (route === null) {
@@ -267,7 +270,8 @@ function formActionsOf(
     const { template, query } = requestSpellingOf(method, url, route, mints)
     if (unread) bump('route_ledger.form_fields_unread')
     const named = fields.filter(({ name }) => hostFreeOf(name, mints) !== '')
-    return [{ origin: page.origin, method, path: `${template}${query}`, fields: named }]
+    const at = { origin: page.origin, method, path: `${template}${query}` }
+    return [{ ...at, fields: named, formPairs }]
   })
 }
 
