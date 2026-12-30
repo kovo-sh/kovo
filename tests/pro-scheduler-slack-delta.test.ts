@@ -153,7 +153,10 @@ async function mockSlack(t: TestContext, ...statuses: [number, ...number[]]) {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  t.after(() => server.close())
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
   const { port } = server.address() as AddressInfo
   return { url: `http://127.0.0.1:${port}${SECRET_PATH}`, received }
 }

@@ -90,7 +90,9 @@ export interface SlackMessage {
   readonly blocks: readonly SlackBlock[]
 }
 
-const MRKDWN_ENTITIES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+/** The three characters Slack's mrkdwn reserves. */
+const escapeMrkdwn = (char: string): string =>
+  char === '&' ? '&amp;' : char === '<' ? '&lt;' : char === '>' ? '&gt;' : char
 
 /** Text cut to Slack's limit with a visible ellipsis. `render` escapes one character, so no entity is cut in half. */
 function fitText(raw: string, maxChars: number, render: (char: string) => string): string {
@@ -106,7 +108,7 @@ function fitText(raw: string, maxChars: number, render: (char: string) => string
 
 /** Untrusted text inside mrkdwn: escaped, so a finding title can never mention a channel or forge a link. */
 const mrkdwn = (raw: string, maxChars: number): string =>
-  fitText(redact(raw), maxChars, char => MRKDWN_ENTITIES[char] ?? char)
+  fitText(redact(raw), maxChars, escapeMrkdwn)
 const plain = (raw: string): string =>
   fitText(redact(raw), SLACK_HEADER_TEXT_MAX_CHARS, char => char)
 

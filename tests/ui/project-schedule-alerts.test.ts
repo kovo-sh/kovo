@@ -58,7 +58,10 @@ it(
       })
     }).listen(0, '127.0.0.1')
     await once(slack, 'listening')
-    t.after(() => slack.close())
+    t.after(() => {
+      slack.closeAllConnections()
+      slack.close()
+    })
     const webhookUrl = `http://127.0.0.1:${(slack.address() as AddressInfo).port}/services/hush-hush`
 
     const dataDir = await mkdtemp(join(tmpdir(), 'kovo-schedule-ui-'))

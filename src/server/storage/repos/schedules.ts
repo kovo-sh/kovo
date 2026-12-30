@@ -4,10 +4,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 import type { Finding } from '../../../domain.ts'
-import {
-  ACTIVELY_EXECUTING_RUN_STATUSES,
-  isTerminalRunStatus,
-} from '../../../shared/run-status.ts'
+import { ACTIVELY_EXECUTING_RUN_STATUSES, isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { ensureProjectSchedulesSchema } from '../store-facade-migrations-schedules.ts'
 import { COUNTED_FINDING_FILTER } from './telemetry-settings.ts'
 
@@ -119,13 +116,7 @@ export function listProjectSchedules(client: DatabaseSync): ProjectSchedule[] {
 
 export type ScheduleSettings = Pick<
   ProjectSchedule,
-  | 'projectId'
-  | 'enabled'
-  | 'cadence'
-  | 'utcHour'
-  | 'utcDayOfWeek'
-  | 'slackWebhookUrl'
-  | 'nextRunAt'
+  'projectId' | 'enabled' | 'cadence' | 'utcHour' | 'utcDayOfWeek' | 'slackWebhookUrl' | 'nextRunAt'
 >
 
 /** Save the operator's settings; run and alert history stays as it is. */
@@ -194,9 +185,7 @@ export function recordScheduledStart(
     return
   }
   client
-    .prepare(
-      'UPDATE project_schedules SET last_run_error = ?, updated_at = ? WHERE project_id = ?',
-    )
+    .prepare('UPDATE project_schedules SET last_run_error = ?, updated_at = ? WHERE project_id = ?')
     .run(start.error, Date.now(), projectId)
 }
 
