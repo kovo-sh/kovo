@@ -4,9 +4,9 @@
  * guest as the {@link ForkIo} pod.
  *
  *   - Data crosses once, before anything starts: each volume is streamed `tar` to `tar` between one read-only reader on the
- *     host's engine and one writer on the guest's, under the name it has on the host. Both run as the unprivileged user
- *     that owns the copy, so nothing its container was denied live gets into the guest. That user may read all of an `S_0`
- *     copy, or the transfer ends and the run stays on cold Docker.
+ *     host's engine and one writer on the guest's, run as the unprivileged user that owns the copy. An `S_0` copy is
+ *     read as that user too, who may read all of it, or the transfer ends and the run stays on cold Docker. Nothing a
+ *     container was denied live gets into its clone.
  *   - Every image runs by the ref the guest's own engine loaded it under, never by the host's. That of an app whose rootfs
  *     was frozen is the committed one.
  *   - A server's data volume keeps the root its image seeds, owner and mode, where the user it is written as owns that
@@ -14,8 +14,9 @@
  *     as an app mount's, in a directory the unprivileged writer makes itself ({@link importServers}).
  *   - What the app and its siblings mount, SQLite files included, comes from the one `S_0` copy of each source, and the pod
  *     clones it once more for all of them, as a cold fork does ({@link importSources}).
- *   - A read-only volume nothing writes, which a cold fork shares with the live stack, is copied in without what its readers
- *     may not open ({@link entriesLeftOut}). The run's sentinel binds never enter the guest: neither its launch argv nor any
+ *   - A read-only volume nothing writes, which a cold fork shares with the live stack, is copied in once for each user that
+ *     mounts it, without what that one may not open ({@link entriesLeftOut}), and only that user's containers mount the
+ *     copy ({@link importSlices}). The run's sentinel binds never enter the guest: neither its launch argv nor any
  *     copy holds one.
  *   - The guest has one bridge for each live network, as a cold fork has. A live peer the clones relay gets a stand-in on
  *     each it is on: a container that only sleeps, under the peer's live names there, whose ports lead to the relays of
@@ -44,6 +45,7 @@ import type { ForkRunInput } from './lab-fork-coordinator.ts'
 import { clonesIn, forkSqlOf } from './lab-fork-launch-pipeline.ts'
 import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import { cloneStackSources } from './lab-fork-opaque-clone.ts'
+import type { ForkSources, PerUserCopies } from './lab-fork-opaque-clone.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import { runOnBridges } from './lab-fork-pg-bridge.ts'
 import { backendOf } from './lab-fork-run-s0.ts'
@@ -51,13 +53,8 @@ import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 import { admissionMounts, appOwnMounts } from './lab-fork-shared-mounts.ts'
 import type { RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
-import { frozenCopyOf } from './lab-fork-stack-closure.ts'
-import type {
-  FrozenSource,
-  NonRootUidGid,
-  S0VolumeName,
-  SourceKey,
-} from './lab-fork-stack-closure.ts'
+import type { ForkVolumeName, FrozenSource, SourceKey } from './lab-fork-stack-closure.ts'
+import type { StackMountSource } from './lab-fork-stack-mounts.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_MOUNT_CLONE_SUBPATH,
@@ -67,15 +64,15 @@ import {
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
-import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
+import { labDataVolumeName, releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import {
   STREAM_HELPER,
   VOLUME_READER_DIR,
   exited,
+  userSliceReaderArgv,
   volumeReaderArgv,
 } from './lab-volume-tar-stream.ts'
-import type { VolumeReader } from './lab-volume-tar-stream.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv, sandboxRuleRunImageIndex } from './sandbox-rule.ts'
 import { VM_GUEST_RELAY_IP } from './vm/vm-clone-relays.ts'
@@ -84,17 +81,20 @@ import type { VmGuestContract, VmGuestEngine } from './vm/vm-guest-engine.ts'
 import { guestImageOf } from './vm/vm-image-stage.ts'
 import type { GuestImages } from './vm/vm-image-stage.ts'
 
-/** One message per volume a guest has less of, since its reader may not open the rest: `{ by, runId, volume, entries }`. */
+/**
+ * One message per copy of a live volume that holds less than it, since the user it is for may not open the rest:
+ * `{ by, runId, volume, entries }`.
+ */
 const entriesLeftOut = channel('lab.fork.snapshot_entries_left_out')
 
 /**
  * Unpacks the entry `$2` into `$1`. `tar` leaves at the end marker, before the padding: read that too, or the reader dies of
- * a closed pipe. A volume whose reader may not even list it is there all the same, and empty.
+ * a closed pipe.
  */
-const UNPACK = [
-  'tar -C "$1" --no-same-owner -xf - && cat > /dev/null || exit 1',
-  '[ -e "$1/$2" ] || mkdir "$1/$2"',
-].join('\n')
+const UNPACK = 'tar -C "$1" --no-same-owner -xf - && cat > /dev/null'
+
+/** {@link UNPACK} of a slice: its user, whom a group's or the others' bits let in live, owns the copy and needs its own. */
+const UNPACK_SLICE = `${UNPACK} && chmod -R u+rX -- "$1/$2"`
 
 /** The pod's side of a run whose containers live and die with one guest: nothing of them is in the host's record. */
 const guestForkIo = (host: ForkIo, engine: VmGuestEngine): ForkIo => ({
@@ -110,7 +110,7 @@ const guestForkIo = (host: ForkIo, engine: VmGuestEngine): ForkIo => ({
   },
 })
 
-/** One volume to copy, as `user` owns it in the guest. */
+/** One volume to copy under its own name, as `user` owns it in the guest: what that one may not open there is a fault. */
 interface VolumeImport {
   readonly volume: string
   readonly user: string
@@ -120,8 +120,27 @@ interface VolumeImport {
   readonly entry: string
   /** Where the reader mounts the volume: at an entry of {@link VOLUME_READER_DIR}, the copy sits under that name. */
   readonly mountedAt: string
-  /** An `S_0` copy is its user's: what that one may not open there is a fault. A live volume may hold other users' own. */
-  readonly denied: Extract<VolumeReader, { readonly kind: 'own_user' }>['denied']
+}
+
+/** The part of the live `volume` that `user` may open, to copy into the guest's `into`, laid out as a mount's clone. */
+interface SliceImport {
+  readonly volume: string
+  readonly into: string
+  readonly user: string
+  /** Where the user's containers mount the volume: a subpath of it, or all of it (`null`). */
+  readonly roots: ReadonlySet<string | null>
+}
+
+/** One stream from a reader on the host's engine into a fresh volume of the guest. */
+interface GuestCopy extends Pick<VolumeImport, 'volume' | 'user' | 'seed' | 'entry'> {
+  readonly into: string
+  /** The `sh` script that unpacks it at `$1/$2`. */
+  readonly unpack: string
+  readonly readerArgv: (as: {
+    readonly image: string
+    readonly name: string
+    readonly labels: readonly string[]
+  }) => Promise<string[]>
 }
 
 /** What a fresh volume seeded from `image`'s `dir` looks like to `user`. */
@@ -191,13 +210,36 @@ class PodTransfer {
   }
 
   /** Copy one host volume into a new guest volume of the same name. */
-  async volume({ volume, user, seed, entry, mountedAt, denied }: VolumeImport): Promise<void> {
+  async volume({ mountedAt, ...copy }: VolumeImport): Promise<void> {
+    const { volume, user, entry } = copy
+    const reader = { kind: 'own_user', user } as const
+    await this.#copy({
+      ...{ ...copy, into: volume, unpack: UNPACK },
+      readerArgv: async as => volumeReaderArgv({ volume, mountedAt, entry }, { ...as, reader }),
+    })
+  }
+
+  /** Copy what one user may open of a live host volume into a new guest volume, and tell how much it may not. */
+  async slice({ into, ...from }: SliceImport): Promise<void> {
+    const { runId, relayImage, io } = this.#candidate
+    const { volume, user } = from
+    const { seed, entry } = asMountClone(relayImage)
+    const leftOut = await this.#copy({
+      ...{ volume, user, seed, entry, into, unpack: UNPACK_SLICE },
+      readerArgv: as => userSliceReaderArgv(io.pod.docker, from, as, this.#signal),
+    })
+    if (leftOut > 0) entriesLeftOut.publish({ by: 1, runId, volume, entries: leftOut })
+  }
+
+  /** Answers how many lines the reader printed on its error output. */
+  async #copy(copy: GuestCopy): Promise<number> {
+    const { volume, user, seed, entry, unpack } = copy
     const { runId, relayImage, io } = this.#candidate
     const { docker } = this.#engine
     const signal = this.#signal
     const labels = labVolumeCloneLabels(runId, { [LAB_LABELS.role]: 'fork' })
-    await createLabVolumeClone(docker, { volumeName: volume, labels }, signal)
-    const into = `type=volume,source=${volume},target=${seed.dir}`
+    await createLabVolumeClone(docker, { volumeName: copy.into, labels }, signal)
+    const into = `type=volume,source=${copy.into},target=${seed.dir}`
     const seeding = [
       ...[...STREAM_HELPER, '--user', user, '--mount', into],
       ...['--entrypoint', 'sh', '--', guestImageOf(this.#images, seed.image), '-c', ':'],
@@ -210,13 +252,7 @@ class PodTransfer {
       [LAB_LABELS.role]: 'fork',
       ...io.supervisor.ownerExtraLabels(),
     })
-    const as = {
-      image: relayImage,
-      name,
-      labels: labelled,
-      reader: { kind: 'own_user', user, denied },
-    } as const
-    const reader = volumeReaderArgv({ volume, mountedAt, entry }, as)
+    const reader = await copy.readerArgv({ image: relayImage, name, labels: labelled })
     try {
       const source = spawnEngineArgv(scope, reader, 'lab', this.#candidate.env)
       source.child.stdin?.end()
@@ -224,16 +260,14 @@ class PodTransfer {
       if (stdout === null) throw new Error(`volume ${volume}: its reader has no output`)
       const said: Buffer[] = []
       source.child.stderr?.on('data', (chunk: Buffer) => said.push(chunk))
-      const unpack = ['-c', UNPACK, 'kovo-unpack', seed.dir, entry]
-      const sink = ['--entrypoint', 'sh', '--', this.#writerImage, ...unpack]
+      const unpacking = ['-c', unpack, 'kovo-unpack', seed.dir, entry]
+      const sink = ['--entrypoint', 'sh', '--', this.#writerImage, ...unpacking]
       await settleForkSteps(
         [exited(source, `read of volume ${volume}`), this.#write(scope, stdout, user, into, sink)],
         `copy of volume ${volume} into the guest`,
         signal,
       )
-      const entries = Buffer.concat(said).toString('utf8').split('\n').filter(Boolean).length
-      if (denied === 'left_out' && entries > 0)
-        entriesLeftOut.publish({ by: 1, runId, volume, entries })
+      return Buffer.concat(said).toString('utf8').split('\n').filter(Boolean).length
     } catch (err) {
       // Its CLI may have died without it.
       await removeCloneHelper(io.pod.docker, name, err)
@@ -297,9 +331,14 @@ async function startPod(
     siblings: s0.siblings.map(s => ({ ...s, image: guestImageOf(images, s.image) })),
     ...{ helperImage, env: candidate.env, readyTimeoutMs: target.healthTimeoutMs },
   } as const
-  const copySources = async () => {
-    const held = { runId, sources: await importSources(transfer, candidate), helperImage }
-    return cloneStackSources(forkVolumeIo(guest), held, [], signal)
+  const copySources = async (): Promise<ForkSources> => {
+    const { copied, perUser } = await importSources(transfer, candidate)
+    const held = { runId, sources: copied, helperImage }
+    // A slice is mounted as it is: only its own user's containers do, `readonly`.
+    return new Map<SourceKey, StackMountSource | PerUserCopies>([
+      ...(await cloneStackSources(forkVolumeIo(guest), held, [], signal)),
+      ...perUser,
+    ])
   }
   const sources = copySources()
   const isolate = async () => {
@@ -372,39 +411,66 @@ async function startPeer(
   return container
 }
 
-/** Who mounts a volume the clones would share live: its one user, or one that is none of them when they are several. */
-function readerOf(key: SourceKey, { app, siblings }: Pick<RunS0, 'app' | 'siblings'>): string {
-  const reads = ({ mounts }: Pick<RunS0['app'], 'mounts'>) =>
-    mounts.some(mount => sourceKeyOfMount(mount) === key)
-  const users = new Set([app, ...siblings].filter(reads).map(({ user }) => user))
-  const [reader, ...others] = users
-  return reader === undefined || others.length > 0 ? DEFAULT_UNPRIVILEGED_LAB_USER : reader
+/** Every user that mounts the source `key`, and where its containers' mounts of it start. */
+function holdersOf(
+  key: SourceKey,
+  { app, siblings }: Pick<RunS0, 'app' | 'siblings'>,
+): ReadonlyMap<string, ReadonlySet<string | null>> {
+  const holders = new Map<string, Set<string | null>>()
+  for (const { user, mounts } of [app, ...siblings])
+    for (const mount of mounts) {
+      if (sourceKeyOfMount(mount) !== key) continue
+      const roots = holders.get(user) ?? new Set()
+      holders.set(user, roots.add(mount.kind === 'volume' ? mount.subpath : null))
+    }
+  return holders
 }
 
-/** Put every source of the stack in the guest, each once, and answer them as the pod's clones are then copied from it. */
+/** What the guest was given of the stack's sources: `S_0` copies the pod clones once more, and slices it mounts as they are. */
+interface ImportedSources {
+  readonly copied: ReadonlyMap<SourceKey, FrozenSource>
+  readonly perUser: ReadonlyMap<SourceKey, PerUserCopies>
+}
+
+/** Put every source of the stack in the guest: each `S_0` copy once, a volume nothing writes once for each of its users. */
 async function importSources(
-  transfer: Pick<PodTransfer, 'volume'>,
-  { s0, relayImage }: Pick<SnapshotCandidate, 's0' | 'relayImage'>,
-): Promise<ReadonlyMap<SourceKey, FrozenSource>> {
-  const inGuest = new Map<SourceKey, FrozenSource>()
+  transfer: Pick<PodTransfer, 'volume' | 'slice'>,
+  { runId, s0, relayImage }: Pick<SnapshotCandidate, 'runId' | 's0' | 'relayImage'>,
+): Promise<ImportedSources> {
+  const copied = new Map<SourceKey, FrozenSource>()
+  const perUser = new Map<SourceKey, PerUserCopies>()
   for (const [key, source] of s0.sources) {
-    const laidOut = asMountClone(relayImage)
-    if (source.kind !== 'writer_free_ro') {
-      // A copy already is laid out as a mount's clone.
-      const { s0Volume: volume, ownerUser: user } = source
-      const from = { ...laidOut, mountedAt: VOLUME_READER_DIR, denied: 'ends_stream' } as const
-      await transfer.volume({ volume, user, ...from })
-      inGuest.set(key, source)
+    if (source.kind === 'writer_free_ro') {
+      perUser.set(key, await importSlices(transfer, runId, source.liveVolume, holdersOf(key, s0)))
       continue
     }
-    const { liveVolume } = source
-    const ownerUser = readerOf(key, s0) as NonRootUidGid
-    await transfer.volume({ volume: liveVolume, user: ownerUser, ...laidOut, denied: 'left_out' })
-    // Nothing of the live stack is in the guest, nor ever wrote it: there it is a copy like the others.
-    const copied = { key, liveVolume, ownerUser, allHoldersRoot: false } as const
-    inGuest.set(key, frozenCopyOf({ kind: 'copied_volume', ...copied }, liveVolume as S0VolumeName))
+    // A copy already is laid out as a mount's clone.
+    const { s0Volume: volume, ownerUser: user } = source
+    const from = { ...asMountClone(relayImage), mountedAt: VOLUME_READER_DIR }
+    await transfer.volume({ volume, user, ...from })
+    copied.set(key, source)
   }
-  return inGuest
+  return { copied, perUser }
+}
+
+/**
+ * Copy the live `volume` in for each of its `holders`. One user's copy holds what that one may open, as its own: another
+ * user could not read it, or would read what it was denied live.
+ */
+async function importSlices(
+  transfer: Pick<PodTransfer, 'slice'>,
+  runId: string,
+  volume: string,
+  holders: ReadonlyMap<string, ReadonlySet<string | null>>,
+): Promise<PerUserCopies> {
+  const byUser = new Map<string, ForkVolumeName>()
+  for (const [user, roots] of holders) {
+    const into =
+      holders.size === 1 ? volume : labDataVolumeName(runId, 'ro', randomBytes(4).toString('hex'))
+    await transfer.slice({ volume, into, user, roots })
+    byUser.set(user, into as ForkVolumeName)
+  }
+  return { kind: 'per_user', byUser }
 }
 
 /** The app's mounts in the pod, and the live ones it goes without: the run's sentinel binds. */
@@ -440,7 +506,7 @@ async function importData(
   relayImage: string,
 ): Promise<LabDataCloneLayout> {
   const root = await transfer.seededRoot({ user, seed })
-  const whole = { volume, user, denied: 'ends_stream' } as const
+  const whole = { volume, user }
   switch (root) {
     case 'own':
       await transfer.volume({ ...whole, seed, entry: '.', mountedAt: VOLUME_READER_DIR })

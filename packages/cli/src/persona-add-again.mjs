@@ -1,6 +1,6 @@
 // The `kovo persona add` of an account once more, as a command to print. It needs nothing of the lab's boot, which prints it too.
 import { clerkTestAddress } from './lab-clerk.mjs'
-import { MAIL_SIGN_INS } from './lab-idp.mjs'
+import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 
 /** The arguments of the same `persona add`, without a secret source. @param {Record<string, any>} flags @returns {string[]} */
 export function sameAdd(flags, project) {

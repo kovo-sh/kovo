@@ -12,10 +12,6 @@ import type {
   ImpactStep,
   RegisteredCanaryMarker,
 } from '../kernel/ir/oracle-invariants-types.ts'
-import {
-  decodeRawWireJson,
-  frameResponseWireBody,
-} from '../kernel/evidence-view/wire-completeness.ts'
 import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
 import {
   deRedactIdentityValue,
@@ -28,6 +24,15 @@ import {
   TRIVIAL_VALUES,
   victimWrittenValues,
 } from './owner-binding.ts'
+import {
+  type ControlReading,
+  controlReading,
+  decodeStepBodyJson,
+  servedLeaves,
+  stepBodyAmbiguous,
+  valuesOf,
+} from '../kernel/support/served-body-reading.ts'
+export { decodeStepBodyJson, stepBodyAmbiguous }
 import {
   isSuccessStatus,
   wireRequestBody,
@@ -210,13 +215,6 @@ const leafOf = (path: string): string =>
     .replace(/\[\d*\]/g, '')
     .split('.')
     .pop() ?? ''
-/** A served body with no single reading (cut, or repeating a key) proves no value absent, like a walk past the budget. */
-const servedLeaves = (st: ImpactStep): LeafReading => {
-  if (!isSuccessStatus(st.status)) return NO_LEAVES
-  const reading = leaves(st.json)
-  return stepBodyAmbiguous(st) ? { kind: 'exhausted', seen: reading.seen } : reading
-}
-const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([, v]) => v)
 const tenantsOf = (steps: readonly ImpactStep[]): string[] =>
   steps.flatMap(st => [...stepActorTenants(st.actor)])
 /** Request echo over the wire text (a repeated key echoes every copy); a lost body may echo anything (fail closed). */
@@ -234,8 +232,8 @@ function requestEchoes(st: ImpactStep): (value: string) => boolean {
 /**
  * Value-grounded victim set (no field names): victim handles + values served to a victim that no probe-principal or
  * anonymous control also got, minus own handle, topology tenants and echoes. `addressed`: the probe's path/body targets one.
- * A non-victim control served past the walk budget, or with no single body reading, may have got any value, so it leaves
- * no value victim-only.
+ * A non-victim control whose body cannot be read whole (`controlReading`) may have got any value, on any route, so it
+ * leaves no value victim-only. One read whole, however large, only takes away the values it holds.
  */
 function victimValues(
   probe: ImpactStep,
@@ -251,9 +249,9 @@ function victimValues(
     if (isVictim(st.actor))
       for (const v of [normVal(st.actor.handle), ...valuesOf(servedLeaves(st)), ...text]) out.add(v)
     else if (st.arm === 'control') {
-      const got = servedLeaves(st)
-      if (got.kind === 'exhausted') sharedUnread = true
-      for (const v of valuesOf(got)) seen.add(v)
+      const got = controlReading(st)
+      if (got.kind === 'unread') sharedUnread = true
+      else for (const v of got.values) seen.add(v)
     }
   }
   const only = sharedUnread
@@ -327,25 +325,27 @@ export function responseScopedToOwnTenant(
 
 /**
  * RT-authz #7: tenant-wide (non-principal) values: topology tenants, request echoes, values a peer/anonymous control got.
- * Such a control served past the walk budget, or with no single body reading, may have got any value, so every value reads
- * tenant-wide.
+ * Such a control whose body cannot be read whole (`controlReading`) may have got any value, so every value reads tenant-wide.
  */
 export function isTenantWideValue(
   probe: ImpactStep,
   steps: readonly ImpactStep[],
   resourceTenant?: string | null,
 ): (value: string) => boolean {
-  const shared = steps
+  const shared: ControlReading[] = steps
     .filter(
       st =>
         st !== probe &&
         st.arm === 'control' &&
         (isAnonymousActor(st.actor) || stepActorsShareTenant(st.actor, probe.actor)),
     )
-    .map(servedLeaves)
-  if (shared.some(got => got.kind === 'exhausted')) return () => true
+    .map(controlReading)
   const echoes = requestEchoes(probe),
-    wide = new Set([normVal(resourceTenant), ...tenantsOf(steps), ...shared.flatMap(valuesOf)])
+    wide = new Set([normVal(resourceTenant), ...tenantsOf(steps)])
+  for (const got of shared) {
+    if (got.kind === 'unread') return () => true
+    for (const v of got.values) wide.add(v)
+  }
   return value => wide.has(normVal(value)) || echoes(normVal(value))
 }
 
@@ -442,42 +442,6 @@ export function crossTenantReadBindsVictimRecord(
     reason:
       'the probe 2xx carries no record content bound to the victim (only metadata, own identity, denial tokens or echoes)',
   }
-}
-
-/**
- * Decode raw wire JSON from `step.body` framed exactly as the host seals `step.json` (`frameResponseWireBody` over the
- * step's own method / status / target / header planes): a broker cut mark, a declared-length mismatch, interim or
- * bodiless framing all read as a cut envelope; an unread status is never a complete body.
- */
-export function decodeStepBodyJson(step: ImpactStep) {
-  if (typeof step.body !== 'string') return null
-  const trimmed = step.body.trim()
-  if (trimmed.length === 0) return null
-  // An unread status frames under no RFC 9110 rule: the capture flag dominates, so it never reads as complete.
-  const framed =
-    step.status === null
-      ? frameResponseWireBody(step.body, undefined, stepResponseFrame(step, 0), true)
-      : frameResponseWireBody(step.body, undefined, stepResponseFrame(step, step.status), false)
-  return { trimmed, decoded: decodeRawWireJson(framed) }
-}
-
-/** The step's final-hop frame, read with the host's own plane mapping (`HostFactLog.toImpactStep` drops empty planes). */
-const stepResponseFrame = (step: ImpactStep, status: number) => ({
-  method: step.method.toUpperCase(),
-  status,
-  target: step.pathAndQuery ?? step.route ?? '/',
-  requestHeaders: Object.entries(step.requestHeaders ?? {}),
-  responseHeaders: Object.entries(step.responseHeaders ?? {}),
-})
-
-/** QA-05ED S6a: a body repeating a key (two readings) or not completely framed has no single reading, whatever `json` says. */
-export function stepBodyAmbiguous(step: ImpactStep): boolean {
-  const raw = decodeStepBodyJson(step)
-  return (
-    raw !== null &&
-    !raw.decoded.ok &&
-    (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
-  )
 }
 
 /** True when an `OracleSpec` declares `publicnessPolicy: 'non_public_required'`. */

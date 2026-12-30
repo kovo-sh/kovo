@@ -48,11 +48,34 @@ import { LOGGED } from './sandbox-rule-log-driver.ts'
 /** One message per sibling clone that serves its fork: `{ by, runId, sibling, readiness }`. */
 const siblingReady = channel('lab.fork.opaque_sibling_ready')
 
-/** What a fork mounts each source of the stack from. */
-export type ForkSources = ReadonlyMap<SourceKey, StackMountSource>
+/** A read-only volume nothing writes, copied for each user apart: no user's containers mount what another may open. */
+export interface PerUserCopies {
+  readonly kind: 'per_user'
+  readonly byUser: ReadonlyMap<string, ForkVolumeName>
+}
 
-/** The `--mount` value that gives a container of the fork `mount`; a source `S_0` does not hold throws. */
-export function forkMountValue(sources: ForkSources, mount: CanonicalMount): string {
+/** What a fork mounts each source of the stack from. */
+export type ForkSources = ReadonlyMap<SourceKey, StackMountSource | PerUserCopies>
+
+/** The same as the containers of one user mount it. */
+export type UserSources = ReadonlyMap<SourceKey, StackMountSource>
+
+/** What a container of `user` mounts each source from; a source copied for others alone is not among them. */
+export function sourcesFor(sources: ForkSources, user: string): UserSources {
+  const own = new Map<SourceKey, StackMountSource>()
+  for (const [key, source] of sources) {
+    if (source.kind !== 'per_user') {
+      own.set(key, source)
+      continue
+    }
+    const volume = source.byUser.get(user)
+    if (volume !== undefined) own.set(key, { kind: 'fork_copy', volume })
+  }
+  return own
+}
+
+/** The `--mount` value that gives a container of the fork `mount`; a source its user has no copy of throws. */
+export function forkMountValue(sources: UserSources, mount: CanonicalMount): string {
   const key = sourceKeyOfMount(mount)
   const source = sources.get(key)
   if (source === undefined) throw new Error(`lab fork: S_0 holds no copy of ${key}`)
@@ -73,7 +96,7 @@ export async function cloneStackSources(
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
-): Promise<ForkSources> {
+): Promise<UserSources> {
   const { runId, helperImage: imageName } = input
   const docker = endingItsHelper(io.docker)
   const cloneOf = async (source: FrozenSource): Promise<readonly [SourceKey, StackMountSource]> => {
@@ -192,8 +215,9 @@ function cloneRunArgs(input: {
   readonly labels: readonly string[]
   readonly env: NodeJS.ProcessEnv
 }): string[] {
-  const { sibling, sources } = input
+  const { sibling } = input
   const { launch, user, image, inheritedLabels } = sibling
+  const sources = sourcesFor(input.sources, user)
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
   const { entrypoint } = launch
   const [head, args] =

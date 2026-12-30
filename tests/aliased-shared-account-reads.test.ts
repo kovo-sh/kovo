@@ -146,7 +146,7 @@ describe('two accounts', () => {
   test('TP: doubt about the shared identity merges nobody', () => {
     const cases: readonly (readonly [string, Round])[] = [
       ['nothing attested of the token', { identities: { [SESSION]: [ADA] } }],
-      ['a bare number', { identities: { [SESSION]: [ADA, '5'], [TOKEN]: ['5'] } }],
+      ['another number', { identities: { [SESSION]: [ADA, '5'], [TOKEN]: ['6'] } }],
       ['a login of its own', { identities: { [SESSION]: [ADA, 'org-1'], [TOKEN]: [BO, 'org-1'] } }],
       ['one login in two tenants', { tenants: { [TOKEN]: 'org-b' } }],
     ]
@@ -163,10 +163,11 @@ describe('a token past its own scope', () => {
       assert.equal(settledOf(steps, { oracle }), 'live_effect', oracle)
   })
 
-  test('TP: so does a foreign-read claim where the wire itself restricts the token', () => {
+  test('TP: so does a foreign-read claim where the wire ranks the session above the token', () => {
     const [anchor, probe] = steps as [Step, Step]
     const refused = get(TOKEN, '/api/admin/files', { error: 'scope' }, 403)
-    assert.equal(settledOf([anchor, refused, probe]), 'live_effect')
+    const served = get(SESSION, '/api/admin/files', { files: 3 })
+    assert.equal(settledOf([anchor, served, refused, probe]), 'live_effect')
   })
 
   test('TP: a write on its own account is never refused as an own object', () => {

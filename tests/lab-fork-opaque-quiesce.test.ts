@@ -562,7 +562,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
         { volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
         {
           ...{ image: IMAGE, name: `${guest}-reader`, labels: [] },
-          reader: { kind: 'own_user', user: '1000:1000', denied: 'ends_stream' },
+          reader: { kind: 'own_user', user: '1000:1000' },
         },
       )
       assertSandboxRuleArgv(reader, 'lab')

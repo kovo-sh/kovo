@@ -39,6 +39,7 @@ import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-s
 import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
 const FILES = ['src/orders/a.ts', 'src/orders/b.ts', 'src/users/c.ts']
@@ -178,7 +179,7 @@ describe('1. finish wording and the open-work counts', () => {
     const again = renderRootFooterDelta(s.root.footerSegments(), first.state)
     const work =
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
-      'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=2 ' +
+      'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=3 ' +
       'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 unread_dirs=2 open_leads=1)'
     const standing = [
       'unproved_single_persona_2xx=2 (reads=1 writes=1 untried_by_others=2)',
@@ -445,6 +446,7 @@ describe('7. the surface gap digest', () => {
         'untried_input_execution_writes=1 untried_header_contract_writes=1)',
       'an access seal settles no other family',
     )
+    declareClosedSchema(s.surface, A, 'POST /orders')
     const refuted = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
     for (const oracle of ['xss_stored', 'header_contract'])
       s.settle('POST /orders', refuted, 'public_operation_veto', oracle)

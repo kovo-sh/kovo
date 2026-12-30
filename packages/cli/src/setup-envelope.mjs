@@ -4,8 +4,8 @@ import { redactText } from './fix-prompt.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { personFix, personText, setUpByPerson } from './setup-person.mjs'
-import { remediation, withJsonFlag } from './setup-recovery.mjs'
 import { slimSetupData } from './setup-slim.mjs'
+import { remediation, withJsonFlag } from './setup-state.mjs'
 
 /**
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).

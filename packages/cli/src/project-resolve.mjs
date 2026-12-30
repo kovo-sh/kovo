@@ -3,7 +3,8 @@
 import { dirname, resolve } from 'node:path'
 import { knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
-import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { findLabRepo } from './lab-repo.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
 

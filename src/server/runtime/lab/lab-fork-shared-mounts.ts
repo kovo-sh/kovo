@@ -23,7 +23,7 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import { isSameMount, ownMountFor } from './lab-attach-fork-launch.ts'
 import type { AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
-import { forkMountValue } from './lab-fork-opaque-clone.ts'
+import { forkMountValue, sourcesFor } from './lab-fork-opaque-clone.ts'
 import type { ForkSources } from './lab-fork-opaque-clone.ts'
 import type { FrozenApp } from './lab-fork-opaque-sibling.ts'
 import { readableMountsOfArgs } from './lab-fork-mount-argv.ts'
@@ -100,14 +100,16 @@ export const appOwnMounts = (
   mounts: readonly AttachMount[],
   app: FrozenApp,
   sources: ForkSources,
-): ForkOwnMount[] =>
-  mounts.map(live => {
+): ForkOwnMount[] => {
+  const own = sourcesFor(sources, app.user)
+  return mounts.map(live => {
     const held = heldMountOf(app.mounts, live)
     if (held === undefined) throw new Error(`lab fork: S_0 holds no mount at ${live.target}`)
     // The launch applies the app's own subpath, as it does to any other value.
     const whole = held.kind === 'volume' ? { ...held, subpath: null } : held
-    return { live, value: forkMountValue(sources, whole) }
+    return { live, value: forkMountValue(own, whole) }
   })
+}
 
 /**
  * A booted fork's launch mounts: the live argv with every mount swapped for the fork's own (`own`: a mount without one

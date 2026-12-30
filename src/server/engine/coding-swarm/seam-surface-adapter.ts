@@ -95,11 +95,11 @@ import type {
   SurfaceWorkCounts,
 } from './surface-rows.ts'
 import {
-  carriedValueOf,
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
   publishedSpecKeyOf,
+  redirectFactsOf,
   spelledOperation,
   spellingOf,
   transportOf,
@@ -514,6 +514,7 @@ export class RunSurfaceAdapter {
       graph: this.codeGraph.unvisited(anchored),
       unread: this.codeGraph.unread(this.ledger.anchoredLines(), snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      personas: this.personas,
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,
       tracedSinks: this.tracedSinks(),
@@ -537,6 +538,7 @@ export class RunSurfaceAdapter {
       params: this.params,
       graph: this.codeGraph.unvisited(anchored),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      personas: this.personas,
       unplaced: this.graphql.unplaced(),
       sourceDirs: this.codeGraph.dirRows(anchored),
       unreadHandlers: this.codeGraph.unread(this.ledger.anchoredLines(), [])?.handlers ?? null,
@@ -548,7 +550,7 @@ export class RunSurfaceAdapter {
     const { operations, mounts } = this.ledger.snapshot()
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
-      open: unprovedOperationsOf(operations, mounts, this.params).open,
+      open: unprovedOperationsOf(operations, mounts, this.params, this.personas).open,
       unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
@@ -620,7 +622,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
-        ...carriedValueOf(hop),
+        ...redirectFactsOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -670,7 +672,7 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
-      ...carriedValueOf(hop),
+      ...redirectFactsOf(hop),
     }
     this.sight(identified.identity, by, hop)
   }

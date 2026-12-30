@@ -8,11 +8,12 @@
 // or a crashed app changes one of them, and the full probe runs again. Never based on how old the proof is.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { labEngine, labProjectName, readLabRecord } from './lab-boot.mjs'
+import { labEngine, labProjectName } from './lab-engine.mjs'
 import { labRunning } from './lab-helpers.mjs'
 import { kovoContainer } from './lab-network.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
-import { resolveStackConfig, stackRuntime } from './stack.mjs'
+import { resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
 
 /** v1 was also recorded while helpers of the lab were off. */

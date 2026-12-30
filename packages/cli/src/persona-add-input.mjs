@@ -2,8 +2,7 @@
 // a browser session file.
 import { randomBytes } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
-import { MAIL_SIGN_INS } from './lab-idp.mjs'
-import { HANDLE_RE, PRIVILEGES } from './lab-persona-labels.mjs'
+import { HANDLE_RE, MAIL_SIGN_INS, PRIVILEGES, SIGN_IN_VIA } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { sameAdd } from './persona-add-again.mjs'
@@ -24,12 +23,6 @@ import { withoutMark } from './written-json.mjs'
 
 const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
 const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
-/**
- * `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has;
- * `mail-link`, `mail-code`: the app mails the account a link or a code, and there is no password.
- * `kovo persona --help` prints this list.
- */
-export const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
 const PROMPT_LABEL = Object.freeze({
