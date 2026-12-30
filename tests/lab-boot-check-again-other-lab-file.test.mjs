@@ -180,6 +180,28 @@ test('without a job, a slip in the name still changes nothing and names the lab 
   assert.deepEqual(world.boots, [])
 })
 
+for (const [what, prepare] of [
+  ['no `.kovo/`', () => {}],
+  ['a file in place of `.kovo/`', dir => writeFileSync(dir, '')],
+])
+  test(`status and setup still answer after a boot with a lab file in the app root: ${what}`, async t => {
+    const { world, run, setup, ends, repo } = await app(t)
+    rmSync(join(repo, '.kovo'), { recursive: true, force: true })
+    prepare(join(repo, '.kovo'))
+    writeFileSync(join(repo, 'compose.yml'), 'services: {}\n')
+    await run('lab', 'boot', '--json', '--compose-file', 'compose.yml')
+    ends(failure)
+    const read = await run('lab', 'boot', '--json', '--compose-file', 'compose.yml')
+    assert.equal(read.envelope.status, 'lab_boot_failed', read.stdout)
+    world.ends = failure
+    const status = await run('status', '--json')
+    assert.notEqual(status.envelope.status, 'error', status.stdout)
+    assert.ok(status.envelope.remediation.length > 0, status.stdout)
+    const again = await setup()
+    assert.equal(again.envelope.status, 'lab_boot_failed', again.stdout)
+    assert.ok(again.envelope.remediation.length > 0, again.stdout)
+  })
+
 /** The app folder is moved away, and this one with the same lab files is at its path. */
 function anotherFolder({ repo }, isLink) {
   renameSync(repo, `${repo}-before`)

@@ -31,13 +31,13 @@ function trustedSince(state) {
 }
 
 /**
- * No lab file yet is `boot`: the boot itself reports that it is missing.
+ * No lab file yet, or no `.kovo/` folder (the named lab file is outside it), is `boot`: the boot itself reports what is wrong.
  * @param {import('./setup-state.mjs').SetupState} state @param {string} repo
  * @param {string} [composeFile] the lab file that setup would boot @returns {LabBootConsent}
  */
 export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
-  if (!existsSync(resolve(repo, composeFile))) return { kind: 'boot' }
   const dir = join(repo, '.kovo')
+  if (!existsSync(resolve(repo, composeFile)) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { kind: 'boot' }
   const since = Date.parse(trustedSince(state))
   // Subfolders hold what Kovo writes (`runs/`, `emulate/`).
   const changed = readdirSync(dir, { withFileTypes: true })
