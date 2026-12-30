@@ -8,7 +8,7 @@ import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { acceptFolder, clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
+import { acceptFolder, clearStoppedByUser, isStoppedByUser, labFilePlace, markStoppedByUser, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
@@ -96,8 +96,11 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     /** What had to stop before this lab may run. @type {string[]} */
     let settled = []
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
+    /** Null when the boot will refuse the file for its place: then no command names it, and Kovo does not remember it. */
+    const place = labFilePlace(repo, composeFile)
+    const asked = flags['compose-file'] === undefined ? null : place
     /** The lab file that the commands in the answer are about. @type {string | null} */
-    let labFile = flags['compose-file'] === undefined ? lab.labFile : unusualLabFile(repo, composeFile)
+    let labFile = asked === null ? lab.labFile : unusualLabFile(repo, asked)
     /** What the user has to know once they said that the lab belongs to this app. */
     let accepted = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
@@ -106,7 +109,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       ])
     // Before anything of the lab is read, changed or started: it is the lab of another app.
     if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
-    const elsewhere = otherPlace(ctx, home, repo, flags['compose-file'])
+    const elsewhere = otherPlace(ctx, home, repo, asked ?? undefined)
     if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
     if (elsewhere?.kind === 'back' && flags['same-app']) {
       const { then, fixes } = elsewhere
@@ -159,10 +162,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     }
     // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
     clearStoppedByUser(home, labProjectName(repo))
-    if (isAboutJob()) labFile = lab.labFile
+    if (isAboutJob() || place === null) labFile = lab.labFile
     else {
-      labFile = unusualLabFile(repo, composeFile)
-      saveLabFile(home, repo, composeFile)
+      labFile = unusualLabFile(repo, place)
+      saveLabFile(home, repo, place)
     }
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))

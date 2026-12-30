@@ -3,13 +3,14 @@
 // never asks again, and it outlives `kovo lab down`. Only an explicit choice is kept: an entry Kovo picked by probing
 // is probed again on the next boot.
 // Also where the answer of the last start is kept (`lab-standing.mjs`), and in `<project>.lab-file` which lab file the last
-// `kovo lab boot` was asked to start: a command that Kovo prints about this lab names it when it is not the usual one.
+// `kovo lab boot` was asked to start, unless a boot refuses its place: a command that Kovo prints about this lab names it when it is not
+// the usual one.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { labEntryCandidates } from './lab-compose-policy.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-engine.mjs'
-import { startedLabFile } from './lab-folders.mjs'
+import { labFilePlace, startedLabFile } from './lab-folders.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**
@@ -44,18 +45,23 @@ export function setStandingAside(home, project) {
 
 const labFilePath = (home, repo) => join(home, 'labs', `${labProjectName(repo)}.lab-file`)
 
-/** Somebody asks for a boot with this lab file. @param {string} home @param {string} repo @param {string} composeFile */
+/**
+ * Somebody asks for a boot with this lab file. @param {string} home @param {string} repo
+ * @param {string} composeFile as `labFilePlace` gives it
+ */
 export const saveLabFile = (home, repo, composeFile) => writeFileDurable(labFilePath(home, repo), composeFile, 0o600)
 
 /**
- * The lab file of this app: the one of the last boot somebody asked for, else of the last start, while it is there; else the usual one,
- * there or not. @param {string} home @param {string} repo @param {string} [unknown] what it is when no such file is there
- * @returns {string} as given, relative to `repo`
+ * The lab file of this app: the one of the last boot somebody asked for, else of the last start, while it is there and a boot accepts
+ * its place (an older Kovo wrote down any file); else the usual one, there or not.
+ * @param {string} home @param {string} repo @param {string} [unknown] what it is when no such file is there
+ * @returns {string} relative to `repo`
  */
 export function labFileOf(home, repo, unknown = LAB_COMPOSE_FILE) {
   const path = labFilePath(home, repo)
   const known = [existsSync(path) ? readFileSync(path, 'utf8') : null, startedLabFile(home, labProjectName(repo))]
-  return known.find(file => file !== null && existsSync(resolve(repo, file))) ?? unknown
+  const places = known.map(file => (file === null ? null : labFilePlace(repo, file)))
+  return places.find(place => place !== null && existsSync(resolve(repo, place))) ?? unknown
 }
 
 /** What `kovo lab boot` has to name to read this lab file; null for the usual one. @param {string} repo @param {string} composeFile */

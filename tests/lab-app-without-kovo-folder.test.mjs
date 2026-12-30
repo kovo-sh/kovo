@@ -1,7 +1,7 @@
 /**
  * The `.kovo/` of an app is gone, or something else is in its place, after its lab ran. Nothing in it changed then, so no reader of it may fail
- * on that: `kovo status`, `kovo setup`, `kovo up` and the restore of the lab all answer, and say what to do next. Also when Kovo
- * remembers a lab file in the app root, from a boot that it refused.
+ * on that: `kovo status`, `kovo setup`, `kovo up` and the restore of the lab all answer, and say what to do next. Also after
+ * Kovo refused a boot with a lab file in the app root, and when an older Kovo remembered that file: neither is the lab file of the app.
  * The real commands, jobs, boot and restore run; the engine is a fake whose lab has one container.
  */
 import assert from 'node:assert/strict'
@@ -88,6 +88,19 @@ function loseFolder(repo, folder) {
   FOLDERS[folder](join(repo, '.kovo'))
 }
 
+/** What happened since with a lab file in the app root. @typedef {'nothing' | 'refused' | 'remembered'} RootFile */
+const ROOT_FILES = {
+  nothing: '',
+  refused: ', and Kovo refused a boot with a lab file in the app root',
+  remembered: ', and an older Kovo remembered a lab file in the app root',
+}
+
+/** What an older Kovo wrote down after it refused a boot with {@link ROOT_FILE}. */
+function rememberRootFile(home, repo) {
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(join(home, 'labs', `${labProjectName(repo)}.lab-file`), ROOT_FILE)
+}
+
 /** Setup is finished, and its lab, booted from `file`, went down. */
 async function wentDown(t, file = LAB_COMPOSE_FILE) {
   const h = harness(t)
@@ -119,21 +132,22 @@ async function wentDown(t, file = LAB_COMPOSE_FILE) {
   return { ...h, h, cli, world }
 }
 
-/** {@link wentDown}, and its `.kovo/` is gone. `named`: a boot with a lab file in the app root was refused since. */
-async function lost(t, folder, named) {
+/** {@link wentDown}, and its `.kovo/` is gone. @param {RootFile} rootFile */
+async function lost(t, folder, rootFile) {
   const pc = await wentDown(t)
   const { h, cli } = pc
   loseFolder(h.repo, folder)
-  if (named) {
-    writeFileSync(join(h.repo, ROOT_FILE), 'services: {}\n')
+  if (rootFile !== 'nothing') writeFileSync(join(h.repo, ROOT_FILE), 'services: {}\n')
+  if (rootFile === 'remembered') rememberRootFile(h.home, h.repo)
+  if (rootFile === 'refused') {
     const refused = await cli('lab', 'boot', '--compose-file', ROOT_FILE)
     assert.equal(refused.envelope.status, 'lab_boot_failed', refused.stdout)
     assert.match(
       refused.data.message,
       /Write the lab compose file to \S+\/\.kovo\/lab\.compose\.yml/,
     )
-    assert.equal(labFileOf(h.home, h.repo), ROOT_FILE)
   }
+  assert.equal(labFileOf(h.home, h.repo), LAB_COMPOSE_FILE)
   return pc
 }
 
@@ -230,12 +244,11 @@ test('the engine stopped, and the lab file is gone: the engine comes first', asy
 })
 
 for (const folder of Object.keys(FOLDERS)) {
-  for (const named of [false, true]) {
-    const what = `${folder}${named ? ', and Kovo remembers a lab file in the app root' : ''}`
-    const boot = ['kovo lab boot', ...(named ? ['--compose-file', ROOT_FILE] : []), '--json']
+  for (const [rootFile, what] of Object.entries(ROOT_FILES)) {
+    const boot = 'kovo lab boot --json'
 
-    test(`status and setup answer for a lab that ran before: ${what}`, async t => {
-      const pc = await lost(t, folder, named)
+    test(`status and setup answer for a lab that ran before: ${folder}${what}`, async t => {
+      const pc = await lost(t, folder, rootFile)
       const before = seen(pc.repo)
       const isDown = async () => {
         const status = await pc.cli('status')
@@ -247,8 +260,8 @@ for (const folder of Object.keys(FOLDERS)) {
         const setup = await pc.cli('setup', ...flags)
         assert.equal(setup.envelope.status, 'lab_boot_failed', setup.stdout)
         assert.match(setup.data.message, NO_LAB_FILE)
-        assert.deepEqual(commandsOf(setup), [boot.join(' '), 'kovo setup --json'])
-        assert.equal(setup.data.next.command, boot.join(' '))
+        assert.deepEqual(commandsOf(setup), [boot, 'kovo setup --json'])
+        assert.equal(setup.data.next.command, boot)
       }
       await isDown()
       await setupSays()
@@ -262,7 +275,7 @@ for (const folder of Object.keys(FOLDERS)) {
       await setupSays('--reset', '--skip-model-key', '--app-current')
       assert.equal(pc.world.restores, 3)
       // The boot that setup names says which file to write.
-      const booted = await pc.cli(...boot.join(' ').split(' ').slice(1, -1))
+      const booted = await pc.cli(...boot.split(' ').slice(1, -1))
       assert.ok(booted.data.message.includes(join(pc.repo, LAB_COMPOSE_FILE)), booted.stdout)
       assert.deepEqual(seen(pc.repo), before)
     })
@@ -278,22 +291,26 @@ for (const folder of Object.keys(FOLDERS)) {
     const first = await cli('setup', '--skip-model-key', '--app-current')
     assert.equal(first.envelope.status, 'lab_file_needed', first.stdout)
     await cli('lab', 'boot', '--compose-file', ROOT_FILE)
-    assert.equal(labFileOf(h.home, h.repo), ROOT_FILE)
+    assert.equal(labFileOf(h.home, h.repo), LAB_COMPOSE_FILE)
+    rememberRootFile(h.home, h.repo)
+    assert.equal(labFileOf(h.home, h.repo), LAB_COMPOSE_FILE)
     const status = await cli('status')
     assert.equal(status.envelope.status, 'ok', status.stdout)
     assert.ok(commandsOf(status).length > 0, status.stdout)
     const setup = await cli('setup')
-    assert.equal(setup.envelope.status, 'lab_boot_failed', setup.stdout)
+    assert.equal(setup.envelope.status, 'lab_file_needed', setup.stdout)
     assert.ok(
       setup.data.message.includes(
-        `Write the lab compose file to ${join(h.repo, LAB_COMPOSE_FILE)}`,
+        `write its lab file: ${join(h.repo, LAB_COMPOSE_FILE)} does not exist yet`,
       ),
+      setup.stdout,
     )
+    assert.deepEqual(commandsOf(setup), ['kovo lab boot --json'])
   })
 
-  for (const named of [false, true])
-    test(`setup boots a lab that \`kovo lab down\` removed: ${folder}, lab file in the app root: ${named}`, async t => {
-      const pc = await lost(t, folder, named)
+  for (const [rootFile, what] of Object.entries(ROOT_FILES))
+    test(`setup boots a lab that \`kovo lab down\` removed: ${folder}${what}`, async t => {
+      const pc = await lost(t, folder, rootFile)
       const project = labProjectName(pc.repo)
       rmSync(recordPath(pc.home, project))
       forgetStart(pc.home, project)
