@@ -454,7 +454,10 @@ export function BoardPane() {
   const statusNote = r.status === 'waiting'
     ? `Waiting for ${r.phase === 'review' ? 'scope approval' : 'consent'} before testing. Review the ${plural(model.surface.origins.length, 'proposed host')} in the main view.`
     : r.status === 'paused' || r.status === 'budget_paused'
-      ? `Run paused in ${(PHASE_LABEL[r.phase] ?? r.phase).toLowerCase()}.` + (openApprovals.length ? ' ' + capF(words(openApprovals.length)) + ' approval request' + (openApprovals.length > 1 ? 's are' : ' is') + ' waiting on you.' : '')
+      ? `Run paused in ${(PHASE_LABEL[r.phase] ?? r.phase).toLowerCase()}.`
+        + (openApprovals.length
+          ? ` ${capF(words(openApprovals.length))} approval request${openApprovals.length > 1 ? 's are' : ' is'} waiting on you.`
+          : '')
       : null
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="board-pane">
     <div className="flex h-11 flex-none items-center gap-1.5 border-b border-line pl-4 pr-2.5">
