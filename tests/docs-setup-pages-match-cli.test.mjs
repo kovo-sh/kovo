@@ -9,19 +9,20 @@ import { runCli } from '../packages/cli/src/cli.mjs'
 import { MIN_CREDIT_USD, SIGN_IN_TIMEOUT_MS } from '../packages/cli/src/openrouter-auth.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const read = (file: string): string => readFileSync(join(ROOT, file), 'utf8')
+const read = file => readFileSync(join(ROOT, file), 'utf8')
 const PAGES = globSync('setup*.html', { cwd: join(ROOT, 'docs/guide') }).sort()
 const docs = new Map(PAGES.map(page => [page, parseHTML(read(`docs/guide/${page}`)).document]))
-const words = (text: string): string => text.replace(/\s+/g, ' ').trim()
-const textOf = (page: string): string => words(docs.get(page)!.querySelector('article')!.textContent)
+const words = text => text.replace(/\s+/g, ' ').trim()
+const textOf = page =>
+  words(docs.get(page).querySelector('article').textContent)
 
 /** Ways the pages write the program: by name, by its full path, and through npx. */
 const PROGRAM =
   /^(?:& "\$HOME\\\.kovo\\bin\\kovo\.cmd"|~\/\.kovo\/bin\/kovo|npx @kovo-sh\/cli(?:@latest)?|kovo) /
 
 /** Every `kovo …` call in a code block or in inline code, as its arguments. */
-function kovoCalls(page: string): string[][] {
-  const code = [...docs.get(page)!.querySelectorAll('article code')].map(el => el.textContent)
+function kovoCalls(page) {
+  const code = [...docs.get(page).querySelectorAll('article code')].map(el => el.textContent)
   return code
     .flatMap(text => text.split('\n'))
     .filter(line => PROGRAM.test(line))
@@ -29,10 +30,10 @@ function kovoCalls(page: string): string[][] {
 }
 
 /** What the CLI makes of a call when it only parses it: with `--help` it checks the command and its options and runs nothing. */
-async function parsed(args: string[]): Promise<{ code: number; said: string }> {
+async function parsed(args) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-docs-setup-'))
   let said = ''
-  const hear = (text: string): void => void (said += text)
+  const hear = text => void (said += text)
   try {
     const all = args[0] === '--version' ? args : [...args, '--help']
     const code = await runCli(all, { homedir: home, env: {}, stdout: hear, stderr: hear })
@@ -77,7 +78,7 @@ test('messages in curly quotes are words of the CLI', () => {
       .replace(/['"`]\s*\+\s*['"`]/g, ''),
   )
   const quotes = PAGES.flatMap(page =>
-    [...textOf(page).matchAll(/“([^”]+)”/g)].map(match => ({ page, quote: match[1]! })),
+    [...textOf(page).matchAll(/“([^”]+)”/g)].map(match => ({ page, quote: match[1] })),
   )
   assert.ok(quotes.length > 5)
   for (const { page, quote } of quotes) assert.ok(source.includes(quote), `${page}: “${quote}”`)
@@ -87,7 +88,7 @@ test('the limits on the Setup pages are those of the CLI and its guide', () => {
   const guide = words(
     ['guide', 'troubleshooting', 'lab-file'].map(p => read(`docs/llms-install/${p}.md`)).join('\n'),
   )
-  const facts: [page: string, onPage: string, inGuide: string | null][] = [
+  const facts = [
     ['setup.html', `The link works for ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`, null],
     ['setup-help.html', `the link works for ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`, null],
     ['setup-help.html', `at least $${MIN_CREDIT_USD.toFixed(2)}`, null],
@@ -109,7 +110,7 @@ test('the install lines use the addresses the installers give for themselves', (
     for (const [file, line] of [
       ['install/install.sh', 'curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup'],
       ['install/install.ps1', 'irm https://kovo.sh/install.ps1 | iex'],
-    ] as const) {
+    ]) {
       assert.ok(read(file).includes(line), `${file}: ${line}`)
       assert.ok(text.includes(line), `${page}: ${line}`)
     }

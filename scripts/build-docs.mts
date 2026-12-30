@@ -14,26 +14,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { vendorCatalog } from '../packages/cli/src/lab-vendor-catalog.mjs'
-import { BUDGET_PRESETS } from '../packages/cli/src/live-target.mjs'
-import {
-  MIN_WINDOWS_BUILD,
-  RECOMMENDED_RAM_BYTES,
-  REQUIRED_DISK_BYTES,
-} from '../packages/cli/src/preflight.mjs'
-import {
-  BAKING_COMPOSE,
-  MIN_BUILDX,
-  MIN_BUILDX_TO_BAKE,
-  MIN_COMPOSE,
-} from '../packages/cli/src/runtime/docker-tools.mjs'
-import { MIN_VZ_MACOS_MAJOR } from '../packages/cli/src/runtime/macos.mjs'
-import { MIN_NODE_VERSION } from '../packages/cli/src/version.mjs'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/review-standard.ts'
+import { cliFacts } from './lib/docs-cli-facts.mjs'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const GUIDE_DIR = join(REPO_ROOT, 'docs', 'guide')
@@ -552,13 +538,6 @@ writeFileSync(
   'utf8',
 )
 
-const gigabytes = (bytes: number): string => String(bytes / 1024 ** 3)
-/** The services Kovo has a stand-in for, without Clerk, whose lab runs on Clerk's own test mode. */
-const standIns = [...(await vendorCatalog()).values()]
-  .filter(vendor => !vendor.accountless)
-  .map(vendor => vendor.label)
-  .sort()
-
 // 2. Render each Markdown page in content/ into <page>.html
 const PLACEHOLDERS: Record<string, string> = {
   '{{LIVE_PROMPT_ACCESS_CONTROL}}': escHtml(accessControlPrompt),
@@ -571,19 +550,7 @@ const PLACEHOLDERS: Record<string, string> = {
   '{{EMULATE_COMPAT_TABLE}}': emulate.tableHtml,
   '{{EMULATE_GAPS_LIST}}': emulate.gapsHtml,
   '{{EMULATE_GAP_COUNT}}': String(emulate.gapCount),
-  '{{NEEDS_WINDOWS_BUILD}}': String(MIN_WINDOWS_BUILD),
-  '{{NEEDS_MACOS}}': String(MIN_VZ_MACOS_MAJOR),
-  '{{NEEDS_MEMORY_GB}}': gigabytes(RECOMMENDED_RAM_BYTES),
-  '{{NEEDS_DISK_GB}}': gigabytes(REQUIRED_DISK_BYTES),
-  '{{NEEDS_NODE}}': MIN_NODE_VERSION,
-  '{{NEEDS_COMPOSE}}': MIN_COMPOSE,
-  '{{NEEDS_BUILDX}}': MIN_BUILDX,
-  '{{BAKING_COMPOSE}}': BAKING_COMPOSE,
-  '{{NEEDS_BUILDX_TO_BAKE}}': MIN_BUILDX_TO_BAKE,
-  '{{BUDGET_QUICK}}': `$${BUDGET_PRESETS.quick}`,
-  '{{BUDGET_STANDARD}}': `$${BUDGET_PRESETS.standard}`,
-  '{{BUDGET_DEEP}}': `$${BUDGET_PRESETS.deep}`,
-  '{{LAB_STAND_INS}}': escHtml(nonEmpty(standIns, 'lab stand-ins').join(', ')),
+  ...Object.fromEntries(Object.entries(await cliFacts()).map(([k, v]) => [k, escHtml(v)])),
 }
 
 const readPage = (source: string): ReturnType<typeof parseFrontmatter> =>

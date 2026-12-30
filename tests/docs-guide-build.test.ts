@@ -46,12 +46,18 @@ test('every page link and asset is relative and resolves inside docs/guide', () 
 
 test('the top bar has Setup after Overview, and each Setup page lists all of them', () => {
   const labels = [...read(GUIDE, 'components/kovo-topbar.js').matchAll(/label: '([^']+)'/g)]
-  assert.deepEqual(labels.slice(0, 2).map(m => m[1]), ['Overview', 'Setup'])
+  assert.deepEqual(
+    labels.slice(0, 2).map(m => m[1]),
+    ['Overview', 'Setup'],
+  )
   for (const page of SETUP) {
     const html = read(GUIDE, `${page}.html`)
     assert.match(html, /<kovo-topbar active="setup">/)
     const nav = /<nav class="section-nav"[\s\S]*?<\/nav>/.exec(html)![0]
-    assert.deepEqual([...nav.matchAll(/href="\.\/([^"]+)\.html"/g)].map(m => m[1]), SETUP)
+    assert.deepEqual(
+      [...nav.matchAll(/href="\.\/([^"]+)\.html"/g)].map(m => m[1]),
+      SETUP,
+    )
     assert.equal(/href="\.\/([^"]+)\.html" aria-current="page"/.exec(nav)?.[1], page)
   }
 })
