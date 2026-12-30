@@ -19,7 +19,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type {

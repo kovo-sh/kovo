@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { candidateConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'

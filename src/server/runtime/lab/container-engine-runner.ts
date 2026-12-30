@@ -19,7 +19,7 @@ import {
 } from '../sandbox/worker-backend-portability.ts'
 import { sqliteListingOf } from './lab-sqlite-archive.ts'
 import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 
 const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
@@ -69,25 +69,6 @@ export function spawnEngineArgv(
     env: cli.env,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
-}
-
-/** An engine command that ended unsuccessfully, with how it ended kept apart from what it printed. */
-export class EngineArgvExitError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'EngineArgvExitError')
-  }
-
-  /** The CLI's exit status (`null`: a signal ended the CLI itself). */
-  readonly exitCode: number | null
-  /** The command's trimmed stderr (empty for `logs`, whose stderr is withheld container output). */
-  readonly stderr: string
-
-  constructor(message: string, exitCode: number | null, stderr: string) {
-    super(message)
-    this.name = 'EngineArgvExitError'
-    this.exitCode = exitCode
-    this.stderr = stderr
-  }
 }
 
 /** The newest bytes of an engine command's output (`logs` merges stderr), with how much was cut from the head. */

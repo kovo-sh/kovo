@@ -10,7 +10,7 @@
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { belowTop } from '../lab-copy-gate/tar-files.ts'
-import { EngineArgvExitError } from './container-engine-runner.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   helperUserOf,
@@ -88,8 +88,8 @@ export interface FoundSqlite {
 /** The engine's own answer that a container has nothing at a path. */
 const isNoSuchFile = (err: unknown): boolean =>
   // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown path in a container — Docker / Podman
-  !isNotStarted(err) &&
-  /could not find the file|no such file or directory|not a directory/i.test(errText(err))
+  /could not find the file|no such file or directory|not a directory/i.test(errText(err)) &&
+  !isNotStarted(err)
 
 /** Whether the engine could not start the program of an `exec`: there is none of that name (127), or it does not run (126). */
 const isNotStarted = (err: unknown): boolean =>

@@ -21,7 +21,7 @@ import type {
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { freezeAndCloneMounts, StackNotFrozen } from './helpers/fork-app-mounts.ts'
 import { freezableEngine } from './helpers/whole-inspect.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'

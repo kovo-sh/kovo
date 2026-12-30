@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,

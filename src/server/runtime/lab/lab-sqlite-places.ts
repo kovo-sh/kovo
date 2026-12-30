@@ -119,6 +119,11 @@ export function sqliteFilesNamedIn(
   return files
 }
 
+/** What is plain at the start and the end of a name with an unexpanded placeholder in it. `$NAME` has no sign at its end. */
+const PLACEHOLDER =
+  // @syntactic-regex: wire-grammar a file name with a `%name%`, `${NAME}` or `$NAME` in it
+  /^([\p{L}\p{N} ._~+-]*)(?:[^\p{L}\p{N} ._~+-].*)?(?:\$\w+|[^\p{L}\p{N} ._~+-])([\p{L}\p{N} ._~+-]*)$/u
+
 /**
  * Whether `file` can be the one that a setting means by `path`, though nothing is there: `file` ends like it. A part of `path` with a
  * placeholder in it stands for any folders, or for any file name that starts and ends like it.
@@ -128,11 +133,7 @@ export function isMeantBy(path: string, file: string): boolean {
   for (const [at, part] of path.slice(1).split('/').reverse().entries()) {
     const own = parts[at] ?? ''
     if (part === own) continue
-    // @syntactic-regex: wire-grammar a name with an unexpanded placeholder: plain characters around any others, or `$NAME`
-    const open =
-      /^([\p{L}\p{N} ._~+-]*)(?:[^\p{L}\p{N} ._~+-].*)?(?:\$\w+|[^\p{L}\p{N} ._~+-])([\p{L}\p{N} ._~+-]*)$/u.exec(
-        part,
-      )
+    const open = PLACEHOLDER.exec(part)
     if (open === null) return false
     if (at > 0) return true
     const [, start = '', end = ''] = open

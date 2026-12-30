@@ -13,7 +13,7 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { posix } from 'node:path'
-import { EngineArgvExitError } from './container-engine-runner.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import { appImageOf } from './lab-attach-fork-launch.ts'
 import { stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
