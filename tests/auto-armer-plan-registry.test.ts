@@ -107,7 +107,7 @@ test('anon gate 1-to-1: the plan advertises armed iff the planner sends the anon
 })
 
 test('anon gate: script-bound and unrouted controls are never advertised as host-armed', () => {
-  const gate = resolveAutoArmerPlan({ oracle: 'auth_state_machine' }, () => {}).anonControl
+  const gate = resolveAutoArmerPlan({ oracle: 'auth_bypass' }, () => {}).anonControl
   assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' })
   const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
   assert.equal(temporal.kind, 'unrouted')
@@ -149,6 +149,7 @@ test('RBAC twin broker sends the twin disposal read, then the anon control', () 
 
 test('anon gate: kernels consuming no anonymous control never receive one', () => {
   const nonAnon = [
+    'auth_state_machine',
     'blind_exec_sentinel',
     'egress_exfil',
     'oob_custody',
