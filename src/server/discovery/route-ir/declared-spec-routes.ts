@@ -9,7 +9,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { BodyParamLocation } from '../../core/http/body-media-location.ts'
-import { type DeclaredBodySlot, declaredBodySlots } from '../graph/world-graph-openapi-body.ts'
+import { type DeclaredBodySlot, declaredBodyFieldPaths } from '../graph/world-graph-openapi-body.ts'
 import {
   type DeclaredSpecParam,
   readDeclaredSpecDocument,
@@ -186,7 +186,7 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       const opKey = `http:${op.method} ${pathTemplate}${multiplexSuffixOf(multiplex)}`
       const line = keyLine(file.content, op.rawPath)
       const key = `${opKey}@${file.path}:${line}`
-      const paramSlots = slotsOf(pathTemplate, op.params, declaredBodySlots(op.bodies))
+      const paramSlots = slotsOf(pathTemplate, op.params, declaredBodyFieldPaths(op.bodies))
       const held = byKey.get(key)
       if (held !== undefined) {
         // Two keys spell one operation on one line: the first declaration stands, with the other's parameters added.

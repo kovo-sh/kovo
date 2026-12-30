@@ -155,7 +155,7 @@ describe('1. finish wording and the open-work counts', () => {
     const s = run(t)
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/orders/{id}' }])
     s.adapter.seedDeclaredGraphql([
-      { opType: 'mutation', field: 'pay', declaringFile: 'src/orders/a.ts' as never, line: 2 },
+      { opType: 'mutation', field: 'pay', args: [], declaringFile: 'src/orders/a.ts' as never, line: 2 },
     ])
     s.send('POST /orders', 201)
     s.send('GET /orders', 200)
@@ -243,7 +243,7 @@ describe('4. the named frontier and the declared parameters', () => {
     const s = run(t)
     s.adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
     s.adapter.seedDeclaredGraphql([
-      { opType: 'query', field: 'me', declaringFile: 'schema.graphql' as never, line: 4 },
+      { opType: 'query', field: 'me', args: [], declaringFile: 'schema.graphql' as never, line: 4 },
     ])
     s.send('POST /gate', 303, { location: '/orders' })
     const { frontier } = s.push([], [])
