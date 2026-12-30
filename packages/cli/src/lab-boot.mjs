@@ -303,7 +303,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy
   const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
-  const fakes = await checkVendorFakes(repoDir, vendors, emulate.services)
+  const fakes = await checkVendorFakes(repoDir, vendors, emulate.services, git)
   if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
   if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
   const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, labRoot), shown)

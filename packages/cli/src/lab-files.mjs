@@ -118,7 +118,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return refused(prepared.fixBy, redactText(prepared.hint))
   secrets.lab.push(...labSecretsToHide(repoDir))
-  const settled = await settleLabVendors(repoDir)
+  const settled = await settleLabVendors(repoDir, git)
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
   const { vendors } = settled
