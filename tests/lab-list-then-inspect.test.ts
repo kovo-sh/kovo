@@ -11,7 +11,7 @@ import {
   inspectEngineContainers,
   listThenInspect,
 } from '../src/server/runtime/lab/lab-engine-list.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const [APP, PASSING, LATE] = ['a', 'b', 'c'].map(c => c.repeat(64)) as [string, string, string]
 
@@ -32,6 +32,7 @@ function engine(
       if (missing !== undefined) throw new Error(fault(missing))
       return ids.map(id => docs[id]).join('\n')
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }

@@ -23,7 +23,7 @@ import { softLinkedRowsOf } from '../src/server/runtime/lab/lab-db-row-frontier.
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogRows } from './helpers/db-row-stream.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -90,6 +90,7 @@ function plantOf(rows: string) {
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, dir, printedRows)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
   )

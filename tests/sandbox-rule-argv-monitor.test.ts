@@ -223,6 +223,8 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
     admits('pull', ['pull', '-q', IMAGE])
     admits('exec', ['exec', 'kovo-lab-proxy-abc', 'node', '-e', 'process.exit(0)'])
     admits('exec', ['exec', '-i', '-u', '1000', 'kovo-lab-app-abc', 'id', '-u'])
+    admits('cp', ['cp', 'kovo-lab-app-abc:/srv/app', '-'])
+    admits('cp', ['cp', '-L', 'kovo-lab-app-abc:/data/app.db', '-'])
   })
 })
 
@@ -596,7 +598,19 @@ describe('SANDBOX-RULE argv monitor: rejected verbs and per-verb grammars', () =
 
   test('cp, commit, unknown verbs and sub-verbs are rejected', () => {
     const unknown = (verb: string): SandboxRuleVerb => verb as SandboxRuleVerb
-    rejects(unknown('cp'), ['cp', 'c:/etc/shadow', '/tmp/x'], 'lab', /unknown_verb/)
+    // Only out of a container, only as an archive on stdout, and only for the lab.
+    for (const words of [
+      ['c:/etc/shadow', '/tmp/x'],
+      ['/etc/shadow', '-'],
+      ['-', 'c:/tmp'],
+      ['c:relative', '-'],
+      ['c:/data', '-', 'more'],
+      ['c:/data'],
+    ])
+      rejects('cp', ['cp', ...words], 'lab', /forbidden_value/)
+    rejects('cp', ['cp', '-a', 'c:/data', '-'], 'lab', /flag_not_allowlisted/)
+    for (const role of ['relay', 'worker'] as const)
+      rejects('cp', ['cp', 'c:/data', '-'], role, /forbidden_value/)
     rejects(
       'commit',
       ['commit', '--change', 'USER root', 'c', 'img'],

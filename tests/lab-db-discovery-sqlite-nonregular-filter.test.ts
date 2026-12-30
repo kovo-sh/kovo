@@ -1,8 +1,8 @@
 /**
- * An env path that is a directory, socket or FIFO is never a SQLite candidate. A container that declares SQLite names
- * many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database would be one no
- * fork can read. Hermetic: `test` and `od` are the host's real POSIX binaries over a temp tree
- * mirroring the container paths. The same commands on real images: `lab-db-discovery-sqlite-nonregular-docker.test.ts`.
+ * An env path that is a directory, socket or FIFO is never a SQLite candidate, nor is one that leads nowhere. A container that
+ * declares SQLite names many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database
+ * would be one no fork can read. Hermetic: `find`, `head` and the archives are real ones of this host, over a temp tree mirroring
+ * the container paths. The same on real containers: `lab-db-discovery-sqlite-nonregular-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -12,58 +12,50 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
-import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { sqliteCandidateFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-nonreg-'))
 after(() => rmSync(root, { recursive: true, force: true }))
-const signal = new AbortController().signal
 
 const DB = '/app/database/sqlite/database.sqlite'
 const DIRS = ['/config', '/data', '/usr/local/etc/php']
 const SOCKET = '/run/oob/oob.sock'
 
-/** A container filesystem under a host temp dir; `missing` names the binaries its image does not ship. */
-function container(missing: readonly string[] = []) {
+/** A container filesystem under a host temp dir, whose env declares SQLite and names the paths `named`. */
+function container(...named: readonly string[]) {
   const fs = mkdtempSync(join(root, 'c-'))
   const host = (p: string): string => {
     mkdirSync(dirname(join(fs, p)), { recursive: true })
     return join(fs, p)
   }
   for (const dir of DIRS) mkdirSync(host(dir), { recursive: true })
-  const env = ['DB_CONNECTION=sqlite', `DB_DATABASE=${DB}`]
-  const log: string[][] = []
-  const exec: DbPlantExecutor = {
-    async run(argv) {
+  mkdirSync(host('/app/x'), { recursive: true })
+  const env = ['DB_CONNECTION=sqlite', ...named.map((path, i) => `APP_PATH_${i}=${path}`)]
+  const found = async () => {
+    const scope = { kind: 'compose_project', project: 'lab', runtime: 'docker' } as const
+    const run = async (argv: readonly string[]): Promise<string> => {
       assertSandboxRuleArgv(argv, 'lab')
-      log.push([...argv])
       if (argv[0] === 'ps') return 'ctr-app\n'
       if (argv[0] === 'inspect')
         return JSON.stringify(['/app-a-web-1', env, '/app', [], null, null, 'none'])
-      const [bin, ...rest] = argv.slice(2) as [string, ...string[]]
-      if (missing.includes(bin))
-        throw new Error(`exec: "${bin}": executable file not found in $PATH`)
-      if (bin === 'find') return ''
-      if (bin === 'test' || bin === 'od')
-        return execFileSync(bin, [...rest.slice(0, -1), join(fs, rest.at(-1)!)], {
-          encoding: 'utf8',
-          env: { ...process.env, LC_ALL: 'C' },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      throw new Error(`unexpected ${argv.join(' ')}`)
-    },
-    readSession: HERMETIC_READS,
+      return (await treeProgram(argv, host)) ?? assert.fail(argv.join(' '))
+    }
+    const signal = AbortSignal.timeout(4_000)
+    const all = await labDbConnections(
+      { run, listSqliteFiles: treeFiles(host), readSession: HERMETIC_READS },
+      scope,
+      signal,
+    )
+    assert.ok(all.kind === 'connections', JSON.stringify(all))
+    assert.deepEqual(all.unreachable, [], 'a setting that means nothing is no gap')
+    const files = all.conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine))
+    const notes = all.notes.map(note => note.slice('sqlite discovery@ctr-app: '.length))
+    return { files, notes }
   }
-  const connections = async () => {
-    const scope = { kind: 'compose_project', project: 'lab', runtime: 'docker' } as const
-    const found = await labDbConnections(exec, scope, signal)
-    assert.ok(found.kind === 'connections', JSON.stringify(found))
-    return found.conns
-  }
-  return { env, exec, host, log, connections }
+  return { host, found }
 }
 
 function writeSqlite(file: string): void {
@@ -71,80 +63,56 @@ function writeSqlite(file: string): void {
   db.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
   db.close()
 }
+const isNone = (at: number): string => `APP_PATH_${at} is no SQLite file`
+const isGone = (at: number): string => `APP_PATH_${at} names no SQLite file that is there`
 
 describe('non-regular env paths are never SQLite candidates', () => {
-  for (const [name, write] of [
-    ['a real SQLite file', writeSqlite],
-    ['an empty regular file', (file: string) => writeFileSync(file, '')],
-  ] as const)
-    test(`${name} beside directories and a socket is the one database a fork has`, async t => {
-      const c = container()
-      write(c.host(DB))
-      const server = createServer()
-      await new Promise<void>((ok, fail) =>
-        server.once('error', fail).listen(c.host(SOCKET), () => ok()),
-      )
-      t.after(() => {
-        server.closeAllConnections()
-        server.close()
-      })
-      c.env.push(...[...DIRS, SOCKET].map((path, i) => `APP_PATH_${i}=${path}`))
-      const conns = await c.connections()
-      const only = { engine: 'sqlite', container: 'ctr-app', file: DB } as const
-      assert.deepEqual(conns, [only])
+  test('a real SQLite file beside directories and a socket is the one database a fork has', async t => {
+    const c = container(DB, ...DIRS, SOCKET)
+    writeSqlite(c.host(DB))
+    const server = createServer()
+    await new Promise<void>((ok, fail) =>
+      server.once('error', fail).listen(c.host(SOCKET), () => ok()),
+    )
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
     })
+    assert.deepEqual(await c.found(), { files: [DB], notes: [1, 2, 3, 4].map(isNone) })
+  })
 
-  test('a symlink to a SQLite file is kept; one to a directory is dropped', async () => {
-    const c = container()
+  test('a symlink to a SQLite file outside the searched folders is followed; one to a directory is not', async () => {
+    const c = container('/data/link.sqlite', '/data/dirlink')
     writeSqlite(c.host('/data/real.sqlite'))
     symlinkSync('real.sqlite', c.host('/data/link.sqlite'))
     symlinkSync('../config', c.host('/data/dirlink'))
-    const files = ['/data/link.sqlite', '/data/dirlink']
-    assert.deepEqual(await sqliteCandidateFiles('ctr-app', files, c.exec, signal), [
-      '/data/link.sqlite',
-    ])
+    assert.deepEqual(await c.found(), { files: ['/data/link.sqlite'], notes: [isNone(1)] })
   })
 
-  test('a FIFO is dropped before `od` could block on it', async () => {
-    const c = container()
-    execFileSync('mkfifo', [c.host('/run/app.pipe')])
-    assert.deepEqual(await sqliteCandidateFiles('ctr-app', ['/run/app.pipe'], c.exec, signal), [])
-    assert.ok(!c.log.some(argv => argv[2] === 'od'))
+  test('a setting that leads through a linked folder means the file that was found, once', async () => {
+    const c = container('/app/store/app.sqlite')
+    writeSqlite(c.host('/app/data/app.sqlite'))
+    symlinkSync('data', c.host('/app/store'))
+    assert.deepEqual(await c.found(), { files: ['/app/data/app.sqlite'], notes: [] })
   })
 
-  test('a missing path and a dangling symlink stay candidates (not shown to be non-regular)', async () => {
-    const c = container()
+  test('a FIFO with the name of a database blocks nothing and is none', async () => {
+    const c = container('/app/app.db', '/run/app.db')
+    for (const path of ['/app/app.db', '/run/app.db']) execFileSync('mkfifo', [c.host(path)])
+    assert.deepEqual(await c.found(), { files: [], notes: [0, 1].map(isNone) })
+  })
+
+  test('a missing path, a dangling symlink and an empty file are notes, never databases', async () => {
+    const c = container('/data/absent.sqlite', '/data/dangling.sqlite', '/data/empty.sqlite')
     symlinkSync('gone.sqlite', c.host('/data/dangling.sqlite'))
-    const files = ['/data/absent.sqlite', '/data/dangling.sqlite']
-    assert.deepEqual(await sqliteCandidateFiles('ctr-app', files, c.exec, signal), files)
+    writeFileSync(c.host('/data/empty.sqlite'), '')
+    assert.deepEqual(await c.found(), { files: [], notes: [isNone(2), isGone(0), isGone(1)] })
   })
 
-  test('without `test`, a SQLite file is kept and a directory `od` names is dropped', async () => {
-    const c = container(['test'])
-    writeSqlite(c.host(DB))
-    assert.deepEqual(await sqliteCandidateFiles('ctr-app', [DB, ...DIRS], c.exec, signal), [DB])
-  })
-
-  test('without `test` and `od`, every candidate is kept, even one whose path holds the error text', async () => {
-    const c = container(['test', 'od'])
-    const files = [DB, '/data/Is a directory.sqlite']
-    const named: DbPlantExecutor = {
-      ...c.exec,
-      run: (argv, s) =>
-        c.exec.run(argv, s).catch((err: Error) => {
-          throw new Error(`${err.message}: ${argv.at(-1)}`)
-        }),
-    }
-    assert.deepEqual(await sqliteCandidateFiles('ctr-app', files, named, signal), files)
-  })
-
-  test('two genuine SQLite files are two databases', async () => {
-    const c = container()
+  test('two genuine SQLite files that settings name are two databases', async () => {
+    const c = container(DB, '/data/second.sqlite', '/config')
     writeSqlite(c.host(DB))
     writeSqlite(c.host('/data/second.sqlite'))
-    c.env.push('SECOND_PATH=/data/second.sqlite', 'CONFIG_PATH=/config')
-    const conns = await c.connections()
-    const files = conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine))
-    assert.deepEqual(files.sort(), [DB, '/data/second.sqlite'].sort())
+    assert.deepEqual(await c.found(), { files: [DB, '/data/second.sqlite'], notes: [isNone(2)] })
   })
 })

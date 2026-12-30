@@ -6,7 +6,7 @@
  *     batch until `ackEvents()`, which the session calls once a served turn had it in context. A checkpoint in between
  *     therefore pushes it again, and a report settling during a model call belongs to the next batch.
  *   - park: `parkUntilEvent()` holds a Root with nothing to do at `$0` (no model call) until a worker settles, a finding
- *     is confirmed, a worker posts a board note, the host raises an alert, a worker falls silent, or the run stops.
+ *     is confirmed, a worker posts a board note or a lead, the host raises an alert, a worker falls silent, or the run stops.
  *   - silence: a running worker without a turn, wire hop, prove or board post for `MAX_PROVE_ROUND_TIMEOUT_MS` (the
  *     longest legal round) is reported once per silent episode; any progress starts a new one.
  *
@@ -97,10 +97,10 @@ function wakesParkedRoot(e: SwarmBoardEvent): boolean {
       switch (e.audience) {
         case 'board':
         case 'all_workers':
+        case 'lead':
           return true
         case 'fact':
         case 'attempt_group':
-        case 'lead':
         case 'worker':
           return false
         default:

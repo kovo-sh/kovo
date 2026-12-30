@@ -35,7 +35,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
@@ -118,7 +118,11 @@ async function isolated(
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const io = hostForkIo({
     docker: recorded,
-    exec: { run: argv => recorded([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: argv => recorded([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     supervisor: new ContainerSupervisor({ docker: recorded, stateDir, ownerPid: process.pid }),
   })
   const runId = `dbsub-${process.pid}`

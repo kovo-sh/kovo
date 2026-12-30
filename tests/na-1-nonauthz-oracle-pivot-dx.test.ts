@@ -166,7 +166,7 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
     },
     {
       // Refused, and no higher role was shown to be served: nothing says the refusal is a role gate.
-      code: 'missing_role_restriction_premise',
+      code: 'rbac_probe_not_served',
       ...{ oracle: 'intra_tenant_rbac', mode: undefined },
       script: `
         await kovo.probe(() => kovo.user('a').fetch('/api/drafts/7', { method: 'POST', json: { note: kovo.mint('mutationCanary') } }))

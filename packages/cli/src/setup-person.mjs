@@ -1,8 +1,9 @@
 // @ts-check
-// `kovo setup` for a person who set Kovo up without a coding agent, which the setup state has on record (`driver`): commands in the
-// form people type, and no "run this again" where Kovo can go on by itself.
+// Kovo's commands for a person who set Kovo up without a coding agent, which the setup state has on record (`driver`): sentences for
+// a person (`person-words.mjs`), commands in the form people type, and no "run this again" where Kovo can go on by itself.
 import { keyReceived } from './model-key-state.mjs'
 import { isPidAlive, listenerFailure, readSignInState } from './openrouter-signin.mjs'
+import { PERSON_WORDS } from './person-words.mjs'
 import { agentDriven, loadSetupState } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 
@@ -21,6 +22,12 @@ export function setUpByPerson(home, now) {
   }
 }
 
+/**
+ * Whether a person reads an answer without `--json`: no agent has driven setup, or the command found a person's terminal.
+ * @param {{ now: () => number, terminal?: boolean }} ctx @param {string} home
+ */
+export const isReadByPerson = (ctx, home) => ctx.terminal === true || setUpByPerson(home, ctx.now())
+
 /** A person has no `--json`, needs no `--resume`, and types a key at the hidden prompt. @param {string} command */
 const personCommand = command =>
   command.replace(/ --(?:json|resume)(?= |$)/g, '').replace(/ --key-stdin(?= |$)/, ' --key-prompt')
@@ -28,8 +35,9 @@ const personCommand = command =>
 /** A `kovo` command for agents in a text: up to three words, then options with at most one value each. */
 const AGENT_COMMAND = /\bkovo(?: [a-z][\w-]*){1,3}(?: --[a-z-]+(?: [^\s`-][^\s`]*)?)*? --json(?: --[a-z-]+)*/g
 
-/** The commands in `text` as a person types them. @param {string} text */
-export const personText = text => text.replace(AGENT_COMMAND, personCommand)
+/** `text` for a person: the sentences, and the commands as people type them. @param {string} text */
+export const personText = text =>
+  PERSON_WORDS.reduce((said, [agent, person]) => said.replaceAll(agent, () => person), text).replace(AGENT_COMMAND, personCommand)
 
 /** @param {Fix} fix @returns {Fix} */
 export const personFix = ({ text, command }) => ({

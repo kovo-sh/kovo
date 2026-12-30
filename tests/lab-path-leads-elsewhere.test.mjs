@@ -181,13 +181,9 @@ function saysElsewhere(pc, answer, status, { from = pc.shop, to }) {
 
 /** `kovo status` and `kovo setup` say the same, and suggest no boot of a lab. */
 async function setupSaysElsewhere(pc, led) {
-  for (const [command, status] of [
-    ['status', 'ok'],
-    ['setup', 'needs_human'],
-    ['status', 'ok'],
-  ]) {
+  for (const command of ['status', 'setup', 'status']) {
     const answer = await pc.cli(command)
-    saysElsewhere(pc, answer, status, led)
+    saysElsewhere(pc, answer, 'needs_human', led)
     assert.doesNotMatch(answer.stdout, /kovo lab boot/)
     assert.equal(answer.data.complete, false)
     assert.deepEqual(answer.data.live, { kind: 'lab_led_elsewhere' })
@@ -446,14 +442,20 @@ test('the question about an unclear folder names the lab file when it is not the
   const inText = async (...more) => {
     const args = ['lab', 'boot', '--repo', pc.shop, ...more]
     const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
-    return [...new Set((asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--json/g))]
+    return [
+      ...new Set(
+        (asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g),
+      ),
+    ]
   }
-  assert.deepEqual(await inText(), [command])
-  assert.deepEqual(await inText('--compose-file', OTHER_FILE), [command])
+  // A person types it without `--json`.
+  const typed = command.replace(' --json', '')
+  assert.deepEqual(await inText(), [typed])
+  assert.deepEqual(await inText('--compose-file', OTHER_FILE), [typed])
   // The call names the usual lab file, which is there too: that one is asked about.
   writeLab(pc.shop)
   assert.deepEqual(await inText('--compose-file', LAB_COMPOSE_FILE), [
-    `kovo lab boot --repo ${pc.shop} --same-app --json`,
+    `kovo lab boot --repo ${pc.shop} --same-app`,
   ])
   await pc.asPrinted(command, pc.shop)
 })
@@ -474,7 +476,8 @@ test('the question about a lab that was started with another folder names the la
     const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
     const said = asked.stdout + asked.stderr
     assert.match(said, /used another folder/)
-    assert.deepEqual([...new Set(said.match(/kovo lab boot [^`\n]*--json/g))], [command])
+    const commands = said.match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g)
+    assert.deepEqual([...new Set(commands)], [command.replace(' --json', '')])
     assert.deepEqual(pc.starts, [])
   }
   await pc.asPrinted(command, pc.shop)
@@ -527,7 +530,7 @@ for (const [what, makeOlder] of Object.entries(OLDER)) {
 
       const command = `kovo lab boot --repo ${pc.shop} --same-app --json`
       for (const [args, status] of [
-        [['status'], 'ok'],
+        [['status'], 'needs_human'],
         [['setup'], 'needs_human'],
         [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
         [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
@@ -645,13 +648,13 @@ for (const [record, makeOlder] of Object.entries(OLDER))
       const before = labNotes(pc.home)
       const said = []
       for (const [args, status] of [
-        [['status'], 'ok'],
+        [['status'], 'needs_human'],
         [['setup'], 'needs_human'],
         [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
         [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
         // By the real path of the folder it is the same question, and no second lab.
         [['lab', 'boot', '--repo', led.now], 'needs_human'],
-        [['status'], 'ok'],
+        [['status'], 'needs_human'],
       ]) {
         const asked = await pc.cli(...args)
         assert.equal(asked.envelope.status, status, asked.stdout)
@@ -929,7 +932,7 @@ for (const [where, how] of Object.entries(PLACES)) {
       [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
       [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
       [['setup'], 'needs_human'],
-      [['status'], 'ok'],
+      [['status'], 'needs_human'],
     ]) {
       const asked = await pc.cli(...args)
       assert.equal(asked.envelope.status, status, asked.stdout)
@@ -965,7 +968,7 @@ for (const [where, how] of Object.entries(PLACES)) {
       for (const [args, status] of [
         [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
         [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
-        [['status'], 'ok'],
+        [['status'], 'needs_human'],
         [['setup'], 'needs_human'],
       ]) {
         const asked = await pc.cli(...args)
@@ -1198,7 +1201,7 @@ const hasNoRecord = pc =>
 
 /** The answer asks the user about this lab, and nothing has started. `runs`: its containers run. */
 function asksUser(pc, command, { data, envelope, stdout }, name, runs = false) {
-  assert.equal(envelope.status, command === 'status' ? 'ok' : 'needs_human', stdout)
+  assert.equal(envelope.status, 'needs_human', stdout)
   const why = `its first start did not end, ${runs ? 'its containers run, ' : ''}and Kovo did not write down where the path led`
   const { to, link } = AT_PATH[name]
   for (const text of [
@@ -1348,7 +1351,7 @@ for (const [where, step] of Object.entries(STEPS)) {
     const asksAboutFolder = async (pc, commands) => {
       for (const command of commands) {
         const { data, envelope, stdout } = await pc.cli(command)
-        assert.equal(envelope.status, command === 'status' ? 'ok' : 'needs_human', stdout)
+        assert.equal(envelope.status, 'needs_human', stdout)
         assert.match(data.message, /The folder at \S+ is not the one the lab was started with/)
         assert.deepEqual(data.live, { kind: 'lab_folder_unclear' })
         assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --json`)
@@ -1418,7 +1421,7 @@ for (const [where, step] of Object.entries(STEPS))
       if (step === 'pending') openLabStep(pc)
       for (const command of ['status', 'setup', 'setup', 'status']) {
         const { data, envelope, stdout } = await pc.cli(command)
-        assert.equal(envelope.status, command === 'setup' ? 'needs_human' : 'ok', stdout)
+        assert.equal(envelope.status, 'needs_human', stdout)
         assert.match(data.message, /The folder at \S+ is not the one the lab was started with/)
         assert.deepEqual([data.live, data.complete], [{ kind: 'lab_folder_unclear' }, false])
         assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --json`)

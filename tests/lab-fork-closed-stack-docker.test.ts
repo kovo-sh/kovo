@@ -25,7 +25,10 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { LabForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -202,6 +205,7 @@ async function forkWhole(
   const docker: DockerRunner = (argv, on, role) => runEngineArgv(argv, on, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, on) => docker([...argv], on),
+    listSqliteFiles: (query, on) => listSqliteFiles(query, on, env),
     readSession: { kind: 'startup_one_shot' },
   }
   const router = hostAttachForks({

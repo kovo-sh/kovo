@@ -30,6 +30,8 @@ import type { Duplex } from 'node:stream'
 import type { TestContext } from 'node:test'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
+import { listSqliteFiles } from '../../src/server/runtime/lab/container-engine-runner.ts'
+import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './quirk-kit/quirks-wire.ts'
 import {
@@ -473,6 +475,7 @@ export interface DockerShim {
   readonly env: NodeJS.ProcessEnv
   /** Run `docker <argv>` as a real child: resolves its stdout, rejects with its stderr on a non-zero exit. */
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
+  readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
   readonly readSession: typeof HERMETIC_READS
   /** Every argv the shim was called with, in order (a trial container spawn would show as `run` / `create`). */
   calls(): readonly (readonly string[])[]
@@ -531,6 +534,10 @@ export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
       if (out.status !== 0)
         throw new Error(`Docker command failed (${argv[0]}): ${out.stderr.trim()}`)
       return out.stdout
+    },
+    async listSqliteFiles(query, signal) {
+      await listening
+      return listSqliteFiles(query, signal, env)
     },
     readSession: HERMETIC_READS,
     calls: () => [...calls],

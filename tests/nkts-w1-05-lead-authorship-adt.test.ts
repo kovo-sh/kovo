@@ -16,7 +16,6 @@ import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operatio
 import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
-  refusedWriteLeadText,
 } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
@@ -69,11 +68,12 @@ function harness(t: TestContext) {
     ledger: { sourceRoutes: new SourceRouteSink() },
   })
   const counters: string[] = []
-  const sink = refusedWriteLeadSink(board, new RefusedWriteFrontier(), 'w1', n => {
+  const frontier = new RefusedWriteFrontier()
+  const sink = refusedWriteLeadSink(board, frontier, 'w1', n => {
     counters.push(n)
   })
   return {
-    ...{ board, emitted, counters, sink },
+    ...{ board, emitted, counters, frontier, sink },
     kovoBoard: (...argv: string[]) => {
       const out = emitter.runBoardCommand(argv, undefined)
       assert.equal(out.exitCode, 0, out.text)
@@ -84,13 +84,13 @@ function harness(t: TestContext) {
 }
 
 describe('LeadAuthorship decides the durable source of a board lead', () => {
-  it('clean twin: a refused write is stored as refused_write and never becomes review intake', t => {
+  it('clean twin: a refused write is a frontier row, never a lead nor review intake', t => {
     const h = harness(t)
     h.sink.refusedWrite('DELETE', SHAPE, FORK)
-    assert.deepEqual(h.sources(), ['refused_write'])
-    assert.equal(h.emitted[0]!.route, `DELETE ${SHAPE}`)
+    assert.deepEqual(h.sources(), [])
     assert.deepEqual(h.intake(), [])
-    assert.equal(h.board.leads.rows().length, 1, 'still an open board obligation')
+    assert.equal(h.board.leads.rows().length, 0)
+    assert.deepEqual(h.frontier.rows(), [{ method: 'DELETE', pathTemplate: SHAPE }])
   })
 
   it('TP: a kovo-board lead, and its attached route, stay board_lead review intake', t => {
@@ -105,14 +105,16 @@ describe('LeadAuthorship decides the durable source of a board lead', () => {
     assert.deepEqual(h.intake(), ['no owner check', 'unrouted'])
   })
 
-  it('a host note never swallows a worker lead of the same text; an identical refusal is still one lead', t => {
+  it('a host note never swallows a worker lead of the same text; an identical refusal is one frontier row', t => {
     const h = harness(t)
     h.sink.refusedWrite('DELETE', SHAPE, FORK)
     h.sink.refusedWrite('DELETE', SHAPE, FORK)
-    assert.deepEqual(h.counters, ['board.refused_write_posted', 'board.refused_write_duplicate'])
-    const text = refusedWriteLeadText('DELETE', SHAPE, FORK)
+    assert.deepEqual(h.counters, Array(2).fill('board.refused_write_registered'))
+    assert.equal(h.frontier.rows().length, 1)
+    const text = 'the DELETE was refused'
     const route = parseCanonicalOperationKey(`DELETE ${SHAPE}`)
     const anchor = { origin: null, route, oracle: null }
+    h.board.postLead('w1', SHAPE, text, { kind: 'host_refused_write' }, anchor)
     const own = h.board.postLead('w1', SHAPE, text, { kind: 'model_authored' }, anchor)
     assert.equal(own.kind, 'posted')
     assert.deepEqual(h.sources(), ['refused_write', 'board_lead'])
@@ -122,7 +124,6 @@ describe('LeadAuthorship decides the durable source of a board lead', () => {
     const sourceOf = {
       model_authored: 'board_lead',
       host_refused_write: 'refused_write',
-      host_wire_anomaly: 'wire_fact',
     } as const satisfies Record<LeadAuthorship['kind'], RuntimeSourceLead['source']>
     const h = harness(t)
     const kinds = Object.keys(sourceOf) as LeadAuthorship['kind'][]

@@ -84,7 +84,7 @@ import {
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
 import { evidenceOf } from './lead-witness.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 export type Twin = 'vulnerable' | 'clean'
 
@@ -397,6 +397,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
                 return printedRows(db, sql)
               })
             },
+            listSqliteFiles: noSqliteSearch,
             readSession: HERMETIC_READS,
           },
           connections: async () => ({
@@ -680,6 +681,7 @@ export async function openTwoRoleRun(
     /** The run's board as its workers reach it (`kovo-board`), over the run's store, source tree and route ledger. */
     openBoard: () => {
       const { board, counters } = factBoundBoard()
+      const refusedWrites = new RefusedWriteFrontier()
       const hostPlane = { hostDir: join(fx.dir, 'shared'), mountedAt: '/kovo-shared' }
       const worker = {
         kernel: { postSourceLead: persistLead },
@@ -720,10 +722,12 @@ export async function openTwoRoleRun(
         counters,
         dispose: () => board.dispose(),
         states: () => board.leads.rows().map(r => r.state.kind),
-        /** The host's refusal of one shared-explore write of `workerId`, posted as the engine posts it. */
+        /** The run's open refused writes. */
+        refusedWrites: () => refusedWrites.rows(),
+        /** The host's refusal of one shared-explore write of `workerId`, recorded as the engine records it. */
         refuseWrite: (workerId: string, method: string, routeShape: string) => {
           emitterOf(workerId) // the worker's session is open before any of its rounds runs
-          const sink = refusedWriteLeadSink(board, new RefusedWriteFrontier(), workerId, () => {})
+          const sink = refusedWriteLeadSink(board, refusedWrites, workerId, () => {})
           sink.refusedWrite(method, routeShape, { kind: 'fork_available' })
         },
         kovoBoard: (workerId: string, ...argv: string[]) =>

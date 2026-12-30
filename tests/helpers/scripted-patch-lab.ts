@@ -16,6 +16,7 @@ import { LabRunner } from '../../src/server/lab-runner.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { newLabLaunchProfile } from '../../src/server/runtime/lab/lab-launch-profile.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 /** The container the attached run booted with (the first patch swap retires it). */
 export const BOOT_CONTAINER = 'kovo-lab-web-boot'
@@ -167,7 +168,11 @@ export async function startScriptedPatchLab(
     if (argv.includes('{{json .Config.OnBuild}}')) return 'null\n'
     return ''
   }
-  const runner = new AttachableLabRunner({ docker, stateDir: join(workspace, 'state') })
+  const runner = new AttachableLabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker,
+    stateDir: join(workspace, 'state'),
+  })
 
   let attached: string | undefined
   t.after(async () => {

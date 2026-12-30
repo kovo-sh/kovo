@@ -131,6 +131,10 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
     mechanism: 'RBAC role-restriction premise',
   },
+  rbac_probe_not_served: {
+    module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
+    mechanism: 'RBAC probe the target did not serve',
+  },
   binding_not_invoked: {
     module: 'src/server/verify/coding-prove/prove-browser-exec-settlement.ts',
     mechanism: 'browser execution sink witness',

@@ -13,7 +13,7 @@ import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { createTargetLogReader } from '../src/server/runtime/lab/target-log-reader.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -39,6 +39,7 @@ const exec: DbPlantExecutor = {
     runFakeSqlite3Cli(argv, root, (db, sql) => {
       return printedRows(db, sql)
     }),
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 
@@ -94,6 +95,7 @@ test('target log reader: the first read aborting never fails the read that joine
     secrets: { runSecrets: () => [], brokerSecrets: () => [], canaryValues: () => [] },
     facts: (_exec, signal) => facts.start(signal),
     engine: {
+      listSqliteFiles: noSqliteSearch,
       run: async argv => {
         const line = `${new Date().toISOString()} up\n`
         const bytes = Buffer.from(argv[0] === 'logs' ? line : 'json-file\n', 'utf8')

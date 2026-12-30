@@ -53,7 +53,7 @@ import {
   type Cells,
 } from './helpers/dj-dbop-bracket.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -350,6 +350,7 @@ describe('scanGrantRows carries the link catalog of the lab it read', () => {
       assertSandboxRuleArgv(argv, 'lab')
       return runFakeSqlite3Cli(argv, dir, printedRows)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   let seq = 0

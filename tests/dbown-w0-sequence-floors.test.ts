@@ -27,7 +27,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { runSqliteAdopt } from './helpers/db-plant-adopt-sqlite-harness.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -87,7 +88,6 @@ function sqliteLab(name: string, mode: 'writable' | 'locked') {
         return argv.at(-1) === 'label=com.docker.compose.project=lab' ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
         return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${DB_FILE}`], '/srv'])
-      if (argv[2] === 'find') return `${DB_FILE}\n`
       assert.equal(argv[2], 'sqlite3')
       const sql = argv.at(-1)!
       return withDb(file, db => {
@@ -98,6 +98,7 @@ function sqliteLab(name: string, mode: 'writable' | 'locked') {
         return ''
       })
     },
+    listSqliteFiles: sqliteFiles([DB_FILE]),
     readSession: HERMETIC_READS,
   }
   return { file, writes, exec }
@@ -214,6 +215,7 @@ describe('small integer keys are never raised past their type', () => {
         writes.push(sql)
         return ''
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     return { writes, plant: createDbPlant(server(engine), exec) }

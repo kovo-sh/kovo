@@ -26,7 +26,7 @@ import {
 import type { LabForkFault } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostAttachForks } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
@@ -83,7 +83,7 @@ async function forkabilityOf(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: shim.run, readSession: HERMETIC_READS },
+    exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     healthTimeoutMs: 1_000,
@@ -163,7 +163,11 @@ test('the owner of a network namespace is one of five kinds, followed through ev
 /** The survey of the stack around `WEB` among `containers`. */
 const surveyOf = (t: TestContext, containers: readonly ShimContainer[]) =>
   surveyStack(
-    { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS },
+    {
+      run: dockerShim(t, { ...FULL, containers }).run,
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     { runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
   )
 
@@ -214,7 +218,7 @@ test('an attested engine id clears only its own container on the host or an unkn
   const { run } = dockerShim(t, { ...FULL, containers: [WEB, onHost, onPath] })
   const refusedWith = async (...attested: readonly string[]) => {
     const survey = await surveyStack(
-      { run, readSession: HERMETIC_READS },
+      { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       {
         ...{ runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
         externalBridgePeerIds: new Set(attested),

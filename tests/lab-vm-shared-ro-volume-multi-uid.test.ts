@@ -19,7 +19,10 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { snapshotPodOf } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
@@ -137,6 +140,7 @@ async function settingOf(
   const docker: DockerRunner = (argv, on, role) => runEngineArgv(argv, on, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, on) => docker([...argv], on),
+    listSqliteFiles: (query, on) => listSqliteFiles(query, on, env),
     readSession: { kind: 'startup_one_shot' },
   }
   const candidates: SnapshotCandidate[] = []

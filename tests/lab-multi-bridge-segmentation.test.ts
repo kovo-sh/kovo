@@ -38,7 +38,7 @@ import type {
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { fromTest } from './helpers/disposable.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { BRIDGE_MAC, NETWORK_ID, ipv4, podmanShim, routeTable } from './helpers/podman-shim.ts'
@@ -80,6 +80,7 @@ function stack() {
       doc.NetworkSettings.Networks = networks[doc.Name] ?? assert.fail(doc.Name)
       return JSON.stringify(doc)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const inspect = (networkNames: readonly string[], fronts: readonly string[]) => {

@@ -20,7 +20,7 @@ import {
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { requireOwnAddresses } from '../src/server/orchestration/run-own-addresses.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 

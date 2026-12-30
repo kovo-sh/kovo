@@ -37,6 +37,7 @@ import {
 import { stubWorkerBackend, stubWorkerSession } from '../helpers/worker-backend-stub.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
+import { noSqliteSearch } from '../helpers/hermetic-db-reads.ts'
 
 /** A sandbox container that starts and stops; no command of a simulated worker ever reaches it. */
 export const simWorkerBackend = (): WorkerBackend =>
@@ -175,7 +176,10 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
     s0: new S0Ledger(),
     originOf: () => target.origin,
     keyOf: () => TEMPLATE,
-    exec: { run: argv => Promise.reject(new Error(`sim engine: unscripted ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`sim engine: unscripted ${argv.join(' ')}`)),
+    },
     start: async () => ({ kind: 'ready', s0: target.freeze() }),
     survey: async () =>
       behavior.kind === 'unavailable'

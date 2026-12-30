@@ -264,7 +264,7 @@ const presentedByLinksOf = perFact(() => new Map<string, Presented | null>())
  * (never a header name). `null`: its arguments cannot be read whole. `path` and `queryLinks`: the request's path and query
  * values, or what is left of them; each query value also counts whole, as it was sent.
  */
-function presentedValuesOf(
+export function presentedValuesOf(
   f: KisFact,
   path = f.path,
   queryLinks = queryValuesOf(f),
@@ -668,6 +668,23 @@ export function formPageValuesOf(
   return [...presented.values].filter(shownReaderOf(page, read, shown.mayRedeem, isKnown).isShown)
 }
 
+/**
+ * The values `read` presents that the answer of `f` showed and that could redeem something, whatever universe each ran on.
+ * `null`: one of the two cannot be read whole, or hides a value that equals nothing and so may be another one.
+ */
+export function handedValuesOf(
+  f: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+): readonly string[] | null {
+  const shown = shownAnswerOf(f)
+  const presented = presentedByOf(routes)(read)
+  if (shown.kind === 'hands_on' || presented === null || presented.files.length > 0) return null
+  if (presentedValuesOf(f)?.files.length !== 0 || shown.values.some(isIncomparable)) return null
+  if ([...presented.planes.request_non_vault].some(isIncomparable)) return null
+  return [...presented.values].filter(shownReaderOf(f, read, shown.mayRedeem, NO_OWN_STATE).isShown)
+}
+
 /** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
 type PresentedTokenOrigin =
   /** The host minted it: no answer can have issued it. */
@@ -680,7 +697,7 @@ type PresentedTokenOrigin =
   | 'unattributed_capability'
 
 /** Whose value a request presents, as far as the host itself can say; a hidden one is hidden for the same reason. */
-type RedactionSource =
+export type RedactionSource =
   /** The host minted it, and it is recorded as minted or as the seal of that mint. */
   | 'host_mint'
   /** The host's vault filled the header it is in, or it equals a value the vault put on the same request. */
@@ -689,7 +706,7 @@ type RedactionSource =
   | 'unknown'
 
 /** `mints`: the host's own values, folded, each also as its seal (`foldedMintsOf`). */
-function redactionSourceOf(
+export function redactionSourceOf(
   v: string,
   plane: PresentedPlane,
   { planes }: Presented,
@@ -708,7 +725,7 @@ function redactionSourceOf(
   }
 }
 
-const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string> =>
+export const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string> =>
   new Set(
     hostMints
       .map(mint => mint.trim())

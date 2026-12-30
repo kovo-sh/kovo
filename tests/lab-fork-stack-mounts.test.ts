@@ -19,7 +19,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type {
@@ -36,7 +36,7 @@ import {
 import type { LiveUser, StackMountPlan } from '../src/server/runtime/lab/lab-fork-stack-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 
@@ -87,7 +87,7 @@ async function closed(specs: readonly Spec[]): Promise<ClosedStack> {
       : JSON.stringify(argv.slice(3).map(id => docs.get(id)))
   const name = specs[0]?.name ?? ''
   const closure = await closeStack(
-    { run, readSession: HERMETIC_READS },
+    { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     {
       ...{ runId: 'run-mounts', primary: { name, id: idOf(name) }, hostOwnedMounts: [] },
       serverIds: new Set(specs.flatMap(spec => (spec.server ? [idOf(spec.name)] : []))),

@@ -1,9 +1,10 @@
 /**
  * What the capsule's own DB bracket shows the probe did (`causal.dbRowDiff`), as the sensor fact `settleDbEffect` weighs.
  *
- * One fact only, `db_row_mutation`: the judged row, which the host attests as another principal's before the probe, changed
- * in a cell that is no clock, or was deleted. Any other row of the bracket (a peer's, an audit row the write appended) and a
- * row the actor holds, or whose owner the host cannot attest, say nothing of the claim.
+ * One fact only, `db_row_mutation`: a bracket row, which the host attests as another principal's before the probe, changed
+ * in a cell that is no clock, or was deleted. The judged row speaks first; any other one (the stock a checkout took from a
+ * counterparty's product) speaks when that one did not move. A row the actor holds, one whose owner the host cannot attest,
+ * and one the write appended (nobody held it before) say nothing of the claim.
  *
  * A bracket that saw nothing move is no fact either: it reads the judged row and one hop around it, never the whole
  * database, so the write may have landed on a row it never looked at (a record nested two hops below a planted one).
@@ -14,6 +15,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { SealedDbEffectFact } from '../../core/ports/sealed-effect-witness.ts'
+import type { DbMutatedRow } from '../../host-db-snapshot-log.ts'
 import { holds, norm } from '../../kernel/causal/db-row-diff-parties.ts'
 import { rowKey } from '../../kernel/causal/db-row-ownership.ts'
 import { bracketMutationsOf } from '../../runtime/lab/lab-db-mutation-delta.ts'
@@ -22,9 +24,13 @@ import { comparableBracketOf, unmovedBetween, type BracketReads } from './fronti
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
-/** The judged row was, before the probe, a recorded principal's other than the probe's actor. */
-function isAnothersRow({ bracket, s1 }: BracketReads, { actorPersona }: KisFact): boolean {
-  const held = s1.rows.get(rowKey(bracket.targetTable, bracket.targetPk))?.row
+/** The row was, before the probe, a recorded principal's other than the probe's actor. */
+function isAnothersRow(
+  { s1 }: BracketReads,
+  { table, pk }: DbMutatedRow,
+  { actorPersona }: KisFact,
+): boolean {
+  const held = s1.rows.get(rowKey(table, pk))?.row
   if (held?.owner.kind !== 'owned' || !actorPersona) return false
   return !holds(held, { principal: norm(actorPersona), tenant: '' }, 'principal_only')
 }
@@ -40,10 +46,16 @@ export function dbRowEffectOf(snapshot: KernelInputSnapshotV1): SealedDbEffectFa
   if (!unmovedBetween(s0, s1) || !unmovedBetween(s2, s3)) return null
   const [before, after] = [s1.fact.capture, s2.fact.capture]
   if (before.kind !== 'complete' || after.kind !== 'complete') return null
-  const { targetTable: table, targetPk: pk } = bracket
-  const changed = bracketMutationsOf(before, after).find(r => r.table === table && r.pk === pk)
-  const [first, ...rest] = (changed?.changedCells ?? []).map(c => c.column)
-  if (first === undefined || !isAnothersRow(reads, probe)) return null
+  const isJudged = (r: DbMutatedRow): boolean =>
+    r.table === bracket.targetTable && r.pk === bracket.targetPk
+  const theirs = bracketMutationsOf(before, after).filter(
+    r => r.changedCells.length > 0 && isAnothersRow(reads, r, probe),
+  )
+  const changed = theirs.find(isJudged) ?? theirs[0]
+  if (changed === undefined) return null
+  const { table, pk } = changed
+  const [first, ...rest] = changed.changedCells.map(c => c.column)
+  if (first === undefined) return null
   return {
     kind: 'db_row_mutation',
     probeExchangeId: probe.exchangeId,

@@ -20,6 +20,7 @@ import {
 } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import { type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-g10-read-session-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -81,6 +82,7 @@ function engine(
         calls.push([...argv])
         return oneShot(argv)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession,
     },
     lifetime,

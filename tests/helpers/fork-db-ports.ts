@@ -36,6 +36,7 @@ import type {
 import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { attestCleanS0Heap } from '../../src/server/runtime/lab/vm/vm-clone-gates.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 /** A fake fork's snapshot port: it holds no database the host can read (its DB brackets fail closed). */
 export const NO_FORK_DB: ProveDbSnapshotPort = Object.freeze({
@@ -69,6 +70,7 @@ export const testForkSql = (...connections: NonEmptySqlMembers): BoundForkSql =>
   dbExecutor: {
     endpoint: { kind: 'host' },
     run: argv => Promise.reject(new Error(`test fork: no engine to run ${argv.join(' ')}`)),
+    listSqliteFiles: noSqliteSearch,
     readSession: { kind: 'startup_one_shot' },
   },
 })

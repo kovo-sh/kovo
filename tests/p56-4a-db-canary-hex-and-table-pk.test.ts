@@ -28,7 +28,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const HEX = '3f9a1c07be52d8463f9a1c07be52d846'
 const HEX_2 = 'c4d01e7a95b3f8620d7ea1b94c3f5682'
@@ -48,6 +48,7 @@ const exec: DbPlantExecutor = {
       db.close()
     }
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 

@@ -15,8 +15,8 @@
  *
  * One pollution is only suspected: a grant no recorded fact ties to the probe (`SuspectedGrantFact`). It landed in the
  * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented, or the kernel's
- * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe
- * (`untiedWordsReaderOf` decides both). The review intake shows its raw exchange to the reviewer
+ * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
+ * or only made the record it addresses, or whose token the actor read off the app (`wordTieReaderOf` decides all four). The review intake shows its raw exchange to the reviewer
  * (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -50,7 +50,7 @@ import {
   grantCandidatesOf,
   isGrantOnWire,
   surelyBefore,
-  untiedWordsReaderOf,
+  wordTieReaderOf,
   type GrantCandidate,
 } from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -382,7 +382,7 @@ function scopeOf(codes: readonly string[]): PollutionScope {
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` (`evidenceOfTie`) go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
- * A code that cites nothing but untied writes, each a grant by its words alone (`untiedWordsReaderOf`), explains nothing: the
+ * A code that cites nothing but untied writes, each a grant by its words alone (`wordTieReaderOf`), explains nothing: the
  * kernel stops at the first such write, so the scan still looks for a tied one, and with none they are weighed the same way.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
  * pollutes any claim. A readback-window code never hides a grant of the same round: the grant widens the scope and is a cause.
@@ -406,10 +406,10 @@ function capsulePollutionOf(
   const [code] = standing
   const named = code === undefined ? [] : cited
   const spoken = scopeOf(standing)
+  const wordTieOf = wordTieReaderOf(snapshot, run.declaredRoute)
+  const isUntiedWords = (f: KisFact): boolean => evidenceOfTie(wordTieOf(f)) === 'window_only'
   const isNamedByWordsAlone =
-    named.length > 0 &&
-    standing.every(c => c === LEXICAL_GRANT_CITED) &&
-    untiedWordsReaderOf(snapshot, run.declaredRoute)(named)
+    named.length > 0 && standing.every(c => c === LEXICAL_GRANT_CITED) && named.every(isUntiedWords)
   const isExplained = (named.length > 0 && !isNamedByWordsAlone) || !restsOnAuthority
   const isKnown = knownToRunOf(snapshot, run)
   const candidates =

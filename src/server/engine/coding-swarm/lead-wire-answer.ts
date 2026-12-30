@@ -131,8 +131,18 @@ interface RefutationRule {
   readonly exchanges: readonly LeadWireRow[] | null
 }
 
-/** The rule of the class of flaw the lead's route settles; `null`: the host knows no route by that name. */
+/**
+ * The rule of the class of flaw the lead's oracle settles; `null`: the host knows no oracle by that name. A lead that names
+ * none may be about who is served, so only a denial refutes it: a served answer could be the very flaw it claims.
+ */
 function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRule | null {
+  if (oracle === null)
+    return {
+      takes:
+        'a lead that names no oracle takes a 401 / 403 to a persona this same request never served, or its 404 ' +
+        "beside another persona's 2xx GET of the same path in that round",
+      exchanges: accessRefutationOf(wire),
+    }
   const route = resolveOracleRoute(oracle)
   if (route === null) return null
   const { cited } = wire
@@ -175,8 +185,8 @@ export function wireRefutationOf(
   const rule = refutationRuleOf(oracle, wire)
   if (rule === null)
     return refuse(
-      'the lead names no oracle the host knows, so no status can be read against it: cite the guard with ' +
-        '--basis source, or post the flaw with --oracle <id> (kovo-run --help lists them)',
+      `the lead names oracle '${oracle}', which the host does not know, so no status can be read against it: ` +
+        'post the flaw with a known --oracle <id> (kovo-run --help lists them)',
     )
   return rule.exchanges === null
     ? refuse(

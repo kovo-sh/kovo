@@ -151,7 +151,7 @@ export interface ForkPoolEngine<
   /** The origin of the run's current target, or `undefined` while it has none. */
   originOf(runId: string): string | undefined
   /** The executor the `S_0` survey reads the engine through. */
-  readonly exec: Pick<DbPlantExecutor, 'run'>
+  readonly exec: Pick<DbPlantExecutor, 'run' | 'listSqliteFiles'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
   survey(runId: string, started: S, exec: DbPlantExecutor, signal: AbortSignal): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */

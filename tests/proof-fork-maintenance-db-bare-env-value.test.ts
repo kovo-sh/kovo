@@ -31,7 +31,7 @@ import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingr
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
@@ -98,6 +98,7 @@ async function bootedRun(
       calls.push([...argv])
       return engine.answer(argv) ?? siblings(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)

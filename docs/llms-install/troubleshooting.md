@@ -38,14 +38,14 @@ When Kovo itself says to update, it prints the exact command for this install.
 Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
 not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human` with
 `data.remote: true` and `data.signInUrl: null`. Its `message` holds the steps for the user (create a key, run one line
-in their own terminal, tell you when it is done) and `remediation[0].command` holds that line, already shaped for the
+in their own terminal) and `remediation[0].command` holds that line, already shaped for the
 user's shell. Relay them in full. The general fallback for that line:
 
 - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
 - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
 
-The USER runs it, never you: without a terminal it only returns `needs_human`. Never pipe a key the user pasted. When
-the user says it is done, run `kovo setup --json` again.
+The USER runs it, never you: without a terminal it only returns `needs_human`. Never pipe a key the user pasted. Once
+the user has the line, run `kovo wait --json`: it ends when they have typed the key, however long that takes.
 
 ## What each setup step does
 
@@ -281,6 +281,8 @@ starts empty.
 `lab_folder_unclear` is about a lab that an older Kovo started without writing down where its folder was. After an update from the
 first release candidate of 0.0.7, each lab asks this once, also when nothing about its folder changed. A lab that runs is left running and asks
 at its next start. Until then Kovo does not start it: not with setup, not with `kovo up`, not after a restart. This is no failure.
+`kovo status` and `kovo setup` answer `needs_human` with the question when they wait for the user's yes; about a lab that may run on, they
+put it in `warnings`. Kovo cannot see that a folder was put back, so it asks after that too: then only the user's yes is missing.
 `message` names each link on the path of the app, then the place it leads to now. Show the user both, and ask whether that is the
 app the lab was started with; never answer for them. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
 `kovo lab boot … --same-app --json` command it gives. The lab then goes on with its data and its test accounts, and from then on it

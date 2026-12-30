@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import type { EvalReport } from '../scripts/flash-dx-eval.mts'
+import type { EvalReport } from '../scripts/lib/flash-dx-eval-scorecard.mts'
 import { parseSpec, SpecError } from '../scripts/lib/flash-dx-eval-spec.mts'
 import {
   chatCompletionsTransport,

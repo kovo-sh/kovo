@@ -134,14 +134,14 @@ describe('intra_tenant_rbac: a target-denied probe is the target denying, a serv
     assert.equal(calls.anon, 1)
   })
 
-  test('a 404 probe is not an auth denial: no role restriction was observed', async () => {
+  test('a 404 probe is not an auth denial: the round reports an unserved probe', async () => {
     const { out } = await settle([
       mk('x1', 'lead', 1, ownerOk),
       mk('x2', 'reader', 2, { status: 404, body: { error: 'not_found' } }, undefined, 'probe'),
     ])
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'rbac_probe_not_served')
     assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
   })
 })

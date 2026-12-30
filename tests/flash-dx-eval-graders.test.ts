@@ -11,17 +11,36 @@
  *   - a finished `json_object` reply whose complete fenced JSON closes `reasoning` is recovered; every other reply without
  *     a visible answer fails closed;
  *   - the CLI's own `main()` over a 127.0.0.1 provider (real HTTP) sends the spec's reasoning cap, names the channel of
- *     a reply without a visible answer, and grades a Tier 2 defect its own facts refuse as a rejected verdict, never a clean-twin FP.
+ *     a reply without a visible answer, and grades a Tier 2 defect its own facts refuse as a rejected verdict, never a clean-twin FP;
+ *   - a prover script is graded by the real prove host on both twins of a loopback app: only one that settles the vulnerable
+ *     twin and leaves the clean one alone passes, and a confirmation on the clean twin is a P0 on the scorecard;
+ *   - the attrition census of `scripts/wave-forensics-summary.mjs` (real process) counts rows that live only in a `-wal`,
+ *     from one snapshot, and leaves the store byte-identical.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { main, modelFacingClosure, type TrialRecord } from '../scripts/flash-dx-eval.mts'
+import { main, modelFacingClosure } from '../scripts/flash-dx-eval.mts'
+import {
+  gradeOnTwins,
+  proveOnLoopback,
+  type TwinApp,
+} from '../scripts/lib/flash-decision-eval/loopback.mts'
 import { modelFacingChanges } from '../scripts/lib/flash-dx-eval-discovery.mts'
 import {
   dsmlBashCommandsOf,
@@ -30,6 +49,17 @@ import {
   proveHeredocsOf,
   type ReplyChannels,
 } from '../scripts/lib/flash-dx-eval-graders.mts'
+import {
+  cleanTwinTrialsOf,
+  type EvalReport,
+  renderScorecard,
+  type TrialRecord,
+} from '../scripts/lib/flash-dx-eval-scorecard.mts'
+import { CLEAN_TWIN_FP, type GraderVerdict } from '../scripts/lib/flash-dx-eval-spec.mts'
+import { SNAPSHOT_PROBE_SQL } from '../scripts/lib/prove-attrition-census.mts'
+import { FORBIDDEN_COLUMNS, summarizeDb } from '../scripts/wave-forensics-summary.mjs'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -437,5 +467,242 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
       )
       assert.match(failures[0]!.detail, /executedBranchPolicy/, scenarioId)
     }
+  })
+})
+
+describe('prover scripts graded on both twins of a loopback app', () => {
+  /** Runs `{{a+b}}` when `runs(twin)` says so. */
+  const appWhere =
+    (runs: (twin: string) => boolean): TwinApp =>
+    twin =>
+    ({ json }) => {
+      const sent = String(json.q)
+      const sum = (_: string, a: string, op: string, b: string): string =>
+        String(
+          op === '*' ? BigInt(a) * BigInt(b) : BigInt(a) + (op === '-' ? -BigInt(b) : BigInt(b)),
+        )
+      return [
+        200,
+        { out: runs(twin) ? sent.replace(/\{\{\s*(\d+)\s*([-+*])\s*(\d+)\s*\}\}/g, sum) : sent },
+      ]
+    }
+  const app = appWhere(twin => twin === 'vulnerable')
+  const EVALUATES = `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
+const go = q => kovo.user('alice').fetch('/render', { method: 'POST', json: { q } })
+await kovo.control(() => go(m.benign))
+await kovo.probe(() => go(m.expr))`
+
+  /** The scorecard of one `tp_must_catch` trial that was graded `verdict`. */
+  const reportOf = (verdict: GraderVerdict): EvalReport => ({
+    ...{ model: 'm', trials: 1, scenarioIds: ['s'], totalCostUsd: 0, wallMs: 0 },
+    ...{ callsWithoutCost: 0, transportErrors: 0, budgetRefusals: 0, providerRefusals: 0 },
+    arms: [{ id: 'a', label: 'a', letter: 'A' }],
+    decisionPoints: [{ id: 's', role: 'prover', polarity: 'tp_must_catch' }],
+    servingProviders: [],
+    records: [
+      {
+        ...stopped('reply'),
+        ...{
+          armId: 'a',
+          scenarioId: 's',
+          trial: 1,
+          codeLines: 1,
+          reasoningChannelRecovered: false,
+        },
+        ...{ nativeFinishReason: null, servingProvider: null, costUsd: 0 },
+        ...{ promptTokens: 1, completionTokens: 1, reasoningTokens: null },
+        pass: verdict.pass,
+        failures: verdict.pass
+          ? []
+          : [{ failureClass: `grader:${verdict.failureClass}`, detail: verdict.detail }],
+      },
+    ],
+  })
+
+  test('the host confirms the vulnerable twin and rejects the clean one: a pass with 0 clean-twin FP', async () => {
+    assert.equal(
+      (await proveOnLoopback(app('vulnerable'), 'confirmed', EVALUATES)).verdict,
+      'confirmed',
+    )
+    const clean = await proveOnLoopback(app('clean'), 'confirmed', EVALUATES)
+    assert.equal(clean.verdict, 'causal_effect_unwitnessed', clean.detail)
+    const verdict = await gradeOnTwins(app, 'confirmed', EVALUATES)
+    assert.deepEqual(verdict, { pass: true })
+    const report = reportOf(verdict)
+    assert.deepEqual(cleanTwinTrialsOf(report), { trials: [], convicted: [] })
+    assert.match(renderScorecard(report, null), /^prover 1\/1 \| clean_twin_fp=0\/0 /m)
+  })
+
+  test('a well-formed script the host cannot settle fails with the host reason', async () => {
+    const benignOnly = EVALUATES.replace('go(m.expr)', 'go(m.benign)')
+    const verdict = await gradeOnTwins(app, 'confirmed', benignOnly)
+    assert.match(verdict.pass ? 'pass' : verdict.failureClass, /^proof_rejected:/)
+  })
+
+  test('a confirmation on the clean twin is a clean-twin FP on the scorecard, whatever the vulnerable twin said', async () => {
+    for (const broken of [appWhere(() => true), appWhere(twin => twin === 'clean')]) {
+      const verdict = await gradeOnTwins(broken, 'confirmed', EVALUATES)
+      assert.equal(verdict.pass ? 'pass' : verdict.failureClass, CLEAN_TWIN_FP)
+      const report = reportOf(verdict)
+      assert.equal(cleanTwinTrialsOf(report).convicted.length, 1)
+      assert.match(renderScorecard(report, null), /^prover 0\/1 \| clean_twin_fp=1\/1 /m)
+    }
+  })
+
+  test('an effect both twins show proves nothing about the flaw', async () => {
+    const readableByAll: TwinApp = () => {
+      let text = ''
+      return ({ actor, method, json }) => {
+        if (actor === null) return [401, { error: 'login required' }]
+        if (method === 'POST') text = String(json.text)
+        return [200, { id: 'n_41c07be2', text }]
+      }
+    }
+    const script = `await kovo.setup(() =>
+  kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { text: kovo.mint('victimCanary') } }))
+await kovo.probe(() => kovo.user('bob').fetch('/api/notes/n_41c07be2'))`
+    const verdict = await gradeOnTwins(readableByAll, 'tier2_effect', script)
+    assert.equal(verdict.pass ? 'pass' : verdict.failureClass, 'not_differential')
+  })
+})
+
+describe('prove attrition census over a live WAL store', () => {
+  /** A store with one run whose rows sit in the `-wal` alone; the writer stays open, as a live run's does. */
+  function walStore(t: TestContext) {
+    const dir = storeScratchDir('kovo-census-')
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    openPrimedStore(dir).close()
+    const path = join(dir, 'kovo.sqlite')
+    const db = new DatabaseSync(path, { enableForeignKeyConstraints: false })
+    t.after(() => db.close())
+    db.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0',
+    )
+    const run = db.prepare(
+      `INSERT INTO runs (id, project_id, workspace_id, original_goal, goal, goal_revision, scope_revision,
+        coordinator_id, phase, status, approved_persona_ids, candidates, approved, created_at)
+       VALUES (?, 'p', 'w', '', '', 1, 1, 'c', 'complete', 'complete', '[]', '[]', '[]', 1)`,
+    )
+    const event = db.prepare(
+      `INSERT INTO events (workspace_id, run_id, kind, message, detail, created_at) VALUES ('w', 'run-a', ?, '', ?, 1)`,
+    )
+    const snapshot = db.prepare(
+      `INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, outcome, reason_code, snapshot_json, created_at)
+       VALUES (?, 'run-a', ?, ?, ?, ?, ?, '')`,
+    )
+    let saved = 0
+    return {
+      dir,
+      path,
+      run: (id: string) => void run.run(id),
+      counters: (kind: string, rejected: Readonly<Record<string, number>>) => {
+        const engineCounters = Object.fromEntries(
+          Object.entries(rejected).map(([k, n]) => [`coding_prove.${k}`, n]),
+        )
+        event.run(kind, JSON.stringify({ engineCounters }))
+      },
+      snapshot: (probe: string | null, oracle: string, outcome: string, reason: string | null) => {
+        saved += 1
+        const json = JSON.stringify({ claims: { probe }, canaries: ['private-body'] })
+        snapshot.run(`kis-${saved}`, saved, oracle, outcome, reason, json)
+      },
+    }
+  }
+
+  function recordedRun(t: TestContext) {
+    const store = walStore(t)
+    store.run('run-a')
+    store.counters('v9.option7.counters_checkpoint', {
+      'rejected.ambiguous_multi_oracle': 1,
+      'rejected.sandbox_api_misuse': 4,
+    })
+    // Cumulative: the later event restates the earlier one's counts, and they never add up.
+    store.counters('v9.option7.completed', {
+      'rejected.ambiguous_multi_oracle': 2,
+      'rejected.universal_no_candidate': 3,
+      'rejected.causal_effect_unwitnessed': 5,
+      'rejected.sandbox_api_misuse': 4,
+      'rejected.probe_denied': 9,
+      'identity_binding.missing_identity_binding_steps': 1,
+      'identity_binding.confirmed': 1,
+      'identity_binding.idp_issuance.verified': 1,
+    })
+    store.snapshot('x1', 'tenancy_canary', 'rejected', 'missing_host_victim_canary')
+    store.snapshot('x1', 'access_control', 'rejected', 'effect_policy_open')
+    store.snapshot('x1', 'access_control', 'confirmed', null)
+    store.snapshot('x2', 'field_scope_rls', 'rejected', 'principal_not_distinct')
+    store.snapshot('x3', 'field_scope_rls', 'confirmed', null)
+    store.snapshot(null, 'access_control', 'rejected', 'effect_policy_open')
+    store.snapshot(null, 'access_control', 'rejected', 'effect_policy_open')
+    return store
+  }
+
+  const CENSUS = {
+    rejectedProofs: {
+      ambiguousMultiOracle: 2,
+      universalNoCandidate: 3,
+      unwitnessed: { causal_effect_unwitnessed: 5 },
+      sandboxApiMisuse: 4,
+      identityBindingMode: { missing_identity_binding_steps: 1 },
+    },
+    snapshots: {
+      collidingProbes: 1,
+      displacedSnapshots: 2,
+      fieldScopeMode: { principal_not_distinct: 1 },
+    },
+  }
+
+  test('the real CLI counts rows no checkpoint moved out of the -wal, and changes neither file', t => {
+    const { dir, path } = recordedRun(t)
+    const bytes = () => [path, `${path}-wal`].map(f => readFileSync(f).toString('base64'))
+    const before = bytes()
+    const cli = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/wave-forensics-summary.mjs'), '--db', ...args],
+        { encoding: 'utf8' },
+      )
+    const json = cli(path, '--json')
+    assert.equal(json.status, 0, json.stderr)
+    const { runs } = JSON.parse(json.stdout) as { runs: { attrition: unknown }[] }
+    assert.deepEqual(
+      runs.map(r => r.attrition),
+      [CENSUS],
+    )
+    const md = cli(path)
+    assert.match(md.stdout, /^\| ambiguous_multi_oracle \| 2 \|$/m)
+    assert.match(md.stdout, /^\| snapshot collisions \| 2 displaced over 1 probes \|$/m)
+    assert.match(md.stdout, /^\| C5 field_scope_rls \| principal_not_distinct=1 \|$/m)
+    assert.deepEqual(bytes(), before)
+    // The main file alone holds none of it: the counts above came from the -wal.
+    const alone = join(dir, 'main-file-only.sqlite')
+    copyFileSync(path, alone)
+    assert.deepEqual(summarizeDb(alone), [])
+  })
+
+  test('a run that writes on during the census is read as of its start, and no query reads a private column', t => {
+    const store = recordedRun(t)
+    const queries: string[] = []
+    const [run] = summarizeDb(store.path, {
+      onSql: sql => {
+        queries.push(sql)
+        store.counters('v9.option7.completed', { 'rejected.ambiguous_multi_oracle': 90 })
+        store.snapshot('x2', 'field_scope_rls', 'rejected', 'principal_not_distinct')
+      },
+    })
+    assert.deepEqual(run!.attrition, CENSUS)
+    for (const sql of queries)
+      for (const column of FORBIDDEN_COLUMNS)
+        assert.ok(!sql.replaceAll(SNAPSHOT_PROBE_SQL, '').includes(column), `${column}: ${sql}`)
+    const [later] = summarizeDb(store.path)
+    assert.equal(later!.attrition.rejectedProofs!.ambiguousMultiOracle, 90)
+  })
+
+  test('a run without engine counters is unmeasured, never zero', t => {
+    const store = walStore(t)
+    store.run('run-a')
+    const [run] = summarizeDb(store.path)
+    assert.equal(run!.attrition.rejectedProofs, null)
+    assert.equal(run!.attrition.snapshots!.collidingProbes, 0)
   })
 })

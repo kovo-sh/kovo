@@ -254,13 +254,13 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
  * under its own signal; a failed or aborted probe is never kept (`sharedWork`).
  */
 const resolved = new WeakMap<
-  DbPlantExecutor,
+  Pick<DbPlantExecutor, 'run'>,
   Map<string, (signal: AbortSignal) => Promise<string>>
 >()
 
 /** The first of `rungs` whose own `--version` exits 0. */
 async function probe(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   container: string,
   rungs: readonly string[],
   kind: MysqlFamilyBinKind,
@@ -283,7 +283,7 @@ async function probe(
 
 /** The first `kind` binary of the MySQL family `container` runs, `preferredEngine`'s own spelling first. */
 export async function resolveMysqlFamilyBin(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   container: string,
   preferredEngine: 'mysql' | 'mariadb',
   kind: MysqlFamilyBinKind,
@@ -309,7 +309,7 @@ const isMysqlFamily = (conn: DbConnection): conn is MysqlConnection =>
 
 async function resolve(
   conn: DbConnection,
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<ResolvedClient> {
   if (!isMysqlFamily(conn)) throw new Error(`lab db driver: ${conn.engine} is no MySQL family`)

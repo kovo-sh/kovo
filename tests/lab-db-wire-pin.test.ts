@@ -35,7 +35,7 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import type { ForkLifetimeScope } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 
@@ -85,6 +85,7 @@ function scripted(t: TestContext, answer: (sentinel: string) => readonly Buffer[
       oneShot.push([...argv])
       return ''
     },
+    listSqliteFiles: noSqliteSearch,
     readSession,
   }
   return { executor, spawned, oneShot }
@@ -260,7 +261,11 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
 
   it('a declared one-shot executor refuses a snapshot; a hermetic stub still answers it', async () => {
     const run = async (): Promise<string> => 'x\n'
-    const startup = { run, readSession: { kind: 'startup_one_shot' } } as const
+    const startup = {
+      run,
+      listSqliteFiles: noSqliteSearch,
+      readSession: { kind: 'startup_one_shot' },
+    } as const
     const body = (sql: (q: string, a: 'read', s: AbortSignal) => Promise<string>) =>
       sql('SELECT 1', 'read', live())
     for (const conn of [
@@ -271,10 +276,11 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
       assert.equal(await client.run('SELECT 1', 'read', live()), 'x\n')
       await assert.rejects(client.readSnapshot(live(), body), /startup_one_shot/)
       assert.equal(
-        await createSqlClient(conn, { run, readSession: HERMETIC_READS }).readSnapshot(
-          live(),
-          body,
-        ),
+        await createSqlClient(conn, {
+          run,
+          listSqliteFiles: noSqliteSearch,
+          readSession: HERMETIC_READS,
+        }).readSnapshot(live(), body),
         'x\n',
       )
     }
@@ -284,7 +290,11 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
 it("a caller waiting on another caller's client probe aborts at once", async () => {
   const gate = Promise.withResolvers<string>()
   const conn = { engine: 'sqlite', container: 'app-a', file: '/data/a.db' } as const
-  const run = sqlRunner(conn, { run: () => gate.promise, readSession: HERMETIC_READS })
+  const run = sqlRunner(conn, {
+    run: () => gate.promise,
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  })
   const probing = run('SELECT 1', 'read', live())
   const waiter = new AbortController()
   const waiting = run('SELECT 2', 'read', waiter.signal)

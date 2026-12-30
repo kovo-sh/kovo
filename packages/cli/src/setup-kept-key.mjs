@@ -26,8 +26,9 @@ export async function keepGivenKey(ctx, home, state, flags, deps) {
     const outcome = modelOutcome(prepared, liveSignInUrl(ctx, home, flags), command)
     return { kind: 'not_kept', outcome, failure: { stage: prepared.stage, reason: prepared.reason } }
   }
-  deps.stopSignInListener(home)
+  // In this order: a `kovo wait` never sees the link gone and no key.
   await deps.stageModel(ctx, home, prepared)
+  deps.stopSignInListener(home)
   return { kind: 'kept' }
 }
 

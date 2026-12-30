@@ -44,6 +44,7 @@ import { isTerminalRunStatus, RUN_STATUSES } from '../src/server/run-status.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'https://crash-recovery.example.test'
 
@@ -60,6 +61,7 @@ function makeTempDir(t: test.TestContext, prefix = 'kovo-crash-matrix-'): string
 function recordingLabRunner(t: test.TestContext, onExec: (args: readonly string[]) => void = () => undefined) {
   const argv: string[][] = []
   const labRunner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: async args => {
       onExec(args)
       argv.push([...args])
@@ -636,7 +638,10 @@ describe('Crash under an uncheckpointed WAL with a settlement mid-flight across 
     const volumes = new Map([...containers].map(([name, runId]) => [name.replace('kovo-lab-', 'kovo-vol-'), runId]))
     const leakedBefore = { containers: [...containers.keys()], volumes: [...volumes.keys()] }
     const engine = labeledContainerEngine(containers, volumes)
-    const labRunner = new LabRunner({ docker: engine.exec, stateDir: makeTempDir(t, 'kovo-crash-wal-lab-') })
+    const labRunner = new LabRunner({
+      ...{ docker: engine.exec, listSqliteFiles: noSqliteSearch },
+      stateDir: makeTempDir(t, 'kovo-crash-wal-lab-'),
+    })
 
     // 2. Boot on the crashed directory and run the real startup recovery.
     const timersBefore = liveTimers()

@@ -117,7 +117,7 @@ export const mutatedInputLabel = ({ location, name }: MutatedInput): string =>
   location === undefined ? name : `${location}:${name}`
 
 /** Whether a proof on `proved` is on the input a lead names; a location only one side states tells them apart in nothing. */
-function sameInput(named: MutatedInput, proved: MutatedInput): boolean {
+export function sameInput(named: MutatedInput, proved: MutatedInput): boolean {
   const [a, b] = [normalizeMutatedInput(named), normalizeMutatedInput(proved)]
   if (a === null || b === null || a.kind !== b.kind || a.name !== b.name) return false
   return a.location === undefined || b.location === undefined || a.location === b.location
@@ -144,7 +144,7 @@ export function confirmationSettlesLead(lead: SettleableLead, c: AttemptConfirma
 /**
  * Whether a confirmation is of the route `anchor` names (on its origin, when it names one) AND its
  * oracle, compared as `OracleRef`s so an alias (`idor`) matches its route but a sibling class of the route never does
- * (a lead naming no oracle: never).
+ * (a lead naming no oracle: never, whoever confirmed; `settleClaimedOracleAgnosticLead` settles the prover's own).
  */
 export function confirmationNamesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || anchor.oracle === null || c.operationKey === null) return false
