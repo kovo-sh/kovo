@@ -11,7 +11,7 @@
 //              here, at the time of the lab's engine: an app refuses a time more than five minutes off, and the clock of a sandbox can
 //              differ from this computer's. The secret stays on this computer and in `.kovo/.env`, where the app gets it from.
 import { createHmac, randomUUID } from 'node:crypto'
-import { ANSWER_EXCERPT_CHARS, DELIVERY } from '../assets/emulate-compat/stripe/webhooks.mjs'
+import { answerExcerpt, DELIVERY } from '../assets/emulate-compat/stripe/webhooks.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { clerkBackend, clerkNotDone, labFileClerk } from './lab-clerk.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
@@ -21,6 +21,9 @@ import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { engineTime } from './lab-start-logs.mjs'
 import { webhookAddress } from './lab-vendor-catalog.mjs'
 import { deliveryLine, requestInLab } from './lab-webhook-delivery.mjs'
+import { madeInClerk, storedAdd } from './persona-add-again.mjs'
+import { personaViews } from './persona-scan.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -30,6 +33,7 @@ import { CliError } from './util.mjs'
  * @typedef {{ webhooks: { state: 'delivered' | 'failed', endpoints: 1, deliveries: import('./lab-webhook-delivery.mjs').Delivery[] },
  *   said: string }} ClerkEventReport `webhooks`: as `kovo persona subscribe` has it, without a delivery when nothing was sent; `said`:
  *   what the message adds, with a space before it
+ * @typedef {{ code: 'clerk_users_not_in_app', message: string }} ForgottenUsersWarning
  */
 
 const SECRET_PREFIX = 'whsec_'
@@ -138,7 +142,7 @@ export async function sendClerkUserEvent(ctx, { fetch, engine, lab, secretKey, h
 function shown(answer, scrub) {
   if (answer.kind === 'error') return { ...answer, reason: scrub(answer.reason) }
   const body = scrub(answer.body)
-  return { ...answer, body: body.slice(0, ANSWER_EXCERPT_CHARS), bodyChars: body.length }
+  return { ...answer, body: answerExcerpt(body), bodyChars: body.length }
 }
 
 /** @param {import('./lab-webhook-delivery.mjs').Delivery} delivery */
@@ -154,3 +158,47 @@ const refusedText = (delivery, { url, secretEnv }) =>
     + `is not the address (port and path) of the app's Clerk webhook handler, the app checks with another secret than ${secretEnv} (the `
     + 'lab file has to pass that variable to the app under the name its code reads), or the app wants a field that the event lacks '
     + '(such as `event_attributes`).'
+
+/**
+ * What a boot on new data says of the accounts Kovo has: the app that Kovo told of them has forgotten them (after `kovo lab down`, say).
+ * @param {{ platform: string }} ctx @param {import('./lab-engine.mjs').LabRpc} rpc
+ * @param {{ repo: string, projectId: string, volumes: import('./lab-boot-diagnostics.mjs').LabVolumes,
+ *   before: import('./lab-boot-diagnostics.mjs').ContainerStops }} lab `volumes`, `before`: what was there of it before this start
+ * @returns {Promise<ForgottenUsersWarning[]>}
+ */
+export async function forgottenClerkUsers(ctx, rpc, { repo, projectId, volumes, before }) {
+  const clerk = labFileClerk(repo)
+  if (clerk?.use !== 'test' || (clerk.webhookUrl ?? null) === null) return []
+  const isNew = volumes.kind === 'known' && volumes.names.length === 0 && before.kind === 'known' && before.rows.length === 0
+  if (!isNew) return []
+  const warn = (/** @type {string} */ message) => [{ code: /** @type {const} */ ('clerk_users_not_in_app'), message }]
+  let detail
+  try {
+    detail = await rpc('projectData', { projectId })
+  } catch (error) {
+    return warn(`The lab's data is new, and Kovo could not read which accounts the project has (${redactText(String(error))}). For each one `
+      + 'made with `--create-in-clerk`, run the same `kovo persona add` command again: it tells the app about the user.')
+  }
+  const stored = new Map((detail?.personas ?? []).map((/** @type {any} */ p) => [p?.id, p?.loginConfig]))
+  const accounts = personaViews(detail).filter(p => p.signInWith === 'email').map(persona => ({ persona, login: stored.get(persona.id) }))
+    .filter(({ login }) => madeInClerk(login))
+  if (accounts.length === 0) return []
+  const commands = accounts.map(account =>
+    `\`${kovoCommand([...storedAdd(account, projectId, account.persona.tenantRef ?? undefined), '--create-in-clerk', '--json'], ctx)}\``)
+  const one = accounts.length === 1
+  return warn(`The lab's data is new, so unless its seed adds them, the app has no user for ${accounts.map(a => a.persona.handle).join(', ')}, `
+    + `although Kovo still has ${one ? 'this account' : 'these accounts'}. To tell the app again, run ${commands.join(' and ')}. `
+    + `${one ? 'It' : 'Each'} leaves the account as it is and sends the app \`user.created\`.`)
+}
+
+/** @param {{ code: string }} warning */
+const isForgottenUsers = ({ code }) => code === 'clerk_users_not_in_app'
+
+/** What the ready message says of {@link forgottenClerkUsers}, with a space before it. @param {{ warnings: { code: string, message: string }[] }} result */
+export const forgottenUsersNote = ({ warnings }) => (warnings ?? []).filter(isForgottenUsers).map(({ message }) => ` ${message}`).join('')
+
+/**
+ * A boot's warnings without that one, for a later answer about the same lab: the app may know the users by then.
+ * @template {{ code: string }} W @param {W[]} warnings @returns {W[]}
+ */
+export const withoutForgottenUsers = warnings => warnings.filter(warning => !isForgottenUsers(warning))

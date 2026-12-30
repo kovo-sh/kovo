@@ -154,6 +154,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let sentKey = null
     /** @type {string | null} */
     let clerkUserId = null
+    let clerkUser = ''
     let organization = ''
     /** @type {import('./lab-clerk-events.mjs').ClerkEventReport | null} */
     let told = null
@@ -198,6 +199,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         const user = await createClerkUserForPersona(io, clerk, { ...account, password: secret.value }, () =>
           rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }), again)
         clerkUserId = user.id
+        clerkUser = clerkUserNote(clerk, email, user)
         organization = user.organization
         // Last, so Clerk's answer about the user has everything Kovo did there.
         if (tellApp !== null) told = await tellApp(user.id, user.created ? 'user.created' : 'user.updated')
@@ -216,7 +218,6 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       coverage: personaCoverage(personas, project.projectId, sent, ctx), ...(clerkUserId === null ? {} : { clerkUserId }),
       ...toldNow.data,
     }
-    const clerkUser = clerk.kind === 'clerk' && clerkUserId !== null ? clerkUserNote(clerk, email, clerkUserId) : ''
     const noRole = base.roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
       ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `

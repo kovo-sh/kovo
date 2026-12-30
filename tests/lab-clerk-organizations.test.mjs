@@ -18,6 +18,7 @@ import {
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
 import { prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
+import { forgottenUsersNote, withoutForgottenUsers } from '../packages/cli/src/lab-clerk-events.mjs'
 import {
   checkVendorFakes,
   chooseVendor,
@@ -45,8 +46,11 @@ const noInternet = async () => {
 
 const noGit = async () => assert.fail('a plain folder never runs git')
 
-/** One Clerk instance with its users, organizations and memberships. `most`: the members it allows in each organization. */
-function fakeClerk({ most = 5, organizationsOn = true } = {}) {
+/**
+ * One Clerk instance with its users, organizations and memberships. `most`: the members it allows in each organization;
+ * `listsWhileOff`: with its organizations off it lists nobody's memberships, instead of refusing to.
+ */
+function fakeClerk({ most = 5, organizationsOn = true, listsWhileOff = false } = {}) {
   const state = { users: [], organizations: [], memberships: [], instance: {}, calls: [] }
   const json = (status, body) => new Response(JSON.stringify(body), { status })
   const refuse = (status, code, message) => json(status, { errors: [{ code, message }] })
@@ -96,7 +100,7 @@ function fakeClerk({ most = 5, organizationsOn = true } = {}) {
         return json(200, { ...found, members_count, max_allowed_memberships: most })
       }
       case 'GET users/:id/organization_memberships': {
-        if (!organizationsOn) return refuse(403, 'made_up_off_code', 'Organizations are off.')
+        if (!organizationsOn && !listsWhileOff) return refuse(403, 'made_up_off_code', 'Organizations are off.')
         const mine = state.memberships.filter(m => m.user === id)
         return page(
           mine.map(m => ({ role: m.role, organization: { id: m.org } })),
@@ -407,8 +411,11 @@ test("in the user's own instance only an account that Kovo creates joins an orga
   }
 })
 
-/** A boot of the lab until it is ready, over an engine that runs one container `web`. */
-async function boot(lab, fetch) {
+/**
+ * A boot of the lab until it is ready, over an engine that runs one container `web`. `left`: the volumes and containers that an
+ * earlier boot left; `personas`: what the server has.
+ */
+async function boot(lab, fetch, { left = [], personas = [] } = {}) {
   const network = `${lab.project}_default`
   const model = {
     name: lab.project,
@@ -427,6 +434,8 @@ async function boot(lab, fetch) {
     docker: async args => {
       calls.push(args)
       const cmd = args.join(' ')
+      if (left.some(kind => cmd.startsWith(kind))) return ok('left-over\n')
+      if (cmd.includes('.State.OOMKilled')) return ok('left-over web false 0 0001-01-01T00:00:00Z\n')
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.includes(`compose.project=${lab.project}`) ? 'ctr-web\n' : 'kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -441,7 +450,7 @@ async function boot(lab, fetch) {
     workspaceData: {
       ...{ openRuns: [], projects: [{ id: PROJECT, environment: 'local-lab', seeds: [lab.app] }] },
     },
-    projectData: { project: { seeds: [lab.app], defaultScope: [lab.app] }, assets },
+    projectData: { project: { seeds: [lab.app], defaultScope: [lab.app] }, assets, personas },
     registerLabVendorRoutes: { hosts: [] },
     registerLabSignInProvider: { id: PROJECT, origin: `https://${KOVO.host}` },
   }
@@ -789,16 +798,75 @@ test('a refused session keeps its words when Clerk does not answer, does not kno
   assert.match((await lab.persona(['test', 'ada'])).message, TODAY)
 })
 
-test("while organizations are off, nobody is in one in the app Kovo created; the user's own app then does not use them", async t => {
-  for (const [files, words] of [
-    [{}, /belongs to no organization/],
-    [{ '.env.local': OWN_ENV }, TODAY],
-  ]) {
-    const clerk = fakeClerk({ organizationsOn: false })
-    const lab = await refusingLab(t, clerk, { uses: ['users'], files })
-    await lab.add('ada', 'org-a', 'admin')
-    assert.match((await lab.persona(['test', 'ada'])).message, words)
+test('only a Clerk that says its organizations are on makes the missing one the cause; off or not said, the words stay', async t => {
+  const settings = `${API}/v1/instance/organization_settings`
+  const unsaid = [
+    async () => new Response('{}', { status: 403 }),
+    async () => new Response('{}', { status: 200 }),
+    noInternet,
+  ]
+  for (const files of [{}, { '.env.local': OWN_ENV }])
+    for (const listsWhileOff of [true, false]) {
+      const off = fakeClerk({ organizationsOn: false, listsWhileOff })
+      const lab = await refusingLab(t, off, { uses: ['users'], files })
+      await lab.add('ada', 'org-a', 'admin')
+      const refused = await lab.persona(['test', 'ada'])
+      assert.match(refused.message, TODAY)
+      assert.doesNotMatch(JSON.stringify(refused), /organization/)
+    }
+  const clerk = fakeClerk()
+  const lab = await refusingLab(t, clerk, { uses: ['users'] })
+  await lab.add('ada', 'org-a', 'admin')
+  assert.match((await lab.persona(['test', 'ada'])).message, /belongs to no organization/)
+  for (const answer of unsaid) {
+    const fetch = (url, init) => (url === settings ? answer() : clerk.fetch(url, init))
+    assert.match((await lab.persona(['test', 'ada'], fetch)).message, TODAY)
   }
+})
+
+test('a boot on new data names the accounts that the app has forgotten and what tells it again; no other boot does', async t => {
+  const HOOKED = {
+    ...{ uses: ['users', 'webhooks'], use: 'test', decidedBy: 'user' },
+    ...{ webhookSecretEnv: 'CLERK_WEBHOOK_SECRET', webhookUrl: 'http://web:3000/api/hook' },
+  }
+  const { webhookUrl: _none, ...unhooked } = HOOKED
+  const account = (handle, email, more = {}) => ({
+    ...{ id: `id-${handle}`, handle, authKind: 'login', roleLabel: 'admin', tenantRef: 'org-a' },
+    ...{ privilege: 'admin', loginConfig: { adapter: 'browser_session', email }, ...more },
+  })
+  const ada = account('ada', 'ada+clerk_test@example.com')
+  const bob = account('bob', 'bob+clerk_test@example.com', { tenantRef: null })
+  const eve = account('eve', 'eve@example.com')
+  const forgotten = async (clerk, options) => {
+    const lab = labRepo(t, { more: { vendors: { clerk } } })
+    const { result } = await boot(lab, fakeClerk().fetch, options)
+    assert.equal(result.kind, 'ready', JSON.stringify(result))
+    const said = result.warnings.filter(w => w.code === 'clerk_users_not_in_app')
+    assert.equal(forgottenUsersNote(result), said.map(w => ` ${w.message}`).join(''))
+    assert.deepEqual(
+      withoutForgottenUsers(result.warnings),
+      result.warnings.filter(w => !said.includes(w)),
+    )
+    return said.map(w => w.message)
+  }
+  const [said, ...more] = await forgotten(HOOKED, { personas: [ada, bob, eve] })
+  assert.deepEqual(more, [])
+  assert.match(said, /^The lab's data is new, .*no user for ada, bob, although Kovo still has these/)
+  const add = `kovo persona add --project ${PROJECT} --handle`
+  assert.ok(
+    said.includes(
+      `\`${add} ada --kind login --email ada+clerk_test@example.com --tenant org-a --privilege admin --create-in-clerk --json\``,
+    ),
+    said,
+  )
+  assert.match(said, /--handle bob --kind login --email bob\+clerk_test@example\.com --privilege/)
+  assert.doesNotMatch(said, /eve/)
+
+  assert.deepEqual(await forgotten(unhooked, { personas: [ada] }), [])
+  assert.deepEqual(await forgotten(HOOKED, { personas: [eve] }), [])
+  assert.deepEqual(await forgotten(HOOKED), [])
+  for (const left of [['volume ls'], ['ps -aq']])
+    assert.deepEqual(await forgotten(HOOKED, { personas: [ada], left }), [], left[0])
 })
 
 test("an account with its own password is added again with that password; in the user's instance the user makes it a member", async t => {
@@ -866,6 +934,7 @@ test("without internet an account is not added, and the answer names Clerk's add
     assert.deepEqual(commands(offline), [
       `kovo persona add --project ${PROJECT} ${account.join(' ')} ${secret} --json`,
     ])
+    assert.equal(offline.remediation[0].message, 'Run again', 'it is the same command')
     assert.deepEqual(lab.personas, [])
   }
   // Clerk goes silent only once it has the user: the same command then finishes the account.
