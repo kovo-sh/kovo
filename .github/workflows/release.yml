@@ -253,7 +253,7 @@ jobs:
             cat "$RUNNER_TEMP/promote-digests.md"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Pre-tag gate: boot the exact validated SHA's production containers BEFORE the human `release`
+  # Pre-tag gate: boot the exact validated SHA's production containers BEFORE the human
   # approval opens, before any git tag is pushed, and before `:latest` is touched. Builds locally
   # (`load: true`) and pushes nothing to GHCR. Skipped in promote-by-digest mode: the promote_from
   # prerelease's images already passed this gate (and the live release smoke) byte-for-byte. Also
@@ -315,7 +315,9 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       unreadable_is_warning: true
 
-  # Always requires the second-party `release` environment approval, including promote-by-digest.
+  # Always requires a second-party environment approval: a prerelease waits in `release-candidate`, everything else in
+  # `release`, including promote-by-digest (scripts/release-resolve-candidate.sh refuses a prerelease target there) and
+  # an empty or unknown `is_prerelease`.
   # candidate-smoke may only be `skipped` in promote mode (its images were already smoked as promote_from)
   # or when prepare reused a green candidate-smoke.yml run for this exact SHA. Fail closed on
   # failure/cancelled.
@@ -332,7 +334,7 @@ jobs:
           && (needs.prepare.outputs.promote_mode == 'true' || needs.prepare.outputs.candidate_smoke_passed == 'true')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release
+    environment: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'release-candidate' || 'release' }}
     permissions:
       contents: read
     steps:
@@ -340,10 +342,12 @@ jobs:
         env:
           HAS_APP_ID: ${{ secrets.RELEASE_APP_ID != '' }}
           HAS_APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+          # Same expression as this job's `environment` (no context holds its name).
+          RELEASE_ENVIRONMENT: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'release-candidate' || 'release' }}
         run: |
           set -euo pipefail
           if [[ "$HAS_APP_ID" != "true" || "$HAS_APP_KEY" != "true" ]]; then
-            echo "::error::Missing RELEASE_APP_ID or RELEASE_APP_PRIVATE_KEY in the 'release' GitHub Environment secrets. See docs/DOCKER.md for setup."
+            echo "::error::Missing RELEASE_APP_ID or RELEASE_APP_PRIVATE_KEY in the '${RELEASE_ENVIRONMENT}' GitHub Environment secrets. See docs/DOCKER.md for setup."
             exit 1
           fi
 
@@ -690,7 +694,7 @@ jobs:
 
   # @kovo-sh/cli: zero-dependency launcher pinned to this release's image tag. Published with npm
   # Trusted Publishing (OIDC `id-token: write`) + SLSA `--provenance`; no long-lived npm token exists.
-  # No `environment: release` here: approve-and-tag already enforced the human approval gate.
+  # No `environment` here: approve-and-tag already enforced the human approval gate.
   publish-cli:
     name: Publish @kovo-sh/cli to npm (OIDC provenance)
     needs: [prepare, approve-and-tag, publish-containers, promote-containers, publish-release]
