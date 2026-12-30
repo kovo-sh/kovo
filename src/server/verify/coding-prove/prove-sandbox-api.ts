@@ -231,7 +231,11 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
 }
 
 /** {@link normalizeProveHttpCall} for the sender that resolves a declared `csrf` binding (`bindCsrfRequest`). */
-export function normalizeUserFetchCall(...scriptArgs: unknown[]): NormalizedUserFetchCall {
+export function normalizeUserFetchCall(...args: unknown[]): NormalizedUserFetchCall {
+  return normalizeHttpArgs(args)
+}
+
+function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
