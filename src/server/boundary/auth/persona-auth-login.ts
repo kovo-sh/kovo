@@ -659,7 +659,9 @@ export async function browserLoginStrategy(
       (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page)))
     ) {
       await assertNoDroppedSecureCookie()
-      throw askedAgain(proof, signedInAt)
+      const otherwise =
+        'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
+      throw askedAgain(proof, { ...signedInAt, otherwise })
     }
 
     const cookieRecords = await appCookies()

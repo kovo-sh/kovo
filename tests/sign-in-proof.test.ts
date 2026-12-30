@@ -131,7 +131,7 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
   }
   for (const [proof, code, message] of Object.values(said)) {
     assert.equal(refusalCode(proof), code)
-    const error = askedAgain(proof, at)
+    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie' })
     assert.equal(error.code, code)
     assert.match(error.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p' }), proof)

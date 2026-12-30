@@ -79,9 +79,10 @@ export function refusalCode({ kind }: SignInProof): PersonaAuthErrorCode {
 /** The page asks to sign in again although the account gave its proof. */
 export function askedAgain(
   proof: SignInProof,
-  at: { readonly account: string; readonly loginUrl: string },
+  /** `otherwise`: what helps an account whose form Kovo cannot get past. */
+  at: { readonly account: string; readonly loginUrl: string; readonly otherwise: string },
 ): PersonaAuthError {
-  const { account, loginUrl } = at
+  const { account, loginUrl, otherwise } = at
   switch (proof.kind) {
     case 'mailed':
       return new PersonaAuthError(refusalCode(proof), refusedMailMessage(account, proof.secret))
@@ -97,7 +98,7 @@ export function askedAgain(
       return new PersonaAuthError(
         refusalCode(proof),
         `Browser login on ${loginUrl} did not complete (credentials rejected or an interactive challenge blocked the submit; ` +
-          'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead).',
+          `${otherwise}).`,
       )
     default:
       return assertNever(proof)
