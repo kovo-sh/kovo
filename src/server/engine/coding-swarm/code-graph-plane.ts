@@ -23,6 +23,7 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
+  readGraphHandlers,
   readGraphSourceFiles,
   renderHeaderHeads,
   runCodeGraphQuery,
@@ -207,8 +208,12 @@ export function readCodeGraphIndex(
         return { kind: 'unavailable', reason: 'build_failed' }
       case 'ready': {
         reason = 'index_unreadable'
-        const sources = readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE))
-        return { kind: 'ready', index: { sources } }
+        const dbPath = join(planeHostDir, CODE_GRAPH_DB_FILE)
+        const index = {
+          sources: readGraphSourceFiles(dbPath),
+          handlers: readGraphHandlers(dbPath),
+        }
+        return { kind: 'ready', index }
       }
       default:
         return assertNever(status, 'code graph status')

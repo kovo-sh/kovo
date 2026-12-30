@@ -6,19 +6,27 @@
  * ones a session's command named (`noteNamed`): raw counts, never a claim that a directory was audited. A directory
  * below the walk's depth budget is a row of its own with no indexed file, counted by what was named or anchored under it.
  *
+ * An anchor speaks for the function it is in or hands over, never for its whole file: the other handlers of an anchored
+ * file (`GraphHandler`) stay in `unread`, whether or not a command named the file, until an anchor names them too.
+ *
  * The published graph is immutable and anchors only accumulate, so both lists only shrink. A graph still building when
  * the run binds it is asked for again on the next read, until it is ready or known never to come.
  */
-import type { GraphSource } from '../../discovery/code-graph/index.ts'
+import type { GraphHandler, GraphSource } from '../../discovery/code-graph/index.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceDirRow } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
-import type { UnreadSiblingDir } from './surface-rows.ts'
+import type { UnreadHandlerRow, UnreadSiblingDir } from './surface-rows.ts'
 
-/** What the published graph holds that the frontier starts from: every source path it indexed or only lists. */
+/** What the published graph holds that the frontier starts from. */
 interface CodeGraphIndex {
+  /** Every source path it indexed or only lists. */
   readonly sources: readonly GraphSource[]
+  readonly handlers: readonly GraphHandler[]
 }
+
+/** The verified anchors of a run: the lines they name, by repo-relative file. */
+type AnchoredLines = ReadonlyMap<string, ReadonlySet<number>>
 
 /**
  * One read of the plane's code graph:
@@ -63,6 +71,10 @@ export interface UnreadSource {
   readonly siblingDirs: readonly Omit<UnreadSiblingDir, 'served2xxRoutes'>[]
   /** Directories none of whose files was named. */
   readonly dirCount: number
+  /** The other directories still holding a file nothing named, or one of `handlers`, in path order. */
+  readonly partlyReadDirs: readonly string[]
+  /** The handlers no anchor names in the files some anchor does, in path order. */
+  readonly handlers: readonly UnreadHandlerRow[]
 }
 
 type FrontierState =
@@ -80,6 +92,7 @@ type FrontierState =
       readonly dirs: ReadonlySet<string>
       /** Directories the walk did not enter: no file of theirs is in `files`. */
       readonly unwalkedDirs: ReadonlySet<string>
+      readonly handlers: ReadonlyMap<string, readonly GraphHandler[]>
     }
 type IndexedState = Extract<FrontierState, { kind: 'indexed' }>
 
@@ -99,7 +112,27 @@ function countPathsByDir(
   return counts
 }
 
-function indexedStateOf(sources: readonly GraphSource[]): IndexedState {
+/** Whether an anchor sits in the function or on a line that hands it over. */
+function isAnchored(h: GraphHandler, anchors: AnchoredLines): boolean {
+  const own = [...(anchors.get(h.path) ?? [])]
+  return (
+    own.some(line => line >= h.startLine && line <= h.endLine) ||
+    h.handedOverAt.some(({ path, line }) => anchors.get(path)?.has(line) === true)
+  )
+}
+
+/** The handlers of the anchored files that no anchor names. */
+const unreadHandlersOf = (
+  { files, handlers }: IndexedState,
+  anchors: AnchoredLines,
+): UnreadHandlerRow[] =>
+  files
+    .filter(file => anchors.has(file))
+    .flatMap(file => handlers.get(file) ?? [])
+    .filter(h => !isAnchored(h, anchors))
+    .map(({ path, line, name }) => ({ path, line, name }))
+
+function indexedStateOf({ sources, handlers }: CodeGraphIndex): IndexedState {
   const files: string[] = []
   const unwalkedDirs = new Set<string>()
   for (const { path, coverage } of sources) {
@@ -117,7 +150,8 @@ function indexedStateOf(sources: readonly GraphSource[]): IndexedState {
   }
   files.sort()
   const dirs = new Set([...files.map(dirOf), ...unwalkedDirs].sort())
-  return { kind: 'indexed', files, dirs, unwalkedDirs }
+  const byFile = Map.groupBy(handlers, h => h.path)
+  return { kind: 'indexed', files, dirs, unwalkedDirs, handlers: byFile }
 }
 
 export class CodeGraphFrontier {
@@ -155,28 +189,36 @@ export class CodeGraphFrontier {
   }
 
   /**
-   * What neither `anchored` nor a session's command named, `null` while the run has no ready graph. `beside` lists the
+   * What neither `anchors` nor a session's command named, `null` while the run has no ready graph. `beside` lists the
    * files next to a route's handler: only the ones the graph holds as program source count.
    */
-  unread(anchored: ReadonlySet<string>, beside: readonly string[]): UnreadSource | null {
+  unread(anchors: AnchoredLines, beside: readonly string[]): UnreadSource | null {
     const state = this.settled()
+    const anchored = new Set(anchors.keys())
     const dirs = state.kind === 'indexed' ? this.dirRows(anchored) : null
     if (state.kind !== 'indexed' || dirs === null) return null
     const siblings = new Set(beside)
     const unread = new Map<string, string[]>()
+    const handlers = unreadHandlersOf(state, anchors)
+    const openDirs = new Set(handlers.map(h => dirOf(h.path)))
     for (const file of state.files) {
-      if (!siblings.has(file) || anchored.has(file) || this.named.has(file)) continue
+      if (anchored.has(file) || this.named.has(file)) continue
+      openDirs.add(dirOf(file))
+      if (!siblings.has(file)) continue
       const inDir = unread.get(dirOf(file))
       if (inDir === undefined) unread.set(dirOf(file), [file])
       else inDir.push(file)
     }
+    const isUntouched = (d: SourceDirRow): boolean => d.readFiles === 0 && d.anchoredFiles === 0
     return {
       siblingDirs: dirs.flatMap(({ dir }) => {
         const files = unread.get(dir) ?? []
         const [sample] = files
         return sample === undefined ? [] : [{ dir, unreadCount: files.length, sample }]
       }),
-      dirCount: dirs.filter(d => d.readFiles === 0 && d.anchoredFiles === 0).length,
+      dirCount: dirs.filter(isUntouched).length,
+      partlyReadDirs: dirs.filter(d => !isUntouched(d) && openDirs.has(d.dir)).map(d => d.dir),
+      handlers,
     }
   }
 
@@ -225,7 +267,7 @@ export class CodeGraphFrontier {
       case 'unreadable':
         return read
       case 'ready':
-        return indexedStateOf(read.index.sources)
+        return indexedStateOf(read.index)
       default:
         return assertNever(read, 'GraphAvailability')
     }

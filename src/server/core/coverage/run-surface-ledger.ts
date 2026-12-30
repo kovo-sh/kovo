@@ -157,8 +157,8 @@ export class RunSurfaceLedger {
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
-  /** Repo-relative files a followed lead's verified anchor names. */
-  private readonly leadFiles = new Set<string>()
+  /** The lines a followed lead's verified anchor names, by repo-relative file. */
+  private readonly leadLines = new Map<string, Set<number>>()
   /** Every file (repo-relative) of each directory a route file sits in, listed once. */
   private readonly routeDirs = new Map<string, readonly string[]>()
   private readonly rejected: Record<SurfaceRejection, number> = {
@@ -286,14 +286,28 @@ export class RunSurfaceLedger {
     if (!this.routeDirs.has(dir)) this.routeDirs.set(dir, filesIn(dir))
   }
 
-  /** A lead's verified anchor names `file` (repo-relative). */
-  recordLeadFile(file: string): void {
-    this.leadFiles.add(file)
+  /** A lead's verified anchor names `line` of `file` (repo-relative). */
+  recordLeadAnchor(file: string, line: number): void {
+    const lines = this.leadLines.get(file)
+    if (lines === undefined) this.leadLines.set(file, new Set([line]))
+    else lines.add(line)
   }
 
   /** Every file a verified anchor of this session names: the route handlers and the leads. */
   anchoredFiles(): ReadonlySet<string> {
-    return new Set([...this.routeFiles, ...this.leadFiles])
+    return new Set([...this.routeFiles, ...this.leadLines.keys()])
+  }
+
+  /** Each of {@link anchoredFiles} with the lines its anchors name. */
+  anchoredLines(): ReadonlyMap<string, ReadonlySet<number>> {
+    const lines = new Map<string, Set<number>>()
+    for (const file of this.anchoredFiles()) lines.set(file, new Set(this.leadLines.get(file)))
+    for (const { handlers } of this.operations.values())
+      for (const at of handlers) {
+        const colon = at.lastIndexOf(':')
+        lines.get(at.slice(0, colon))?.add(Number(at.slice(colon + 1)))
+      }
+    return lines
   }
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
@@ -357,7 +371,7 @@ export class RunSurfaceLedger {
     this.templates.clear()
     this.mounts.clear()
     this.routeFiles.clear()
-    this.leadFiles.clear()
+    this.leadLines.clear()
     this.routeDirs.clear()
   }
 

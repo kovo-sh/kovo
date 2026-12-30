@@ -79,6 +79,15 @@ export interface SurfaceCoverage {
   readonly unvisited_graph_files: readonly string[] | null
   /** Every indexed directory with its raw file counts: the `DIR` rows of `kovo-board open` (`null`: no graph). */
   readonly source_dirs: readonly SourceDirRow[] | null
+  /** The handlers no verified anchor names in the files one does (`null`: no graph). */
+  readonly unread_handlers: readonly UnreadHandlerRow[] | null
+}
+
+/** One function no indexed code calls (`GraphHandler`), at the line that names it. */
+export interface UnreadHandlerRow {
+  readonly path: string
+  readonly line: number
+  readonly name: string
 }
 
 /** One directory of a registered route's handler that still holds unread source files. */
@@ -125,6 +134,10 @@ export interface SurfaceWorkCounts {
   readonly unreadSiblingDirCount: number
   /** Code-graph directories none of whose files an anchor or a command named. */
   readonly unreadDirsCount: number
+  /** The other code-graph directories still holding a file neither named, or an unread handler. */
+  readonly partlyReadDirsCount: number
+  /** Handlers no anchor names, in the code-graph files some anchor does. */
+  readonly unreadHandlersCount: number
 }
 
 /** The surface's counts beside the board's. */
@@ -134,8 +147,8 @@ export interface OpenWorkCounts extends SurfaceWorkCounts {
 }
 
 /**
- * `untried_2xx_writes=<n> unsent_mutating_ops=<n> ... unread_siblings=<m> in <k> dirs unread_dirs=<d> open_leads=<n>`:
- * counts only, never a path. Zero counts are left out, and `null` says nothing is left (a run without a ready code graph
+ * `untried_2xx_writes=<n> unsent_mutating_ops=<n> ... unread_siblings=<m> in <k> dirs unread_dirs=<d>
+ * partly_read_dirs=<p> unread_handlers=<h> open_leads=<n>`: counts only, never a path. Zero counts are left out, and `null` says nothing is left (a run without a ready code graph
  * has no unread count).
  */
 export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
@@ -154,6 +167,8 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
     counted('unplaced_graphql_ops', c.unplacedGraphqlCount),
     siblings === '' ? '' : `${siblings} in ${c.unreadSiblingDirCount} dirs`,
     counted('unread_dirs', c.unreadDirsCount),
+    counted('partly_read_dirs', c.partlyReadDirsCount),
+    counted('unread_handlers', c.unreadHandlersCount),
     counted('open_leads', c.openLeadsCount),
   ].filter(Boolean)
   return segments.length === 0 ? null : segments.join(' ')
@@ -190,6 +205,9 @@ export interface RouteLedgerTally {
   readonly openWork: SurfaceWorkCounts
   /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
+  /** The rows behind `openWork.partlyReadDirsCount` and `openWork.unreadHandlersCount` (`[]` without a ready graph). */
+  readonly partlyReadDirs: readonly string[]
+  readonly unreadHandlers: readonly UnreadHandlerRow[]
 }
 
 /** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */

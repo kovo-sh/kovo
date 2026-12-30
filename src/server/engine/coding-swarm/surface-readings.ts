@@ -14,7 +14,12 @@ import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 import type { ParamFrontier } from './param-frontier.ts'
-import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
+import type {
+  RouteLedgerTally,
+  SurfaceCoverage,
+  SurfaceWorkCounts,
+  UnreadHandlerRow,
+} from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   is2xx,
@@ -68,9 +73,14 @@ export interface OpenWireRows {
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
 }
 
-export function wireWorkCountsOf(
-  r: OpenWireRows,
-): Omit<SurfaceWorkCounts, 'unreadSiblingsTotal' | 'unreadSiblingDirCount' | 'unreadDirsCount'> {
+type SourceCountKey =
+  | 'unreadSiblingsTotal'
+  | 'unreadSiblingDirCount'
+  | 'unreadDirsCount'
+  | 'partlyReadDirsCount'
+  | 'unreadHandlersCount'
+
+export function wireWorkCountsOf(r: OpenWireRows): Omit<SurfaceWorkCounts, SourceCountKey> {
   const served = openServedOf(r.open)
   const untried = untriedWritesOf(r.open)
   const owing = (rows: readonly OpenOperationRow[], family: AskedProofFamily) =>
@@ -149,8 +159,12 @@ export function surfaceTallyOf({
       unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
       unreadSiblingDirCount: unreadSiblingDirs.length,
       unreadDirsCount: unread?.dirCount ?? 0,
+      partlyReadDirsCount: unread?.partlyReadDirs.length ?? 0,
+      unreadHandlersCount: unread?.handlers.length ?? 0,
     },
     unreadSiblingDirs,
+    partlyReadDirs: unread?.partlyReadDirs ?? [],
+    unreadHandlers: unread?.handlers ?? [],
   }
 }
 
@@ -162,7 +176,11 @@ export function surfaceCoverageOf({
   siblings,
   unplaced,
   sourceDirs,
-}: SurfaceReading & { readonly sourceDirs: readonly SourceDirRow[] | null }): SurfaceCoverage {
+  unreadHandlers,
+}: SurfaceReading & {
+  readonly sourceDirs: readonly SourceDirRow[] | null
+  readonly unreadHandlers: readonly UnreadHandlerRow[] | null
+}): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const unproved = unprovedOperationsOf(operations, mounts, params)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
@@ -194,5 +212,6 @@ export function surfaceCoverageOf({
     unvisited_graph_dirs: graph?.dirs ?? null,
     unvisited_graph_files: graph?.files ?? null,
     source_dirs: sourceDirs,
+    unread_handlers: unreadHandlers,
   }
 }

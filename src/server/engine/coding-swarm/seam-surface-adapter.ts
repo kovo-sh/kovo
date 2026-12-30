@@ -296,9 +296,9 @@ export class RunSurfaceAdapter {
     }
   }
 
-  /** Record the file a followed lead's verified anchor names. */
-  recordLeadFile(file: string): void {
-    this.ledger.recordLeadFile(file)
+  /** Record the line a followed lead's verified anchor names. */
+  recordLeadAnchor(file: string, line: number): void {
+    this.ledger.recordLeadAnchor(file, line)
   }
 
   /** Keep the repo-relative paths a successful shell command of a session named (`source_dirs[].readFiles`). */
@@ -457,7 +457,7 @@ export class RunSurfaceAdapter {
       snapshot,
       params: this.params,
       graph: this.codeGraph.unvisited(anchored),
-      unread: this.codeGraph.unread(anchored, snapshot.unanchoredSiblingFiles),
+      unread: this.codeGraph.unread(this.ledger.anchoredLines(), snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,
@@ -483,6 +483,7 @@ export class RunSurfaceAdapter {
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
       sourceDirs: this.codeGraph.dirRows(anchored),
+      unreadHandlers: this.codeGraph.unread(this.ledger.anchoredLines(), [])?.handlers ?? null,
     })
   }
 
