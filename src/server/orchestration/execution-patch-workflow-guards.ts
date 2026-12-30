@@ -2,11 +2,13 @@
  * Guards for the on-demand verified patch workflow (`execution-patch-workflow.ts`):
  *   - repo resolution that strips the `/repos/` mount prefix from the project's first mounted repo;
  *   - a per-`${runId}:${findingId}` single-flight so duplicate clicks share one in-flight workflow;
+ *   - the plain reason of a patch the run's budget no longer pays for;
  *   - fail-closed Gate-6 setup failure handling (event, orphaned retest assignment released, proposal withheld).
  */
 import type { ClaimHandle } from '../assignment-claim.ts'
 import type { PatchProposalStatus } from '../../domain.ts'
-import type { Assignment } from '../store.ts'
+import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
+import type { Assignment, Run } from '../store.ts'
 
 export const GATE6_SETUP_FAILED_EVENT = 'remediation.gate6_setup_failed'
 
@@ -45,6 +47,34 @@ export function runPatchWorkflowSingleFlight<T>(
   })()
   inFlightPatchWorkflows.set(key, pending)
   return pending
+}
+
+type RunMoney = Pick<Run, 'budgetUsd' | 'spentUsd' | 'reservedUsd'>
+
+function usedUpReason({ budgetUsd, spentUsd, reservedUsd }: RunMoney): string {
+  const leftUsd = budgetUsd - spentUsd - reservedUsd
+  const of = `$${budgetUsd.toFixed(2)}`
+  if (leftUsd <= 0) return `This scan’s budget is used up: nothing is left of its ${of}.`
+  const left = leftUsd < 0.01 ? 'less than $0.01' : `$${leftUsd.toFixed(2)}`
+  return `This scan’s budget is used up: ${left} of its ${of} is left, too little for a patch.`
+}
+
+/** The run's meter refused a model call of the patch: what is left of the budget does not pay for it. */
+export class PatchOverBudgetError extends Error {
+  /** The budget the refusal was made under; a raised one may pay for the patch. */
+  readonly budgetUsd: number
+
+  constructor(money: RunMoney, options: ErrorOptions) {
+    super(usedUpReason(money), options)
+    this.name = 'PatchOverBudgetError'
+    this.budgetUsd = money.budgetUsd
+  }
+}
+
+/** Name the meter's refusal in plain words; every other failure of a patch stays as it is. */
+export function namePatchFailure(error: unknown, runNow: () => RunMoney): unknown {
+  if (!(error instanceof LlmCallOverBudgetError)) return error
+  return new PatchOverBudgetError(runNow(), { cause: error })
 }
 
 export interface Gate6SetupFailureInput {

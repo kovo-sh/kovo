@@ -17,7 +17,7 @@ import {
 import { capabilityTierMeta } from '../../run-state.ts'
 import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
-import { usePatchInFlight } from '../patch-inflight.ts'
+import { notePatchAnswer, patchButtonLabel, usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, Tag } from '../display.tsx'
 import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
 import { FixStatePill, SevGlyph, StatusGlyph } from '../glyphs.tsx'
@@ -30,6 +30,7 @@ import type { InspectorMap } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { LocalTime } from '../turn-format.ts'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
+import { PatchOverBudgetNotice } from './finding-footer-actions.tsx'
 import {
   canGeneratePatch,
   canVerifyFix,
@@ -168,7 +169,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const [open, setOpen] = useViewState<Record<string, boolean>>('report.open', {})
   const [allF, setAllF] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({})
-  const patchInFlight = usePatchInFlight(detail.run.id)
+  const patchInFlight = usePatchInFlight(detail.run)
+  const { overBudgetReason } = patchInFlight
 
   // BH1-05: same triage precedence as the Markdown/SARIF exports (live row wins, snapshot is the fallback).
   const hydratedFindings = useMemo(() => b.findings.map(f => {
@@ -294,8 +296,10 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
-      await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      notePatchAnswer(detail.run.id, answer)
       await refresh()
+      if (answer.kind === 'over_budget') return
       toast.show('Verified patch generated', { icon: 'check', sub: f.title })
     } catch (e) {
       toast.show(e instanceof Error ? e.message : 'Kovo could not generate a verified patch.', { tone: 'error' })
@@ -391,7 +395,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         const machineSev = safeReportText(f.severity)
         const canRetest = canVerifyFix(f)
         const canPatch = canGeneratePatch(f)
-        const live = model.findingById.has(f.id)
+        const live = model.findingById.get(f.id)
         const rowBorder = isOpen ? 'border-b border-transparent' : 'border-b border-line'
         const checkObserved = f.check ? safeReportText(f.check.observed) : ''
         const checkExpected = f.check ? safeReportText(f.check.expected) : ''
@@ -486,11 +490,12 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                 )}
                 {rtEvidenceIds.map(id => <button key={'rt' + id} type="button" className={GHOST_MAX} onClick={() => ev(id)}><Icon name="replay" />Retest evidence</button>)}
                 {canPatch && <button type="button" className={GHOST_MAX} disabled={patchInFlight.isPatching(f.id)}
-                  onClick={() => void patch(f)}>
-                  <Icon name="edit" />{patchInFlight.isPatching(f.id) ? 'Generating patch…' : 'Generate verified patch'}
+                  title={overBudgetReason ?? undefined} onClick={() => void patch(f)}>
+                  <Icon name="edit" />{patchButtonLabel(patchInFlight.isPatching(f.id), overBudgetReason)}
                 </button>}
                 {live && <button type="button" className={GHOST_MAX} onClick={() => links.finding(f.id)}>Open in Findings<Icon name="arrowR" /></button>}
               </div>
+              {canPatch && live && overBudgetReason && <div className="mt-1.5"><PatchOverBudgetNotice f={live} reason={overBudgetReason} /></div>}
             </td>
           </tr>}
         </Fragment>

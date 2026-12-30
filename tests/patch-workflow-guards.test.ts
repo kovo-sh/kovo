@@ -2,6 +2,7 @@
  * Verified patch workflow guards (hermetic, <5s):
  *   - repo resolution strips the `/repos/` mount prefix from the first mounted repo;
  *   - duplicate `runId`/`findingId` requests share one in-flight workflow, cleaned up once it settles;
+ *   - a patch the run's budget does not pay for says so in plain words; every other failure keeps its own;
  *   - a Gate-6 setup failure is surfaced (event), releases its retest assignment, and withholds the proposal;
  *   - author `fixBefore snippet not found` / tool exceptions become structured feedback inside the session;
  *   - a throwing repair round keeps the earlier evaluated attempt;
@@ -19,6 +20,7 @@ import {
   failGate6Setup,
   GATE6_SETUP_FAILED_EVENT,
   gate6SetupFailedStatus,
+  PatchOverBudgetError,
   resolvePatchWorkflowRepo,
   runPatchWorkflowSingleFlight,
 } from '../src/server/orchestration/execution-patch-workflow-guards.ts'
@@ -40,7 +42,18 @@ import type {
   PatchLlmCall,
   PatchWorkflowParams,
 } from '../src/server/remediation/patch-workflow-types.ts'
+import { projectReposMount } from '../src/server/orchestration/execution-grants.ts'
 import { verifyPatchApplicability } from '../src/server/remediation/patch-workflow-validate.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import {
+  loopbackModel,
+  type ModelAnswer,
+  seedPatchRun,
+  seedPricedModel,
+} from './helpers/patch-budget-run.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 type T = { after: (fn: () => void) => void }
 
@@ -150,7 +163,65 @@ test('runExecutionPatchWorkflow: duplicate clicks share one workflow (one storag
   assert.equal(reads, 1)
 })
 
-test('Gate-6 setup failure: event, failed claim settle or queued-row cancel, proposal withheld', () => {
+/** Ask for a patch on a real store, with `leftUsd` of a $5 budget left and the model on loopback. */
+async function askForPatch(t: T, leftUsd: number, answer: ModelAnswer) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const model = await loopbackModel(answer)
+  t.after(model.close)
+  const dir = storeScratchDir('kovo-patch-budget-')
+  const storage = openPrimedStore(dir)
+  await seedPricedModel(storage, model.endpoint)
+  const { runId, findingId } = await seedPatchRun(storage, leftUsd)
+  t.after(() => {
+    disposeRunScope(runId)
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const host = {
+    storage,
+    projectReposMount: (id: string) => projectReposMount({ storage }, id),
+    getLabTargetHandle: () => undefined,
+    safeEvent: () => undefined,
+  } as unknown as PatchWorkflowHost
+  const [settled] = await Promise.allSettled([runExecutionPatchWorkflow(host, runId, findingId)])
+  return { settled, calls: model.state.calls, run: storage.run(runId) }
+}
+
+for (const [leftUsd, reason] of [
+  [0, 'This scan’s budget is used up: nothing is left of its $5.00.'],
+  [
+    0.004,
+    'This scan’s budget is used up: less than $0.01 of its $5.00 is left, too little for a patch.',
+  ],
+  [0.02, 'This scan’s budget is used up: $0.02 of its $5.00 is left, too little for a patch.'],
+] as const)
+  test(`a patch with $${leftUsd} of the budget left names the reason and sends nothing`, async t => {
+    const { settled, calls, run } = await askForPatch(t, leftUsd, 'patch')
+    assert.ok(settled.status === 'rejected')
+    assert.ok(settled.reason instanceof PatchOverBudgetError, String(settled.reason))
+    assert.equal(settled.reason.message, reason)
+    assert.equal(settled.reason.budgetUsd, 5)
+    assert.equal(calls, 0)
+    assert.ok(run.spentUsd <= 5 && run.reservedUsd < 1e-9, 'nothing was spent or stays set aside')
+  })
+
+test('a patch with enough of the budget left is generated as before', async t => {
+  const { settled, calls } = await askForPatch(t, 4, 'patch')
+  assert.ok(settled.status === 'fulfilled', JSON.stringify(settled))
+  assert.match(settled.value.diff, /invoiceForOwner/)
+  assert.ok(calls > 0)
+})
+
+test('a patch that fails for another reason keeps the words of that failure', async t => {
+  const { settled, calls } = await askForPatch(t, 4, 'refuses_the_key')
+  assert.ok(settled.status === 'rejected')
+  assert.ok(!(settled.reason instanceof PatchOverBudgetError))
+  assert.equal(settled.reason.message, 'The provider rejected the API key.')
+  assert.ok(calls > 0)
+})
+
+test('Gate-6 setup failure: event,failed claim settle or queued-row cancel, proposal withheld', () => {
   const events: Array<{ kind: string; detail?: Record<string, unknown> }> = []
   const updates: Array<{ id: string; status: unknown }> = []
   const host = {
