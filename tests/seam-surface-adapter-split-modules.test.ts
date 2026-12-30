@@ -102,10 +102,7 @@ describe('surface readings', () => {
   const ledger = seededLedger()
   const snapshot = ledger.snapshot()
   const params = new ParamFrontier(ledger)
-  const siblings = new MethodSiblingFrontier().read(
-    snapshot.operations,
-    snapshot.mounts,
-  )
+  const siblings = new MethodSiblingFrontier().read(snapshot.operations, snapshot.mounts)
   const graph = { indexedDirs: 3, indexedFiles: 5, dirs: ['src'], files: ['src/a.ts', 'src/b.ts'] }
 
   test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {

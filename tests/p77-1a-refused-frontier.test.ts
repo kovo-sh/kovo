@@ -111,7 +111,9 @@ describe('sibling2xxPersonas', () => {
     const at = (op: string) => s.rows().find(r => r.op === op)
     for (const op of ['DELETE /items/:id', 'PATCH /items/:id']) {
       assert.deepEqual(at(op)?.siblings, ['ada', 'root'], op)
-      assert.deepEqual(cellsOf(at(op)?.facts, 'sibling2xxPersonas'), ['sibling2xxPersonas=ada,root'])
+      assert.deepEqual(cellsOf(at(op)?.facts, 'sibling2xxPersonas'), [
+        'sibling2xxPersonas=ada,root',
+      ])
     }
     assert.deepEqual(at('DELETE /other/:id')?.siblings, [])
   })

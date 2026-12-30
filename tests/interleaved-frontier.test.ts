@@ -188,7 +188,11 @@ describe('unsent writes beside many served reads', () => {
     s.allow('/uploads', ['GET', 'DELETE'])
     const names = s.names()
     assert.equal(names.indexOf('DELETE /uploads'), 1)
-    assert.equal(names.at(-1), 'GET /uploads', 'an unsent read keeps its place after the served ones')
+    assert.equal(
+      names.at(-1),
+      'GET /uploads',
+      'an unsent read keeps its place after the served ones',
+    )
   })
 
   it('from source and from a spec take turns, however many families either names', () => {

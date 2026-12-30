@@ -232,9 +232,7 @@ describe('2. redirects', () => {
 
   it('a redirected read stands beside the reads served to one persona, ahead of unsent reads, in turns with unsent writes', t => {
     const s = run(t)
-    s.adapter.declareSource(
-      ['GET', 'POST'].map(method => ({ method, pathTemplate: '/unsent' })),
-    )
+    s.adapter.declareSource(['GET', 'POST'].map(method => ({ method, pathTemplate: '/unsent' })))
     s.send('GET /moved', 302, { location: '/new' })
     s.send('GET /served', 200)
     assert.deepEqual(s.states(), [
