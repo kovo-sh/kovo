@@ -68,7 +68,7 @@ import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guar
 import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import { failedOpening, navigationStatus, pageOpening } from './sign-in-observation.ts'
+import { failedOpening, pageOpening } from './sign-in-observation.ts'
 import type { SignInResponder, SignInStep } from './sign-in-seen.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import {
@@ -90,7 +90,8 @@ import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, SignInForms } from './sign-in-mail-form.ts'
-import { actOn, fillField } from './sign-in-cover.ts'
+import { openMailedLink } from './sign-in-mailed-link.ts'
+import { actOn, fillField, pressControl } from './sign-in-cover.ts'
 import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import {
   askedAgain,
@@ -254,7 +255,7 @@ export async function browserLoginStrategy(
     act: (submitting: SignInStepHandle) => Promise<void>,
     next: readonly StepWait[],
   ): Promise<void> => {
-    if (intent.kind === 'handoff' || intent.kind === 'mailed_link') covering.cover = null
+    if (!('typed' in intent)) covering.cover = null
     if (intent.kind === 'identifier') activity.begin({ kind: 'account', value: intent.typed })
     else activity.begin(intent.kind === 'mfa' ? { kind: 'exact', value: intent.typed } : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
@@ -307,9 +308,11 @@ export async function browserLoginStrategy(
     const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
     return hideValues(text, everywhere, asWords)
   }
-  // The mailed link works once and is itself a credential: it is no page to ask for again.
-  const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
-    signedInPageGets(exchanges, typed).filter(url => mailed?.kind !== 'link' || url !== mailed.url)
+  // The mailed link works once and is itself a credential: neither it nor what its token went to is a page to ask for again.
+  const signedInGets = (exchanges: readonly CapturedExchange[]): string[] => {
+    const once = mailed?.kind === 'link' ? mailedSecrets(mailed) : []
+    return signedInPageGets(exchanges, typed).filter(url => !once.some(part => url.includes(part)))
+  }
   // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
   const provider = isMailSignIn(config.signInVia) ? undefined : config.signInVia
   const viaProvider = provider !== undefined
@@ -417,13 +420,8 @@ export async function browserLoginStrategy(
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
       const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton(page)
       if (handOff === null) return tab
-      const go = async ({ press }: SignInStepHandle): Promise<void> => {
-        await actOn(page, handOff, { could: 'open', form: 'none', shown }, async () => {
-          await handOff.hover?.({ timeout: 5_000 })
-        })
-        press()
-        await handOff.click({ timeout: 5_000 })
-      }
+      const go = (submitting: SignInStepHandle): Promise<void> =>
+        pressControl(page, handOff, { could: 'open', shown }, submitting)
       await submitStep(tab, { kind: 'handoff' }, go, signInInputs)
       return tab
     }
@@ -484,6 +482,14 @@ export async function browserLoginStrategy(
       return { kind: viaProvider ? 'provider_page' : 'password' }
     }
     let soFar: SoFar
+    const settle = async (): Promise<void> => {
+      await page
+        .waitForLoadState?.('networkidle', { timeout: 5_000 })
+        .catch(reportCustodyFailure('page_settle'))
+      // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
+      if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
+        await firstReached(page, [renders(OTP_INPUT)], 500)
+    }
     const labRequest = atLabIdp(page)
     if (labRequest !== null) {
       step = 'identifier'
@@ -522,16 +528,13 @@ export async function browserLoginStrategy(
         assertLive,
       })
       if (mailed.kind === 'link') {
-        const { url } = mailed
-        const open = async ({ press }: SignInStepHandle): Promise<void> => {
-          press()
-          const answered = await page.goto(url, {
-            ...{ waitUntil: 'domcontentloaded', timeout: deps.timeoutMs },
-          })
-          openedPage({ kind: 'answered', status: navigationStatus(answered) })
-        }
-        await submitStep(signInBrowser, { kind: 'mailed_link', url }, open, [])
         soFar = { kind: 'mailed', secret: 'link' }
+        await openMailedLink(signInBrowser, {
+          ...{ url: mailed.url, account: persona.handle, timeoutMs: deps.timeoutMs, shown, byHand },
+          step: (intent, act) => submitStep(signInBrowser, intent, act, []),
+          ...{ settled: settle, held: heldNow },
+          onAnswered: status => openedPage({ kind: 'answered', status }),
+        })
       } else if (!(await otpVisible(page)))
         throw new PersonaAuthError(
           'AUTH_FAILED',
@@ -575,14 +578,6 @@ export async function browserLoginStrategy(
       soFar = (await enterPassword('first', formChanged)) ?? soFar
     }
 
-    const settle = async (): Promise<void> => {
-      await page
-        .waitForLoadState?.('networkidle', { timeout: 5_000 })
-        .catch(reportCustodyFailure('page_settle'))
-      // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
-      if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
-        await firstReached(page, [renders(OTP_INPUT)], 500)
-    }
     await settle()
     // The page asks for the password and never sent the one Kovo typed, as when that went into a field only password managers
     // see: the step is still to be done. No loop: whatever the page does with it, it is typed once more at most. A sign-in that

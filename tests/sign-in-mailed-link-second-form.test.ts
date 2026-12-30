@@ -53,6 +53,46 @@ for (const [where, page] of [
     assert.deepEqual(app.writes, ['POST /request'])
   })
 
+const REGISTER = `<form method="post" action="/register"><input type="email" name="email">
+  <input type="password" name="password" autocomplete="new-password"><button>Join</button></form>`
+/** Tabs beside the form for a password: a press shows the form of its own in the place of that one. */
+const TABS = (tabs: Readonly<Record<string, string>>) => `
+  ${Object.keys(tabs).map(name => `<button type="button" role="tab" data-form="${name}">${name}</button>`)}
+  <div id="panel">${PASSWORD_FORM}</div>
+  ${Object.entries(tabs).map(([name, form]) => `<template id="${name}">${form}</template>`)}
+  <script>for (const tab of document.querySelectorAll('[role=tab]')) tab.onclick = () => {
+    document.getElementById('panel').innerHTML = document.getElementById(tab.dataset.form).innerHTML
+  }</script>`
+
+test('the form for a mailed link is found behind a tab, also after one that shows a form to register', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  for (const page of [TABS({ B: LINK_FORM }), TABS({ A: REGISTER, B: LINK_FORM })]) {
+    const app = await mailSignInApp(t, 'link', undefined, page)
+    const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 15_000 })
+    assert.ok(!(ended instanceof Error), String(ended))
+    assert.match(ended.value, /sid=mail_session_/)
+    assert.deepEqual(app.writes, ['POST /request'])
+    assert.deepEqual(app.used, app.issued)
+  }
+})
+
+test('two tabs with different forms for a mail are named, and nothing is typed', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const other = LINK_FORM.replace('Mail me a link', 'Send me the news')
+  const app = await mailSignInApp(t, 'link', undefined, TABS({ A: LINK_FORM, B: other }))
+  const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 15_000 })
+  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.match(ended.message, /asks for a password too\. 2 of its controls open different .*"A", "B"/)
+  assert.deepEqual(app.writes, [])
+})
+
+test('tabs without a form for a mail end in what is said of a page without one', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { app, ended } = await signIn(t, TABS({ A: REGISTER }))
+  assert.match(unasked(ended), /asks for a password too, .*no message to ada came/)
+  assert.deepEqual(app.issued, [])
+})
+
 /** How a sign-in that asked for no mail ended: the message, and what `kovo persona test` advises. */
 function unasked(ended: unknown) {
   assert.ok(ended instanceof PersonaAuthError, String(ended))
