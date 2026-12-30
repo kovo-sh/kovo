@@ -10,12 +10,15 @@
 //   - Docker refused to create or start one container: name its service and show Docker's own error
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer), or the registry has had too many requests: a
 //     fault to retry, not the lab file
+//   - the time for the start was over while a service was still starting, and nothing failed: the same command goes on with it
 import { totalmem } from 'node:os'
 import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
-import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { boundedLogTail, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { completedOneShot, ONE_SHOT_LABEL, onceSeeds, oneShotServices, serviceRuns, statesOfStart } from './lab-oneshot.mjs'
 import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
+import { elapsedText } from './terminal-progress.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -465,4 +468,70 @@ export async function diagnoseOutOfMemory(engine, input) {
   if (evidence === null) return { kind: 'none' }
   const hint = outOfMemoryHint(input.what, evidence, await sandboxMemory(engine), input.host)
   return { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint }
+}
+
+/** What `compose up --wait` prints when its time is over: while a service waits for another one, and at the end. */
+const COMPOSE_TIME_OVER = /^(?:timeout waiting for dependencies|application not healthy after \S+)$/m
+
+/** Whether Compose itself says that its time ran out. @param {string} stderr of `docker compose up` */
+export const ranOutOfTime = stderr => COMPOSE_TIME_OVER.test(stderr.replaceAll('\r', ''))
+
+/**
+ * The services of a start that ran out of time whose health check has not passed yet, when that alone is why: no other service failed
+ * and none restarts again and again. A stopped container that this start never came to has not failed. When the engine does not say
+ * how the containers are, that is `none`.
+ * @typedef {{ kind: 'none' } | { kind: 'starting', services: string[], again: string[] }} StillStarting `again`: the one-shots that
+ *   finished in this start and that the next boot runs again
+ * @param {LabEngine} engine @param {BootStops} boot
+ * @param {{ model: import('./lab-oneshot.mjs').OneShotModel, added: import('./lab-oneshot.mjs').OneShotModel,
+ *   states: import('./lab-oneshot.mjs').ServiceState[] }} lab `model`: the lab file's; `added`: Kovo's override
+ * @returns {Promise<StillStarting>}
+ */
+export async function stillStarting(engine, boot, { model, added, states }) {
+  const services = states.filter(s => s.state === 'running' && s.health === 'starting').map(s => s.service)
+  if (services.length === 0) return { kind: 'none' }
+  const once = onceSeeds(model)
+  const declared = Object.keys(model.services ?? {})
+  // A seed that is done for good may have no container. Any other service without one is why the start failed.
+  if (declared.some(name => !once.has(name) && !states.some(s => s.service === name))) return { kind: 'none' }
+
+  const runs = await serviceRuns(engine, boot.project)
+  if (runs.kind === 'unknown') return { kind: 'none' }
+  const since = boot.since === null ? Number.NEGATIVE_INFINITY : Date.parse(boot.since)
+  const endedNow = (/** @type {string} */ name) => runs.runs.some(run => run.service === name && run.finishedAt >= since)
+  const ofStart = await statesOfStart(engine, boot, states, new Set())
+  const oneShots = new Set([...oneShotServices(model), ...oneShotServices(added)])
+  const ended = ofStart.filter(s => !['running', 'created'].includes(s.state) && (s.state !== 'exited' || endedNow(s.service)))
+  if (ended.some(s => !completedOneShot(s, oneShots)) || states.some(s => s.health === 'unhealthy')) return { kind: 'none' }
+
+  // Between two crashes a container reads as running, and as starting when it has a health check.
+  const unproven = states.filter(s => s.state === 'running' && s.health !== 'healthy')
+  const seen = await engine.docker(['inspect', '--type', 'container', '--format', RESTARTS_FORMAT, ...unproven.map(s => s.id)])
+  if (seen.code !== 0) return { kind: 'none' }
+  const restarts = seen.stdout.split(/\r?\n/).filter(line => line.trim() !== '').map(line => line.trim().split(/\s+/))
+  if (restarts.some(([name, count]) => Number(count) > 1 && endedNow(name))) return { kind: 'none' }
+
+  const again = ended.map(s => s.service).filter(name => declared.includes(name) && !once.has(name))
+  return { kind: 'starting', services: services.sort(), again: again.sort() }
+}
+
+/** How often the restart policy started a container again; a start by Compose sets it back to 0. */
+const RESTARTS_FORMAT = `{{index .Config.Labels "${SERVICE_LABEL}"}} {{.RestartCount}}`
+
+/**
+ * @param {Extract<StillStarting, { kind: 'starting' }>} slow @param {number} waitedMs
+ * @param {import('./lab-network.mjs').RunResult} up the compose call that ended the start
+ */
+export function stillStartingHint({ services, again }, waitedMs, up) {
+  const names = services.join(', ')
+  const one = services.length === 1
+  const cause = ranOutOfTime(up.stderr) ? '' : ` Docker Compose ended with ${quoted(lastLine(up))}.`
+  const checks = one ? 'its health check has' : 'their health checks have'
+  const seeds = again.length === 0
+    ? ''
+    : ` ${again.join(', ')} finished in this start and ${again.length === 1 ? 'runs' : 'run'} again with the next boot; the label ` +
+      `\`${ONE_SHOT_LABEL}: 'once'\` prevents that.`
+  return `The lab is not ready yet: Kovo waited ${elapsedText(waitedMs)} for ${names}, and ${checks} not ` +
+    `passed yet.${cause} No service failed, and this is not a mistake in the lab file. ${names} ${one ? 'goes' : 'go'} on ` +
+    `starting. Run \`kovo lab boot --json\` now: it goes on with what runs.${seeds}`
 }

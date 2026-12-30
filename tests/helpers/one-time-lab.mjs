@@ -44,7 +44,8 @@ export const VOLUME = { Type: 'volume', RW: true, Destination: '/data' }
 
 /**
  * A booted lab of `services`; `state.seedExits`: what each later run of the seed exits with; `disk`: what a container has beside its
- * image (`Mounts`, and the lines of `docker diff`), a volume when it is not named; `state.made`: when it was made (epoch ms).
+ * image (`Mounts`, and the lines of `docker diff`), a volume when it is not named; `state.made`: when it was made (epoch ms);
+ * `state.slow`: services whose health check has not passed when `up` runs out of the time it was given.
  */
 export async function bootedLab(t, services, disk = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-restore-one-time-'))
@@ -67,6 +68,8 @@ export async function bootedLab(t, services, disk = {}) {
     psFails: false,
     inspectFails: false,
     refuses: null,
+    slow: [],
+    now: 0,
     removed: [],
     disk,
     made: {},
@@ -90,6 +93,11 @@ export async function bootedLab(t, services, disk = {}) {
 
   const up = args => {
     state.ups.push(args)
+    const outOfTime = () => {
+      for (const name of state.slow) state.rows.get(name).Health = 'starting'
+      state.now += Number(args[args.indexOf('--wait-timeout') + 1]) * 1000
+      return fail('timeout waiting for dependencies')
+    }
     const at = args.indexOf('--no-deps')
     const names = at === -1 ? Object.keys(model.services) : args.slice(at + 1)
     if (names.includes(state.refuses)) return fail(`No such image: ${state.refuses}`)
@@ -98,8 +106,10 @@ export async function bootedLab(t, services, disk = {}) {
       state.runs.push(name)
       starts(name)
     }
-    if (!names.includes('seed') || state.slowSeed) return ok()
+    const inTime = state.slow.length === 0
+    if (!names.includes('seed') || state.slowSeed) return inTime ? ok() : outOfTime()
     seedEnds()
+    if (!inTime) return outOfTime()
     const waitedOn = model.services.web.depends_on?.seed !== undefined
     if (state.seedExits !== 0 && waitedOn) state.rows.set('web', { State: 'created', ExitCode: 0 })
     if (state.seedExits === 0 && waitedOn) return ok()
@@ -161,7 +171,7 @@ export async function bootedLab(t, services, disk = {}) {
       return ok()
     },
   })
-  const clock = { now: () => 0, sleep: async () => {} }
+  const clock = { now: () => state.now, sleep: async () => {} }
   const home = join(root, 'home')
   const shared = {
     repo,
@@ -170,9 +180,13 @@ export async function bootedLab(t, services, disk = {}) {
     home,
     onProgress: () => {},
   }
-  const ready = await labBoot(
-    { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
-    {
+  const ctx = {
+    cwd: repo,
+    ...clock,
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
+  const boot = () =>
+    labBoot(ctx, {
       ...shared,
       composeFile: LAB_COMPOSE_FILE,
       service: 'web',
@@ -187,8 +201,8 @@ export async function bootedLab(t, services, disk = {}) {
       knownProjectId: null,
       learnBuildHosts: false,
       fetch: async () => assert.fail('no network'),
-    },
-  )
+    })
+  const ready = await boot()
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
   /** The computer restarts: what still ran was killed. */
   const reboot = () => {
@@ -213,6 +227,7 @@ export async function bootedLab(t, services, disk = {}) {
     reboot,
     restarted,
     live,
+    boot,
     restore: () => labRestore(clock, { ...shared, rpc: noProjects }),
   }
 }

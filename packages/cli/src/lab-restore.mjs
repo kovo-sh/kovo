@@ -441,7 +441,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [] }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [], waitedMs: null }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null || mounted.remade, seeded: seeded.done,
@@ -450,9 +450,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
   await onceSeeds()
   if (started.kind === 'failed') {
-    const { up, saved } = started
+    const { up, saved, waitedMs } = started
     const why = await diagnoseFailedUp(ctx, engine, {
-      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, boot,
+      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, waitedMs, boot,
       secrets, signIn, supabase,
     })
     const result = { ...fail(why.stage, why.fixBy, why.services, why.hint + halfFilledNote(started.halfFilled)), fixes: why.fixes }

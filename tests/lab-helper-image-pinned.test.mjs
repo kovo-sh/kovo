@@ -186,6 +186,7 @@ async function diagnose(
     },
     up: await failedUpAnswer(stderr, PROJECT, model),
     saved: null,
+    waitedMs: null,
     boot: { project: PROJECT, before: { kind: 'known', rows: [] } },
     secrets: { lab: [], clerk: [], clerkFrom: '' },
     signIn: { kind: signIn },

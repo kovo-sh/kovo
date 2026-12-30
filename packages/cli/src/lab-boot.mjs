@@ -445,7 +445,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // Never leave a lab running with a way around the gate.
   if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [] }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [], waitedMs: null }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'boot', engine, boot, lab: upLab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
@@ -454,9 +454,9 @@ async function bootLab(ctx, input, secrets, egress) {
   // Written down at once, also when the start failed. If Kovo cannot tell now, the containers are still there to ask again.
   await onceSeeds()
   if (started.kind === 'failed') {
-    const { up, saved } = started
+    const { up, saved, waitedMs } = started
     const why = await diagnoseFailedUp(ctx, engine, {
-      attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, saved, boot, secrets, signIn: signInFile,
+      attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, saved, waitedMs, boot, secrets, signIn: signInFile,
       supabase,
     })
     const hint = why.hint + (why.known ? '' : reusedVolumesNote(volumes)) + halfFilledNote(started.halfFilled)

@@ -140,6 +140,7 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
           override: '{"services":{}}',
           up: started.up,
           saved: started.saved,
+          waitedMs: started.waitedMs,
           signIn: { kind: 'off' },
         },
         ...{ secrets: { lab: [], clerk: [], clerkFrom: '' }, supabase: { kind: 'off' } },
