@@ -5,6 +5,7 @@
   "description": "Rejecting twin (D17 M1): the case exchanges are a benign page read twice, so nothing confirms. causalSealerPins replay stored executions through kernel.evaluateCausalProof (tests/corpus-pin-kernel-replay.test.ts). Another request whose header plane was never recorded, was partly recorded or repeats a name may have carried the sink nonce, so the cited write is not its sole delivery. A URL the viewer page committed, or its executing frame URL, that spells the nonce in any encoding (a fragment never reaches the wire) may have delivered it instead of the stored copy. Recorded and recorded-empty header planes, encoded routes and fragments that spell something else, and a DOM execution that rides the fragment still confirm.",
   "covers": {
     "files": [
+      "src/server/core/http/sink-nonce-plane.ts",
       "src/server/kernel/causal/adapters/browser-exec-parity.ts",
       "src/server/kernel/causal/effects/browser-sink-effect.ts"
     ],
