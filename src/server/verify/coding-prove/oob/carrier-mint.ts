@@ -50,7 +50,7 @@ export const OOB_MINT_USAGE =
   "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
   '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
   "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
-  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path; it serves a secret the probe ' +
+  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path, serving a secret the probe ' +
   'response must echo: a blind hit never confirms) for fetchers that POST / append their own path; ' +
   'https / internal_https are live / internal over ' +
   "TLS (self-signed: only for fetchers that skip certificate checks); carrier: 'internal_tcp' substitutes to " +
