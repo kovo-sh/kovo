@@ -23,7 +23,8 @@ import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
-import type { UnreadSiblingDir } from './surface-rows.ts'
+import { isLastWorkerSettled, type PendingWorkerEventBatch } from './root-worker-events.ts'
+import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { opNamesOf } from './unproved-operations.ts'
 
@@ -32,7 +33,7 @@ import { opNamesOf } from './unproved-operations.ts'
  * fact, are on the `[host progress]` line. Facts, never a hold.
  */
 export interface RootFrontier {
-  /** Every write answered `2xx` that no prove round was sent on (`UnprovedOperations.untriedWrites`). */
+  /** Every write answered `2xx` on which no prove round ended in a verdict (`UnprovedOperations.untriedWrites`). */
   readonly untriedServedWrites: readonly string[]
   /** The route directories still holding unread source files, in path order. */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
@@ -40,6 +41,12 @@ export interface RootFrontier {
   readonly unprovedServedReads: readonly string[]
   /** The unproved operations, reads and writes, never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
   readonly singlePersonaServedOps: readonly string[]
+  /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
+  readonly unsentMutatingOps: readonly string[]
+  /** The unproved operations answered by a redirect and never `2xx` (`UnprovedOperations.redirectOnly`). */
+  readonly unprovedRedirectOps: readonly string[]
+  /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
+  readonly unplacedGraphqlOps: readonly string[]
 }
 
 /** The live host facts behind the Root's footer and frontier (reads only). */
@@ -132,11 +139,37 @@ export function rootFooterFactsOf(
 }
 
 /** The named lists of one surface tally, unclipped. */
-export function rootFrontierOf({ unproved, unreadSiblingDirs }: RouteLedgerTally): RootFrontier {
+export function rootFrontierOf({
+  unproved,
+  unreadSiblingDirs,
+  siblings,
+  unplacedGraphql,
+}: RouteLedgerTally): RootFrontier {
   return {
     untriedServedWrites: opNamesOf(unproved.rows.untriedWrites),
     unreadSiblingDirs,
     unprovedServedReads: opNamesOf(unprovedServedReadsOf(unproved)),
     singlePersonaServedOps: opNamesOf(unproved.rows.singlePersona2xx),
+    unsentMutatingOps: opNamesOf(
+      siblings.unsentMutating.map(row => ({ ...row, wireObservedServedIdParams: [] })),
+    ),
+    unprovedRedirectOps: opNamesOf(unproved.rows.redirectOnly),
+    unplacedGraphqlOps: unplacedGraphql.map(
+      ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
+    ),
   }
+}
+
+/**
+ * The `[surface gap digest]` line a push closes with once its last running worker settled and something is still open;
+ * `null` otherwise. A fact for the Root to read, never a hold: no control tool reads it.
+ */
+export function surfaceGapDigestOf(
+  batch: PendingWorkerEventBatch,
+  tally: RouteLedgerTally,
+  openLeadsCount: number,
+): string | null {
+  if (!isLastWorkerSettled(batch)) return null
+  const work = renderOpenWorkCounts({ ...tally.openWork, openLeadsCount })
+  return work === null ? null : `[surface gap digest] active_children=0 open_work(${work})`
 }

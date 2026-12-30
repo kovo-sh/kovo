@@ -3,7 +3,8 @@
  * `kovo-board fact --prelude`. A worker names code as `file:line`; the host admits it only when that line exists in the
  * run's `/repos` checkout (`loadJailedSourceLines`), so no route or lead ever rests on an unverified anchor.
  *
- *   - `registerRoutes` takes a whole batch or nothing: rows go to `/kovo-shared/source-routes.jsonl` and to the route
+ *   - `registerRoutes` takes every valid row of a batch and names each refused one: rows go to
+ *     `/kovo-shared/source-routes.jsonl` and to the route
  *     ledger as `source_attested` with their handler files (raw coverage telemetry). Never a board note, never a lead:
  *     `board_messages` stays the evidenced-lead queue. A route whose words the anchored file spells is recorded as such
  *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there.
@@ -39,6 +40,8 @@ import { namedSourcePathsOf } from './named-source-paths.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
+import type { SurfaceWorkCounts } from './surface-rows.ts'
+import type { WorkerScope } from './worker-open-work.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
 
 /** Lines of context read on each side of a followed lead's anchor. */
@@ -75,7 +78,10 @@ type RouteRegistration =
       readonly known: number
       readonly discovered: number
       readonly wireSent: number
+      /** Why each other line of the batch was refused, by its row number (`[]`: every line was taken). */
+      readonly refusedRows: readonly string[]
     }
+  /** No line was taken. */
   | { readonly kind: 'refused'; readonly reasons: readonly string[] }
 
 interface SourceRouteRow {
@@ -262,7 +268,7 @@ export class SourceRouteSink {
     return typeof load === 'string' ? refused(load) : anchorPacketOf(load, raw)
   }
 
-  /** Register a batch of lines (one row per method each names). Any refused row refuses the batch: nothing is written. */
+  /** Register the valid lines of a batch (one row per method each names); an invalid line is reported, never written. */
   registerRoutes(workerId: string, batch: string): RouteRegistration {
     const load = this.loader()
     if (this.state.kind === 'unbound' || typeof load === 'string')
@@ -277,7 +283,7 @@ export class SourceRouteSink {
       else rows.push(...read)
     }
     if (rows.length === 0 && reasons.length === 0) reasons.push('no rows given')
-    if (reasons.length > 0) return { kind: 'refused', reasons }
+    if (rows.length === 0) return { kind: 'refused', reasons }
     const fresh = new Map(rows.map(r => [JSON.stringify(r), r]))
     for (const key of fresh.keys()) if (this.rows.has(key)) fresh.delete(key)
     if (fresh.size > 0) {
@@ -309,6 +315,7 @@ export class SourceRouteSink {
       known: rows.length - fresh.size,
       discovered,
       wireSent,
+      refusedRows: reasons,
     }
   }
 
@@ -343,6 +350,11 @@ export class SourceRouteSink {
     return this.state.kind === 'unbound'
       ? refused(UNBOUND)
       : { kind: 'read', items: this.state.run.routeLedger.frontier() }
+  }
+
+  /** What one sub-worker leaves open of its own; `null` while no run is bound. */
+  openWorkOf(worker: WorkerScope): SurfaceWorkCounts | null {
+    return this.state.kind === 'unbound' ? null : this.state.run.routeLedger.openWorkOf(worker)
   }
 
   /** Whether a posted lead kept a verified anchor (reads no source). */

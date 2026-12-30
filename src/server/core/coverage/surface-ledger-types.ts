@@ -37,6 +37,8 @@ export interface SurfaceSighting {
   readonly status: number
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
+  /** The redirect handed over a query or fragment value (`redirectCarriesValue`); left out: none, or no tapped hop shows it. */
+  readonly locationCarriesValue?: true | undefined
   /**
    * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
    * only; `[]`: none, or no tapped hop shows the request).
@@ -138,6 +140,12 @@ export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling
   readonly attempts: number
 }
 
+/** One request parameter a spec declares on an operation: its name and where it rides (`path`, `query`, `body`, ...). */
+export interface DeclaredParamSlot {
+  readonly name: string
+  readonly location: string
+}
+
 /** One operation with everything recorded about it, each list in first-seen order. */
 export interface SurfaceOperationRecord {
   readonly identity: OperationIdentity
@@ -154,6 +162,11 @@ export interface SurfaceOperationRecord {
    * session's only, as a checkpoint carries none over.
    */
   readonly undeclared2xxActions: readonly string[]
+  /**
+   * The distinct request parameters every spec that names it declares, first-seen order (`[]`: no spec declares one). This
+   * session's only: a resumed run reads its specs again.
+   */
+  readonly paramSlots: readonly DeclaredParamSlot[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
   readonly liveExemplar: string | null
 }

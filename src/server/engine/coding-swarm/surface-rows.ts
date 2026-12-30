@@ -4,6 +4,7 @@
  * counts: `RunSurfaceAdapter` owns the state.
  */
 import type {
+  DeclaredParamSlot,
   ObservedMountFact,
   SurfaceAnswer,
   SurfaceDiscoverySource,
@@ -41,6 +42,8 @@ export interface SurfaceOperationRow {
   readonly state: 'unsent' | 'sent'
   /** What named it (`[]`: only the wire did). */
   readonly sources: readonly SurfaceDiscoverySource[]
+  /** The request parameters a spec declares there (`[]`: none, or no spec names it). */
+  readonly paramSlots: readonly DeclaredParamSlot[]
   /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
   readonly authEvidence: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
@@ -93,9 +96,19 @@ export interface UnreadSiblingDir {
 }
 
 /** What is left to try. Each count reaches `0` by an action the Root can take, so `0` everywhere is an exhausted surface. */
-export interface OpenWorkCounts {
-  /** Writes answered `2xx` that no prove round was sent on (`UnprovedOperations.untriedWrites`). */
+export interface SurfaceWorkCounts {
+  /** Writes answered `2xx` on which no prove round ended in a verdict (`UnprovedOperations.untriedWrites`). */
   readonly untriedWritesCount: number
+  /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
+  readonly unsentMutatingCount: number
+  /** Every write answered `2xx` whose access claim is still open, the untried ones included. */
+  readonly unsettledWritesCount: number
+  /** Every read answered `2xx` whose access claim is still open. */
+  readonly unprovedReadsCount: number
+  /** Operations answered by a redirect and never `2xx`, still open (`UnprovedOperations.redirectOnly`). */
+  readonly unprovedRedirectsCount: number
+  /** Declared GraphQL root fields no answered request has shown a path for. */
+  readonly unplacedGraphqlCount: number
   /** Code-graph source files beside a registered route's handler that no anchor and no command named. */
   readonly unreadSiblingsTotal: number
   /** The directories holding them. */
@@ -104,18 +117,30 @@ export interface OpenWorkCounts {
   readonly unreadDirsCount: number
 }
 
+/** The surface's counts beside the board's. */
+export interface OpenWorkCounts extends SurfaceWorkCounts {
+  /** Board leads nobody settled: every open one for the Root, a sub-worker's own for that sub-worker. */
+  readonly openLeadsCount: number
+}
+
 /**
- * `untried_2xx_writes=<n> unread_siblings=<m> in <k> dirs unread_dirs=<d>`: counts only, never a path. Zero counts are
- * left out, and `null` says nothing is left (a run without a ready code graph has no unread count).
+ * `untried_2xx_writes=<n> unsent_mutating_ops=<n> ... unread_siblings=<m> in <k> dirs unread_dirs=<d> open_leads=<n>`:
+ * counts only, never a path. Zero counts are left out, and `null` says nothing is left (a run without a ready code graph
+ * has no unread count).
  */
-export function renderOpenWorkCounts(counts: OpenWorkCounts): string | null {
-  const { untriedWritesCount, unreadSiblingsTotal, unreadSiblingDirCount, unreadDirsCount } = counts
+export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
+  const counted = (key: string, n: number): string => (n > 0 ? `${key}=${n}` : '')
+  const siblings = counted('unread_siblings', c.unreadSiblingsTotal)
   const segments = [
-    untriedWritesCount > 0 ? `untried_2xx_writes=${untriedWritesCount}` : '',
-    unreadSiblingsTotal > 0
-      ? `unread_siblings=${unreadSiblingsTotal} in ${unreadSiblingDirCount} dirs`
-      : '',
-    unreadDirsCount > 0 ? `unread_dirs=${unreadDirsCount}` : '',
+    counted('untried_2xx_writes', c.untriedWritesCount),
+    counted('unsent_mutating_ops', c.unsentMutatingCount),
+    counted('unsettled_2xx_writes', c.unsettledWritesCount),
+    counted('unproved_2xx_reads', c.unprovedReadsCount),
+    counted('unproved_3xx_ops', c.unprovedRedirectsCount),
+    counted('unplaced_graphql_ops', c.unplacedGraphqlCount),
+    siblings === '' ? '' : `${siblings} in ${c.unreadSiblingDirCount} dirs`,
+    counted('unread_dirs', c.unreadDirsCount),
+    counted('open_leads', c.openLeadsCount),
   ].filter(Boolean)
   return segments.length === 0 ? null : segments.join(' ')
 }
@@ -146,7 +171,9 @@ export interface RouteLedgerTally {
   readonly unanchoredSiblingFiles: number
   /** Unvisited over indexed code-graph directories and files (`null`: the run has no ready graph). */
   readonly codeGraph: UnvisitedGraphTally | null
-  readonly openWork: OpenWorkCounts
+  /** Declared GraphQL root fields no answered request has shown a path for yet. */
+  readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
+  readonly openWork: SurfaceWorkCounts
   /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
 }

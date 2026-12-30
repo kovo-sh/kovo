@@ -179,12 +179,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'names it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
-      'base path its served spec or its own redirect named, and only 404 or a redirect there as the source spells it). ' +
+      'base path its served spec or its own redirect named, or under which two routes of the ' +
+      'same handler file answered 2xx, and only 404 or a redirect there as the source spells it). ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
-      "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      "'source_attested'], paramSlots: [{name, location}], " +
+      "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
+      'locationTemplate, locationCarriesValue?, wireObservedServedIdParams, ' +
+      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
@@ -225,8 +228,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
       'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
-      'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected (a signed-out redirect alone ' +
-      'counts as unserved); ' +
+      'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
+      'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
+      'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
+      'paramSlots: the request parameters a spec declares; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

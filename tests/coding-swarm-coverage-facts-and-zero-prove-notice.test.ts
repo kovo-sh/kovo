@@ -85,6 +85,9 @@ describe('Root untouched-surface raw facts', () => {
         unreadSiblingDirs: [],
         unprovedServedReads: [],
         singlePersonaServedOps: [],
+        unsentMutatingOps: [],
+        unprovedRedirectOps: [],
+        unplacedGraphqlOps: [],
       })
   })
 })

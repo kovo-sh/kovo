@@ -51,6 +51,10 @@ export interface PendingWorkerEventBatch {
   readonly quietWorkers: readonly { readonly workerId: string; readonly silentSec: number }[]
 }
 
+/** Whether the batch was formed with a worker just settled and none left running (`active_children` dropped to 0). */
+export const isLastWorkerSettled = ({ reports, workers }: PendingWorkerEventBatch): boolean =>
+  reports.length > 0 && workers.length === 0
+
 /** The Root session's side: read a batch, acknowledge it, or park until there is something to read. */
 export interface RootWorkerEventsPort {
   /** The unacknowledged batch (the same one until `ackEvents`); `null`: nothing settled and nobody newly silent. */
