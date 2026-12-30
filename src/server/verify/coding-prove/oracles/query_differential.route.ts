@@ -13,6 +13,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
   nonAuthz: true,
   effectPlane: 'sink_boundary',
+  proofFamily: 'input_execution',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 80,

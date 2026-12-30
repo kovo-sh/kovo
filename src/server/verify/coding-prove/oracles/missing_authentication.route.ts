@@ -42,6 +42,7 @@ await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   // The anonymous serve is the claim itself.
   publicServe: { missing_authentication: 'immaterial' },
   anonControlPolicy: 'script_bound',
