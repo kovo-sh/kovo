@@ -8,6 +8,7 @@ import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { ColumnHeaderRow, ColumnName, useResizableColumns } from '../resizable-columns.tsx'
 import { failedTurnsText } from './failed-turn-reasons.ts'
 import type { FailedTurnLine } from './failed-turn-reasons.ts'
 import {
@@ -30,6 +31,22 @@ const COLUMNS =
 /** Time fits "13 min work (8 min reading code), 12 min waiting" in a 1440px window, and no more: Result gets the rest. */
 const SPLIT_COLUMNS =
   'grid min-w-[852px] grid-cols-[minmax(200px,1.5fr)_minmax(156px,.5fr)_minmax(150px,1fr)_104px_minmax(92px,1.5fr)_minmax(150px,1.5fr)]'
+/** Once the reader has set the widths: Waterfall gets the rest, and the table scrolls sideways when that is too little. */
+const RESIZED_COLUMNS =
+  'in-data-resized:min-w-[calc(var(--columns-width)+150px)] ' +
+  'in-data-resized:grid-cols-[var(--column-name)_var(--column-status)_var(--column-result)_var(--column-started)_var(--column-time)_minmax(150px,1fr)]'
+const COLUMN_NAMES = {
+  name: 'Name',
+  status: 'Status',
+  result: 'Result',
+  started: 'Started',
+  time: 'Time',
+} as const
+type ColumnId = keyof typeof COLUMN_NAMES
+const COLUMN_IDS = Object.keys(COLUMN_NAMES) as ColumnId[]
+/** The side panel leaves the table less room, so the widths beside it are kept apart. */
+const WIDTHS_KEY = 'kovo-run-viewer.timeline-column-widths'
+const WIDTHS_BESIDE_PANEL_KEY = 'kovo-run-viewer.timeline-column-widths-beside-panel'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const WAIT_BAR = 'bg-fg-subtle/35'
@@ -101,6 +118,7 @@ export function TimelineTable({
   panelRowId,
   panelTurn,
   isStepOpen,
+  isPanelOpen,
   stepHref,
   onActivate,
   onOpenChange,
@@ -118,6 +136,8 @@ export function TimelineTable({
   panelTurn: number | null
   /** Whether the panel shows a step, which then follows the keyboard from step to step. */
   isStepOpen: boolean
+  /** Whether there is a panel beside the table at all. */
+  isPanelOpen: boolean
   stepHref: (stepId: string) => string
   onActivate: (id: string) => void
   onOpenChange: (open: ReadonlySet<string>) => void
@@ -132,6 +152,10 @@ export function TimelineTable({
     action.kind === 'open_chat_part' &&
     action.place.turn === panelTurn
   const columns = rows.some(({ time }) => 'waits' in time) ? SPLIT_COLUMNS : COLUMNS
+  const resizable = useResizableColumns(
+    isPanelOpen ? WIDTHS_BESIDE_PANEL_KEY : WIDTHS_KEY,
+    COLUMN_IDS,
+  )
   const axis = timeAxis(timeline.phases, now)
   const active =
     rows.find(row => row.id === activeId) ?? rows.find(row => row.id === panelRowId) ?? rows[0]
@@ -191,21 +215,33 @@ export function TimelineTable({
 
   return (
     <div
+      ref={element => void (resizable.table.current = element)}
       role="treegrid"
       aria-label="Run timeline"
       className="min-h-0 flex-1 overflow-auto text-[12.5px]"
       onKeyDown={onKeyDown}
     >
-      <div
-        role="row"
-        className={cn(
-          columns,
-          'sticky top-0 z-10 h-7 border-b border-line-2 bg-sunk text-[11.5px] font-medium text-fg-muted',
-        )}
+      <ColumnHeaderRow
+        columns={resizable}
+        row={
+          <div
+            role="row"
+            className={cn(
+              columns,
+              RESIZED_COLUMNS,
+              'sticky top-0 z-10 h-7 border-b border-line-2 bg-sunk text-[11.5px] font-medium text-fg-muted',
+            )}
+          />
+        }
       >
-        {['Name', 'Status', 'Result', 'Started', 'Time'].map(name => (
-          <span key={name} role="columnheader" className={cn(CELL, 'border-r border-line')}>
-            {name}
+        {COLUMN_IDS.map(id => (
+          <span
+            key={id}
+            role="columnheader"
+            aria-label={COLUMN_NAMES[id]}
+            className={cn(CELL, 'relative border-r border-line')}
+          >
+            <ColumnName columns={resizable} id={id} name={COLUMN_NAMES[id]} />
           </span>
         ))}
         <span role="columnheader" className={cn(CELL, 'justify-between gap-2')}>
@@ -216,7 +252,7 @@ export function TimelineTable({
             </span>
           )}
         </span>
-      </div>
+      </ColumnHeaderRow>
       {rows.map(row => (
         <div
           key={row.id}
@@ -238,6 +274,7 @@ export function TimelineTable({
           data-row={row.id}
           className={cn(
             columns,
+            RESIZED_COLUMNS,
             'h-[26px] border-b border-line outline-none hover:bg-hover',
             'focus:bg-sel focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]',
             row.action.kind !== 'none' && 'cursor-pointer',
@@ -256,7 +293,11 @@ export function TimelineTable({
                 stepHref={stepHref}
                 onArrowClick={event => onArrowClick(event, row)}
               />
-              <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
+              <span
+                role="gridcell"
+                data-column="status"
+                className={cn(CELL, 'border-r border-line')}
+              >
                 {row.failedTurnCount !== undefined ? (
                   <StatusButton
                     status={row.status}
@@ -269,7 +310,12 @@ export function TimelineTable({
                   row.status.tone !== 'waiting' && <StatusLabel status={row.status} />
                 )}
               </span>
-              <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
+              <span
+                role="gridcell"
+                data-column="result"
+                data-result=""
+                className={cn(CELL, 'border-r border-line')}
+              >
                 {row.result !== null && (
                   <span className="truncate" title={row.result}>
                     {row.result}
@@ -278,10 +324,18 @@ export function TimelineTable({
               </span>
             </>
           )}
-          <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
+          <span
+            role="gridcell"
+            data-column="started"
+            className={cn(CELL, 'border-r border-line tabular-nums')}
+          >
             {row.time.kind === 'recorded' ? fmtClock(row.time.startedAt) : '—'}
           </span>
-          <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
+          <span
+            role="gridcell"
+            data-column="time"
+            className={cn(CELL, 'border-r border-line tabular-nums')}
+          >
             <TimeText text={timeText(row, now)} />
           </span>
           <span role="gridcell" className={CELL}>
@@ -352,6 +406,7 @@ function NameCell({
   return (
     <span
       role="gridcell"
+      data-column="name"
       className={cn(CELL, 'gap-1.5 border-r border-line', INDENT[row.level], {
         'font-medium': row.level === 1,
       })}

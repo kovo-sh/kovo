@@ -514,6 +514,7 @@ test('the keyboard and the address reach the rows, and the table draws their pie
         panelRowId: null,
         panelTurn: null,
         isStepOpen: false,
+        isPanelOpen: false,
         stepHref: String,
         onActivate: () => {},
       },

@@ -118,6 +118,7 @@ export function sealRoundMutationWitness(
     post,
     ambientTables,
   })
+  state.dbRowSnapshots.mutationWitness = witness
   count(`sealed.${witness.capture.kind}`)
 }
 

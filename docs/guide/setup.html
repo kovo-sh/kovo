@@ -52,9 +52,9 @@
 
 <p>Run this in the folder of your app. You need Node.js 20.11.0 or newer.</p>
 
-<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">npx.cmd @kovo-sh/cli setup</code></pre></div></div>
+<p>This works from Kovo 0.0.7 on. Until that is out, use the installer below.</p>
 
-<p>Until Kovo 0.0.7 is out, use the installer below instead.</p>
+<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">npx.cmd @kovo-sh/cli setup</code></pre></div></div>
 
 <p><strong>Without Node.js,</strong> run the installer as your normal user:</p>
 
@@ -62,7 +62,13 @@
 
 <p>Then open a new terminal in the folder of your app and run <code>kovo setup</code>. If it stops, run it again: it goes on where it was.</p>
 
-<p>Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself, run <code>kovo guide lab-file</code>.</p>
+<p>Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself:</p>
+
+<ol>
+<li>Read <code>kovo guide lab-file</code> and write the file.</li>
+<li>Run <code>kovo lab boot</code>, and again until it says that the lab is healthy.</li>
+<li>Run <code>kovo setup</code> once more.</li>
+</ol>
 
 <h2 id="requirements">System requirements</h2>
 
@@ -100,6 +106,10 @@
 
 <details><summary>The terminal does not know <code>kovo</code></summary>
 <p>Open a new terminal.</p>
+</details>
+
+<details><summary>You have no OpenRouter account yet</summary>
+<p>Run <code>kovo setup --skip-model-key</code>. Everything works except scans, and you can connect OpenRouter later.</p>
 </details>
 
 <details><summary>The OpenRouter link has ended</summary>

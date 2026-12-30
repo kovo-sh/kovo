@@ -395,7 +395,7 @@ export class BoardLeadLifecycle {
     return { kind: 'claimed', row: claimed, wire }
   }
 
-  /** Take one operation or directory of the open work until its holder stops. */
+  /** Take one operation, GraphQL root field or directory of the open work until its holder stops. */
   claimFrontier(
     claim: FrontierClaim,
     workerId: string,
@@ -422,14 +422,14 @@ export class BoardLeadLifecycle {
   frontierHolderOf(claim: FrontierClaim, reader: string): string | null {
     const lease = this.frontier.get(claimNameOf(claim))
     if (lease !== undefined) return lease.workerId
-    if (claim.kind === 'source_dir') return null
+    if (claim.kind !== 'operation') return null
     const holders = this.rows().flatMap(({ lead, state }) =>
       state.kind === 'claimed' && leadNamesOperation(lead, claim) ? [state.workerId] : [],
     )
     return holders.find(h => h !== reader) ?? holders[0] ?? null
   }
 
-  /** Every held operation and directory, in claim order. */
+  /** Every held operation, GraphQL root field and directory, in claim order. */
   frontierLeases(): readonly FrontierLease[] {
     return [...this.frontier.values()]
   }

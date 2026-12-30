@@ -82,7 +82,7 @@ const grouped = (digits: string, separator: string): string => {
 }
 
 /** The ledger id of the arm that shows a cited delivery's response. */
-const shownBy = (delivery: unknown): unknown =>
+export const shownBy = (delivery: unknown): unknown =>
   !isRec(delivery) ? null : delivery.kind === 'stored' ? delivery.render : delivery.arm
 
 const productOf = (ch: Rec): string | null => {

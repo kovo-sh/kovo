@@ -18,7 +18,9 @@
  *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). With no
  *    such principal (one live tenant, or an unattested owner tenant) a credential-free claim still sends every anonymous
  *    control and arms the `single_tenant_scope_unattested` scope, which the kernel judges in full and never confirms. An
- *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend});
+ *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend}).
+ *    An anonymous claim whose outsider was refused the source but served its OWN export arms that same unattested scope
+ *    (`exported-artifact-own-export.ts`): the request names no record, so no refusal of it exists;
  *  - the host is the ONE sender of the plant's credential-free replay: that slot cites the host's send and nothing else,
  *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
  *    anonymous send of the plant's route stays an ordinary ledger exchange the kernel judges (grant window, canary);
@@ -78,6 +80,7 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
+import { outsiderGotOwnExport } from './exported-artifact-own-export.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
 import type {
@@ -412,6 +415,7 @@ async function armControls(
   state: RoundState,
   claim: ExportedArtifactClaim,
   side: ProbeSide,
+  canary: string,
   minterSeq: number,
   miss: ArtifactMiss,
 ): Promise<ArmedControls> {
@@ -505,10 +509,25 @@ async function armControls(
         unrefused: { exchangeId, status },
       })
   }
-  const refusals = refused && {
-    outsiderSourceDenied: refused.source.exchangeId,
-    outsiderExportDenied: refused.export.exchangeId,
-  }
+  // An export request that names no record serves the other tenant its own file: no refusal exists to cite.
+  const isOwnExport =
+    side.kind === 'anonymous' &&
+    hostRefusals !== null &&
+    outsiderGotOwnExport({
+      source: [...foreign(claim.sourceReadBefore), hostRefusals.source],
+      exports: [...foreign(claim.exportTrigger), hostRefusals.export],
+      trigger: claim.exportTrigger,
+      probe: claim.probe,
+      canary,
+    })
+  if (isOwnExport) core.onCounter?.('coding_prove.exported_artifact_read.outsider_own_export')
+  const refusals =
+    refused === null || isOwnExport
+      ? null
+      : {
+          outsiderSourceDenied: refused.source.exchangeId,
+          outsiderExportDenied: refused.export.exchangeId,
+        }
   return {
     anonPlantDenied: anonPlantDenied.exchangeId,
     anonExportDenied: anonExportDenied.exchangeId,
@@ -611,7 +630,7 @@ async function armOrMiss(
       ? claim.exportTrigger.seq
       : (state.exchanges.find(e => e.exchangeId === exportMint.jobPoll)?.seq ?? Infinity)
   const side = probeSideOf(core, claim.probe)
-  const controls = await armControls(core, state, claim, side, minterSeq, miss)
+  const controls = await armControls(core, state, claim, side, canary.value, minterSeq, miss)
   const input: ExportedArtifactReadInput = {
     canary,
     plant: claim.plant.exchangeId,

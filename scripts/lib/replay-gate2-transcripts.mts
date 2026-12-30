@@ -114,6 +114,7 @@ const UNCAPTURED_REASONS: Readonly<Record<KisUncapturedReason, true>> = {
   no_decisive_probe: true,
   no_snapshot_for_probe: true,
   storage_ceiling_clipped: true,
+  snapshot_verdict_mismatch: true,
 }
 
 /**

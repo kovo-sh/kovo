@@ -1,0 +1,395 @@
+/**
+ * A lab with `firebase.firestore` on a real engine: the real boot, Google's emulator behind Kovo's server, and an app with the unchanged
+ * `firebase` library. One lab goes through all of it, in this order:
+ *
+ * - the 239 plain questions get the real service's answers, words included, over the lab's own names, gate and certificates;
+ * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
+ * - the emulator alone is killed, then the server alone: a restart brings both back, empty, with the rules in force, and says so;
+ * - a rules file with a mistake fails the boot with the line and the column;
+ * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves the download, which all labs share.
+ *
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It downloads two pinned images, Google's
+ * emulator (140 MB, kept in a volume) and one pinned npm package. A container stands in for Kovo's server.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { request } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { fetchThrough, FIRESTORE } from './helpers/firestore-lab.ts'
+import {
+  askFirestore,
+  differences,
+  type FirestorePlace,
+} from './helpers/firestore-questions/index.ts'
+import { PLAIN_QUESTIONS } from './helpers/firestore-slice.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
+
+const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
+const { GATE_IMAGE }: any = await cli('node-image.mjs')
+const { labBoot, labDown, labProjectName, LAB_COMPOSE_FILE }: any = await cli('lab-boot.mjs')
+const { labRestore }: any = await cli('lab-restore.mjs')
+const { currentOverride }: any = await cli('lab-egress.mjs')
+const { jwtOf }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
+
+const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
+const PROJECT_LABEL = 'com.docker.compose.project'
+const PROJECT = 'app-a-lab'
+const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
+const ADA = { email: 'ada@app-a.test', password: 'lab-ada', id: 'ada' }
+const BOB = { email: 'bob@app-a.test', password: 'lab-bob', id: 'bob' }
+const BLOCK = {
+  ...{ projectId: PROJECT, webKey: WEB_KEY, accounts: [ADA, BOB] },
+  firestore: { rules: 'firestore.rules' },
+}
+
+type Res = { code: number; stdout: string; stderr: string }
+type Options = { input?: Buffer; onLine?: (line: string) => void }
+const execFileAsync = promisify(execFile)
+/** One docker command run to its end, whatever its exit code. */
+async function docker(args: string[], { input }: Options = {}): Promise<Res> {
+  const running = execFileAsync('docker', args, { maxBuffer: Infinity })
+  running.child.stdin?.on('error', () => {}).end(input)
+  return running.then(
+    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+    error => ({ code: Number(error.code) || 1, stdout: error.stdout, stderr: error.stderr }),
+  )
+}
+const did = async (...args: string[]) => {
+  const res = await docker(args)
+  assert.equal(res.code, 0, `docker ${args.slice(0, 3).join(' ')}: ${res.stderr}`)
+  return res.stdout.trim()
+}
+
+/** The app: its server signs a user in with the library and reads a note as that user. */
+const APP = `import { createServer } from 'node:http'
+import { initializeApp } from 'firebase/app'
+import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
+import { doc, getDoc, getFirestore } from 'firebase/firestore/lite'
+const app = initializeApp(JSON.parse(process.env.FIREBASE_CONFIG))
+createServer(async (req, res) => {
+  const note = new URL(req.url, 'http://app').searchParams.get('note')
+  if (note === null) return res.end('ok')
+  try {
+    await signInWithEmailAndPassword(getAuth(app), process.env.EMAIL, process.env.PASSWORD)
+    const read = await getDoc(doc(getFirestore(app), 'kc_notes', note))
+    res.end(JSON.stringify({ exists: read.exists(), data: read.data() }))
+  } catch (error) {
+    res.end(JSON.stringify({ code: error.code }))
+  }
+}).listen(3000)
+`
+/** Hands connections on to Google's addresses as the lab leads them, so that this test comes in the way the app does. */
+const RELAY = `const net = require("net"); net.createServer(from => {
+  const to = net.connect(443, "${FIRESTORE}")
+  for (const [a, b] of [[from, to], [to, from]]) a.pipe(b).on("error", () => a.destroy())
+}).listen(4430)`
+
+/** What both of Kovo's programs read the time from, once this test sets one: `KOVO_TEST_CLOCK` names a file with milliseconds. */
+const CLOCK =
+  "import{readFileSync}from'node:fs';const real=Date.now;" +
+  "Date.now=()=>{try{return Number(readFileSync(process.env.KOVO_TEST_CLOCK,'utf8'))}catch{return real()}}"
+const withClock = (services: any) => {
+  const folders = {
+    'kovo-firebase': `/home/node/projects/${PROJECT}`,
+    'kovo-firestore': '/kovo-firebase',
+  }
+  for (const [name, folder] of Object.entries(folders))
+    services[name].environment = {
+      ...services[name].environment,
+      NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(CLOCK).replaceAll("'", '%27')}`,
+      KOVO_TEST_CLOCK: `${folder}/test-clock`,
+    }
+}
+
+async function startLab(t: TestContext) {
+  const base = mkdtempSync(join(tmpdir(), 'kovo-firestore-lab-'))
+  const repo = join(base, `app-${randomBytes(4).toString('hex')}`)
+  const home = join(base, 'home')
+  const project: string = labProjectName(repo)
+  const [server, app] = [`${project}-server`, `${project}-app`]
+  t.after(async () => {
+    const mine = async (...list: string[]) =>
+      (await docker([...list, '--filter', `label=${PROJECT_LABEL}=${project}`])).stdout
+        .split(/\s+/)
+        .filter(Boolean)
+    await docker(['rm', '-f', '-v', server, ...(await mine('ps', '-aq'))])
+    for (const kind of ['volume', 'network'])
+      for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
+    await docker(['volume', 'rm', server])
+    await docker(['rmi', '-f', server, app])
+    rmSync(base, { recursive: true, force: true })
+  })
+  const build = async (tag: string, lines: string[], files: Record<string, string> = {}) => {
+    const dir = join(base, tag)
+    mkdirSync(dir)
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+    writeFileSync(join(dir, 'Dockerfile'), [`FROM ${GATE_IMAGE}`, ...lines].join('\n'))
+    await did('build', '-q', '-t', tag, dir)
+  }
+  const install = 'npm install --ignore-scripts --no-audit --no-fund firebase@13.5.1'
+  await build(app, ['WORKDIR /app', `RUN ${install}`, 'COPY --chmod=644 app.mjs .', 'USER node'], {
+    'app.mjs': APP,
+  })
+  const ext = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule("node:net").createServer(s => s.destroy()).listen(port)`
+  await build(server, [`RUN mkdir -p /app/scripts && echo '${ext}' > /app/scripts/lab-ext.ts`])
+  await did(
+    ...['run', '-d', ...strangerOwned, '--init', '--name', server],
+    ...['--label', `${PROJECT_LABEL}=${server}`, '--label', 'com.docker.compose.service=kovo'],
+    ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '1800'],
+  )
+
+  mkdirSync(join(repo, '.kovo'), { recursive: true })
+  const config = JSON.stringify({ apiKey: WEB_KEY, projectId: PROJECT })
+  const node = (command: string[]) => ({ image: app, init: true, command })
+  const services = {
+    web: {
+      ...node(['node', '/app/app.mjs']),
+      environment: { FIREBASE_CONFIG: config, EMAIL: ADA.email, PASSWORD: ADA.password },
+      expose: ['3000'],
+    },
+    other: node(['sleep', '1800']),
+    relay: { ...node(['node', '-e', RELAY]), ports: ['127.0.0.1::4430'] },
+  }
+  writeFileSync(join(repo, LAB_COMPOSE_FILE), JSON.stringify({ services }))
+  writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify({ firebase: BLOCK }))
+  const writeRules = (text: string) => writeFileSync(join(repo, 'firestore.rules'), text)
+  writeRules(RULES)
+
+  /** What changes in Kovo's own services before compose gets them. */
+  const revise = { more: (_services: any): void => {} }
+  const compose = (args: string[], options: Options = {}) => {
+    const text = options.input?.toString() ?? ''
+    if (!args.includes('up') || !text.includes('"kovo-firestore"'))
+      return docker(['compose', ...args], options)
+    const revised = currentOverride(text, (all: any) => {
+      withClock(all)
+      revise.more(all)
+    })
+    return docker(['compose', ...args], { ...options, input: Buffer.from(revised) })
+  }
+  const sleep = (ms: number) => new Promise(done => setTimeout(done, ms))
+  const engine = {
+    ...{ kovoProject: server, docker, compose },
+    sandbox: { homedir: base, env: {}, sleep, now: Date.now },
+  }
+  const answers: Record<string, unknown> = {
+    createProject: { id: '00000000-0000-4000-8000-0000000000ef' },
+    workspaceData: { projects: [] },
+  }
+  /** The stages of a start, each with the second it began in. */
+  const stages: string[] = []
+  let last = ''
+  let began = Date.now()
+  const input = {
+    ...{ repo, home, engine, fetch, knownProjectId: null, learnBuildHosts: false, force: false },
+    ...{ sameApp: null, labSource: async () => ({ kind: 'host', path: repo }) },
+    rpc: async (name: string) => answers[name] ?? { hosts: [] },
+    onProgress: ({ label }: { label: string }) => {
+      if (label === last) return
+      last = label
+      stages.push(`${((Date.now() - began) / 1000).toFixed(1)} ${label}`)
+    },
+  }
+  const clock = { now: Date.now, sleep, platform: process.platform }
+  const runner = async () => ({ code: 1, stdout: '', stderr: 'no git here' })
+  const boot = () => {
+    began = Date.now()
+    return labBoot(
+      { cwd: repo, ...clock, runner, env: {} },
+      { ...input, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, env: {} },
+    )
+  }
+  const restore = () => labRestore({ ...clock, runner }, input)
+  const container = (service: string) => `${project}-${service}-1`
+  const inside = (service: string, script: string) =>
+    did('exec', container(service), 'node', '-e', script)
+  const down = () => labDown(engine, home, project, 'remove')
+  return { home, project, stages, boot, down, restore, container, inside, writeRules, revise }
+}
+type Lab = Awaited<ReturnType<typeof startLab>>
+
+/** The lab as the questions see it: every request goes in through the relay, with the lab's own certificates. */
+async function placeOf({ home, project, container, inside }: Lab): Promise<FirestorePlace> {
+  const labs = join(home, 'labs')
+  const folder = readdirSync(labs).find(name => name === `${project}.ca`) ?? assert.fail('no CA')
+  const ca = readFileSync(join(labs, folder, 'ca.pem'))
+  const published = await did('port', container('kovo-egress'))
+  const port = Number(/127\.0\.0\.1:(\d+)/.exec(published)?.[1])
+  const ask = (host: string, path: string, { method, headers, body }: any): Promise<any> =>
+    new Promise((done, fail) => {
+      const to = { host: '127.0.0.1', port, servername: host, ca, agent: false } as const
+      const sent = { host, 'content-length': String(Buffer.byteLength(body)), ...headers }
+      const req = request({ ...to, path, method, headers: sent }, res => {
+        const chunks: Buffer[] = []
+        res.on('data', chunk => chunks.push(chunk)).on('error', fail)
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          done({ status: res.statusCode, headers: res.headers, text })
+        })
+      })
+      req.on('error', fail).end(body)
+    })
+  const read = `process.stdout.write(require('fs').readFileSync('/etc/kovo-firebase/service-account.json'))`
+  const account = JSON.parse(await inside('web', read))
+  let at: number | null = null
+  const now = () => at ?? Math.floor(Date.now() / 1000)
+  let access = { token: '', until: 0 }
+  return {
+    ...{ project: PROJECT, webKey: WEB_KEY, now, fetch: fetchThrough(ask) },
+    connect: () => assert.fail('this lab has no calls over HTTP/2'),
+    serviceAccount: { email: account.client_email, key: account.private_key },
+    administrator: async () => {
+      if (access.until > now() + 60) return access.token
+      const iat = now()
+      const claims = {
+        ...{ iss: account.client_email, aud: account.token_uri, iat, exp: iat + 3600 },
+        scope: 'https://www.googleapis.com/auth/cloud-platform',
+      }
+      const { createPrivateKey } = await import('node:crypto')
+      const assertion = jwtOf({ typ: 'JWT' }, claims, createPrivateKey(account.private_key))
+      const form = { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }
+      const answer = await ask('oauth2.googleapis.com', '/token', {
+        ...{ method: 'POST', body: new URLSearchParams(form).toString() },
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      })
+      assert.equal(answer.status, 200, answer.text)
+      access = { token: JSON.parse(answer.text).access_token, until: iat + 3600 }
+      return access.token
+    },
+    passUntil: async second => {
+      at = second
+      const file = `/home/node/projects/${PROJECT}/test-clock`
+      await inside('kovo-firebase', `require('fs').writeFileSync('${file}', '${second * 1000}')`)
+    },
+  }
+}
+
+const DOCUMENTS = `https://${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents`
+/** Puts a note there as the administrator, and what the status of reading it is. */
+async function noteOf(place: FirestorePlace, id: string) {
+  const headers = { authorization: `Bearer ${await place.administrator()}` }
+  const url = `${DOCUMENTS}/kc_notes/${id}`
+  return {
+    write: async (owner: string) => {
+      const body = JSON.stringify({ fields: { owner: { stringValue: owner } } })
+      assert.equal((await place.fetch(url, { method: 'PATCH', headers, body })).status, 200)
+    },
+    asAdministrator: async () => (await place.fetch(url, { headers })).status,
+    asVisitor: async () => (await place.fetch(url, {})).status,
+  }
+}
+
+/** Tries ports of `kovo-firestore` from a service of the app. */
+const tryPorts = (lab: Lab, ports: number[]) =>
+  lab.inside(
+    'other',
+    `Promise.all(${JSON.stringify(ports)}.map(port => new Promise(done => require('net').connect(port, 'kovo-firestore')
+      .on('connect', () => done('open')).on('error', error => done(error.code)))))
+      .then(all => { console.log(JSON.stringify(all)); process.exit(0) })`,
+  )
+
+test(
+  'a lab with Firestore answers as the real service does, and nobody gets past the server',
+  { skip: process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1' },
+  async t => {
+    const lab = await startLab(t)
+    const memory = async (when: string) => {
+      const names = ['kovo-firestore', 'kovo-firestore-emulator'].map(lab.container)
+      const used = await did(
+        'stats',
+        '--no-stream',
+        '--format',
+        '{{.Name}} {{.MemUsage}}',
+        ...names,
+      )
+      t.diagnostic(`${when}: ${used.replaceAll(`${lab.project}-`, '').replaceAll('\n', '; ')}`)
+    }
+    const began = Date.now()
+    const ready = await lab.boot()
+    assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+    t.diagnostic(
+      `ready after ${((Date.now() - began) / 1000).toFixed(1)} s: ${lab.stages.join('; ')}`,
+    )
+    assert.ok(!ready.warnings.some(({ code }: any) => code === 'lab_firestore_empty'))
+    await memory('after the boot')
+
+    // The app comes first: the questions end with a clock that stands hours ahead.
+    let place = await placeOf(lab)
+    await (await noteOf(place, 'ada')).write(ADA.id)
+    await (await noteOf(place, 'bob')).write(BOB.id)
+    const app = async (note: string) =>
+      JSON.parse(
+        await lab.inside(
+          'web',
+          `fetch('http://127.0.0.1:3000/?note=${note}').then(async res => console.log(await res.text()))`,
+        ),
+      )
+    assert.deepEqual(await app('ada'), { exists: true, data: { owner: 'ada' } })
+    assert.deepEqual(await app('bob'), { code: 'permission-denied' })
+    assert.equal(await tryPorts(lab, [9443, 8080, 8081]), '["open","ECONNREFUSED","ECONNREFUSED"]')
+
+    assert.equal(PLAIN_QUESTIONS.length, 239)
+    const asked = Date.now()
+    const rows = await askFirestore(place, PLAIN_QUESTIONS)
+    t.diagnostic(`${rows.length} questions in ${((Date.now() - asked) / 1000).toFixed(1)} s`)
+    assert.equal(rows.length, 239)
+    assert.deepEqual(differences(rows), [])
+    await memory('after all questions')
+    await lab.inside(
+      'kovo-firebase',
+      `require('fs').rmSync('/home/node/projects/${PROJECT}/test-clock')`,
+    )
+
+    for (const killed of ['kovo-firestore-emulator', 'kovo-firestore']) {
+      await did('kill', lab.container(killed))
+      if (killed === 'kovo-firestore-emulator')
+        assert.equal(await did('wait', lab.container('kovo-firestore')), '1', 'the server ends too')
+      const again = await lab.restore()
+      assert.equal(again.kind, 'ready', JSON.stringify(again))
+      const told = again.warnings.filter(({ code }: any) => code === 'lab_firestore_empty')
+      assert.equal(told.length, 1, killed)
+      place = await placeOf(lab)
+      const note = await noteOf(place, 'ada')
+      assert.equal(await note.asAdministrator(), 404, 'it is empty')
+      await note.write(ADA.id)
+      assert.equal(await note.asVisitor(), 403, 'the rules are in force')
+      assert.equal((await app('ada')).exists, true)
+    }
+
+    const boots = async () => {
+      const failed = await lab.boot()
+      assert.equal(failed.kind, 'failed', JSON.stringify(failed))
+      return failed
+    }
+    lab.writeRules(RULES.replace('allow read, write: if true;', 'allow read, write: true;'))
+    const slip = await boots()
+    assert.match(
+      slip.hint,
+      /security rules have a mistake: firestore\.rules, line 15, column \d+: Missing 'if'/,
+    )
+    assert.equal(slip.fixBy, 'compose_file')
+
+    lab.writeRules(RULES)
+    lab.revise.more = services => {
+      const { entrypoint } = services['kovo-firestore-emulator']
+      entrypoint[entrypoint.indexOf('--host') + 1] = '0.0.0.0'
+    }
+    const open = await boots()
+    assert.match(open.hint, /emulator answers in the lab network .* \(port 8080, 8081/)
+    assert.equal(await did('ps', '-q', '--filter', `label=${PROJECT_LABEL}=${lab.project}`), '')
+
+    assert.equal((await lab.down()).kind, 'down')
+    assert.equal(
+      await did('volume', 'ls', '-q', '--filter', 'name=^kovo-firestore-emulator$'),
+      'kovo-firestore-emulator',
+      'the download is for all labs and stays',
+    )
+  },
+)

@@ -117,7 +117,7 @@ test('the install lines are those of the page for coding agents, with options th
   assert.ok(read('install/install.ps1').includes("KOVO_INSTALL_NO_SETUP -eq '1'"))
   assert.ok(read('install/install.ps1').includes('$env:KOVO_INSTALL_REF'))
   // While the installers take Kovo from a branch, npm's release has no `setup` yet, and Setup says what to use instead.
-  const notOut = 'Until Kovo 0.0.7 is out, use the installer below instead.'
+  const notOut = 'This works from Kovo 0.0.7 on. Until that is out, use the installer below.'
   assert.equal(textOf('setup.html').includes(notOut), ref !== undefined, notOut)
   const prompt = 'Install Kovo by following https://kovo.sh/llms-install.md'
   assert.ok(textOf('setup.html').includes(prompt))

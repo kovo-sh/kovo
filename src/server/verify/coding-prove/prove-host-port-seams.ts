@@ -28,6 +28,7 @@ import type { HeldRoute } from '../policy-corroboration/declared-route-words.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
+import type { EvaluationId } from './prove-evaluation-identity.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
@@ -99,6 +100,46 @@ export type ProveWebsocketPort =
   | { readonly kind: 'bound'; readonly send: CodingProveWsSend }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
+/** The codec taps as one evaluation's judge sees them: its `EvaluationId` is already filed (`tapsOfEvaluation`). */
+export interface EvaluationTaps {
+  /** PGI E5: the probe's run-grant custody and every persona's identities ride into the capsule. */
+  readonly onTenancyCanaryEvaluated: (
+    input: TenancyCanaryInput,
+    verdict: TenancyCanaryVerdict,
+    runGrantCustody: RunGrantIsolationCustody,
+    personaIdentities: ProberIdentitiesByPersona,
+  ) => void
+  /** Every projector-settled round whose family has a KIS codec (`query_differential`, `field_scope_rls`, ...). */
+  readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
+  /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
+  readonly onCausalProofEvaluated: (
+    request: CausalProofRequest,
+    result: CausalProofFacadeResult,
+    /** A browser round's own fact; every other family leaves it out (read as `unattested`, which refutes nothing). */
+    nonceReflection?: NonceReflection,
+  ) => void
+  /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
+  readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void
+}
+
+/** {@link EvaluationTaps} of a whole run: every call names the evaluation it accounts for. */
+export interface IdentifiedEvaluationTaps {
+  readonly onTenancyCanaryEvaluated: (
+    ...args: [...Parameters<EvaluationTaps['onTenancyCanaryEvaluated']>, evaluationId: EvaluationId]
+  ) => void
+  readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1, evaluationId: EvaluationId) => void
+  readonly onCausalProofEvaluated: (
+    request: CausalProofRequest,
+    result: CausalProofFacadeResult,
+    nonceReflection: NonceReflection | undefined,
+    evaluationId: EvaluationId,
+  ) => void
+  readonly onScenarioOracleEvaluated: (
+    evaluation: KisScenarioEvaluation,
+    evaluationId: EvaluationId,
+  ) => void
+}
+
 /**
  * Kernel-Input Snapshot tap on every host tenancy / non-authz / projector kernel evaluation, confirmed
  * AND rejected (`bound`: the run's
@@ -106,29 +147,14 @@ export type ProveWebsocketPort =
  * `scripts/check-kis-flips.mts` replays every capsule offline); `unavailable` => no snapshot is kept.
  */
 export type ProveKernelSnapshotPort =
-  | {
+  | (IdentifiedEvaluationTaps & {
       readonly kind: 'bound'
-      /** PGI E5: the probe's run-grant custody and every persona's identities ride into the capsule. */
-      readonly onTenancyCanaryEvaluated: (
-        input: TenancyCanaryInput,
-        verdict: TenancyCanaryVerdict,
-        runGrantCustody: RunGrantIsolationCustody,
-        personaIdentities: ProberIdentitiesByPersona,
-      ) => void
-      /** Every projector-settled round whose family has a KIS codec (`query_differential`, `field_scope_rls`, ...). */
-      readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
-      /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
-      readonly onCausalProofEvaluated: (
-        request: CausalProofRequest,
-        result: CausalProofFacadeResult,
-        /** A browser round's own fact; every other family leaves it out (read as `unattested`, which refutes nothing). */
-        nonceReflection?: NonceReflection,
-      ) => void
-      /** C103-W0-D: every scenario oracle evaluation (`same_tenant_refused_then_done`, `economic_conservation`). */
-      readonly onScenarioOracleEvaluated: (evaluation: KisScenarioEvaluation) => void
       /** A kernel evaluation whose family has no KIS codec: its probe exchanges, so a round it refuted is no host gap. */
-      readonly onDirectKernelEvaluated: (probeIds: readonly string[]) => void
-    }
+      readonly onDirectKernelEvaluated: (
+        probeIds: readonly string[],
+        evaluationId: EvaluationId,
+      ) => void
+    })
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**

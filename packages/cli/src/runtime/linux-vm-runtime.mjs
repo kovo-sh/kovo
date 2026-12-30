@@ -22,6 +22,7 @@ const MB = 1024 * 1024
  * }} VmHost the runtime host context (`runtime/index.mjs`)
  * @typedef {import('./linux.mjs').ClientReady & {
  *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
+ *   unpublishAll(): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
  * }} VmReady
  * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart }} VmStarted
  * @typedef {{ title: string, command: string }} Remediation
@@ -31,7 +32,7 @@ const MB = 1024 * 1024
  * @typedef {{ cpus: number, memoryMb: number, diskGb: number }} VmSize
  * @typedef {{
  *   vmStatus: typeof vm.vmStatus, startVm: typeof vm.startVm, stopVm: typeof vm.stopVm, removeVm: typeof vm.removeVm,
- *   forwardPort: typeof vm.forwardPort, ensureVmArtifacts: typeof ensureVmArtifacts,
+ *   forwardPort: typeof vm.forwardPort, closeForwards: typeof vm.closeForwards, ensureVmArtifacts: typeof ensureVmArtifacts,
  *   clientsInstalled: typeof clientsInstalled, installClients: (ctx: VmHost) => Promise<void>,
  *   net: () => import('./linux-vm.mjs').VmNet, size: () => VmSize,
  * }} VmPorts
@@ -50,6 +51,7 @@ export const VM_PORTS = Object.freeze({
   stopVm: vm.stopVm,
   removeVm: vm.removeVm,
   forwardPort: vm.forwardPort,
+  closeForwards: vm.closeForwards,
   ensureVmArtifacts,
   clientsInstalled,
   installClients: ctx => installClients(ctx),
@@ -78,6 +80,7 @@ export function createVmRuntime(ports) {
   const ready = host => ({
     ...kovoClientsReady(host.homedir, VM_ENGINE, `unix://${vm.vmPaths(host.homedir).dockerSocket}`),
     publish: forward => ports.forwardPort(vmCtx(host), forward),
+    unpublishAll: () => ports.closeForwards(vmCtx(host)),
   })
 
   /** Verified VM artifacts (idempotent: a stamped install is only re-checked). @param {VmHost} host */

@@ -13,6 +13,7 @@ import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
+import { nodeVmNet, vmProvenOff } from './linux-vm.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
@@ -26,7 +27,15 @@ export { runtimeCommandContext, runWindowsPowerShell } from './command-context.m
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
 
-/** The runtime host ports over the CLI context. @param {boolean} interactive */
+/** Setup only looks into the machine that it is leaving. @returns {Promise<never>} */
+const noRestart = async () => {
+  throw new Error('the machine needs a restart, which would end what runs in it')
+}
+
+/**
+ * The runtime host ports over the CLI context. `ctx.leavesEngine`: setup is leaving Kovo's machine.
+ * @param {boolean} interactive
+ */
 function hostFor(ctx, interactive) {
   return {
     ...runtimeCommandContext(ctx),
@@ -43,7 +52,7 @@ function hostFor(ctx, interactive) {
     }),
     interruptedScans: async () => interruptedScans(ctx, resolveHome(ctx)),
     serverReachesDocker: async () => serverReachesDocker(ctx, resolveHome(ctx)),
-    beforeRestart: async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)),
+    beforeRestart: ctx.leavesEngine === undefined ? async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)) : noRestart,
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
@@ -158,7 +167,10 @@ function setupEngine(home, setup) {
   }
 }
 
-/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+/**
+ * `ctx.leavesEngine`: the sandbox that setup is leaving, which a damaged record does not name on Linux.
+ * @param {ReturnType<import('../util.mjs').createContext> & { leavesEngine?: 'vm' }} ctx @param {boolean} interactive
+ */
 function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
@@ -170,7 +182,7 @@ function systemRuntime(ctx, interactive) {
   }
   switch (ctx.platform) {
     case 'linux':
-      return linuxRuntime(selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
+      return linuxRuntime(ctx.leavesEngine ?? selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
     case 'darwin':
       return ownCleanup(macos, lastOr, { ...host, homedir })
     case 'win32':
@@ -297,13 +309,15 @@ async function machineRuns(ctx) {
 }
 
 /**
- * Is Kovo's machine on this Mac or Windows computer off for certain, so that nothing runs in it? It only looks.
+ * Is Kovo's machine off for certain, so that nothing runs in it? It only looks.
  * @returns {Promise<boolean>} false: it runs, or that is not known
  */
 export async function machineProvenOff(ctx) {
   const host = hostFor(ctx, false)
   const homedir = () => ctx.homedir
   switch (ctx.platform) {
+    case 'linux':
+      return vmProvenOff({ ...host, homedir: ctx.homedir, net: nodeVmNet() })
     case 'darwin':
       return macos.vmProvenOff({ ...host, homedir })
     case 'win32':

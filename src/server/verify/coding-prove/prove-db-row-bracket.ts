@@ -428,6 +428,7 @@ export async function bracketDbRowPreWindow(
       core.onCounter?.('coding_prove.db_row_bracket.refused_superseded')
     state.dbRowSnapshots.snapshots.splice(0)
     state.dbRowSnapshots.peerReplay = null
+    state.dbRowSnapshots.mutationWitness = null
   }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')

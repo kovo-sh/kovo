@@ -327,7 +327,8 @@ describe('the search for the second provider', () => {
 
 test('a refused request is needed when the page showed no control, not when it showed one', async () => {
   const refused = (resourceType: string): SignInBlockedRequest => ({
-    ...{ resourceType, url: `${APP}/api/auth.config`, code: 'scope_denied', reason: 'why' },
+    ...{ method: null, resourceType, url: `${APP}/api/auth.config` },
+    ...{ code: 'scope_denied', reason: 'why' },
     ...{ needed: false, refusedBy: 'kovo', overHttps: false, ledNowhere: false },
   })
   const selectors = {

@@ -14,6 +14,7 @@ import {
   createContractScope,
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { type TenancyCanaryInput, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import { Store } from '../src/server/store.ts'
@@ -107,7 +108,7 @@ function seamOver(
       input: TenancyCanaryInput,
       verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
     ): Promise<void> => {
-      port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+      port.onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map(), mintEvaluationId())
       return kis.saved()
     },
   }
@@ -142,7 +143,7 @@ describe('live KIS replay parity', () => {
       [[PARITY, 'diagnostic']],
     )
     assert.equal(s.count('parity.diverged'), 1)
-    assert.equal(s.kis.linkage.linkOf('leak').kind, 'linked')
+    assert.equal(s.kis.linkage.linkOf('leak', true).kind, 'linked')
     assert.ok(!s.events.includes('v11.kis.persist_failed'), 'the row did persist')
   })
 

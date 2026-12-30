@@ -4,7 +4,7 @@
  * epoch and signing key, so no read, scope or settlement of one is ever adopted by the other. It dies with its round.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { HostDbMutationWitness, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 import type {
   DbPlantChoice,
@@ -76,6 +76,8 @@ export interface DbBracketLedger {
   armed: ArmedDbWrite | null
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
+  /** The probe's sealed row delta (`null`: none sealed). */
+  mutationWitness: HostDbMutationWitness | null
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
@@ -90,6 +92,7 @@ export const newDbBracketLedger = (): DbBracketLedger => ({
   snapshots: [],
   armed: null,
   peerReplay: null,
+  mutationWitness: null,
   read: null,
   replayLocated: null,
 })

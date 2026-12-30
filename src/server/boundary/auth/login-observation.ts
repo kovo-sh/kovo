@@ -9,6 +9,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { ownAnswerReason } from '../egress/gateway-headers.ts'
+import { comparableAddress } from './account-address.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -124,6 +125,20 @@ export async function typedSecretAnswer(input: {
   const request = unseen.findLast(({ status }) => status >= 400) ?? unseen.at(-1)
   if (request !== undefined) return { kind: 'unseen', request }
   return sinceTyped.whole ? { kind: 'nothing_sent' } : { kind: 'unseen', request: null }
+}
+
+/** Whether the last answered request that carried one of `secrets` carried the name of `account` too. */
+export async function secretWentWithAccount(
+  exchanges: readonly CapturedExchange[],
+  secrets: readonly string[],
+  account: string,
+): Promise<boolean> {
+  for (const exchange of exchanges.filter(isAnswered).toReversed()) {
+    const request = await requestOf(exchange)
+    if (!secrets.some(typed => carriesTypedSecret(request, { typed, account }))) continue
+    return [...request.carried].map(comparableAddress).includes(comparableAddress(account))
+  }
+  return false
 }
 
 /** What no text of a sign-in may show. */

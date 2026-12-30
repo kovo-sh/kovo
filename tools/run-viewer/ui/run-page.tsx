@@ -179,6 +179,7 @@ function LoadedTimeline({
   const [activeId, setActiveId] = useState<string | null>(null)
   const { open: openRows, agent, step } = search
   const hasChat = agent !== undefined && text.kind === 'shown'
+  const isPanelOpen = hasChat || step !== undefined
   const chatStepHref = useCallback(
     (stepId: string, turn: number) => stepHrefOf(runId, stepId, { open: openRows, agent, turn }),
     [runId, openRows, agent],
@@ -228,6 +229,7 @@ function LoadedTimeline({
           panelRowId={agent ?? step ?? null}
           panelTurn={search.turn ?? null}
           isStepOpen={step !== undefined}
+          isPanelOpen={isPanelOpen}
           onActivate={setActiveId}
           stepHref={stepId => stepHrefOf(runId, stepId, { open: openRows })}
           onOpenChange={next => void onSearch({ open: serializeOpen(next) })}
@@ -238,7 +240,7 @@ function LoadedTimeline({
             place === null ? openChat(agentId) : void openChatPart(agentId, place)
           }
         />
-        {(hasChat || step !== undefined) && (
+        {isPanelOpen && (
           <SidePanel onClose={closePanel}>
             {hasChat && (
               <AgentChat

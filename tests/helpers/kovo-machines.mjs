@@ -86,6 +86,7 @@ export const dockerIn = world => args => {
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
  * `world.lists`: what WSL answers instead of the list of the distros that run.
+ * `world.noWsl`: WSL was removed from Windows, which still has the distro in its registry; its `wsl` only says how to install WSL.
  * `world.setup`: setup's ports that a test replaces.
  */
 export function computer(t, platform, system) {
@@ -136,11 +137,24 @@ export function computer(t, platform, system) {
   return { homedir, home, platform, world, cli: (...args) => cliIn({}, ...args), cliIn }
 }
 
-/** What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. */
+/**
+ * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. The ports of
+ * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back.
+ */
 const FAKE_QEMU = `${UNTIL_THE_TEST_ENDS}
 const [, socket, stays] = process.argv
-const { existsSync, rmSync } = require('node:fs')
+const { existsSync, rmSync, writeFileSync } = require('node:fs')
 rmSync(socket, { force: true })
+const ports = new Set()
+const monitor = line => {
+  const [command, , rule] = line.split(' ')
+  const port = Number(rule?.split(':')[2]?.replace('-', ''))
+  const had = command === 'hostfwd_remove' ? ports.delete(port) : ports.has(port)
+  if (command === 'hostfwd_add') ports.add(port)
+  writeFileSync(socket + '.ports', JSON.stringify([...ports]))
+  if (command === 'hostfwd_remove') return 'host forwarding rule for ' + rule + (had ? ' removed' : ' not found') + '\\r\\n'
+  return had ? "could not set up host forwarding rule '" + rule + "'\\r\\n" : ''
+}
 require('node:net').createServer(client => {
   const say = message => client.write(JSON.stringify(message) + '\\n')
   client.on('error', () => {})
@@ -149,8 +163,8 @@ require('node:net').createServer(client => {
   client.on('data', chunk => {
     const lines = (text += chunk).split('\\n')
     text = lines.pop()
-    for (const { execute, id } of lines.map(line => JSON.parse(line))) {
-      say({ id, return: execute === 'query-status' ? { status: 'running' } : execute === 'human-monitor-command' ? '' : {} })
+    for (const { execute, id, arguments: asked } of lines.map(line => JSON.parse(line))) {
+      say({ id, return: execute === 'query-status' ? { status: 'running' } : execute === 'human-monitor-command' ? monitor(asked['command-line']) : {} })
       if (execute === 'system_powerdown' && !existsSync(stays)) client.end(() => process.exit())
     }
   })
@@ -223,6 +237,8 @@ function linux(t) {
     world.ready = async () => {
       while (!existsSync(vm.qmpSocket)) await delay(5, undefined, { signal: t.signal })
     }
+    /** The ports of this computer that the VM holds. */
+    world.ports = () => (world.on ? JSON.parse(readFileSync(`${vm.qmpSocket}.ports`, 'utf8')) : [])
     Object.defineProperty(world, 'stops', {
       set: value => (value === true ? rmSync(stays, { force: true }) : put(stays)),
     })
@@ -340,7 +356,10 @@ function windows(t) {
       return ok()
     }
     return (cmd, args, options) => {
+      if (cmd === 'wsl' && world.noWsl) return failed([...'WSL is not installed.'].join('\0'))
       if (cmd === 'wsl') return wsl(args, options?.input)
+      if (cmd === 'powershell' && args.at(-1).includes('KOVO_WSL='))
+        return ok(`${world.noWsl ? '' : 'KOVO_WSL=service WSLService\r\n'}KOVO_WSL=looked\r\n`)
       if (cmd === 'powershell') return ok('KOVO_LISTED=Ubuntu\r\nKOVO_LISTED=kovo\r\n')
       return cmd === 'reg' ? ok() : failed('not found')
     }

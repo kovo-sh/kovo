@@ -205,8 +205,13 @@ describe('algebraic_eval lower-tier replay bounced to a login sink', () => {
   test('FP pin: a login redirect is an auth denial (privileged feature)', () => {
     assert.equal(replayed('/login?next=%2Fsearch'), 'privileged_actor_arithmetic_only')
   })
-  test('TP twin: a redirect elsewhere is no denial', () => {
-    assert.equal(replayed('/search?q=other'), 'confirmed')
+  test('FP pin: a redirect elsewhere is no lower-tier reachability either', () => {
+    assert.equal(replayed('/search?q=other'), 'privileged_actor_arithmetic_only')
+  })
+  test('TP twin: a lower-tier replay served ok confirms', () => {
+    const b = planeRound('location_302')
+    respond(addLowerReplay(b.round, { kind: 'truncated' }), { status: 200 })
+    assert.equal(settled(b), 'confirmed')
   })
 })
 
