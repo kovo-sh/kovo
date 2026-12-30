@@ -23,7 +23,7 @@ import { takeJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
-import { labsToBringBack } from '../packages/cli/src/lab-folders.mjs'
+import { acceptFolder, labsToBringBack } from '../packages/cli/src/lab-folders.mjs'
 import { stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { jobDeps, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
@@ -225,6 +225,8 @@ function computer(t, home, top) {
       isOpen: () => delete containers.get(project).NetworkSettings.Networks[NOT_THERE],
       /** An older Kovo started it: it wrote down no folder. */
       isOlder: () => rmSync(join(home, 'labs', `${project}.started-in`), { force: true }),
+      /** The user says that the folder there is the one of this lab: only then Kovo starts one of an older Kovo. */
+      isSame: () => acceptFolder(home, project, repo),
     }
   }
   return { app, calls, containers, engine, home, homedir, networks, top }
@@ -344,6 +346,7 @@ for (const start of ['boot', 'restore'])
     const pc = apps(t)
     const [outer, inner] = await bothRun(pc)
     inner.policy('always')
+    outer.isSame()
     const result = await outer[start]()
     isReady(result)
     assert.deepEqual([outer.isRunning(), inner.isRunning()], [true, false])
@@ -357,6 +360,7 @@ for (const start of ['boot', 'restore'])
 test('a restore of the inner one of two that run stops it, and names the outer one', async t => {
   const pc = apps(t)
   const [outer, inner] = await bothRun(pc)
+  inner.isSame()
   const result = await inner.restore()
   isRefusedFor(pc, result, outer)
   assert.match(result.hint, /Kovo stopped the lab of \S+\/shop\/api and kept its data/)
@@ -755,6 +759,7 @@ for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
     // It stays so after the outer lab has stopped, until Kovo starts it: with the same container and networks.
     isHeld(inner)
     for (const start of ['restore', 'boot']) {
+      inner.isSame()
       isReady(await inner[start]())
       assert.equal(inner.isRunning(), true)
       for (const part of ['Id', 'NetworkSettings', 'HostConfig'])
@@ -769,6 +774,7 @@ for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
 test('a nested lab that Kovo stops because both run starts only through Kovo', async t => {
   const pc = apps(t)
   const [outer, inner] = await bothRun(pc)
+  inner.isSame()
   isRefusedFor(pc, await inner.restore(), outer)
   isHeld(inner)
   assert.equal(outer.isRunning(), true)

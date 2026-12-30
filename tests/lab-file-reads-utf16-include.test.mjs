@@ -12,7 +12,7 @@ import yaml from 'js-yaml'
 import { judgeLabReads, labFilesOutside } from '../packages/cli/src/lab-file-reads.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SHOWN = '.kovo/lab.compose.yml'
 const LAB = `include: [../more/lab.yml]
@@ -100,7 +100,7 @@ test('a restore refuses such a file before it reads or writes one, and asks Comp
   const home = join(at.top, 'home')
   const project = labProjectName(at.repo)
   const restore = { root: at.repo, composeFile: SHOWN, args: [], override: '{"services":{}}' }
-  writeLabRecord(home, project, {
+  recordStartedLab(home, project, at.repo, {
     projectId: 'p',
     origin: 'http://web:3000',
     restore,

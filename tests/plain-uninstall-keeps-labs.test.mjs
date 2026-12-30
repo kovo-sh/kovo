@@ -16,13 +16,13 @@ import {
   markStoppedByDown,
   rememberLabFolder,
 } from '../packages/cli/src/lab-folders.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { materializeStack, writeState } from '../packages/cli/src/stack.mjs'
 import { cmdUninstall } from '../packages/cli/src/setup-uninstall.mjs'
 import { uninstallLocal } from '../packages/cli/src/uninstall.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
@@ -166,7 +166,12 @@ function addLab({ state }, home, repo, running) {
     ...{ alias: 'web', root: repo, composeFile: '.kovo/lab.compose.yml' },
   }
   const projectId = '00000000-0000-4000-8000-0000000000eb'
-  writeLabRecord(home, lab, { projectId, origin: 'http://web:3000', restore, hostPorts: [] })
+  recordStartedLab(home, lab, repo, {
+    projectId,
+    origin: 'http://web:3000',
+    restore,
+    hostPorts: [],
+  })
   return lab
 }
 

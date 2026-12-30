@@ -11,6 +11,7 @@ import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { macPaths, makeInstall } from '../packages/cli/src/runtime/macos.mjs'
@@ -299,7 +300,10 @@ const recordLab = pc =>
       },
     }),
   )
-const rememberFolder = pc => put(join(pc.home, 'labs', `${pc.LAB}.folder`), pc.repo)
+const rememberFolder = pc => {
+  put(join(pc.home, 'labs', `${pc.LAB}.folder`), pc.repo)
+  recordStart(pc.home, pc.LAB, pc.repo, '.kovo/compose.yml')
+}
 
 test("setup's start does the same and brings the lab back, which gets a copy of its app", async t => {
   const pc = mac(t)

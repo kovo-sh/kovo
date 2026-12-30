@@ -255,9 +255,13 @@ other app. `message` names both places. Ask the user whether to put the folder b
 in `remediation` do the rest. With the folder back at its old path the lab goes on with its data; under another path it
 starts empty.
 
-`lab_folder_unclear` is about a lab that an older Kovo started without writing down where its folder was. Ask the user whether
-the place in `message` is the same app. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
-`kovo lab boot … --same-app --json` command it gives: from then on Kovo knows the folder and does not ask again.
+`lab_folder_unclear` is about a lab that an older Kovo started without writing down where its folder was. After an update from the
+first release candidate of 0.0.7, each lab asks this once, also when nothing about its folder changed. A lab that runs is left running and asks
+at its next start. Until then Kovo does not start it: not with setup, not with `kovo up`, not after a restart. This is no failure.
+`message` names each link on the path of the app, then the place it leads to now. Show the user both, and ask whether that is the
+app the lab was started with; never answer for them. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
+`kovo lab boot … --same-app --json` command it gives. The lab then goes on with its data and its test accounts, and from then on it
+comes back by itself like any other. If they say no, the folder has to be put back first.
 
 Kovo asks in the same way when the last start of the lab used another folder, and the path of the app leads to its own folder
 again. `message` names both. Ask the user whether the lab belongs to the app that is there now. If they say yes, the same command

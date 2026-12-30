@@ -31,7 +31,6 @@ import {
 } from '../packages/cli/src/lab-boot.mjs'
 import { refusedContainer } from '../packages/cli/src/lab-boot-diagnostics.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labCompose } from '../packages/cli/src/lab-repo-config.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { stopLab } from '../packages/cli/src/lab-stop.mjs'
@@ -46,6 +45,7 @@ import { createContext } from '../packages/cli/src/util.mjs'
 import { CLI_VERSION } from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 /** Made up, and of no known token shape: only knowing the env file tells that they are secrets. */
 const PARTS = ['harbor-lantern-42', 'plum-orchid-77']
@@ -130,7 +130,7 @@ function computer(t) {
     services: { web: service, api: service },
     networks: { default: { name: `${project}_default` } },
   }
-  writeLabRecord(h.home, project, {
+  recordStartedLab(h.home, project, h.repo, {
     ...{
       projectId: '11111111-1111-4111-8111-111111111111',
       origin: `http://${alias}:3000`,

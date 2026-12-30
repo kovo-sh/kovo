@@ -1,15 +1,15 @@
 // One folder is one app, whatever path leads to it: on Fedora Silverblue `/home` is a link to `/var/home`, so the same app has two
 // paths. Kovo keeps the path it knew first, and with it the lab, the test accounts and the results.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labForCwd, resolveProject } from '../packages/cli/src/project-resolve.mjs'
 import { exportRunToRepo } from '../packages/cli/src/run-export.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const PROJECT = '11111111-2222-4333-8444-555555555555'
 const SETUP = ['setup', '--json', '--skip-model-key']
@@ -43,7 +43,8 @@ function recordLab(home, repo, projectId = PROJECT) {
     ...{ root: repo, composeFile: '.kovo/compose.lab.yml' },
   }
   mkdirSync(join(home, 'labs'), { recursive: true })
-  writeLabRecord(home, project, { projectId, origin: 'http://web:3000', restore, hostPorts: [] })
+  const record = { projectId, origin: 'http://web:3000', restore, hostPorts: [] }
+  recordStartedLab(home, project, repo, record)
 }
 
 const ctxAt = cwd => ({ cwd, platform: 'linux', now: () => Date.now() })
@@ -117,13 +118,25 @@ test('test accounts, scans and results from the other path belong to the project
   assert.ok(written.dir.startsWith(join(h.repo, '.kovo')), written.dir)
 })
 
-for (const [when, know] of Object.entries({
-  'by a Kovo that wrote its folder down': h => {
-    recordLab(h.home, h.repo)
-    rememberLabFolder(h.home, labProjectName(h.repo), h.repo)
-  },
-  'by an older Kovo, whose record alone has the folder': h => recordLab(h.home, h.repo),
-}))
+// Whether its lab still belongs to that folder, the user says for a lab of an older Kovo.
+for (const [when, know, status] of [
+  [
+    'by a Kovo that wrote its folder down',
+    h => {
+      recordLab(h.home, h.repo)
+      rememberLabFolder(h.home, labProjectName(h.repo), h.repo)
+    },
+    'ok',
+  ],
+  [
+    'by an older Kovo, whose record alone has the folder',
+    h => {
+      recordLab(h.home, h.repo)
+      rmSync(join(h.home, 'labs', `${labProjectName(h.repo)}.started-in`))
+    },
+    'needs_human',
+  ],
+])
   test(`an app registered ${when} keeps its path when setup gets the other one first`, async t => {
     const h = computer(t)
     know(h)
@@ -131,7 +144,7 @@ for (const [when, know] of Object.entries({
     assert.equal(at.data.labRepo.path, h.repo, at.stdout)
     // The harness's boot refuses any other path.
     const chosen = await h.cli([...SETUP, '--app-folder', h.linked])
-    assert.equal(chosen.envelope.status, 'ok', chosen.stdout)
+    assert.equal(chosen.envelope.status, status, chosen.stdout)
     assert.deepEqual(h.state().app, { kind: 'repo', path: h.repo })
   })
 

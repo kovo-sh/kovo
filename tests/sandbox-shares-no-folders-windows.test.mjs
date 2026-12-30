@@ -25,6 +25,7 @@ import { dropLabModel, holdLabModel } from '../packages/cli/src/lab-app-mounts.m
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { filesInDistro } from '../packages/cli/src/lab-client-files.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { dropEndedStarts, heldFolder } from '../packages/cli/src/lab-held-files.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
@@ -386,6 +387,7 @@ function recordLab(c) {
   const record = { projectId, origin: 'http://web:3000', restore }
   put(join(c.home, 'labs', `${c.LAB}.json`), JSON.stringify(record))
   put(join(c.home, 'labs', `${c.LAB}.folder`), c.repo)
+  recordStart(c.home, c.LAB, c.repo, restore.composeFile)
 }
 
 test("setup's start does the same and brings the lab back", POSIX, async t => {

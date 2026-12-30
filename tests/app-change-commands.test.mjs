@@ -11,12 +11,12 @@ import test from 'node:test'
 import { gitTopLevel } from '../packages/cli/src/app-pick.mjs'
 import { downloadLabel, missingImages } from '../packages/cli/src/image-prefetch.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { pullSupabaseImages, SUPABASE_IMAGES } from '../packages/cli/src/lab-supabase.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { booted, MANIFEST } from './helpers/lab-supabase-booted.mjs'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const MIN = 60_000
 const OK = { code: 0, stdout: '', stderr: '' }
@@ -50,7 +50,7 @@ function apps(t) {
       live = repo
       const projectId = `project-${basename(repo)}`
       const record = { projectId, origin: 'http://web:3000', restore: null, hostPorts: [] }
-      writeLabRecord(h.home, labProjectName(repo), record)
+      recordStartedLab(h.home, labProjectName(repo), repo, record)
       return {
         ...{ kind: 'ready', origin: 'http://web:3000', projectId, blockedHosts: [] },
         services: [{ name: 'web', healthy: true }],

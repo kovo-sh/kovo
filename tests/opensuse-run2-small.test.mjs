@@ -25,7 +25,6 @@ import { runCli } from '../packages/cli/src/cli.mjs'
 import { keptData, keptDataChecks } from '../packages/cli/src/kept-data.mjs'
 import { imageArchivePath } from '../packages/cli/src/image-prefetch.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { stopAndKeepLabs, stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { removeOlderImages } from '../packages/cli/src/older-images.mjs'
 import { pulledImageIds } from '../packages/cli/src/pulled-image-ids.mjs'
@@ -45,6 +44,7 @@ import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
 import { encodePayload, SERVER_FN_MODULES, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SETUP = 'kovo setup --json'
 const LAB_BOOT = 'kovo lab boot --json'
@@ -113,7 +113,7 @@ function computer(t) {
         ...{ alias: 'web', root: repo, composeFile: LAB_FILE },
       }
       const { origin, projectId } = readyLab(repo)
-      writeLabRecord(h.home, project, { projectId, origin, restore, hostPorts: [] })
+      recordStartedLab(h.home, project, repo, { projectId, origin, restore, hostPorts: [] })
       return up(repo)
     },
     labRestore: async (_ctx, { repo }) => {
