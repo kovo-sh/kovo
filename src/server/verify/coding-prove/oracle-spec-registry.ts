@@ -115,7 +115,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     false,
     [],
-    '{ id, create(options), get(options) }: a passkey whose private key the host keeps.',
+    '{ id, create(options), get(options), tamperedGet(options) }: a passkey whose private key the host keeps.',
   ),
   browserExecNonce: sdkMint(
     'handle',
