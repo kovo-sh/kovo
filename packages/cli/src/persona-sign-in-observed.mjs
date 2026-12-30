@@ -139,6 +139,7 @@ const CAUSE_READERS = {
   no_secret_step: readScripts,
   mail_not_used: readNothing,
   mail_not_requested: readScripts,
+  button_off: readScripts,
   unexplained: readNothing,
 }
 
@@ -492,6 +493,12 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
           + 'address, then remove the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page, '
           + "ask the user to sign in once in their own browser and export Playwright's storageState.json, and add the account with "
           + '--storage-state <file>')]
+    case 'button_off':
+      return [...listScriptHosts(cause.scriptHosts), {
+        text: "The sign-in form's button stayed switched off, so Kovo sent nothing and the secret is not the problem: open "
+          + `${o.url ?? 'the sign-in page'} in a browser, see what switches the button on, and correct that in the app. Then test again`,
+        command: again,
+      }]
     case 'code_step':
       return remove('The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
         + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '

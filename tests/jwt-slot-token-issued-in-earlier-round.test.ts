@@ -144,10 +144,13 @@ await kovo.control(() => kovo.users.anon.fetch(me, as('${GARBAGE}')))
 await kovo.control('unauthControl', () => kovo.users.anon.fetch(me))
 await kovo.probe(() => kovo.users.anon.fetch(me, as(kovo.args.forged)))`
 
-for (const [slot, script] of [
-  ['query', QUERY_SCRIPT],
-  ['body', BODY_SCRIPT],
-  ['custom header', HEADER_SCRIPT],
+/** What refuses a vault token: the broker attests it in a query and denies it in a header; token custody reads a body. */
+const HEADER_DENIED =
+  /BROKER_DENIED \(forbidden_header\).*"x-api-key" carries a persona's vault credential/
+for (const [slot, script, vaultRefusal] of [
+  ['query', QUERY_SCRIPT, /ambient_credential_present/],
+  ['body', BODY_SCRIPT, /probe_token_target_served/],
+  ['custom header', HEADER_SCRIPT, HEADER_DENIED],
 ] as const)
   describe(`jwt_oauth_bypass ${slot} carrier: run-wide target-issued token custody`, () => {
     for (const route of ['link', 'link-cookie', 'link-escaped'])
@@ -170,9 +173,7 @@ for (const [slot, script] of [
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.receiptId, undefined)
       assert.equal(out.pathTemplate, slot === 'body' ? '/clean/graphql' : '/clean/me')
-      // The broker itself attests a vault value in the query plane; elsewhere the run-wide token custody refuses it.
-      const why = slot === 'query' ? /ambient_credential_present/ : /probe_token_target_served/
-      assert.match(out.hint ?? '', why, JSON.stringify(out))
+      assert.match(out.hint ?? '', vaultRefusal, JSON.stringify(out))
     })
     test('TP twin: a forged token confirms after an earlier round issued a genuine one', async () => {
       await earlierRound(LINK(), 'vuln')

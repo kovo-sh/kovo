@@ -7,8 +7,8 @@ import { lastLine } from './lab-network.mjs'
  * @typedef {{ kind: 'http', status: number, body: string } | { kind: 'error', reason: string }} LabAnswer `error`: no HTTP answer came
  * @typedef {{ event: string, type: string, url: string, state: 'pending' | 'delivered' | 'failed', attempts: number,
  *   answer: { kind: 'none' } | { kind: 'http', status: number, body: string, bodyChars: number }
- *     | { kind: 'error', reason: string } }} Delivery one event to the app: `body` is the start of its last answer, `bodyChars` the
- *   whole length
+ *     | { kind: 'error', reason: string } }} Delivery one event to the app: `body` is the start of its last answer, or the
+ *   title of an HTML page, `bodyChars` the whole length
  */
 
 /** `node -e` inside a container of the lab: sends the one request described on stdin, prints `{ status, body }`. */

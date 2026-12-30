@@ -140,6 +140,11 @@ export interface RouteRow {
    * snapshot draws the same ids and tokens, so a sibling may have shown it: such a claim is decided on an independent boot.
    */
   readonly predictsTargetIds?: true
+  /**
+   * The roles whose anonymous `2xx` response mints, at `params.credentialPath`, a credential the round then presents: the
+   * host lets the round redeem it (`prove-redeemed-token-custody.ts`).
+   */
+  readonly credentialMintRoles?: readonly string[]
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
   /** The oracle name a single-hop `control` + `probe` round of the route is judged and sealed under, when another's. */

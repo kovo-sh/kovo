@@ -150,7 +150,9 @@ describe('X1: hash-layout clean twins', () => {
   const TRIALS = 10_000
   const CHUNK = 1_000
   const tallies: TwinTally[] = []
-  describe('0 confirm, one case per 1,000 seeds', { concurrency: workerFanout() }, () => {
+  // Two workers at most: each further one loads and warms up a whole kernel of its own, which costs more CPU.
+  const concurrency = Math.min(workerFanout(), 2)
+  describe('0 confirm, one case per 1,000 seeds', { concurrency }, () => {
     for (let from = 0; from < TRIALS; from += CHUNK)
       it(`seeds ${from}..${from + CHUNK - 1}`, async t => {
         const tally = await pool.run({ from, to: from + CHUNK }, t.signal)

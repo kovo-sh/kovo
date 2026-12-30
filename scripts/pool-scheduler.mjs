@@ -312,12 +312,13 @@ const psi = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : '-')
 export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, activeLeases, gateDemand = null } = {}) {
   const head = ['NODE', 'STATE', 'LOAD1/5', 'CORES', 'FREE_RAM', 'HEADROOM', 'HEAVY', 'PSI', 'DISK', 'CTRS', 'CAPS']
   const rows = state.nodes.map((n) => {
-    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})`, ...Array(head.length - 2).fill('-')]
+    const only = n.testsOnly ? ' (tests only)' : ''
+    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})${only}`, ...Array(head.length - 2).fill('-')]
     const h = computeHeadroom(n, inflightByNode[n.name])
     const caps = nodeCapabilities(n).join(',') || '-'
     return [
       n.name,
-      n.interactive ? 'online(interactive)' : 'online(headless)',
+      n.testsOnly ? 'online(tests only)' : n.interactive ? 'online(interactive)' : 'online(headless)',
       `${n.load1.toFixed(2)}/${n.load5.toFixed(2)}${h.cpuBusyCores == null ? '' : ` busy ${h.cpuBusyCores}c`}`,
       String(n.nproc),
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
@@ -334,8 +335,9 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
   const fmt = (r) => r.map((cell, c) => cell.padEnd(widths[c])).join('  ').trimEnd()
   const leaseLine = activeLeases == null ? [] : [`active cross-process leases: ${activeLeases}`]
   const out = [fmt(head), ...rows.map(fmt), ...leaseLine, formatGateDemandStatus(gateDemand), '', 'next placement per job kind:']
+  const placeable = state.nodes.filter((n) => n.testsOnly !== true)
   for (const kind of Object.keys(JOB_PROFILES)) {
-    const d = selectNode(state, kind, inflightByNode, { lastPlacedAt, gateDemand })
+    const d = selectNode(placeable, kind, inflightByNode, { lastPlacedAt, gateDemand })
     out.push(`  ${kind.padEnd(14)} ${d.action === 'place' ? `${d.node} (headroom ${pct(d.effectiveFreeRatio)})` : `wait ${d.reason}${d.bestNode ? ` best=${d.bestNode}:${pct(d.bestHeadroom)}` : ''}`}`)
   }
   return `${out.join('\n')}\n`
@@ -480,7 +482,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       return 0
     }
     if (opts.cmd === 'status' || opts.cmd === 'pick' || opts.cmd === 'gc') {
-      nodes = loadPoolConfig()
+      nodes = loadPoolConfig({ includeTestsOnlyNodes: opts.cmd === 'status' })
     }
   } catch (err) {
     if (err instanceof PoolConfigError) {
@@ -507,7 +509,11 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       gateRole: opts.gateRole ?? null,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      deps: { signalTarget: process },
+      // A test-only shard may run on a testsOnly node, whose own layout and name it needs; no other run sees one.
+      deps: {
+        signalTarget: process,
+        loadPool: (o) => loadPoolConfig({ ...o, includeTestsOnlyNodes: opts.gateRole === 'pre-enqueue' }),
+      },
     }).then((r) => {
       // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
       // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.
@@ -578,12 +584,18 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     state.nodes = withContainerReservations(state.nodes, view.leases, Date.now())
     const usageQuota = readUsageQuota()
     if (opts.json) {
-      const recommend = (k) => [k, selectNode(state, k, inflightByNode, { lastPlacedAt, gateDemand })]
+      // `nodes` is what placement helpers read: a testsOnly node is listed apart, where none of them picks it up.
+      const placeable = state.nodes.filter((n) => n.testsOnly !== true)
+      const recommend = (k) => [k, selectNode(placeable, k, inflightByNode, { lastPlacedAt, gateDemand })]
       const recommendations = Object.fromEntries(Object.keys(JOB_PROFILES).map(recommend))
       const withTier = state.nodes.map((n) => ({ ...n, usageQuotaTier: usageQuota.tier }))
       const nodesOut = withTier.map((n) => (n.online ? { ...n, headroom: computeHeadroom(n, inflightByNode[n.name]) } : n))
       const floors = { minHeadroom: STANDARD_ADMISSION_RATIO, gateMinHeadroom: GATE_PRIORITY_ADMISSION_RATIO }
-      const out = { probedAt: state.probedAt, ...floors, activeLeases, gateDemand, usageQuota, nodes: nodesOut, recommendations }
+      const out = {
+        probedAt: state.probedAt, ...floors, activeLeases, gateDemand, usageQuota,
+        nodes: nodesOut.filter((n) => n.testsOnly !== true), testsOnlyNodes: nodesOut.filter((n) => n.testsOnly === true),
+        recommendations,
+      }
       stdout.write(`${JSON.stringify(out)}\n`)
     } else {
       stdout.write(formatStatus(state, inflightByNode, { lastPlacedAt, activeLeases, gateDemand }))

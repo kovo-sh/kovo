@@ -45,12 +45,15 @@ const JSON_TYPE = { 'content-type': 'application/json' }
 const [DOCS, MEMBERS] = ['/api/teams/7/docs', '/api/teams/7/members']
 /** Team 8 shows its roster to those on it, and anybody may add to it: the same flaw, with a readback. */
 const ROSTER = '/api/teams/8/members'
+/** The colour of team 8, which the same background job repaints. */
+const THEME = '/api/teams/8/theme'
 const INVITE = 'inv-9fK2xQ7LmZ4T'
 
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
 function appA(): RequestListener {
   const members = new Set(['admin'])
   const roster = new Set(['admin'])
+  let theme = 'plain'
   return (req, res) => {
     const who = String(req.headers['x-user'] ?? '')
     let text = ''
@@ -66,6 +69,7 @@ function appA(): RequestListener {
         members.add('admin')
         roster.clear()
         roster.add('admin')
+        theme = 'plain'
         return answer(200, { ok: true })
       }
       if (route === `GET ${DOCS}`)
@@ -84,6 +88,12 @@ function appA(): RequestListener {
       // A background job adds the caller to the team as its unrelated write lands.
       if (route === 'PATCH /api/me/avatar') members.add(who)
       if (route === 'POST /api/teams/7/sudo') members.add(who)
+      // Unrelated records that share a team's number, and the same job; `memberships`, `join` and `paint` name the team.
+      if (/^POST \/api\/(avatars|memberships|teams\/(avatars|join|paint))/.test(route)) {
+        members.add(who)
+        theme = String(body.color)
+      }
+      if (route === `GET ${THEME}`) return answer(200, { theme })
       return answer(201, { ok: true })
     })
   }
@@ -328,6 +338,63 @@ describe('3. what is no gain', () => {
     const avatar: Step = ['w', 'member', 'PATCH', '/api/me/avatar', { color: 'teal', size: 7 }]
     const { selected, ...rest } = await settle([SUPERIOR, ANON, REFUSED, avatar, SERVED])
     assert.deepEqual([selected, rest], [[], UNWITNESSED])
+  })
+
+  /** Writes whose last path word is no collection the capsule shows, by the number of team `n`. */
+  const unrelatedTo = (n: number, sent: object): Step[] => [
+    ['w', 'member', 'POST', `/api/avatars/${n}`, sent],
+    ['w', 'member', 'POST', '/api/avatars', { id: n, ...sent }],
+  ]
+
+  test('CLEAN: a write on an unrelated record of the same small number; TP: one that names the team', async () => {
+    const around = (w: Step) => settle([SUPERIOR, ANON, REFUSED, w, SERVED])
+    for (const avatar of unrelatedTo(7, { color: 'teal' })) {
+      const { selected, ...rest } = await around(avatar)
+      assert.deepEqual([selected, rest], [[], UNWITNESSED], avatar[3])
+    }
+    assert.deepEqual(
+      await around(['w', 'member', 'POST', '/api/memberships', { teamId: 7 }]),
+      GAINED,
+    )
+  })
+
+  test('CLEAN: nor is a readback of that number a delta of it; TP: one of the named team is', async () => {
+    const seen: Step = ['before', 'admin', 'GET', THEME]
+    const shown: Step = ['after', 'admin', 'GET', THEME]
+    const around = async (w: Step) => (await settle([seen, w, shown])).settled
+    for (const avatar of unrelatedTo(8, { color: 'teal' }))
+      assert.equal(await around(avatar), 'source_only', avatar[3])
+    const named: Step = ['w', 'member', 'POST', '/api/memberships', { teamId: 8, color: 'teal' }]
+    assert.equal(await around(named), 'state_delta')
+  })
+
+  /** A write that addresses the number of team `n` under a word below the teams the capsule shows. */
+  const belowTeams = (word: string, n: number, sent: object): Step[] => [
+    ['w', 'member', 'POST', `/api/teams/${word}/${n}`, sent],
+    ['w', 'member', 'POST', `/api/teams/${word}`, { id: n, ...sent }],
+  ]
+  /** The wire shows `teams/avatars` holding records of its own. */
+  const AVATAR = (n: number): Step => ['seen', 'admin', 'GET', `/api/teams/avatars/${n}`]
+
+  test('TP: an action under the held collection opens the read; CLEAN: a collection nested there does not', async () => {
+    for (const join of belowTeams('join', 7, {}))
+      assert.deepEqual(await settle([SUPERIOR, ANON, REFUSED, join, SERVED]), GAINED, join[3])
+    for (const avatar of belowTeams('avatars', 7, { color: 'teal' })) {
+      const steps = [AVATAR(7), SUPERIOR, ANON, REFUSED, avatar, SERVED]
+      const { selected, ...rest } = await settle(steps)
+      assert.deepEqual([selected, rest], [[], UNWITNESSED], avatar[3])
+    }
+  })
+
+  test('TP: its readback is a delta of the record it acts on; CLEAN: not one of a nested collection', async () => {
+    const seen: Step = ['before', 'admin', 'GET', THEME]
+    const shown: Step = ['after', 'admin', 'GET', THEME]
+    for (const paint of belowTeams('paint', 8, { color: 'teal' }))
+      assert.equal((await settle([seen, paint, shown])).settled, 'state_delta', paint[3])
+    for (const avatar of belowTeams('avatars', 8, { color: 'teal' })) {
+      const { settled } = await settle([AVATAR(8), seen, avatar, shown])
+      assert.equal(settled, 'source_only', avatar[3])
+    }
   })
 
   test("CLEAN: a step-up with the actor's own sealed factor", async () => {

@@ -106,6 +106,7 @@ export function browserExecTestHost(
   const kernel = createKernel()
   return {
     credentialOf,
+    emitCounter: () => undefined,
     causal: {
       ledgerOf: (state, navigations) => {
         const keyed: { readonly key: number; readonly row: Row }[] = state.exchanges.map(

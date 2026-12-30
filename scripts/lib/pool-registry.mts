@@ -22,8 +22,11 @@
  * `partitionByLifecycle` parks it as `broker_node`, and `assertNotBrokerTarget` refuses any remote run aimed at it
  * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a merge gate or a
  * merge-train check; pool-profiles `partitionByNodeRole` + gate-worker-health `drainUnhealthyGateNodes`; pre-enqueue
- * checks, worker gates and coding / research / ops jobs still place there). Pool-level option (object form only): `autoBurstOnSaturation`
- * (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
+ * checks, worker gates and coding / research / ops jobs still place there), `testsOnly` (a machine that only runs test
+ * files: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`; not allowed on
+ * `local` or with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
+ * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
+ * Pool-level option (object form only): `autoBurstOnSaturation` (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
  */
@@ -166,6 +169,10 @@ export function suiteStateEnv(dir: string): Record<string, string> {
 export const NODE_ARCHES = Object.freeze(['x86_64', 'aarch64'] as const)
 export type NodeArch = (typeof NODE_ARCHES)[number]
 
+/** Operating systems a node may declare (`darwin` only on a `testsOnly` node). */
+const NODE_OSES = Object.freeze(['linux', 'darwin'] as const)
+type NodeOs = (typeof NODE_OSES)[number]
+
 /**
  * Container sandbox runtime a node has VERIFIED (scripts/pool-join.sh step-1 probe -> registry `sandboxRuntime`).
  * `podman_rootless_delegated`: rootless Podman on cgroup v2 with memory + cpu + pids delegated to the user manager,
@@ -286,6 +293,8 @@ const NODE_KEYS = new Set([
   'disabled',
   'brokerNode',
   'gateDisabled',
+  'testsOnly',
+  'os',
 ])
 
 /**
@@ -387,6 +396,10 @@ export interface PoolNodeConfig {
   warRoom?: boolean
   /** Never takes a merge gate or merge-train check (pool-profiles `node_gate_disabled`); absent = allowed. */
   gateDisabled?: boolean
+  /** Only runs test files; seen only by a `loadPoolConfig({ includeTestsOnlyNodes: true })` caller. Absent = `false`. */
+  testsOnly?: boolean
+  /** Always set on a `testsOnly` node; absent on any other = `linux` (undeclared). */
+  os?: NodeOs
 }
 type Warn = (message: string) => void
 const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
@@ -513,7 +526,7 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   const layout = normalizeLayout(name, raw.layout, local ? undefined : raw.repoDir)
   const agy = normalizeAgy(name, raw.agy)
   const externalRepos = normalizeExternalRepos(name, raw.externalRepos)
-  const arch = raw.arch
+  const arch = raw.arch === 'arm64' ? 'aarch64' : raw.arch
   if (arch !== undefined && !(NODE_ARCHES as readonly unknown[]).includes(arch)) {
     throw new PoolConfigError(
       `compute pool node "${name}": arch must be one of ${NODE_ARCHES.join(', ')}`,
@@ -561,6 +574,23 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   if (raw.gateDisabled !== undefined && typeof raw.gateDisabled !== 'boolean') {
     throw new PoolConfigError(`compute pool node "${name}": gateDisabled must be a boolean`)
   }
+  if (raw.testsOnly !== undefined && typeof raw.testsOnly !== 'boolean') {
+    throw new PoolConfigError(`compute pool node "${name}": testsOnly must be a boolean`)
+  }
+  if (raw.testsOnly === true && (local || raw.brokerNode === true)) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": testsOnly is not allowed ${local ? 'on `local`' : 'together with brokerNode'}`,
+    )
+  }
+  const os = raw.os === undefined && raw.testsOnly === true ? 'linux' : raw.os
+  if (os !== undefined && !(NODE_OSES as readonly unknown[]).includes(os)) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": os must be one of ${NODE_OSES.join(', ')}`,
+    )
+  }
+  if (os === 'darwin' && raw.testsOnly !== true) {
+    throw new PoolConfigError(`compute pool node "${name}": os "darwin" requires testsOnly: true`)
+  }
   const sandboxRuntime = raw.sandboxRuntime
   if (
     sandboxRuntime !== undefined &&
@@ -592,6 +622,8 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
     ...(typeof location === 'string' ? { location } : {}),
     ...(typeof raw.warRoom === 'boolean' ? { warRoom: raw.warRoom } : {}),
     ...(typeof raw.gateDisabled === 'boolean' ? { gateDisabled: raw.gateDisabled } : {}),
+    ...(typeof raw.testsOnly === 'boolean' ? { testsOnly: raw.testsOnly } : {}),
+    ...(os !== undefined ? { os: os as NodeOs } : {}),
   }
 }
 
@@ -665,29 +697,32 @@ function poolSource({
  * Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. `includeDisabled`
  * keeps `disabled: true` entries (pool-join re-enrollment reads a parked node's layout); `includeBrokerNodes` keeps
  * `brokerNode: true` entries (inventory / layout readers and `assertNotBrokerTarget` only: every placement consumer
- * takes the default, so a broker node is never probed or placed on); `warn` receives the unknown-key warnings
- * (default: stderr). A registry whose every entry is a broker node throws (nothing is dispatchable).
+ * takes the default, so a broker node is never probed or placed on); `includeTestsOnlyNodes` keeps `testsOnly: true`
+ * entries (test-file runners only; independent of `includeBrokerNodes`); `warn` receives the unknown-key warnings
+ * (default: stderr). A registry whose every entry is dropped throws (nothing is dispatchable).
  */
 export function loadPoolConfig({
   warn = stderrWarn,
   includeDisabled = false,
   includeBrokerNodes = false,
+  includeTestsOnlyNodes = false,
   ...io
 }: RegistryIo & {
   warn?: Warn
   includeDisabled?: boolean
   includeBrokerNodes?: boolean
+  includeTestsOnlyNodes?: boolean
 } = {}): PoolNodeConfig[] {
   const spec = poolSource(io)
   if (!spec) return DEFAULT_POOL.map(n => ({ ...n }))
   const nodes = parsePoolSpec(spec.text, spec.source, { warn, includeDisabled })
-  if (includeBrokerNodes) return nodes
-  const dispatchable = excludeBrokerNodes(nodes)
-  if (dispatchable.length === 0)
+  const visible = includeTestsOnlyNodes ? nodes : nodes.filter(n => n.testsOnly !== true)
+  const kept = includeBrokerNodes ? visible : excludeBrokerNodes(visible)
+  if (kept.length === 0)
     throw new PoolConfigError(
-      `${spec.source}: every compute pool node is a brokerNode (nothing dispatchable)`,
+      `${spec.source}: every compute pool node is a brokerNode or testsOnly (nothing dispatchable)`,
     )
-  return dispatchable
+  return kept
 }
 
 /**

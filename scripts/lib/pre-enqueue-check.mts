@@ -87,6 +87,7 @@ import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
 import { type SlowTest, slowTestLines, slowTestsField } from './pre-enqueue-slow-tests.mts'
+import type { SuiteCases } from './tests-only-failures.mts'
 import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
@@ -149,6 +150,9 @@ export interface PreEnqueueStats {
   /** Files whose run used more than half of its limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
    *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
   slowTests?: SlowTest[]
+  /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
+   *  Dropped from a settled check. */
+  suites?: SuiteCases[]
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -343,7 +347,7 @@ function runPrepared(
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
-  const { slowTests, ...rest } = checked
+  const { slowTests, suites: _suites, ...rest } = checked
   const slow = slowTestsField(slowTests?.filter(s => changedFiles.includes(s.file)))
   return { ...rest, elapsedMs, ...phases, ...tested, ...slow }
 }

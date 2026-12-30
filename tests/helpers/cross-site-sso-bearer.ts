@@ -15,7 +15,10 @@ import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { responseWireRequestAttestationOf } from '../../src/server/boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
-import { roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
+import {
+  brokerRoundIdOf,
+  roundSessionBrokerHandle,
+} from '../../src/server/broker-session-isolation.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveRedeemedTokenPort } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
@@ -226,9 +229,9 @@ function bearerBrokerFor(app: BearerApp) {
   getOrCreatePrincipalCustodyStore(BEARER_RUN).registerPersona(persona)
   const redeemedTokens: ProveRedeemedTokenPort = {
     kind: 'bound',
-    register: (session, origin, digests) =>
+    register: (session, origin, digests, forkScope) =>
       broker.registerRedeemedTokenDigests(
-        { runId: BEARER_RUN, round: roundSessionBrokerHandle(session), origin },
+        { runId: BEARER_RUN, round: roundSessionBrokerHandle(session), forkScope, origin },
         digests,
       ),
   }
@@ -266,7 +269,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
       const callerHeaders = { ...(req.headers ?? {}) }
       const brokerReq: BrokerHttpRequest = {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
+        egress: { plane: 'script_http', roundId: brokerRoundIdOf(req.round) },
         origin: url.origin,
         method: req.method as BrokerHttpRequest['method'],
         pathAndQuery: `${url.pathname}${url.search}`,

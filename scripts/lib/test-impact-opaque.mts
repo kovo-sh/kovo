@@ -138,7 +138,7 @@ export function directObserverTests(scope: ReachScope, file: string): string[] {
  * How a reviewed non-literal `import(expr)` site loads modules:
  * `bare` loads npm packages by name only; `callers` loads a repo path its callers pass as a literal (already an edge
  * at each call site); `scope` loads code files under `dirs` whose repo path matches `files`; `modules` loads a bundle
- * compiled from `entries`, so the entries' own import closure is the dependency set; `registry` loads the scripts the
+ * compiled from the `entries` of `dir`, so the entries' own import closure is the dependency set; `registry` loads the scripts the
  * `static_check` sites of the shell files directly in `dirs` matching `files` name (`registryScripts`).
  */
 export type DynamicImportResolution =
@@ -149,7 +149,13 @@ export type DynamicImportResolution =
       readonly files: RegExp
       readonly reason: string
     }
-  | { readonly kind: 'modules'; readonly entries: readonly string[]; readonly reason: string }
+  | {
+      readonly kind: 'modules'
+      readonly dir: string
+      /** Modules of `dir`, without extension: a setting of the graph, never a repo path this module depends on. */
+      readonly entries: readonly string[]
+      readonly reason: string
+    }
   | {
       readonly kind: 'registry'
       readonly dirs: readonly string[]
@@ -161,12 +167,13 @@ const ANY_FILE = /(?:)/
 
 /**
  * Reviewed non-literal `import(expr)` sites. Anything not listed stays OPAQUE (fail-closed): a non-test
- * opaque file makes every test that reaches it (by import OR path edge) always-run. Stale entries (file
- * gone or no longer dynamic) and `callers` loaders invoked with a non-literal are caught by
- * `tests/test-impact-graph-real-repo-shared-graph.test.ts`; a missing `scope` dir or `modules` entry fails the graph
- * closed at runtime.
+ * opaque file makes every test that reaches it (by import OR path edge) always-run. A key names a loader, it is no
+ * dependency of this module: the table stays private and is only looked up by key, which `nameOnlyLiterals` proves, so a
+ * listed loader never reaches the suites importing the selector. Stale entries (file gone or no longer dynamic) are
+ * caught by `tests/test-impact-opaque.test.ts` (always on: it lists `tests/`); a missing `scope` dir or `modules` entry
+ * fails the graph closed at runtime.
  */
-export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolution>> = {
+const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolution>> = {
   'src/server/boundary/browser/launch.ts': {
     kind: 'bare',
     reason: 'loadPlaywrightChromium imports playwright-core / @playwright/test by name',
@@ -214,7 +221,8 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
   },
   'scripts/serve.ts': {
     kind: 'modules',
-    entries: ['src/server.ts', 'src/router.tsx'],
+    dir: 'src',
+    entries: ['server', 'router'],
     reason:
       'imports the build/server bundle vite ssr compiles from the start server entry + router (route tree)',
   },
@@ -245,11 +253,11 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
 /** Exact-file entry, else the longest directory-prefix (`dir/`) entry covering `file`. */
 export function dynamicImportResolution(file: string): DynamicImportResolution | undefined {
   if (Object.hasOwn(DYNAMIC_IMPORT_RESOLUTIONS, file)) return DYNAMIC_IMPORT_RESOLUTIONS[file]
-  let best: string | undefined
-  for (const key of Object.keys(DYNAMIC_IMPORT_RESOLUTIONS)) {
-    if (key.endsWith('/') && file.startsWith(key) && (!best || key.length > best.length)) best = key
+  for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
+    const dir = file.slice(0, i + 1)
+    if (Object.hasOwn(DYNAMIC_IMPORT_RESOLUTIONS, dir)) return DYNAMIC_IMPORT_RESOLUTIONS[dir]
   }
-  return best ? DYNAMIC_IMPORT_RESOLUTIONS[best] : undefined
+  return undefined
 }
 
 /**

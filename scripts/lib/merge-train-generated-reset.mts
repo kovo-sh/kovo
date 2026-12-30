@@ -198,10 +198,11 @@ function fenceReset(
   refused: (reason: string, rejected: readonly string[]) => RowReset,
 ): RowReset {
   const file = join(wt, row.path)
-  let v: FencedRatchetRegen<Exclude<RowToolOutcome, { readonly kind: 'passed' }>>
+  type Refusal = Exclude<RowToolOutcome, { readonly kind: 'passed' }>
+  let v: FencedRatchetRegen<Refusal>
   try {
     // The seed is the ceiling: members' committed keys are in it, so the regen may only prune it.
-    v = fenceRatchetRegen(file, pre, pre, () =>
+    v = fenceRatchetRegen<Refusal>(file, pre, pre, () =>
       runGeneratedJsonCheck(spec(row, c.env), wt, c.env, say),
     )
   } catch (err) {

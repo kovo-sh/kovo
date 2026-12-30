@@ -18,18 +18,11 @@
  * `tests/kernel-clean-twin-fuzzer-tp-precheck.test.ts`.
  */
 import assert from 'node:assert/strict'
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import {
   CLEAN_TWIN_MUTATORS,
@@ -50,11 +43,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { settleFuzzerRun, type FuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
 import { classifySoak } from '../scripts/post-merge-kernel-fp-fuzz.mts'
-import {
-  CORPUS_REL,
-  type CorpusPin,
-  loadAllCorpusSeeds,
-} from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import type { CorpusPin } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { capsuleVerdict } from '../scripts/lib/clean-twin-obligation.mts'
 import { noiseSeedOf } from '../scripts/lib/clean-twin-noise-lane.mts'
 import {
@@ -63,7 +52,8 @@ import {
   persistedPins,
   recordPersisted,
 } from '../scripts/lib/clean-twin-persisted-lane.mts'
-import { smallCorpusFiles } from './helpers/clean-twin-small-corpus.ts'
+import { recordedPin, recordedSeed, SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
+import { corpusDirOf, smallRunEnv } from './helpers/small-fuzz-run.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
@@ -73,7 +63,6 @@ import { runTwinCell } from './helpers/tp-scenarios/twin-cell.ts'
 const REPO = join(import.meta.dirname, '..')
 const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-fuzz-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
-const corpus = loadAllCorpusSeeds()
 
 const CANARY = 'kovo_tc_fuzz_victim_0123456789abcdef'
 type Ex = Record<string, unknown>
@@ -661,30 +650,15 @@ async function cli(...args: string[]): Promise<{ status: number; stdout: string;
   return { status, stdout, stderr }
 }
 
-/**
- * The full entry's `main` over every active twin cell and a small corpus, in a child process. The tree is this checkout
- * by symlink; the two entries and the `clean-twin-*` modules are copies, because the corpus is found from their own URL.
- */
+/** The full entry's `main` over every active twin cell and a small corpus, in a child process. */
 function scenarioRun(t: TestContext, ...args: string[]) {
-  const tree = join(scratch, 'scenario-tree')
-  const lib = join('scripts', 'lib')
-  mkdirSync(join(tree, lib), { recursive: true })
-  for (const dir of ['scripts', lib])
-    for (const name of readdirSync(join(REPO, dir))) {
-      const at = join(dir, name)
-      if (at === lib) continue
-      if (/^(?:kernel-)?clean-twin-/.test(name)) copyFileSync(join(REPO, at), join(tree, at))
-      else symlinkSync(join(REPO, at), join(tree, at))
-    }
-  mkdirSync(join(tree, CORPUS_REL), { recursive: true })
-  for (const file of smallCorpusFiles(corpus)) copyFileSync(join(REPO, file), join(tree, file))
-  for (const dir of ['src', 'node_modules', 'tests/helpers', 'tests/parity/tp-scenarios'])
-    symlinkSync(join(REPO, dir), join(tree, dir))
+  const corpusDir = corpusDirOf(join(scratch, 'corpus'), SMALL_CORPUS)
   // Not the entry itself: run directly it exits 75 on a host that parks heavy work, and this run is a light one.
-  const entry = join(tree, 'run.mts')
+  const entry = join(scratch, 'run.mts')
+  const real = pathToFileURL(join(REPO, 'scripts/kernel-clean-twin-scenario-fuzzer.mts')).href
   writeFileSync(
     entry,
-    `import { main } from './scripts/kernel-clean-twin-scenario-fuzzer.mts'
+    `import { main } from ${JSON.stringify(real)}
 process.exitCode = await main(process.argv.slice(2), {
   stdout: chunk => process.stdout.write(chunk),
   stderr: chunk => process.stderr.write(chunk),
@@ -692,7 +666,11 @@ process.exitCode = await main(process.argv.slice(2), {
 `,
   )
   const { NODE_TEST_CONTEXT: _parent, ...env } = process.env
-  return spawnAsync(t, process.execPath, [entry, ...args], { cwd: REPO, env, signal: t.signal })
+  return spawnAsync(t, process.execPath, [entry, ...args], {
+    cwd: REPO,
+    env: smallRunEnv(env, corpusDir),
+    signal: t.signal,
+  })
 }
 
 describe('kernel-clean-twin-fuzzer CLI main (untouched kernel)', () => {
@@ -808,8 +786,7 @@ describe('persisted replay and the two polarities', () => {
     key: string,
     at: (request: CorpusPin['pin']['request']) => readonly object[],
   ): CorpusPin => {
-    const recorded = corpus.sealerPins.find(p => p.fixture === fixture)
-    assert.ok(recorded, fixture)
+    const recorded = recordedPin(fixture)
     const request = structuredClone(recorded.pin.request)
     const holders = at(request)
     assert.ok(holders.length > 0 && holders.every(o => key in o), `${fixture}: no ${key} to drop`)
@@ -832,8 +809,7 @@ describe('persisted replay and the two polarities', () => {
 
   test('an injected store fault is reported as a drift of its own polarity', () => {
     const injected = [storedOnly, liveOnly]
-    const recorded = corpus.sealerPins.filter(p => injected.some(i => i.fixture === p.fixture))
-    assert.equal(recorded.length, 2)
+    const recorded = injected.map(i => recordedPin(i.fixture))
     assert.deepEqual(persistedPins(recorded).drift, [], 'without the fault neither pin drifts')
     const { capsules, drift, uncapturable } = persistedPins(injected)
     assert.deepEqual([capsules, uncapturable], [2, []])
@@ -846,7 +822,9 @@ describe('persisted replay and the two polarities', () => {
     )
   })
 
-  const seed = corpus.causal[0]!
+  const seed = recordedSeed(
+    'tests/parity/corpus/fn6-k5-causal-effects-spine-fp.json#c26-created-record-tp',
+  )
   const mutator = CLEAN_TWIN_MUTATORS[0]!
   const fuzzOne = (mutated: FuzzSubject) => {
     const recorder = recordPersisted(FULL, capsuleVerdict)

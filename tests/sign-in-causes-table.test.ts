@@ -285,6 +285,18 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /^Nobody asked for a mail\.$/,
     advice: [/^Kovo sent no form that asks for a mail, .*--login-url/, REMOVE],
   },
+  button_off: {
+    seen: {
+      step: 'identifier',
+      stop: { kind: 'button_off', message: 'Its button "Go" stayed switched off.' },
+      blockedRequests: [SCRIPT],
+      // An answer to the address says nothing of a form that was never sent.
+      errorResponses: [refusal()],
+    },
+    code: 'AUTH_FAILED',
+    message: /Its button "Go" stayed switched off\./,
+    advice: [/^The page asks for scripts from cdn\.example\.test,/, 'kovo lab boot --json'],
+  },
   unexplained: {
     seen: { step: 'password', stop: { kind: 'browser_error', message: 'Timeout' } },
     code: 'AUTH_FAILED',

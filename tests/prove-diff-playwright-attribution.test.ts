@@ -358,7 +358,15 @@ describe('a differential: multi-write ambiguity fails closed', () => {
         control: control(tap),
         probe: async () => {
           const inOpener = AsyncLocalStorage.snapshot()
-          await chromium(async () => inOpener(() => tap.onUnrecorded()))
+          await chromium(async () =>
+            inOpener(() =>
+              tap.onUnrecorded({
+                url: new URL('/notes/9', 'http://127.0.0.1:9'),
+                headers: H({}),
+                body: { kind: 'none' },
+              }),
+            ),
+          )
           await openLease(tap, 'outsider').hop({ path: '/notes/9' })
         },
       }),

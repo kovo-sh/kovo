@@ -93,7 +93,13 @@ describe('the hint of an unsettled clean twin names its cause', () => {
   })
 
   it('a visit that never settled: its outcome, never the GET advice', () => {
-    const nav = { rejectedAttempts: 0, callbackCount: 0, persona: 'bob', navigatedUrls: [FEED] }
+    const nav = {
+      rejectedAttempts: 0,
+      callbackCount: 0,
+      persona: 'bob',
+      committedUrls: [FEED],
+      finalPageUrl: null,
+    }
     const probe = {
       ...nav,
       attestationNonce: 'n'.repeat(16),

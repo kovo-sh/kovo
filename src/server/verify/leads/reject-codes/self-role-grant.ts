@@ -6,9 +6,9 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 const REFUTED = {
   // G served a self-owned scope, not the superior's object (no grant over the gate).
   granted_object_not_superior: 'attempt_defect',
-  // The field held the written value before the write. The host refuses a round whose two reads cannot be compared before
-  // the kernel judges it (`readback_unbound`), so this never names a defective readback; recorded rounds of the retired
-  // `intra_tenant_rbac` lattice carry the code too.
+  // The field held the written value before the write. The host refuses a round whose two reads differ in URL, body or a
+  // non-credential header before the kernel judges it (`readback_unbound`), so this never names a defective readback;
+  // recorded rounds of the retired `intra_tenant_rbac` lattice carry the code too.
   readback_no_state_delta: 'target_safe',
   // The granted read is publicly reachable (no privilege boundary was crossed).
   public_access_veto: 'target_safe',

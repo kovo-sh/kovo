@@ -197,7 +197,7 @@ function userFetch(
 ): Promise<unknown> {
   if (isPageRequestReplayInput(url)) {
     const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
-    const replay = { ...deps.pages.replayRequest(url, init), redirect }
+    const replay = { ...deps.pages.replayRequest(persona, url, init), redirect }
     return deps.http(persona, normalizeFetchInit(replay, userFetchMisuse))
   }
   if (init === undefined) return deps.http(persona, url)

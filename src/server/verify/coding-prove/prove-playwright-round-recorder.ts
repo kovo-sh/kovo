@@ -13,6 +13,10 @@
  * `kovo.diff` phase it fails that phase closed (an unrecorded write may have reached the wire), as does an admitted hop
  * the broker never answered (`onUnrecorded`).
  *
+ * A hop that gets no exchange may still have planted a sink nonce, so its request bytes are read for one: a hop known to
+ * be uncommittable before it is sent (`beforeSend`), one the broker never answered, and a passive static resource. Any
+ * that may carry a nonce is a breach on the round's nonce ledger, which withholds a stored `browser_exec` verdict.
+ *
  * `kovo.diff` jar forks: a page opened in a `control` / `probe` phase rides the broker's fork of the round jar
  * (`jarFork`: `sessionGroupRole` + `forkFromRound`), cloned from the round jar on first use, so its `Set-Cookie` rotations
  * reach neither a sibling phase nor the round; every other page rides the round jar itself.
@@ -38,6 +42,7 @@ import type {
   LiveRoundJarFork,
   LiveRoundPendingHop,
   LiveRoundTap,
+  LiveUncommittedHop,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -54,7 +59,13 @@ import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
-import { extractHandles, tryParseJson } from './prove-handle-subst.ts'
+import {
+  extractHandles,
+  nonceHandlesIn,
+  settlePageReleases,
+  tryParseJson,
+  type NonceBreach,
+} from './prove-handle-subst.ts'
 import {
   exchangeCredentialFingerprintOf,
   personaInfoOf,
@@ -159,6 +170,28 @@ function pausedWriteSweepOf(core: ProveHostCore, state: RoundState): BrowserExec
   return { ...sweep, budget: { remainingMs } }
 }
 
+/** Counter prefix: a page put (or may have put) a sink nonce on the wire outside the round's exchanges (`.<reason>`). */
+const NONCE_BREACH = 'coding_prove.browser_exec.nonce_breach'
+
+function noteBreaches(
+  core: ProveHostCore,
+  state: RoundState,
+  handles: readonly string[],
+  reason: NonceBreach['reason'],
+): void {
+  for (const handle of handles) {
+    state.nonceEgress.breaches.push({ handle, reason })
+    core.onCounter?.(`${NONCE_BREACH}.${reason}`)
+  }
+}
+
+/** A page hop with no round exchange: a breach when its request bytes may carry a sink nonce, else nothing. */
+function noteUncommittedHop(core: ProveHostCore, state: RoundState, hop: LiveUncommittedHop): void {
+  const { url, headers, body } = hop
+  const planes = [url.href, ...Object.values(headers), ...(body.kind === 'none' ? [] : [body.text])]
+  noteBreaches(core, state, nonceHandlesIn(state, planes), 'uncommitted_hop_carried_nonce')
+}
+
 /** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
 async function beforeProbePageHop(
   core: ProveHostCore,
@@ -171,6 +204,10 @@ async function beforeProbePageHop(
   await admitPageHop(state, () =>
     assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
   )
+  const query = losslessQueryOf(hop.url)
+  // The ledger never commits such a hop.
+  const uncommittable = query === null || hop.body.kind === 'bytes'
+  if (uncommittable) noteUncommittedHop(core, state, hop)
   // A safe read brokers no arm.
   if (isReplaySafeReadMethod(hop.method)) return
   const inherit: HopDialSource = { kind: 'inherit', dial }
@@ -185,9 +222,8 @@ async function beforeProbePageHop(
     dial,
   }
   await acquireSurfaceCsrfPreWindow(core, state, surface)
-  const query = losslessQueryOf(hop.url)
-  // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
-  if (query === null || hop.body.kind === 'bytes') return
+  // An uncommitted hop fails its phase closed; it is never a probe (no arms are brokered for it).
+  if (uncommittable) return
   const signal = effectiveRoundSignal(state.signal)
   const body = hop.body.kind === 'text' ? hop.body.text : undefined
   const { usedHandles } = maskedRequestOf(state, hop, body)
@@ -236,8 +272,17 @@ export function openPlaywrightRoundRecorder(
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
     beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, page, hop),
-    onUnrecorded: () => {
+    onStaticHop: (hop: LiveUncommittedHop) => noteUncommittedHop(core, state, hop),
+    onExposedSocketFrame: (nonces: readonly string[]) =>
+      noteBreaches(
+        core,
+        state,
+        state.browserExecNonces.filter(m => nonces.includes(m.nonce)).map(m => m.handle),
+        'unrecorded_nonce_release',
+      ),
+    onUnrecorded: (hop: LiveUncommittedHop) => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
+      noteUncommittedHop(core, state, hop)
       noteDiffArmUnrecordedPageHop()
     },
     commit: (hop: LiveRoundHop) => {
@@ -306,6 +351,7 @@ export function openPlaywrightRoundRecorder(
           usedHandles: [...usedHandles],
         }),
       })
+      settlePageReleases(state, persona, usedHandles, recorded.exchangeId)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)

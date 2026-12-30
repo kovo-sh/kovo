@@ -27,7 +27,8 @@ import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { enrolDiffArmCrossSitePage } from './prove-diff.ts'
 import { countPrimitiveCall, type ChoreographyDeps } from './prove-exchange-scope.ts'
 import type { RoundCrossSitePort } from './prove-host-port-seams.ts'
-import { pageIoOf } from './prove-playwright-page-io.ts'
+import type { NonceRecipient } from './prove-handle-subst.ts'
+import { openPageIoRound, pageIoOf, type PageIoDeps } from './prove-playwright-page-io.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import {
   crossSiteActionCustody,
@@ -80,7 +81,7 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly allowedOrigins: readonly string[]
   /** Whether `id` is a known persona id of this round (excluding `'anonymous'`). */
   readonly hasPersona: (id: string) => boolean
-  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText'>
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'resolveMatcher'>
   readonly mask: (text: string) => string
   readonly secrets: SecretPlaceholderCustody
   readonly signal: AbortSignal
@@ -100,13 +101,16 @@ const misuse = (
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) && !isRegExp(v)
 
+/** Whatever a cross-site origin serves or its pages receive is out of every persona's hands. */
+const CROSS_SITE_PAGE: NonceRecipient = Object.freeze({ kind: 'cross_site_page' })
+
 function resolveCrossSiteText(
   raw: string,
   what: string,
   deps: Pick<KovoCrossSiteDeps, 'custody' | 'secrets'>,
 ): string {
   assertNoForgedMintHandle(raw, what)
-  const resolved = deps.custody.resolveText(raw)
+  const resolved = deps.custody.resolveText(raw, CROSS_SITE_PAGE)
   if (resolved.includes(REDACTED_MARKER))
     throw misuse(
       `${what} carries a host-redacted secret: a cross-site page never holds victim tokens`,
@@ -183,7 +187,8 @@ function normalizeRoutes(
   for (const [pathKey, entry] of Object.entries(raw)) {
     if (!pathKey.startsWith('/') || pathKey.includes('?') || pathKey.includes('#'))
       throw misuse(`route key "${pathKey}" must be a pathname starting with "/" (no query or hash)`)
-    map.set(pathKey, normalizeRouteEntry(pathKey, entry, deps))
+    const path = resolveCrossSiteText(pathKey, `route key ${pathKey}`, deps)
+    map.set(path, normalizeRouteEntry(pathKey, entry, deps))
   }
   return map
 }
@@ -304,7 +309,8 @@ export function kovoCrossSiteApi(
       })
       if (opened.kind === 'unavailable') throw new Error(`cross_site_unavailable: ${opened.reason}`)
 
-      const io = pageIoOf({
+      const round = openPageIoRound()
+      const pageDeps: PageIoDeps = {
         custody: deps.custody,
         mask: deps.mask,
         secrets: deps.secrets,
@@ -314,7 +320,8 @@ export function kovoCrossSiteApi(
         callScript: deps.callScript,
         emitCounter: deps.emitCounter,
         liveEntry: (_persona, _custody, op) => op(),
-      })
+      }
+      const io = pageIoOf(pageDeps, round, CROSS_SITE_PAGE)
 
       let servedRoutes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
       const serve = (routes: ReadonlyMap<string, CrossSiteServedRoute>): void => {
@@ -331,7 +338,9 @@ export function kovoCrossSiteApi(
       ): Promise<boolean> => {
         if (matcher === undefined) return true
         if (typeof matcher === 'string') {
-          const needle = resolveCrossSiteText(matcher, 'waitForRequest matcher', deps)
+          // `req` is the masked view, so the script's own handle spelling is what it holds.
+          const needle = matcher
+          assertNoForgedMintHandle(needle, 'waitForRequest matcher')
           return req.path === needle || req.url === needle || req.url.includes(needle)
         }
         if (isRegExp(matcher)) return matcher.test(req.url)
@@ -354,7 +363,7 @@ export function kovoCrossSiteApi(
         try {
           await opened.close()
         } finally {
-          io.dispose()
+          round.dispose()
         }
       }
       // Register-close-before-await: the round owns the origin's closer BEFORE the script's routes function runs, so a

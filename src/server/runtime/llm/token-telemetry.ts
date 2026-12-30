@@ -98,6 +98,12 @@ export interface ProviderUsageTelemetryInput {
   http429?: number | boolean
   /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
   retryWaitMs?: number
+  /** Ms the attempt queued for its profile's AIMD permit; on the attempt's first record only. */
+  permitWaitMs?: number
+  /** The governor's in-flight limit when the attempt asked for its permit. */
+  governorLimit?: number
+  /** Calls already queued on that governor when the attempt asked. */
+  governorQueued?: number
   /** Innermost error `code` under a failed attempt's `cause` chain (`ECONNRESET`, `UND_ERR_SOCKET`). */
   errorCauseCode?: string
   /** Longest event-loop delay of this process during a failed attempt (ms); absent when never sampled. */

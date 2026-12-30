@@ -2,7 +2,8 @@
  * The Docker lane of a landing (`run_docker_fidelity`, whose one definition is in merge-stream.sh) for a script that is
  * not merge-stream.sh: the landing check (merge-batch-landing.mts), the pre-enqueue check
  * (pre-enqueue-docker-suites.mts) and the enqueue's ticket fact (`landingNeedsDocker`, merge-train-git-facts.mts).
- * Both checks keep what a lane without a pass printed in one file of the merge logs (`keepLaneLog`).
+ * Both checks keep what a lane without a pass printed in one file of the merge logs (`keepLaneLog`), and read the lines of
+ * the pool runner (merge-docker-suite.mts) through the names here.
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -19,6 +20,18 @@ import {
 import { mergeLogFileName } from './merge-log-clock.mts'
 
 const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-stream.sh')
+
+/** Starts the pool runner's one line about a failed suite's second worker (`_SKIPPED`: there was none). */
+export const DOCKER_SUITE_RETRY_TAG = '[docker-suite] DOCKER_SUITE_CROSS_HOST_RETRY'
+
+/** `DOCKER_FAILED_SUITE <file>`: a suite whose failure stands, in the pre-enqueue check's failure text. */
+export const DOCKER_FAILED_SUITE = 'DOCKER_FAILED_SUITE '
+
+const RUNNER_FAILURE_RE = /^merge-docker-suite: (\S+ failed: .*)$/gm
+
+/** `<suite> failed: on <workers>: <cause>` of each suite whose failure on the pool stands, secrets masked. */
+export const poolSuiteFailures = (printed: string): readonly string[] =>
+  [...printed.matchAll(RUNNER_FAILURE_RE)].map(m => redact(m[1]!))
 
 /** Loads the function from `$ms` (the trusted merge-stream.sh beside the caller, never the tree under test); exit 3 = broken. */
 export const LOAD_DOCKER_LANE_SH = `SCRIPT_DIR="$(cd "$(dirname "$ms")" && pwd)" || { echo "BROKEN cannot resolve the dir of $ms"; exit 3; }

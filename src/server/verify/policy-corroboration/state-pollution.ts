@@ -43,6 +43,7 @@ import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-ca
 import { factScopeOf } from './verdict-facts-shared.ts'
 import { claimReferencedIds, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
 
+export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
 
 /**
@@ -280,16 +281,23 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
 /**
+ * Whether the claim asks who may do what. One that does not (an outbound callback, an injected command, a script stored for
+ * another browser) is never polluted by a change of authority, sealed in the capsule or flipped across the run.
+ */
+const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
+  factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
+
+/**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
- * A claim that is no access-control question (an outbound callback, an injected command) never rests on who may do what,
- * so no change of authority pollutes it; a change of the round's own state still does.
+ * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
+ * pollutes any claim.
  */
 function capsulePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  const restsOnAuthority = factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
+  const restsOnAuthority = restsOnAuthorityOf(snapshot)
   const everyCited = citedFactsOf(snapshot)
   const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)
   // The change the kernel names is the claimed act itself: it never explains its own effect.
@@ -395,8 +403,8 @@ function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): Po
 }
 
 /**
- * THE pollution of one witness, or `null`. It answers for itself first, then to the run flip that reaches its probe or a
- * credited peer denial.
+ * THE pollution of one witness, or `null`. It answers for itself first, then, if its claim rests on authority, to the run
+ * flip that reaches its probe or a credited peer denial.
  */
 export function statePollutionOf(
   snapshot: KernelInputSnapshotV1,
@@ -404,7 +412,7 @@ export function statePollutionOf(
 ): PollutionFact | null {
   if (run.pollution === 'set_aside') return null
   const own = capsulePollutionOf(snapshot, run)
-  if (own !== null) return own
+  if (own !== null || !restsOnAuthorityOf(snapshot)) return own
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   return probe === undefined
     ? null

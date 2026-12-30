@@ -6,6 +6,7 @@ import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { HANDLE_RE, PRIVILEGES } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { outsideFetch } from './outside-request.mjs'
+import { sameAdd } from './persona-add-again.mjs'
 import { usage } from './persona-context.mjs'
 import { checkPrintable, checkVerifyPath } from './persona-verify-request.mjs'
 import { kovoCommand, userKovoCommand, userShellQuote } from './user-command.mjs'
@@ -43,17 +44,6 @@ export const PROCESS_IO = {
       ? readHiddenLine({ input: process.stdin, output: process.stderr, prompt: label, maxBytes: SECRET_PROMPT_BYTES })
       : Promise.resolve({ kind: 'no_tty' }),
   fetch: outsideFetch,
-}
-
-/** The arguments of the same `persona add`, without a secret source. @param {Record<string, any>} flags @returns {string[]} */
-export function sameAdd(flags, project) {
-  const args = ['persona', 'add', '--project', project.projectId]
-  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
-    'verify-path']) {
-    if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
-  }
-  for (const origin of flags.origin ?? []) args.push('--origin', origin)
-  return args
 }
 
 /** The same `persona add` once more, for an account in Clerk that could not be reached. The secret itself is never in it. */

@@ -25,9 +25,11 @@
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { DEAD_SHELL_REASONS } from '../../src/server/engine/coding-swarm/shell-health.ts'
-import { DB_PLANT_SKIPPED_TOKEN } from '../../src/server/runtime/lab/lab-db-plant-startup.ts'
-import { WORKER_SANDBOX_STARTUP_CODES } from '../../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
+import {
+  DB_PLANT_SKIPPED_TOKEN,
+  DEAD_SHELL_REASONS,
+  WORKER_SANDBOX_STARTUP_CODES,
+} from '../../src/shared/infra-error-tokens.ts'
 
 const INFRA_ERROR_CLASSES = Object.freeze([
   'browserLaunchUnavailable',

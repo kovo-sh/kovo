@@ -11,6 +11,7 @@ import { peekJob } from './background-job.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { appFiles, filesHash } from './lab-app-files.mjs'
 import { readyServices } from './lab-boot.mjs'
+import { withoutForgottenUsers } from './lab-clerk-events.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
@@ -53,8 +54,9 @@ export function recordStanding(home, repo, madeOf, result) {
   const project = labProjectName(repo)
   const { buildHosts } = result
   const hosts = buildHosts.kind === 'learned' ? JSON.stringify(buildHosts.hosts) : madeOf.buildHosts
+  const kept = { ...result, warnings: withoutForgottenUsers(result.warnings) }
   /** @type {Standing} */
-  const standing = { madeOf: { ...madeOf, buildHosts: hosts }, entry: entryNow(home, project), result }
+  const standing = { madeOf: { ...madeOf, buildHosts: hosts }, entry: entryNow(home, project), result: kept }
   writeFileDurable(standingFile(home, project), `${JSON.stringify(standing)}\n`, 0o600)
 }
 

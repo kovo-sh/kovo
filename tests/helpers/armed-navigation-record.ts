@@ -111,7 +111,7 @@ export async function sweptNavigation(
     armedState(nonce),
     {
       ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation },
-      ...{ attestationNonce: nonce, navigatedUrls: [url, finalUrl], priorExchangeCount: 0 },
+      ...{ attestationNonce: nonce, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     },
     role,
   )
