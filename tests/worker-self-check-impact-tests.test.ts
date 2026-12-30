@@ -228,6 +228,7 @@ test('a failing shard drains the queue: its in-flight sibling finishes (never ca
       shards: [shard(1, 'tests/a.test.ts'), shard(2, 'tests/b.test.ts')],
       batches: [['tests/c.test.ts'], ['tests/d.test.ts']],
       late: null,
+      primary: null,
       dir,
       signal: new AbortController().signal,
       deliver,

@@ -247,6 +247,7 @@ for (const ok of [false, true])
       ],
       batches: [[TAIL]],
       late: null,
+      primary: null,
       dir,
       signal: new AbortController().signal,
       deliver: failNow,

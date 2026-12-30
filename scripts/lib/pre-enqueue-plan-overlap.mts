@@ -16,8 +16,13 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pipedChildExit } from './exit-settled-spawn.mts'
 import { parseShardTestList } from './gate-batch-dispatch.mts'
-import { type ChildExit, exitStatus } from './merge-infra-verdict.mts'
-import { gateFailureArgs, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
+import type { SentGateFailures } from './gate-failure-history.mts'
+import { assertNever, type ChildExit, exitStatus } from './merge-infra-verdict.mts'
+import {
+  gateFailureArgs,
+  gateFailureShellArgs,
+  type GateFailureSource,
+} from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 
 export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
@@ -34,6 +39,29 @@ export interface ShardPlan {
 export interface PlanLine {
   readonly plan: ShardPlan | null
   readonly planMs: number
+}
+
+/** What one remote run of the fanout does: shard 1's plan + checks overlap, one half of it, or a test-only shard. */
+export type TreeRole =
+  | { readonly kind: 'plan' | 'plan-checks' | 'checks' }
+  | { readonly kind: 'tests'; readonly files: readonly string[]; readonly stream: string | null }
+
+/** The node command of `role`; a test shard's is `treeTestsCmd` (tests-only-gate.mts). */
+export function treeCommand(
+  req: { readonly main: string; readonly tip: string; readonly gateFailures: SentGateFailures },
+  role: Exclude<TreeRole, { readonly kind: 'tests' }>,
+): string {
+  const range = `--main ${req.main} --tip ${req.tip}`
+  switch (role.kind) {
+    case 'plan':
+      return `node ${PLAN_SCRIPT} ${range}${gateFailureShellArgs(req.gateFailures)}`
+    case 'plan-checks':
+      return `node ${PLAN_SCRIPT} ${range} --checks${gateFailureShellArgs(req.gateFailures)}`
+    case 'checks':
+      return `node ${TREE_SCRIPT} tree ${range} --checks-only`
+    default:
+      return assertNever(role.kind)
+  }
 }
 
 export const formatPlanLine = (line: PlanLine): string => `${PLAN_MARKER}${JSON.stringify(line)}`
