@@ -33,10 +33,7 @@
  */
 import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
 import { HostQuarantinedError } from './origin-budget-breaker.ts'
-import {
-  originRecoveryGates,
-  type OriginRecoveryPhase,
-} from './run-keyed-feed.ts'
+import { originRecoveryGates, type OriginRecoveryPhase } from './run-keyed-feed.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'

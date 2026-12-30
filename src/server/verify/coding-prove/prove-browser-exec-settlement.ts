@@ -432,11 +432,16 @@ function sealBrowserExecNavigations(
   }
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
   const reasonFacts = (reason: string) =>
-    kernelReasonFacts(reason, probe, () => ({
-      exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
-      alsoRendered,
-      scrub: text => scrubMintedSecretsFromBody(text, state),
-    }), () => round.ledger.find(r => r.exchangeId === twinNav?.frameLoad))
+    kernelReasonFacts(
+      reason,
+      probe,
+      () => ({
+        exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
+        alsoRendered,
+        scrub: text => scrubMintedSecretsFromBody(text, state),
+      }),
+      () => round.ledger.find(r => r.exchangeId === twinNav?.frameLoad),
+    )
   const twinFired = cleanTwinFiredGapOf(round)
   const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming

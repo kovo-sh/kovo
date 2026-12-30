@@ -14,7 +14,10 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import { LiveNavFailure, rootNavAttemptEventOf } from '../src/server/boundary/browser/live-nav-failure.ts'
+import {
+  LiveNavFailure,
+  rootNavAttemptEventOf,
+} from '../src/server/boundary/browser/live-nav-failure.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
@@ -30,19 +33,15 @@ import {
 import type { Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { brokerFailureDetailOf } from '../src/server/boundary/transport/broker-denial.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeHopRound } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { kernelReasonFacts } from '../src/server/verify/coding-prove/prove-browser-exec-reason-facts.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -70,7 +69,11 @@ async function restartingTarget(t: TestContext) {
 }
 
 /** The real prove host over the seam's round custody, the real broker and real Chromium; `null` without Chromium. */
-async function proveHostOn(t: TestContext, origin: string) {
+async function proveHostOn(
+  t: TestContext,
+  origin: string,
+  onCircuitOpen: () => void = () => undefined,
+) {
   try {
     const options = buildPlaywrightChromiumLaunchOptions({ env: process.env })
     await (await launchPlaywrightChromium<{ close(): Promise<void> }>(options)).close()
@@ -88,16 +91,15 @@ async function proveHostOn(t: TestContext, origin: string) {
   })
   const grant = {
     ...makeLabGrant(origin, { tier: 3 }),
+    audit: (outcome: string) => outcome === 'circuit_open' && onCircuitOpen(),
     scopePolicy: { mode: 'staging_isolated', targetOrigins: [origin], runId },
   } as unknown as Grant
   const browser = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
   const custody = createSeamRoundCustody(
-    {
+    createTestSeamBridgeState(
       runId,
-      seam: { v9ProveRoundBroker: { workerId: 'w1', broker }, browser } as unknown as V9Option7ExecutionSeam,
-      counters: new Map(),
-      bump: () => undefined,
-    },
+      createTestExecutionSeam({ v9ProveRoundBroker: { workerId: 'w1', broker }, browser }),
+    ),
     async () => assert.fail('the script sends no user.fetch'),
   )
   return createCodingProveHost({
@@ -119,11 +121,14 @@ const gotoLogin = (options: string) => `
 describe('a prove round page on an origin that is briefly down', () => {
   test('page.goto waits the outage out and loads the page once', async t => {
     const target = await restartingTarget(t)
-    const host = await proveHostOn(t, target.origin)
+    let outages = 0
+    const host = await proveHostOn(t, target.origin, () => {
+      // Back up only once the page has met the outage.
+      if (outages++ === 0) void target.start()
+    })
     if (host === null) return
-    const proof = host.runProofScript({ oracle: 'xss_stored', script: gotoLogin('{}') })
-    setTimeout(() => void target.start(), 700)
-    const out = await proof
+    const out = await host.runProofScript({ oracle: 'xss_stored', script: gotoLogin('{}') })
+    assert.equal(outages, 1)
     assert.match(out.hint ?? '', /login answered 200/, JSON.stringify(out))
     assert.equal(target.wire.filter(line => line === 'GET /login').length, 1)
   })
@@ -142,7 +147,12 @@ describe('a prove round page on an origin that is briefly down', () => {
 
 const APP = 'http://127.0.0.1:9'
 const socketError = (code: string) => Object.assign(new Error(`socket ${code}`), { code })
-const OK: RawHttpResponse = { status: 200, headers: { 'content-type': 'text/html' }, body: 'ok', bodyBytes: 2 }
+const OK: RawHttpResponse = {
+  status: 200,
+  headers: { 'content-type': 'text/html' },
+  body: 'ok',
+  bodyBytes: 2,
+}
 
 /** One page hop through the real WireTap and broker, over a wire that answers each dial from `script` in turn. */
 async function tapHop(
@@ -235,20 +245,16 @@ const routeOpen = () => new BrokerCircuitOpen(APP, 'route tripped', 'unsent', 'r
 
 describe('a failure keeps its concrete cause', () => {
   test('BROKER_CIRCUIT_OPEN names the scope and route it covers', async () => {
-    const st: SeamBridgeState = {
-      runId: 'run-circuit-scope',
-      seam: {
-        hostRuntime: liveHostRuntime,
-        v9Transport: async () => {
-          throw routeOpen()
-        },
-      } as unknown as V9Option7ExecutionSeam,
-      counters: new Map(),
-      refusals: new Map(),
-      visited: new Set(),
-      bump: () => undefined,
-    }
-    const { send } = createSeamSend(st, new Set(), () => undefined, st.seam.v9Transport!)
+    const seam = createTestExecutionSeam()
+    const st = createTestSeamBridgeState('run-circuit-scope', seam)
+    const { send } = createSeamSend(
+      st,
+      new Set(),
+      () => undefined,
+      async () => {
+        throw routeOpen()
+      },
+    )
     await assert.rejects(
       send('anonymous', {
         method: 'GET',

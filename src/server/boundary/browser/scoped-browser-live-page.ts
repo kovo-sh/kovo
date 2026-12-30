@@ -674,11 +674,17 @@ export async function openIsolatedLivePage(
             signal.throwIfAborted()
             witness.noteScriptNavigation()
           }
-          return respond(await latch.run(() => navFailure.run(target.href, () => page.goto(target.href, options))))
+          return respond(
+            await latch.run(() =>
+              navFailure.run(target.href, () => page.goto(target.href, options)),
+            ),
+          )
         },
         reload: async options => {
           if (root) witness.noteScriptNavigation()
-          return respond(await latch.run(() => navFailure.run(page.url(), () => page.reload(options))))
+          return respond(
+            await latch.run(() => navFailure.run(page.url(), () => page.reload(options))),
+          )
         },
         url: () => scrub(page.url()),
         content: async () => scrub(await latch.run(() => page.content())),

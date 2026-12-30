@@ -210,7 +210,13 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
   // `BrokerThrottled` fact (`code: 'BROKER_THROTTLED'`, `retryAfterMs`) so callers wait out the cooldown.
   if (err instanceof BrokerThrottled) return null
   if (err instanceof BrokerCircuitOpen)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err, circuitScopeText(err))
+    return new SeamBrokerRefusal(
+      'BROKER_CIRCUIT_OPEN',
+      origin,
+      err.reason,
+      err,
+      circuitScopeText(err),
+    )
   if (err instanceof HostQuarantinedError)
     return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err, 'scope=origin')
   if (isBrokerDenied(err))
