@@ -104,7 +104,12 @@ import {
   acquireSurfaceCsrfPreWindow,
   anonControlJarOf,
 } from './choreography/csrf-surface-custody.ts'
-import { custodyMintsOf, hopVaultAtomOf, type RoundState } from './prove-round-state.ts'
+import {
+  custodyMintsOf,
+  hopVaultAtomOf,
+  type RoundState,
+  temporalSubsetBaselineOf,
+} from './prove-round-state.ts'
 import { execMintsWireOf } from './prove-exec-mints.ts'
 import { hopRetryAfterPolicyOf, retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
@@ -179,6 +184,8 @@ export async function dispatchPreparedExchange(
   }
   const recorded = recordPreparedExchange(core, state, prepared, sent)
   await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
+  const subset = temporalSubsetBaselineOf(state, prepared, recorded)
+  if (subset !== null) await dispatchPreparedExchange(core, state, subset)
   return recorded
 }
 
