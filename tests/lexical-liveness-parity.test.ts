@@ -113,7 +113,10 @@ describe('LEXICAL_SPAN_LIVENESS goldens', () => {
     assert.equal(live('src/a.ts', "authorize(\n  user,\n  'project:delete'\n)"), '1110')
     assert.equal(live('src/a.ts', "authorize(\n  user, // who\n  'project:delete'\n)"), '1110')
     assert.equal(live('src/a.ts', "const action =\n  'project:delete';"), '11')
-    assert.equal(live('src/a.ts', "'use strict'\nfunction f() {\n  'use strict';\n  g()\n}"), '01010')
+    assert.equal(
+      live('src/a.ts', "'use strict'\nfunction f() {\n  'use strict';\n  g()\n}"),
+      '01010',
+    )
     const py = `def f(user):\n    "Only owners may call this."\n    return 1\n'One line.'\n"""Block."""`
     assert.equal(live('app/a.py', py), '10100')
   })
