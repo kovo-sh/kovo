@@ -11,6 +11,7 @@ import type {
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import type { StoredStep } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type { KisConservationTwin } from './kis-conservation-capsule.ts'
@@ -59,6 +60,7 @@ export type KisRawPlane = 'round' | 'run_wide'
 export type KisArm =
   | { readonly kind: 'fact'; readonly arm: KisFact }
   | { readonly kind: 'raw'; readonly plane: KisRawPlane; readonly arm: RawFactExchangeInput }
+  | { readonly kind: 'enrollment'; readonly arm: EnrollmentArm }
   | { readonly kind: 'wire'; readonly arm: KisWireExchange }
   | { readonly kind: 'query_diff'; readonly sender: ArmSender; readonly arm: QueryDiffExchange }
 
@@ -66,6 +68,7 @@ export type KisArm =
 export interface KisArmMap {
   readonly fact: (f: KisFact) => KisFact
   readonly raw: <E extends RawFactExchangeInput>(e: E, plane: KisRawPlane) => E
+  readonly enrollment: (e: EnrollmentArm) => EnrollmentArm
   readonly wire: (e: KisWireExchange) => KisWireExchange
   readonly queryDiff: (e: QueryDiffExchange, sender: ArmSender) => QueryDiffExchange
 }
@@ -109,9 +112,7 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
       ...c,
       input: {
         ...c.input,
-        transcript: c.input.transcript.map(
-          e => m.raw(e as unknown as RawFactExchangeInput, 'round') as unknown as typeof e,
-        ),
+        transcript: c.input.transcript.map(m.enrollment),
       },
     }
   if (c.family === 'same_tenant_refused_then_done') {
@@ -205,6 +206,7 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
   mapKisArms(s, {
     fact: arm => (out.push({ kind: 'fact', arm }), arm),
     raw: (arm, plane) => (out.push({ kind: 'raw', plane, arm }), arm),
+    enrollment: arm => (out.push({ kind: 'enrollment', arm }), arm),
     wire: arm => (out.push({ kind: 'wire', arm }), arm),
     queryDiff: (arm, sender) => (out.push({ kind: 'query_diff', sender, arm }), arm),
   })

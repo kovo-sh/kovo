@@ -441,12 +441,13 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     const { head, facts } = split(workerPrompt(kind))
     const other = split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', kind))
     assert.notEqual(other.facts, facts, kind)
-    assert.deepEqual(other.facts.split('\n').slice(-3), [
-        'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
-        'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
-        'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
-          'kovo.users.anon.loginAs({ label, steps }).',
-      ])
+    assert.deepEqual(other.facts.split('\n').slice(-4), [
+      'Unavailable this run (kernel): cross_tenant_read',
+      'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+      'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
+      'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
+        'kovo.users.anon.loginAs({ label, steps }).',
+    ])
     assert.equal(other.head, head, kind)
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)

@@ -251,41 +251,48 @@ function mintMissing(
   }
 }
 
+type SettlementCapabilityCheck = (m: RunCapabilityManifest) => CapabilityMissingKey | null
+const readsRecordedOnly: SettlementCapabilityCheck = () => null
+const requiresBrowser: SettlementCapabilityCheck = m => {
+  switch (m.browser) {
+    case 'bound':
+      return null
+    case 'unavailable':
+      return 'browser'
+    default:
+      return unreachable(m.browser, 'CapabilityBrowserKind')
+  }
+}
+
+/** Exhaustive capability check per route settlement kind (a new kind without an entry is a compile error). */
+const SETTLEMENT_MISSING: Readonly<Record<CapabilitySettlementKind, SettlementCapabilityCheck>> = {
+  tenancy: readsRecordedOnly,
+  intra_tenant_rbac: readsRecordedOnly,
+  query_differential: readsRecordedOnly,
+  compute_expr: readsRecordedOnly,
+  file_boundary: readsRecordedOnly,
+  auth_state_machine: readsRecordedOnly,
+  header_contract: readsRecordedOnly,
+  missing_authentication: readsRecordedOnly,
+  signed_url_upload_policy: readsRecordedOnly,
+  egress_exfil: readsRecordedOnly,
+  protocol_state: readsRecordedOnly,
+  timing_dose: readsRecordedOnly,
+  blind_exec_sentinel: readsRecordedOnly,
+  browser_exec: requiresBrowser,
+  field_scope_rls: readsRecordedOnly,
+  cross_account_enrollment: readsRecordedOnly,
+  terminal: readsRecordedOnly,
+}
+
 /** The host capability a route settlement drives (`null`: the settlement reads recorded exchanges only). */
 function settlementMissing(
   kind: CapabilitySettlementKind,
   m: RunCapabilityManifest,
 ): CapabilityMissingKey | null {
-  switch (kind) {
-    case 'browser_exec':
-      switch (m.browser) {
-        case 'bound':
-          return null
-        case 'unavailable':
-          return 'browser'
-        default:
-          return unreachable(m.browser, 'CapabilityBrowserKind')
-      }
-    case 'tenancy':
-    case 'intra_tenant_rbac':
-    case 'query_differential':
-    case 'compute_expr':
-    case 'file_boundary':
-    case 'auth_state_machine':
-    case 'header_contract':
-    case 'missing_authentication':
-    case 'signed_url_upload_policy':
-    case 'egress_exfil':
-    case 'protocol_state':
-    case 'timing_dose':
-    case 'blind_exec_sentinel':
-    case 'field_scope_rls':
-    case 'cross_account_enrollment':
-    case 'terminal':
-      return null
-    default:
-      return unreachable(kind, 'ProveSettlementKind')
-  }
+  if (!Object.hasOwn(SETTLEMENT_MISSING, kind))
+    throw new Error(`ProveSettlementKind: ${String(kind)}`)
+  return SETTLEMENT_MISSING[kind](m)
 }
 
 /** A v8 family's preamble pairing (`compileRegistry` binds the same `V8_PERSONAS[family] ?? 'any'`). */

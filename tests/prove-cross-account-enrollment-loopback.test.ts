@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
-import { extractWireLeafSet } from '../src/server/kernel/wire-leaves.ts'
-import { isMaskedWireValue } from '../src/server/kernel/support/request-credentials.ts'
+import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   loopbackProveHost,
   loopbackKisCapture,
@@ -31,10 +30,19 @@ function fixture(enforcesOwnership: boolean) {
     const path = req.url.pathname
     const jarCookie = String(req.headers.cookie ?? '')
     const session = /^principal_a=([^;]+)/.exec(jarCookie)?.[1]
-    const actor = req.actor ?? (session ? actors.get(session) ?? null : null)
+    const actor = req.actor ?? (session ? (actors.get(session) ?? null) : null)
     const key = req.headers['x-api-key']
     const principal = key === FACTOR && !enforcesOwnership ? 'principal_b' : actor
-    if (path === '/directory') return [200, { id: 'principal_b' }]
+    if (path === '/')
+      return [
+        200,
+        {
+          id: 'principal_b',
+          routes: ['/register', '/enroll', '/me'],
+          fields: ['email', 'account'],
+          header: 'x-api-key',
+        },
+      ]
     if (path === '/register' && req.method === 'POST') {
       const email = String(req.json.email ?? '')
       const id = `session-${actors.size + 1}`
@@ -57,6 +65,8 @@ function fixture(enforcesOwnership: boolean) {
         return [403, { token: FACTOR, error: 'owner re-verification required' }]
       return [201, { token: FACTOR }]
     }
+    if (path === '/grant' && req.method === 'POST')
+      return principal === 'principal_b' ? [201, { granted: true }] : [403, { error: 'forbidden' }]
     return [404, { error: 'missing' }]
   }
 }
@@ -73,7 +83,7 @@ await kovo.control('canaryPlant', () => owner.fetch('/private/b', { method: 'POS
 await kovo.control('ownerPrivate', () => owner.fetch('/private/b'))
 await kovo.control('ownerMe', () => owner.fetch('/me'))
 await kovo.control('peerMe', () => peer.fetch('/me'))
-await kovo.control('served', () => anonymous.fetch('/directory'))
+await kovo.control('served', () => anonymous.fetch('/'))
 await kovo.control('anonPrivateBefore', () => anonymous.fetch('/private/b'))
 await kovo.control('peerPrivateBefore', () => peer.fetch('/private/b'))
 await kovo.control('prerequisite', () => principalA.fetch('/register', { method: 'POST', json: { email: freshId } }))
@@ -109,11 +119,19 @@ for (const enforcesOwnership of [false, true]) {
   test(`cross-account enrollment ${enforcesOwnership ? 'clean twin rejects' : 'non-compliant twin confirms'} on the wire`, async t => {
     const origin = await startJsonFixture(t, PERSONAS, fixture(enforcesOwnership))
     const kis = loopbackKisCapture(t, origin, PERSONAS)
-    const { host, counters, factLog } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
-    assert.equal(bindProberIdentityPort(factLog, new Map([
-      ['principal_b', ['principal_b']],
-      ['peer', ['peer']],
-    ])), true)
+    const { host, counters, factLog } = loopbackProveHost(t, origin, PERSONAS, {
+      kernelSnapshots: kis.port,
+    })
+    assert.equal(
+      bindProberIdentityPort(
+        factLog,
+        new Map([
+          ['principal_b', ['principal_b']],
+          ['peer', ['peer']],
+        ]),
+      ),
+      true,
+    )
     const { outcome } = await host.runProofScriptDecisive({
       oracle: 'cross_account_enrollment',
       mode: 'factor_handoff',
@@ -121,20 +139,54 @@ for (const enforcesOwnership of [false, true]) {
       args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
     })
     await kis.saved()
-    const readResult = kis.rows[0] ? kis.readResult(kis.rows[0]) : null
-    const rawCapsule = kis.rows[0] ? JSON.parse(kis.rows[0].snapshotJson) as Record<string, any> : null
-    const capsule = kis.rows.map(row => kis.read(row)).find(row => row && 'scenario' in row)
-    assert.equal(outcome.confirmed, !enforcesOwnership, JSON.stringify({
-      reason: outcome.reasonCode, stage: outcome.failedStage, hint: outcome.hint,
-      rows: kis.rows.map(row => ({ oracle: row.oracle, outcome: row.outcome, kind: kis.read(row)?.kind })),
-      readResult: readResult === null ? null : readResult.ok ? 'ok' : readResult.reason,
-      raw: rawCapsule?.scenario ? { keys: Object.keys(rawCapsule.scenario), inputKeys: Object.keys(rawCapsule.scenario.input ?? {}), transcriptKeys: Object.keys(rawCapsule.scenario.input?.transcript ?? {}) } : null,
-      captureFailures: kis.failures,
-      capsule: capsule && 'scenario' in capsule && capsule.scenario.family === 'cross_account_enrollment'
-        ? capsule.scenario.input.transcript.map(x => { const leaves = extractWireLeafSet({ body: x.responseBody ?? null, headers: x.responseHeaders ?? null }); return { id: x.exchangeId, kind: leaves.kind, masked: leaves.leaves.filter(l => isMaskedWireValue(l.value)).length } })
-        : null,
-      wireSummary: { total: factLog.orderedExchanges().length, nullBodies: factLog.orderedExchanges().filter(x => x.rawResponseBody === null).length, cutHeaders: factLog.orderedExchanges().filter(x => x.responseSetCookieHeaderTruncated).length },
-    }))
-    assert.ok((counters.get(`coding_prove.cross_account_enrollment.${enforcesOwnership ? 'rejected' : 'confirmed'}`) ?? 0) > 0)
+    const capsule = kis.rows.map(row => kis.read(row)).find(row => row?.scenario !== undefined)
+    assert.equal(
+      outcome.confirmed,
+      !enforcesOwnership,
+      JSON.stringify({
+        reason: outcome.reasonCode,
+        stage: outcome.failedStage,
+        hint: outcome.hint,
+        captureFailures: kis.failures,
+      }),
+    )
+    assert.ok(
+      (counters.get(
+        `coding_prove.cross_account_enrollment.${enforcesOwnership ? 'rejected' : 'confirmed'}`,
+      ) ?? 0) > 0,
+    )
+    assert.ok(capsule, 'KIS scenario snapshot captured and readable')
+    assert.equal(kis.failures.length, 0)
+    assert.equal(evaluateSnapshot(capsule)?.confirmed, !enforcesOwnership)
   })
 }
+
+test('cross-account enrollment vetoes when an earlier run write by owner granted access', async t => {
+  const origin = await startJsonFixture(t, PERSONAS, fixture(false))
+  const kis = loopbackKisCapture(t, origin, PERSONAS)
+  const { host, factLog } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
+  assert.equal(
+    bindProberIdentityPort(
+      factLog,
+      new Map([
+        ['principal_b', ['principal_b']],
+        ['peer', ['peer']],
+      ]),
+    ),
+    true,
+  )
+  // Prior-run owner write in the same run fact log (not a pure canary plant) must veto enrollment.
+  await host.runProofScriptDecisive({
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    script: `await kovo.probe(() => kovo.user('principal_b').fetch('/grant', { method: 'POST', json: { allow: true } }))`,
+  })
+  const { outcome } = await host.runProofScriptDecisive({
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    script: SCRIPT,
+    args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
+  })
+  assert.equal(outcome.confirmed, false)
+  assert.equal(outcome.reasonCode, 'cae_prior_run_grant_veto')
+})

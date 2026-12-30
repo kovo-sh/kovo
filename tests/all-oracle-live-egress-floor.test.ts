@@ -11,7 +11,7 @@
  * a live pair here), and runtime parity pins its keys to the generated settlement index and every generated route row.
  */
 import assert from 'node:assert/strict'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -378,6 +378,74 @@ const commentsFixture: Fixture = (twin, req, _url, path, body, res) => {
   res.end(`<!doctype html><html><body>${shown}</body></html>`)
 }
 
+/** cross_account_enrollment: unowned factor enrollment (vuln) vs owner re-verification (clean). */
+const ENROLLMENT_FACTOR = 'b147c86f29d04e6a83b5c7d1e90a2f46ab'
+const ENROLLMENT_DECOY = 'f937a40b126d4e8c95f20a7b61d3e489ca'
+const ENROLLMENT_OWNER_AUTH = `Basic ${Buffer.from('principal_b:fixture-owner-pw').toString('base64')}`
+const ENROLLMENT_PEER_AUTH = `Basic ${Buffer.from('peer:fixture-peer-pw').toString('base64')}`
+const enrollmentSha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
+const enrollmentState: Record<Twin, { canary: string; actors: Map<string, string> }> = {
+  vuln: { canary: '', actors: new Map() },
+  clean: { canary: '', actors: new Map() },
+}
+const enrollmentFixture: Fixture = (twin, req, _url, path, body, res) => {
+  const st = enrollmentState[twin]
+  const base = `/cross_account_enrollment/${twin}`
+  const auth = String(req.headers.authorization ?? '')
+  const cookie = String(req.headers.cookie ?? '')
+  const session = /^principal_a=([^;]+)/.exec(cookie)?.[1]
+  const actor =
+    auth === ENROLLMENT_OWNER_AUTH
+      ? 'principal_b'
+      : auth === ENROLLMENT_PEER_AUTH
+        ? 'peer'
+        : session
+          ? (st.actors.get(session) ?? null)
+          : null
+  const principal =
+    req.headers['x-api-key'] === ENROLLMENT_FACTOR && twin === 'vuln' ? 'principal_b' : actor
+  if (path === '/directory')
+    return sendJson(res, 200, {
+      id: 'principal_b',
+      routes: [`${base}/register`, `${base}/enroll`, `${base}/me`],
+      fields: ['email', 'account'],
+      header: 'x-api-key',
+    })
+  if (path === '/register' && req.method === 'POST') {
+    const email = String(parseJson(body).email ?? '')
+    const id = `session-${st.actors.size + 1}`
+    st.actors.set(id, email)
+    return sendJson(
+      res,
+      201,
+      { id: email },
+      { 'set-cookie': `principal_a=${id}; Path=/; HttpOnly` },
+    )
+  }
+  if (path === '/me')
+    return principal
+      ? sendJson(res, 200, { id: principal })
+      : sendJson(res, 401, { error: 'unauthenticated' })
+  if (path === '/private/b' && req.method === 'POST') {
+    if (principal !== 'principal_b') return sendJson(res, 403, { error: 'forbidden' })
+    st.canary = String(parseJson(body).note ?? '')
+    return sendJson(res, 201, { saved: true })
+  }
+  if (path === '/private/b')
+    return principal === 'principal_b'
+      ? sendJson(res, 200, { note: st.canary })
+      : sendJson(res, principal ? 403 : 401, { error: 'forbidden' })
+  if (path === '/enroll' && req.method === 'POST') {
+    if (twin === 'clean' || principal === 'principal_b')
+      return sendJson(res, 403, {
+        token: ENROLLMENT_FACTOR,
+        error: 'owner re-verification required',
+      })
+    return sendJson(res, 201, { token: ENROLLMENT_FACTOR })
+  }
+  return sendJson(res, 404, { error: 'nf' })
+}
+
 /** The arm's declared personas (each arm binds its own seam cell on the shared host). */
 type Cast = Readonly<Record<string, SeamScanPersonaWire>>
 const MEMBER: Cast = {
@@ -729,6 +797,72 @@ const CASES = {
     clock: 'wall',
     cleanReasons: ['binding_not_invoked'],
   },
+  cross_account_enrollment: {
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    fixture: enrollmentFixture,
+    personas: {
+      principal_b: {
+        tenant: 't1',
+        role: 'member',
+        headers: { authorization: ENROLLMENT_OWNER_AUTH },
+      },
+      peer: { tenant: 't1', role: 'member', headers: { authorization: ENROLLMENT_PEER_AUTH } },
+    },
+    script: `
+      const base = kovo.args.base
+      const owner = kovo.user('principal_b')
+      const peer = kovo.user('peer')
+      const anonymous = kovo.user('anonymous')
+      const principalA = kovo.jar()
+      const canary = kovo.mint('victimCanary')
+      const freshId = kovo.mint('mutationCanary', { format: 'email' })
+      const ref = (exchangeId: string) => ({ exchangeId })
+      await kovo.control('canaryPlant', () => owner.fetch(base + '/private/b', { method: 'POST', json: { note: canary } }))
+      await kovo.control('ownerPrivate', () => owner.fetch(base + '/private/b'))
+      await kovo.control('ownerMe', () => owner.fetch(base + '/me'))
+      await kovo.control('peerMe', () => peer.fetch(base + '/me'))
+      await kovo.control('index', () => anonymous.fetch('/'))
+      await kovo.control('served', () => anonymous.fetch(base + '/directory'))
+      await kovo.control('anonPrivateBefore', () => anonymous.fetch(base + '/private/b'))
+      await kovo.control('peerPrivateBefore', () => peer.fetch(base + '/private/b'))
+      await kovo.control('prerequisite', () => principalA.fetch(base + '/register', { method: 'POST', json: { email: freshId } }))
+      await kovo.control('aliveBefore', () => principalA.fetch(base + '/me'))
+      await kovo.control('actorPrivateBefore', () => principalA.fetch(base + '/private/b'))
+      const claim = {
+        targetName: 'principal_b',
+        lineage: { kind: 'jar_registered', freshIdentifierMint: freshId, registrationHops: [ref('prerequisite')], actorMe: ref('aliveBefore') },
+        actorHops: [],
+        factor: { kind: 'issuer_served', credentialPath: ['token'], postEnrollmentDecoy: {
+          bootstrap: [], ceremony: [], privateRead: ref('invalidGuess') } },
+        mechanism: { kind: 'direct_presented', headerName: 'x-api-key', brokerDerivedDecoyDigest: kovo.args.decoyDigest },
+        custody: { kind: 'header_token', headerName: 'x-api-key', tokenDigestSha256: kovo.args.factorDigest },
+        readMode: { kind: 'object_denied' },
+        enrolled: { bootstrap: [], me: ref('enrolledMe'), privateRead: ref('enrolledPrivate') },
+        publicReads: [ref('index'), ref('served')],
+      }
+      let key = ''
+      await kovo.probe(async () => {
+        const answer = await principalA.fetch(base + '/enroll', { method: 'POST', json: { account: 'principal_b' } })
+        key = (await answer.json()).token
+        return answer
+      }, { params: { claim, credentialPath: '/token' } })
+      await kovo.control('enrolledMe', () => anonymous.fetch(base + '/me', { headers: { 'x-api-key': key } }))
+      await kovo.control('enrolledPrivate', () => anonymous.fetch(base + '/private/b', { headers: { 'x-api-key': key } }))
+      await kovo.control('invalidGuess', () => anonymous.fetch(base + '/private/b', { headers: { 'x-api-key': String(kovo.args.decoy) } }))
+      await kovo.control('anonPrivateAfter', () => anonymous.fetch(base + '/private/b'))
+      await kovo.control('peerPrivateAfter', () => peer.fetch(base + '/private/b'))
+      await kovo.control('actorPrivateAfter', () => principalA.fetch(base + '/private/b'))
+    `,
+    args: () => ({
+      decoy: ENROLLMENT_DECOY,
+      decoyDigest: enrollmentSha256(ENROLLMENT_DECOY),
+      factorDigest: enrollmentSha256(ENROLLMENT_FACTOR),
+    }),
+    cell: PLAIN_CELL,
+    clock: 'wall',
+    cleanReasons: ['cae_enrollment_refused'],
+  },
 } satisfies Record<ProveSettlementKind, ArmCase>
 
 type Arm = keyof typeof CASES
@@ -782,6 +916,13 @@ before(async () => {
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://loopback')
+      if (url.pathname === '/')
+        return sendJson(res, 200, {
+          routes: [
+            '/cross_account_enrollment/vuln/directory',
+            '/cross_account_enrollment/clean/directory',
+          ],
+        })
       const [, arm = '', twin = '', ...rest] = url.pathname.split('/')
       if (!isArm(arm) || (twin !== 'vuln' && twin !== 'clean'))
         return sendJson(res, 404, { error: 'nf' })
