@@ -31,8 +31,8 @@ const from = (address: string) => ({
 type Stamps = Partial<
   Pick<RawFactExchangeInput, 'sentOrder' | 'doneOrder' | 'startedAtMs' | 'endedAtMs'>
 >
-const order = (sentOrder: number, doneOrder: number): Stamps => ({ sentOrder, doneOrder })
-const clock = (startedAtMs: number, endedAtMs: number): Stamps => ({ startedAtMs, endedAtMs })
+const order = (sentOrder: number, doneOrder: number) => ({ sentOrder, doneOrder })
+const clock = (startedAtMs: number, endedAtMs: number) => ({ startedAtMs, endedAtMs })
 
 /** The owner's write and read, then the bare denial, the witness and the probe, each on its own stamps. */
 interface Run {
