@@ -15,7 +15,7 @@ import { machineHere } from './runtime/own-machine.mjs'
 import { usersOwnInMachine } from './sandbox-stop.mjs'
 import { stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
-import { assertNever } from './util.mjs'
+import { assertNever, capital } from './util.mjs'
 
 /**
  * @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig
@@ -96,4 +96,3 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
 }
 
 const RETRY = [{ title: 'Try again', command: 'kovo setup --json' }]
-const capital = (/** @type {string} */ text) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`

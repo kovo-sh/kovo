@@ -12,6 +12,8 @@ import { windowsExe } from './windows-exe.mjs'
 
 const WIN = process.platform === 'win32'
 
+export const capital = (/** @type {string} */ text) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
+
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
   /**

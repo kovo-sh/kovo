@@ -38,6 +38,7 @@ import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { dockerOf, LOCK, NONE, POLICIES } from './helpers/lab-docker.mjs'
+import { leftByOlderKovo } from './helpers/older-kovo.mjs'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
@@ -346,6 +347,7 @@ for (const [command, make] of Object.entries(COMMANDS)) {
     rememberLabFolder(pc.home, project, pc.desk)
     for (const file of [`${project}.json`, `${project}.started-in`])
       rmSync(join(pc.home, 'labs', file))
+    leftByOlderKovo(pc.home)
     return { ...pc, project }
   }
 
@@ -375,6 +377,7 @@ for (const [command, make] of Object.entries(COMMANDS)) {
       rememberLabFolder(pc.home, project, repo)
       for (const file of [`${project}.json`, `${project}.started-in`])
         rmSync(join(pc.home, 'labs', file))
+      leftByOlderKovo(pc.home)
     },
   }))
     test(`${command}: a lab ${record} that runs behind a link is stopped at once and keeps its data, and a typed boot starts it`, async t => {
@@ -480,6 +483,7 @@ function forgetAll(pc, repo) {
   const project = labProjectName(repo)
   for (const ending of ['.folder', '.json', '.started-in'])
     rmSync(join(pc.home, 'labs', `${project}${ending}`), { force: true })
+  leftByOlderKovo(pc.home)
 }
 
 test("setup's own lab, of which nothing is on record, in a plain folder: it runs on, and is off after a restart", async t => {
@@ -497,6 +501,7 @@ test('a lab that a job is starting keeps its policies, and when Docker started i
   const project = labProjectName(pc.desk)
   for (const ending of ['.json', '.started-in'])
     rmSync(join(pc.home, 'labs', `${project}${ending}`))
+  leftByOlderKovo(pc.home)
   const name = labJobName(pc.desk)
   publishJob(pc.home, name, {
     ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now() },

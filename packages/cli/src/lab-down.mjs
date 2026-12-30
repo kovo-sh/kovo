@@ -8,7 +8,7 @@ import { letLabsGoOn } from './lab-copy-leftovers.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
-import { forgetStart, markNotInDocker } from './lab-folders.mjs'
+import { clearStoppedByUser, dropHeld, forgetStart } from './lab-folders.mjs'
 import { kovoContainer, lastLine, leaveLabNetworks, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord, recordPath } from './lab-record.mjs'
 import { takeOffStartList } from './lab-start-list.mjs'
@@ -75,6 +75,7 @@ export async function labDown(engine, home, project, buildCache) {
         project,
         reason: `Could not remove the lab's ${what}s: ${lastLine(res)}`,
       }
+    if (what === 'container') dropHeld(home, project, ids)
     removed.push(`${ids.length} ${what}(s)`)
   }
   if (copies.kind === 'failed') return { kind: 'failed', project, reason: copies.reason }
@@ -83,9 +84,10 @@ export async function labDown(engine, home, project, buildCache) {
     if (records.kind === 'failed') return { kind: 'failed', project, reason: records.reason }
   }
   endLabCopy(home, project)
-  forgetStart(home, project)
-  markNotInDocker(home, project)
+  // The record goes first: one without a start record is that of an older Kovo.
   rmSync(recordPath(home, project), { force: true })
+  forgetStart(home, project)
+  clearStoppedByUser(home, project)
   removeLabCa(home, project)
   return { kind: 'down', project, removed }
 }

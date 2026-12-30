@@ -17,6 +17,7 @@ import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
+import { leftByOlderKovo } from './helpers/older-kovo.mjs'
 
 const RAN =
   /Docker started the lab of \S+desk together with itself, although `kovo down` had stopped it\..*may have run on this lab's data\. Kovo stopped it and kept the data\./
@@ -249,6 +250,7 @@ async function setupsAppWithoutRecord(t) {
   await pc.off()
   for (const name of readdirSync(join(pc.home, 'labs')))
     if (name.startsWith(pc.deskProject)) rmSync(join(pc.home, 'labs', name))
+  leftByOlderKovo(pc.home)
   return pc
 }
 

@@ -57,13 +57,14 @@ export function liveLabBoot(home, repo, now) {
 
 /**
  * The user's yes to the folder of this lab, while its path still leads where it led then: that of this call, or the one in the task of the
- * lab's job, as long as that job is at work, was killed, or ended and nobody has read how. Else null: nobody has said it, or a start has
- * to be asked for anew. An older Kovo wrote no yes into a task.
+ * lab's job, as long as that job is at work, was killed, ended with a question ({@link keepYes}), or ended and nobody has read how. Else
+ * null: nobody has said it, or a start has to be asked for anew. An older Kovo wrote no yes into a task.
  * @param {Pick<JobCtx, 'sameApp'>} ctx @param {string} home @param {string} repo @returns {import('./lab-folders.mjs').SameApp | null}
  */
 export function yesFor(ctx, home, repo) {
   const job = readJob(home, labJobName(repo))
-  const left = job === null || (job.kind === 'finished' && job.read === true) ? null : taskYes(job.task)
+  const isOver = job === null || (job.kind === 'finished' && job.read === true && !isAsking(job.result))
+  const left = isOver ? null : taskYes(job.task)
   return [ctx.sameApp ?? null, left].find(yes => isYesFor(yes, repo)) ?? null
 }
 
@@ -191,12 +192,15 @@ export async function pollTask(ctx, home, task, deps, deadline, reader) {
   return poll
 }
 
+/** Did the job end with a question to the user? @param {JobResult} result @returns {result is import('./setup-jobs.mjs').JobError} */
+export const isAsking = result => result.kind === 'error' && result.status !== undefined
+
 /**
  * A question that came up in a job is a question of the command that reads the end of that job, as if it had come up there.
  * @param {JobResult} result
  */
 export function throwQuestion(result) {
-  if (result.kind !== 'error' || result.status === undefined) return
+  if (!isAsking(result)) return
   const remediation = result.fixes.map(({ text, command }) => ({ code: 'next_step', message: text, command }))
   throw new CliError(result.reason, { status: result.status, remediation })
 }

@@ -42,6 +42,7 @@ import { beginStart } from '../packages/cli/src/lab-stop.mjs'
 import { otherPlace } from '../packages/cli/src/nested-labs.mjs'
 import { linksOn } from '../packages/cli/src/path-containment.mjs'
 import { labBootTask, labJobName, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
+import { leftByOlderKovo, nothingFromOlderKovo } from './helpers/older-kovo.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { startForTest } from './helpers/spawn-async.ts'
@@ -1109,6 +1110,7 @@ test('kovo up neither starts a lab without a record of its folder, nor one that 
   rememberLabFolder(pc.home, project, shop)
   writeLabRecord(pc.home, project, recordOf(shop))
   markStoppedByDown(pc.home, project, shop)
+  nothingFromOlderKovo(pc.home)
   const staysOff = async said => {
     const before = labNotes(pc.home)
     const up = await pc.cli('up', '--no-wait', '--json')
@@ -1182,6 +1184,7 @@ async function unrecorded(t, { leave = () => {}, step, name }) {
   const pc = await finished(t)
   pc.labs.delete(pc.project)
   for (const path of [recordPath(pc.home, pc.project), startedIn(pc)]) rmSync(path)
+  leftByOlderKovo(pc.home)
   leave(pc)
   AT_PATH[name].put(pc)
   if (step === 'pending') openLabStep(pc)

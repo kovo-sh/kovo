@@ -1,24 +1,21 @@
 // What Kovo remembers per lab beside its record, in `<kovoHome>/labs/`:
-//   <project>.folder           the app folder whose `.kovo/` Kovo wrote lab files into (a `.env` with the lab's secrets). It
-//                              outlives the lab, its record and a plain uninstall: only a purge deletes the list, with
-//                              all of `<kovoHome>`, once it has read which folders to name
-//   <project>.stopped-by-down  `kovo down` stopped this running lab; the next start of Kovo brings it back. It holds the app
-//                              folder, or nothing when Kovo does not know it. It goes when a start begins (`beginStart`): until then
-//                              each start of Kovo tries again, or names the lab as staying off
-//   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when
-//                              `kovo lab boot` or another start begins, or when the lab is removed
-//   <project>.kept-by-uninstall  a plain `kovo uninstall` stopped this lab and kept it; setup restores it once its app is
-//                              chosen again. It holds when the lab last booted, or nothing when Kovo does not know that:
-//                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
-//                              replaces the lab
-//   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
-//                              later. With it the links on that path. A lab that an older Kovo started has none, or one without the
-//                              lab file, the real path or the links, until its next start. Without the real path that start waits
-//                              until the user says that the folder is the lab's (`folderNow`)
-//   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
+//   <project>.folder           the app folder whose `.kovo/` Kovo wrote lab files into (a `.env` with the lab's secrets). It outlives the
+//                              lab and a plain uninstall: only a purge deletes it, once it has read which folders to name
+//   <project>.stopped-by-down  `kovo down` stopped this running lab; each start of Kovo brings it back, or names it as staying off, until
+//                              a start begins (`beginStart`). It holds the app folder, or nothing when Kovo does not know it
+//   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a start
+//                              begins, or when the lab is removed
+//   <project>.kept-by-uninstall  a plain `kovo uninstall` kept this lab; setup restores it once its app is chosen again. It holds when the
+//                              lab last booted, or nothing. It goes once a restore ended ready, or when a boot replaces the lab
+//   <project>.started-in     which folder and lab file the lab was last started with, and the links on that path, which can lead to another
+//                              folder later. A lab that an older Kovo started has none, or one that lacks a part, until its next start.
+//                              Without the real path that start waits until the user says that the folder is the lab's (`folderNow`)
+//   <project>.restarts       the restart policies that Kovo took from the lab's containers, by container, also of those in a Docker that it
+//                              has left; the next start of these containers puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
-//   <project>.not-in-docker  Docker had no container of this lab when Kovo last looked, or `kovo lab down` removed them. Only a start makes
-//                              one again, and removes this
+//   <project>.from-older-kovo  a Kovo that wrote no start record can have begun a start. It goes when the lab is removed or Docker has no
+//                              container of it, and says nothing beside a start record
+//   looked-for-older-kovo    those marks are written: once, before this Kovo boots a lab, which has a start record before its containers
 //   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
 //                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
@@ -34,7 +31,8 @@ const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
 const SWAPS = '.swaps'
-const NOT_IN_DOCKER = '.not-in-docker'
+const FROM_OLDER = '.from-older-kovo'
+const LOOKED_FOR_OLDER = 'looked-for-older-kovo'
 const DOCKER_STARTED = 'docker-started'
 
 /** @param {string} home @param {string} name */
@@ -194,27 +192,32 @@ export const hasNoStartRecord = (home, project) => existsSync(recordPath(home, p
 export const neverLooked = (home, project) => !('real' in startedIn(home, project))
 
 /**
- * The labs that nothing but the user may start. `started`: Kovo has no record of the real folder of their last start. `prepared`: Kovo
- * prepared the folder, and no first start of the lab ended. Nothing says which folder that start used, or another one is at the path
- * now. Of these Docker may have what such a start left, or nothing at all.
- * @param {string} home @returns {{ started: string[], prepared: string[] }} their projects
+ * The labs that nothing but the user may start, by project: those whose record does not say the real folder of the last start, those
+ * whose first start did not end while another folder is at the path now, and what an older Kovo can have begun.
+ * @param {string} home @param {string[]} apps the projects of setup's apps
  */
-export function labsWithoutRecord(home) {
+export function labsWithoutRecord(home, apps) {
   // Other files of a lab end in `.json` too: `<project>.standing.json`.
   const started = recordedLabs(home).filter(project => !project.includes('.') && hasNoStartRecord(home, project))
-  const prepared = rememberedLabFolders(home).filter(({ project, repo }) => !existsSync(recordPath(home, project)) &&
-    (!hasStartRecord(home, project) || !isOwnFolder(home, project, repo)))
-  return { started, prepared: prepared.map(({ project }) => project) }
+  const unended = rememberedLabFolders(home).filter(({ project, repo }) => !existsSync(recordPath(home, project)) &&
+    wasStarted(home, project) && (!hasStartRecord(home, project) || !isOwnFolder(home, project, repo)))
+  const older = fromOlderKovo(home, apps).filter(project => !wasStarted(home, project))
+  return [...new Set([...started, ...unended.map(({ project }) => project), ...older])]
+}
+
+/** @param {string} home @param {string[]} apps */
+function fromOlderKovo(home, apps) {
+  const looked = file(home, LOOKED_FOR_OLDER)
+  if (existsSync(home) && !existsSync(looked)) {
+    for (const project of [...rememberedLabFolders(home).map(lab => lab.project), ...apps])
+      if (!wasStarted(home, project)) writeFileDurable(file(home, `${project}${FROM_OLDER}`), '', 0o600)
+    writeFileDurable(looked, '', 0o600)
+  }
+  return marked(home, FROM_OLDER).map(({ project }) => project)
 }
 
 /** Docker has no container of this lab. @param {string} home @param {string} project */
-export const markNotInDocker = (home, project) => writeFileDurable(file(home, `${project}${NOT_IN_DOCKER}`), '', 0o600)
-
-/** A start of the lab is about to make its containers. @param {string} home @param {string} project */
-export const clearNotInDocker = (home, project) => rmSync(file(home, `${project}${NOT_IN_DOCKER}`), { force: true })
-
-/** Can Docker have nothing of this lab that it could start? @param {string} home @param {string} project */
-export const isNotInDocker = (home, project) => existsSync(file(home, `${project}${NOT_IN_DOCKER}`))
+export const leaveOlderKovo = (home, project) => rmSync(file(home, `${project}${FROM_OLDER}`), { force: true })
 
 /** Call before Kovo starts its own Docker. @param {string} home */
 export const noteDockerStart = home => writeFileDurable(file(home, DOCKER_STARTED), '', 0o600)
@@ -287,7 +290,7 @@ export function isYesFor(yes, repo) {
 const isOlder = ({ at }, since) => lstatSync(at, { bigint: true }).ctimeNs < since
 
 /**
- * Whether a folder is at the path of a lab, and every link on the way was there at the last start too, which led elsewhere.
+ * Is a folder at the path of a lab, by no link that was not there at the last start, which led elsewhere?
  * @param {string} home @param {string} project @param {string} repo @param {string} then the real path of the last start
  */
 function isBack(home, project, repo, then) {
@@ -327,17 +330,16 @@ export const wasStarted = (home, project) => existsSync(file(home, `${project}${
  * @param {string} home @param {string} project @param {string} repo
  */
 export function hasOtherFolder(home, project, repo) {
-  const path = file(home, `${project}${STARTED_IN}`)
-  if (!existsSync(path)) return false
-  const now = folderMark(repo)
+  if (!existsSync(file(home, `${project}${STARTED_IN}`))) return false
+  const [then, now] = [startedIn(home, project), folderMark(repo)]
   if (typeof now === 'string') return now === 'gone'
-  const then = /** @type {FolderMark} */ (JSON.parse(readFileSync(path, 'utf8')))
   return ['file', 'born'].some(key => then[key] !== null && now[key] !== null && then[key] !== now[key])
 }
 
-/** `kovo lab down` removed the lab's containers. @param {string} home @param {string} project */
+/** Docker has nothing of the lab any more. @param {string} home @param {string} project */
 export function forgetStart(home, project) {
-  for (const ending of [STARTED_IN, RESTARTS, SWAPS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
+  rmSync(file(home, `${project}${STARTED_IN}`), { force: true })
+  leaveOlderKovo(home, project)
 }
 
 /** @param {string} path @returns {Record<string, any>} by container id */
@@ -349,14 +351,26 @@ function writeHeld(path, held) {
   else writeFileDurable(path, JSON.stringify(held), 0o600)
 }
 
+/**
+ * These containers have their settings back, or are gone. @param {string} home @param {string} project
+ * @param {string[]} ids whole, or as short as Docker lists them
+ */
+export function dropHeld(home, project, ids) {
+  for (const path of [RESTARTS, SWAPS].map(ending => file(home, `${project}${ending}`)))
+    writeHeld(path, Object.fromEntries(Object.entries(readHeld(path)).filter(([held]) => !ids.some(id => held.startsWith(id)))))
+}
+
 /** @param {string} home @param {string} project @returns {Record<string, string>} policy by container id */
 export const heldRestarts = (home, project) => readHeld(file(home, `${project}${RESTARTS}`))
-
-/** @param {string} home @param {string} project @param {Record<string, string>} policies none: they are back in place */
-export const holdRestarts = (home, project, policies) => writeHeld(file(home, `${project}${RESTARTS}`), policies)
 
 /** @param {string} home @param {string} project @returns {Record<string, number>} memory and swap in bytes by container id, -1: no limit */
 export const heldSwaps = (home, project) => readHeld(file(home, `${project}${SWAPS}`))
 
-/** @param {string} home @param {string} project @param {Record<string, number>} swaps none: they are back in place */
-export const holdSwaps = (home, project, swaps) => writeHeld(file(home, `${project}${SWAPS}`), swaps)
+/**
+ * Written down before Docker loses them, beside what is held already.
+ * @param {string} home @param {string} project @param {{ restarts?: Record<string, string>, swaps?: Record<string, number> }} settings
+ */
+export function hold(home, project, { restarts = {}, swaps = {} }) {
+  writeHeld(file(home, `${project}${RESTARTS}`), { ...heldRestarts(home, project), ...restarts })
+  writeHeld(file(home, `${project}${SWAPS}`), { ...heldSwaps(home, project), ...swaps })
+}

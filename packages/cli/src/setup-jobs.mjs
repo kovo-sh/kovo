@@ -61,8 +61,8 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
-  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, keepYes, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask,
-  throwQuestion, waitsOnHuman, yesFor,
+  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, isAsking, keepYes, labBootTask, labJobName, liveLabBoot, pollLabTask,
+  pollTask, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,

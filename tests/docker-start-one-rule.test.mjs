@@ -21,14 +21,17 @@ import { recordPath } from '../packages/cli/src/lab-record.mjs'
 import { beginStart } from '../packages/cli/src/lab-stop.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { jobDeps, labBootTask, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
+import { leftByOlderKovo } from './helpers/older-kovo.mjs'
 
 /** Of the first start of a lab only the prepared folder is on record. */
 const isUnfinished = (pc, project) => {
   for (const ending of ['.started-in', '.json', '.stopped-by-down'])
     rmSync(join(pc.home, 'labs', `${project}${ending}`), { force: true })
+  leftByOlderKovo(pc.home)
 }
 
 /** Kovo is off since `how`, and Docker starts the lab of `desk` with itself. `boots`: the folders that a boot started. */
@@ -181,4 +184,37 @@ for (const flags of [[], ['--same-app']])
     assert.equal(envelope.status, 'lab_boot_failed', said)
     assert.ok(envelope.data.message.includes(`that path leads to ${pc.other} now`), said)
     assert.deepEqual([pc.world.on, pc.world.did, pc.boots], [false, [], []])
+  })
+
+for (const between of [['status'], ['lab', 'boot', '--repo', 'desk'], ['status', 'status']])
+  test(`a yes that Kovo keeps for a lab still counts after \`kovo ${between.join(' ')}\``, async t => {
+    const pc = await computer(t)
+    const attic = join(pc.homedir, 'attic')
+    pc.lab(attic)
+    pc.labs.shutdown()
+    pc.link()
+    renameSync(attic, `${attic}-before`)
+    symlinkSync(pc.other, attic)
+    const state = loadSetupState(pc.home, 0)
+    saveSetupState(pc.home, { ...state, app: { kind: 'repo', path: pc.desk } })
+    asks(pc, await pc.boot(pc.desk, '--same-app'), attic)
+
+    const command = `kovo lab boot --repo ${pc.desk} --same-app`
+    const calls =
+      between[0] === 'status' ? between.map(word => [word]) : [['lab', 'boot', '--repo', pc.desk]]
+    const answers = []
+    for (const call of calls) answers.push(await pc.cli(...call, '--json'))
+    assert.ok(answers[0].said.includes(command), answers[0].said)
+    // Said once.
+    for (const { said } of answers.slice(1)) assert.ok(!said.includes(command), said)
+
+    // Only the lab without an answer is asked about.
+    const next = await pc.boot(attic, '--same-app')
+    assert.equal(next.envelope.status, 'ok', next.said)
+    assert.equal(pc.labs.runs(pc.deskProject), true)
+    assert.equal((await pc.boot(pc.desk, '--same-app')).envelope.status, 'ok')
+    assert.deepEqual(
+      pc.boots.map(({ repo }) => repo),
+      [attic, pc.desk],
+    )
   })

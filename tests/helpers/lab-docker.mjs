@@ -17,8 +17,11 @@ export const POLICIES = {
 }
 export const NONE = Object.fromEntries(Object.keys(POLICIES).map(name => [name, 'no']))
 
-/** A Docker with labs of one container per policy, and the start list of Kovo's own Docker on Linux. */
-export function dockerOf(homedir) {
+/**
+ * A Docker with labs of one container per policy, and the start list of Kovo's own Docker on Linux. `mark`: before each id, for a
+ * second Docker with the same labs.
+ */
+export function dockerOf(homedir, mark = '') {
   /** @type {Map<string, any>} by id */
   const containers = new Map()
   /** Every command that is no question, and every question about a lab. */
@@ -120,7 +123,7 @@ export function dockerOf(homedir) {
     ...{ engine, changes, asked, world },
     up: project => {
       for (const [name, policy] of Object.entries(POLICIES)) {
-        const id = `${name}-of-${project}`
+        const id = `${mark}${name}-of-${project}`
         const fresh = {
           id,
           project,

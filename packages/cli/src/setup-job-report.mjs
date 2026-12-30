@@ -3,7 +3,9 @@
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
 import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor } from './setup-job-poll.mjs'
+import {
+  appRepo, isAsking, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
+} from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
@@ -104,8 +106,8 @@ export function askLeftQuestion(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
     const end = name === null ? null : peekJob(home, name, now)
-    if (name === null || end?.kind !== 'finished' || readJob(home, name)?.read === true) continue
-    markRead(home, name, now, left => left.kind === 'finished' && left.result.kind === 'error' && left.result.status !== undefined)
+    if (name === null || end?.kind !== 'finished' || !isAsking(end.result) || readJob(home, name)?.read === true) continue
+    markRead(home, name, now, () => true)
     throwQuestion(end.result)
   }
 }
@@ -119,9 +121,9 @@ export function dropShownFailures(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
     const repo = step === 'lab_boot' ? appRepo(state) : null
-    // A job that was killed goes on with the user's yes (`pollLabTask`).
+    // A job that was killed goes on with the user's yes (`pollLabTask`), and one that ended with a question keeps it (`keepYes`).
     const isAnswered = repo !== null && yesFor({}, home, repo) !== null
-    if (name !== null) dropRead(home, name, now, end => !isStop(end) && !(end.kind === 'crashed' && isAnswered))
+    if (name !== null) dropRead(home, name, now, end => !isStop(end) && !isAnswered)
   }
 }
 

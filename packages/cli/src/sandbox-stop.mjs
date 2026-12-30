@@ -16,6 +16,7 @@ import { loadSetupState } from './setup-state.mjs'
 import { resolveStackConfig, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
 import { lastEngine } from './stack-started.mjs'
+import { capital } from './util.mjs'
 
 /**
  * @typedef {{ kind: 'no_machine' } | { kind: 'stopped', machine: string } | { kind: 'left_on', machine: string, why: string }
@@ -101,7 +102,7 @@ export const machineOffText = (off, ctx) =>
 /**
  * Do `work`, which may have to start Kovo's machine, and stop the machine again when it was off before.
  * @template T @param {object} ctx @param {string} home @param {() => Promise<T>} work
- * @returns {Promise<{ result: T, machine: MachineStop | null }>} `machine`: how that stop went; null when there was none to make
+ * @returns {Promise<{ result: T, offAgain: string, warnings: { code: string, message: string }[] }>} how that stop went, for the user
  */
 export async function leavingMachineAsFound(ctx, home, work) {
   const off = await machineOff(ctx, home)
@@ -113,7 +114,10 @@ export async function leavingMachineAsFound(ctx, home, work) {
     await stopAgain(ctx, home, off).catch(() => null)
     throw error
   }
-  return { result, machine: await stopAgain(ctx, home, off) }
+  const machine = await stopAgain(ctx, home, off)
+  if (machine?.kind === 'stopped') return { result, offAgain: ` ${machine.machine} was off before, and is off again.`, warnings: [] }
+  const left = machine === null ? null : machineStopText(machine, ctx)
+  return { result, offAgain: '', warnings: left === null ? [] : [{ code: 'machine_left_on', message: left }] }
 }
 
 /** @param {object} ctx @param {string} home @param {'down' | 'other' | null} was @returns {Promise<MachineStop | null>} */
@@ -153,9 +157,6 @@ export function machineStopText(stop, { platform }) {
       throw new Error(`unhandled machine stop: ${JSON.stringify(stop)}`)
   }
 }
-
-/** @param {string} text */
-const capital = text => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
 
 /** What every command says that needs Kovo on, or only looks, while the machine is off. @param {{ platform: string }} ctx */
 export const offText = ctx => `Kovo is off since \`kovo down\`, and so is ${machineHere(ctx)}, which holds its containers.`
