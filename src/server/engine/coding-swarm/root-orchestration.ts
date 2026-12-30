@@ -88,7 +88,6 @@ import {
   canonicalLeaseArea,
   UNANCHORED_LEAD,
   type AttemptLease,
-  type LeadAnchor,
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
@@ -103,7 +102,7 @@ import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import type { PendingWorkerEventBatch, RootWorkerEventsPort } from './root-worker-events.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
-import { forkBranchFactor } from './worker-prefix-fork.ts'
+import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
 
@@ -127,7 +126,7 @@ export interface RootWorkerSpec {
   readonly area: string
   readonly brief: string
   /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
-  readonly lead: LeadAnchor
+  readonly lead: SettleableLead
   readonly start: WorkerStart
 }
 
@@ -472,10 +471,7 @@ export class RootOrchestrator {
       this.spawned -= 1
       return refusal(lease)
     }
-    const lead: LeadAnchor =
-      focus.lead === null
-        ? UNANCHORED_LEAD
-        : { origin: focus.lead.origin, route: focus.lead.route, oracle: focus.lead.oracle }
+    const lead: SettleableLead = focus.lead ?? UNANCHORED_LEAD
     const opening = focusedWorkerBrief(focus, lease, brief)
     this.launch({
       workerId,

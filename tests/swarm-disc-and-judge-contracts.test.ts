@@ -20,7 +20,7 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from '../src/server/engine/coding-swarm/swarm-contracts.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
@@ -278,7 +278,7 @@ describe('worker sessions', () => {
       counter: () => {},
       failRun: err => void failures.push(err),
     })
-    const lead = { origin: null, route: null, oracle: null }
+    const lead = UNANCHORED_LEAD
     const scope = enforce()
     await withContractScope(scope, async () => {
       pool.launch({

@@ -33,6 +33,7 @@
  */
 import type { Finding } from '../../../domain.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { MutatedInput, MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { LeadAuthorship } from '../../core/ports/kovo-scan-runtime.ts'
 import { takesSentDispatch } from '../../core/coverage/operation-identity.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
@@ -53,10 +54,17 @@ import {
   confirmationSeverityOf,
   type ConfirmedCapsule,
   type HostConfirmedProof,
+  provedMutationOf,
   provedOracleRefsOf,
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
+import {
+  leadInputOf,
+  mutatedInputLabel,
+  type LeadInput,
+  type SettleableLead,
+} from './worker-prefix-fork.ts'
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
@@ -82,6 +90,8 @@ export type SwarmNoteAudience =
       readonly authorship: LeadAuthorship
       /** The path as the poster wrote it, ids unfolded (`route` folds them); `null`: posted by its `route` alone. */
       readonly routePath: string | null
+      /** The input it says is flawed (`leadInputOf`). */
+      readonly input: LeadInput
     } & LeadAnchor)
   | { readonly audience: 'all_workers' }
   | {
@@ -103,7 +113,10 @@ export interface LeadAnchor {
 }
 
 /** A lead naming no exact operation (a free-text hand-off): never settled by a confirmation. */
-export const UNANCHORED_LEAD: LeadAnchor = { origin: null, route: null, oracle: null }
+export const UNANCHORED_LEAD: SettleableLead = {
+  ...{ origin: null, route: null, oracle: null },
+  input: { kind: 'unstated' },
+}
 
 /** `postLead` result: the appended lead, or the earlier identical lead (same author kind, area, route, posted path, text hash). */
 export type LeadPost =
@@ -169,6 +182,8 @@ export type SwarmBoardEvent =
       readonly operationKey: CanonicalOperationKey | null
       /** The origin the host recorded its probe on (`null`: none attested). */
       readonly origin: CanonicalOrigin | null
+      /** What the host attests its proof mutated. */
+      readonly mutation: MutationIdentity
       /** The row's scrubbed receipt capsule (`withheld` names why none was written). */
       readonly capsule: ConfirmedCapsule
     }
@@ -266,9 +281,10 @@ export function leaseAreasOverlap(a: string, b: string): boolean {
   return true
 }
 
-/** ` [METHOD /path oracle]`: the exact operation a lead / scoped fact names (`''` when it names none). */
-function anchorTagOf(a: LeadAnchor): string {
-  const anchor = [a.route, a.oracle].filter(v => v !== null).join(' ')
+/** ` [METHOD /path oracle input=name]`: the exact operation a lead / scoped fact names (`''` when it names none). */
+function anchorTagOf(a: LeadAnchor, input: LeadInput = UNANCHORED_LEAD.input): string {
+  const named = input.kind === 'named' ? `input=${mutatedInputLabel(input.input)}` : null
+  const anchor = [a.route, a.oracle, named].filter(v => v !== null).join(' ')
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
@@ -294,7 +310,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead': {
-          const at = anchorTagOf(e)
+          const at = anchorTagOf(e, e.input)
           return `#${e.seq} lead (${e.workerId}) -> ${e.targetArea}${at}: ${e.text}`
         }
         case 'all_workers':
@@ -527,6 +543,7 @@ export class SwarmBoard {
     anchor: LeadAnchor = UNANCHORED_LEAD,
     routePath: string | null = null,
     attachedFrom: number | null = null,
+    named: MutatedInput | null = null,
   ): LeadPost {
     this.assertLive()
     const raw = targetArea.trim()
@@ -535,7 +552,8 @@ export class SwarmBoard {
     const area = this.leadAreaOf(workerId, raw)
     const body = text.trim()
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
-    const key = leadDedupKey({ authorship, area, routePath, ...lead }, text)
+    const input = leadInputOf(lead.oracle, named)
+    const key = leadDedupKey({ authorship, area, routePath, input, ...lead }, text)
     const prior = this.leadKeys.get(key)
     if (prior !== undefined) {
       this.count('board.lead_duplicate')
@@ -549,6 +567,7 @@ export class SwarmBoard {
       targetArea: area,
       authorship,
       routePath,
+      input,
       ...lead,
     })
     this.leadKeys.set(key, event)
@@ -643,7 +662,9 @@ export class SwarmBoard {
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
     const operationKey = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
     const settles = provedOracleRefsOf(c)
-    const op = operationKey === null ? null : confirmationDedupKey(c, operationKey, settles)
+    const mutation = provedMutationOf(c)
+    const op =
+      operationKey === null ? null : confirmationDedupKey(c, operationKey, settles, mutation)
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'
@@ -661,6 +682,7 @@ export class SwarmBoard {
       receiptId,
       operationKey,
       origin,
+      mutation,
       capsule,
     })
     this.postAttemptGroupConfirmed(event)

@@ -42,8 +42,8 @@ import {
   ROOT_ONLY_LEAD_AREA,
   SwarmBoard,
   UNANCHORED_LEAD,
-  type LeadAnchor,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type { SettleableLead } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import {
   COORDINATOR_BOARD_ID,
   SwarmWorkerPool,
@@ -151,7 +151,11 @@ function poolOf(o: {
       run.abort(err)
     },
   })
-  const launch = (workerId: string, lead: LeadAnchor = UNANCHORED_LEAD, group?: string): void => {
+  const launch = (
+    workerId: string,
+    lead: SettleableLead = UNANCHORED_LEAD,
+    group?: string,
+  ): void => {
     const area = group ?? workerId
     if (group !== undefined)
       assert.equal(board.claimAttempt(workerId, area, { group, k: 4 }).kind, 'claimed')
@@ -221,7 +225,10 @@ describe('A10-06: the receipt plane is a projection of the board', () => {
 describe('A10-07: an attempt cancels only siblings whose lead it settled', () => {
   it('keeps every sibling running on an unrelated confirmation; the matching one stops the anchored ones', async () => {
     const f = poolOf({ complete: parked })
-    const lead = { origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' }
+    const lead = {
+      ...{ origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' },
+      input: { kind: 'whole_operation' },
+    } as const
     for (const id of ['w1', 'w2', 'w3']) f.launch(id, lead, 'g1')
     f.launch('w4', UNANCHORED_LEAD, 'g1')
     const stopping = (): (number | undefined)[] => [

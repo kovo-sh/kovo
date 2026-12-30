@@ -9,7 +9,7 @@ import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
   leadWireAnswerOf,
   type LeadWireRow,
-} from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+} from '../src/server/engine/coding-swarm/lead-wire-answer.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
@@ -18,7 +18,7 @@ import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-t
 
 const ORIGIN = toCanonicalOrigin('http://app-a.test')!
 const ROUTE = operationKey('POST /api/notes')
-const ORACLE = 'stored_xss'
+const ORACLE = 'cross_tenant_write'
 const REFUSED = { universe: { kind: 'canonical' }, answer: leadWireAnswerOf(403) } as const
 const ATTACH = ['--route', ROUTE, '--oracle', ORACLE]
 
@@ -48,7 +48,15 @@ function harness() {
   }
   const claim = (workerId: string, seq: number) => run(workerId, 'claim', String(seq)).exitCode
   const acquit = (workerId: string, seq: number) => {
-    rows.push({ origin: ORIGIN, workerId, roundId: 'r1', op: ROUTE, persona: 'bob', ...REFUSED })
+    rows.push({
+      origin: ORIGIN,
+      workerId,
+      roundId: 'r1',
+      op: ROUTE,
+      path: null,
+      persona: 'bob',
+      ...REFUSED,
+    })
     ok(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
   }
   const confirm = (workerId: string) =>
