@@ -3,6 +3,7 @@
  * the backoff before a lone profile is sent the turn again, and the origins its cassette recorder may name.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
+import { isRetryableErrorFrame } from '../runtime/llm/failure-policy.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 import { defaultTransportRetryBaseMs } from '../runtime/llm/provider-core-options.ts'
 import type { ProviderFailureError } from '../runtime/llm/provider.ts'
@@ -16,6 +17,20 @@ export function toCircuitFailureKind(
   if (!typed) return 'other'
   if (typed.kind === 'stall') return 'stall_timeout'
   return typed.kind
+}
+
+/**
+ * Whether a failed attempt of a lone profile spends one of the caller's `maxTransportRetries`: a stall, or an accepted
+ * stream that broke. A request refused before any output (429, 5xx, no connection, or the same as an error frame) cost no
+ * provider window, so an outage of a few seconds never spends the re-sends; backoff, aborts and the horizon bound those.
+ */
+export function spendsTransportRetry(outcome: {
+  readonly rejection?: ProviderFailureError | null
+  readonly streamAccepted?: boolean
+}): boolean {
+  const { rejection, streamAccepted } = outcome
+  if (rejection == null || rejection.kind === 'stall') return true
+  return streamAccepted === true && !isRetryableErrorFrame(rejection)
 }
 
 /**

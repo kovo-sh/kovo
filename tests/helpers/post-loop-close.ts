@@ -131,15 +131,29 @@ interface Reply {
   }[]
 }
 
-/** A loopback model that answers its n-th request with `replies[n]`; `bodies` are the requests as sent. */
-export async function modelServer(t: TestContext, replies: readonly Reply[]) {
+/**
+ * A loopback model that answers its n-th served request with `replies[n]`; `bodies` are the requests as sent. A request
+ * `refusalOf` gives an HTTP status for is refused with it, and uses up no reply.
+ */
+export async function modelServer(
+  t: TestContext,
+  replies: readonly Reply[],
+  refusalOf: (request: number) => number | null = () => null,
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
   const bodies: string[] = []
+  let served = 0
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      const seq = bodies.push(Buffer.concat(chunks).toString('utf8')) - 1
+      const status = refusalOf(bodies.push(Buffer.concat(chunks).toString('utf8')) - 1)
+      if (status !== null) {
+        const error = { message: 'temporarily unavailable' }
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error }))
+        return
+      }
+      const seq = served++
       const { text, calls } = replies[seq % replies.length]!
       const wire = {
         ...{ responseId: `resp_${seq}`, model: 'kovo-synth', text },
