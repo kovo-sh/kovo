@@ -258,7 +258,7 @@ describe('4. prover DX', () => {
   })
 
   it('a preflight refusal that sent nothing is no prove; a rejected round is one', async () => {
-    const provesRun = { authz: 0, nonAuthz: 0 }
+    const provesRun = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
     const rejected: ProofScriptOutcome = {
       ...{ confirmed: false, oracle: 'tenancy_canary', round: 1 },
       ...{ failedStage: 'invalid_args', reasonCode: 'invalid_args' },
@@ -276,10 +276,10 @@ describe('4. prover DX', () => {
     const { kernel } = ledger.runtimeFor('w1')
     const input = { oracle: 'tenancy_canary', script: 'x' }
     assert.deepEqual(await kernel.runProofScript(input), outcome)
-    assert.deepEqual(provesRun, { authz: 0, nonAuthz: 0 })
+    assert.deepEqual(provesRun, { authz: 0, nonAuthz: 0, refusedUnsent: 1 })
     outcome = rejected
     await kernel.runProofScript(input)
-    assert.deepEqual(provesRun, { authz: 1, nonAuthz: 0 })
+    assert.deepEqual(provesRun, { authz: 1, nonAuthz: 0, refusedUnsent: 1 })
   })
 
   it('an id spelled like a slot, a built-in or a language hook never binds on kovo.users', () => {
