@@ -407,7 +407,9 @@ describe('5. another attempt of a lead whose gain is contested', () => {
   ]
   const pairOf = async (between: readonly Step[] = []) => {
     const wire = await wireOf([...CONTESTED, ...between, ...CLEAR])
-    const contested = capsuleOf(wire.filter(w => CONTESTED.some(([id]) => id === w.id && id !== 'x')))
+    const contested = capsuleOf(
+      wire.filter(w => CONTESTED.some(([id]) => id === w.id && id !== 'x')),
+    )
     const round = capsuleOf(wire.filter(w => CLEAR.some(([id]) => id === w.id)))
     const ids = { probe: 'w-8', before: 'before-8', after: 'after-8' }
     return { wire, contested, clear: { ...round, claims: { ...round.claims, ...ids } } }
@@ -417,7 +419,11 @@ describe('5. another attempt of a lead whose gain is contested', () => {
     const { wire, contested, clear } = await pairOf()
     const rows = [contested, clear].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
     const { leads } = selectWireLeads({ rows, confirmed: [] })
-    assert.deepEqual(leads.map(l => l.alternateWitnesses.length), [1], 'one lead, two witnesses')
+    assert.deepEqual(
+      leads.map(l => l.alternateWitnesses.length),
+      [1],
+      'one lead, two witnesses',
+    )
     const alone = intakeOf(contested, wire)
     assert.ok(alone.kind === 'excluded' && alone.reason === 'state_pollution')
     for (const attempts of [
