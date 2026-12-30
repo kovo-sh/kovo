@@ -184,12 +184,14 @@ export type OwnedRowKeys =
  * One whole-scope read of every lab database holding a table, by plant index (`complete`: every keyed table read whole).
  * `keylessByPlant`: every row of that database's tables declaring no primary key, identical rows each on their own, from
  * the same transaction as its `byPlant` read; a database whose keyless tables could not be read has no entry.
+ * `uniqueColumnsByPlant`: by table, the columns that database's catalog declares unique on their own (primary keys aside).
  */
 export type DbScopeRead =
   | {
       readonly kind: 'complete'
       readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome>
       readonly keylessByPlant: ReadonlyMap<number, readonly DbRowObservation[]>
+      readonly uniqueColumnsByPlant: ReadonlyMap<number, ReadonlyMap<string, readonly string[]>>
     }
   | DbLocateFailure
 

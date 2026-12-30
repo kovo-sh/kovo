@@ -152,6 +152,8 @@ export type ForkRows =
   | {
       readonly kind: 'read'
       readonly rows: ReadonlyMap<string, readonly [number, DbRowObservation]>
+      /** By database, then table: the columns the catalog declares unique on their own. */
+      readonly uniqueColumns: ReadonlyMap<number, ReadonlyMap<string, readonly string[]>>
     }
   | { readonly kind: 'unread'; readonly reason: string }
 

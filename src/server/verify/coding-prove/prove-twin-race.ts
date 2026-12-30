@@ -37,7 +37,7 @@ import { type RaceFirstArm, withSyncTwinMode, type SyncTwinMode } from './prove-
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import * as H from '../../kernel/oracles/protocol-state-helpers.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
-import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
+import type { SetupRowChange, SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
 import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
 import type { ProveDbSnapshotPort } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -493,7 +493,7 @@ async function forkRowsOf(
     for (const row of [...capture.rows, ...keyedKeylessRows(keyless ?? [])])
       rows.set(JSON.stringify([database, row.table, row.pk]), [database, row])
   }
-  return { kind: 'read', rows }
+  return { kind: 'read', rows, uniqueColumns: scope.uniqueColumnsByPlant }
 }
 
 /** One key spelling whatever its letter case or dashes (a UUID also reads as its raw bytes' hex). */
@@ -512,18 +512,36 @@ function rowChangeOf(universe: ProveTwinUniverse, pre: ForkRows, post: ForkRows)
     const [before, after] = [was?.[1].cells ?? null, now?.[1].cells ?? null]
     if (JSON.stringify(before) === JSON.stringify(after)) return []
     const [database, { table, pk }] = (now ?? was)!
-    const folded = foldedKey(pk)
-    const keyHeldBefore = held.some(v => v.includes(folded))
-    return [{ database, table, pk, before, after, keyHeldBefore }]
+    const heldBefore = (v: string): boolean => {
+      const folded = foldedKey(v)
+      return held.some(h => h.includes(folded))
+    }
+    const unique = post.uniqueColumns.get(database)?.get(table) ?? []
+    const newUniqueColumns = (before === null ? (after ?? []) : []).flatMap(c =>
+      unique.includes(c.column) && c.value.kind === 'text' && !heldBefore(c.value.spelling)
+        ? [c.column]
+        : [],
+    )
+    const change = { database, table, pk, before, after, keyHeldBefore: heldBefore(pk) }
+    return [{ ...change, newUniqueColumns }]
   })
   return { kind: 'observed', forkId: universe.forkId, rows }
 }
+
+/** The values of an inserted row's new unique columns: the public names it may be served by. */
+const newCodesOf = (r: SetupRowChange): readonly string[] =>
+  (r.after ?? []).flatMap(c =>
+    c.value.kind === 'text' && r.newUniqueColumns?.includes(c.column) === true
+      ? [c.value.spelling]
+      : [],
+  )
 
 /**
  * What created the state a twin races, up to its `before` readback. The setup's own change when it inserted the object
  * its last response names: a sign-in or side object the script made earlier has a random id on every fork, which would
  * make equal twins read as different. Else everything since the fork's checkout, so an object made before the setup still
- * reads as created. The kernel re-proves the object from either one.
+ * reads as created. A served row key decides before a served public code does: a side row's own unique value never hides
+ * an object made earlier. The kernel re-proves the object from either one.
  */
 function twinSetupChangeOf(
   universe: ProveTwinUniverse,
@@ -531,10 +549,17 @@ function twinSetupChangeOf(
   reads: { readonly checkout: ForkRows; readonly setup: ForkRows; readonly now: ForkRows },
 ): SetupStateChange {
   const bySetup = rowChangeOf(universe, reads.setup, reads.now)
-  const servedAsId = (pk: string) => fresh.responseBody.includes(JSON.stringify(pk))
-  const created =
-    bySetup.kind === 'observed' && bySetup.rows.some(r => r.before === null && servedAsId(r.pk))
-  return created ? bySetup : rowChangeOf(universe, reads.checkout, reads.now)
+  const inserts = (change: SetupStateChange, namesOf: (r: SetupRowChange) => readonly string[]) =>
+    change.kind === 'observed' &&
+    change.rows.some(
+      r =>
+        r.before === null &&
+        namesOf(r).some(name => fresh.responseBody.includes(JSON.stringify(name))),
+    )
+  const keyOf = (r: SetupRowChange) => [r.pk]
+  if (inserts(bySetup, keyOf)) return bySetup
+  const sinceCheckout = rowChangeOf(universe, reads.checkout, reads.now)
+  return !inserts(sinceCheckout, keyOf) && inserts(bySetup, newCodesOf) ? bySetup : sinceCheckout
 }
 
 async function runOneTwin(
