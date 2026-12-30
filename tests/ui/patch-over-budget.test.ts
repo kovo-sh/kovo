@@ -1,5 +1,5 @@
 /**
- * "Generate verified patch" when the scan's budget does not pay for one, in a real browser on a real server: both places
+ * "Generate patch proposal" when the scan's budget does not pay for one, in a real browser on a real server: both places
  * show the server's one reason, the fix prompt is right there, and nothing else about the button changes.
  * `KOVO_UI_SHOTS_DIR=<dir>` keeps a picture of each place.
  */
@@ -22,7 +22,7 @@ import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.t
 
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 const NOTICE = '[data-slot="patch-over-budget"]'
-const LABEL = 'Generate verified patch'
+const LABEL = 'Generate patch proposal'
 const USED_UP_LABEL = `${LABEL} (budget used up)`
 
 type Seeded = Awaited<ReturnType<typeof seedPatchRun>>
@@ -104,7 +104,7 @@ test('a patch the budget does not pay for: one reason in both places, and the fi
   // Enough left: a patch is generated as before, and another failure keeps its own words.
   await open(enough, 'report')
   await press(LABEL)
-  await toast.getByText('Verified patch generated').waitFor()
+  await toast.getByText('Patch proposal saved').waitFor()
   assert.equal(await page.locator(NOTICE).count(), 0)
   model.state.answer = 'refuses_the_key'
   await press(LABEL)

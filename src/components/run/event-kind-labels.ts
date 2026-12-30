@@ -69,7 +69,7 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'coordinator.message': 'Coordinator message',
   'hint.injected': 'Operator guidance added',
   'asset.candidate': 'Host discovered',
-  'patch.saved': 'Verified patch saved',
+  'patch.saved': 'Patch proposal saved',
   'persona.authenticated': 'Test account signed in',
   'persona.auth_failed': 'Test account sign-in failed',
   'persona.refresh_failed': 'Test account session refresh failed',

@@ -7,13 +7,20 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { listVerificationLeadsAction } from '../../../actions-triage.ts'
 import { exportedTierSpec } from '../../../lead.ts'
-import { Tag } from '../display.tsx'
+import type { LiveVerifiedWriteUp } from '../../../shared/finding-reproduction.ts'
+import { Disclosure, ProseWithCode, Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
 import { Icon } from '../icons.tsx'
-import { cn, runBtn } from '../tw.ts'
+import { cn, runBtn, RW } from '../tw.ts'
 
-export type LeadsWire = Awaited<ReturnType<typeof listVerificationLeadsAction>>
-export type JudgedWire = LeadsWire['judgedAssessments'][number]
+type LeadsAnswer = Awaited<ReturnType<typeof listVerificationLeadsAction>>
+/** A Tier 2 row with what a report prints of it; `null`: the read did not ask for it (the internal-leads drawer). */
+export type JudgedWire = LeadsAnswer['judgedAssessments'][number] & {
+  readonly writeUp: LiveVerifiedWriteUp | null
+}
+export type LeadsWire = Omit<LeadsAnswer, 'judgedAssessments' | 'judgedWriteUps'> & {
+  readonly judgedAssessments: readonly JudgedWire[]
+}
 export type SourceEvidencedWire = LeadsWire['sourceEvidencedFindings'][number]
 
 const CARD = 'min-w-0 rounded-[10px] bg-raise p-3 shadow-[0_0_0_1px_var(--line-2),var(--shadow-sm)]'
@@ -36,7 +43,12 @@ export function matchesTerms(q: string, parts: readonly (string | null)[]): bool
 }
 
 export const judgedMatches = (j: JudgedWire, q: string): boolean =>
-  matchesTerms(q, [j.operationKey, j.origin, j.label, j.steelmanDefense])
+  matchesTerms(q, [
+    j.operationKey,
+    j.origin,
+    j.steelmanDefense,
+    ...(j.writeUp ? [j.writeUp.title, j.writeUp.className, j.writeUp.reason] : []),
+  ])
 
 export const sourceEvidencedMatches = (f: SourceEvidencedWire, q: string): boolean =>
   matchesTerms(q, [
@@ -47,6 +59,19 @@ export const sourceEvidencedMatches = (f: SourceEvidencedWire, q: string): boole
     f.missingRuntimeProofReason,
     ...f.citedSpans.map(sp => sp.path),
   ])
+
+/** Each Tier 2 row joined to its own write-up. */
+export function joinWriteUps(answer: LeadsAnswer): LeadsWire {
+  const { judgedAssessments, judgedWriteUps, ...rest } = answer
+  const byId = new Map((judgedWriteUps ?? []).map(w => [w.assessmentId, w]))
+  return {
+    ...rest,
+    judgedAssessments: judgedAssessments.map(j => ({
+      ...j,
+      writeUp: byId.get(j.assessmentId) ?? null,
+    })),
+  }
+}
 
 /** What the last `listVerificationLeads` read settled to; a failed refresh keeps the rows already shown. */
 export interface LeadsRead {
@@ -63,9 +88,11 @@ export function useLeadsRead(
   const [read, setRead] = useState<LeadsRead>({ data: null, failed: false })
   useEffect(() => {
     let off = false
-    listVerificationLeadsAction({ data: { runId, includeInternal } }).then(
-      data => {
-        if (!off) setRead({ data, failed: false })
+    // The drawer reads only the internal rows, so it leaves the write-ups to the view that shows them.
+    const data = { runId, includeInternal, includeWriteUps: !includeInternal }
+    listVerificationLeadsAction({ data }).then(
+      answer => {
+        if (!off) setRead({ data: joinWriteUps(answer), failed: false })
       },
       () => {
         if (!off)
@@ -115,13 +142,46 @@ function CitedSpans(props: {
   )
 }
 
+/** How to repeat the lead by hand, or the one sentence that says why the evidence does not allow it. */
+function LeadSteps({ steps }: { steps: LiveVerifiedWriteUp['reproduction'] }) {
+  if (steps.kind !== 'steps') return <>{steps.why}</>
+  return (
+    <Disclosure title="Show the steps" right={fmtN(steps.steps.length)}>
+      {steps.accounts.length > 0 && (
+        <p className="m-0 mb-1.5">
+          <ProseWithCode>{steps.accounts.join('; ')}</ProseWithCode>
+        </p>
+      )}
+      <ol className="m-0 flex min-w-0 list-decimal flex-col gap-2 pl-4">
+        {steps.steps.map((step, i) => (
+          <li key={i} className="min-w-0 break-words">
+            <ProseWithCode>{step.text}</ProseWithCode>
+            {step.command && <pre className={cn(RW.pre, 'my-1 text-[11.5px]')}>{step.command}</pre>}
+            {step.fills.map((fill, k) => (
+              <div key={k}>
+                <ProseWithCode>{fill}</ProseWithCode>
+              </div>
+            ))}
+            <div>
+              <ProseWithCode>{step.look}</ProseWithCode>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Disclosure>
+  )
+}
+
 export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
+  const w = j.writeUp
+  const title = w?.title ?? j.operationKey
+  const kind = w ? [w.className, w.cwe].filter(Boolean).join(' · ') : ''
   return (
     <article
       data-slot="judged-assessment-card"
       data-assessment-id={j.assessmentId}
       data-lead-tier={j.tier}
-      aria-label={'Live-verified lead: ' + j.operationKey}
+      aria-label={'Live-verified lead: ' + title}
       className={CARD}
     >
       <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
@@ -129,20 +189,38 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
         {' — '}A blind reviewer corroborated an explicit source restriction this operation's wire
         behavior violates. It carries no severity and is excluded from every confirmed count.
       </div>
-      <h4 className="m-0 mb-1 break-words font-mono text-[13px] font-semibold leading-5 text-fg">
-        {j.operationKey}
+      <h4
+        data-slot="judged-title"
+        className="m-0 mb-1 break-words text-[14px] font-semibold leading-5 text-fg"
+      >
+        {title}
       </h4>
-      <p className="m-0 mb-2.5 break-all font-mono text-[12px] text-fg-subtle">{host(j.origin)}</p>
-      <dl className="m-0 flex flex-col gap-1 text-[12px] leading-[18px]">
-        <Row label="Label" slot="judged-label">
-          <span className="font-mono text-fg">{j.label}</span>
+      <p className="m-0 mb-2.5 break-all font-mono text-[12px] text-fg-subtle">
+        {j.operationKey} · {host(j.origin)}
+      </p>
+      <dl className="m-0 flex flex-col gap-1.5 text-[12px] leading-[18px]">
+        {kind && <Row label="Kind">{kind}</Row>}
+        {w?.reason && (
+          <Row label="Why it is a fault" slot="judged-reason">
+            <ProseWithCode>{w.reason}</ProseWithCode>
+          </Row>
+        )}
+        <Row label="Best defense" slot="judged-steelman">
+          <ProseWithCode>{j.steelmanDefense}</ProseWithCode>
         </Row>
-        <Row label="Steelman defense" slot="judged-steelman">
-          {j.steelmanDefense}
-        </Row>
-        <Row label="Cited spans">
+        <Row label="Source lines">
           <CitedSpans spans={j.citedSpans} slot="judged-cited-span" />
         </Row>
+        {w && (
+          <Row label="How to repeat" slot="judged-steps">
+            <LeadSteps steps={w.reproduction} />
+          </Row>
+        )}
+        {w && (
+          <Row label="Fix" slot="judged-fix">
+            {w.fix}
+          </Row>
+        )}
       </dl>
     </article>
   )
