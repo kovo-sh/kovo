@@ -21,8 +21,9 @@
  *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
  *      sibling's already persisted verdict. A conviction or an acquittal waits, holding no lane, for the first reviews of
- *      its resource's other cases: when they cited lines it did not, it earns one second review that is shown what all of
- *      them cited, and only then is it recorded (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
+ *      its resource's other cases: when they cited lines it did not, or one answered the opposite over the same lines, it
+ *      earns one second review that is shown what all of them cited, and only then is it recorded
+ *      (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
  *      aborts is recorded as it was given. A case reviewed while the scan still
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
@@ -615,11 +616,7 @@ export async function runTier2JudgedPass(
     }
     const ends = await Promise.all((siblings.get(c) ?? []).flatMap(s => firstEnds.get(s) ?? []))
     if (pass.signal.aborted) return settledBy(() => settleCut(pass, held))
-    const settled = settleWaveOne(
-      first,
-      ends.map(({ inspected }) => inspected),
-      factsAdded,
-    )
+    const settled = settleWaveOne(first, ends, factsAdded)
     if (settled.kind === 'settled') return settledBy(() => settle(pass, reviewed, settled))
     const reopened = reopenedCaseOf(c, labels, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
