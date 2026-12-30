@@ -144,8 +144,8 @@ describe('blind OOB carriers advertised on a relay run', () => {
     assert.match(hint, /prove file_boundary/)
   })
 
-  it('the overlap code reads as a boundary the host cannot attest, never as a defect of the attempt', () => {
-    assert.equal(classifyKernelRejectCode(OVERLAP), 'structural_block')
+  it('the overlap code reads as an evidence gap: no defect of the attempt, no refutation and no lead', () => {
+    assert.equal(classifyKernelRejectCode(OVERLAP), 'inconclusive')
     assert.equal(isKernelRefutation(OVERLAP), false)
   })
 

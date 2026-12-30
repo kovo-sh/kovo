@@ -42,8 +42,9 @@ const KERNEL = {
   // Blind disjoint internal_hit whose carrier an unattested writer planted (a privileged one is refuted below).
   oob_internal_writer_unattested: 'structural_block',
   // A blind internal hit always lands inside the control's watch (it stays open past the probe), so no reshaped attempt
-  // confirms it: the way on is another proof (`imds`, a readback, `file_boundary`), never a block split.
-  oob_internal_control_overlap: 'structural_block',
+  // confirms it: the way on is another proof (`imds`, a readback, `file_boundary`), never a block split. The hit is
+  // unattributed, so it is an evidence gap: neither a refutation nor a lead for review.
+  oob_internal_control_overlap: 'inconclusive',
   // A kernel-verified callback reached the broker but no K4 boundary tier (readback / IMDS) bound it: outbound
   // reachability is OBSERVED, only the boundary evidence is missing. Never a refutation (the lead stays unpoisoned).
   oob_external_blind_webhook_only: 'structural_block',
