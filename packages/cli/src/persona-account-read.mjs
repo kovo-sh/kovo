@@ -4,7 +4,7 @@
 import { verifyArgs } from './persona-verify-request.mjs'
 import { kovoCommand } from './user-command.mjs'
 
-/** @typedef {import('../../../src/server/boundary/auth/account-answers.ts').AccountRead} AccountRead */
+/** @typedef {import('../../../src/server/boundary/auth/account-read.ts').AccountRead} AccountRead */
 
 /** What the server sent; null when it saw none, or is an older one. @param {any} raw @returns {AccountRead | null} */
 export function parseAccountRead(raw) {

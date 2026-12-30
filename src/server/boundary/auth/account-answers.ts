@@ -7,6 +7,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
+import type { AccountRead } from './account-read.ts'
 import { bearerOf, decodeJwtPayload } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
@@ -17,11 +18,6 @@ export interface AccountAnswer {
   readonly method: string
   readonly url: string
 }
-
-/** What a reader can name next: a page of the app for `--verify-path`, or only where the page asked (`origin + pathname`). */
-export type AccountRead =
-  | { readonly kind: 'page'; readonly path: string }
-  | { readonly kind: 'address'; readonly method: string; readonly url: string }
 
 /** The user ids in the tokens a request carried. */
 function tokenSubjects(exchange: CapturedExchange): string[] {
