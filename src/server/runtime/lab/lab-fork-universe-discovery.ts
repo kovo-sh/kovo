@@ -1,16 +1,13 @@
 /**
- * Fork-universe discovery and pairing (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
- * run's candidate live DBs (each server-engine DB expanded to its sibling databases, a listing gap failing closed), the
- * index-aligned `(live_i, fork_i)` pairs of one fork's databases, and a caller-abortable wait on shared work.
+ * Fork-universe discovery (`layer: runtime`, asked by both fork adapters): a run's candidate live DBs, each server-engine
+ * DB expanded to its sibling databases, a listing gap failing closed. Which container of the frozen stack holds each, and
+ * where a fork has it, is decided over the closed stack (`lab-fork-db-rebind.ts`).
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { expandServerSiblingDatabases, unlistedGaps } from './lab-db-anchor.ts'
 import { surveyDbCandidates } from './lab-db-server-candidates.ts'
-import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
-import type { LabForkDbPair } from './lab-fork-db-env.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
 
 /**
  * Why a fork's candidate live-DB set is unattestable: a container's discovery left a candidate DB undiscovered (a
@@ -60,19 +57,4 @@ export async function discoverLabForkLiveDbs(
   return refused.length > 0
     ? { kind: 'gaps', reason, gaps: refused.map(g => g.detail) }
     : { kind: 'discovered', conns: served.conns }
-}
-
-/** Index-aligned `(live_i, fork_i)` pairs of one universe tuple; a tuple of another shape is a host bug and throws. */
-export function forkDbPairs(
-  live: LabUniverseMembers,
-  forks: LabUniverseMembers,
-): readonly [LabForkDbPair, ...LabForkDbPair[]] {
-  checkUniverseTupleAligned(live.length, forks.length)
-  const [liveHead, ...liveRest] = live
-  const [forkHead, ...forkRest] = forks
-  const rest = liveRest.flatMap((conn, at): LabForkDbPair[] => {
-    const fork = forkRest[at]
-    return fork === undefined ? [] : [{ live: conn, fork }]
-  })
-  return [{ live: liveHead, fork: forkHead }, ...rest]
 }

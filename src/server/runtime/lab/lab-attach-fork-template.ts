@@ -1,6 +1,6 @@
 /**
  * The fork template of an attached stack's running primary (`layer: runtime`), read once from the engine's own `inspect`:
- * image, env, entrypoint / cmd, workdir, mounts, networks, cgroup limits, the container port behind the attached origin and
+ * image, env, entrypoint / cmd, workdir, mounts, cgroup limits, the container port behind the attached origin and
  * the numeric user its forks run as. A document that does not answer one of them throws; a mount of a type no fork can
  * own a copy of is answered as `unsupported_mounts`, so no template without it ever launches.
  */
@@ -226,7 +226,6 @@ export async function readAttachForkTemplate(
     ...read.launch,
     primaryContainer,
     user: await primaryUser(exec, fullId, asString(config.User), signal),
-    networks: Object.keys(asRecord(settings.Networks)),
     internalPort: publication.containerPort,
     originBase: forkOriginBase(origin),
   }

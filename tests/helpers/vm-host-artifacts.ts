@@ -9,6 +9,8 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import * as fs from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { ForkBridgePeer } from '../../src/server/runtime/lab/lab-fork-pg-bridge.ts'
+import type { LiveNetworkId } from '../../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type { TestContext } from 'node:test'
 import { vmArch } from '../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { withFileLock } from '../../scripts/lib/file-lock.mts'
@@ -37,17 +39,37 @@ export const NO_RUN_RELAYS: RunRelayLookup = {
   extServices: new LabRunExtServices(),
 }
 
+/** The one live network of the app of `candidate`, by its engine id. */
+export const appNetworkOf = ({ s0: { appNetworks } }: SnapshotCandidate): LiveNetworkId => {
+  const [network, ...others] = appNetworks
+  assert.ok(network !== undefined && others.length === 0, 'the app is on one network')
+  return network
+}
+
+/** `peer` on that network, under every name it answers. */
+export const peerOn = (
+  candidate: SnapshotCandidate,
+  peer: Omit<ForkBridgePeer, 'endpoints'>,
+): ForkBridgePeer => ({
+  ...peer,
+  endpoints: [{ network: appNetworkOf(candidate), aliases: peer.aliases }],
+})
+
 /** `route` for the peers on the network of `candidate`. */
 export const routedBy = (
-  { target: { networkName } }: SnapshotCandidate,
+  candidate: SnapshotCandidate,
   route: GuestPeerRoute,
-): Pick<RunRelayLookup, 'peerRoutes'> => ({ peerRoutes: new Map([[networkName, route]]) })
+): Pick<RunRelayLookup, 'peerRoutes'> => ({
+  peerRoutes: new Map([[appNetworkOf(candidate), route]]),
+})
 
 /** The route production finds to the peers on the network of `candidate`. */
 export async function peerRouteOf(
-  { io, target: { networkName }, env, signal }: SnapshotCandidate,
+  candidate: SnapshotCandidate,
   interfaces?: Parameters<typeof peerRoutesForStack>[1],
 ): Promise<GuestPeerRoute> {
+  const { io, env, signal } = candidate
+  const networkName = appNetworkOf(candidate)
   const stack = { networkNames: [networkName], exec: io.live.exec, env, signal }
   const routes = await peerRoutesForStack(stack, interfaces)
   assert.deepEqual([...routes.keys()], [networkName])

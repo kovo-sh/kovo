@@ -103,7 +103,7 @@ export const LAB_LABELS = {
 } as const
 
 /**
- * `dev.kovo.role` values of a run's own relays a fork bridge may carry (`lab-fork-pg-peers.ts`), stamped by the host
+ * `dev.kovo.role` values of a run's own relays a fork bridge may carry (`lab-fork-pg-bridge.ts`), stamped by the host
  * at launch: the lab proxy (its `kovo-egress` sink) and the `kovo-ext` sidecar. Neither forwards to a live database.
  * An attach run's `attach-proxy` (`fork.sock` only) never joins the live network, so it is never a peer to carry.
  */

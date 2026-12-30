@@ -9,25 +9,26 @@
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume through its
  *     engine's registered `ClonedServerAdapter` (`lab-fork-cloned-server.ts`); {@link dropClonedForkServers}
  *     removes them when the run is disposed.
- *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a SQLite / pool universe passes
- *     no servers): a primary mounting a socket dir (live server or packaged, by target or host source), or a writable
- *     mount source (as the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) of a live server
- *     or of ANY other container, running or stopped (whatever its env or network; this run's own forks and their helpers aside), is refused
- *     (`live_mount_shared`), as is one whose read-only mount the primary itself can write through another mount, and one
- *     whose mounts this engine never names a host path for (`engine_unforkable`); and so is one with a live peer, on any
- *     network of the primary, the fork bridge can never carry (`fork_peers_unreachable`, `lab-fork-pg-peers.ts`).
- *     Those are facts of the standing topology. A fault of the moment refuses too, and says nothing about the target:
- *     an engine, mount or peer it could not attest, or no running service of the primary's compose project in the way
- *     (`fork_engine_locality_unattested`, `fork_mounts_unattested`, `fork_peers_unattested`), or a primary that no
- *     longer is the inspected container with those mounts (`fork_primary_drifted`). Otherwise the fork is admitted with
- *     the live peers its bridge carries. {@link surveyForkIsolation} is that decision with what proves it (the `S_0`
+ *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a stack without one passes
+ *     no servers). It closes the stack around the primary (`lab-fork-stack-closure.ts`): every running container its forks
+ *     have to clone beside it, over any number of networks and shared volumes. What the stack's own single copy of each
+ *     source covers refuses nothing, and a stopped container writes nothing. Refused is what no copy covers: a primary
+ *     mounting a socket dir (live server or packaged, by target or host source), a writable mount source (as the host
+ *     stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) shared with a live server, under two
+ *     spellings of one source, or, for a host path, with any container (`live_mount_shared`), and one this engine never
+ *     names a host path for (`engine_unforkable`). Those are facts of the standing topology. A fault of the moment refuses
+ *     too, and says nothing about the target: an engine, mount or peer it could not attest, a container in the way no fork
+ *     may pause or carry (`bridgePeersOf`), or no running service of the primary's compose project behind the refusal
+ *     (`fork_engine_locality_unattested`, `fork_mounts_unattested`, `fork_peers_unattested`), or a primary that stopped or
+ *     was replaced (`fork_primary_drifted`). Otherwise the fork is admitted with
+ *     the live peers its bridges carry. {@link surveyForkIsolation} is that decision with what proves it (the `S_0`
  *     attestation reads it, `lab-s0-forkability.ts`); {@link readmitIsolatedFork} asks the same again right before a
  *     fork runs and before a standby is handed over, and only ever answers a fault. Callers that ask the same at once
  *     share one survey, always one that started after each of them asked ({@link nextForkSurvey}).
- *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { channel } from 'node:diagnostics_channel'
 import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import { LAB_PROXY_IMAGE_ENV, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
@@ -43,14 +44,19 @@ import type {
   ClonedServerLive,
   ClonedServerS0,
   ForkIo,
-  ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
+import { withFreezeLocks } from './lab-fork-freeze-lock.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
-import { hasSharedPgMount, otherContainerMounts, primaryMountDrift } from './lab-fork-pg-mounts.ts'
-import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
-import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
-import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
+import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import { lostServicesOf } from './lab-fork-netns-peers.ts'
+import { bridgePeersOf } from './lab-fork-pg-bridge.ts'
+import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
+import { hasSharedPgMount, otherContainerMounts, overlaps } from './lab-fork-pg-mounts.ts'
+import type { LiveMountShare, OtherContainerMount } from './lab-fork-pg-mounts.ts'
+import { closeStack } from './lab-fork-stack-closure.ts'
+import type { ClosedStack, StackClosure } from './lab-fork-stack-closure.ts'
+import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   LabForkFault,
@@ -61,7 +67,7 @@ import type {
 } from './lab-s0-forkability.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Every engine whose live servers a fork can clone (one adapter per connection engine). */
 const CLONED_SERVER_ADAPTERS: readonly ClonedServerAdapter[] = [
@@ -82,24 +88,36 @@ export interface LiveForkServer extends Pick<ClonedServerS0, 'spec' | 'adapter'>
   readonly identities: readonly ClonedServerLive[]
 }
 
-/** Every live server of a selected universe; none unless every member's engine has an adapter (else: a SQLite universe). */
-export type LiveForkServers =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'servers'; readonly servers: readonly [LiveForkServer, ...LiveForkServer[]] }
+/** Every network `container` is on, by engine id: the server answers its names on each, wherever its clients are. */
+async function networksOf(
+  { live: { exec } }: Pick<ForkIo, 'live'>,
+  container: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', container]
+  assertSandboxRuleArgv(argv, 'lab')
+  const doc = serverNetworks.parse(JSON.parse((await exec.run(argv, signal)).trim()))
+  return Object.values(doc.NetworkSettings.Networks ?? {}).map(({ NetworkID }) => NetworkID)
+}
+const serverNetworks = z.object({
+  NetworkSettings: z.object({
+    Networks: z.record(z.string(), z.object({ NetworkID: z.string().min(1) })).nullish(),
+  }),
+})
 
 /**
- * Read every live server of a selected universe through its engine's registered adapter: each grouped by container and
- * inspected through its first member's identity.
+ * Read every live server of a target through its engine's registered adapter: each grouped by container and
+ * inspected, on every network it is on, through its first member's identity.
  */
 export async function inspectForkServers(
   io: Pick<ForkIo, 'live'>,
   input: {
-    readonly live: LabUniverseMembers
-    readonly networkName: string
+    /** Every live database on a server. */
+    readonly live: readonly ClonedServerLive[]
     readonly fronts: PgServerFronts
     readonly signal: AbortSignal
   },
-): Promise<LiveForkServers> {
+): Promise<readonly LiveForkServer[]> {
   const servers = new Map<
     string,
     {
@@ -109,7 +127,7 @@ export async function inspectForkServers(
   >()
   for (const conn of input.live) {
     const found = clonedServerAdapterFor(CLONED_SERVER_ADAPTERS, conn)
-    if (found.kind === 'none') return { kind: 'none' }
+    if (found.kind === 'none') throw new Error(`lab fork: no adapter clones ${conn.engine}`)
     const { adapter } = found
     const identity = adapter.liveOf(found.live)
     const group = servers.get(conn.container)
@@ -123,13 +141,13 @@ export async function inspectForkServers(
   const inspected: LiveForkServer[] = []
   for (const { adapter, identities } of servers.values()) {
     const [live] = identities
-    const { networkName, fronts, signal } = input
-    const at = { live, networkNames: [networkName], fronts, signal }
+    const { fronts, signal } = input
+    const networkNames = await networksOf(io, live.container, signal)
+    const at = { live, networkNames, fronts, signal }
     const spec = await inspectClonedServerSpec(adapter, io.live.exec, at)
     inspected.push({ adapter, identities, spec })
   }
-  const [head, ...rest] = inspected
-  return head === undefined ? { kind: 'none' } : { kind: 'servers', servers: [head, ...rest] }
+  return inspected
 }
 
 /**
@@ -140,17 +158,16 @@ export async function freezeClonedForkServers(
   io: ForkIo,
   input: {
     readonly runId: string
-    readonly servers: readonly [LiveForkServer, ...LiveForkServer[]]
+    readonly servers: readonly LiveForkServer[]
     readonly signal: AbortSignal
   },
-): Promise<readonly [ClonedServerS0, ...ClonedServerS0[]]> {
+): Promise<readonly ClonedServerS0[]> {
   const { runId, signal } = input
-  const [first, ...others] = input.servers
   const freeze = ({ adapter, spec, identities }: LiveForkServer): Promise<ClonedServerS0> =>
     freezeServerS0(adapter, io, { runId, spec, identities, signal })
-  const frozen: [ClonedServerS0, ...ClonedServerS0[]] = [await freeze(first)]
+  const frozen: ClonedServerS0[] = []
   try {
-    for (const server of others) frozen.push(await freeze(server))
+    for (const server of input.servers) frozen.push(await freeze(server))
   } catch (err) {
     await dropClonedForkServers(io, runId, frozen).catch((dropErr: unknown) => {
       throw new AggregateError([err, dropErr], 'lab fork: S_0 freeze and its drop both failed')
@@ -173,29 +190,28 @@ export async function dropClonedForkServers(
     throw new AggregateError(failures, `lab fork: removing S_0 volumes of run ${runId} failed`)
 }
 
-/** An isolated fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
+/** An isolated fork's admission: the live peers its bridges carry, or the typed reason it is refused. */
 export type IsolatedForkAdmission =
-  | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
+  | { readonly kind: 'admitted'; readonly peers: readonly ForkBridgePeer[] }
   | {
       readonly kind: 'unavailable'
       readonly reason: StandingUnforkableReason | LabForkFault
       readonly detail: string
     }
 
-/** The live siblings of a target `S_0` has to hold, and the live peers every fork's bridge carries; or a refusal. */
+/** The closed stack a target's `S_0` has to hold, and the live peers every fork's bridges carry; or a refusal. */
 export type ForkSiblingPlan =
   | {
       readonly kind: 'planned'
-      readonly siblings: PgForkPeerAttestation['freezable']
-      readonly peers: readonly PgForkBridgePeer[]
+      readonly stack: ClosedStack
+      readonly peers: readonly ForkBridgePeer[]
     }
   | RefusedFinding
 
 /** One admission; a refusal is not standing until the containers it cites are attested ({@link standingOnPrimary}). */
 type ForkIsolationSurvey =
   | (Extract<IsolatedForkAdmission, { readonly kind: 'admitted' }> & {
-      /** Live siblings `S_0` does not hold. */
-      readonly unfrozen: PgForkPeerAttestation['freezable']
+      readonly stack: ClosedStack
     })
   | ForkIsolationRefusal
 type ForkIsolationRefusal =
@@ -205,17 +221,14 @@ type ForkIsolationRefusal =
 /** Everything one fork admission reads; a re-admission asks the engine the same again. */
 export interface IsolatedForkInput {
   readonly runId: string
-  readonly networkName: string
-  /** The primary's networks the fork mirrors none of (booted mode: empty). */
-  readonly otherNetworks: readonly string[]
   readonly primary: { readonly name: string; readonly id: string }
   /**
-   * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: each
+   * The primary's mounts, as it holds them, but the host-minted FS sentinel: each
    * launches as the fork's own clone, a read-only one still `readonly` (a writer-free read-only volume is shared).
    */
   readonly primaryMounts: readonly AttachMount[]
-  /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
-  readonly replacedMounts: readonly AttachMount[]
+  /** The binds the host minted into the target's services (its FS sentinel): no fork copies them. */
+  readonly hostOwnedMounts: readonly AttachMount[]
   /** The live servers `S_0` holds, or will: a plan reads them before any is dumped. */
   readonly servers: readonly Pick<ClonedServerS0, 'spec'>[]
   /** Full engine ids of the live siblings `S_0` holds. */
@@ -229,47 +242,82 @@ export interface IsolatedForkInput {
 
 /**
  * Survey an isolated fork of `primary` over the frozen `servers` (`[]` for a SQLite / pool universe: the same admission,
- * engine-blind): refused when a mount could reach a live process ({@link liveMountRefusal}), or
- * when any network of the primary holds a peer the fork bridge can never carry; else admitted with every bridgeable
- * peer of `networkName`. Peers this admission could not settle (`unattested`) outrank the ones no bridge carries: the
- * refusal then says nothing standing about the target. Every fork, whatever its engine, then runs only on its own `--internal` bridge.
+ * engine-blind): close its stack, then refuse it when a mount could reach a live process past the stack's own copies
+ * ({@link liveMountRefusal}), or when a network of the stack holds what no bridge can carry; else it is admitted with every
+ * peer its bridges carry. Every fork, whatever its engine, then runs only on its own `--internal` bridges.
  */
 async function surveyForkIsolation(
   io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
 ): Promise<ForkIsolationSurvey> {
-  const reach = await liveMountRefusal(io, input)
+  const { runId, primary, servers, mountCache, signal } = input
+  const { externalBridgePeerIds, hostOwnedMounts } = input
+  const serverIds = new Set(servers.map(({ spec }) => spec.liveId))
+  const closure = await closeStack(io.live.exec, {
+    ...{ runId, primary, externalBridgePeerIds, hostOwnedMounts, mountCache, signal },
+    // A database the app's own container runs is dumped like any other, but its container is the app.
+    serverIds: new Set([...serverIds].filter(id => id !== primary.id)),
+  })
+  // Only what the closure says of the mounts can hide a standing fact about them.
+  if (closure.kind === 'unsettled' && closure.fault !== 'fork_mounts_unattested') return closure
+  const reach = await liveMountRefusal(io, input, closure)
   if (reach !== null) return reach
-  let here: PgForkPeerAttestation
-  let elsewhere: Awaited<ReturnType<typeof refusedOtherNetworkPeers>>
-  try {
-    here = await attestPgForkPeers(io.live.exec, input)
-    elsewhere = await refusedOtherNetworkPeers(io.live.exec, input)
-  } catch (err) {
-    input.signal.throwIfAborted()
-    return unsettled('fork_peers_unattested', err instanceof Error ? err.message : String(err))
-  }
-  const unattested = [...here.unattested, ...elsewhere.unattested]
-  const unreachable = [...here.unreachable, ...elsewhere.unreachable]
-  const lost = [...unattested, ...unreachable.map(peer => peer.name)]
-  if (lost.length === 0)
-    return { kind: 'admitted', peers: here.bridgeable, unfrozen: here.freezable }
-  const detail = `its bridge cannot carry ${lost.join(', ')}`
-  if (unattested.length > 0) return unsettled('fork_peers_unattested', detail)
-  const claim = { reason: 'fork_peers_unreachable', found: unreachable } as const
-  const refusal = { proof: 'peers', claims: [claim] } as const
-  return { kind: 'refused', refusal, detail }
+  if (closure.kind === 'unsettled') return closure
+  const { stack } = closure
+  const moved = movedMountOf(stack, input)
+  if (moved !== null) return unsettled('fork_mounts_unattested', moved)
+  if (stack.members[0]?.netns.kind === 'joined')
+    return unsettled(
+      'fork_peers_unattested',
+      'the primary runs in the network of another container',
+    )
+  const { peers, refused } = bridgePeersOf(stack, servers)
+  const lost = [...refused, ...lostServicesOf(stack)]
+  return lost.length === 0
+    ? { kind: 'admitted', peers, stack }
+    : unsettled('fork_peers_unattested', `its bridges cannot carry ${lost.join(', ')}`)
+}
+
+/** A mount the caller read of the primary that the engine does not attest of it now, or null. */
+function movedMountOf(
+  { members: [primary] }: ClosedStack,
+  { primaryMounts }: IsolatedForkInput,
+): string | null {
+  const held = primary?.mounts ?? []
+  const lost = primaryMounts.find(m => heldMountOf(held, m) === undefined)
+  if (lost === undefined) return null
+  const access = lost.readOnly ? 'read-only' : 'writable'
+  return `primary ${primary?.name ?? ''} holds no ${access} mount at ${lost.target}`
+}
+
+/** The survey `ask` makes, once more when a freeze may have been what refused it: another run's lock is held as long. */
+async function pastOtherFreezes(
+  { supervisor }: ForkIo,
+  { primary, signal }: IsolatedForkInput,
+  ask: () => Promise<ForkIsolationSurvey>,
+): Promise<ForkIsolationSurvey> {
+  const survey = await ask()
+  if (survey.kind !== 'unsettled' || survey.fault !== 's0_freeze_refused') return survey
+  await withFreezeLocks(supervisor.stateDir, [primary.id], signal, () => Promise.resolve())
+  return ask()
 }
 
 /** What the target's `S_0` has to hold beside its databases, read before any of it is frozen (`siblings` is empty). */
 export async function planForkSiblings(
-  io: Pick<ForkIo, 'live'>,
+  io: ForkIo,
   input: IsolatedForkInput,
 ): Promise<ForkSiblingPlan> {
-  const survey = await surveyForkIsolation(io, input)
+  const survey = await pastOtherFreezes(io, input, () => surveyForkIsolation(io, input))
   switch (survey.kind) {
-    case 'admitted':
-      return { kind: 'planned', siblings: survey.unfrozen, peers: survey.peers }
+    case 'admitted': {
+      const { stack, peers } = survey
+      const shared = [...stack.sources.values()].filter(({ holders }) => holders.length > 1)
+      stackClosed.publish({
+        ...{ by: 1, runId: input.runId, members: stack.members.length },
+        ...{ networks: stack.networks.length, sharedSources: shared.length },
+      })
+      return { kind: 'planned', stack, peers }
+    }
     case 'unsettled':
       return survey
     case 'refused':
@@ -285,8 +333,12 @@ async function surveyFrozen(
   input: IsolatedForkInput,
 ): Promise<ForkIsolationSurvey> {
   const survey = await surveyForkIsolation(io, input)
-  if (survey.kind !== 'admitted' || survey.unfrozen.length === 0) return survey
-  const names = survey.unfrozen.map(({ name }) => name).join(', ')
+  if (survey.kind !== 'admitted') return survey
+  const unfrozen = survey.stack.members.filter(
+    ({ id, role }) => role === 'sibling' && !input.siblings.has(id),
+  )
+  if (unfrozen.length === 0) return survey
+  const names = unfrozen.map(({ name }) => name).join(', ')
   return unsettled('fork_peers_unattested', `S_0 holds no copy of ${names}`)
 }
 
@@ -307,6 +359,8 @@ export interface ForkSurveySettled {
   /** The survey's end, or the caller's when it left first. */
   readonly endedAt: number
 }
+/** One message per stack an `S_0` is frozen from: `{ by, runId, members, networks, sharedSources }`. */
+const stackClosed = channel('lab.fork.stack_closure_settled')
 const surveySettled = channel('lab.fork.survey_settled')
 
 /** One survey and the callers still waiting for it; it is aborted once none is. */
@@ -421,7 +475,7 @@ async function admission(
   input: IsolatedForkInput,
   ask: SurveyAsk,
 ): Promise<IsolatedForkAdmission> {
-  const survey = await nextForkSurvey(io, input, ask)
+  const survey = await pastOtherFreezes(io, input, () => nextForkSurvey(io, input, ask))
   if (survey.kind === 'admitted') return { kind: 'admitted', peers: survey.peers }
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
@@ -467,13 +521,13 @@ export type ForkReadmission =
 export async function readmitIsolatedFork(
   io: ForkIo,
   input: IsolatedForkInput,
-  peers: readonly PgForkBridgePeer[],
+  peers: readonly ForkBridgePeer[],
 ): Promise<ForkReadmission> {
   const again = await admission(io, input, 'readmission')
   if (again.kind === 'unavailable') return forkRefusal(checkoutFaultOf(again.reason), again.detail)
   return isDeepStrictEqual(again.peers, peers)
     ? { kind: 'admitted' }
-    : forkRefusal('fork_peers_unattested', 'the peers of its bridge changed after its admission')
+    : forkRefusal('fork_peers_unattested', 'the peers of its bridges changed after its admission')
 }
 
 /** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */
@@ -491,13 +545,19 @@ export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
   ...CLONED_SERVER_ADAPTERS.flatMap(({ names }) => [names.s0Role, names.cloneRole]),
 ])
 
+/** Mounts of the primary by one source at several places: the fork mounts its one copy at each of them. */
+const sameSource = (a: AttachMount, b: AttachMount): boolean =>
+  a.kind === 'volume'
+    ? b.kind === 'volume' && a.name === b.name
+    : b.kind === 'bind' && a.source === b.source
+
 /**
- * How a fork could reach a live process over its mounts, or null when it cannot: the frozen servers' mounts and socket
- * dirs unioned with every other container's mounts (a container the engine did not attest settles nothing); then a read-only mount
- * the primary also writes through another one (the fork's two clones would diverge where the live mounts agree); then a
- * primary recreated since its mounts were read. A socket inside a mount never matters: the fork holds a copy of every
+ * How a fork could reach a live process over its mounts, past what `closure` settles, or null when it cannot: the frozen
+ * servers' mounts and socket dirs unioned with those mounts of every other container the closure leaves open ({@link
+ * unsettledShares}); then a read-only mount the primary also writes under another source (the fork's two copies would
+ * diverge where the live mounts agree). A socket inside a mount never matters: the fork holds a copy of every
  * mount, where it has no listener, whenever the live one appears; the one kind it shares, a read-only volume, has no
- * writer to serve one (and a writer that appears later is a writable pair here, refused on re-admission).
+ * writer to serve one.
  *
  * Cached mounts can clear a fork, but never refuse one by a service only its labels claim: whether that service still
  * runs decides what the refusal proves, so such a refusal is surveyed again with every container inspected.
@@ -505,39 +565,58 @@ export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
 async function liveMountRefusal(
   io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
+  closure: StackClosure,
 ): Promise<ForkIsolationRefusal | null> {
-  const { primary, primaryMounts, mountCache, signal } = input
-  const cached = await otherMountRefusal(io, input, 'cached')
+  const { primaryMounts, mountCache, signal } = input
+  const cached = await otherMountRefusal(io, input, closure, 'cached')
   const reached =
     cached.services === 'claimed' && cached.refusal !== null
-      ? await otherMountRefusal(io, input, 'live')
+      ? await otherMountRefusal(io, input, closure, 'live')
       : cached
   if (reached.refusal !== null) return reached.refusal
-  const held = [...primaryMounts, ...input.replacedMounts]
+  const written = primaryMounts.filter(m => !m.readOnly)
   const own = {
-    primaryMounts: primaryMounts.filter(m => m.readOnly),
-    livePgMounts: held.filter(m => !m.readOnly),
+    primaryMounts: primaryMounts.filter(m => m.readOnly && !written.some(rw => sameSource(rw, m))),
+    livePgMounts: written,
     otherMounts: [],
     unixSocketDirs: [],
     mountCache,
     signal,
   }
   const rewritten = await hasSharedPgMount(io.live.exec, own, [])
-  if (rewritten.kind === 'shared') {
-    // Both sides are the primary's own mounts: it alone proves the share.
-    const detail = 'the primary can write a mount it also holds read-only'
-    return { kind: 'refused', refusal: { proof: 'primary', reason: 'live_mount_shared' }, detail }
-  }
-  const unproven = shareRefusal(rewritten)
-  if (unproven !== null) return unproven
-  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, mountCache, signal })
-  return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
+  if (rewritten.kind !== 'shared') return shareRefusal(rewritten)
+  // Both sides are the primary's own mounts: it alone proves the share.
+  const detail = 'the primary can write a mount it also holds read-only'
+  return { kind: 'refused', refusal: { proof: 'primary', reason: 'live_mount_shared' }, detail }
+}
+
+/**
+ * The mounts among `others` that `closure` says nothing final about. One by the name of a volume the primary mounts is
+ * settled: whoever writes it is frozen with the primary, stopped, or refused by the closure itself. So is one of a host
+ * path the primary's overlap, once the stack closed; when it did not, that path may prove a standing refusal. Left over
+ * are a live server's, and one source under two spellings, a host path that reaches into a volume.
+ */
+function unsettledShares(
+  others: readonly OtherContainerMount[],
+  { primaryMounts, servers }: IsolatedForkInput,
+  closure: StackClosure,
+): readonly OtherContainerMount[] {
+  const serverIds = new Set(servers.map(({ spec }) => spec.liveId))
+  const settles = (mine: AttachMount, theirs: AttachMount): boolean =>
+    theirs.kind === 'volume'
+      ? sameSource(mine, theirs)
+      : closure.kind === 'closed' && mine.kind === 'bind' && overlaps(mine.source, theirs.source)
+  return others.filter(
+    ({ containerId, mount }) =>
+      serverIds.has(containerId) || !primaryMounts.some(mine => settles(mine, mount)),
+  )
 }
 
 /** How a fork could reach a live server or any other container, whose mounts are `read` that way, or a null refusal. */
 async function otherMountRefusal(
   io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
+  closure: StackClosure,
   read: 'cached' | 'live',
 ): Promise<{
   readonly refusal: ForkIsolationRefusal | null
@@ -545,6 +624,10 @@ async function otherMountRefusal(
   readonly services: 'attested' | 'claimed'
 }> {
   const { runId, primary, primaryMounts, mountCache, signal } = input
+  const liveVolumes = siblingLiveVolumes(closure)
+  // Nothing the fork mounts could reach anybody: its own socket dirs would be mounts too.
+  if (primaryMounts.length + liveVolumes.length === 0)
+    return { refusal: null, services: 'attested' }
   const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
   const others = await otherContainerMounts(io.live.exec, {
     ...{ runId, primary, protectedIds, mountCache, read, signal },
@@ -559,14 +642,42 @@ async function otherMountRefusal(
   const shared = {
     primaryMounts,
     livePgMounts: live.flatMap(spec => spec.mounts),
-    otherMounts: others.mounts,
+    otherMounts: unsettledShares(others.mounts, input, closure),
     unixSocketDirs: live.flatMap(spec => spec.socketDirs),
     mountCache,
     signal,
   }
   const share = await hasSharedPgMount(io.live.exec, shared, PACKAGED_SOCKET_DIRS)
-  return { refusal: shareRefusal(share), services: others.services }
+  const refusal = shareRefusal(share)
+  if (refusal !== null || liveVolumes.length === 0) return { refusal, services: others.services }
+  const aliased = await hasSharedPgMount(
+    io.live.exec,
+    {
+      ...{ primaryMounts: liveVolumes, livePgMounts: [], unixSocketDirs: [], mountCache, signal },
+      otherMounts: others.mounts.filter(
+        ({ mount }) => !liveVolumes.some(volume => sameSource(volume, mount)),
+      ),
+    },
+    [],
+  )
+  if (aliased.kind === 'unshared') return { refusal: null, services: 'attested' }
+  const detail = 'a volume its siblings only read may be written through a host path'
+  return { refusal: unsettled('fork_mounts_unattested', detail), services: 'attested' }
 }
+
+/** The volumes no container of a closed stack writes that its siblings mount: their clones may mount them live. */
+const siblingLiveVolumes = (closure: StackClosure): AttachMount[] =>
+  closure.kind !== 'closed'
+    ? []
+    : closure.stack.members.flatMap(({ role, mounts }) =>
+        mounts.flatMap(mount =>
+          role === 'sibling' &&
+          mount.kind === 'volume' &&
+          closure.stack.sources.get(sourceKeyOfMount(mount))?.written === false
+            ? [{ kind: 'volume', name: mount.name, target: mount.target, readOnly: true } as const]
+            : [],
+        ),
+      )
 
 /** What a mount share refuses the fork for, or null. */
 function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
@@ -601,85 +712,6 @@ function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
     default:
       return assertNever(share)
   }
-}
-
-/** A booted primary's mounts, or the argv entry this cannot read (never a guess at what it mounts). */
-export type BootedMounts =
-  | { readonly kind: 'read'; readonly mounts: readonly AttachMount[] }
-  | { readonly kind: 'unreadable'; readonly detail: string }
-
-/** One `--mount` value: its mount, `none` for a tmpfs (it owns no shared source), or null when unreadable. */
-function mountOfSpec(value: string): AttachMount | 'none' | null {
-  const fields = new Map(
-    value.split(',').map(field => {
-      const eq = field.indexOf('=')
-      return eq < 0 ? [field, 'true'] : [field.slice(0, eq), field.slice(eq + 1)]
-    }),
-  )
-  const type = fields.get('type')
-  if (type === 'tmpfs') return 'none'
-  const source = fields.get('source') ?? fields.get('src') ?? ''
-  const target = fields.get('target') ?? fields.get('dst') ?? fields.get('destination') ?? ''
-  const readOnly = fields.has('readonly') || fields.has('ro')
-  if (source === '' || !target.startsWith('/')) return null
-  if (type === 'volume') return { kind: 'volume', name: source, target, readOnly }
-  return type === 'bind' && source.startsWith('/')
-    ? { kind: 'bind', source, target, readOnly }
-    : null
-}
-
-/** One `-v` value's mount, or null when unreadable (an anonymous volume names no source). */
-function mountOfVolume(value: string): AttachMount | null {
-  const [source = '', target = '', opts = ''] = value.split(':')
-  const readOnly = opts.split(',').includes('ro')
-  if (source === '' || !target.startsWith('/')) return null
-  return source.startsWith('/')
-    ? { kind: 'bind', source, target, readOnly }
-    : { kind: 'volume', name: source, target, readOnly }
-}
-
-/** A booted primary's `--mount` / `--volume` / `--tmpfs` argv (flag and value pairs) as mounts. */
-export function primaryMountsOfArgs(mountArgs: readonly string[]): BootedMounts {
-  const mounts: AttachMount[] = []
-  for (let at = 0; at < mountArgs.length; at += 2) {
-    const [flag, value = ''] = mountArgs.slice(at, at + 2)
-    if (flag === '--tmpfs') continue
-    const mount =
-      flag === '--mount'
-        ? mountOfSpec(value)
-        : flag === '--volume' || flag === '-v'
-          ? mountOfVolume(value)
-          : null
-    if (mount === null)
-      return {
-        kind: 'unreadable',
-        detail: `unreadable mount argv ${flag} ${JSON.stringify(value)}`,
-      }
-    if (mount !== 'none') mounts.push(mount)
-  }
-  return { kind: 'read', mounts }
-}
-
-/** The mounts of an argv this process wrote or already admitted; an unreadable one throws. */
-export function readableMountsOfArgs(mountArgs: readonly string[]): readonly AttachMount[] {
-  const booted = primaryMountsOfArgs(mountArgs)
-  if (booted.kind === 'unreadable') throw new Error(`lab fork: ${booted.detail}`)
-  return booted.mounts
-}
-
-/** The fork's DB connections: each live member's own database (same identity) on its server's clone. */
-export function pgForkConnections(
-  live: LabUniverseMembers,
-  isolation: ForkIsolation,
-): LabUniverseMembers {
-  const cloneOf = (container: string): string => {
-    const clone = isolation.clones.find(c => c.live.container === container)
-    if (clone === undefined) throw new Error(`lab fork: live server ${container} has no clone`)
-    return clone.container
-  }
-  const [head, ...rest] = live.map(conn => ({ ...conn, container: cloneOf(conn.container) }))
-  if (head === undefined) throw new Error('lab fork: a universe has no members')
-  return [head, ...rest]
 }
 
 /** The attach proxy and mount copy image: the run's lab proxy image override (`KOVO_LAB_PROXY_IMAGE`), else the default. */

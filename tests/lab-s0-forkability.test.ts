@@ -29,8 +29,8 @@ import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-laun
 import {
   admitIsolatedFork,
   findForkIsolation,
-  primaryMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { primaryMountsOfArgs } from '../src/server/runtime/lab/lab-fork-mount-argv.ts'
 import type {
   LabForkPort,
   LaunchedForkUniverse,
@@ -76,7 +76,10 @@ after(() => optIn[Symbol.dispose]())
 
 const RUN = 'run-s0'
 const ORIGIN = 'http://127.0.0.1:3000'
-const UPLOADS = { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads' } as const
+/** A host path: no container pause stops writes to it, so a service that shares it with the primary refuses the fork. */
+const UPLOADS = { kind: 'bind', source: '/srv/app-a/uploads', target: '/app/uploads' } as const
+/** A volume: the services that share it are frozen together, and a fork of them shares one copy. */
+const SHARED = { kind: 'volume', name: 'app-a_shared', target: '/app/shared' } as const
 const INFO_FAULT = {
   kind: 'exit',
   argvHas: ['info'],
@@ -85,7 +88,7 @@ const INFO_FAULT = {
 } as const
 const PS_FAULT = { ...INFO_FAULT, argvHas: ['ps', '--all'] } as const
 
-/** `app-a` cut down to `services`; the ones in `uploads` also mount its uploads volume. */
+/** `app-a` cut down to `services`; the ones in `uploads` also mount its uploads directory. */
 function stack(services: readonly string[], uploads: readonly string[] = []): ShimTopology {
   const full = composeTopology({ project: 'app-a', hostPort: 3000, oneOff: 'present' })
   const containers = full.containers
@@ -109,10 +112,19 @@ function supervisorOf(t: TestContext, shim: DockerShim): ContainerSupervisor {
   return new ContainerSupervisor({ docker: dockerOf(t, shim), stateDir, ownerPid: process.pid })
 }
 
-/** `beside`, plus `web` with its uploads volume. */
+/** `beside`, plus `web` with its uploads directory. */
 const webBeside = (...beside: readonly ShimContainer[]): ShimTopology => {
   const web = stack(['web'], ['web'])
   return { ...web, containers: [...web.containers, ...beside] }
+}
+
+/** {@link webBeside}, with the shared volume in place of the directory: a remote engine names no host path of `web`'s own. */
+const remoteWebBeside = (...beside: readonly ShimContainer[]): ShimTopology => {
+  const { containers, ...rest } = webBeside(...beside)
+  return {
+    ...rest,
+    containers: containers.map((c, at) => (at === 0 ? { ...c, mounts: [SHARED] } : c)),
+  }
 }
 
 /** A `docker run` container that Compose never labelled. */
@@ -128,6 +140,8 @@ interface Surveyed {
   /** Runs before each engine command of the survey. */
   readonly before?: (argv: readonly string[], shim: DockerShim) => void
   readonly s0?: S0Ledger
+  /** The ids of the siblings its `S_0` holds. */
+  readonly frozen?: readonly string[]
   /** What the universe's start runs on the engine. */
   readonly start?: (docker: DockerRunner) => Promise<unknown>
 }
@@ -144,13 +158,10 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
   const mountCache = new LabForkMountCache()
   const admission = (signal: AbortSignal) => ({
     runId: RUN,
-    networkName: topology.network,
-    otherNetworks: [],
     primary: { name: web.name, id: web.id },
     primaryMounts,
-    replacedMounts: [],
-    servers: [],
-    siblings: new Set<string>(),
+    ...{ hostOwnedMounts: [], servers: [] },
+    siblings: new Set(opts.frozen ?? []),
     externalBridgePeerIds: new Set<string>(),
     mountCache,
     signal,
@@ -257,19 +268,20 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const h = surveyed(t, topology)
     for (const { id } of [worker, web]) {
       h.shim.setFault({ kind: 'exit', argvHas: ['inspect', id], code: 1, stderr: 'i/o timeout' })
-      assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_mounts_unattested')
+      assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_peers_unattested')
     }
     h.shim.setFault({ kind: 'none' })
     const recreated = { ...web, id: 'f'.repeat(64) }
     h.shim.setTopology({ ...topology, containers: [recreated] })
-    // The old primary's id is gone; its replacement shares the volume, which proves nothing about the target.
+    // The old primary's id is gone; its replacement shares the directory, which proves nothing about the target.
     assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
     const renamed = { ...web, name: `old_${web.name}`, state: 'created' as const }
     h.shim.setTopology({ ...topology, containers: [renamed, recreated] })
     assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
     const moved = { ...web, mounts: [{ ...UPLOADS, target: '/srv/uploads' }] }
     h.shim.setTopology({ ...topology, containers: [moved] })
-    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
+    // The container is the one the start read: its mounts are unsettled, it was not replaced.
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_mounts_unattested')
   })
 
   test('a start whose primary was replaced is dropped, and the next caller starts afresh', async t => {
@@ -283,7 +295,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.deepEqual([starts.count, h.drops], [1, [RUN]])
     h.shim.setFault(PS_FAULT) // any other fault keeps the started universe
     h.shim.setTopology(topology)
-    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_mounts_unattested')
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_peers_unattested')
     h.shim.setFault({ kind: 'none' })
     assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
     assert.deepEqual([starts.count, h.drops], [2, [RUN]])
@@ -492,12 +504,24 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       const h = surveyed(t, webBeside(peer))
       assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_peers_unattested', peer.name)
     }
-    const backup = { ...serviceOf(stack(['worker']), 'worker'), state: 'exited' as const }
-    for (const sharer of [plain('sidecar'), outsider, tap, backup]) {
+    for (const sharer of [plain('sidecar'), outsider, tap]) {
       const h = surveyed(t, webBeside({ ...sharer, mounts: [UPLOADS] }))
       const label = `${sharer.name} (${sharer.state})`
       assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_mounts_unattested', label)
     }
+  })
+
+  test('a service sharing a volume of the primary is one S_0 with it, and a stopped sharer of anything is no part of it', async t => {
+    quiet(t)
+    const web = { ...serviceOf(stack(['web']), 'web'), mounts: [SHARED, UPLOADS] }
+    const worker = { ...serviceOf(stack(['worker']), 'worker'), mounts: [SHARED] }
+    const backup = plain('backup', { state: 'exited', mounts: [SHARED, UPLOADS] })
+    const topology = { ...stack(['web']), containers: [web, worker, backup] }
+    const held = surveyed(t, topology, { frozen: [worker.id] })
+    assert.equal(valueOf(await held.port.forkability(t.signal)).kind, 'forkable')
+    // Without its copy the target is unsettled, never unforkable: the next start freezes it.
+    const unheld = surveyed(t, topology)
+    assert.equal(faultOf(await unheld.port.forkability(t.signal)), 'fork_peers_unattested')
   })
 
   test('a cited peer that vanished, stopped or was re-labelled by the second look proves nothing', async t => {
@@ -523,7 +547,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     quiet(t)
     const bind = { kind: 'bind', source: '/srv/data', target: '/data' } as const
     const worker = { ...serviceOf(stack(['worker']), 'worker'), mounts: [bind] }
-    const topology = webBeside(worker)
+    const topology = remoteWebBeside(worker)
     const web = attested(serviceOf(topology, 'web'))
     const h = surveyed(t, topology)
     h.shim.setEngineHost('some-other-host')
@@ -531,7 +555,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       reason: 'engine_unforkable',
       topology: { kind: 'primary_with_peers', primary: web, peers: [attested(worker)] },
     })
-    const plainSharer = surveyed(t, webBeside(plain('sidecar', { mounts: [bind] })))
+    const plainSharer = surveyed(t, remoteWebBeside(plain('sidecar', { mounts: [bind] })))
     plainSharer.shim.setEngineHost('some-other-host')
     assert.equal(faultOf(await plainSharer.port.forkability(t.signal)), 'fork_mounts_unattested')
     const alone = stack(['web'])
@@ -548,11 +572,11 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     quiet(t)
     const bind = { kind: 'bind', source: '/srv/data', target: '/data' } as const
     const other = composeTopology({ project: 'app-b', hostPort: 3001, oneOff: 'absent' })
-    const outsider = { ...serviceOf(other, 'worker'), mounts: [UPLOADS] }
+    const outsider = { ...serviceOf(other, 'worker'), mounts: [SHARED] }
     const worker = { ...serviceOf(stack(['worker']), 'worker'), mounts: [bind] }
-    const both = webBeside(outsider, worker)
+    const both = remoteWebBeside(outsider, worker)
     const [web, ...rest] = both.containers as [ShimContainer, ...ShimContainer[]]
-    const topology = { ...both, containers: [{ ...web, mounts: [UPLOADS, bind] }, ...rest] }
+    const topology = { ...both, containers: [{ ...web, mounts: [SHARED, bind] }, ...rest] }
     const proof = { kind: 'primary_with_peers', primary: attested(web), peers: [attested(worker)] }
     // The outsider shares by volume name, the worker by host path.
     assert.deepEqual(standingOf(await surveyed(t, topology).port.forkability(t.signal)), {
@@ -580,6 +604,21 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       kind: 'read',
       mounts: [{ kind: 'volume', name: 'v', target: '/v', readOnly: true }],
     })
+    for (const [field, readOnly] of [
+      ['readonly=true', true],
+      ['ro', true],
+      ['readonly=false', false],
+      ['ro=0', false],
+    ] as const)
+      assert.deepEqual(
+        primaryMountsOfArgs(['--mount', `type=volume,source=v,target=/v,${field}`]),
+        {
+          kind: 'read',
+          mounts: [{ kind: 'volume', name: 'v', target: '/v', readOnly }],
+        },
+      )
+    const odd = ['--mount', 'type=volume,source=v,target=/v,readonly=maybe']
+    assert.equal(primaryMountsOfArgs(odd).kind, 'unreadable')
   })
 
   test('the frozen value rejects a nested edit, and survives disposeAll', async t => {
@@ -963,7 +1002,6 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
           networkIdentity: { kind: 'service_aliases' },
         },
         primaryContainer: { name, id },
-        primaryData: { kind: 'none' },
         ...{ proxyContainer: 'kovo-lab-proxy-0a', proxyDir: '/nonexistent' },
         ...{ liveOrigin: ORIGIN, internalPort: 3000 },
         ...{ healthPath: '/', healthTimeoutMs: 1_000 },
@@ -996,11 +1034,11 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   })
 
   test('a lab Kovo booted without a database is refused for good over its own mounts: its labels list it whole', async t => {
-    const held = ['/state', '/state-ro,readonly'].flatMap(target => [
-      '--mount',
-      `type=volume,source=app-a_state,target=${target}`,
-    ])
-    const mounts = [{ kind: 'volume', name: 'app-a_state', target: '/state' }] as const
+    // What it writes at one path shows at the other, and a fork would copy the two apart.
+    const held = ['/srv/state,target=/state', '/srv/state/pub,target=/pub,readonly'].flatMap(
+      source => ['--mount', `type=bind,source=${source}`],
+    )
+    const mounts = [{ kind: 'bind', source: '/srv/state', target: '/state' }] as const
     const web = bootedContainer('web', { mounts })
     const h = bootedPort(t, bootedTopology(web), () => NO_CONNS, held)
     assert.equal(standingOf(await h.port.forkability(t.signal)).reason, 'live_mount_shared')
@@ -1240,63 +1278,68 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     assert.equal(faultOf(await lab.read()), 's0_freeze_refused')
   })
 
-  test('a DB holder named by a short id or a name is the primary it inspects as', async t => {
+  test('a DB holder named by its id or its name is the primary it inspects as', async t => {
     const ports = [{ container: 3000, host: 3000 }]
-    const web = plain('web', { ports, env: [] })
+    const web = plain('web', { ports, env: [], tmpfs: { '/data': '' } })
     const db = (container: string, file: string): DbConnection => ({
       ...{ engine: 'sqlite', container, file },
     })
-    const conns = [db(web.id.slice(0, 12), '/data/a.db'), db(web.name, '/data/b.db')]
-    const h = attachPort(t, { ...stack(['web']), containers: [web] }, ORIGIN, conns)
-    assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
-      reason: 'db_connections_ambiguous',
-      topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
-    })
+    for (const holder of [web.id, web.name]) {
+      const conns = [db(holder, '/data/a.db')]
+      const h = attachPort(t, { ...stack(['web']), containers: [web] }, ORIGIN, conns)
+      assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
+        reason: 'sqlite_tmpfs_unshareable',
+        topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
+      })
+    }
   })
 
-  test('an empty network or a one-off joiner is no standing network ambiguity', async t => {
+  test('a primary on several networks is never refused for them: what is on each one is for S_0 to hold', async t => {
     const full = stack(['web', 'worker', 'migrate'])
     const [web, worker, migrate] = ['web', 'worker', 'migrate'].map(s => serviceOf(full, s)) as [
       ShimContainer,
       ShimContainer,
       ShimContainer,
     ]
-    const sqlite: DbConnection = { engine: 'sqlite', container: web.id, file: '/data/app.db' }
+    const server = { ...worker, ownNetwork: 'app-a_mail' }
+    const joiner = { ...migrate, ownNetwork: 'app-a_mail' }
     const mail = (...members: readonly string[]) => [
       { name: 'app-a_mail', members: [web.id, ...members] },
     ]
-    const h = attachPort(t, full, ORIGIN, [sqlite])
-    for (const [containers, moreNetworks] of [
-      [[web, worker], mail()],
-      [[web, worker, migrate], mail(migrate.id)],
-    ] as const) {
-      h.shim.setTopology({ ...full, containers, moreNetworks })
-      assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_peers_unattested')
+    // A second network that holds nothing else is a bridge of its own in the fork.
+    const alone = attachPort(t, { ...full, containers: [web], moreNetworks: mail() }, ORIGIN, [])
+    assert.equal(valueOf(await alone.port.forkability(t.signal)).kind, 'forkable')
+    // The scripted engine cannot freeze a container, which says nothing about the target.
+    for (const beside of [server, joiner]) {
+      const h = attachPort(
+        t,
+        { ...full, containers: [web, beside], moreNetworks: mail(beside.id) },
+        ...([ORIGIN, []] as const),
+      )
+      assert.equal(faultOf(await h.port.forkability(t.signal)), 's0_freeze_refused')
     }
-    h.shim.setTopology({ ...full, containers: [web, worker], moreNetworks: mail(worker.id) })
-    assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
-      reason: 'attach_network_ambiguous',
-      topology: { kind: 'primary', primary: attested(web) },
-    })
   })
 
   test("LabRunner: an attached origin's S_0 is kept through stopAll, and never answers for a booted lab", async t => {
     const runId = `${RUN}-shared`
     const { origin, port } = await hostNative(t)
     const full = stack(['web'])
-    const web = { ...serviceOf(full, 'web'), env: [], ports: [{ container: 3000, host: port }] }
+    const web = {
+      ...{ ...serviceOf(full, 'web'), env: [], ports: [{ container: 3000, host: port }] },
+      tmpfs: { '/app/ram': '' },
+    }
     const shim = dockerShim(t, { ...full, containers: [web] })
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-s0-runner-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const engine = dockerOf(t, shim)
-    // The shim runs nothing inside a container: this one holds two SQLite files no fork can tell apart.
+    // The shim runs nothing inside a container: this one holds a SQLite file in memory, of which no fork gets a true copy.
     const docker: DockerRunner = async (argv, signal) =>
-      argv[0] === 'exec' && argv.includes('find') ? '/app/a.db\n/app/b.db\n' : engine(argv, signal)
+      argv[0] === 'exec' && argv.includes('find') ? '/app/ram/a.db\n' : engine(argv, signal)
     const runner = new LabRunner({ docker, stateDir })
     t.after(() => disposeRunScope(runId))
     const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin })
     const first = await attach.forkability(t.signal)
-    assert.equal(standingOf(first).reason, 'db_connections_ambiguous')
+    assert.equal(standingOf(first).reason, 'sqlite_tmpfs_unshareable')
     const booted = runner.forkPortFor(runId, { kind: 'lab' })
     assert.equal(faultOf(await booted.forkability(t.signal)), 'template_retargeting')
     assert.deepEqual(bareRefusal(await booted.fork(t.signal, FRESH_STATE)), {

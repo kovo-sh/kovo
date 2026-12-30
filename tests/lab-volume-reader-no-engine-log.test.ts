@@ -10,7 +10,10 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 test('the reader of a live volume leaves no copy of it in the logs of the engine', () => {
   const argv = volumeReaderArgv(
     { volume: 'app-1_data', mountedAt: '/kovo-from', entry: '.' },
-    { image: 'relay:1', name: 'kovo-lab-volread-1', labels: ['--label', 'dev.kovo.lab=1'] },
+    {
+      ...{ image: 'relay:1', name: 'kovo-lab-volread-1', labels: ['--label', 'dev.kovo.lab=1'] },
+      reader: { kind: 'root' },
+    },
   )
   assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'run')
   const at = argv.indexOf('--log-driver')

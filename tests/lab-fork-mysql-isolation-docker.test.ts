@@ -50,7 +50,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -292,7 +292,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
       servers: [s0],
       peers: [],
       resolver: { kind: 'engine_internal' },
-      ...NO_SIBLINGS,
+      ...noSiblings(liveNet),
       readyTimeoutMs: 90_000,
       signal,
     },

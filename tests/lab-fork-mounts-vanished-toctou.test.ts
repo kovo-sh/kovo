@@ -22,6 +22,7 @@ import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 
@@ -320,15 +321,14 @@ async function admit(input: {
     if (argv[0] === 'ps')
       return [PRIMARY.id, ...ids.filter(id => !missed || !input.leaves?.includes(id))].join('\n')
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
-    if (argv[0] === 'network') return '{}'
-    if (argv[0] === 'inspect' && argv.at(-1) === PRIMARY.id)
-      return JSON.stringify({
-        ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}` },
-        State: { Status: 'running', Running: true },
-        Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
-      })
-    if (argv[0] === 'inspect')
-      return JSON.stringify(argv.slice(3).map(id => input.others.find(doc => doc.Id === id)))
+    const primary = {
+      ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, ...ON_NETWORK },
+      Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
+    }
+    if (argv[0] === 'inspect') {
+      const docs = argv.slice(3).map(id => [primary, ...input.others].find(doc => doc.Id === id))
+      return JSON.stringify(docs.map(doc => wholeInspect(doc)))
+    }
     assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
     const name = argv.at(-1) ?? ''
     const stderr = input.missing?.[name]
@@ -347,11 +347,9 @@ async function admit(input: {
     hostForkIo({ docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor }),
     {
       runId: 'run-a',
-      networkName: 'app-a_default',
-      otherNetworks: [],
       primary: PRIMARY,
       primaryMounts: [UPLOADS],
-      replacedMounts: [],
+      ...{ hostOwnedMounts: [] },
       servers: input.servers ?? [],
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
@@ -361,32 +359,42 @@ async function admit(input: {
   )
   return { admission, calls }
 }
+/** On the network of the primary, as a server its fork clones is. */
+const ON_NETWORK = { NetworkSettings: { Networks: { 'app-a_default': {} } } }
 const ADMITTED = { kind: 'admitted', peers: [] }
 const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' }
 
-test('every own-run fork helper role is skipped; another run, role or an unstamped container still refuses', async () => {
-  // Each shares the primary's writable volume, so only the skip can admit the fork.
-  const helper = (labels: Record<string, string>) => ({
+test("a Kovo container that only reads the primary's volume is no part of its stack; one that writes it refuses", async () => {
+  const helper = (labels: Record<string, string>, RW: boolean) => ({
     ...{ Id: SIBLING, Name: '/helper-1', Config: { Labels: labels } },
-    Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW: true }],
+    Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: '/from', RW }],
   })
+  const admits = async (labels: Record<string, string>, RW: boolean) =>
+    bareRefusal((await admit({ others: [helper(labels, RW)] })).admission)
   const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a' }
-  for (const role of ['fork', 'fork-pg', 'fork-mysql', 'pg-s0', 'mysql-s0', 'attach-proxy']) {
-    const labels = { ...own, 'dev.kovo.role': role }
-    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, ADMITTED, role)
-    // Neither another run's helper nor an unstamped one is a service of the primary's compose project.
-    for (const foreign of [
-      { ...labels, 'dev.kovo.run': 'run-b' },
-      { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
-    ])
-      assert.deepEqual(
-        bareRefusal((await admit({ others: [helper(foreign)] })).admission),
-        UNATTESTED,
-        JSON.stringify(foreign),
-      )
-  }
-  for (const labels of [own, { ...own, 'dev.kovo.role': 'db-tap' }, {}])
-    assert.deepEqual(bareRefusal((await admit({ others: [helper(labels)] })).admission), UNATTESTED)
+  // A helper copying a live volume, of this run or another, only ever reads it. No label excuses a writer: any may be forged.
+  for (const role of [
+    'fork',
+    'fork-pg',
+    'fork-mysql',
+    'pg-s0',
+    'mysql-s0',
+    'attach-proxy',
+    'db-tap',
+  ])
+    for (const run of ['run-a', 'run-b']) {
+      const labels = { ...own, 'dev.kovo.run': run, 'dev.kovo.role': role }
+      assert.deepEqual(await admits(labels, false), ADMITTED, `${role} of ${run}`)
+      assert.deepEqual(await admits(labels, true), UNATTESTED, `${role} of ${run}, writing`)
+    }
+  // One Kovo did not stamp is a sibling, which this `S_0` holds no copy of.
+  const unheld = { kind: 'unavailable', reason: 'fork_peers_unattested' }
+  const unstamped: Record<string, string>[] = [
+    { 'dev.kovo.run': 'run-a', 'dev.kovo.role': 'fork' },
+    {},
+  ]
+  for (const labels of unstamped)
+    for (const RW of [false, true]) assert.deepEqual(await admits(labels, RW), unheld)
 })
 
 test('a vanished unprotected container takes its removed volume along: the fork is admitted', async () => {
@@ -397,7 +405,8 @@ test('a vanished unprotected container takes its removed volume along: the fork 
       leaves: [SIBLING],
     })
     assert.deepEqual(admission, ADMITTED)
-    assert.equal(psCount(calls), 2, 'the vanish is confirmed by a fresh ps')
+    // The stack is closed over one listing, the mounts are read over another.
+    assert.equal(psCount(calls), 3, 'the vanish is confirmed by a fresh ps')
   }
 })
 
@@ -433,7 +442,8 @@ test('a missing volume of the primary or of a protected live server fails closed
     /get app-a_uploads: no such volume/,
   )
   const pgdata = { Type: 'volume', Name: 'app-a_pgdata', Destination: '/data', RW: true }
-  const liveDoc = { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [pgdata] }
+  const strayDoc = { Id: LIVE_DB, Name: '/app-a-pg-1', Mounts: [pgdata] }
+  const liveDoc = { ...strayDoc, ...ON_NETWORK }
   const missing = { 'app-a_pgdata': NO_VOLUME('app-a_pgdata') }
   const gone = { others: [liveDoc], missing, leaves: [LIVE_DB] }
   // Attested through the engine's `inspect` of every other container.
@@ -452,6 +462,6 @@ test('a missing volume of the primary or of a protected live server fails closed
     () => admit({ others: [], missing, servers: [frozen] }),
     /get app-a_pgdata: no such volume/,
   )
-  // The same container unprotected (no frozen server names it) is the tolerated case.
-  assert.deepEqual((await admit(gone)).admission, ADMITTED)
+  // The same container unprotected (no frozen server names it, on no network of the stack) is the tolerated case.
+  assert.deepEqual((await admit({ ...gone, others: [strayDoc] })).admission, ADMITTED)
 })

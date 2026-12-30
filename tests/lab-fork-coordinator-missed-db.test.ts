@@ -13,7 +13,7 @@ import { unforkableWitnessOf } from '../src/server/verify/coding-prove/prove-for
 
 const shareState = (c: ShimContainer): ShimContainer => ({
   ...c,
-  mounts: [...c.mounts, { kind: 'volume', name: 'app-a_state', target: '/state' }],
+  mounts: [...c.mounts, { kind: 'bind', source: '/srv/app-a/state', target: '/state' }],
 })
 
 /** Both answers of the port are `fault`, naming the standing `reason` it did not freeze: the live target stays closed. */
@@ -32,19 +32,19 @@ async function assertUnsettled(
   assert.equal(await unforkableWitnessOf(boundForkUniverse(port), t.signal), null)
 }
 
-test('a writable mount shared with a running service settles nothing', async t => {
+test('a writable host path shared with a running service settles nothing', async t => {
   const stack = attached(t, stackOf(shareState(WEB), shareState(WORKER)))
   await assertUnsettled(t, stack, 'fork_mounts_unattested', /^live_mount_shared, /)
 })
 
-test('nor does a service no fork bridge can carry, once the universe started', async t => {
+test('nor does a service `S_0` holds no copy of, once the universe started', async t => {
   const EDGE = 'app-a_edge'
   const sidecar: ShimContainer = {
     ...{ ...WORKER, id: 'e'.repeat(64), name: 'sidecar', ownNetwork: EDGE },
     lifecycle: { kind: 'plain', labels: {} },
   }
   const worker: ShimContainer = { ...WORKER, ownNetwork: EDGE }
-  /** The app also joins the sidecar's network, which no fork bridge mirrors. */
+  /** The app also joins the sidecar's network. */
   const topology = (...onEdge: readonly ShimContainer[]): ShimTopology => ({
     ...stackOf(WEB, ...onEdge),
     moreNetworks: [{ name: EDGE, members: [WEB, ...onEdge].map(({ id }) => id) }],
@@ -64,5 +64,5 @@ test('nor does a service no fork bridge can carry, once the universe started', a
   assert.equal(started, 1, 'the universe started')
   assert.ok(reading.kind === 'unsettled', JSON.stringify(reading))
   assert.equal(reading.fault, 'fork_peers_unattested')
-  assert.match(reading.detail, /^fork_peers_unreachable, /)
+  assert.match(reading.detail, new RegExp(`S_0 holds no copy of ${worker.name}`))
 })

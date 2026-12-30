@@ -29,16 +29,11 @@ import {
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { OpaqueReadiness } from '../src/server/runtime/lab/lab-fork-opaque-readiness.ts'
-import {
-  dropOpaqueS0,
-  freezeOpaqueSiblings,
-} from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+import { dropOpaqueS0, freezeStackS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import type { OpaqueSiblingS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
-import {
-  attestPgForkPeers,
-  refusedOtherNetworkPeers,
-} from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import type { SiblingNetnsOwner } from '../src/server/runtime/lab/lab-fork-netns-peers.ts'
 import { snapshotPodOf } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { checkContainerNetwork } from '../src/server/runtime/lab/sandbox-rule-network.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -46,9 +41,11 @@ import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
-import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
+import { closedSurvey, surveyStack } from './helpers/stack-survey.ts'
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === flag ? [word] : []))
@@ -65,24 +62,14 @@ const beside = (name: string, digit: string, networkMode: string): ShimContainer
 const joined = (name: string, digit: string, owner: { readonly id: string }) =>
   beside(name, digit, `container:${owner.id}`)
 
-function attestInput(t: TestContext, siblings: ReadonlySet<string> = new Set()) {
-  return {
-    ...{ runId: 'run-netns', networkName: FULL.network, siblings, signal: t.signal },
-    ...{ primary: { id: FRONT.id, name: FRONT.name }, servers: [] },
-    externalBridgePeerIds: new Set<string>(),
-    mountCache: new LabForkMountCache(),
-  }
-}
-
-async function attested(
-  t: TestContext,
-  containers: readonly ShimContainer[],
-  siblings?: ReadonlySet<string>,
-) {
+/** The siblings of the stack around `FRONT` with their network owners, and what of it no fork can carry. */
+async function surveyed(t: TestContext, containers: readonly ShimContainer[]) {
   const exec = { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS }
-  const { freezable, unattested, ...rest } = await attestPgForkPeers(exec, attestInput(t, siblings))
-  assert.deepEqual(rest, { bridgeable: [], unreachable: [] })
-  return { owners: freezable.map(peer => [peer.name, peer.netnsOwner]), unattested }
+  const primary = { id: FRONT.id, name: FRONT.name }
+  const input = { runId: 'run-netns', primary, signal: t.signal }
+  const { peers, siblings, refused } = await closedSurvey(exec, input)
+  assert.deepEqual(peers, [])
+  return { owners: siblings, unattested: refused }
 }
 
 test('a service in the network of the primary or of a sibling is found with its owner', async t => {
@@ -93,21 +80,19 @@ test('a service in the network of the primary or of a sibling is found with its 
   const outside = joined('outside', '5', elsewhere)
   const stack = [FRONT, WORKER, backend, helper, chained, elsewhere, outside]
   const found = [
-    [backend.name, { kind: 'primary' }],
-    [chained.name, { kind: 'primary' }],
-    [helper.name, { kind: 'sibling', name: WORKER.name }],
-    [WORKER.name, { kind: 'own' }],
+    [backend.name, 'primary'],
+    [chained.name, 'primary'],
+    [helper.name, 'sibling', WORKER.name],
+    [WORKER.name, 'own'],
   ]
-  assert.deepEqual(await attested(t, stack), { owners: found, unattested: [] })
-  assert.deepEqual(await attested(t, stack.toReversed()), { owners: found, unattested: [] })
-  // Once S_0 holds them, nothing is left to freeze.
-  const frozen = new Set([WORKER, backend, helper, chained].map(({ id }) => id))
-  assert.deepEqual(await attested(t, stack, frozen), { owners: [], unattested: [] })
+  assert.deepEqual(await surveyed(t, stack), { owners: found, unattested: [] })
+  assert.deepEqual(await surveyed(t, stack.toReversed()), { owners: found, unattested: [] })
 })
 
 test('one whose network owner is missing, stopped, ambiguous or cyclic stays unattested', async t => {
   const ghost = { id: hexId('9') }
   const [a, b] = [joined('a', '6', { id: hexId('7') }), joined('b', '7', { id: hexId('6') })]
+  // Two containers its mode could name: it joined one of them, so no stack closes around either.
   const twin = {
     ...beside('twin', '8', 'app-b_default'),
     ...{ id: `${FRONT.id.slice(0, 12)}${'0'.repeat(52)}`, ownNetwork: 'app-b_default' },
@@ -116,55 +101,43 @@ test('one whose network owner is missing, stopped, ambiguous or cyclic stays una
     [
       ['missing', [joined('backend', '1', ghost)], []],
       ['stopped', [joined('backend', '1', WORKER)], [{ ...WORKER, state: 'exited' }]],
-      ['ambiguous', [beside('backend', '1', `container:${FRONT.id.slice(0, 12)}`)], [twin]],
       ['cyclic', [a, b], []],
     ]
   for (const [what, lost, others] of cases) {
-    const { owners, unattested } = await attested(t, [FRONT, ...others, ...lost])
+    const { owners, unattested } = await surveyed(t, [FRONT, ...others, ...lost])
     assert.deepEqual(owners, [], what)
     const expected = lost.map(({ name }) => `${name} (the owner of its network is unknown)`)
     assert.deepEqual(unattested, expected, what)
   }
+  const either = beside('backend', '1', `container:${FRONT.id.slice(0, 12)}`)
+  const ambiguous = { run: dockerShim(t, { ...FULL, containers: [FRONT, twin, either] }).run }
+  const primary = { id: FRONT.id, name: FRONT.name }
+  assert.deepEqual(
+    await surveyStack(
+      { ...ambiguous, readSession: HERMETIC_READS },
+      { runId: 'run-netns', primary, signal: t.signal },
+    ),
+    {
+      ...{ kind: 'unsettled', fault: 'fork_peers_unattested' },
+      detail: `${either.name} runs in a network namespace no member of the stack owns`,
+    },
+  )
   // Another project's own leftover, and a fork clone Kovo is tearing down, are no part of the target.
   const foreign = { ...joined('backend', '1', ghost), project: 'app-b' }
   const labels = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-b', 'dev.kovo.role': 'fork' }
   const clone = { ...joined('clone', '2', ghost), lifecycle: { kind: 'plain', labels } } as const
-  assert.deepEqual(await attested(t, [FRONT, foreign, clone]), { owners: [], unattested: [] })
+  assert.deepEqual(await surveyed(t, [FRONT, foreign, clone]), { owners: [], unattested: [] })
 })
 
-test('a container known to have its own network is not inspected again; one that joined another is', async t => {
-  const other = { ...beside('other', '4', 'app-b_default'), ownNetwork: 'app-b_default' }
-  const backend = joined('backend', '1', FRONT)
-  const shim = dockerShim(t, { ...FULL, containers: [FRONT, other, backend] })
-  const mountCache = new LabForkMountCache()
-  for (const { id, name, networkMode } of [other, backend])
-    mountCache.remember(id, { name, labels: {}, rawMounts: [], networkMode })
-  const inspected: string[] = []
-  const run = (argv: readonly string[], signal: AbortSignal) => {
-    if (argv[0] === 'inspect') inspected.push(argv.at(-1) ?? '')
-    return shim.run([...argv], signal)
-  }
-  const input = { ...attestInput(t), mountCache }
-  const { freezable } = await attestPgForkPeers({ run, readSession: HERMETIC_READS }, input)
-  assert.deepEqual(
-    freezable.map(peer => [peer.name, peer.netnsOwner]),
-    [[backend.name, { kind: 'primary' }]],
-  )
-  assert.deepEqual(inspected, [backend.id])
-})
-
-test('a service of the primary is refused on none of its other networks', async t => {
+test('a service of the primary is one sibling, whatever other networks the primary is on', async t => {
   const backend = joined('backend', '1', FRONT)
   const moreNetworks = [{ name: 'app-a_side', members: [FRONT.id] }]
   const shim = dockerShim(t, { ...FULL, containers: [FRONT, backend], moreNetworks })
-  const { networkName: _, ...input } = attestInput(t)
-  assert.deepEqual(
-    await refusedOtherNetworkPeers(
-      { run: shim.run, readSession: HERMETIC_READS },
-      { ...input, otherNetworks: ['app-a_side'] },
-    ),
-    { unreachable: [], unattested: [] },
-  )
+  const exec = { run: shim.run, readSession: HERMETIC_READS }
+  const primary = { id: FRONT.id, name: FRONT.name }
+  const survey = await closedSurvey(exec, { runId: 'run-netns', primary, signal: t.signal })
+  assert.deepEqual([survey.siblings, survey.refused], [[[backend.name, 'primary']], []])
+  assert.equal(survey.stack.networks.length, 2)
 })
 
 // ---- (2) clones ----
@@ -172,18 +145,20 @@ test('a service of the primary is refused on none of its other networks', async 
 const UNLIMITED = { kind: 'unlimited' } as const
 const frozen = (
   name: string,
-  netnsOwner: OpaqueSiblingS0['netnsOwner'],
+  netnsOwner: SiblingNetnsOwner,
   readiness: OpaqueReadiness,
 ): OpaqueSiblingS0 => ({
   ...{ live: { id: hexId('c'), name }, image: `${name}:1`, user: '1000:1000', mounts: [] },
+  inheritedLabels: [],
   launch: {
     ...{ env: {}, entrypoint: { kind: 'none' }, cmd: [], workdir: '', tmpfs: [] },
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },
   },
   ...{ netnsOwner, readiness },
 })
-const own = (alias: string): OpaqueSiblingS0['netnsOwner'] => ({
-  ...{ kind: 'own', aliases: [alias] },
+const NET = 'net-app-a' as LiveNetworkId
+const own = (alias: string): SiblingNetnsOwner => ({
+  ...{ kind: 'own', endpoints: [{ network: NET, aliases: [alias] }] },
   hostIdentity: { hostname: `${alias}-host`, domainname: 'app-a.test' },
 })
 const serves = (port: number): OpaqueReadiness => ({ kind: 'tcp_ports', ports: [port] })
@@ -244,7 +219,7 @@ test('a clone that joins a sibling starts after it, with no name of its own; one
   const ledger: ForkLedger = { runId: 'run-netns', created: [] }
   t.after(() => stopForkIsolation(io, ledger))
   const input = {
-    ...{ runId: 'run-netns', servers: [], peers: [], helperImage: RELAY, env: {} },
+    ...{ runId: 'run-netns', servers: [], peers: [], ...noSiblings(NET), helperImage: RELAY },
     resolver: { kind: 'engine_internal' } as const,
     ...{ readyTimeoutMs: 2_000, signal: t.signal },
   }
@@ -298,7 +273,8 @@ test('the pod starts a backend of the primary after the app and before the app i
   const candidate = {
     ...{ runId: 'run-netns', io, env: {}, relayImage: RELAY, peers: [], sentinelSpec: undefined },
     s0: {
-      ...{ sql: { kind: 'none' }, appMounts: [] },
+      ...{ servers: [], observers: [], sources: new Map(), appNetworks: [NET] },
+      app: { id: FRONT.id, user: '1000:1000', rootfs: { kind: 'own_image' }, mounts: [] },
       siblings: [frozen('backend', { kind: 'primary' }, serves(8000))],
     },
     target: {
@@ -308,7 +284,8 @@ test('the pod starts a backend of the primary after the app and before the app i
       ...{ healthPath: '/', healthTimeoutMs: 4_000 },
       originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
       runArgs: (run: { containerName: string; isolation: { network: string } }) => [
-        ...['run', '--detach', '--name', run.containerName, '--network', run.isolation.network],
+        ...['run', '--detach', ...kovoOwned, '--name', run.containerName],
+        ...['--network', run.isolation.network],
         ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
         ...['--log-driver', 'none', 'app:1'],
       ],
@@ -426,30 +403,24 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
     },
   }
   const signal = AbortSignal.timeout(60_000)
-  const { freezable, unattested } = await attestPgForkPeers(io.exec, {
-    ...{ runId, networkName: network, primary, servers: [], siblings: new Set<string>(), signal },
-    externalBridgePeerIds: new Set<string>(),
-    mountCache: new LabForkMountCache(),
-  })
+  const attestation = { externalBridgePeerIds: new Set<string>(), signal }
+  const survey = await closedSurvey(io.exec, { runId, primary, ...attestation })
   assert.deepEqual(
-    [freezable.map(peer => [peer.name, peer.netnsOwner]), unattested],
+    [survey.siblings, survey.refused],
     [
       [
-        [backend, { kind: 'primary' }],
-        [local, { kind: 'primary' }],
+        [backend, 'primary'],
+        [local, 'primary'],
       ],
       [],
     ],
   )
-  const outcome = await freezeOpaqueSiblings(io, {
-    ...{ runId, siblings: freezable, networkName: network, helperImage: IMAGE, signal },
-    ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), sentinel: undefined },
-    app: {
-      ...{ id: primary.id, user: '1000:1000', mounts: [] },
-      primaryUser: { kind: 'non_root', user: '1000:1000' },
-    },
+  const outcome = await freezeStackS0(io, {
+    ...{ runId, stack: survey.stack, hostOwnedMounts: [], helperImage: IMAGE, ...attestation },
+    ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), databases: [] },
+    app: { mounts: [], primaryUser: { kind: 'non_root', user: '1000:1000' } },
   })
-  if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
+  if (outcome.kind !== 'frozen') assert.fail(JSON.stringify(outcome))
   const { siblings, held } = outcome.s0
   cleanup.defer(() => dropOpaqueS0(io, runId, held))
   const readiness = new Map(siblings.map(s => [s.live.name, s.readiness]))
@@ -461,7 +432,8 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
   const isolation = await startForkIsolation(
     hostForkIo(io),
     {
-      ...{ runId, servers: [], siblings, helperImage: IMAGE, env: {}, peers: [], signal },
+      ...{ runId, servers: [], ...noSiblings(...survey.stack.networks), peers: [], signal },
+      ...{ siblings, helperImage: IMAGE },
       ...{ resolver: { kind: 'engine_internal' } as const, readyTimeoutMs: 30_000 },
     },
     ledger,

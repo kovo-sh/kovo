@@ -38,9 +38,21 @@ export const STREAM_HELPER: readonly string[] = [
 ]
 
 /**
- * The host container that streams `entry` of `volume` as `tar`. It is root with `DAC_READ_SEARCH` and nothing else, since
- * a live volume may hold `0600` entries of any uid: the one shape the sandbox rule admits so, with no network and
- * nothing but the `readonly` volume mounted.
+ * Who reads a volume. `own_user` opens only what that unprivileged user may. `root` reads `0600` entries of any uid: only
+ * for a volume every live holder of which ran as uid 0, so no clone is given what its container was denied.
+ */
+export type VolumeReader =
+  | {
+      readonly kind: 'own_user'
+      readonly user: string
+      /** What an entry it may not open does: end the stream, or stay out of it (`tar` names each on its error output). */
+      readonly denied: 'ends_stream' | 'left_out'
+    }
+  | { readonly kind: 'root' }
+
+/**
+ * The host container that streams `entry` of `volume` as `tar`. A `root` one has `DAC_READ_SEARCH` and nothing else: the
+ * one shape the sandbox rule admits so, with no network and nothing but the `readonly` volume mounted.
  */
 export function volumeReaderArgv(
   from: {
@@ -50,14 +62,27 @@ export function volumeReaderArgv(
     /** The entry of {@link VOLUME_READER_DIR} to stream (`.`: all of it). */
     readonly entry: string
   },
-  as: { readonly image: string; readonly name: string; readonly labels: readonly string[] },
+  as: {
+    readonly image: string
+    readonly name: string
+    readonly labels: readonly string[]
+    readonly reader: VolumeReader
+  },
 ): string[] {
   const { volume, mountedAt, entry } = from
+  const { reader } = as
+  const user =
+    reader.kind === 'root'
+      ? ['--cap-add', 'DAC_READ_SEARCH', '--user', '0:0']
+      : ['--user', reader.user]
+  const leaving =
+    reader.kind === 'own_user' && reader.denied === 'left_out' ? ['--ignore-failed-read'] : []
   return [
-    ...[...STREAM_HELPER, '--cap-add', 'DAC_READ_SEARCH', '--user', '0:0'],
+    ...[...STREAM_HELPER, ...user],
     ...['--name', as.name, ...as.labels],
     ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
-    ...['--entrypoint', 'tar', '--', as.image, '-C', VOLUME_READER_DIR, '-cf', '-', entry],
+    ...['--entrypoint', 'tar', '--', as.image, '-C', VOLUME_READER_DIR, ...leaving],
+    ...['-cf', '-', entry],
   ]
 }
 
@@ -110,7 +135,9 @@ export async function copyRootOnlyVolume(
   const [readerName, writerName] = [`kovo-lab-volread-${nonce}`, `kovo-lab-volwrite-${nonce}`]
   const mountedAt = posix.join(VOLUME_READER_DIR, LAB_MOUNT_CLONE_SUBPATH)
   const from = { volume, mountedAt, entry: LAB_MOUNT_CLONE_SUBPATH }
-  const reader = volumeReaderArgv(from, { image, name: readerName, labels })
+  const reader = volumeReaderArgv(from, {
+    ...{ image, name: readerName, labels, reader: { kind: 'root' } },
+  })
   const writer = [
     ...[...STREAM_HELPER, '--interactive', '--user', user, '--name', writerName, ...labels],
     ...['--mount', `type=volume,source=${volumeName},target=${LAB_MOUNT_CLONE_ROOT}`],

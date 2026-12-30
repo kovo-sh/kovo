@@ -165,7 +165,7 @@ async function attestPrimary(
  * the same running service when the engine is asked again. Anything less is `fault`: a cited container that vanished,
  * stopped or was re-labelled since the survey says the stack is moving, whatever the others are.
  */
-export async function attestStandingPeers(
+async function attestStandingPeers(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: OnPrimary & { readonly found: readonly SurveyedContainer[]; readonly fault: LabForkFault },
 ): Promise<
@@ -257,41 +257,6 @@ export async function standingOnPrimary(
     default:
       return assertNever(refusal)
   }
-}
-
-/**
- * Several live DBs no fork can tell apart are standing only when every container holding one is: the primary itself, or
- * a running service of its compose project. A holder may be named by id or by name, so they compare as inspected.
- */
-export async function ambiguousDbFinding(
-  exec: Pick<DbPlantExecutor, 'run'>,
-  input: OnPrimary & { readonly holders: readonly string[] },
-): Promise<RefusedFinding> {
-  const { signal } = input
-  const fault = 'db_discovery_incomplete'
-  const primary = await attestPrimary(exec, input)
-  if (primary.kind === 'unsettled') return primary
-  const beside = new Map<string, SurveyedContainer>()
-  for (const holder of new Set(input.holders)) {
-    let doc: Awaited<ReturnType<typeof inspectContainer>>
-    try {
-      doc = await inspectContainer(exec, holder, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      return unsettled(fault, `DB container ${holder} is unattested: ${errDetail(err)}`)
-    }
-    if (doc.Id !== primary.doc.Id)
-      beside.set(doc.Id, { containerId: doc.Id, service: standingServiceOf(doc) })
-  }
-  const found = [...beside.values()]
-  if (found.length > 0) {
-    const attested = await attestStandingPeers(exec, { ...input, found, fault })
-    if (attested.kind === 'unsettled') return attested
-    if (attested.peers.length < found.length)
-      return unsettled(fault, 'a DB container is no running service of the compose project')
-  }
-  const refusal = { proof: 'primary', reason: 'db_connections_ambiguous' } as const
-  return standingOnPrimary(exec, { ...input, refusal })
 }
 
 const startsContainer = (argv: readonly string[]): boolean => {

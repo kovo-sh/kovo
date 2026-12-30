@@ -53,7 +53,7 @@ import { Store } from '../src/server/store.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -422,7 +422,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
         servers: [s0],
         peers: [],
         resolver: ENGINE,
-        ...NO_SIBLINGS,
+        ...noSiblings(LIVE_NET),
         readyTimeoutMs: 2_000,
         signal,
       },

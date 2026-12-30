@@ -1,7 +1,7 @@
 /**
  * Readiness of an opaque sibling's clone (`layer: runtime`): its image's own health check, or whether every port it
- * serves accepts a connection on its fork bridge. The dial comes from a short-lived container of the relay image on
- * that bridge, never from inside the sibling, whose image may hold no shell and no client, so one probe serves any
+ * serves accepts a connection on each of its fork bridges, one after the other: what dials it live is on any one of its
+ * networks. The dial comes from a short-lived container of the relay image on that bridge alone, never from inside the sibling, whose image may hold no shell and no client, so one probe serves any
  * image. It needs only the engine's CLI: the host's engine for an independent boot and the guest's for a VM capture
  * run the same argv, and the guest image learns nothing new. A port bound to the sibling's loopback stays not ready:
  * the app could not dial it either.
@@ -76,7 +76,10 @@ export type OpaqueReadiness =
   /** Nothing to dial: it is as ready as its process is running. */
   | { readonly kind: 'process_up' }
 
-type OpaqueWait = Omit<OpaqueTcpWait, 'ports'>
+type OpaqueWait = Omit<OpaqueTcpWait, 'ports' | 'network'> & {
+  /** Every bridge its namespace is on; on none, no port of it can be dialed. */
+  readonly networks: readonly string[]
+}
 
 /** Wait until the engine's own field `format` of the container reads `want`. */
 function waitForState(
@@ -110,9 +113,19 @@ export async function requireOpaqueReady(
     case 'healthcheck':
       outcome = await waitForState(engine, wait, '{{.State.Health.Status}}', 'healthy')
       break
-    case 'tcp_ports':
-      outcome = await waitForOpaqueTcp(engine, { ...wait, ports: readiness.ports })
+    case 'tcp_ports': {
+      const { ports } = readiness
+      const [first, ...others] = wait.networks
+      // Running is all there is to see of one on no network.
+      outcome =
+        first === undefined
+          ? await waitForState(engine, wait, '{{.State.Status}}', 'running')
+          : await waitForOpaqueTcp(engine, { ...wait, network: first, ports })
+      for (const network of others)
+        if (outcome.kind === 'ready')
+          outcome = await waitForOpaqueTcp(engine, { ...wait, network, ports })
       break
+    }
     case 'process_up':
       outcome = await waitForState(engine, wait, '{{.State.Status}}', 'running')
       break

@@ -1,10 +1,10 @@
 /**
- * An attached one-container stack over a real SQLite file, forked by the production attach router (no Docker): the
- * `sqlite3` / `base64` / `rm` execs run on host temp paths, forks answer from a real loopback app, and every other
- * container verb is a scripted CLI edge.
+ * An attached one-container stack over a real SQLite file, forked by the production attach router (no Docker): its data
+ * volume and every copy of it are host directories (`host-volumes.ts`), forks answer from a real loopback app, and every
+ * other container verb is a scripted CLI edge.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import type { RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,9 +19,11 @@ import { fromTest, listenDisposable } from './disposable.ts'
 import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
 import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { hostVolumes } from './host-volumes.ts'
 import { pgForkEngine } from './pg-fork-server-engine.ts'
 
 const NETWORK = 'app-a_default'
+const VOLUME = 'app-a_data'
 const PRIMARY = { name: 'app-a-web-1', id: 'a'.repeat(64) }
 /** An open handle on `file`, closed with the test. */
 export function openSqlite(t: TestContext, file: string): DatabaseSync {
@@ -30,7 +32,7 @@ export function openSqlite(t: TestContext, file: string): DatabaseSync {
   return db
 }
 
-/** The stack's SQLite file sits on the primary's own rootfs, its rows still in the WAL; `app` answers for it and its forks. */
+/** The stack's SQLite file sits on the primary's data volume, its rows still in the WAL; `app` answers for it and its forks. */
 export async function attachedSqliteLab(
   t: TestContext,
   runId: string,
@@ -52,35 +54,17 @@ export async function attachedSqliteLab(
   )
   const served = await listenDisposable(t, app)
   const engine = pgForkEngine({ network: NETWORK, servers: [] })
-  const execs = { vacuum: 0, base64: 0 }
-  const containers = new Set<string>()
+  const volumes = hostVolumes(t, stateDir, { [VOLUME]: dir })
+  let pauses = 0
+  const containers = new Map<string, readonly string[]>()
   const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
   const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(served.port) }] }
-  const inPrimary = (argv: readonly string[]): string => {
-    assertSandboxRuleArgv(argv, 'lab')
-    const [client, ...rest] = argv.slice(2)
-    if (client === 'rm') {
-      for (const path of rest.slice(2)) rmSync(path, { force: true })
-      return ''
-    }
-    if (client === 'base64') {
-      execs.base64 += 1
-      return readFileSync(rest[1]!).toString('base64')
-    }
-    assert.equal(client, 'sqlite3')
-    const [source, sql] = rest.slice(-2) as [string, string]
-    execs.vacuum += 1
-    const db = new DatabaseSync(source, { readOnly: true })
-    db.exec(sql)
-    db.close()
-    return ''
-  }
   const cli: DockerRunner = async argv => {
     const [verb] = argv
-    if (verb === 'exec') return inPrimary(argv)
-    if (verb === 'run') containers.add(nameOf(argv))
+    assertSandboxRuleArgv(argv, 'lab')
+    if (verb === 'run' && !argv.includes('--rm')) containers.set(nameOf(argv), [...argv])
     if (verb === 'container' && argv[1] === 'rm') containers.delete(argv.at(-1) ?? '')
-    const answered = engine.answer(argv)
+    const answered = volumes.answer(argv) ?? engine.answer(argv)
     if (answered !== undefined) return answered
     if (verb === 'ps') return `${PRIMARY.id}\n`
     if (verb === 'inspect' && argv[4]?.startsWith('[{{json .Id}}'))
@@ -95,7 +79,8 @@ export async function attachedSqliteLab(
           },
           User: '1000:1000',
         },
-        Mounts: [],
+        Mounts:
+          stack === 'sqlite' ? [{ Type: 'volume', Name: VOLUME, Destination: dir, RW: true }] : [],
         NetworkSettings: { Ports: ports, Networks: { [NETWORK]: {} } },
       })
     if (verb === 'inspect' && argv[4] === '{{json .NetworkSettings.Networks}}')
@@ -103,7 +88,10 @@ export async function attachedSqliteLab(
     return ''
   }
   const ingress = withForkIngress(fromTest(t), cli, loopbackApp(served.port))
-  const { docker } = ingress
+  const docker: DockerRunner = (argv, s, role) => {
+    if (argv[0] === 'pause') pauses += 1
+    return ingress.docker(argv, s, role)
+  }
   const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -121,26 +109,30 @@ export async function attachedSqliteLab(
     snapshots,
   })
   t.after(() => router.disposeAll())
-  const staging = join(stateDir, 'attach-sqlite-forks')
   /** Everything of the run that is still there. */
   const leaks = () => ({
-    containers: [...containers],
+    containers: [...containers.keys()],
     volumes: engine.volumes.filter(name => !engine.removedVolumes.includes(name)),
     networks: [
       ...engine.networks.filter(name => !engine.removedNetworks.includes(name)),
       ...ingress.holders,
     ],
-    staged: existsSync(staging) ? readdirSync(staging) : [],
+    stored: volumes.left(),
     besideLive: readdirSync(dir).filter(name => !name.startsWith('app.db')),
     record: readLabRunRecord(stateDir, runId),
   })
   const origin = `http://127.0.0.1:${served.port}`
   const port = router.portFor(runId, origin)
-  return { router, origin, port, live, execs, staging, leaks }
+  /** The copy of the live file that the app of a fork opens. */
+  const fileOf = (container: string): string =>
+    volumes.pathIn(containers.get(container) ?? assert.fail(`${container} does not run`), file)
+  /** How often the live stack was paused, and its volume copied. */
+  const reads = () => ({ pauses, copies: volumes.copied.filter(from => from === VOLUME).length })
+  return { router, origin, port, live, reads, fileOf, leaks }
 }
 
 /** {@link attachedSqliteLab}'s `leaks()` once a run is disposed. */
 export const NOTHING = {
-  ...{ containers: [], volumes: [], networks: [], staged: [], besideLive: [] },
+  ...{ containers: [], volumes: [], networks: [], stored: [], besideLive: [] },
   record: null,
 }

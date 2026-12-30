@@ -24,7 +24,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-anchor.ts'
-import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -135,7 +134,6 @@ async function bootedRun(
       networkIdentity: { kind: 'service_aliases' },
     },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
     liveOrigin: 'http://127.0.0.1:18080',
@@ -274,11 +272,4 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
   const outcome = await twin.router.portFor('run-pf').fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked')
   await twin.router.disposeRun('run-pf')
-})
-
-test('selection: every sibling of one server is ONE tuple (never ambiguous)', async () => {
-  const conns = [appConn('app'), { ...appConn('app'), database: 'postgres' }]
-  assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), {
-    ...{ kind: 'selected', sql: { kind: 'sql', connections: conns, gaps: [] } },
-  })
 })

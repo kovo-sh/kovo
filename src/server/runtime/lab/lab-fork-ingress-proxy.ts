@@ -4,7 +4,8 @@
  * `fork-<forkId>.target`, and a host loopback forwarder prefixes each connection with the fork's id.
  *
  *   - Booted run: the lab's own `kovo-lab-proxy`. Admission already carries it onto most fork bridges as an attested peer
- *     (its `kovo-egress` sink), so {@link exposeFork} joins it only when that did not happen.
+ *     (its `kovo-egress` sink), so {@link exposeFork} joins it only when the bridge the app is dialed on is none of them. An
+ *     app on no live network (rootless Podman's `pasta`) is dialed on a bridge that stands in for none.
  *   - Attach run: {@link AttachRunIngress} starts one `kovo-lab-attachproxy` with the run's first fork. It listens on
  *     `fork.sock` alone (`forks_only`: no TCP listener, no live target), sits on its own `--internal` holder bridge and
  *     the fork bridges, and never joins the operator's network. Its dir, bridge and container are claimed in the run's
@@ -24,7 +25,8 @@ import type { ForkIo, ForkLedger, LabForkRelayImage } from './lab-fork-cloned-se
 import { readForkVitality } from './lab-fork-lifetime.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
-import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
+import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
 import type { ForkLifetime } from './lab-fork-pool-types.ts'
 import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import {
@@ -70,8 +72,9 @@ export async function exposeFork(
     readonly forkId: string
     readonly container: string
     readonly forkNetwork: string
-    /** The live peers the fork bridge already carries. */
-    readonly peers: readonly PgForkBridgePeer[]
+    /** The live peers the fork's bridges already carry, each on those that stand in for its networks. */
+    readonly peers: readonly ForkBridgePeer[]
+    readonly bridges: MirroredBridges
     readonly binding: ForkIngressBinding
     readonly port: number
     readonly originBase: ForkOriginBase
@@ -91,7 +94,13 @@ export async function exposeFork(
   const address = endpoint.IPAddress
   if (typeof address !== 'string' || !isRfc1918Ipv4(address))
     throw new Error(`lab fork ingress: ${container} has no private IPv4 on ${forkNetwork}`)
-  if (!input.peers.some(p => p.name === proxyContainer || p.container === proxyContainer)) {
+  // On a bridge beside this one, the proxy would not reach the address above.
+  const isCarried = input.peers.some(
+    ({ name, container: id, endpoints }) =>
+      (name === proxyContainer || id === proxyContainer) &&
+      endpoints.some(({ network }) => input.bridges.get(network) === forkNetwork),
+  )
+  if (!isCarried) {
     const connect = ['network', 'connect', forkNetwork, proxyContainer]
     assertSandboxRuleArgv(connect, 'lab')
     ledger.created.push({ kind: 'attachment', network: forkNetwork, container: proxyContainer })

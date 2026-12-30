@@ -18,9 +18,8 @@
  * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
  * that server as surely as the server itself. Containers are listed afresh each time, while the mounts of one already
- * inspected come from the coordinator's `LabForkMountCache` (`lab-fork-mount-cache.ts`). {@link primaryMountDrift} re-inspects the primary itself, so every other
- * check weighs the mounts it holds now. {@link writerFreeVolumes} reads the same facts for the one live mount a fork may
- * share: a named volume the primary holds read-only and nothing on the engine can write.
+ * inspected come from the coordinator's `LabForkMountCache` (`lab-fork-mount-cache.ts`). Which of them the fork's own copy
+ * of the stack already settles is the caller's to leave out (`lab-fork-pg-route.ts`).
  *
  * A container can vanish after its mounts were attested, taking its volumes along: {@link hasSharedPgMount} drops a
  * volume the engine answers `no such volume` for only when it came from an unprotected container a fresh `ps --all` no
@@ -28,13 +27,11 @@
  */
 import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { composeServiceOf, labelsOfDoc, standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
-  containerGone,
   listContainers,
   listThenInspect,
   readEngineList,
@@ -536,106 +533,4 @@ export async function otherContainerMounts(
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
   }
-}
-
-/**
- * The names of the volumes among the primary's `mounts` a fork may mount live, `readonly`: held read-only by every
- * container on the engine, running or stopped ({@link otherContainerMounts}), and by the primary itself. A live writer
- * could serve a unix socket in the volume or change it under the fork. A bind-backed local volume (`o=bind`) is a host
- * bind by another name, and a volume the engine cannot attest is unknown: neither is ever listed. When the engine cannot
- * attest every container's mounts the answer is empty (the caller clones). An abort still rejects.
- */
-export async function writerFreeVolumes(
-  exec: DbPlantExecutor,
-  input: Omit<OtherContainerMountsInput, 'read'> & { readonly mounts: readonly AttachMount[] },
-): Promise<ReadonlySet<string>> {
-  const { mounts, signal } = input
-  const free = new Set<string>()
-  const names = new Set(
-    mounts.flatMap(m => (m.kind === 'volume' && m.readOnly && m.name !== '' ? [m.name] : [])),
-  )
-  if (names.size === 0) return free
-  // Only the mounts count here, and those a listed container never changes.
-  const others = await otherContainerMounts(exec, { ...input, read: 'cached' })
-  if (others.kind === 'unattested') {
-    console.warn(`[lab] fork clones its read-only volumes: ${others.detail}`)
-    return free
-  }
-  const written = new Set(
-    [...mounts, ...others.mounts.map(other => other.mount)].flatMap(m =>
-      m.kind === 'volume' && !m.readOnly ? [m.name] : [],
-    ),
-  )
-  for (const name of names) {
-    if (written.has(name)) continue
-    try {
-      const volume = await inspectVolume(exec, name, signal)
-      if (volume.kind === 'local' && volume.device === 'none') free.add(name)
-    } catch (err) {
-      signal.throwIfAborted()
-      console.warn(`[lab] fork clones volume ${name}: ${errDetail(err)}`)
-    }
-  }
-  return free
-}
-
-/** Whether the live primary still is the one a fork's mounts were read from. */
-export type PrimaryMountDrift =
-  | { readonly kind: 'held' }
-  | {
-      readonly kind: 'moved'
-      readonly fault: 'fork_primary_drifted' | 'fork_mounts_unattested'
-      readonly detail: string
-    }
-
-/**
- * How the live primary differs from the one the fork's mounts were read from: the engine must
- * still answer container `primary.id` under `primary.name`, holding every one of `mounts` with the same source, target
- * and access. A stack that removed or recreated its primary (a `:ro` mount turned `rw`) drifted; one the engine failed to
- * inspect is unattested (an abort still rejects). Neither is a standing fact of the target. Mounts the primary holds
- * beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift. What never changes about it joins
- * `mountCache`: the peer survey that follows asks which network it runs in.
- */
-export async function primaryMountDrift(
-  exec: DbPlantExecutor,
-  input: {
-    readonly primary: { readonly name: string; readonly id: string }
-    readonly mounts: readonly AttachMount[]
-    readonly mountCache: LabForkMountCache
-    readonly signal: AbortSignal
-  },
-): Promise<PrimaryMountDrift> {
-  const { primary, mountCache, signal } = input
-  const moved = (
-    fault: Extract<PrimaryMountDrift, { kind: 'moved' }>['fault'],
-    detail: string,
-  ): PrimaryMountDrift => ({ kind: 'moved', fault, detail })
-  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', primary.id]
-  assertSandboxRuleArgv(argv, 'lab')
-  let doc: Record<string, unknown>
-  try {
-    doc = asRecord(JSON.parse((await exec.run(argv, signal)).trim()) as unknown)
-  } catch (err) {
-    signal.throwIfAborted()
-    const fault = containerGone(err) ? 'fork_primary_drifted' : 'fork_mounts_unattested'
-    return moved(fault, `primary ${primary.name} is unattested: ${errDetail(err)}`)
-  }
-  if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
-    return moved('fork_primary_drifted', `primary ${primary.name} was replaced`)
-  const mounts = readEngineList(doc.Mounts, '.Mounts')
-  if (mounts.kind === 'malformed')
-    return moved('fork_mounts_unattested', `primary ${primary.name}: ${mounts.detail}`)
-  mountCache.remember(asString(doc.Id), immutableFactsOf(doc, mounts.items))
-  const inspected = inspectedMounts(mounts.items, primary.name)
-  if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
-  const onHost = (m: AttachMount): AttachMount =>
-    m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
-  const held = inspected.map(onHost)
-  const drifted = input.mounts
-    .map(onHost)
-    .find(m => !held.some(h => isSameMount(h, m) && h.readOnly === m.readOnly))
-  if (drifted === undefined) return { kind: 'held' }
-  const access = drifted.readOnly ? 'read-only' : 'writable'
-  const lost = `primary ${primary.name} no longer holds its ${access} mount at ${drifted.target}`
-  return moved('fork_primary_drifted', lost)
 }

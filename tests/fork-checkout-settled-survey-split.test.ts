@@ -39,6 +39,7 @@ import {
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-survey-split'
@@ -51,20 +52,16 @@ function engineOf(t: TestContext) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kfss-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const state = { hold: async (): Promise<void> => undefined, started: 0 }
-  const doc = {
+  const doc = wholeInspect({
     ...{ Id: PRIMARY.id, Name: `/${PRIMARY.name}`, Mounts: [], Config: { Labels: {} } },
-    State: { Status: 'running', Running: true },
     NetworkSettings: { Networks: { [NETWORK]: { Aliases: ['web'], DNSNames: [] } } },
-  }
+  })
   const docker: DockerRunner = async argv => {
-    // The listing of running containers a survey also asks for is no start of one.
-    if (argv[0] === 'ps' && !argv.includes('--all')) return PRIMARY.id
     if (argv[0] === 'ps') {
       state.started += 1
       await state.hold()
       return PRIMARY.id
     }
-    if (argv[0] === 'network') return JSON.stringify({ [PRIMARY.id]: { Name: PRIMARY.name } })
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     assert.equal(argv[0], 'inspect', argv.join(' '))
     return JSON.stringify(argv.includes('--format') ? doc : [doc])
@@ -79,8 +76,8 @@ function engineOf(t: TestContext) {
   })
   const mountCache = new LabForkMountCache()
   const inputOf = (signal: AbortSignal): IsolatedForkInput => ({
-    ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY },
-    ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal },
+    ...{ runId: RUN, primary: PRIMARY, hostOwnedMounts: [] },
+    ...{ primaryMounts: [], servers: [], mountCache, signal },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
   })
