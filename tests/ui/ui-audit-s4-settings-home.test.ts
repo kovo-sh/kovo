@@ -44,7 +44,8 @@ function installGithubFetchMock(): void {
       }))
       return json(Number(url.searchParams.get('page') ?? '1') > 1 ? [] : repos)
     }
-    if (url.pathname === `/repos/${SYNCED}` || url.pathname === `/repos/${REFUSED}`) return json({ size: 1 })
+    if (url.pathname === `/repos/${SYNCED}` || url.pathname === `/repos/${REFUSED}`)
+      return json({ size: 1 })
     return json({ message: 'Not Found' }, 404)
   }) as typeof fetch
 }
@@ -57,7 +58,18 @@ function writeGitShim(root: string): string {
   run('init', '-q', '-b', 'main', source)
   writeFileSync(join(source, 'README.md'), 'app-a\n')
   run('-C', source, 'add', '.')
-  run('-C', source, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'init')
+  run(
+    '-C',
+    source,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.com',
+    'commit',
+    '-q',
+    '-m',
+    'init',
+  )
   const bin = join(root, 'bin')
   mkdirSync(bin)
   const shim = join(bin, 'git')
@@ -89,12 +101,19 @@ async function boot(root: string): Promise<Booted> {
     dataDir: join(root, 'data'),
     nodeArgs: [...HARDENED_NODE_FLAGS, '--import', fileURLToPath(import.meta.url)],
     env: {
-      ...{ KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '', KOVO_ALLOW_FIXTURE_GITHUB_PAT: '', KOVO_GITHUB_CLIENT_ID: '' },
+      ...{
+        KOVO_OFFLINE: '',
+        KOVO_PUBLIC_ORIGIN: '',
+        KOVO_ALLOW_FIXTURE_GITHUB_PAT: '',
+        KOVO_GITHUB_CLIENT_ID: '',
+      },
       ...{ [GITHUB_MOCK_ENV]: '1', PATH: `${writeGitShim(root)}:${process.env.PATH ?? ''}` },
     },
   })
   const secret = await server.readBootstrapSecret()
-  const res = await fetch(`${server.origin}/?bootstrap=${encodeURIComponent(secret)}`, { redirect: 'manual' })
+  const res = await fetch(`${server.origin}/?bootstrap=${encodeURIComponent(secret)}`, {
+    redirect: 'manual',
+  })
   const cookies = res.headers.getSetCookie().map(raw => {
     const pair = raw.split(';')[0] ?? ''
     return { name: pair.slice(0, pair.indexOf('=')), value: pair.slice(pair.indexOf('=') + 1) }
@@ -114,12 +133,18 @@ async function assertFits(page: Page, target: Locator): Promise<void> {
       pageOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })
-  assert.ok(m.overflowX <= 0 && m.overflowY <= 2 && m.inside && m.pageOverflowX <= 0, JSON.stringify(m))
+  assert.ok(
+    m.overflowX <= 0 && m.overflowY <= 2 && m.inside && m.pageOverflowX <= 0,
+    JSON.stringify(m),
+  )
 }
 
 /** Checks the target at both review sizes in light and dark, and captures each when a screenshot folder is set. */
 async function review(page: Page, target: Locator, name: string): Promise<void> {
-  for (const [width, height] of [[1280, 720], [1440, 900]] as const) {
+  for (const [width, height] of [
+    [1280, 720],
+    [1440, 900],
+  ] as const) {
     await page.setViewportSize({ width, height })
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(next => {
@@ -158,7 +183,10 @@ else {
     it('warns about exactly the identifiers the Tier 2 review refuses', () => {
       for (const id of ['Claude-Model-X', 'vendor/sonnet-x', 'https://api.anthropic.com/v1']) {
         assert.equal(namesAnthropicModel(id), true, id)
-        assert.throws(() => assertTier2AttorneyNotAnthropic('profile p', id), /TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN/)
+        assert.throws(
+          () => assertTier2AttorneyNotAnthropic('profile p', id),
+          /TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN/,
+        )
       }
       for (const id of ['deepseek/deepseek-v4.1-flash-1017', 'https://openrouter.ai/api/v1']) {
         assert.equal(namesAnthropicModel(id), false, id)
@@ -177,7 +205,11 @@ else {
       if (!chromium) return
       ensureUiBuilt()
       root = await mkdtemp(join(tmpdir(), 'kovo-ui-audit-s4-'))
-      ;({ browser, booted } = await launchBesideBoot(chromium, () => boot(root), b => b.server.stop()))
+      ;({ browser, booted } = await launchBesideBoot(
+        chromium,
+        () => boot(root),
+        b => b.server.stop(),
+      ))
     })
 
     after(async () => {
@@ -197,17 +229,24 @@ else {
     it('model sheet: names the local-model switch, clear roles, and warns only for Anthropic models', async t => {
       if (!browser) return t.skip('Playwright or Chromium unavailable')
       const page = await open('/settings')
-      await page.getByRole('button', { name: /^(Add model|Add profile|Add model profile)$/ }).first().click()
+      await page
+        .getByRole('button', { name: /^(Add model|Add profile|Add model profile)$/ })
+        .first()
+        .click()
       const sheet = page.getByRole('dialog').filter({ hasText: 'Add model profile' })
       await sheet.getByRole('radio', { name: /Custom provider/ }).click()
 
-      assert.match(await sheet.getByTestId('local-model-hint').innerText(), /KOVO_ALLOW_LOCAL_MODEL=1/)
-      assert.deepEqual(await sheet.locator('select[name=roleAffinity] option').allInnerTexts().then(o => o.sort()), [
-        'Any (all roles)',
-        'Chat and approval checks',
-        'Patch writing',
-        'Scan and review',
-      ])
+      assert.match(
+        await sheet.getByTestId('local-model-hint').innerText(),
+        /KOVO_ALLOW_LOCAL_MODEL=1/,
+      )
+      assert.deepEqual(
+        await sheet
+          .locator('select[name=roleAffinity] option')
+          .allInnerTexts()
+          .then(o => o.sort()),
+        ['Any (all roles)', 'Chat and approval checks', 'Patch writing', 'Scan and review'],
+      )
 
       const warning = sheet.getByTestId('anthropic-profile-warning')
       const model = sheet.locator('input[name=model]')
@@ -245,7 +284,9 @@ else {
       await page.locator('[data-slot=create-project-github] input[type=password]').press('Enter')
       await page.locator('[data-slot=create-project-github] input[type=search]').waitFor()
       for (const repo of ['app-a', 'app-b']) {
-        const box = page.locator('[data-slot=create-project-github]').getByRole('checkbox', { name: new RegExp(`${repo}$`) })
+        const box = page
+          .locator('[data-slot=create-project-github]')
+          .getByRole('checkbox', { name: new RegExp(`${repo}$`) })
         if ((await box.getAttribute('aria-checked')) !== 'true') await box.click()
       }
       await page.getByLabel('Project name').fill('app-a')

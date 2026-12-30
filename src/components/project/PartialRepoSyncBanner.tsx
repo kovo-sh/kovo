@@ -5,7 +5,13 @@ import { Button, buttonVariants } from '../ui/button.tsx'
 import type { PartialRepoSync } from './github-sync-outcome.ts'
 
 /** Projects page: a new project was created, but some of its selected repositories failed to sync. */
-export function PartialRepoSyncBanner({ sync, onDismiss }: { sync: PartialRepoSync; onDismiss: () => void }) {
+export function PartialRepoSyncBanner({
+  sync,
+  onDismiss,
+}: {
+  sync: PartialRepoSync
+  onDismiss: () => void
+}) {
   return (
     <div
       role="alert"
@@ -18,7 +24,11 @@ export function PartialRepoSyncBanner({ sync, onDismiss }: { sync: PartialRepoSy
           {`${sync.projectName} was created, but ${sync.failed.length} of ${sync.requested} repositories failed to sync.`}
         </b>
         <ul className="m-0 mt-1 max-h-24 list-none overflow-y-auto p-0 text-[12px] leading-[18px]">
-          {sync.failed.map(line => <li key={line} className="[overflow-wrap:anywhere]">{line}</li>)}
+          {sync.failed.map(line => (
+            <li key={line} className="[overflow-wrap:anywhere]">
+              {line}
+            </li>
+          ))}
         </ul>
       </div>
       <div className="ml-auto flex flex-none items-center gap-1.5">
@@ -30,7 +40,9 @@ export function PartialRepoSyncBanner({ sync, onDismiss }: { sync: PartialRepoSy
         >
           Retry in Source &amp; Specs
         </Link>
-        <Button type="button" variant="ghost" onClick={onDismiss}>Dismiss</Button>
+        <Button type="button" variant="ghost" onClick={onDismiss}>
+          Dismiss
+        </Button>
       </div>
     </div>
   )

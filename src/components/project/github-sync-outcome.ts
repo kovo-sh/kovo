@@ -15,7 +15,10 @@ export interface PartialRepoSync {
  */
 export function failedRepoLines(
   requested: readonly string[],
-  result: { readonly repos: readonly { readonly fullName: string }[]; readonly warnings: readonly string[] },
+  result: {
+    readonly repos: readonly { readonly fullName: string }[]
+    readonly warnings: readonly string[]
+  },
 ): string[] {
   const synced = new Set(result.repos.map(repo => repo.fullName))
   return requested
@@ -32,9 +35,12 @@ export function failedRepoLines(
 export function classifyGithubSyncError(err: unknown): string {
   const text = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (/rate.?limit|secondary rate|\b429\b/i.test(text)) return 'rate_limited'
-  if (/\b401\b|bad credentials|unauthori[sz]ed|token|not connected|no github|reconnect/i.test(text)) return 'auth'
-  if (/\b40[34]\b|not found|forbidden|permission|access denied|not accessible/i.test(text)) return 'repo_access'
-  if (/timed? ?out|timeout|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(text)) return 'network'
+  if (/\b401\b|bad credentials|unauthori[sz]ed|token|not connected|no github|reconnect/i.test(text))
+    return 'auth'
+  if (/\b40[34]\b|not found|forbidden|permission|access denied|not accessible/i.test(text))
+    return 'repo_access'
+  if (/timed? ?out|timeout|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(text))
+    return 'network'
   if (/too large|size limit|exceeds/i.test(text)) return 'too_large'
   return 'unknown'
 }
