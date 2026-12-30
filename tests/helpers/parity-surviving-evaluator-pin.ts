@@ -52,7 +52,6 @@ import { evaluateUniversalImpact } from '../../src/server/kernel/oracles/univers
 import { aflCustody } from './anti-abuse-form-login-fixture.ts'
 import { withLivenessReplay } from './anti-abuse-negative-control.ts'
 import { judgeLegacyBrowserPin } from './browser-exec-legacy-pin.ts'
-import { withSinkCustody } from './browser-sink-custody.ts'
 import { fileBoundaryPinSettlement } from './parity-file-boundary-pin.ts'
 import {
   brandWitnessed,
@@ -107,7 +106,7 @@ const kernel = createKernel()
 function settleCausal(pin: RawPin): Settled {
   let r: ReturnType<typeof kernel.evaluateCausalProof>
   try {
-    r = kernel.evaluateCausalProof(withSinkCustody(pin.request as never))
+    r = kernel.evaluateCausalProof(pin.request as never)
   } catch (e) {
     // The facade's own refusal of a request recorded in a shape it no longer seals: a rejection that names no code.
     if (e instanceof TypeError) return { confirmed: false, code: null }
