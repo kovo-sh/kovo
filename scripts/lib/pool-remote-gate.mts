@@ -63,6 +63,7 @@ import {
   closedExec,
   lowestPriority,
   lowestPriorityScript,
+  nodeTrust,
   sshSession,
   untrustedText,
 } from './tests-only-trust.mts'
@@ -163,7 +164,7 @@ async function runRemoteGateOverMux({
     allowTestsOnly: testOnlyShard,
   })
   const targetRepoDir = target.repoDir
-  const { trust } = target
+  const trust = nodeTrust(target.testsOnlyEntry)
   const exchangesCaches = trust.kind === 'pool'
   if (branch) validateBranchName(branch)
   if (baseSha) validateSha(baseSha, 'baseSha')

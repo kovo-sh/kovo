@@ -34,7 +34,6 @@ import {
   validateRemoteRepoDir,
 } from './pool-registry.mts'
 import type { LayoutKey, PoolLayout, PoolNodeConfig } from './pool-registry.mts'
-import { type NodeTrust, targetTrust, withParkedTestsOnly } from './tests-only-trust.mts'
 
 export {
   CANONICAL_LAYOUT,
@@ -214,7 +213,8 @@ export interface RemoteRunTarget {
   readonly repoDir: string
   readonly nodeName: string
   readonly layout: PoolLayout
-  readonly trust: NodeTrust
+  /** The `testsOnly` entry this target names, by whatever name (tests-only-trust.mts `nodeTrust` reads it). */
+  readonly testsOnlyEntry: PoolNodeConfig | null
 }
 
 /**
@@ -241,7 +241,15 @@ export function resolveRemoteTarget({
 }): RemoteRunTarget {
   const all = { env, includeBrokerNodes: true, includeTestsOnlyNodes: true } as const
   const parked = () => loadPool({ ...all, includeDisabled: true, warn: () => {} }) // the live read printed them
-  const nodes = withParkedTestsOnly(loadPool(all), { host, nodeName }, parked)
+  const live = loadPool(all)
+  const named = (n: PoolNodeConfig) =>
+    [n.name, n.host, n.poolNodeName].some(
+      id => id !== undefined && (id === host || id === nodeName),
+    )
+  // A machine parked after its shard was placed is still that machine.
+  const nodes = live.some(named)
+    ? live
+    : [...live, ...parked().filter(n => n.testsOnly === true && named(n))]
   assertDispatchTarget(nodes, { host, nodeName, allowTestsOnly })
   const node =
     (nodeName === null ? null : findRemoteNode(nodes, nodeName)) ?? findRemoteNode(nodes, host)
@@ -255,7 +263,7 @@ export function resolveRemoteTarget({
     repoDir,
     nodeName: node ? poolNodeIdentity(node) : (nodeName ?? host),
     layout: { ...node?.layout, repo: repoDir },
-    trust: targetTrust(nodes, { host, nodeName }),
+    testsOnlyEntry: nodes.find(n => n.testsOnly === true && named(n)) ?? null,
   }
 }
 

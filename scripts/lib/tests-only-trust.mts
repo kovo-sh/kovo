@@ -32,34 +32,9 @@ export type NodeTrust =
   | { readonly kind: 'tests-only'; readonly asksCi: boolean }
 
 type Entry = Pick<PoolNodeConfig, 'testsOnly' | 'os'>
-type Named = Entry & Pick<PoolNodeConfig, 'name' | 'host' | 'poolNodeName'>
-interface Target {
-  readonly host: string
-  readonly nodeName: string | null
-}
 
-export const nodeTrust = (node: Entry | undefined): NodeTrust =>
+export const nodeTrust = (node: Entry | null | undefined): NodeTrust =>
   node?.testsOnly === true ? { kind: 'tests-only', asksCi: node.os === 'darwin' } : { kind: 'pool' }
-
-const names = (n: Named, { host, nodeName }: Target) =>
-  [n.name, n.host, n.poolNodeName].some(id => id !== undefined && (id === host || id === nodeName))
-
-/** Trust of a run's target: any tests-only entry it names, by whatever name, decides. */
-export const targetTrust = (nodes: readonly Named[], target: Target): NodeTrust =>
-  nodeTrust(nodes.find(n => n.testsOnly === true && names(n, target)))
-
-/**
- * The live registry, plus the tests-only entries among `parked` when no live entry names the target: a machine drained
- * after its shard was placed is still that machine.
- */
-export function withParkedTestsOnly<N extends Named>(
-  live: readonly N[],
-  target: Target,
-  parked: () => readonly N[],
-): readonly N[] {
-  if (live.some(n => names(n, target))) return live
-  return [...live, ...parked().filter(n => n.testsOnly === true && names(n, target))]
-}
 
 // --- what reaches the machine ---------------------------------------------------------------------------------
 
