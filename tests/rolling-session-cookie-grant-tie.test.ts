@@ -28,7 +28,11 @@ const fact = (exchangeId: string, seq: number, path: string, over: Partial<KisFa
 /** How the actor's read of `path`, answered with `headers`, is tied to a probe that sent `probed`. */
 function tieOf(
   headers: Record<string, string>,
-  { path = '/invitations/3/accept', read = {}, probed = {} }: {
+  {
+    path = '/invitations/3/accept',
+    read = {},
+    probed = {},
+  }: {
     path?: string
     read?: Partial<KisFact>
     probed?: Partial<KisFact>
@@ -40,7 +44,7 @@ function tieOf(
     ...snapshot,
     claims: { ...snapshot.claims, transcript: ['g', 'p'], priorRunGrants: [] },
   }
-  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.routes, () => false)
+  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false)
   return found.find(c => c.grant.exchangeId === 'g')?.tie ?? 'none'
 }
 const rolled = { 'set-cookie': `${SESSION}; Path=/; HttpOnly` }
@@ -54,8 +58,11 @@ describe('a safe read whose answer sets a cookie', () => {
   })
 
   test('CLEAN: a redirect beside the rolled session stays tied', () => {
-    for (const to of [{ location: '/home' }, { refresh: '0; url=/home' }])
-      assert.equal(tieOf({ ...rolled, ...to }), 'tied')
+    for (const [name, to] of [
+      ['location', '/home'],
+      ['refresh', '0; url=/home'],
+    ] as const)
+      assert.equal(tieOf({ ...rolled, [name]: to }), 'tied')
   })
 
   test('CLEAN: a cookie the probe picked up stays tied', () => {
