@@ -16,6 +16,7 @@ import {
   type HostMintedOracle,
 } from '../../kernel/support/host-mint-oracle.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
+import type { NonceRecipient } from './prove-handle-subst.ts'
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
@@ -413,6 +414,13 @@ export function credentialFingerprintOf(core: ProveHostCore, persona: string): s
   const pInfo = personaInfoOf(core, persona)
   if (!pInfo.authenticated) return pInfo.credentialFingerprint || null
   return core.attestedCredentials.get(pInfo.id) ?? (pInfo.credentialFingerprint || null)
+}
+
+/** `persona` as the recipient of host-substituted text (`kovo.jar()` hops name their jar instead). */
+export function nonceRecipientOf(core: ProveHostCore, persona: string): NonceRecipient {
+  return personaInfoOf(core, persona).authenticated
+    ? { kind: 'persona', persona, credentialFingerprint: credentialFingerprintOf(core, persona) }
+    : { kind: 'anonymous' }
 }
 
 /**

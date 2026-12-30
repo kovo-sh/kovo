@@ -329,6 +329,9 @@ export interface LiveRoundPendingHop {
   readonly body: TappedBody
 }
 
+/** The request bytes of a page hop that gets no round exchange. */
+export type LiveUncommittedHop = Pick<LiveRoundPendingHop, 'url' | 'headers' | 'body'>
+
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
 export type LiveRoundJarAssignment =
   | { readonly kind: 'bound'; readonly assignmentId: string }
@@ -368,7 +371,11 @@ export interface LiveRoundTap {
    */
   readonly beforeSend: (hop: LiveRoundPendingHop) => Promise<void>
   /** An admitted operation-bearing hop the broker never answered (it may have reached the wire); like `commit`. */
-  readonly onUnrecorded: () => void
+  readonly onUnrecorded: (hop: LiveUncommittedHop) => void
+  /** A passive static-resource hop: never committed, so the round only reads its bytes for a sink nonce. */
+  readonly onStaticHop: (hop: LiveUncommittedHop) => void
+  /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */
+  readonly onExposedSocketFrame: (nonces: readonly string[]) => void
   /** Subscribe to the round's jar rotations (the rotated origin); returns the unsubscribe. */
   readonly onJarRotated: (listener: (origin: string) => void) => () => void
 }

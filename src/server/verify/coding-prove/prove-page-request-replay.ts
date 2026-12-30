@@ -72,6 +72,11 @@ export interface PageRequestReplayContext {
   readonly roundId: string
   /** The run's granted origins (the replay's url origin must be one of them). */
   readonly allowedOrigins: readonly string[]
+  /**
+   * Told every text of the request the replaying persona is about to send. The capture is already in plaintext, so no
+   * handle marks a sink nonce in it.
+   */
+  readonly release: (planes: readonly string[]) => void
 }
 
 interface RegisteredPageRequest {
@@ -324,6 +329,16 @@ function replayBodyOf(
     : { carrier: { body: framed.bytes.toString('utf8') }, contentType: framed.contentType }
 }
 
+/** Every text of a replay body; Base64 bytes stay Base64, which a nonce scan reads at every alignment. */
+const replayBodyTextsOf = ({ body, bodyBase64, multipart }: ReplayBodyCarrier): string[] => [
+  ...[body, bodyBase64].filter(t => typeof t === 'string'),
+  ...(multipart ?? []).flatMap(p => [
+    p.name,
+    p.filename ?? '',
+    ('value' in p ? p.value : p.base64) ?? '',
+  ]),
+]
+
 const custodyInBody = (): ProveSandboxApiMisuseError =>
   replayMisuse(
     "the captured body carries the capturing page's credential or anti-forgery value outside a url-encoded field; " +
@@ -381,13 +396,15 @@ export function resolvePageRequestReplay(
   const { carrier, contentType } = replayBodyOf(custody, secrets)
   const reframed: readonly (readonly [string, string])[] =
     contentType === undefined ? [] : [['content-type', contentType]]
+  const headers = replayHeadersOf(custody, secrets, [
+    ...reframed,
+    ...overrideHeadersOf(init?.['headers']),
+  ])
+  ctx.release([custody.url, ...Object.values(headers), ...replayBodyTextsOf(carrier)])
   return {
     url: custody.url,
     method: custody.method,
-    headers: replayHeadersOf(custody, secrets, [
-      ...reframed,
-      ...overrideHeadersOf(init?.['headers']),
-    ]),
+    headers,
     ...carrier,
     ...(csrf === 'omit' ? { csrf } : {}),
   }

@@ -24,6 +24,7 @@ import {
 } from './prove-browser.ts'
 import { OWNER_SENDER } from '../../boundary/auth/factor-custody.ts'
 import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
+import type { HostMatcherText, NonceRecipient } from './prove-handle-subst.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
@@ -67,7 +68,7 @@ export function playwrightFilePayload(file: unknown): unknown {
 /** The round deps the page text projections read (`RoundUserPagesDeps` extends it). */
 export interface PageIoDeps {
   /** The round's `kovo.browser` custody: mint handle substitution of navigation urls and typed values. */
-  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText'>
+  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'resolveMatcher'>
   /** Round mint plaintexts -> handles (`scrubMintedSecretsFromBody`) on every string leaving the page. */
   readonly mask: (text: string) => string
   /** The round's `user.secret` placeholder registry + vault port (`RoundAuthHandshakeApi.secretCustody`). */
@@ -96,13 +97,16 @@ export interface FillTarget {
 
 /** Host-side text projections of one round's pages: script text in (handles -> plaintext), page text out (masked). */
 export interface PageIo {
+  /** Text the page receives: a release to the io's recipient. */
   readonly text: (v: unknown, what: string) => string
-  readonly textOrRegExp: (v: unknown, what: string) => string | RegExp
+  /** Text the page is only searched with (a selector, a glob): never a release. */
+  readonly matcher: (v: unknown, what: string) => HostMatcherText
+  readonly matcherOrRegExp: (v: unknown, what: string) => HostMatcherText | RegExp
   /**
    * A url matcher's string form (handles -> plaintext), or for a `RegExp` a host-side test of the MASKED url: a
    * pattern never runs against minted plaintext, so it is no yes/no oracle on it (every url read is masked too).
    */
-  readonly urlMatcher: (v: unknown, what: string) => string | ((url: string) => boolean)
+  readonly urlMatcher: (v: unknown, what: string) => HostMatcherText | ((url: string) => boolean)
   readonly url: (v: unknown, usage: string) => string
   /** One `fill`: `run(value, transcript)` types `value` (secret-substituted) and records `transcript` (labelled). */
   readonly fill: (
@@ -116,10 +120,22 @@ export interface PageIo {
   readonly gate: PageIoDeps['gate']
   readonly callScript: PageIoDeps['callScript']
   readonly liveEntry: PageIoDeps['liveEntry']
+  /** The id of the round's pages: a request one of them captured replays (`user.fetch(req)`) only under it. */
+  readonly roundId: string
+}
+
+/** What every page of one round shares, whoever drives it. */
+export interface PageIoRound {
+  readonly roundId: string
+  /** Substituted vault value -> its labelled secret (masked from every later egress string). */
+  readonly revealed: Map<string, NamedSecret>
   /** Round teardown: release every substituted secret value (R7). */
   readonly dispose: () => void
-  /** This io's own round id: a request its pages captured replays (`user.fetch(req)`) only under it. */
-  readonly roundId: string
+}
+
+export function openPageIoRound(): PageIoRound {
+  const revealed = new Map<string, NamedSecret>()
+  return { roundId: randomUUID(), revealed, dispose: () => revealed.clear() }
 }
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
@@ -137,14 +153,17 @@ const hostRegExpTest = (re: RegExp, s: string): boolean => {
   return Reflect.apply(REGEXP_EXEC, re, [s]) !== null
 }
 
-export function pageIoOf(deps: PageIoDeps): PageIo {
+/** The text projections of the pages `recipient` drives: every plaintext they take in is released to it. */
+export function pageIoOf(
+  deps: PageIoDeps,
+  { roundId, revealed }: PageIoRound,
+  recipient: NonceRecipient,
+): PageIo {
   const scope: BrowserUrlScope = {
     base: deps.origin,
     allowed: new Set([deps.origin, ...deps.origins]),
     emitCounter: deps.emitCounter,
   }
-  /** Substituted vault value -> its labelled secret (masked from every later egress string). */
-  const revealed = new Map<string, NamedSecret>()
   const mask = (t: string): string => redactExactValues(deps.mask(t), [...revealed.values()])
   const refuse = (carrier: string, problem: string): never => {
     deps.emitCounter(`${SECRET_REFUSED_COUNTER}.${carrier}`)
@@ -154,15 +173,25 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
       'secret_foreign_origin',
     )
   }
-  const minted = (v: unknown, what: string): string => {
+  const scriptText = (v: unknown, what: string): string => {
     const s = stringArg(v, what)
     assertNoForgedMintHandle(s, what)
-    return deps.custody.resolveText(s)
+    return s
+  }
+  const minted = (v: unknown, what: string): string =>
+    deps.custody.resolveText(scriptText(v, what), recipient)
+  const refuseSecret = (s: string, what: string): void => {
+    if (holdsSecretPlaceholder(deps.secrets, s)) refuse('text', `${what} never carries a secret`)
   }
   const text = (v: unknown, what: string): string => {
     const s = minted(v, what)
-    if (holdsSecretPlaceholder(deps.secrets, s)) refuse('text', `${what} never carries a secret`)
+    refuseSecret(s, what)
     return s
+  }
+  const matcher = (v: unknown, what: string): HostMatcherText => {
+    const m = deps.custody.resolveMatcher(scriptText(v, what))
+    refuseSecret(m.hostMatcher, what)
+    return m
   }
   const fill: PageIo['fill'] = async (v, target, run) => {
     const s = minted(v, 'fill value')
@@ -194,13 +223,14 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
   }
   return {
     text,
-    textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
+    matcher,
+    matcherOrRegExp: (v, what) => (isRegExp(v) ? v : matcher(v, what)),
     urlMatcher: (v, what) => {
-      if (!isRegExp(v)) return text(v, what)
+      if (!isRegExp(v)) return matcher(v, what)
       return url => hostRegExpTest(v, mask(url))
     },
     url: (v, usage) => {
-      const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))
+      const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage), recipient)
       if (holdsSecretPlaceholder(deps.secrets, href))
         refuse('url', 'a page url never carries a secret')
       return href
@@ -212,7 +242,6 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     gate: deps.gate,
     callScript: deps.callScript,
     liveEntry: deps.liveEntry,
-    dispose: () => revealed.clear(),
-    roundId: randomUUID(),
+    roundId,
   }
 }

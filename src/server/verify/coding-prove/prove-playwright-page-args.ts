@@ -47,7 +47,7 @@ export function waitForUrlOf(
   const options = navigationOf(o, 'waitForURL')
   if (typeof raw !== 'function') {
     const m = io.urlMatcher(raw, 'waitForURL url')
-    return live.waitForURL(typeof m === 'string' ? m : url => m(url.href), options)
+    return live.waitForURL(typeof m === 'function' ? url => m(url.href) : m.hostMatcher, options)
   }
   const fn = raw as (...a: unknown[]) => unknown
   const test = async (url: URL) => truthy(await io.callScript(fn, [url]))
@@ -57,7 +57,7 @@ export function waitForUrlOf(
 function responseMatcherOf(raw: unknown, io: PageIo): LiveResponseMatcher {
   if (typeof raw !== 'function') {
     const m = io.urlMatcher(raw, 'waitForResponse url')
-    return typeof m === 'string' ? m : r => m(r.url)
+    return typeof m === 'function' ? r => m(r.url) : m.hostMatcher
   }
   const fn = raw as (...a: unknown[]) => unknown
   return async r => truthy(await io.callScript(fn, [responseOf(r, io)]))
@@ -66,7 +66,7 @@ function responseMatcherOf(raw: unknown, io: PageIo): LiveResponseMatcher {
 function requestMatcherOf(raw: unknown, io: PageIo): LiveRequestMatcher {
   if (typeof raw !== 'function') {
     const m = io.urlMatcher(raw, 'waitForRequest url')
-    return typeof m === 'string' ? m : r => m(r.url())
+    return typeof m === 'function' ? r => m(r.url()) : m.hostMatcher
   }
   const fn = raw as (...a: unknown[]) => unknown
   return async r => truthy(await io.callScript(fn, [requestOf(r, io)]))
@@ -84,6 +84,12 @@ const waitArg = (value: unknown): DecodedArg => ({ value, recorded: [] })
 /** A locator option bag, `null` when absent: part of the locator's recorded path. */
 const pathArg = (value: unknown): DecodedArg => ({ value, recorded: [value ?? null] })
 
+/** A string or `RegExp` the live page matches its own text against. */
+const matchArg = (raw: unknown, io: PageIo, what: string): string | RegExp => {
+  const m = io.matcherOrRegExp(raw, what)
+  return 'hostMatcher' in m ? m.hostMatcher : m
+}
+
 const ROLE_OPTION_KEYS = [
   'name',
   'exact',
@@ -97,7 +103,7 @@ const ROLE_OPTION_KEYS = [
 ]
 const roleOptions = (raw: unknown, io: PageIo): Record<string, unknown> => {
   const o = optionsOf(raw, ROLE_OPTION_KEYS, 'getByRole')
-  return o.name === undefined ? o : { ...o, name: io.textOrRegExp(o.name, 'getByRole name') }
+  return o.name === undefined ? o : { ...o, name: matchArg(o.name, io, 'getByRole name') }
 }
 
 /** The live locator and recorded path behind each script-facing locator (`has` / `hasNot` name one by identity). */
@@ -116,7 +122,7 @@ function locatorOptions(raw: unknown, io: PageIo, what: string): DecodedArg {
     )
   }
   const texts = (['hasText', 'hasNotText'] as const).flatMap(key =>
-    o[key] === undefined ? [] : [[key, io.textOrRegExp(o[key], `${what} ${key}`)] as const],
+    o[key] === undefined ? [] : [[key, matchArg(o[key], io, `${what} ${key}`)] as const],
   )
   const locators = (['has', 'hasNot'] as const).flatMap(key =>
     o[key] === undefined ? [] : [[key, inner(key)] as const],
@@ -170,8 +176,8 @@ export const DECODE: Readonly<Record<PageArgKind, ArgDecoder>> = {
   files: (raw, io) => inputFiles(raw, io),
   locator: (raw, io, what) => locatorOptions(raw, io, what),
   event: (raw, _io, what) => plainArg(stringArg(raw, `${what} event`)),
-  selector: (raw, io) => plainArg(io.text(raw, 'selector')),
-  text: (raw, io, what) => plainArg(io.textOrRegExp(raw, `${what} text`)),
+  selector: (raw, io) => plainArg(io.matcher(raw, 'selector').hostMatcher),
+  text: (raw, io, what) => plainArg(matchArg(raw, io, `${what} text`)),
   textOptions: (raw, _io, what) =>
     pathArg(raw === undefined ? undefined : optionsOf(raw, ['exact'], what)),
   role: raw => plainArg(stringArg(raw, 'role')),
