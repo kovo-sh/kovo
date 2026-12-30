@@ -35,7 +35,9 @@ for (const command of ['up', 'login', 'logs'])
     recordStartedStack(pc.home, { fingerprint: null, engine: 'DOCKER_HOST', host })
     const { runner } = pc.world
     pc.world.runner = async (cmd, args, options) =>
-      args.includes(host) ? { code: 1, stdout: '', stderr: 'no engine' } : runner(cmd, args, options)
+      args.includes(host)
+        ? { code: 1, stdout: '', stderr: 'no engine' }
+        : runner(cmd, args, options)
     damage(pc)
     const { said } = await pc.cli(command)
     assert.doesNotMatch(said, /setup-state\.json/)
