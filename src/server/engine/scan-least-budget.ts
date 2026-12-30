@@ -2,8 +2,8 @@
  * What a scan needs at the least to do its work, from the numbers that decide whether a call starts: what is kept for judging
  * before the first case, and the first call of each conversation of the smallest opening wave, set aside at its bound.
  *
- * It is an estimate. The requests are counted without what the target adds to them, and OpenRouter may list a dearer upstream
- * than the profile's own price. No budget is refused for it.
+ * It is an estimate. The requests are counted without the facts of the run and its target, and OpenRouter may list a dearer
+ * upstream than the profile's own price. No budget is refused for it.
  */
 import type { LlmCallRates } from '../core/ports/llm-spend.ts'
 import {
@@ -23,25 +23,10 @@ import type { LeastBudget } from '../../shared/scan-budget.ts'
 import { renderRootBrief } from './coding-swarm/coordinator-prompts.ts'
 import { CODING_SWARM_TOOLS } from './coding-swarm/tool-surface.ts'
 import { ROOT_SESSION_TOOLS } from './coding-swarm/root-session.ts'
-import {
-  buildWorkerSystemPrompt,
-  type SwarmSessionKind,
-} from './coding-swarm/swarm-prompt-doctrine.ts'
+import { SESSION_STATIC_HEAD } from './coding-swarm/swarm-prompt-doctrine.ts'
 
 /** The Root and one worker. A wider wave needs no more: its calls wait until money of the ones under way comes back. */
 const SMALLEST_WAVE_AGENTS = 2
-
-/** The instructions every scan sends, for a target nothing is known of. */
-const instructionsOf = (kind: SwarmSessionKind): string =>
-  buildWorkerSystemPrompt(
-    {
-      ...{ allowedOrigins: [], personas: [], repo: null },
-      kernel: { listOracles: () => [] },
-      telemetry: { recordCounter: () => undefined },
-    },
-    '',
-    kind,
-  )
 
 const rootRequestBytes = (): number => {
   const brief = renderRootBrief({
@@ -52,11 +37,11 @@ const rootRequestBytes = (): number => {
       wireIndex: { path: '' },
     },
   })
-  return estimatedRequestBytes([instructionsOf('root'), brief, ROOT_SESSION_TOOLS])
+  return estimatedRequestBytes([SESSION_STATIC_HEAD.root, brief, ROOT_SESSION_TOOLS])
 }
 
 const workerRequestBytes = (): number =>
-  estimatedRequestBytes([instructionsOf('child_verify'), CODING_SWARM_TOOLS])
+  estimatedRequestBytes([SESSION_STATIC_HEAD.child_verify, CODING_SWARM_TOOLS])
 
 export interface LeastBudgetFacts {
   /** The first profile of the pool the scan runs on. */

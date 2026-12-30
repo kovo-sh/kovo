@@ -628,7 +628,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   ])[] = [
     ['vendor/standard', STANDARD, '$0.06', [0.05]],
     [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.66', [0.05, 0.15, 1]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.60', [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]
