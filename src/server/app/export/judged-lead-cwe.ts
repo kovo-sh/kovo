@@ -1,6 +1,6 @@
 /**
- * The CWE a Tier 2 record is exported under. Every class the host can admit a lead under has a row in {@link CWE_OF_CLASS}:
- * a class without one is a `tsc` error, never a judged lead that a CWE-keyed reader drops. A row states what a Tier 1
+ * The CWE a Tier 2 record is exported under. Every class the host can admit a lead under has a case in
+ * {@link cweOfJudgedClass}: a class without one is a `tsc` error, never a judged lead that a CWE-keyed reader drops. A case states what a Tier 1
  * finding of the class reports: its own `src/vuln-taxonomy.ts` entry, else the one of the class its proof settles as.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -31,67 +31,6 @@ export type AdmittedLeadClass =
   | 'matrix_sweep'
   | 'browser_exec'
 
-const CWE_OF_CLASS: Readonly<Record<AdmittedLeadClass, CweId>> = {
-  tenancy_canary: 'CWE-639',
-  tenancy_numeric_delta: 'CWE-639',
-  flow_canary: 'CWE-639',
-  matrix_sweep: 'CWE-639',
-  access_control: 'CWE-639',
-  cross_tenant_read: 'CWE-639',
-  cross_tenant_write: 'CWE-639',
-  tenancy_handle_squat: 'CWE-639',
-  field_scope_rls: 'CWE-639',
-  egress_exfil: 'CWE-639',
-  dual_tenant_abac: 'CWE-639',
-  stream_wire_event: 'CWE-639',
-  intra_tenant_rbac: 'CWE-285',
-  same_tenant_refused_then_done: 'CWE-285',
-  repeated_transition: 'CWE-285',
-  small_domain_transition: 'CWE-285',
-  sensitive_disclosure: 'CWE-200',
-  auth_bypass: 'CWE-287',
-  auth_state_machine: 'CWE-287',
-  exported_artifact_download: 'CWE-287',
-  exported_artifact_read: 'CWE-287',
-  anti_abuse_parity: 'CWE-287',
-  app_stated_limits: 'CWE-287',
-  step_up_bypass: 'CWE-287',
-  forced_session_invalidation: 'CWE-287',
-  credential_redemption: 'CWE-287',
-  protocol_state: 'CWE-287',
-  missing_authentication: 'CWE-306',
-  xff_ratelimit_bypass: 'CWE-307',
-  temporal_revocation: 'CWE-613',
-  jwt_oauth_bypass: 'CWE-347',
-  cryptographic_scope_replay: 'CWE-347',
-  browser_sso: 'CWE-522',
-  browser_csrf: 'CWE-352',
-  csrf_bypass: 'CWE-352',
-  browser_cswsh: 'CWE-1385',
-  browser_clickjacking: 'CWE-1021',
-  xss_stored: 'CWE-79',
-  browser_exec: 'CWE-79',
-  query_differential: 'CWE-89',
-  timing_dose: 'CWE-89',
-  compute_expr: 'CWE-1336',
-  blind_exec_sentinel: 'CWE-78',
-  blind_exec: 'CWE-78',
-  file_boundary: 'CWE-22',
-  oob_custody: 'CWE-918',
-  cross_surface_pivot: 'CWE-918',
-  header_contract: 'CWE-601',
-  parser_cache_differential: 'CWE-444',
-  authority_twin_mass_assign: 'CWE-915',
-  serial_twin_race: 'CWE-362',
-  mixed_op_race: 'CWE-362',
-  prerequisite_omission: 'CWE-840',
-  economic_conservation: 'CWE-840',
-  signed_url_upload_policy: 'CWE-400',
-}
-
-const isAdmittedLeadClass = (name: string): name is AdmittedLeadClass =>
-  Object.hasOwn(CWE_OF_CLASS, name)
-
 /** The CWE of a claim no registry names, from the question its review argued. */
 function cweOfQuestion({ kind }: SettledQuestion): CweId {
   switch (kind) {
@@ -104,9 +43,97 @@ function cweOfQuestion({ kind }: SettledQuestion): CweId {
   }
 }
 
-/** `vulnClass`: as `verification_leads` stores it. A round called under a name no route owns is stored under that name. */
+/** A round called under a name no route owns is stored under that name: a registered class, or the question it argued. */
+const cweOfUnlisted = (name: string): string =>
+  lookupVulnTaxonomy(name)?.canonicalCwe ?? cweOfQuestion(settledQuestionOf(name))
+
+/** `vulnClass`: as `verification_leads` stores it, which is an open string. */
 export function cweOfJudgedClass(vulnClass: string): string {
-  const name = vulnClass.trim().toLowerCase()
-  if (isAdmittedLeadClass(name)) return CWE_OF_CLASS[name]
-  return lookupVulnTaxonomy(name)?.canonicalCwe ?? cweOfQuestion(settledQuestionOf(name))
+  const stored = vulnClass.trim().toLowerCase()
+  const name = stored as AdmittedLeadClass
+  switch (name) {
+    case 'tenancy_canary':
+    case 'tenancy_numeric_delta':
+    case 'flow_canary':
+    case 'matrix_sweep':
+    case 'access_control':
+    case 'cross_tenant_read':
+    case 'cross_tenant_write':
+    case 'tenancy_handle_squat':
+    case 'field_scope_rls':
+    case 'egress_exfil':
+    case 'dual_tenant_abac':
+    case 'stream_wire_event':
+      return 'CWE-639'
+    case 'intra_tenant_rbac':
+    case 'same_tenant_refused_then_done':
+    case 'repeated_transition':
+    case 'small_domain_transition':
+      return 'CWE-285'
+    case 'sensitive_disclosure':
+      return 'CWE-200'
+    case 'auth_bypass':
+    case 'auth_state_machine':
+    case 'exported_artifact_download':
+    case 'exported_artifact_read':
+    case 'anti_abuse_parity':
+    case 'app_stated_limits':
+    case 'step_up_bypass':
+    case 'forced_session_invalidation':
+    case 'credential_redemption':
+    case 'protocol_state':
+      return 'CWE-287'
+    case 'missing_authentication':
+      return 'CWE-306'
+    case 'xff_ratelimit_bypass':
+      return 'CWE-307'
+    case 'temporal_revocation':
+      return 'CWE-613'
+    case 'jwt_oauth_bypass':
+    case 'cryptographic_scope_replay':
+      return 'CWE-347'
+    case 'browser_sso':
+      return 'CWE-522'
+    case 'browser_csrf':
+    case 'csrf_bypass':
+      return 'CWE-352'
+    case 'browser_cswsh':
+      return 'CWE-1385'
+    case 'browser_clickjacking':
+      return 'CWE-1021'
+    case 'xss_stored':
+    case 'browser_exec':
+      return 'CWE-79'
+    case 'query_differential':
+    case 'timing_dose':
+      return 'CWE-89'
+    case 'compute_expr':
+      return 'CWE-1336'
+    case 'blind_exec_sentinel':
+    case 'blind_exec':
+      return 'CWE-78'
+    case 'file_boundary':
+      return 'CWE-22'
+    case 'oob_custody':
+    case 'cross_surface_pivot':
+      return 'CWE-918'
+    case 'header_contract':
+      return 'CWE-601'
+    case 'parser_cache_differential':
+      return 'CWE-444'
+    case 'authority_twin_mass_assign':
+      return 'CWE-915'
+    case 'serial_twin_race':
+    case 'mixed_op_race':
+      return 'CWE-362'
+    case 'prerequisite_omission':
+    case 'economic_conservation':
+      return 'CWE-840'
+    case 'signed_url_upload_policy':
+      return 'CWE-400'
+    default:
+      // An admitted class without a case is a `tsc` error here. A throw would lose the run's whole export instead.
+      name satisfies never
+      return cweOfUnlisted(stored)
+  }
 }
