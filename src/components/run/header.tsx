@@ -36,7 +36,7 @@ export function openBudgetPopover() {
 
 /**
  * Labelled phase track on the canonical `RUN_PHASES` (one model for the header, consent stepper
- * and workflow): `compact` is the header slot ("2/5 Threat model"), `stepper` the consent track.
+ * and workflow): `compact` is the header slot ("2/5 Mapping"), `stepper` the consent track.
  */
 export function PhaseTrack({ phase, variant = 'compact', className }: { phase: string; variant?: 'compact' | 'stepper'; className?: string }) {
   const info = runPhaseOf(phase)
@@ -158,7 +158,7 @@ export function RunHeader() {
   const hasRunningLab = Boolean(detail.labTarget)
     || Boolean(detail.activity?.blockingReasons.some(reason => reason.code === 'running_lab_container'))
   const durLabel = fmtDur(dur)
-  useFitRunline(rl, [r.status, r.phase, r.roundNo, r.spentUsd, r.budgetUsd, r.spentRequests, r.budgetRequests, durLabel.length])
+  useFitRunline(rl, [r.status, r.phase, r.spentUsd, r.budgetUsd, r.spentRequests, r.budgetRequests, durLabel.length])
   const lifecycle = runLifecycleOf(detail.activity?.lifecycle ?? r.status)
   const phaseInfo = runPhaseOf(r.phase)
 
@@ -439,10 +439,6 @@ export function RunHeader() {
         <span className={rlItemClass} data-rl="" data-p={r.status === 'running' ? '6' : '3'} data-rl-elapsed="" data-kpi="elapsed" title={`Started ${fmtFullDateTime(r.createdAt)}`}>
           <span className={rlLabel}>Elapsed</span>
           <span className={rlValue}><span className="tabular-nums text-fg" suppressHydrationWarning>{r.status === 'running' || dur > 60_000 ? fmtDur(dur) : 'Created ' + fmtTime(r.createdAt)}</span></span>
-        </span>
-        <span className={rlItemClass} data-rl="" data-p="2" data-kpi="round">
-          <span className={rlLabel}>Round</span>
-          <span className={rlValue}><Num value={r.roundNo} kind="count" className="text-fg" /></span>
         </span>
       </div>
       <button

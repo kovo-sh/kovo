@@ -24,19 +24,19 @@ before adding a view, an inspector or a cross-link.
   don't add a view-local dropdown, tab strip, filter box or virtual list.
 - `views/*`: one module per view, each exporting `XView` and `xInspectors` (see `views/index.tsx`).
 - `coordinator.tsx`: the **Board** (v5 swarm message board), shown in the pane when nothing is selected,
-  on Overview and Report, or after C / the Board button in any inspector header. It holds the roster,
-  pinned Tier 3 approvals, kind and handle filters, and a timeline that merges board posts with the
-  coordinator thread. Coordinator and Kovo replies are not posted to the board; operator messages
-  are mirrored onto it by the server. Plain text sends `message`; text with @mentions sends `board_post`.
+  on Overview and Report, or after C / the Board button in any inspector header. It holds
+  pinned approvals, filters by kind and by agent, and a timeline that merges board posts with the
+  coordinator thread. `board-post.ts` reads the agent's name out of each engine post. Coordinator and
+  Kovo replies are not posted to the board; operator messages are mirrored onto it by the server. The
+  composer only asks questions about the run (`message`); the engine never reads it.
 
 ## Rules that are easy to break
 
 - **Mutations**: only `send()` from `useRun()`. Anything irreversible goes through the decision store
   or `toast.undoable` (the command is sent when the 6 s undo window closes; Undo sends nothing).
-- **Local-only state must say so.** There is no server API for accepting, dismissing or marking a
-  finding as a false positive, so that triage lives in `localStorage` (`kovo-queue:<runId>`), and
-  every place that shows it says "saved in this browser only". Follow-ups on finished runs are local
-  for the same reason.
+- **Triage is server state.** Note triage, dismissals and severity overrides are commands or server
+  actions (`triageFindingAction`), stored with the run. Never keep a decision only in the browser: the
+  Queue would then contradict the Report and the exports.
 - **Capped data must say so.** `detail.exchangesSummary` holds the newest 500 exchanges; true totals are
   in `useRun().counts`. `searchRunExchanges` has no offset and stops at 100 hits, and the Exchanges
   view says so when it hits the cap.
