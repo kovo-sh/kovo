@@ -22,6 +22,7 @@ import {
   type SetRow,
   short,
 } from './merge-batch-run-state.mts'
+import type { PassedRanges } from './merge-batch-spec-checks.mts'
 import { batchConflictMessage } from './merge-conflict-message.mts'
 import {
   assertNever,
@@ -49,6 +50,8 @@ export function createPreflight(d: {
   readonly fault: FaultRow
   readonly timing: LandingTiming
   readonly kernelReview: KernelReview
+  /** Every range whose review passes here is noted: a landing of exactly that range needs no second one. */
+  readonly passed: PassedRanges
   readonly revParse: (repo: string, ref: string) => string
   readonly ancestry: (repo: string, a: string, b: string) => boolean | null
   readonly findUnlandedUpstreams: typeof FindUnlandedUpstreams
@@ -63,6 +66,7 @@ export function createPreflight(d: {
     fault,
     timing,
     kernelReview,
+    passed,
     revParse,
     ancestry,
     findUnlandedUpstreams,
@@ -188,6 +192,7 @@ export function createPreflight(d: {
               assertNever(review)
           }
         }
+        passed.add(pre, git(wt, ['rev-parse', 'HEAD']).out)
         ready.push(b)
       }
     } finally {

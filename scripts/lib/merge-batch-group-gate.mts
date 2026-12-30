@@ -24,6 +24,7 @@ import {
   createTipChecks,
   gateEnd,
   mayLand,
+  type PassedRanges,
   startChecks,
   type StartedChecks,
   type TimeCheck,
@@ -89,6 +90,7 @@ export function createGroupGate(d: {
   readonly timing: LandingTiming
   readonly landingChecks: TipCheckDeps['landingChecks']
   readonly kernelReview: KernelReview
+  readonly passed: PassedRanges
   /** merge-batch-flake-attribution.mts `mayLandRedGate`. */
   readonly mayLandRed: (logPath: string) => boolean
   readonly now: () => number
@@ -106,6 +108,7 @@ export function createGroupGate(d: {
     timing,
     landingChecks,
     kernelReview,
+    passed,
     mayLandRed,
     now,
     say,
@@ -214,6 +217,7 @@ export function createGroupGate(d: {
     stateDir: opts.stateDir,
     landingChecks,
     kernelReview,
+    passed,
   })
   const timed =
     (rec: PhaseMs): TimeCheck =>
