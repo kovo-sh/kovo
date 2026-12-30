@@ -105,8 +105,12 @@ describe('a canary-less write names why its mint-free lane missed', () => {
     assert.equal(r.out.confirmed, false, r.dump)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     const { witness } = r.out.rejectionFacts as ProveRejectionFacts
-    assert.ok(witness?.kind === 'typed_fact' && witness.fact?.kind === 'policy_effect_sealed', r.dump)
-    const named = 'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
+    assert.ok(
+      witness?.kind === 'typed_fact' && witness.fact?.kind === 'policy_effect_sealed',
+      r.dump,
+    )
+    const named =
+      'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
     assert.ok(r.out.hint?.includes(named), r.dump)
   })
 

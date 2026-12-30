@@ -267,7 +267,9 @@ export function browserExecArmReceiptOf(
       const exchange = recorded.find(e => isReplaySafeReadMethod(e.method))
       return exchange === undefined ? NO_BROWSER_RECEIPT : { kind: 'visit', exchange }
     }
-    return others.length === 0 && isPlant(write) ? { kind: 'plant', exchange: write } : NO_BROWSER_RECEIPT
+    return others.length === 0 && isPlant(write)
+      ? { kind: 'plant', exchange: write }
+      : NO_BROWSER_RECEIPT
   }
 }
 

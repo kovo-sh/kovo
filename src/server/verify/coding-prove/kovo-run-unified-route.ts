@@ -30,8 +30,8 @@ interface KovoRunRouteArgs {
 
 const KOVO_GLOBAL = 'kovo'
 /** The `kovo` members only a proof round settles. `kovo.setup` alone claims nothing. */
-const PROOF_MEMBERS: ReadonlySet<string> = new Set(['probe', 'control', 'crossSite', 'chain'])
-const isProofMember = (name: string): boolean => PROOF_MEMBERS.has(name)
+const isProofMember = (name: string): boolean =>
+  name === 'probe' || name === 'control' || name === 'crossSite' || name === 'chain'
 
 /** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names a `kovo` proof member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {

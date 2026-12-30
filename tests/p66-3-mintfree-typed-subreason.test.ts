@@ -144,7 +144,8 @@ describe('a mint-free lane that missed carries its typed sub-reason', () => {
     // The moved row is the stronger typed fact; the hint and the counter still carry the miss.
     assert.equal(r.out.confirmed, false, r.dump)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
-    const named = 'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
+    const named =
+      'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
     assert.ok(r.out.hint?.includes(named), r.dump)
     assert.ok(r.count('tenancy.mint_free_miss.db_row_diff.unarmed') >= 1, r.dump)
   })

@@ -213,7 +213,8 @@ export class LiveExecAttestation {
       const session = await hostCdpSessionOf(context, page)
       const receipt = await attestor.attachToPage(page)
       if (session === null || receipt.kind === 'failed') {
-        const detail = receipt.kind === 'failed' ? receipt.detail : 'the page exposed no CDP session'
+        const detail =
+          receipt.kind === 'failed' ? receipt.detail : 'the page exposed no CDP session'
         this.#unarmed = { reason: 'binding_install_failed', detail: this.#scrub(detail) }
         return
       }
@@ -320,8 +321,7 @@ export class LiveExecAttestation {
 
   /** Seal an armed witness while its page is still open (the lease's teardown runs this before closing Chromium). */
   async sealBeforeClose(): Promise<void> {
-    if (this.#attestor !== null)
-      await (this.#sealed ??= this.#seal(this.#attestor))
+    if (this.#attestor !== null) await (this.#sealed ??= this.#seal(this.#attestor))
   }
 
   /** A script route handler was installed on the lease: it may rewrite any request (fail closed: tainted). */

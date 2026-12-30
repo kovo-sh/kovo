@@ -159,7 +159,9 @@ const leavesOf = (e: RecordedProveExchange) =>
  */
 function ownerFieldMoved({ probe, afterRead, exchanges }: TenancyStandingRound): boolean {
   if (afterRead === undefined || afterRead.actorPersona === probe.actorPersona) return false
-  const reads = exchanges.filter(e => isSameRead(e, afterRead) && decodedRequestOf(e).isReadOperation)
+  const reads = exchanges.filter(
+    e => isSameRead(e, afterRead) && decodedRequestOf(e).isReadOperation,
+  )
   const [again, before] = reads.filter(e => e.seq < probe.seq).slice(-2)
   if (again === undefined || before === undefined || afterRead.seq < probe.seq) return false
   const isOtherWrite = (e: RecordedProveExchange): boolean =>
