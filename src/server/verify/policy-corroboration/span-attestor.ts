@@ -5,8 +5,8 @@
  * mid-call) can therefore never verify a citation: only source that existed at intake does.
  *
  * - `path` is a repo-relative POSIX path, jailed lexically (no absolute path, `..` segment, backslash, NUL, or secret
- *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks, gitlinks
- *   and trees fail closed).
+ *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks and
+ *   trees fail closed, and a path in a submodule with no files at intake is rejected as `unmaterialized_gitlink`).
  * - At least one non-blank cited line must be executable under the injected `SourceLiveness` grammar (the app layer
  *   wires the universal lexical grammar, `lexical-liveness.ts`); inline or leading comments inside a
  *   live block are allowed, while a pure comment, blank, docstring-interior or prose-document span fails closed as
@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
-import { gitRun, type PinnedRepo } from './intake-pin.ts'
+import { gitRun, pinnedEntryAt, type PinnedEntry, type PinnedRepo } from './intake-pin.ts'
 
 export {
   pinRepoIntake,
@@ -73,6 +73,7 @@ export interface CitedSpan {
 export type SpanRejectReason =
   | 'path_escape'
   | 'not_a_committed_file'
+  | 'unmaterialized_gitlink'
   | 'blob_over_ceiling'
   | 'line_range'
   | 'prose_only'
@@ -82,7 +83,14 @@ export type SpanVerification =
   | {
       readonly kind: 'rejected'
       readonly citation: SpanCitation
-      readonly reason: Exclude<SpanRejectReason, 'line_range'>
+      readonly reason: Exclude<SpanRejectReason, 'line_range' | 'unmaterialized_gitlink'>
+    }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'unmaterialized_gitlink'
+      /** The submodule that covers the cited path. */
+      readonly gitlinkPath: string
     }
   | {
       readonly kind: 'rejected'
@@ -103,6 +111,8 @@ export function rejectedSpanText(check: RejectedSpan): string {
       return `${at}: line_range (${path} has ${check.fileLineCount} lines at the intake commit)`
     case 'not_a_committed_file':
       return `${at}: not_a_committed_file (no regular file at this path in the intake commit)`
+    case 'unmaterialized_gitlink':
+      return `${at}: unmaterialized_gitlink (${check.gitlinkPath} is a submodule whose files were not checked out at intake)`
     case 'path_escape':
       return `${at}: path_escape (path must be repo-relative, normalized, without "..")`
     case 'blob_over_ceiling':
@@ -127,19 +137,30 @@ type BlobRead =
       readonly reason: 'not_a_committed_file' | 'blob_over_ceiling'
       readonly source: 'commit' | 'git_fault'
     }
+  | {
+      readonly kind: 'rejected'
+      readonly reason: 'unmaterialized_gitlink'
+      readonly gitlinkPath: string
+      readonly source: 'commit'
+    }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>`, read from git (never the working tree). */
 function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
-  let entry: string
+  let entry: PinnedEntry | null
   try {
-    entry = git(repo, ['ls-tree', '-z', repo.intakeHeadSha, '--', path]).toString('utf8')
+    entry = pinnedEntryAt(repo, path)
   } catch {
     return { kind: 'rejected', reason: 'not_a_committed_file', source: 'git_fault' }
   }
-  const [meta, name] = (entry.endsWith('\0') ? entry.slice(0, -1) : entry).split('\t')
-  const [mode, type] = (meta ?? '').split(' ')
-  if (name !== path || type !== 'blob' || (mode !== '100644' && mode !== '100755'))
-    return { kind: 'rejected', reason: 'not_a_committed_file', source: 'commit' }
+  if (entry === null) return { kind: 'rejected', reason: 'not_a_committed_file', source: 'commit' }
+  switch (entry.kind) {
+    case 'unmaterialized_gitlink':
+      return { kind: 'rejected', reason: entry.kind, gitlinkPath: entry.path, source: 'commit' }
+    case 'blob':
+      break
+    default:
+      return assertNever(entry, 'PinnedEntry')
+  }
   try {
     return {
       kind: 'read',
@@ -179,7 +200,9 @@ function verifyOne(
   cite: SpanCitation,
   index: number,
 ): SpanVerification {
-  const reject = (reason: Exclude<SpanRejectReason, 'line_range'>): SpanVerification => ({
+  const reject = (
+    reason: Exclude<SpanRejectReason, 'line_range' | 'unmaterialized_gitlink'>,
+  ): SpanVerification => ({
     kind: 'rejected',
     citation: cite,
     reason,
@@ -188,7 +211,11 @@ function verifyOne(
   if (parsed.kind !== 'ok') return reject('path_escape')
   const { path } = parsed
   const blob = readCommittedBlob(repo, path)
-  if (blob.kind === 'rejected') return reject(blob.reason)
+  if (blob.kind === 'rejected') {
+    if (blob.reason !== 'unmaterialized_gitlink') return reject(blob.reason)
+    const { reason, gitlinkPath } = blob
+    return { kind: 'rejected', citation: cite, reason, gitlinkPath }
+  }
   const text = blob.bytes.toString('utf8')
   const lines = text.split('\n')
   const { startLine, endLine } = cite
