@@ -15,7 +15,8 @@
  *   renew the session      sign-in    the form the library sends and nothing beside it: `grant_type=refresh_token`, and as
  *                                     `refresh_token` one that the service gave this very browser. An app may ask for a fresh
  *                                     token right after the sign-in, before it hands one to its server. A scan browser gets a
- *                                     fresh session from Kovo, which signs the account in again
+ *                                     fresh session from Kovo, which signs the account in again. No header of the page leaves
+ *                                     with it, and its address says nothing of the form ({@link renewalSearch})
  *   everything else        none       refused: a new account, a change, mail, Google
  *
  * A credential is taken out of its one place here; the caller searches everything else of the request for secrets, the tokens
@@ -70,6 +71,10 @@ export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: CanonicalOr
   )
 }
 
+/** Whether the lab signs users in at Kovo's own Firebase service. */
+export const hasLabFirebase = (routes: LabVendorRoutes): boolean =>
+  routes.kind === 'gate' && routes.hosts.some(({ vendor }) => vendor === VENDOR)
+
 /** Whether a request to the routed `host` is one to the lab's Firebase sign-in service. */
 export function asksLabFirebase(
   { routes, host }: { readonly routes: LabVendorRoutes; readonly host: string },
@@ -100,6 +105,15 @@ export function firebaseCallOf(method: string, { host, pathname }: URL): Firebas
     default:
       return null
   }
+}
+
+// @syntactic-regex: wire-grammar RFC 6749 §6 — the two form fields of a token refresh
+const RENEWAL_FIELDS: ReadonlySet<string> = new Set(['grant_type', 'refresh_token'])
+
+/** The query a renewal leaves with: the page's own without the form's fields, which the service reads from the body alone. */
+export function renewalSearch({ searchParams }: URL): string {
+  const kept = [...searchParams].filter(([name]) => !RENEWAL_FIELDS.has(name.toLowerCase()))
+  return kept.length === 0 ? '' : `?${new URLSearchParams(kept)}`
 }
 
 const SIGNS_IN_AGAIN = 'Kovo signs the account in again itself, so no page renews its session'

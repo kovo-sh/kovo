@@ -182,7 +182,7 @@ const toPassword = (url: string, body: unknown, status = 200) =>
     requestBody: json({ password: ACCOUNT.password }),
   })
 const ATTEMPT = `${CLERK}/v1/client/sign_ins/sia_1/attempt_first_factor`
-/** What Clerk answers a right password with; its session token stands in it, or comes with the next request. */
+/** What Clerk answers a right password with; its session token stands in it, or comes with the next request and is no yes. */
 const clerkSaysYes = (last_active_token: { jwt: string } | null) =>
   toPassword(ATTEMPT, {
     response: { status: 'complete', created_session_id: 'sess_1' },
@@ -198,7 +198,8 @@ test('a signed token of the account in the answer to the password is a yes, whic
     ...{ url: `${CLERK}/v1/client/sessions/sess_1/tokens`, status: 200 },
     responseBody: JSON.stringify({ jwt: TOKEN }),
   })
-  assert.deepEqual(await acceptedBy([clerkSaysYes(null), later]), none)
+  // What a later request gets is no answer to the password.
+  assert.equal(await acceptedBy([clerkSaysYes(null), later]), null)
   assert.deepEqual(await acceptedBy([toPassword(`${APP}/login`, { token: TOKEN })]), {
     ...{ service: null, answer: null },
   })
@@ -247,4 +248,66 @@ test("the app's answer to that token is its last error, else its last answer, ho
     withToken({ url: `${CLERK}/v1/client/touch` }),
   ]
   assert.equal((await acceptedBy([yes, ...besides]))?.answer, null)
+})
+
+test('a token the service gives after the yes is followed to the app when it is of the same account, and only then', async () => {
+  const yes = clerkSaysYes({ jwt: TOKEN })
+  const next = (claims: object) => {
+    const token = jwt(claims)
+    const responseBody = JSON.stringify({ jwt: token })
+    return [
+      exchange({ url: `${CLERK}/v1/client/sessions/sess_1/tokens`, responseBody }),
+      withToken({ requestBody: json({ token }), status: 403 }),
+    ]
+  }
+  const newer = await acceptedBy([yes, ...next({ sub: 'user_1', n: 2 })])
+  assert.equal(newer?.answer?.status, 403)
+  const guests = await acceptedBy([yes, ...next({ sub: 'guest-1' })])
+  assert.deepEqual(guests, { service: 'clerk.app-a.test', answer: null })
+})
+
+test("the lab's Firebase gives its tokens by name, and the app may get either", async () => {
+  const [service, renewal] = ['https://identitytoolkit.googleapis.com/v1/accounts', 'renewal-1']
+  const yes = toPassword(`${service}:signInWithPassword?key=k`, {
+    ...{ idToken: TOKEN, refreshToken: renewal, localId: 'ada' },
+  })
+  const said = await acceptedBy([yes, withToken({ requestBody: json({ renewal }), status: 401 })])
+  assert.equal(said?.answer?.status, 401)
+  // Another call of the service that repeats the account signs nobody in.
+  const read = toPassword(`${service}:lookup?key=k`, { idToken: 'no-token', refreshToken: renewal })
+  assert.equal(await acceptedBy([read]), null)
+})
+
+test('an error to the hand-off is the word of the app, whatever a read with the token got after it', async () => {
+  const read = { method: 'GET', requestBody: { kind: 'empty' } } as const
+  const said = await acceptedBy([
+    clerkSaysYes({ jwt: TOKEN }),
+    withToken({ status: 403 }),
+    withToken({
+      ...{ ...read, url: `${APP}/api/me`, status: 500 },
+      requestHeaders: { authorization: `Bearer ${TOKEN}` },
+    }),
+  ])
+  assert.deepEqual([said?.answer?.method, said?.answer?.status], ['POST', 403])
+})
+
+test('a one-time code has a yes of its own, and the one to the password is none', async () => {
+  const CODE = '424242'
+  const toCode = (body: unknown) =>
+    exchange({
+      ...{ url: `${APP}/code`, requestBody: json({ code: CODE }), status: 200 },
+      responseBody: JSON.stringify(body),
+    })
+  const accepted = (...exchanges: CapturedExchange[]) =>
+    acceptedSecret({
+      ...{ exchanges, account: ACCOUNT.email, secrets: [ACCOUNT.password, CODE] },
+      ...{ typed: [ACCOUNT.email, ACCOUNT.password, CODE], hidden: [ACCOUNT.password] },
+      ...{ responderOf: () => 'app', serviceAt: () => null },
+    })
+  const pending = toPassword(`${APP}/login`, { pending: jwt({ sub: 'user_1', step: 'code' }) })
+  assert.deepEqual(await accepted(pending, toCode({ token: TOKEN })), {
+    ...{ service: null, answer: null },
+  })
+  assert.equal(await accepted(pending, toCode({ ok: false })), null)
+  assert.equal(await accepted(pending), null)
 })

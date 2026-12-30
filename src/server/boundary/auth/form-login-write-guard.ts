@@ -235,6 +235,8 @@ export class SignInCustodyGate {
   /** The sign-in's page is on an origin that is not the app's. */
   #away = false
   #wrote = false
+  /** How often what the host typed in the step under way has left. */
+  #typedSent = 0
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
   /** What the app's own sign-in service in the lab gave the page. */
@@ -417,11 +419,20 @@ export class SignInCustodyGate {
     return this.#wrote
   }
 
+  /** Whether what the host typed leaves again after this call: a page that sends it got past everything refused before. */
+  typedLeavesLater(): () => boolean {
+    const before = this.#typedSent
+    return () => this.#typedSent > before
+  }
+
   /** Whether `request` may leave now; a held one is answered once it may, or never may. */
   async onBeforeRequest(request: SignInRequest): Promise<SignInRequestRuling> {
     const read = isReplaySafeReadMethod(request.method)
     const ruling = await this.#rule(request, read)
-    if (!read && ruling.kind === 'continue') this.#wrote = true
+    if (ruling.kind === 'refuse') return ruling
+    if (!read) this.#wrote = true
+    const step = this.#phase
+    if (step.kind === 'submitting' && this.#carriesTyped(request, step)) this.#typedSent += 1
     return ruling
   }
 

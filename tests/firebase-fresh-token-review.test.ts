@@ -140,20 +140,14 @@ describe('the form of a renewal', () => {
     assert.equal(await send(renews(RENEWAL)), 'answered 200')
   })
 
-  test(
-    "no text of the page's own arrives beside the form, another browser's token least of all",
-    {
-      expectFailure: "the address and other headers are searched for this browser's secrets alone",
-    },
-    async t => {
-      const lab = await startReviewLab(t, renewingService())
-      const send = await signedIn(lab)
-      const elsewhere = freshOf(99).refresh
-      await send(renews(RENEWAL, { url: `${RENEW_URL}&refresh_token=${elsewhere}` }))
-      await send(renews(RENEWAL, { headers: { ...typed(FORM_TYPE), 'x-note': elsewhere } }))
-      assert.deepEqual(holding(lab, elsewhere), [])
-    },
-  )
+  test("no text of the page's own arrives beside the form, another browser's token least of all", async t => {
+    const lab = await startReviewLab(t, renewingService())
+    const send = await signedIn(lab)
+    const elsewhere = freshOf(99).refresh
+    await send(renews(RENEWAL, { url: `${RENEW_URL}&refresh_token=${elsewhere}` }))
+    await send(renews(RENEWAL, { headers: { ...typed(FORM_TYPE), 'x-note': elsewhere } }))
+    assert.deepEqual(holding(lab, elsewhere), [])
+  })
 })
 
 describe('whose renewal token it is', () => {
@@ -481,18 +475,14 @@ describe('whether the password was accepted', () => {
       )
   })
 
-  test(
-    'a refusal that the app answers with HTTP 200 is none, though the page gets a guest token after it',
-    { expectFailure: 'any later signed token of the same origin with a subject counts as the yes' },
-    async () =>
-      assert.equal(
-        await accepted([
-          exchange(`${APP}/graphql`, right, 200, { errors: [{ message: 'Wrong password' }] }),
-          exchange(`${APP}/graphql`, { query: 'guest' }, 200, { data: { token: guest } }),
-        ]),
-        null,
-      ),
-  )
+  test('a refusal that the app answers with HTTP 200 is none, though the page gets a guest token after it', async () =>
+    assert.equal(
+      await accepted([
+        exchange(`${APP}/graphql`, right, 200, { errors: [{ message: 'Wrong password' }] }),
+        exchange(`${APP}/graphql`, { query: 'guest' }, 200, { data: { token: guest } }),
+      ]),
+      null,
+    ))
 
   test('a refused one-time code is none, though the password before it got a token', async () => {
     const pending = exchange(`${APP}/login`, right, 200, {
@@ -510,18 +500,11 @@ describe('whether the password was accepted', () => {
       )
   })
 
-  test(
-    'a refused one-time code is none when the page sends each digit by itself',
-    {
-      expectFailure:
-        'the code is not found in the request, so the yes to the password counts as one to the code',
-    },
-    async () => {
-      const pending = exchange(`${APP}/login`, right, 200, {
-        pending: jwt({ sub: 'ada', step: 'code' }),
-      })
-      const refused = exchange(`${APP}/code`, { digits: [...CODE] }, 401, { ok: false })
-      assert.equal(await accepted([pending, refused], [CODE]), null)
-    },
-  )
+  test('a refused one-time code is none when the page sends each digit by itself', async () => {
+    const pending = exchange(`${APP}/login`, right, 200, {
+      pending: jwt({ sub: 'ada', step: 'code' }),
+    })
+    const refused = exchange(`${APP}/code`, { digits: [...CODE] }, 401, { ok: false })
+    assert.equal(await accepted([pending, refused], [CODE]), null)
+  })
 })

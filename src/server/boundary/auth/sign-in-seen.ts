@@ -84,12 +84,13 @@ export type TypedSecretAnswer =
     }
   | { readonly kind: 'nothing_sent' }
 
-/** Who judges the account took the password or code and answered with a signed token of it (`sign-in-accepted.ts`). */
+/** Who judges the account answered the password or code Kovo typed last with a token of it (`sign-in-accepted.ts`). */
 export interface AcceptedSecret {
   /** Its name, `Firebase` for the lab's own service, else its host; null for the origin of the sign-in page. */
   readonly service: string | null
   /**
-   * What the app answered to a request of the page with such a token, whatever the status: its last error, else its last answer.
+   * What the app answered to a request of the page with such a token, whatever the status: its last error, that to a write (which
+   * hands the token over) before one to a read, else its last answer.
    * Null when Kovo saw no such request.
    */
   readonly answer: SignInErrorResponse | null

@@ -12,6 +12,7 @@ import type {
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { reachSignInForm } from '../src/server/boundary/auth/sign-in-form-control.ts'
+import { signInByHand } from '../src/server/boundary/auth/sign-in-proof.ts'
 
 const APP = 'http://app-a-web:3000'
 const [EMAIL, PASSWORD] = ['#email', '#password']
@@ -117,6 +118,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
     ...{ identifier: EMAIL, password: PASSWORD, typesPassword: true },
     starts: [EMAIL, PASSWORD].map(selector => ({ selector, state: 'visible' })),
     ...{ handOff: { kind: 'none' }, pressesControls: true, noForm: 'There is no form.' },
+    byHand: signInByHand(true),
     pageLost: new Promise<void>(() => undefined),
   }).then(
     async ({ tab, by }) => ({ by, form: (await tab.page.locator(PASSWORD).count()) > 0 }),
@@ -157,7 +159,9 @@ test('when a new browser opens slowly, the form found is opened in it before the
 
 test('a form there was no time to open again is not told as one that no control opens', async t => {
   const search = searchOn(t, { openMs: LIMIT_MS, showsForm: 2 })
-  assert.match(lostForm(await search.ended), /time was over before it could open that form again/)
+  const said = lostForm(await search.ended)
+  assert.match(said, /time was over before it could open that form again/)
+  assert.ok(said.endsWith(`If not, ${signInByHand(true)}`), said)
   assert.deepEqual(search.pressed, ['Sign in'])
 })
 

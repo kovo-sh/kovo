@@ -252,6 +252,22 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     ])
   })
 
+  test('beside the form of a renewal no header of the page leaves, and no field of the form in its address', async t => {
+    const lab = await startFirebaseLab(t)
+    const send = signInBrowser(lab, () => TYPED)
+    const { refreshToken } = await signedIn(lab, send)
+    const right = renews(refreshToken)
+    const { status } = await send({
+      ...{ ...right, url: `${right.url}&Refresh_Token=other&grant_type=other&refresh_token=other` },
+      headers: { ...FORM_TYPE, 'x-note': 'other', 'x-client-version': 'other', accept: 'other' },
+    })
+    assert.equal(status, 200)
+    const { path, headers } = lab.arrived.at(-1) ?? assert.fail()
+    assert.equal(path, `/v1/token?key=${WEB_KEY}`)
+    const names = ['accept-encoding', 'connection', 'content-length', 'content-type', 'host']
+    assert.deepEqual(Object.keys(headers).sort(), names)
+  })
+
   test('every neighbour of that renewal is refused, and none arrives', async t => {
     const lab = await startFirebaseLab(t)
     const send = signInBrowser(lab, () => TYPED)

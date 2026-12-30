@@ -11,6 +11,17 @@ import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-type
 import { pathOf } from './provider-control.ts'
 import { refusedMailMessage, type MailedSecret } from './sign-in-mail.ts'
 
+/**
+ * What is left for an account that Kovo's browser cannot sign in: the one place that says it. `labFirebase`: in such a lab
+ * Google's addresses lead to Kovo's service inside the lab alone, and the user's own browser asks the real Google, which knows
+ * none of the lab's accounts.
+ */
+export const signInByHand = (labFirebase: boolean): string =>
+  labFirebase
+    ? 'tell the user that Kovo cannot sign in to this account: a session made by hand does not help, because the ' +
+      "lab's Firebase answers nobody's own browser."
+    : 'sign in by hand and add the account with `--storage-state <file>`.'
+
 export type SignInProof =
   /** The password was typed, and its form submitted. A code the app asked for after it adds nothing. */
   | { readonly kind: 'password' }
@@ -41,11 +52,16 @@ export function withCode(soFar: SoFar, viaProvider: boolean): SignInProof {
 /** The proof the end of the sign-in needs; without one it fails here, and says so. */
 export function provenSignIn(
   soFar: SoFar,
-  /** `page`: the address the browser stands on. */
-  at: { readonly account: string; readonly loginUrl: string; readonly page: string },
+  /** `page`: the address the browser stands on. `byHand`: {@link signInByHand}. */
+  at: {
+    readonly account: string
+    readonly loginUrl: string
+    readonly page: string
+    readonly byHand: string
+  },
 ): SignInProof {
   if (soFar.kind !== 'none') return soFar
-  const { account, loginUrl } = at
+  const { account, loginUrl, byHand } = at
   const page = pathOf(at.page) ?? 'a page without a web address'
   const failed = (what: string) =>
     new PersonaAuthError('AUTH_FAILED', `The sign-in of ${account} on ${loginUrl} ${what}`)
@@ -55,7 +71,7 @@ export function provenSignIn(
         `never asked for its password, so Kovo does not take it for signed in, whatever cookies the app set: ${page} showed ` +
           'neither a password field nor one for a one-time code. What helps: open the sign-in page in your own browser and see ' +
           'where it asks for the password. Give the address of that page as the sign-in URL, or, when the app asks for none, ' +
-          'sign in by hand and add the account with `--storage-state <file>`.',
+          byHand,
       )
     case 'password_not_sent':
       throw failed(

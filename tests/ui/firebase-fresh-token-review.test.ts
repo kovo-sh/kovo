@@ -473,25 +473,18 @@ describe('what Kovo says of a sign-in that did not work', () => {
     assertSecretFree(outcome.text + printed.join('\n'))
   })
 
-  test(
-    'an app that refuses the account itself is told as that',
-    {
-      expectFailure:
-        'the message always says "Nobody refused the account", whatever the app answered',
-    },
-    async t => {
-      const { error } = await failed(t, {
-        routes: {
-          ...login(RENEWS_AND_HANDS_OVER),
-          'POST /api/session': () => ({
-            ...{ status: 403, headers: { 'content-type': 'application/json' } },
-            body: JSON.stringify({ code: 'user_disabled', message: 'This account is disabled' }),
-          }),
-        },
-      })
-      assert.doesNotMatch(error.message, /Nobody refused the account/)
-    },
-  )
+  test('an app that refuses the account itself is told as that', async t => {
+    const { error } = await failed(t, {
+      routes: {
+        ...login(RENEWS_AND_HANDS_OVER),
+        'POST /api/session': () => ({
+          ...{ status: 403, headers: { 'content-type': 'application/json' } },
+          body: JSON.stringify({ code: 'user_disabled', message: 'This account is disabled' }),
+        }),
+      },
+    })
+    assert.doesNotMatch(error.message, /Nobody refused the account/)
+  })
 
   test('a password that the service refuses is told as that, whatever the page renewed before', async t => {
     const { error, cause } = await failed(t, {
@@ -517,38 +510,27 @@ describe('what Kovo says of a sign-in that did not work', () => {
       error.message,
     )
   })
-  test(
-    'the same when the page then gets a token for a guest',
-    { expectFailure: 'any later signed token of the same origin with a subject counts as the yes' },
-    async t => {
-      const guest = JSON.stringify({ token: jwt({ sub: 'guest-1', role: 'anonymous' }) })
-      const { error, cause } = await failed(t, {
-        routes: {
-          ...login(`await go(post('/graphql', ada)); await go({ url: '/api/guest' })`),
-          ...saysNo,
-          'GET /api/guest': () => ({
-            headers: { 'content-type': 'application/json' },
-            body: guest,
-          }),
-        },
-      })
-      assert.equal(cause, 'credentials_refused', error.message)
-    },
-  )
-  test(
-    'the same when the page asked for a renewal as it opened, which Kovo refused',
-    {
-      expectFailure:
-        'a renewal refused at the route is noted as one that may have cost the sign-in',
-    },
-    async t => {
-      const { error, cause } = await failed(t, {
-        routes: {
-          ...login(`await go(post('/graphql', ada))`, `go(renewal('a-stale-token'))`),
-          ...saysNo,
-        },
-      })
-      assert.equal(cause, 'credentials_refused', error.message)
-    },
-  )
+  test('the same when the page then gets a token for a guest', async t => {
+    const guest = JSON.stringify({ token: jwt({ sub: 'guest-1', role: 'anonymous' }) })
+    const { error, cause } = await failed(t, {
+      routes: {
+        ...login(`await go(post('/graphql', ada)); await go({ url: '/api/guest' })`),
+        ...saysNo,
+        'GET /api/guest': () => ({
+          headers: { 'content-type': 'application/json' },
+          body: guest,
+        }),
+      },
+    })
+    assert.equal(cause, 'credentials_refused', error.message)
+  })
+  test('the same when the page asked for a renewal as it opened, which Kovo refused', async t => {
+    const { error, cause } = await failed(t, {
+      routes: {
+        ...login(`await go(post('/graphql', ada))`, `go(renewal('a-stale-token'))`),
+        ...saysNo,
+      },
+    })
+    assert.equal(cause, 'credentials_refused', error.message)
+  })
 })

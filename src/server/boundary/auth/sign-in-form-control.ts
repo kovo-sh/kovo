@@ -46,6 +46,8 @@ export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
   readonly pageLost: Promise<void>
   /** What the sign-in says when it has no form. */
   readonly noForm: string
+  /** What is left when Kovo cannot open the form (`signInByHand`). */
+  readonly byHand: string
 }
 
 /** `pressed`: Kovo opened the form, so closing what holds it would take it away. */
@@ -137,7 +139,7 @@ const quoted = (controls: readonly PageControl[]): string =>
 
 /** What the search came to when it opened no form to sign in at, in words. */
 function searchFailure(
-  noForm: string,
+  { noForm, byHand }: Pick<FormSearch<SignInTab>, 'noForm' | 'byHand'>,
   seen: {
     readonly found: readonly FoundForm[]
     readonly pressed: readonly PageControl[]
@@ -151,7 +153,6 @@ function searchFailure(
 ): PersonaAuthError {
   const { found, pressed, cover, closed, ended, late } = seen
   const say = (what: string) => new PersonaAuthError('AUTH_FAILED', `${noForm} ${what}`)
-  const byHand = 'sign in by hand and add the account with `--storage-state <file>`.'
   if (found.length > 1) {
     const names = quoted(found.map(({ by }) => by))
     return say(
@@ -303,7 +304,7 @@ async function openForm<Tab extends SignInTab>(
   const fitting = withPassword.length > 0 ? withPassword : [...forms]
   const [[key, form] = [null, null], ...others] = fitting
   const failed = () =>
-    searchFailure(search.noForm, {
+    searchFailure(search, {
       ...{ found: fitting.map(([, f]) => f), pressed, cover, closed, ended },
       late: Date.now() >= deadlineMs,
     })

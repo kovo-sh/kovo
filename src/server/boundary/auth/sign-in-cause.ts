@@ -181,8 +181,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
  *     its button stayed off or a press on it did nothing.
  *  9. What became of the typed values and the provider: no answer, a library the provider calls too old, accepted (with or
- *     without a way back to the app), refused, an error answer. The last answer counts. A signed token in the answer to the
- *     secret is a yes, whatever the form on the page says: what is missing is the app's part.
+ *     without a way back to the app), refused, an error answer. The last answer counts. A token in the answer to what Kovo
+ *     typed last is a yes to that, whatever the form on the page says: what is missing is the app's part.
  * 10. A page load that failed, or a page that cannot be read.
  * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal.
  * 12. What the step was still waiting for.
@@ -239,6 +239,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (facts.accepted !== null)
     return {
       ...{ kind: 'app_did_not_finish', service: facts.accepted.service, answer: token },
+      // A code is typed after the password, and only the answer to what was typed last can be the yes.
       took: facts.codeTyped ? 'code' : 'password',
       missingHosts: missingHosts(facts.blockedRequests),
     }

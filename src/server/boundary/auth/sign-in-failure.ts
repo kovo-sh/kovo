@@ -159,7 +159,18 @@ function errorBeforeSecretMessage(loginUrl: string, answer: SignInResponderError
   )
 }
 
-/** The account is signed in where it is judged, and the app then made nothing of it. */
+/**
+ * What became of an accepted sign-in in the app. Its error answer goes before every other one (`AcceptedSecret`), so without one
+ * it is known that nobody refused the account. HTTP's own two statuses for that say that the app did; any other error may also
+ * be for a wrong address, a missing field or the server's own failure, and is told as it is.
+ */
+function madeOfAccepted(answer: SignInResponderError | null): string {
+  if (answer?.status === 401 || answer?.status === 403) return 'it then refused the account.'
+  const kept = 'it kept its sign-in form or set no session.'
+  return (answer?.status ?? 0) >= 400 ? kept : `${kept} Nobody refused the account.`
+}
+
+/** The account is signed in where it is judged, and the app then refused it or made nothing of it. */
 function appDidNotFinishMessage(
   loginUrl: string,
   cause: Extract<SignInCause, { kind: 'app_did_not_finish' }>,
@@ -176,8 +187,8 @@ function appDidNotFinishMessage(
       ? ''
       : ` The page also asked ${missingHosts.join(', ')} for data, which this lab does not have.`
   return (
-    `${service ?? 'The app'} accepted the ${secret}, and the app did not finish its sign-in on ${loginUrl}: it kept its ` +
-    `sign-in form or set no session. Nobody refused the account. ${answered}${missing}`
+    `${service ?? 'The app'} accepted the ${secret}, and the app did not finish its sign-in on ${loginUrl}: ` +
+    `${madeOfAccepted(answer)} ${answered}${missing}`
   )
 }
 

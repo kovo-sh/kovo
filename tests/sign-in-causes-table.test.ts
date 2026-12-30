@@ -221,7 +221,7 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     },
     code: 'AUTH_FAILED',
     message:
-      /^Firebase accepted the password, .*Nobody refused the account\. To POST http:\S+\/api\/session, .* HTTP 401\. .*firestore\.googleapis/,
+      /^Firebase accepted the password, .*: it then refused the account\. To POST http:\S+\/api\/session, .* HTTP 401\. .*firestore\.googleapis/,
     advice: [
       /^Firebase accepted the password, so do not change .* the app answered POST \/api\/session with HTTP 401/,
       AGAIN,
@@ -413,6 +413,20 @@ describe('the order of the causes', () => {
       assert.equal(kindOf({ ...STAYED, ...seen, limited: LIMITED }), 'rate_limited')
       assert.equal(kindOf({ ...STAYED, ...seen, networkChanged: true }), 'network_changed')
     }
+  })
+
+  test('that nobody refused an accepted account is said only when the app answered no error to its token', () => {
+    const said = (answer: SignInResponderError | null) =>
+      serverSays(signInFacts({ ...STAYED, accepted: { ...ACCEPTED, answer } })).message
+    const to = (status: number) => said(refusal({ url: `${APP}/api/session`, status }))
+    for (const status of [401, 403])
+      assert.match(to(status), /: it then refused the account\. To POST .* HTTP 40[13]\.$/)
+    for (const status of [400, 404, 422, 500]) {
+      assert.doesNotMatch(to(status), /refused/)
+      assert.ok(to(status).endsWith(`the app answered HTTP ${status}.`), to(status))
+    }
+    for (const message of [to(200), said(null)])
+      assert.match(message, /set no session\. Nobody refused the account\./)
   })
 
   test('what Kovo refused of an accepted sign-in is the cause, unless the app refused the one hand-off', () => {
