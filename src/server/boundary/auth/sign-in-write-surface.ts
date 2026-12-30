@@ -20,8 +20,11 @@ export type SignInRequestBody =
   | { readonly kind: 'bytes'; readonly bytes: Buffer }
   | { readonly kind: 'opaque_stream' }
 
-/** Where a request goes: an origin of the app's own, an identity provider (a faked one included), or neither. */
-export type SignInDestination = 'exact' | 'idp' | 'other'
+/**
+ * Where a request goes: an origin of the app's own, an identity provider (a faked one included), the app's own sign-in service
+ * that Kovo runs in the lab (`lab-firebase-service.ts`), or none of them.
+ */
+export type SignInDestination = 'exact' | 'idp' | 'account_service' | 'other'
 /**
  * What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. `foreign_script`: neither,
  * and asked for in a frame or a popup by a document that is not the app's, as far as the

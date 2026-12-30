@@ -37,7 +37,7 @@ export interface SignInBrowserRequest {
   >
   readonly loginUrl: URL
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** What no faked vendor page may be sent. */
+  /** What no faked vendor page may be sent; the lab's Firebase sign-in service gets the password in its one place. */
   readonly vendorSecrets: readonly string[]
   readonly blocks: SignInBlockRecorder
   /** Aborting closes the browser at once. */
@@ -87,7 +87,10 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     provenHeaderNames: new Set(),
   })
   // Routed vendor requests and the relay's redirect hops share this browser's vendor cookies.
-  const vendorSession = new LabVendorSession()
+  const vendorSession = new LabVendorSession({
+    kind: 'sign_in',
+    typed: () => writes.typedPassword(),
+  })
   const relay = await openLabVendorRelay(signIn.vendorRoutes, {
     custody: { session: vendorSession, secrets: () => vendorSecrets },
     // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.

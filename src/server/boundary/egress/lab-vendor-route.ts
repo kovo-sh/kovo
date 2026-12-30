@@ -15,6 +15,8 @@
  *   custody  a vendor hop is credentialless. No Authorization, Cookie or Kovo placeholder header is forwarded, a hop
  *            whose URL, headers or body hold a persona secret is refused before it is sent, and the only cookies a
  *            vendor host ever gets back are the ones it set itself in this session (kept host-side, per host).
+ *            One host is the app's own and no imitation: the lab's Firebase sign-in service. What it alone may be sent,
+ *            and in which one place, is in `lab-firebase-service.ts`; the rest of such a request is searched like any other.
  *
  * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
  * page is never a scan target and never yields a finding.
@@ -32,6 +34,11 @@ import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/heade
 import type { WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
+import {
+  asksLabFirebase,
+  LabFirebaseCustody,
+  type FirebaseBrowser,
+} from './lab-firebase-service.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -99,6 +106,8 @@ export type LabVendorOutcome =
 
 export type LabVendorRefusal =
   | 'persona_secret_in_request'
+  /** A call the lab's Firebase sign-in service gets from no browser of Kovo's, or not now. */
+  | 'sign_in_service_refused'
   | 'request_undecodable'
   | 'request_too_large'
   | 'gate_refused'
@@ -125,16 +134,25 @@ const droppedResponseHeader = (lower: string): boolean =>
   HOP_BY_HOP_HEADERS.has(lower) ||
   CONNECTION_SPECIFIC.has(lower)
 
+/** Whose browser it is, for the lab's Firebase sign-in service; unless told, one that hands it no credential. */
+const NO_ACCOUNT: FirebaseBrowser = Object.freeze({ kind: 'no_account' })
+
 /**
- * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host. Create one per
- * browser context; it holds nothing else.
+ * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host, and its calls to the
+ * lab's Firebase sign-in service. Create one per browser context; it holds nothing else.
  */
 export class LabVendorSession {
   readonly #jar = new Map<string, Map<string, string>>()
+  readonly #firebase: LabFirebaseCustody
+
+  constructor(browser: FirebaseBrowser = NO_ACCOUNT) {
+    this.#firebase = new LabFirebaseCustody(browser)
+  }
 
   /**
    * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
-   * refusing it when its URL, headers or body hold any of the context's persona `secrets`.
+   * refusing it when its URL, headers or body hold any of the context's persona `secrets`, or a token the lab's Firebase
+   * sign-in service gave this browser. That service gets a credential in the one place `lab-firebase-service.ts` names.
    */
   async exchange(
     match: Extract<LabVendorMatch, { kind: 'vendor' }>,
@@ -148,7 +166,23 @@ export class LabVendorSession {
       if (droppedRequestHeader(lower) || lower.startsWith(':')) continue
       forwarded.set(lower, value)
     }
-    const scan = carriesSecret(req, forwarded, secrets)
+    const asked = asksLabFirebase(match, req.url)
+      ? this.#firebase.admit(req.method, req.url, req.body)
+      : null
+    if (asked?.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
+    const { body } = asked ?? req
+    const sent: SentBody =
+      asked !== null
+        ? { kind: 'texts', texts: asked.searched }
+        : body === null
+          ? { kind: 'none' }
+          : { kind: 'bytes', bytes: body }
+    const scan = carriesSecret(req.url, forwarded, sent, [...secrets, ...this.#firebase.issued()])
+    if (scan === 'secret' && asked !== null)
+      return refused(
+        'sign_in_service_refused',
+        "it had a password or a token outside the one place where the lab's Firebase sign-in service reads one",
+      )
     if (scan === 'secret') {
       return {
         kind: 'refused',
@@ -169,9 +203,12 @@ export class LabVendorSession {
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)
       forwarded.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
-    if (req.body !== null) forwarded.set('content-length', String(req.body.length))
+    if (body !== null) forwarded.set('content-length', String(body.length))
     forwarded.set('host', req.url.host)
-    const outcome = await exchangeThroughGate(match, req, forwarded, signal)
+    if (asked !== null) this.#firebase.leaves(asked.call)
+    const outcome = await exchangeThroughGate(match, { ...req, body }, forwarded, signal)
+    if (asked !== null && outcome.kind === 'answered')
+      this.#firebase.answered(asked.call, outcome.response.status, outcome.response.body)
     if (outcome.kind === 'answered') this.#remember(match.host, outcome.setCookies)
     return outcome.kind === 'answered' ? { kind: 'answered', response: outcome.response } : outcome
   }
@@ -193,6 +230,12 @@ export class LabVendorSession {
   }
 }
 
+/** A body to search: its bytes, or every text of one that was read already, without the credential it may hold. */
+type SentBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'bytes'; readonly bytes: Buffer }
+  | { readonly kind: 'texts'; readonly texts: readonly string[] }
+
 /**
  * Whether a persona secret appears in the request's URL or body (raw, percent-decoded, or form-decoded with `+` as a
  * space) or its forwarded headers. A URL or form body that does not percent-decode is `undecodable`: its escapes could
@@ -201,24 +244,30 @@ export class LabVendorSession {
  * and with every well-formed escape decoded.
  */
 function carriesSecret(
-  req: LabVendorRequest,
+  url: URL,
   forwarded: ReadonlyMap<string, string>,
+  body: SentBody,
   secrets: readonly string[],
 ): 'clean' | 'secret' | 'undecodable' {
   const wanted = secrets.filter(secret => secret.length > 0)
   if (wanted.length === 0) return 'clean'
   const texts: string[] = [...forwarded.values()]
-  const encoded = [req.url.href]
-  if (req.body !== null) {
-    if (isFormBody(forwarded.get('content-type'))) encoded.push(req.body.toString('utf8'))
-    else {
-      const bytes = req.body.toString('latin1')
-      const unescaped = bytes.replace(PERCENT_OCTET, escape =>
-        String.fromCharCode(Number.parseInt(escape.slice(1), 16)),
-      )
-      for (const text of [bytes, unescaped, unescaped.replaceAll('+', ' ')])
-        texts.push(Buffer.from(text, 'latin1').toString('utf8'))
-    }
+  const encoded = [url.href]
+  switch (body.kind) {
+    case 'none':
+      break
+    case 'bytes':
+      if (isFormBody(forwarded.get('content-type'))) encoded.push(body.bytes.toString('utf8'))
+      else texts.push(...unescapedTexts(body.bytes))
+      break
+    case 'texts':
+      // A header name reaches the wire in small letters.
+      for (const name of forwarded.keys())
+        if (wanted.some(secret => name.includes(secret.toLowerCase()))) return 'secret'
+      texts.push(...body.texts.flatMap(text => unescapedTexts(Buffer.from(text))))
+      break
+    default:
+      return assertNever(body, 'SentBody')
   }
   for (const text of encoded) {
     const decoded = decodeURIComponentOrNull(text)
@@ -231,6 +280,17 @@ function carriesSecret(
 
 // @syntactic-regex: wire-grammar RFC 3986 §2.1 — one percent-encoded octet
 const PERCENT_OCTET = /%[0-9a-fA-F]{2}/g
+
+/** A body that is no form, raw and with every well-formed escape decoded. */
+function unescapedTexts(body: Buffer): string[] {
+  const bytes = body.toString('latin1')
+  const unescaped = bytes.replace(PERCENT_OCTET, escape =>
+    String.fromCharCode(Number.parseInt(escape.slice(1), 16)),
+  )
+  return [bytes, unescaped, unescaped.replaceAll('+', ' ')].map(text =>
+    Buffer.from(text, 'latin1').toString('utf8'),
+  )
+}
 
 /** Whether a content type declares a percent-encoded form body. */
 const isFormBody = (contentType: string | undefined): boolean =>
