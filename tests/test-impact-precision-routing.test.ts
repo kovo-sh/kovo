@@ -120,7 +120,24 @@ function assertScoped(
   for (const t of mustSkip) assert.ok(!r.selectedTests.includes(t), `${t} not selected`)
 }
 
+/**
+ * One derive worker for a mini-repo's few suites: without a runner script of its own it falls back to eight, and each
+ * loads the TypeScript parser. The CLI cases below keep that default and a width of two.
+ */
+function oneDeriveLane(): void {
+  let prior: string | undefined
+  before(() => {
+    prior = process.env.KOVO_FAST_TEST_JOBS
+    process.env.KOVO_FAST_TEST_JOBS = '1'
+  })
+  after(() => {
+    if (prior === undefined) delete process.env.KOVO_FAST_TEST_JOBS
+    else process.env.KOVO_FAST_TEST_JOBS = prior
+  })
+}
+
 describe('closure-lane precision routing (fixture repo)', () => {
+  oneDeriveLane()
   test('a closure above 40% runs the exact closure; the default CLI lane keeps its ratio fallback', t => {
     const root = fixture(t)
     const r = closure(root, ['src/pr-hub.ts'])
@@ -233,7 +250,7 @@ describe('closure-lane precision routing (fixture repo)', () => {
       [SELECTOR, '--root', root, '--changed', 'src/pr-hub.ts', '--max-ratio', '1'],
       {
         encoding: 'utf8',
-        env: { ...process.env, KOVO_GATE_FULL: '0' },
+        env: { ...process.env, KOVO_GATE_FULL: '0', KOVO_FAST_TEST_JOBS: undefined },
         timeout: 20_000,
       },
     )
@@ -318,6 +335,7 @@ function guardFixture(t: { after: (fn: () => void) => void }): string {
 }
 
 describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixture repo)', () => {
+  oneDeriveLane()
   const change = ['src/pr-view.ts']
   const GUARD = 'tests/walks-root.test.ts'
 
@@ -353,6 +371,7 @@ describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixt
 })
 
 describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () => {
+  oneDeriveLane()
   const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
   let root = ''
   before(() => {
@@ -735,6 +754,7 @@ function tpScenarioFixture(t: { after: (fn: () => void) => void }): string {
 }
 
 describe('TP scenario records seed the scenario directory walkers (fixture repo)', () => {
+  oneDeriveLane()
   test('a changed scenario record selects the floor suite and every scenario walker', t => {
     const r = computeImpactedTests(tpScenarioFixture(t), [TP_SCENARIO], {
       env: {},
