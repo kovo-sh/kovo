@@ -145,7 +145,8 @@ function visit(
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
     ...factsOf(href, markupOf(model, href), armed, startedAtMs + 1),
-    navigatedUrls: [href],
+    committedUrls: [href],
+    finalPageUrl: null,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,
@@ -354,7 +355,7 @@ describe('B4 reflected inert-mint auto-control', () => {
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.equal(visits.length, 1, 'one host inert-mint control visit')
     const [control] = visits
-    const probeUrl = state.browserAttestations[0]!.navigatedUrls[0]
+    const probeUrl = state.browserAttestations[0]!.committedUrls[0]
     assert.equal(control!.url.length, probeUrl.length)
     assert.ok(
       !control!.url.includes(mint.nonce),
@@ -518,7 +519,13 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
     const at = Date.now()
     recordBrowserAttestation(state, {
       ...factsOf(href, firing.stored.get('/search')!, nonce, at + 1),
-      ...{ navigatedUrls: [href], entry: 'visit', stepsCarryNonce: false, persona: 'bob' },
+      ...{
+        committedUrls: [href],
+        finalPageUrl: null,
+        entry: 'visit',
+        stepsCarryNonce: false,
+        persona: 'bob',
+      },
       ...{ roleTag: 'control', attestationNonce: nonce, startedAtMs: at, endedAtMs: at + 5 },
       priorExchangeCount: 0,
     })
@@ -541,7 +548,7 @@ describe('the reflection fact of a silent probe', () => {
       const [executed] = state.browserAttestations
       const nonce = state.browserExecNonces[0]!.nonce
       assert.ok(executed)
-      const quiet = factsOf(executed.navigatedUrls[0], '', nonce, executed.startedAtMs)
+      const quiet = factsOf(executed.committedUrls[0], '', nonce, executed.startedAtMs)
       state.browserAttestations[0] = {
         ...{ ...executed, ...quiet },
         ...{ renderedMarkupCarriesNonce: carries, renderedMarkupTruncated: truncated },

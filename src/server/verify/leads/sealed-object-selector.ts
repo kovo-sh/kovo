@@ -102,21 +102,49 @@ interface SelectedOperation {
   readonly selection: ObjectSelection
 }
 
+/** What the attempts read so far on one operation have named. */
+interface NamedSelectors {
+  /** Each sealed selector, and the one its lead key names: `null` where it took over the lead of the plain key. */
+  readonly keyed: Map<string, string | null>
+  /** Every parameter that an attempt under the plain key sent. */
+  readonly sentPlain: Set<string>
+}
+
+/** The selector the next attempt's key names, recorded in `named`. */
+function nextSelectorOf(
+  { keyed, sentPlain }: NamedSelectors,
+  { sent, sealed }: ObjectSelection,
+): string | null {
+  if (sealed !== null) {
+    const known = keyed.get(sealed)
+    if (known !== undefined) return known
+    const isPlainFree = ![...keyed.values()].includes(null)
+    const selector = isPlainFree && sentPlain.has(sealed) ? null : sealed
+    keyed.set(sealed, selector)
+    return selector
+  }
+  const [only, ...others] = [...keyed].filter(([name]) => sent.has(name))
+  if (only !== undefined && others.length === 0) return only[1]
+  for (const name of sent) sentPlain.add(name)
+  return null
+}
+
 /**
- * The lead key of each attempt. One that seals no selector but sends the only parameter another attempt on its operation
- * sealed takes that key: how much a round sealed never splits one action into two leads.
+ * The lead key of each attempt, in attempt order. A stored lead, its conviction, its acquittal and its triage all hang on
+ * that key, so it rests on the attempts BEFORE it alone: what a later one seals never renames it. How much a round sealed
+ * splits no action either: an attempt that seals no selector takes the key of the only sealed one it sends, and the first
+ * selector sealed after a plain attempt that sent it keeps the plain key. Two sealed selectors never share a key.
  */
 export function leadKeyReaderOf(
   attempts: readonly SelectedOperation[],
 ): (attempt: SelectedOperation) => LeadOperationKey {
-  const sealedOn = new Map<string, Set<string>>()
-  for (const { op, selection } of attempts) {
-    if (selection.sealed === null) continue
-    const known = sealedOn.get(op) ?? new Set<string>()
-    sealedOn.set(op, known.add(selection.sealed))
+  const namedOn = new Map<string, NamedSelectors>()
+  const keys = new Map<SelectedOperation, LeadOperationKey>()
+  for (const attempt of attempts) {
+    const named = namedOn.get(attempt.op) ?? { keyed: new Map(), sentPlain: new Set() }
+    namedOn.set(attempt.op, named)
+    const selector = nextSelectorOf(named, attempt.selection)
+    keys.set(attempt, objectBoundOperationKey(attempt.operationKey, selector))
   }
-  return ({ op, operationKey, selection: { sent, sealed } }) => {
-    const [only = null, ...others] = [...(sealedOn.get(op) ?? [])].filter(name => sent.has(name))
-    return objectBoundOperationKey(operationKey, sealed ?? (others.length === 0 ? only : null))
-  }
+  return attempt => keys.get(attempt)!
 }

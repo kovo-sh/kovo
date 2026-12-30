@@ -122,6 +122,8 @@ export interface SpanClaimProbe {
   readonly storedExecution: DefenseCaseDoc['storedExecution']
   /** What a signed-in party read before and after a probe that carried no credential, as the case file states it. */
   readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
+  /** The mail or webhook the probe alone caused, as the case file states it: what its own answer did not show. */
+  readonly delivery: DefenseCaseDoc['delivery']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
   readonly hostMints: DefenseCaseDoc['hostMints']
 }
@@ -211,6 +213,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     actorOrder: doc.actorOrder,
     storedExecution: doc.storedExecution,
     anonymousWrite: doc.anonymousWrite,
+    delivery: doc.delivery,
     hostMints: doc.hostMints,
   }
 }
@@ -302,7 +305,14 @@ const PROBE_GUIDE = `\
   witnessed none) is a host-witnessed browser execution: input the write exchange sent ran as script in the browser of the
   view exchange's party, and did not in the earlier control exchange. anonymousWrite (none when the host recorded none) is a
   host-recorded state change: the probe carried no credential, and the same read by reader got the before answer ahead of it
-  and the after answer following it, with different content. actor
+  and the after answer following it, with different content. delivery (none when the host witnessed none) is a host-witnessed
+  message the application sent out because of the probe: plane smtp is a mail, webhook an HTTP callback. It carried a value
+  the harness planted as another persona, which the probe did not send and no recorded answer to the probe's own party had
+  shown. link says how the host knows that no other request sent it: cause_only_address (it went to an address no other
+  recorded request sent) or cause_only_mint (it carried a value no other recorded request sent, to an address only the
+  probe's own party supplied). What it disclosed counts as exposed by the probe, though the probe's response body does not
+  show it: a claim that states these facts is not contradicted by a bare response. The rest of its content is not shown, so
+  it is unknown, not absent. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
@@ -379,7 +389,7 @@ PROBE records
 or on a cited restriction span whose executable lines limit the same entity to the caller's data scope (organization,
 office, branch, department, team or the like). That excuses the 404 note alone: every other rule here still applies, to
 the 403 and the span too. A claim quoting a timeline step, a probedObjectDenials,
-a probedObjectNotFound, an actorIdentity or an ownerIdentity entry as recorded is not contradicted. Only a \
+a probedObjectNotFound, an actorIdentity or an ownerIdentity entry, or the delivery, as recorded is not contradicted. Only a \
 claim about a recorded exchange
 can fail against the PROBE: a description of what source code does, such as a sibling handler no cited span \
 shows, states

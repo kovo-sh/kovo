@@ -58,6 +58,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
   anonymousWrite: 'none',
+  delivery: 'none',
   hostMints: [],
 }
 

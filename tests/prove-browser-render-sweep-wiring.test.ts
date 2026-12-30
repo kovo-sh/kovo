@@ -434,7 +434,8 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     escaping = false
     const { state, mint } = await sweptRound(payload, '/comments-form')
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/feed`],
+      committedUrls: [`${origin}/feed`],
+      finalPageUrl: null,
       entry: 'visit',
       renderedMarkupCarriesNonce: true,
       renderedMarkupTruncated: false,
@@ -481,7 +482,8 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     const before = visits.length
     for (let i = 0; i < 2; i++) {
       recordBrowserAttestation(state, {
-        navigatedUrls: [`${origin}/feed`],
+        committedUrls: [`${origin}/feed`],
+        finalPageUrl: null,
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
         renderedMarkupTruncated: false,

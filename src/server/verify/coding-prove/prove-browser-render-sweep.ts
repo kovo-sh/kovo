@@ -129,8 +129,8 @@ export interface SweptRender {
   readonly endedAtMs: number
   /** The armed nonce plaintext (always the sweep host's `attestationNonce`). */
   readonly attestationNonce: string
-  /** Start URL then the host-observed final page URL. */
-  readonly navigatedUrls: readonly [string, string]
+  /** The page's own current URL when the visit ended (page script can rewrite it). */
+  readonly finalPageUrl: string
   readonly attestation: ArmedVisitFacts
   /** `exchanges.length` when the visit started: only these exchanges completed before it. */
   readonly priorExchangeCount: number
@@ -318,11 +318,10 @@ async function visitSafely(
         if (violation !== null) return { kind: 'inconclusive', reason: violation }
       }
       const { documentLoad, startedAtMs, endedAtMs, attestation } = visit
-      const navigatedUrls = [url, visit.finalUrl] as const
       const render = { persona, url, documentLoad, startedAtMs, endedAtMs, attestationNonce }
       return {
         kind: 'rendered',
-        render: { ...render, navigatedUrls, attestation, priorExchangeCount },
+        render: { ...render, finalPageUrl: visit.finalUrl, attestation, priorExchangeCount },
       }
     }
     default:
@@ -426,9 +425,9 @@ export function failedManualNavigationUrls(
   for (const nav of navigations) {
     const load = nav.documentLoad
     if (load === undefined || load === null || isHttp2xx(load.status)) continue
-    if (!URL.canParse(nav.navigatedUrls[0])) continue
+    if (!URL.canParse(nav.committedUrls[0])) continue
     const urls = failed.get(nav.persona) ?? new Set()
-    failed.set(nav.persona, urls.add(withoutFragment(nav.navigatedUrls[0])))
+    failed.set(nav.persona, urls.add(withoutFragment(nav.committedUrls[0])))
   }
   return failed
 }
@@ -539,7 +538,12 @@ async function sweepAsViewer(
 }
 
 const navigationOf = (r: SweptRender) =>
-  ({ persona: r.persona, navigatedUrls: r.navigatedUrls, entry: 'visit' }) as const
+  ({
+    persona: r.persona,
+    committedUrls: [r.url],
+    finalPageUrl: r.finalPageUrl,
+    entry: 'visit',
+  }) as const
 
 function settleCandidate(
   url: string,
