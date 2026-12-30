@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Keeps the devbox viewer at the newest commit of main. A commit that changes what the viewer is made of is built beside
- * the running release, checked on a socket of its own, and only then switched to; a release that does not come up is taken
- * back. Whatever fails, the running release stays.
+ * Keeps the devbox viewer at the newest commit of main. A commit that changes what the viewer is made of is built on a
+ * worker, brought here beside the running release, checked on a socket of its own, and only then switched to; a release that does not come up is taken
+ * back. Whatever fails, the running release stays. This needs Node alone, not the repository's packages.
  *
  * In the --app folder: `releases/<commit>/`, `packages/<lock file>/`, `status.json` and these links to a release:
  *   current   what the service runs
@@ -27,16 +27,26 @@ import {
 import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
-import { z } from 'zod'
 import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
+import { boolean, isoTime, nullable, object, type Read, text } from '../json-shape.ts'
+import {
+  DEFAULT_REMOTE_REPO,
+  DEFAULT_WORKERS,
+  isMachineName,
+  isRemotePath,
+  listed,
+  parseWorkerRepos,
+} from '../remote.ts'
 import { readRelease } from '../server/release.ts'
-import { buildRelease, run, VIEWER } from './build-release.ts'
 import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
+import { run, VIEWER } from './commands.ts'
 import { parseWorkers, refreshKnownVulnsAccess } from './known-vulns-access.ts'
+import { type Builders, fetchRelease } from './remote-build.ts'
 
 const DEFAULT_NOTIFY_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
 /** An hour: GitHub is often away for a few minutes, and nobody can do anything about it. */
 const DEFAULT_FETCH_FAIL_DEBOUNCE_SEC = '3600'
+const DEFAULT_BUILD_DIR = '~/.local/share/kovo-run-viewer/build'
 const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir> --roots <dir>
          --auth <tailscale|token|none> --live <unix:path|http://host:port> --live-host <host>
   --app        folder for the releases
@@ -51,7 +61,12 @@ const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir>
                              (default: ${DEFAULT_FETCH_FAIL_DEBOUNCE_SEC})
   [--allowed-client-ips-file <path>]  the list of addresses that may open the known vulnerabilities, written anew by
                              every update, or removed when one of the --workers can connect to https://<live-host>/
-  [--workers <h1,h2,...>]    every machine that runs scans, as ssh knows it; needed for the list`
+  [--workers <h1,h2,...>]    every machine that runs scans, as ssh knows it; needed for the list
+  [--build-workers <w1,w2,...>]  machines to build on; the first that can be reached does it
+                             (default: ${DEFAULT_WORKERS})
+  [--build-dir <dir>]        on that machine, for its builds (default: ${DEFAULT_BUILD_DIR})
+  [--remote-repo <path>]     the checkout on each of them (default: ${DEFAULT_REMOTE_REPO})
+  [--worker-repo <host>=<path>]  the checkout on that one instead; repeatable, the last one for a host counts`
 const SERVICE = 'kovo-run-viewer-devbox.service'
 const REPO = resolve(import.meta.dirname, '../../..')
 /** A ref of its own, so that a fetch never gets in the way of work in the checkout. */
@@ -96,6 +111,9 @@ async function at<T>(stage: Stage, work: () => T | Promise<T>): Promise<T> {
   }
 }
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
 function usageError(message: string): never {
   console.error(`${message}\n${USAGE}`)
   process.exit(2)
@@ -106,6 +124,10 @@ function readArgs() {
   const options = {
     ...{ app: string, roots: string, auth: string, live: string, 'live-host': string },
     ...{ 'allowed-client-ips-file': string, workers: string },
+    'build-workers': { type: 'string', default: DEFAULT_WORKERS },
+    'build-dir': { type: 'string', default: DEFAULT_BUILD_DIR },
+    'remote-repo': { type: 'string', default: DEFAULT_REMOTE_REPO },
+    'worker-repo': { type: 'string', multiple: true, default: [] as string[] },
     'live-wait-seconds': { type: 'string', default: '120' },
     'notify-url': { type: 'string', default: DEFAULT_NOTIFY_URL },
     'fetch-fail-debounce-sec': { type: 'string', default: DEFAULT_FETCH_FAIL_DEBOUNCE_SEC },
@@ -114,6 +136,21 @@ function readArgs() {
     return parseArgs({ options }).values
   } catch (error) {
     return usageError(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function readBuilders(args: ReturnType<typeof readArgs>): Builders {
+  const workers = listed(args['build-workers'])
+  if (workers.length === 0 || !workers.every(isMachineName))
+    usageError('--build-workers must be machine names.')
+  for (const name of ['build-dir', 'remote-repo'] as const)
+    if (!isRemotePath(args[name])) usageError(`--${name} must be a plain path.`)
+  try {
+    const repos = parseWorkerRepos(args['worker-repo'])
+    const repoOf = (worker: string) => repos[worker] ?? args['remote-repo']
+    return { workers, repoOf, dir: args['build-dir'] }
+  } catch (error) {
+    return usageError(messageOf(error))
   }
 }
 
@@ -136,6 +173,7 @@ const workers = parseWorkers(args.workers ?? '') ?? usageError('--workers must b
 const allowListFile = args['allowed-client-ips-file']
 if ((allowListFile === undefined) !== (workers.length === 0))
   usageError('--allowed-client-ips-file and --workers need each other.')
+const builders = readBuilders(args)
 const app = resolve(args.app)
 const runs = resolve(args.roots)
 const live: Viewer = { address: args.live, host: args['live-host'] }
@@ -259,21 +297,17 @@ function removeUnused(main: string | null): void {
   }
 }
 
-const noticeSent = z.object({
-  notifiedAt: z.string(),
-  main: z.string().nullable(),
-  isViewerDown: z.boolean(),
-})
+const noticeSent = object({ notifiedAt: text, main: nullable(text), isViewerDown: boolean })
 /** Fetches fail, and nobody has been told yet. */
-const fetchFailurePending = z.object({ firstFetchFailureAt: z.iso.datetime() })
-const noticeState = z.union([noticeSent, fetchFailurePending])
+const fetchFailurePending = object({ firstFetchFailureAt: isoTime })
+const eitherNotice = object({}, { firstFetchFailureAt: isoTime })
+type Notice = Read<typeof noticeSent> | Read<typeof fetchFailurePending>
+const readNotice = (json: unknown): Notice =>
+  eitherNotice(json).firstFetchFailureAt === undefined ? noticeSent(json) : fetchFailurePending(json)
 const NOTICE_FILE = join(app, 'failure-notice.json')
 const NOTIFY_TIMEOUT_MS = 15_000
 /** Enough for the first lines, which name the cause; status.json has the rest. */
 const SUMMARY_CHARS = 600
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
 
 function failureText(failure: Extract<Status, { state: 'failed' }>): string {
   const { stage, running, isViewerDown, error } = failure
@@ -290,7 +324,7 @@ function failureText(failure: Extract<Status, { state: 'failed' }>): string {
   return `Run viewer update${target} failed (${stage}). ${now}\n${summary}`
 }
 
-function writeNotice(notice: z.output<typeof noticeState>): void {
+function writeNotice(notice: Notice): void {
   writeFileAtomic(NOTICE_FILE, `${JSON.stringify(notice, null, 2)}\n`, 0o600)
 }
 
@@ -313,7 +347,7 @@ async function post(url: string, text: string): Promise<void> {
 async function notify(url: string, status: Status): Promise<void> {
   try {
     const state = existsSync(NOTICE_FILE)
-      ? noticeState.parse(JSON.parse(readFileSync(NOTICE_FILE, 'utf8')))
+      ? readNotice(JSON.parse(readFileSync(NOTICE_FILE, 'utf8')))
       : null
     const pending = state !== null && 'firstFetchFailureAt' in state ? state : null
     const sent = state !== null && 'notifiedAt' in state ? state : null
@@ -363,14 +397,14 @@ async function update(): Promise<Status> {
       `The release ${rejected} did not come up, and nothing in it has changed since. ` +
         `See journalctl -u ${SERVICE}; to try it again, remove ${join(app, 'rejected')}.`,
     )
-  await at('build', () => buildRelease(app, REPO, target))
+  await at('build', () => fetchRelease(app, REPO, target, builders))
   await at('smoke', () => checkRelease(releaseDir(target), runs, target))
   await at('live', () => switchTo(target))
   return { state: 'updated', main: target, running: target }
 }
 
 process.umask(0o077)
-// For the builds and checks, whose output ends up in status.json. FORCE_COLOR would win over it.
+// For the checks, whose output ends up in status.json. FORCE_COLOR would win over it.
 process.env.NO_COLOR = '1'
 delete process.env.FORCE_COLOR
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1))

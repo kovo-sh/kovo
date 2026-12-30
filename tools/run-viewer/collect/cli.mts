@@ -13,7 +13,7 @@ import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import { collectRun, type CollectResult, reindexRuns } from './collect-run.ts'
 import { manifestPath } from './manifest.ts'
-import { destProblem, setting } from './sweep-runs.ts'
+import { destProblem, setting } from './destination.ts'
 
 const USAGE = `Usage: node tools/run-viewer/collect/cli.mts --source <dir> --dest <dir> --from <host>
   [--run-id <id>] [--benchmark <name>] [--app <name>] [--kovo-version <sha>] [--result <summary>]

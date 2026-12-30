@@ -8,9 +8,9 @@ import { hostname } from 'node:os'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
-import { realTarget } from './collect-run.ts'
-import { deliver, isMachineName, parseRemoteDest, receiveDeliveries } from './deliver.ts'
+import { deliver, parseRemoteDest, receiveDeliveries } from './deliver.ts'
 import { dropOlderFormat, ownerOnlyDir, readManifest } from './manifest.ts'
+import { isMachineName } from '../remote.ts'
 import type { DiskReserve } from '../shared.ts'
 import {
   checkDiskReserve,
@@ -19,11 +19,11 @@ import {
   destProblem,
   folder,
   parseMinFreeGb,
+  realTarget,
   setting,
   storageReport,
-  type SweepOutcome,
-  sweepRoots,
-} from './sweep-runs.ts'
+} from './destination.ts'
+import { type SweepOutcome, sweepRoots } from './sweep-runs.ts'
 
 const DEFAULT_BENCH_HOST = 'kovo-worker-4'
 const USAGE = `Usage: node tools/run-viewer/collect/sweep.mts --roots <dir1,dir2,...>
