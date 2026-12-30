@@ -23,6 +23,8 @@ import type {
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { personaTotpSeed } from '../../boundary/custody/vault-persona-slots.ts'
+import { parseTotpSeed } from '../../boundary/auth/totp.ts'
 import { declaredParentTenantOf } from '../../../domain.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
@@ -171,10 +173,17 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         ...(signIn.kind === 'none' ? {} : { signIn }),
         // Lane custody (`exploreReconPersonasOf`): the recon lane explores, prove-lane / pool accounts stay out.
         ...(grant ? { custody: personaCustodyOf(grant) } : {}),
+        hasStepUpFactor: holdsStepUpFactor(grant),
       }
     }),
   ]
   return { summaries, prove }
+}
+
+/** Whether the vault can sign step-up codes for the persona (what `kovo.mint('stepUpFactor')` needs); never the seed. */
+function holdsStepUpFactor(grant: ResolvedPersona | undefined): boolean {
+  const seed = grant ? personaTotpSeed(grant) : null
+  return seed !== null && parseTotpSeed(seed) !== null
 }
 
 /**
