@@ -735,9 +735,7 @@ function selectFromSummaries(
       oracle: r.oracle,
       reasonCode: r.reasonCode,
       probeExchangeId: b.probeExchangeId,
-      witnesses: [
-        { kind: 'wire_probe_2xx', exchangeIds: witnessExchangesOf(b) },
-      ],
+      witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: witnessExchangesOf(b) }],
       kisSnapshotId: r.id,
       alternateWitnesses: alternates,
       missingFact: r.missingFact,

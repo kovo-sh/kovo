@@ -502,7 +502,11 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
     test('TP: a signed-in probe is reviewed like an anonymous one', () => {
       for (const who of ['member_a', 'anonymous'])
         assert.deepEqual(
-          verdictOf(served('probe', who, MOUNT), anon, refused('refusal', 'member_a', `/docs/${DOC}`)),
+          verdictOf(
+            served('probe', who, MOUNT),
+            anon,
+            refused('refusal', 'member_a', `/docs/${DOC}`),
+          ),
           REVIEWED,
           who,
         )
@@ -510,7 +514,10 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
 
     test('clean twins: no refusal, or a refused route that served the prober or anonymous, stays public', () => {
       assert.deepEqual(verdictOf(probe, anon), PUBLIC)
-      assert.deepEqual(verdictOf(probe, anon, refused('refusal', 'member_a', `/docs/${ORG}`)), PUBLIC)
+      assert.deepEqual(
+        verdictOf(probe, anon, refused('refusal', 'member_a', `/docs/${ORG}`)),
+        PUBLIC,
+      )
       const refusal = refused('refusal', 'anonymous', `/docs/${DOC}`, 401)
       for (const who of ['member_a', 'anonymous'])
         assert.deepEqual(
@@ -525,7 +532,11 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
       const owner = served('owner', 'owner_a', `/docs/${DOC}`)
       for (const name of [`doc_${DOC}`, `${DOC}.pdf`, `${ORG}:${DOC}`, `${ORG}_${DOC}`]) {
         const at = (id: string, who: string) => served(id, who, `/export/${name}`)
-        assert.deepEqual(verdictOf(at('probe', 'member_a'), at('anon', 'anonymous'), refusal, owner), REVIEWED, name)
+        assert.deepEqual(
+          verdictOf(at('probe', 'member_a'), at('anon', 'anonymous'), refusal, owner),
+          REVIEWED,
+          name,
+        )
       }
     })
 
@@ -576,7 +587,10 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
     test('clean twin: a serial or a numbered name is no issued id', () => {
       for (const id of ['7', '10482233', 'report-2026'])
         assert.deepEqual(
-          verdictOf(served('probe', 'anonymous', `/files/${id}`), refused('refusal', 'member_a', `/files/${id}`)),
+          verdictOf(
+            served('probe', 'anonymous', `/files/${id}`),
+            refused('refusal', 'member_a', `/files/${id}`),
+          ),
           PUBLIC,
           id,
         )
@@ -594,7 +608,11 @@ describe('an anonymous serve beside a sealed refusal is a lead, not a public obj
 
     test('TP: the parent in the path, or in the body and query, routes the lead to review', () => {
       assert.deepEqual(verdictOf(probe, create, parent), REVIEWED)
-      const scoped = { ...create, path: '/notes', requestBody: JSON.stringify({ org: ORG, note: MINT }) }
+      const scoped = {
+        ...create,
+        path: '/notes',
+        requestBody: JSON.stringify({ org: ORG, note: MINT }),
+      }
       const byQuery = served('probe', 'anonymous', '/notes/7', { query: { org: ORG } })
       const list = { ...refused('refusal', 'member_a', '/orgs/members'), query: { org: ORG } }
       assert.deepEqual(verdictOf(byQuery, scoped, list), REVIEWED)

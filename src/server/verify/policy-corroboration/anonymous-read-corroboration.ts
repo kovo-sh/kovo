@@ -118,7 +118,9 @@ function endsInObject(f: KisFact, id: string): boolean {
   const segments = f.path.toLowerCase().split('/')
   const at = segments.findLastIndex(segment => textAfterId(segment, id) !== null)
   if (at < 0 || isIssuedId(textAfterId(segments[at]!, id)!)) return false
-  const later = leadPathTemplateOf(f.path).split('/').slice(at + 1)
+  const later = leadPathTemplateOf(f.path)
+    .split('/')
+    .slice(at + 1)
   return !later.some(word => word === ':id' || isIssuedId(word))
 }
 
@@ -237,8 +239,7 @@ const servesAnyHolder = (
   servedOn(
     snapshot,
     probe,
-    f =>
-      !isActorlessKisFact(f) && !isAnonymousKisFact(snapshot, f) && !ownsAny(snapshot, f, mints),
+    f => !isActorlessKisFact(f) && !isAnonymousKisFact(snapshot, f) && !ownsAny(snapshot, f, mints),
   )
 
 /** The two requests ask for one thing in full: a query, body or custom header value only the probe sent may be its key. */
