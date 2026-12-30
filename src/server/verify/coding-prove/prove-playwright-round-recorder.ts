@@ -34,7 +34,7 @@
  * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
  *
  * Pre-write twins: a page write of any phase that carries the round's `browserExecNonce` plants it exactly as a
- * `user.fetch` write does, so the viewers' clean twins render (`captureRenderSweepTwinsBeforeWrite`) while it is held
+ * `user.fetch` write does, so the viewers' clean twins render (`captureTwinsBeforePausedPageWrite`) while it is held
  * back, on the round's own origin admission. {@link pausedWriteSweepOf} bounds that wait.
  */
 import type {
@@ -83,7 +83,7 @@ import {
 } from './prove-diff.ts'
 import { hostPreProbeLanes } from './prove-host-dispatch.ts'
 import {
-  captureRenderSweepTwinsBeforeWrite,
+  captureTwinsBeforePausedPageWrite,
   roundRenderSweepOf,
   type BrowserExecRenderSweep,
 } from './prove-browser-exec-settlement.ts'
@@ -255,7 +255,7 @@ async function beforeProbePageHop(
   // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Claimed before the
   // capture below, so a sibling hop the page sends meanwhile never takes its place.
   const claimed = claimDiffProbeHop(hop.method)
-  await captureRenderSweepTwinsBeforeWrite(state, request, () => pausedWriteSweepOf(core, state))
+  await captureTwinsBeforePausedPageWrite(state, request, () => pausedWriteSweepOf(core, state))
   if (!claimed) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = { ...request, role: 'probe' }
