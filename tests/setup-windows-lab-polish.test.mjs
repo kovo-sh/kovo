@@ -125,6 +125,7 @@ test('`--repo` in lab remediation is quoted for PowerShell on Windows and for PO
     repo: "C:\\Users\\a\\it's app",
     selectedRepo: null,
     platform: 'win32',
+    labFile: null,
   }
   assert.equal(
     labCommand(windows, 'kovo lab boot --json'),
@@ -135,10 +136,14 @@ test('`--repo` in lab remediation is quoted for PowerShell on Windows and for PO
     labCommand(plainWindows, 'kovo lab down --json'),
     'kovo lab down --repo C:\\Users\\a\\app --json',
   )
-  const posix = { kind: 'cwd', repo: "/home/a/it's app", selectedRepo: null, platform: 'linux' }
+  const posix = { ...windows, repo: "/home/a/it's app", platform: 'linux' }
   assert.equal(
     labCommand(posix, 'kovo lab boot --json'),
     "kovo lab boot --repo '/home/a/it'\\''s app' --json",
+  )
+  assert.equal(
+    labCommand({ ...plainWindows, labFile: ".kovo\\it's.yml" }, 'kovo lab boot --json'),
+    "kovo lab boot --repo C:\\Users\\a\\app --compose-file '\".kovo\\it''s.yml\"' --json",
   )
   // The same shell the key prompt line is shaped for.
   const ctx = { env: {}, homedir: '/nowhere', platform: 'win32', readTextFile: () => '' }

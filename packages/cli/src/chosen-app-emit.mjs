@@ -46,7 +46,8 @@ async function firstScanEmit(emit, ctx, home, state) {
 }
 
 /**
- * Wrap the emit of `kovo setup` and `kovo status`: commands about the chosen app name it when the current folder is another app's.
+ * Wrap the emit of `kovo setup` and `kovo status`: commands about the chosen app name it when the current folder is another
+ * app's, and its lab file when that is not the usual one.
  * @param {Emit} emit @param {AppCtx} ctx @param {{ gitTopLevel: (ctx: { cwd: string }) => Promise<string | null> }} deps
  * @param {string} home @returns {Emit}
  */
@@ -56,7 +57,7 @@ export function chosenAppEmit(emit, ctx, deps, home) {
     if (fixes.some(fix => fix.command === FIRST_SCAN)) say = await firstScanEmit(say, ctx, home, loadSetupState(home, ctx.now()))
     if (JSON.stringify([message, data, fixes, warnings]).includes('kovo lab ')) {
       const lab = await chosenLabRepo(ctx, home, deps, loadSetupState(home, ctx.now()))
-      if (lab?.otherHere) say = labScopedEmit(say, lab)
+      if (lab !== null && (lab.otherHere || lab.labFile !== null)) say = labScopedEmit(say, lab)
     }
     return say(status, message, data, fixes, warnings)
   }

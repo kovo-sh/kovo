@@ -17,7 +17,7 @@ import {
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labLive } from '../packages/cli/src/lab-restore.mjs'
+import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -50,6 +50,8 @@ function appLab(t) {
   }
   const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
   const lab = { ups: 0, states: {}, answers: true, install: null, midBuild: () => {} }
+  /** `stops`: whether Docker stops the app; `reachesHost`: whether a container of the lab reaches this computer. */
+  Object.assign(lab, { stops: true, isRefused: false, reachesHost: false })
   const fake = {
     kovoProject: 'kovo',
     compose: async args => {
@@ -60,16 +62,29 @@ function appLab(t) {
         lab.states = { web: 'running', db: 'running' }
         lab.answers = true
       }
+      if (args.includes('down') && !lab.stops) return failed('cannot stop container web1')
+      if (args.at(-1) === 'stop') lab.states.db = 'exited 0'
       if (!args.includes('ps')) return ok()
       const rows = Object.entries(lab.states).map(([Service, State]) => ({
         Service,
-        State,
+        State: State.split(' ')[0],
+        ExitCode: Number(State.split(' ')[1] ?? 1),
         Health: '',
       }))
       return ok(rows.map(row => JSON.stringify(row)).join('\n'))
     },
     docker: async args => {
       const cmd = args.join(' ')
+      if (lab.isRefused && args[0] === 'ps' && cmd.endsWith(`=${project}`)) return ok('web1\n')
+      if (lab.isRefused && args[0] === 'container')
+        return ok(
+          '{"id":"web1","policy":{"Name":"always"},"state":{"Status":"running"},"networks":{}}',
+        )
+      if (cmd.includes('.State.Status}} web1')) return ok('web1 always running\n')
+      if (args[0] === 'stop' && !lab.stops) {
+        lab.states.db = 'exited 0'
+        return failed('cannot stop container web1')
+      }
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{"kovo_default":{}}')
@@ -80,7 +95,14 @@ function appLab(t) {
     },
   }
   const reached = { kovoEgress: 'reached', phase: 'build', host: 'files.example', via: 'proxy' }
-  const engine = withEgressFakes(fake, { calls: [], buildLog: `${JSON.stringify(reached)}\n` })
+  const fakes = withEgressFakes(fake, { calls: [], buildLog: `${JSON.stringify(reached)}\n` })
+  let now = Date.now()
+  const clock = { now: () => now, sleep: async ms => void (now += ms), platform: 'linux' }
+  const docker = async (args, options) =>
+    lab.reachesHost && args.join(' ').startsWith('run --rm --network')
+      ? ok('{"gate":true,"open":["192.0.2.1"]}')
+      : fakes.docker(args, options)
+  const engine = { ...fakes, docker }
   const answers = {
     workspaceData: { projects: [] },
     createProject: { id: '00000000-0000-4000-8000-0000000000b1' },
@@ -116,12 +138,19 @@ function appLab(t) {
     }
     return { ...JSON.parse(stdout), started: lab.ups > before }
   }
+  /** What Kovo does after a restart of the computer. */
+  const restore = () => {
+    const labSource = async () => ({ kind: 'host', path: h.repo })
+    const rpc = async name => answers[name] ?? assert.fail(name)
+    const both = { repo: h.repo, engine, home: h.home, labSource, rpc, fetch: fakeRegistry }
+    return labRestore(clock, { ...both, onProgress: () => {} })
+  }
   const boot = async (...flags) => {
     const { status, data, started } = await run(...flags)
     assert.equal(status, 'ok', JSON.stringify(data))
     return { data, started }
   }
-  return { ...h, lab, write, run, boot }
+  return { ...h, lab, write, run, boot, restore }
 }
 
 const ENTRY = ['--service', 'web', '--port', '3000']
@@ -269,6 +298,50 @@ test('a boot that failed before it touched the lab leaves the healthy one as it 
   write('.kovo/folder/keep', '')
   await boot()
   assert.equal((await run('--compose-file', '.kovo/folder')).status, 'lab_boot_failed')
+  assert.equal((await boot()).started, false)
+})
+
+test('a lab that Kovo refused and could stop only in part does not stand as before', async t => {
+  const { run, boot, write, lab } = appLab(t)
+  const outside = 'services:\n  web:\n    image: a\n    env_file: ../../beside.env\n'
+  write('.kovo/other.yml', outside)
+  await boot(...ENTRY)
+  Object.assign(lab, { isRefused: true, stops: false })
+  const refused = await run('--compose-file', '.kovo/other.yml')
+  assert.equal(refused.status, 'lab_boot_failed')
+  assert.match(
+    refused.data.message,
+    /env_file.* could not stop the lab .*cannot stop container web1/,
+  )
+  Object.assign(lab, { isRefused: false, stops: true })
+  assert.deepEqual([lab.states.web, lab.answers], ['running', true], 'the app still answers')
+  assert.equal((await boot()).started, true)
+  assert.equal((await boot()).started, false)
+})
+
+test('a lab that a restore refused and could not stop does not stand as before', async t => {
+  const { boot, lab, restore } = appLab(t)
+  await boot(...ENTRY)
+  // Docker started the lab again with the computer.
+  Object.assign(lab, { reachesHost: true, stops: false })
+  const refused = await restore()
+  assert.equal(refused.kind, 'failed')
+  assert.match(refused.hint, /This computer answers on the lab network.* Kovo could not stop it/)
+  Object.assign(lab, { reachesHost: false, stops: true })
+  assert.deepEqual([lab.states.web, lab.answers], ['running', true], 'the app still answers')
+  assert.equal((await boot()).started, true)
+  assert.equal((await boot()).started, false)
+})
+
+test('a restore of the lab as it was leaves it as it stands, and so does one that starts nothing', async t => {
+  const { boot, write, repo, restore } = appLab(t)
+  await boot(...ENTRY)
+  assert.equal((await restore()).kind, 'ready')
+  assert.equal((await boot()).started, false)
+  const manifest = readFileSync(join(repo, '.kovo/lab.json'), 'utf8')
+  write('.kovo/lab.json', '{ broken')
+  assert.equal((await restore()).kind, 'failed')
+  write('.kovo/lab.json', manifest)
   assert.equal((await boot()).started, false)
 })
 

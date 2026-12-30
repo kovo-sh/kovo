@@ -24,6 +24,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { KOVO_STARTS_IT } from '../packages/cli/src/lab-stop.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -127,13 +128,19 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
               'com.docker.compose.project': project,
             },
           },
-          HostConfig: { RestartPolicy: { Name: 'no' } },
+          HostConfig: {
+            ...{ Memory: 0, MemorySwap: 0 },
+            RestartPolicy: { Name: 'no', MaximumRetryCount: 0 },
+          },
+          NetworkSettings: { Networks: {} },
           State: { Status: 'created', ExitCode: 0, StartedAt: NEVER, FinishedAt: NEVER, Error: '' },
         })
         for (const { Name } of mounts) if (Name !== undefined) state.named.add(Name)
       }
       const container = state.containers.get(name)
       if (container.State.Status === 'running') continue
+      if (Object.hasOwn(container.NetworkSettings.Networks, KOVO_STARTS_IT))
+        return { code: 1, stdout: '', stderr: `network ${KOVO_STARTS_IT} not found` }
       state.runs.push(name)
       Object.assign(container.State, { Status: 'running', ExitCode: 0, StartedAt: tick() })
       if (['fill', 'once'].includes(name)) end(container, 0)
@@ -173,6 +180,10 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
       const all = [...state.containers.values()]
       if (cmd.startsWith(`ps -aq --filter label=com.docker.compose.project=${project}`))
         return ok(all.map(({ Id }) => `${Id}\n`).join(''))
+      if (cmd === `ps -q --filter label=com.docker.compose.project=${project}`)
+        return ok(
+          all.flatMap(({ Id, State }) => (State.Status === 'running' ? [`${Id}\n`] : [])).join(''),
+        )
       if (cmd.startsWith('volume inspect'))
         return ok(
           JSON.stringify(args.slice(2).map(Name => ({ Name, Driver: 'local', Options: null }))),
@@ -183,7 +194,7 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
         return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (args.at(-1) === KOVO_ID && cmd.includes('.NetworkSettings.Networks'))
         return ok(`{"kovo_default":{},"${project}_default":{}}\n`)
-      if (args[0] === 'inspect') {
+      if (args[0] === 'inspect' || cmd.startsWith('container inspect')) {
         const format = args[args.indexOf('--format') + 1]
         const asked = all.filter(({ Id }) => args.includes(Id))
         return ok(asked.map(container => `${print(format, container)}\n`).join(''))
@@ -191,8 +202,18 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
       if (['start', 'restart'].includes(args[0])) state.calls.push(args[0])
       if (args[0] === 'stop') {
         state.calls.push('docker stop')
-        for (const container of all) if (args.includes(container.Id)) end(container, 0)
+        for (const container of all)
+          if (args.includes(container.Id) && container.State.Status === 'running') end(container, 0)
       }
+      if (args[0] === 'update' && args[1] === '--memory-swap')
+        for (const { Id, HostConfig } of all)
+          if (args.includes(Id)) HostConfig.MemorySwap = Number(args[2])
+      if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
+        for (const { Id, NetworkSettings } of all)
+          if (args.includes(Id)) {
+            if (args[1] === 'connect') NetworkSettings.Networks[KOVO_STARTS_IT] = { NetworkID: '' }
+            else delete NetworkSettings.Networks[KOVO_STARTS_IT]
+          }
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       return ok()

@@ -2,11 +2,12 @@
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
 import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
-import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
+import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { folderNow, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { labFileOf } from './lab-state.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
@@ -201,10 +202,10 @@ export function startRevival(poll) {
   }
 }
 
-/** The boot setup itself starts: the default lab file and entry, in the project setup already registered. */
-export const setupLabBoot = (state, repo) =>
+/** The boot setup itself starts: the app's lab file and the default entry, in the project setup already registered. */
+export const setupLabBoot = (home, state, repo) =>
   labBootTask(repo, {
-    composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
+    composeFile: labFileOf(home, repo), service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
     force: false,
   })
 
@@ -226,7 +227,8 @@ function labWay(home, state, repo, now) {
   const project = labProjectName(repo)
   if (isStoppedByUser(home, project) || placeOf(home, repo) === 'unclear') return { kind: 'stopped', repo }
   const bootedAt = labBootedAt(state, repo) ?? keptLabBootedAt(home, project)
-  const consent = labBootConsent(bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt }), repo)
+  const last = bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt })
+  const consent = labBootConsent(last, repo, labFileOf(home, repo))
   if (consent.kind === 'ask') return consent
   return { kind: isRestorable(home, project) ? 'restore' : 'boot' }
 }
@@ -252,7 +254,7 @@ export function labReturn(home, state, now) {
 export async function setupLabTask(ctx, home, state, repo, deps) {
   const way = labWay(home, state, repo, ctx.now())
   if (way.kind === 'ask' || way.kind === 'stopped') return way
-  if (way.kind === 'boot') return setupLabBoot(state, repo)
+  if (way.kind === 'boot') return setupLabBoot(home, state, repo)
   const project = labProjectName(repo)
   const job = peekJob(home, labJobName(repo), ctx.now())
   if (job !== null && job.kind !== 'crashed') return { kind: 'lab_restore', repo }
@@ -261,7 +263,7 @@ export async function setupLabTask(ctx, home, state, repo, deps) {
     const reason = `Kovo did not start the lab it kept, because Docker did not list its containers: ${redactText(lastLine(there))}`
     return { kind: 'error', reason, fixes: [] }
   }
-  return there.stdout.trim() !== '' ? { kind: 'lab_restore', repo } : setupLabBoot(state, repo)
+  return there.stdout.trim() !== '' ? { kind: 'lab_restore', repo } : setupLabBoot(home, state, repo)
 }
 
 /**
@@ -286,7 +288,7 @@ export async function labRecovery(ctx, home, state, deps, deadline) {
       return { kind: 'job', task: { kind: 'lab_restore', repo } }
     case 'unrecorded': {
       const way = labWay(home, state, repo, ctx.now())
-      return way.kind === 'ask' || way.kind === 'stopped' ? way : { kind: 'job', task: setupLabBoot(state, repo) }
+      return way.kind === 'ask' || way.kind === 'stopped' ? way : { kind: 'job', task: setupLabBoot(home, state, repo) }
     }
     default:
       throw new Error(`unexpected lab liveness ${JSON.stringify(live)}`)

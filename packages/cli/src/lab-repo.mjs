@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
+import { labFileOf, unusualLabFile } from './lab-state.mjs'
 import { userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -9,9 +10,10 @@ import { CliError } from './util.mjs'
  * Where the repo came from: `flag` = `--repo`; `cwd` = the current folder (it has `.kovo/lab.json`, git or not) or the
  * git repo holding it (it has a `.kovo/` lab, or setup chose no local app); `setup_app` = the app `kovo setup`
  * selected. `platform` shapes the quoting of `--repo` in remediation commands for the user's shell (PowerShell on
- * Windows). `otherHere`: the same command without `--repo`, run in the current folder, acts on another repo.
+ * Windows). `otherHere`: the same command without `--repo`, run in the current folder, acts on another repo. `labFile`: the lab file
+ * that `kovo lab boot` has to name for this lab, null for the usual one.
  * @typedef {{ kind: 'flag' | 'cwd' | 'setup_app', repo: string, selectedRepo: string | null, platform: string,
- *   otherHere: boolean }} LabRepo
+ *   otherHere: boolean, labFile: string | null }} LabRepo
  */
 
 /**
@@ -32,19 +34,21 @@ export async function findLabRepo(ctx, home, flags, deps, state) {
   if (flags.repo !== undefined) {
     const repo = namedFolder(home, appFolders(state), resolve(ctx.cwd, flags.repo))
     const here = await findLabRepo(ctx, home, {}, deps, state)
-    return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo }
+    return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo, labFile: labFileToName(home, repo) }
   }
-  const otherHere = false
+  /** @param {'cwd' | 'setup_app'} kind @param {string} repo @returns {LabRepo} */
+  const found = (kind, repo) => ({ kind, repo, selectedRepo, platform, otherHere: false, labFile: labFileToName(home, repo) })
   const cwd = resolve(ctx.cwd)
-  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return { kind: 'cwd', repo: known(cwd), selectedRepo, platform, otherHere }
+  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return found('cwd', known(cwd))
   const top = await deps.gitTopLevel(ctx)
   const cwdRepo = top === null ? null : known(top)
-  if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo')))
-    return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform, otherHere }
-  if (selectedRepo !== null) return { kind: 'setup_app', repo: selectedRepo, selectedRepo, platform, otherHere }
-  if (cwdRepo !== null) return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform, otherHere }
-  return null
+  if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo'))) return found('cwd', cwdRepo)
+  if (selectedRepo !== null) return found('setup_app', selectedRepo)
+  return cwdRepo === null ? null : found('cwd', cwdRepo)
 }
+
+/** @param {string} home @param {string} repo */
+const labFileToName = (home, repo) => unusualLabFile(repo, labFileOf(home, repo))
 
 /** {@link findLabRepo} for a command that needs a repo. @type {(...args: Parameters<typeof findLabRepo>) => Promise<LabRepo>} */
 export async function resolveLabRepo(...args) {
@@ -61,7 +65,8 @@ export async function resolveLabRepo(...args) {
 export async function chosenLabRepo(ctx, home, deps, state) {
   const here = await findLabRepo(ctx, home, {}, deps, state)
   if (here === null || here.selectedRepo === null) return null
-  return { ...here, kind: 'setup_app', repo: here.selectedRepo, otherHere: here.repo !== here.selectedRepo }
+  const repo = here.selectedRepo
+  return { ...here, kind: 'setup_app', repo, otherHere: here.repo !== repo, labFile: labFileToName(home, repo) }
 }
 
 /** The envelope's account of which repo the call used. @param {LabRepo} lab */
@@ -73,14 +78,18 @@ const LAB_COMMAND = /^kovo lab (boot|down|logs|mail|vendor|address)(?=\s|$)/
 
 /**
  * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, or when
- * the current folder has a lab of its own, so running it acts on the same lab. Other commands (and ones already naming `--repo`) pass through unchanged.
+ * the current folder has a lab of its own, so running it acts on the same lab. A boot also names the lab file when it is not the usual
+ * one. Other commands (and ones already naming `--repo`, see `bootCommandFor`) pass through unchanged.
  * @template {string | null | undefined} C @param {LabRepo} lab @param {C} command @returns {C | string}
  */
 export function labCommand(lab, command) {
   if (typeof command !== 'string' || /\s--repo(\s|=)/.test(command)) return command
-  if (lab.repo === lab.selectedRepo && !lab.otherHere) return command
   const head = LAB_COMMAND.exec(command)
-  return head ? `${head[0]} --repo ${userShellQuote(lab, lab.repo, '--repo')}${command.slice(head[0].length)}` : command
+  if (head === null) return command
+  const isNamed = head[1] !== 'boot' || lab.labFile === null || /\s--compose-file(\s|=)/.test(command)
+  const repo = lab.repo === lab.selectedRepo && !lab.otherHere ? '' : ` --repo ${userShellQuote(lab, lab.repo, '--repo')}`
+  const labFile = isNamed ? '' : ` --compose-file ${userShellQuote(lab, lab.labFile, '--compose-file')}`
+  return `${head[0]}${repo}${labFile}${command.slice(head[0].length)}`
 }
 
 /** A `kovo lab …` command quoted in prose (`` `kovo lab boot --json` ``). */
