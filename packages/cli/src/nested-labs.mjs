@@ -14,10 +14,12 @@
 import { existsSync } from 'node:fs'
 import { join, parse, resolve } from 'node:path'
 import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs'
-import { readJob, runningJobs } from './background-job.mjs'
+import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
-import { folderNow, hasOtherFolder, labsToBringBack, startedLabFile, wasStarted, writeDownFolder } from './lab-folders.mjs'
+import {
+  folderNow, hasOtherFolder, isStoppedByUser, labsToBringBack, startedLabFile, wasStarted, writeDownFolder,
+} from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
@@ -232,6 +234,46 @@ export async function labsDueWarnings(ctx, engineOf, home, repo) {
   if (read.kind === 'failed') return [{ code, message: `Kovo could not check which labs run: ${read.reason}.` }]
   return read.due.map(({ repo: of, why }) =>
     ({ code, message: `The lab of ${of} still runs: ${whyText(why)}. The next \`kovo setup --json\` stops it and keeps its data.` }))
+}
+
+/**
+ * Why the last job of this lab did not bring it back; null when it did, when `kovo lab down` ended it, or when it was no restore.
+ * @param {string} home @param {string} project
+ */
+function whyNotBack(home, project) {
+  const job = readJob(home, labJobOf(project))
+  if (job?.kind !== 'finished' || job.task.kind !== 'lab_restore' || ['ready', 'cancelled'].includes(job.result.kind)) return null
+  const result = /** @type {{ hint?: string, reason?: string }} */ (job.result)
+  return result.hint ?? result.reason ?? null
+}
+
+/**
+ * What `kovo status` says about labs that Kovo could not bring back, after `kovo down` for example: the next `kovo up` does not try again.
+ * The failure counts as read then, so that the command named here starts the lab, and does not only tell the failure again.
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
+ * @returns {Promise<{ code: string, message: string }[]>} warnings
+ */
+export async function labsLeftOffWarnings(ctx, engineOf, home) {
+  const failed = knownLabs(ctx, home, null).flatMap(lab => {
+    const why = whyNotBack(home, lab.project)
+    // Of one that the user stopped, or whose path leads elsewhere, Kovo speaks in other words.
+    const isMeant = why !== null && wasStarted(home, lab.project) && !isStoppedByUser(home, lab.project) &&
+      otherPlace(ctx, home, lab.repo) === null
+    return isMeant ? [{ lab, why }] : []
+  })
+  if (failed.length === 0) return []
+  const code = 'lab_stays_off'
+  let stands
+  try {
+    stands = await standsOf(ctx, engineOf(), home, failed.map(({ lab }) => lab))
+  } catch (error) {
+    return [{ code, message: `Kovo could not check which labs run: ${reasonOf(error)}.` }]
+  }
+  return failed.filter(({ lab }) => stands.get(lab.project)?.kind === 'rests').map(({ lab: { project, repo }, why }) => {
+    markRead(home, labJobOf(project), ctx.now(), end => end.kind === 'finished')
+    const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
+    return { code, message: `Kovo could not bring back the lab of ${repo}, which stays off until it is started with \`${command}\`: ${why}` }
+  })
 }
 
 /** @type {Record<Exclude<Lies, 'apart'>, string>} */
