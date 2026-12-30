@@ -86,7 +86,20 @@ export const factCheckSchema = z.discriminatedUnion('kind', [
 ])
 export type FactCheck = z.infer<typeof factCheckSchema>
 
-const promptSchema = z.strictObject({ system: z.string(), user: z.string() })
+/** One read the check made before this call: the tool call, and the result it was sent. */
+const factCheckReadSchema = z.strictObject({
+  name: z.string(),
+  arguments: z.string(),
+  ok: z.boolean(),
+  result: z.string(),
+})
+export type FactCheckReadRecord = Readonly<z.infer<typeof factCheckReadSchema>>
+/** `reads`: every read so far, oldest first. Left out of a call that follows none, as in every older run. */
+const promptSchema = z.strictObject({
+  system: z.string(),
+  user: z.string(),
+  reads: z.array(factCheckReadSchema).nonempty().optional(),
+})
 export type FactCheckPrompt = Readonly<z.infer<typeof promptSchema>>
 const answerSchema = z.discriminatedUnion('kind', [
   z.strictObject({

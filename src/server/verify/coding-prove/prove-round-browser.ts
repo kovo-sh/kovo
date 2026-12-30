@@ -4,8 +4,9 @@
  * close, the round's own: its fork on a forkable lab, else the live target (`openPageDialOf`). Everything the page
  * touches reads that one dial: its proxy and broker jar (`forRound`), its quiesce lane, its round tap and its guard.
  *
- * On the live target a page answers to the caller's live-write seal. A fork takes any write, since it is discarded with
- * its round, so there the seal has nothing to judge; what a page sends is still noted on an explore fork's lease (a
+ * On the live target a page answers to the caller's own guard (the live-write seal, or the render sweep's read-only
+ * `consult`). A fork takes any write, since it is discarded with its round, so there no guard has anything to judge and a
+ * page that POSTs while it hydrates still renders; what a page sends is still noted on an explore fork's lease (a
  * written fork is never handed to a later round), and a hop of a page whose fork the round left is refused.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -91,7 +92,7 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
     const dial = await openPageDialOf(core, state)
     assertPagePersona(core, state, dial, persona)
     const guarded = (guard: BrowserRequestGuard): BrowserRequestGuard =>
-      dial.kind === 'fork' && guard.kind === 'admitted' ? forkPageGuard(core, state, dial) : guard
+      dial.kind === 'fork' ? forkPageGuard(core, state, dial) : guard
     const universe = hopLoginUniverseOf(dial)
     const runtime = binding.forRound(roundBrowserQuiesceOf(core, state, dial), universe)
     return { dial, universe, runtime, guarded }

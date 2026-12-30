@@ -31,7 +31,7 @@ import {
   spanClaimProbeOf,
   SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,

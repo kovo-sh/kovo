@@ -15,9 +15,12 @@
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import type {
+  TemporalCredentialAblation,
+  TemporalRevocationCausalRequest,
+} from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import { scopeArmIds } from '../replay/kis-causal-temporal.ts'
+import { ablationArmIds, scopeArmIds } from '../replay/kis-causal-temporal.ts'
 import {
   type CausalArming,
   causalMissRejection,
@@ -34,8 +37,30 @@ import {
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type { RoundExecutionResult, RoundState, TemporalSubsetReads } from './prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** The round's own replay and anonymous control, once the host sent the replay again. */
+export interface SupersededReplay {
+  readonly replay: RecordedRoundExchange
+  readonly anonControl: RecordedRoundExchange
+}
+
+/** What the host learned of the credentials a multi-credential replay needed (`prove-temporal-ablation.ts`). */
+export type TemporalRoundAblation =
+  /** Nothing: one credential, a round it cannot isolate, or no credential the replay needed. */
+  | { readonly kind: 'none' }
+  /** The replay needed `subset` alone: a fresh proof can show that part of the login revoked. */
+  | { readonly kind: 'candidate'; readonly subset: TemporalSubsetReads }
+  /** The ablation arms, and the replay (with its anonymous control) that settles in place of `superseded`. */
+  | {
+      readonly kind: 'sent'
+      readonly superseded: SupersededReplay
+      readonly replay: RecordedRoundExchange
+      /** The anonymous control of `replay`'s very request (the round's own, unless the request changed). */
+      readonly anonControl: RecordedRoundExchange
+      readonly credentials: TemporalCredentialAblation<RecordedRoundExchange>
+    }
 
 /** The round's revocation arms (each a distinct recorded exchange of the round). */
 export interface TemporalCausalArms {
@@ -47,6 +72,9 @@ export interface TemporalCausalArms {
   /** G0's own served read of the replayed request before the revoke (`baselineAuthRead`). */
   readonly ownBefore: RecordedRoundExchange
   readonly revocationScope: TemporalRevocationCausalRequest['revocationScope']
+  readonly credentialAblation: TemporalCredentialAblation<string>
+  /** The replay the host sent again as `postRevokeReplay` (`null`: `postRevokeReplay` is the round's only one). */
+  readonly superseded: SupersededReplay | null
 }
 
 /** The round facts a typed-delta producer reads: recorded exchanges, the complete fact ledger, the host delta mints. */
@@ -151,6 +179,35 @@ export function typedDeltaEffectOf(
 }
 
 /**
+ * {@link typedDeltaEffectOf} of a replay the host sent again: both writes are deltas of the one created entity, so the
+ * effect cites a round for each, and neither is a stray write in the other's window.
+ */
+function replayedDeltaEffectOf(
+  round: CausalDeltaEffectRound,
+  probe: RecordedRoundExchange,
+  superseded: SupersededReplay | null,
+  named: ReadonlySet<string>,
+): TypedDeltaEffectArming {
+  if (superseded === null) return typedDeltaEffectOf(round, probe, named)
+  // The first replay may answer with the entity it changed: it never stands for the entity's create.
+  const exchanges = round.exchanges.filter(e => e !== superseded.replay)
+  const again = typedDeltaEffectOf({ ...round, exchanges }, probe, named)
+  if (again.kind !== 'armed') return again
+  const first = typedDeltaEffectOf(round, superseded.replay, named)
+  if (first.kind !== 'armed' || first.effect.create !== again.effect.create) return again
+  const stray = new Set(first.effect.otherWrites)
+  return {
+    kind: 'armed',
+    effect: {
+      ...again.effect,
+      hostMints: [...first.effect.hostMints, ...again.effect.hostMints],
+      rounds: [...first.effect.rounds, ...again.effect.rounds],
+      otherWrites: again.effect.otherWrites.filter(id => stray.has(id)),
+    },
+  }
+}
+
+/**
  * Arms the causal request of a revocation round: a write replay carrying a host delta mint cites its typed-delta effect;
  * every other replay is G0's `read_replay_post_revoke` of `ownBefore`.
  */
@@ -159,12 +216,15 @@ export function buildTemporalRevocationCausalRequest(
   arms: TemporalCausalArms,
 ): TemporalCausalArming {
   const probe = arms.postRevokeReplay
-  const { revocationScope, ...core } = arms
+  const { revocationScope, credentialAblation, superseded, ...core } = arms
   const named = new Set([
     ...Object.values(core).map(a => a.exchangeId),
     ...scopeArmIds(revocationScope),
+    ...ablationArmIds(credentialAblation),
+    // A refusal, like the control that replaced it; the kernel adds it back to the other writes if it was none.
+    ...(superseded === null ? [] : [superseded.anonControl.exchangeId]),
   ])
-  const typed = typedDeltaEffectOf(round, probe, named)
+  const typed = replayedDeltaEffectOf(round, probe, superseded, named)
   if (typed.kind === 'unarmed') return typed
   const effect: TemporalRevocationCausalRequest['effect'] =
     typed.kind === 'armed'
@@ -188,6 +248,7 @@ export function buildTemporalRevocationCausalRequest(
     revocationScope,
     control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
     effect,
+    credentialAblation,
     premises: [],
   }
   return { kind: 'armed', request }
@@ -207,7 +268,8 @@ export function settleTemporalRevocationCausal(
   const round = {
     exchanges: state.exchanges,
     ledger: roundFactExchanges(core, state),
-    deltaMints: state.deltaMints.values(),
+    // Read once per replay (an iterator would be spent after the first).
+    deltaMints: [...state.deltaMints.values()],
   }
   const settled = settleCausalArming(
     core,

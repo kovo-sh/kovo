@@ -142,7 +142,7 @@ describe('the budget ends in the main part', () => {
   })
 
   test('a call of the main part waits for a judging under way, which gives back what it did not need', async t => {
-    const { storage, runId } = await runWith(t, 0.55)
+    const { storage, runId } = await runWith(t, 0.6)
     const account = judgingAccount(storage, runId)
     account.begin(pricesOf(profile()))
     const sizes = [1, 2, 3].map(i => [`c${i}`, CASE_BYTES] as const)

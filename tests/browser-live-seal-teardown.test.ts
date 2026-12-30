@@ -44,7 +44,7 @@ function wedgedPage(): { page: PlaywrightLivePage; reads: string[] } {
 
 function armedLease(signal: AbortSignal): LiveExecAttestation {
   return new LiveExecAttestation({
-    nonces: [NONCE],
+    nonces: () => [NONCE],
     helpers: {
       createHostExecutionAttestor: opts =>
         createHostExecutionAttestor({ ...opts, priorNonces: NO_PRIOR_NONCES, now: Date.now }),

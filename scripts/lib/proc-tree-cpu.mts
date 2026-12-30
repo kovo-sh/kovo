@@ -1,6 +1,7 @@
 /**
  * CPU time of whole process trees, from one `/proc` scan: what the test children of every slot-holding runner on this
- * host actually burn (dynamic-test-slots.mts host pool capacity).
+ * host actually burn (dynamic-test-slots.mts host pool capacity). Also how long one test file's threads waited for a
+ * core (fast-test-stuck-watch.mts).
  *
  * A tree's ticks are utime + stime + cutime + cstime over its live processes: a reaped child's time moves into its
  * parent's cutime / cstime, so the sum only grows while the tree keeps its members. A process whose ancestor was
@@ -10,17 +11,19 @@ import { readdirSync, readFileSync } from 'node:fs'
 
 interface Proc {
   readonly ppid: number
+  readonly pgrp: number
   readonly ticks: number
 }
 
-/** `/proc/<pid>/stat`: `comm` may hold spaces and parens, so fields restart after the LAST `)` (state = 0, ppid = 1). */
+/** `/proc/<pid>/stat`: `comm` may hold spaces and parens, so fields restart after the LAST `)` (state = 0, ppid = 1, pgrp = 2). */
 function parseProc(stat: string): Proc {
   const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
   const ppid = Number(f[1])
+  const pgrp = Number(f[2])
   const ticks = Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14])
-  if (!Number.isInteger(ppid) || !Number.isFinite(ticks))
+  if (!Number.isInteger(ppid) || !Number.isInteger(pgrp) || !Number.isFinite(ticks))
     throw new Error(`unparseable /proc/<pid>/stat: ${JSON.stringify(stat.slice(0, 120))}`)
-  return { ppid, ticks }
+  return { ppid, pgrp, ticks }
 }
 
 function readProcs(): Map<number, Proc> {
@@ -54,4 +57,67 @@ export function procTreeTicks(roots: ReadonlySet<number>): Map<number, number> {
     if (roots.has(at)) out.set(at, (out.get(at) ?? 0) + ticks)
   }
   return out
+}
+
+/** One `/proc` scan and when it was taken (`performance.now()`). */
+interface ProcScan {
+  readonly at: number
+  readonly procs: ReadonlyMap<number, Proc>
+}
+let latest: ProcScan | null = null
+
+/**
+ * Process group `pgid` and every live descendant of a member, whatever group that one leads: a test's own children
+ * mostly run detached (tests/helpers/spawn-async.ts). Read from the latest scan when it is at most `maxAgeMs` old
+ * (watches that poll together share one), else from a new one.
+ */
+export function groupPids(pgid: number, maxAgeMs: number): number[] {
+  const now = performance.now()
+  if (latest === null || now - latest.at > maxAgeMs) latest = { at: now, procs: readProcs() }
+  const { procs } = latest
+  const pids: number[] = []
+  for (const [pid, { ppid, pgrp }] of procs) {
+    let member = pgrp === pgid
+    let at = procs.get(ppid)
+    for (let hops = 0; hops < procs.size && !member && at !== undefined; hops += 1) {
+      member = at.pgrp === pgid
+      at = procs.get(at.ppid)
+    }
+    if (member) pids.push(pid)
+  }
+  return pids
+}
+
+/** `read()`, or null when its process or thread has ended. */
+function unlessGone<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ESRCH') return null
+    throw err
+  }
+}
+
+/**
+ * Per live thread of `pids`: the ns it has spent runnable but waiting for a core (`schedstat`: ns run, ns waited, slices).
+ * Throws where the kernel does not keep these times.
+ */
+export function threadWaits(pids: readonly number[]): Map<number, number> {
+  readFileSync('/proc/self/schedstat') // missing here: the host has none, not a process that ended
+  const waits = new Map<number, number>()
+  let ran = 0
+  for (const pid of pids) {
+    for (const tid of unlessGone(() => readdirSync(`/proc/${pid}/task`)) ?? []) {
+      const stat = unlessGone(() => readFileSync(`/proc/${pid}/task/${tid}/schedstat`, 'utf8'))
+      if (stat === null) continue
+      const [run, wait] = stat.split(' ').map(Number)
+      if (!Number.isFinite(run) || !Number.isFinite(wait))
+        throw new Error(`unparseable schedstat: ${JSON.stringify(stat.slice(0, 120))}`)
+      ran += run
+      waits.set(Number(tid), wait)
+    }
+  }
+  if (waits.size > 0 && ran === 0) throw new Error('schedstat holds no times')
+  return waits
 }

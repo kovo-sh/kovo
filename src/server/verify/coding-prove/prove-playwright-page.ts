@@ -454,7 +454,7 @@ interface RoundUserPagesDeps extends PageIoDeps {
   /** The round's browser: each page opens in the round's universe, on its jar and exchange ledger. */
   readonly browser: RoundBrowser
   readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
-  /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
+  /** The round's `browserExecNonce` plaintexts so far, in mint order: a page arms the latest one at its first `goto`. */
   readonly dialogNonces: () => readonly string[]
   /** An explore round's HAR, wire-index and script-chunk files for each page; a proof round keeps none. */
   readonly capture: LivePageCapture
@@ -557,7 +557,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
           requestGuard: seal.requestGuard,
-          dialogNonces: deps.dialogNonces(),
+          dialogNonces: deps.dialogNonces,
           entry: { kind: 'navigate' },
           jar: 'round',
           emulation,

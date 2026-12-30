@@ -45,7 +45,7 @@ async function openPage(
 ): Promise<void> {
   const attestor = attestorHelper(calls)
   const lease = new LiveExecAttestation({
-    nonces: [nonce],
+    nonces: () => [nonce],
     helpers: attestor.helpers,
     scrub: s => s,
     signal: new AbortController().signal,

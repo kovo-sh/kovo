@@ -37,6 +37,7 @@ import {
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
+import { issuancesBehind } from './authority-gain.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
 import {
   defenseCaseDocOf,
@@ -593,7 +594,17 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      const suspectedGrants = suspectedGrantsOn(witness, settled, input.authority)
+      const issued =
+        thinWire.effect.kind === 'authority_gain'
+          ? issuancesBehind(
+              snapshot,
+              thinWire.effect.causeExchangeId,
+              input.authority.declaredRoute,
+            )
+          : []
+      const suspectedGrants = [
+        ...new Set([...suspectedGrantsOn(witness, settled, input.authority), ...issued]),
+      ]
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },

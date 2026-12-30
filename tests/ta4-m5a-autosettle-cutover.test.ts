@@ -1,7 +1,7 @@
 /**
  * Explore rounds never run `kovo.probe` (`<5s`, `$0`, loopback HTTP, real prove host):
- *   - the shape router reads only a literal `kovo.probe(...)` call, so an aliased probe (`const { probe } = kovo`) routes
- *     to an explore round; the host refuses it there as `sandbox_api_misuse` and its thunk never reaches the wire;
+ *   - the shape router reads only literal proof calls (`kovo.probe(...)`, `kovo.control(...)`), so a script that aliases
+ *     every one of them (`const { control, probe } = kovo`) routes to an explore round; the host refuses it there as `sandbox_api_misuse` and its thunk never reaches the wire;
  *   - the refusal is scoped to explore: the same aliased script still probes in a proof round.
  */
 import assert from 'node:assert/strict'
@@ -44,12 +44,17 @@ async function loopbackHost(t: Pick<TestContext, 'after'>) {
 const CONTROL = `const { owner, outsider } = kovo.users
 await kovo.control(() => owner.fetch('/items/7'))
 `
-const ALIASED = `${CONTROL}const { probe } = kovo
+const ALIASED = `const { owner, outsider } = kovo.users
+const { control, probe } = kovo
+await control(() => owner.fetch('/items/7'))
+await probe(() => outsider.fetch('/items/7'))`
+const ALIASED_PROBE_ONLY = `${CONTROL}const { probe } = kovo
 await probe(() => outsider.fetch('/items/7'))`
 
 const SCRIPTS = {
   'a literal kovo.probe': `${CONTROL}await kovo.probe(() => outsider.fetch('/items/7'))`,
-  'const { probe } = kovo': ALIASED,
+  'const { control, probe } = kovo': ALIASED,
+  'const { probe } = kovo': ALIASED_PROBE_ONLY,
   'const run = kovo.probe': `${CONTROL}const run = kovo.probe
 await run(() => outsider.fetch('/items/7'))`,
 }
@@ -58,6 +63,8 @@ describe('explore-mode kovo.probe fails closed', () => {
   it('the shape router sends an aliased probe to explore (the hole the host closes)', () => {
     assert.equal(classifyUnifiedKovoRun({}, ALIASED), 'explore')
     assert.equal(classifyUnifiedKovoRun({}, SCRIPTS['a literal kovo.probe']), 'prove_inline')
+    // A literal control marks the proof by itself, so the aliased probe beside it is no hole.
+    assert.equal(classifyUnifiedKovoRun({}, ALIASED_PROBE_ONLY), 'prove_inline')
   })
 
   for (const [name, script] of Object.entries(SCRIPTS))

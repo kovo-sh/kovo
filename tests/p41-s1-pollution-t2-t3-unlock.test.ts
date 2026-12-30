@@ -10,15 +10,17 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
-  NO_RUN_AUTHORITY,
-  type RunAuthority,
   authorityFlipReader,
   authorityFlipsOf,
   flipReaching,
+  type AuthorityRow,
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import {
+  NO_RUN_AUTHORITY,
+  type RunAuthority,
   PERSONA_AUTHORITY_CHANGED,
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
-  type AuthorityRow,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   settleWitnessEffect,

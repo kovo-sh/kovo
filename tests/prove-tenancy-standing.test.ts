@@ -59,6 +59,7 @@ const round = (over: Partial<TenancyStandingRound>): TenancyStandingRound => {
     victimCanary: SECRET,
     mutationCanary: null,
     afterRead: undefined,
+    movedCells: [],
     isPeerClaim: false,
     hierarchy: UNATTESTED_TENANT_HIERARCHY,
     ...over,

@@ -96,7 +96,7 @@ function parsePsTable(text: string): PsRow[] {
 
 /**
  * Argv token a warm fast-test driver declares (`fast-test-worker-pool.mts` forks it after the driver's `--test`): the
- * driver is long-lived by design and bounds each file with its own case timeouts, so it is never a hung runner.
+ * driver is long-lived by design and its pool stops a stuck file (fast-test-stuck-watch.mts), so it is never a hung runner.
  */
 export const WARM_TEST_DRIVER_ARGV_MARKER = '--kovo-warm-test-driver'
 

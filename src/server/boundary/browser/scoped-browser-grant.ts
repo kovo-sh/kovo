@@ -77,8 +77,8 @@ export interface ScopedBrowserLivePageOptions {
   readonly entry: LivePageEntry
   /** The jar the page's hops ride: its own `lease` jar, or a proof `round`'s jar + exchange ledger tap. */
   readonly jar: LiveJarBinding
-  /** Host-minted nonces the passive dialog observer watches (`dialog_nonce_seen` diagnostics, never attestation). */
-  readonly dialogNonces: readonly string[]
+  /** The host-minted nonces so far (`LivePageRequest.dialogNonces`): read at the first `goto`, never when the page opens. */
+  readonly dialogNonces: () => readonly string[]
   readonly emulation: LivePageEmulation
   readonly capture: LivePageCapture
 }
@@ -562,7 +562,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           universe: opts.universe,
           quiesceOf: opts.quiesceOf,
           requestGuard: opts.requestGuard,
-          dialogNonces: [...opts.dialogNonces],
+          dialogNonces: opts.dialogNonces,
           onExchange:
             onExchange === undefined
               ? null

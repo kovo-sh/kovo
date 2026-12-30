@@ -593,7 +593,10 @@ async function runCodingSwarmCoordinator(
     },
   })
   board.leads.bindDeclaredVariants(srt.surfaceLedger)
-  const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
+  const untapHops = srt.hopTap.subscribe((hop, sent) => {
+    routeLedger.recordHop(hop)
+    routeLedger.recordSentParams(hop, sent)
+  })
   const failures: unknown[] = []
   const liveness = bindOriginLiveness({
     runId: srt.runId,

@@ -47,6 +47,7 @@ import {
   withRejectFacts,
 } from './prove-reject-facts-types.ts'
 import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
   RoundExecutionResult,
@@ -247,8 +248,10 @@ export function buildBrowserExecCausalRequest(
 
 /**
  * The receipt of a round's browser-execution arms (`none`: the round minted no sink nonce, or the arm sent anything
- * else). The nonce's ONE planting write, beside page reads that render it, is the arm's request; page visits alone are
- * their first page hop, the document. Any second write or script read stays with the causal slot resolver.
+ * else). The nonce's ONE planting write, beside page hops that render it, is the arm's request; page visits alone are
+ * their first page read, the document. A page's own write that carries no nonce (an app POSTing while it hydrates) is
+ * background and names nothing. A second nonce-carrying write, or any script request beside the plant or the visit,
+ * stays with the causal slot resolver.
  */
 export function browserExecArmReceiptOf(
   state: Pick<RoundState, 'browserExecNonces'>,
@@ -256,19 +259,17 @@ export function browserExecArmReceiptOf(
   return (recorded, pageHopIds) => {
     const nonces = new Set(state.browserExecNonces.map(m => m.handle))
     if (nonces.size === 0) return NO_BROWSER_RECEIPT
-    const rest = recorded.filter(
-      e => !pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
-    )
+    const isPlant = (e: RecordedProveExchange): boolean =>
+      !isReplaySafeReadMethod(e.method) && e.usedHandles.some(h => nonces.has(h))
+    const rest = recorded.filter(e => !pageHopIds.has(e.exchangeId) || isPlant(e))
     const [write, ...others] = rest
     if (write === undefined) {
-      const [exchange] = recorded
+      const exchange = recorded.find(e => isReplaySafeReadMethod(e.method))
       return exchange === undefined ? NO_BROWSER_RECEIPT : { kind: 'visit', exchange }
     }
-    const plants =
-      others.length === 0 &&
-      !isReplaySafeReadMethod(write.method) &&
-      write.usedHandles.some(h => nonces.has(h))
-    return plants ? { kind: 'plant', exchange: write } : NO_BROWSER_RECEIPT
+    return others.length === 0 && isPlant(write)
+      ? { kind: 'plant', exchange: write }
+      : NO_BROWSER_RECEIPT
   }
 }
 

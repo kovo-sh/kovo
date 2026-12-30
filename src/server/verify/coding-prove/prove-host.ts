@@ -25,6 +25,7 @@ import { type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { queryRbacPremiseOnHost } from './choreography/families/rbac.choreography.ts'
 import { proveOnOneVaultAtom, withVaultAtomCandidates } from './prove-vault-atom-isolation.ts'
+import { proveOnTemporalSubset } from './prove-temporal-ablation.ts'
 import { freshPeerTenancyProofOf } from './oracles/intra-tenant-rbac/tenant-wide.variant.ts'
 import {
   probeExchangeOf as probeExchange,
@@ -606,7 +607,7 @@ export class CodingProveHost {
       const probe = probeExchange(recorded)
       decisive.probe = probe?.exchangeId ?? null
       decisive.hostGap = hostGap
-      // A lone-credential re-proof that fails leaves round 1's rejection, already reported, as the answer.
+      // A re-proof on part of the login that fails leaves round 1's rejection, already reported, as the answer.
       if (rounds.vaultAtomReads.kind === 'whole_login')
         this.onRejected?.(roundRejection(input, record.round, r, recorded))
       const { onCounter } = this.core
@@ -650,7 +651,8 @@ export class CodingProveHost {
         this.settleProofScript(rawInput, decisive, cancel, { ...rounds, vaultAtomReads })
       const re = fresh
         ? await this.settleProofScript(fresh, decisive, cancel)
-        : await proveOnOneVaultAtom(r1, settledR1, decisive, alone, count)
+        : ((await proveOnOneVaultAtom(r1, settledR1, decisive, alone, count)) ??
+          (await proveOnTemporalSubset(r1, settledR1, decisive, alone, count)))
       if (re === null) return withCleanupWarnings(settledR1, cleanupRows(attempt1))
       return withCleanupWarnings(re, [...cleanupRows(attempt1), ...(re.cleanupWarnings ?? [])])
     }

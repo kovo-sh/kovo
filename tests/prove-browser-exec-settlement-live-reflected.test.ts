@@ -49,7 +49,7 @@ async function reflectedRound(opts: {
   ] as const) {
     const attestor = attestorHelper(calls)
     const lease = new LiveExecAttestation({
-      nonces: [nonce],
+      nonces: () => [nonce],
       helpers: attestor.helpers,
       scrub: t => t,
       signal: new AbortController().signal,

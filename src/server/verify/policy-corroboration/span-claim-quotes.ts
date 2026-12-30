@@ -12,8 +12,8 @@ import {
 
 /** Where a quote may come from. Stated to the check when its report is refused, and it favors no verdict. */
 export const QUOTE_SOURCE_RULE = `\
-copy every opposingQuote verbatim from one place in the CITED SPANS or the PROBE, never from CLAIMS (such as \
-steelmanDefense)`
+copy every opposingQuote verbatim from one place in the CITED SPANS, the PROBE or what a read returned, never from CLAIMS \
+(such as steelmanDefense)`
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)

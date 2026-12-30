@@ -28,12 +28,21 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { isRevocationKind, REVOCATION_KINDS, type RevocationKind } from '../../kernel/index.ts'
+import {
+  isRevocationKind,
+  mapCredentialAblation,
+  REVOCATION_KINDS,
+  type RevocationKind,
+  type TemporalCredentialAblation,
+} from '../../kernel/index.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
+import {
+  settleTemporalRevocationCausal,
+  type TemporalRoundAblation,
+} from './prove-causal-temporal-producer.ts'
 import { temporalRevocationScopeOf } from './temporal-revocation-scope.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
@@ -270,21 +279,23 @@ export function settlesTemporalSameSurface(
   return v8FamilySpecOf(input.oracle)?.canonicalName === FAMILY && input.mode === MODE
 }
 
-/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateCausalProof` (verdict relayed unchanged). */
-export function settleTemporalSameSurface(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state)
-  const reject = (code: string, hint: string): RoundExecutionResult =>
-    rejectedSettlement(pathTemplate, code, hint, FAMILY)
-  const factLog = evidenceFactLog(core.evidence)
-  if (factLog === undefined)
-    return reject(
-      FACT_LOG_UNBOUND,
-      `${MODE} reads credential bindings from the host fact log, which is unbound.`,
-    )
+/** The round's named revocation and its arms, or the host refusal of a round that lacks one. */
+export type TemporalRoundArms =
+  | {
+      readonly kind: 'resolved'
+      readonly revocationKind: RevocationKind
+      readonly arms: Map<TemporalRole, RecordedRoundExchange>
+    }
+  | { readonly kind: 'refused'; readonly code: string; readonly hint: string }
+
+/** Resolves the round's arms from its tags or wire order (module doc). */
+export function temporalRoundArmsOf(
+  state: Pick<RoundState, 'bindings' | 'exchanges'>,
+  input: Pick<ProofScriptInput, 'oracle'>,
+): TemporalRoundArms {
+  const reject = (code: string, hint: string): TemporalRoundArms => ({
+    ...{ kind: 'refused', code, hint },
+  })
   const kind = effectiveProveArgs(state.bindings)['revocationKind']
   if (typeof kind !== 'string' || kind.trim() === '') {
     return reject(
@@ -331,7 +342,54 @@ export function settleTemporalSameSurface(
         '{ observe: () => user.fetch(replayedUrl) }).',
     )
   }
-  adjudicateRoundProbe(state, arms.get('revocationEvent')!, arms.values())
+  return { kind: 'resolved', revocationKind, arms }
+}
+
+const SINGLE_ATOM: TemporalCredentialAblation<never> = Object.freeze({ kind: 'single_atom' })
+
+/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateCausalProof` (verdict relayed unchanged). */
+export function settleTemporalSameSurface(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  ablation: TemporalRoundAblation = { kind: 'none' },
+): RoundExecutionResult {
+  const settled = settleSameSurface(core, state, input, ablation)
+  return !settled.confirmed && ablation.kind === 'candidate'
+    ? { ...settled, temporalSubsetCandidate: ablation.subset }
+    : settled
+}
+
+function settleSameSurface(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  ablation: TemporalRoundAblation,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state)
+  const reject = (code: string, hint: string): RoundExecutionResult =>
+    rejectedSettlement(pathTemplate, code, hint, FAMILY)
+  const factLog = evidenceFactLog(core.evidence)
+  if (factLog === undefined)
+    return reject(
+      FACT_LOG_UNBOUND,
+      `${MODE} reads credential bindings from the host fact log, which is unbound.`,
+    )
+  const round = temporalRoundArmsOf(state, input)
+  if (round.kind === 'refused') return reject(round.code, round.hint)
+  const { revocationKind, arms } = round
+  const slots = [...arms.values()]
+  const sent = ablation.kind === 'sent' ? ablation : null
+  const credentials = sent?.credentials ?? SINGLE_ATOM
+  const ablationArms: RecordedRoundExchange[] = []
+  mapCredentialAblation(credentials, a => ablationArms.push(a))
+  slots.push(...ablationArms)
+  if (sent !== null) {
+    slots.push(sent.replay, sent.anonControl)
+    arms.set('postRevokeReplay', sent.replay)
+    arms.set('anonControl', sent.anonControl)
+  }
+  adjudicateRoundProbe(state, arms.get('revocationEvent')!, slots)
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
   // A revocation addressing a shared persona's attested own principal is `shared`, whatever wire echoed that id earlier.
   const revocation = arms.get('revocationEvent')!
@@ -375,13 +433,18 @@ export function settleTemporalSameSurface(
       anonControl: arm('anonControl'),
       ownBefore: arm('baselineAuthRead'),
       revocationScope: scoped.scope,
+      credentialAblation: mapCredentialAblation(credentials, a => a.exchangeId),
+      superseded: sent?.superseded ?? null,
     },
     replayPath,
     {
       oracle: FAMILY,
       mode: MODE,
-      evidence: { revocationKind, revocationScope: scoped.scope.kind },
-      exchangeIds: [...arms.values()].map(a => a.exchangeId),
+      evidence: {
+        ...{ revocationKind, revocationScope: scoped.scope.kind },
+        credentialAblation: credentials.kind,
+      },
+      exchangeIds: [...new Set([...arms.values(), ...ablationArms])].map(a => a.exchangeId),
     },
   )
 }

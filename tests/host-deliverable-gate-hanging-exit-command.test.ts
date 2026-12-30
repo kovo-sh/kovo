@@ -70,14 +70,15 @@ function brief(exitCommands: unknown[]): string {
   writeFileSync(p, `# Stream: feat\n\n## Deliverable Check\n\n\`\`\`json\n${manifest}\n\`\`\`\n`)
   return p
 }
-function gate(promptFile: string) {
+/** `timeoutMs` shortens the bound for a command that hangs; undefined = the registered bound production runs under. */
+function gate(promptFile: string, timeoutMs: number | undefined) {
   const lines: string[] = []
   const env = {
     ...gitEnv,
     KOVO_POOL_OFF: '1',
     KOVO_TMPDIR: root,
     KOVO_STATE_DIR: join(root, 'state'),
-    [DELIVERABLE_TIMEOUT_ENV]: String(TIMEOUT_MS),
+    [DELIVERABLE_TIMEOUT_ENV]: timeoutMs === undefined ? undefined : String(timeoutMs),
   }
   const verdict = runHostDeliverableGate(
     { stream: 'feat', branch: 'agents/feat', promptFile },
@@ -93,7 +94,7 @@ function gate(promptFile: string) {
 }
 
 test('a never-exiting exit_command fails the host deliverable gate on the timeout instead of hanging', () => {
-  const r = gate(brief([{ id: 'stuck', cmd: HANG }]))
+  const r = gate(brief([{ id: 'stuck', cmd: HANG }]), TIMEOUT_MS)
   assert.equal(r.verdict.ok, false, JSON.stringify(r))
   assert.match(r.verdict.why, new RegExp(`timed out after ${TIMEOUT_MS}ms`))
   // Same budget inside and out: the checker's exit-1 timeout verdict, or the outer kill (no verdict, an infra fault);
@@ -104,9 +105,10 @@ test('a never-exiting exit_command fails the host deliverable gate on the timeou
   )
 })
 
-test('clean twin: a prompt exit_command reading the branch tip still passes under the same bound', () => {
+test('clean twin: a prompt exit_command reading the branch tip still passes under the registered bound', () => {
   const cmd = [NODE, '-e', 'console.log(require("fs").readFileSync("src/b.ts","utf8"))']
-  const r = gate(brief([{ id: 'proof', cmd, must_match_stdout: 'b = 2' }]))
+  // Not the shortened bound: on a busy host the start of the checker and of the command can take longer than that.
+  const r = gate(brief([{ id: 'proof', cmd, must_match_stdout: 'b = 2' }]), undefined)
   assert.deepEqual(r.verdict.ok, true, JSON.stringify(r))
 })
 

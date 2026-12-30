@@ -296,7 +296,7 @@ export async function openIsolatedLivePage(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
   const scrub = (text: string): string => req.scrub(redact(text, secrets))
-  // C-8 live execution witness + script-surface taint ledger, armed with the round's latest `browserExecNonce`.
+  // C-8 live execution witness + script-surface taint ledger, armed at the first `goto` with the latest `browserExecNonce`.
   const witness = new LiveExecAttestation({
     nonces: req.dialogNonces,
     helpers: host.helpers,
@@ -666,7 +666,12 @@ export async function openIsolatedLivePage(
         goto: async (url, options) => {
           const target = g.screenUrl(url)
           navigation = { origin: target.origin, href: target.href }
-          if (root) witness.noteScriptNavigation()
+          if (root) {
+            // C-8: the host binding is installed before the page's first document (never by a script option).
+            await witness.attach(rootPage)
+            signal.throwIfAborted()
+            witness.noteScriptNavigation()
+          }
           return respond(await latch.run(() => page.goto(target.href, options)))
         },
         reload: async options => {
@@ -732,9 +737,6 @@ export async function openIsolatedLivePage(
     rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
-    // C-8: the host binding is installed before the first `goto` (never by a script option).
-    await witness.attach(rootPage)
-    signal.throwIfAborted()
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
       .attach(leaseContext, rootPage)

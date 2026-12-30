@@ -8,8 +8,13 @@ import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 
 /** Fewest random hex chars in a handle (64 bits); a handle grows past it to match its plaintext's byte length. */
 export const MINT_HANDLE_MIN_HEX = 16
+const MINT_HANDLE_STEM = '__KOVO_MINT_'
 /** The fixed `__KOVO_MINT_` + `__` frame around a handle's hex run. */
-export const MINT_HANDLE_FRAME_CHARS = '__KOVO_MINT_'.length + '__'.length
+export const MINT_HANDLE_FRAME_CHARS = MINT_HANDLE_STEM.length + '__'.length
+
+/** `mediaType` with its handles spelled as minted: `new Blob([...], { type })` lowercases its whole type. */
+export const restoreHandleCase = (mediaType: string): string =>
+  mediaType.replaceAll(MINT_HANDLE_STEM.toLowerCase(), MINT_HANDLE_STEM)
 
 // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16,}__/g

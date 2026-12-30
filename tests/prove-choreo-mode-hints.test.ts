@@ -133,7 +133,7 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
     })
   })
 
-  it('loopback: a 2xx write with a formatted slug binds it as the seed: only the mutationCanary is left', async () => {
+  it('loopback: a 2xx write with a formatted slug binds it as the seed: the moved field leaves the policy open', async () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
@@ -145,7 +145,7 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FORMAT_ADVICE)
   })
 })
@@ -174,7 +174,7 @@ describe('c) a read with no private-read custody carries its typed witness', () 
 })
 
 describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
-  it('loopback: mutationCanary on attackerBaseline is a host gap (vulnerable + clean twin both reject)', async () => {
+  it('loopback: mutationCanary on attackerBaseline never binds the probe (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
@@ -192,8 +192,8 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      // The clean twin refuses the probe, and that refusal is named before the mint it lacked.
-      const expected = twin === 'clean' ? 'probe_not_ok_or_empty_data' : 'missing_mutation_canary'
+      // The owner's reads show the vulnerable write moved the body; the clean twin refuses the probe, and says so.
+      const expected = twin === 'clean' ? 'probe_not_ok_or_empty_data' : 'effect_policy_open'
       assert.equal(out.reasonCode, expected, `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /mutation_canary_exchange_mismatch/, twin)
     }

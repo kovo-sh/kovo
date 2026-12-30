@@ -375,7 +375,13 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
     },
     premise: {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-      target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
+      target: {
+        method: 'PATCH',
+        path: '/api/me',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['profile', 'role'],
+      },
       evidence: {
         kind: 'whitebox_declared_restriction',
         site: { file: 'src/members.ts', line: 2 },

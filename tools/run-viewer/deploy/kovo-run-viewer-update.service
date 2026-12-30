@@ -1,5 +1,6 @@
 # Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
-# A user unit, apart from the viewer: it needs the network and its owner's git login, which the viewer itself never sees.
+# A user unit, apart from the viewer: it needs the network and its owner's git login and ssh keys, which the viewer never sees.
+# A worker builds the release; the checkout here needs no packages.
 # It fails when a new release could not be built, did not pass its check or had to be taken back; status.json says why.
 [Unit]
 Description=Build, check and switch to a new release of the Kovo run viewer
@@ -8,7 +9,8 @@ Description=Build, check and switch to a new release of the Kovo run viewer
 Type=oneshot
 WorkingDirectory=@REPO@
 ExecStart="@NODE@" tools/run-viewer/deploy/update-devbox.mts --app "@APP@" --roots "@DEST@" --auth "@AUTH@" \
-  --live "@SERVE_TARGET@" --live-host "@LIVE_HOST@"
+  --live "@SERVE_TARGET@" --live-host "@LIVE_HOST@" \
+  --build-workers "@WORKERS@" --remote-repo "@REMOTE_REPO@"@WORKER_REPO_FLAGS@
 UMask=0077
 NoNewPrivileges=yes
 Nice=10

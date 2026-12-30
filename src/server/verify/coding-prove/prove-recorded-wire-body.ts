@@ -30,7 +30,7 @@ export function proveWireBodyOf(req: ProveWireBody): ProveWireBody | undefined {
   return req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : undefined
 }
 
-/** Map every script-authored text of a wire body (part values / filenames); binary wire bodies are opaque bytes. */
+/** Map every script-authored text of a wire body (each part's name, filename, content type and value, and encoded bytes). */
 export function mapProveWireBodyText(
   body: ProveWireBody,
   fn: (t: string) => string,
@@ -42,6 +42,8 @@ export function mapProveWireBodyText(
   return {
     multipartParts: body.multipartParts.map(p => ({
       ...p,
+      name: fn(p.name),
+      ...(p.contentType !== undefined ? { contentType: fn(p.contentType) } : {}),
       ...(p.value !== undefined ? { value: fn(p.value) } : {}),
       ...(p.contentBase64 !== undefined
         ? { contentBase64: mapEncodedBytes(p.contentBase64, fn) }
@@ -107,7 +109,12 @@ export function proveWireBodyHandleCarrier(body: ProveWireBody): string {
  */
 export const proveWireBodyScanText = (body: ProveWireBody): string =>
   [
-    ...(body.multipartParts ?? []).flatMap(p => [p.name, p.filename ?? '', p.value ?? '']),
+    ...(body.multipartParts ?? []).flatMap(p => [
+      p.name,
+      p.filename ?? '',
+      p.contentType ?? '',
+      p.value ?? '',
+    ]),
     proveWireBodyHandleCarrier(body),
   ].join('\n')
 

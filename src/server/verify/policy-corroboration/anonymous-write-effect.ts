@@ -74,7 +74,7 @@ const isForbidden = (f: KisFact): boolean => foldStatus(f.status).kind === 'forb
 const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
 
 /** The answer flipped from `was` to `is` across the probe, with nothing else to blame and no read that disagrees. */
-function flipped(
+export function flipped(
   { befores, afters, before, after, between, mayBeSeparated }: ReadWindow,
   was: (f: KisFact) => boolean,
   is: (f: KisFact) => boolean,

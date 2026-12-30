@@ -636,6 +636,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   assert.deepEqual(attested.summary.effects, {
     state_delta: 1,
     disclosure: 0,
+    authority_gain: 0,
     stored_sink_execution: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,

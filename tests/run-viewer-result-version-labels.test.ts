@@ -13,12 +13,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { Store } from '../src/server/store.ts'
+import { checkDiskReserve } from '../tools/run-viewer/collect/destination.ts'
 import {
   type ManifestEntry,
   readManifest,
   recordRun,
 } from '../tools/run-viewer/collect/manifest.ts'
-import { checkDiskReserve, sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
 import {
   filterRuns,
