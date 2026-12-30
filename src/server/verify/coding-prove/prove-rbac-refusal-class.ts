@@ -34,6 +34,13 @@ export const RBAC_PROBE_NOT_DENIAL = 'intra_tenant_rbac_rejected' satisfies Reje
 
 const isWrite = (ex: RecordedProveExchange): boolean => !isReplaySafeReadMethod(ex.method)
 
+/**
+ * The broker does not vouch that this hop's persona was signed in (`sessionDoubt`, or a superseded credential
+ * generation): its answer is session loss, never a decision about the actor. Same reading as `sessionExpiredOf`.
+ */
+const sessionUnproven = (ex: RecordedProveExchange): boolean =>
+  ex.sessionDoubt === true || ex.evidenceInvalid !== undefined
+
 /** A login bounce (`302` / `303` into the auth sink): the session is gone, never an authz verdict on this actor. */
 export function isLoginBounce(ex: RecordedProveExchange): boolean {
   const { origin, method, status, pathAndQuery, responseHeaders } = ex
@@ -48,9 +55,11 @@ export function isLoginBounce(ex: RecordedProveExchange): boolean {
 /**
  * A denial class the kernel's premise can judge (`resource-scoped-rbac.ts` `denied`): a wire `403`, a hidden-resource
  * read (`404` / `410`), a login bounce, or a clean typed GraphQL / tRPC `forbidden` envelope. Nomination only: the
- * kernel still demands the owner-live bracket and session parity behind every class but the `403`.
+ * kernel still demands the owner-live bracket and session parity behind every class but the `403`. A hop whose session
+ * the broker does not vouch for denies nobody, whatever its status.
  */
 export function isJudgeableDenial(ex: RecordedProveExchange): boolean {
+  if (sessionUnproven(ex)) return false
   if (ex.status === HTTP_FORBIDDEN) return true
   const { origin, method, status, pathAndQuery, requestHeaders, requestBody, responseHeaders } = ex
   if (isHttp2xx(status))
@@ -164,13 +173,14 @@ const operationServed = (
  * non-ok probe under one code (tenancy). A `403`, a hidden object (`404` / `410`, writes included) on an operation the
  * round saw served, and a `401` whose credential is served a later read are decisions. A `404` / `410` on an operation
  * nobody was served is none: the object or the route may simply not exist. Neither is any other `4xx` / `5xx`, nor a
- * login bounce (the session is gone). Any other `2xx` / `3xx` answer is left to the kernel's own reading of it.
+ * login bounce or a hop whose session the broker does not vouch for (the session is gone). Any other `2xx` / `3xx`
+ * answer is left to the kernel's own reading of it.
  */
 export function accessDecisionOf(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
 ): ProofDecisiveProbe['accessDecision'] {
-  if (isLoginBounce(probe)) return 'unobserved'
+  if (sessionUnproven(probe) || isLoginBounce(probe)) return 'unobserved'
   const { status } = probe
   const observed =
     (status >= 200 && status < 400) ||
@@ -190,6 +200,7 @@ export function accessDecisionOf(
 export function isTenantWideDenial(round: TenantWideRefusalRound): boolean {
   const { probe, privControl, exchanges, mutationMarker } = round
   if (
+    sessionUnproven(probe) ||
     !privControl ||
     privControl.credentialFingerprint === null ||
     privControl.actorPersona === probe.actorPersona ||

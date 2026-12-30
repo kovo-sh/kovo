@@ -45,6 +45,11 @@ import {
   dispatchPreparedExchange,
   prepareExchange,
 } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import {
+  accessDecisionOf,
+  isTenantWideDenial,
+  rbacRefusalOf,
+} from '../src/server/verify/coding-prove/prove-rbac-refusal-class.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
@@ -515,10 +520,10 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.equal(carries().at(-1), 'carried')
   })
 
-  it('the round record of a doubted refusal keeps the doubt', async t => {
+  /** A prove round of `alice` on one fork, through the real seam and broker; `record` returns the round's own record. */
+  async function openForkRound(t: TestContext, sessions: readonly string[]) {
     const live = await startSoft(t, [ALICE])
-    const fork = await startSoft(t, [])
-    Object.assign(fork.state, { bounceTo: '/login', refusal: 403 })
+    const fork = await startSoft(t, sessions)
     const rt = await createSeamScanRuntime({
       target: live.origin,
       personas: {
@@ -559,11 +564,51 @@ describe('a clone that lost the session and answers signed-out pages', () => {
         state,
         await prepareExchange(core, state, 'alice', request, false),
       )
-    const write = await record({ url: '/settings', method: 'POST', json: {} })
-    assert.deepEqual([write.status, write.sessionDoubt], [302, undefined])
-    const denied = await record({ url: '/api/items' })
-    assert.deepEqual([denied.status, denied.sessionDoubt], [403, true])
-    assert.deepEqual(live.seen, [], 'the live target was sent nothing')
+    return { live, fork, record }
+  }
+
+  type RoundRecord = Awaited<ReturnType<Awaited<ReturnType<typeof openForkRound>>['record']>>
+
+  /** How the round settles `refused` beside a same-tenant privileged control that opened the operation. */
+  const settledAs = (refused: RoundRecord) => {
+    const privControl = { ...refused, exchangeId: 'ex-lead', actorPersona: 'lead', status: 200 }
+    // The same credential is served a later page: alone, that would make a `401` a decision.
+    const later = { ...refused, exchangeId: 'ex-later', seq: refused.seq + 1, status: 200 }
+    const page = { ...later, path: '/about', pathAndQuery: '/about' }
+    const exchanges = [refused, privControl, page]
+    return {
+      access: accessDecisionOf(refused, exchanges),
+      refusal: rbacRefusalOf(refused, privControl, 'any').kind,
+      tenantWide: isTenantWideDenial({
+        ...{ probe: refused, privControl, exchanges, mutationMarker: undefined },
+      }),
+    }
+  }
+
+  for (const refusal of [403, 401] as const)
+    it(`clean twin: the round keeps the doubt of a ${refusal}, and settles it as no denial`, async t => {
+      const { live, fork, record } = await openForkRound(t, [])
+      Object.assign(fork.state, { bounceTo: '/login', refusal })
+      const write = await record({ url: '/settings', method: 'POST', json: {} })
+      assert.deepEqual([write.status, write.sessionDoubt], [302, undefined])
+      const denied = await record({ url: '/api/items' })
+      assert.deepEqual([denied.status, denied.sessionDoubt], [refusal, true])
+      assert.deepEqual(settledAs(denied), {
+        ...{ access: 'unobserved', refusal: 'not_denial', tenantWide: false },
+      })
+      assert.deepEqual(live.seen, [], 'the live target was sent nothing')
+    })
+
+  it('TP twin: a 403 after a redirected write settles as the denial once a page proved the session', async t => {
+    const { fork, record } = await openForkRound(t, [ALICE])
+    Object.assign(fork.state, { savedTo: '/', refusal: 403 })
+    assert.equal((await record({ url: '/save', method: 'POST', json: {} })).status, 302)
+    assert.equal((await record({ url: '/api/items' })).status, 200)
+    const denied = await record({ url: '/admin' })
+    assert.deepEqual([denied.status, denied.sessionDoubt], [403, undefined])
+    assert.deepEqual(settledAs(denied), {
+      ...{ access: 'observed', refusal: 'denial', tenantWide: true },
+    })
   })
 
   for (const login of ['replayable', 'static'] as const)
