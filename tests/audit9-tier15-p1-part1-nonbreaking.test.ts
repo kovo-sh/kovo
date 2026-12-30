@@ -235,7 +235,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 
-test('F15: a verdict beside any other tool call never settles; its admission still stands', async t => {
+test('F15: a verdict beside any other tool call never settles and admits nothing; a sole admission stands', async t => {
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const [a, b, c] = DEFENSE_ATTORNEY_LABELS
@@ -265,9 +265,16 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
     invocation: { kind: 'submitted', args: conviction },
   })
 
-  const admitting = open()
+  const drafted = open()
   const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
-  admitting.submit(2, JSON.stringify(admission))
+  drafted.submit(2, JSON.stringify(admission))
+  assert.deepEqual(drafted.submit(1, valid), {
+    kind: 'accepted',
+    invocation: { kind: 'submitted', args: conviction },
+  })
+
+  const admitting = open()
+  admitting.submit(1, JSON.stringify(admission))
   const flipped = admitting.submit(1, valid)
   assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
   assert.match(flipped.invocation.detail, /^sticky_contradiction: /)

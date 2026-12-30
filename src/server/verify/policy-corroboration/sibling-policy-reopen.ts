@@ -15,11 +15,13 @@
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
- *     One that convicts again with an unreadable span-claim check likewise leaves a checked first conviction standing.
+ *     A checked first conviction yields only to an acquittal or to a contradicted second conviction (`SecondAnswer`); one
+ *     that ends undecided (evidence it lacks, a span that does not resolve, an unreadable check) leaves it standing.
  *
  * Only a `SettledTier2Outcome` can be recorded or sealed (`acquittal-cache.ts`, `attorney-runner.ts`); a
  * `WaveOneReviewOutcome` is another type, so doing either too early does not compile. Pure: no I/O, clock or draw.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type {
   CommittedSpanCoord,
@@ -27,7 +29,7 @@ import type {
   WithholdsPriorJudgment,
 } from './blindness.ts'
 import { namesSameResource } from './denial-object-binding.ts'
-import type { DefenseAttorneyReply } from './reviewer-reply.ts'
+import type { DefenseAttorneyReply, ReplyGapReason } from './reviewer-reply.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import type { Tier2Assessment } from './verdict.ts'
 
@@ -50,7 +52,7 @@ export interface WaveOneReviewOutcome {
 export interface SettledTier2Outcome {
   readonly kind: 'settled'
   readonly review: AssessedReview
-  /** Whether its reviewers were shown all there was to read; `unanswered`: the second review gave no answer. */
+  /** `covered`: it rests on a review shown all there was to read; `unanswered`: the second review decided nothing. */
   readonly siblingSpans: 'covered' | 'unanswered'
 }
 
@@ -146,25 +148,85 @@ export function settleWaveOne(
     : { kind: 'settled', review, siblingSpans: 'covered' }
 }
 
-/**
- * Whether a second review settles nothing about a first one: its reviewer gave no usable answer, or it convicted again and
- * no report of its span-claim check could be read. The last leaves a conviction whose own check read consistent as it was;
- * a first acquittal it disputes is not kept.
- */
-const answeredNothing = (first: AssessedReview, second: AssessedReview): boolean =>
-  second.reply === null ||
-  (first.verdict.tier === 'judged' &&
-    second.verdict.tier === 'abstain' &&
-    second.verdict.reason === 'span_claim_decode_failed')
+/** What a second review says of the case, whatever the first one concluded. */
+export type SecondAnswer =
+  | { readonly kind: 'acquitted' }
+  | { readonly kind: 'convicted' }
+  /** It convicted on claims that its own facts, the span-claim check or the host's evidence do not bear out. */
+  | { readonly kind: 'contradicted' }
+  /** It decided nothing; `no_reply`: it gave no usable answer at all. */
+  | { readonly kind: 'undecided'; readonly reason: ReplyGapReason | 'no_reply' }
 
-/** Settle a reopened case: its second review, unless that one answered nothing (`null`: the host could not finish it). */
-export const settleWaveTwo = (
+/** Classify a second review (`null`: the host could not finish it). A new abstain reason does not compile until placed. */
+export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
+  if (second === null || second.reply === null) return { kind: 'undecided', reason: 'no_reply' }
+  const { verdict } = second
+  if (verdict.tier === 'judged') return { kind: 'convicted' }
+  const { reason } = verdict
+  switch (reason) {
+    case 'label_intentionally_open':
+      return { kind: 'acquitted' }
+    case 'attorney_failed':
+    case 'malformed_reply':
+      return { kind: 'undecided', reason: 'no_reply' }
+    case 'acquittal_conflict_unaddressed':
+    case 'acquittal_uncited':
+    case 'label_insufficient_evidence':
+    case 'empty_steelman':
+    case 'no_citation':
+    case 'span_unverified':
+      return { kind: 'undecided', reason }
+    case 'blank_argument':
+      return { kind: 'undecided', reason: 'empty_steelman' }
+    // No restriction line resolved, or no report on the cited lines could be read: they verify nothing either way.
+    case 'no_restriction_span':
+    case 'span_claim_decode_failed':
+      return { kind: 'undecided', reason: 'span_unverified' }
+    case 'fact_rejected':
+    case 'span_claim_mismatch':
+    case 'span_claim_not_established':
+    case 'actor_owns_record':
+    case 'effect_served_only':
+    case 'probe_unrecorded':
+    case 'probe_not_served':
+    case 'intervening_state_pollution':
+    case 'anonymous_public_object':
+    case 'own_object_disclosed':
+    case 'wire_read_lacks_counterparty_data':
+    case 'db_sensor_confirmed_noop':
+      return { kind: 'contradicted' }
+    default:
+      return assertNever(reason, 'AbstainReason')
+  }
+}
+
+/**
+ * Settle a reopened case on its second review, unless that one leaves the first standing: an undecided one never displaces a
+ * conviction, and one without a reply displaces nothing. An acquittal that a reply no longer supports is not kept.
+ */
+export function settleWaveTwo(
   { review: first }: WaveOneReviewOutcome,
   second: AssessedReview | null,
-): SettledTier2Outcome =>
-  second === null || answeredNothing(first, second)
-    ? { kind: 'settled', review: first, siblingSpans: 'unanswered' }
-    : { kind: 'settled', review: second, siblingSpans: 'covered' }
+): SettledTier2Outcome {
+  const kept: SettledTier2Outcome = { kind: 'settled', review: first, siblingSpans: 'unanswered' }
+  if (second === null) return kept
+  const replaced: SettledTier2Outcome = {
+    kind: 'settled',
+    review: second,
+    siblingSpans: 'covered',
+  }
+  const answer = secondAnswerOf(second)
+  switch (answer.kind) {
+    case 'acquitted':
+    case 'convicted':
+    case 'contradicted':
+      return replaced
+    case 'undecided':
+      return first.verdict.tier === 'judged' || answer.reason === 'no_reply' ? kept : replaced
+    default:
+      return assertNever(answer, 'SecondAnswer')
+  }
+}
 
 /** The operation one case reviews. */
 interface ReviewedOperation {
