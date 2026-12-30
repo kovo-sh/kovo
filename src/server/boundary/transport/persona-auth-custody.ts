@@ -72,7 +72,6 @@ import {
 import { quarantineSuspect } from './persona-death-blame.ts'
 import {
   type CarriedLivenessTemplate,
-  carrierOf,
   corroborateDeath,
   livenessOf,
   promoteLiveness,
@@ -94,6 +93,7 @@ import {
 } from './persona-custody-host.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
+import { admitOkGet } from './persona-ok-gets.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -156,7 +156,7 @@ export class PersonaAuthCustody {
   private readonly lastRemintAt = new Map<string, number>()
   /** `livenessKey` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
   readonly okGets = new Map<string, CarriedLivenessTemplate>()
-  /** `livenessKey` of liveness templates a promotion superseded (never death-corroboration witnesses). */
+  /** `livenessKey` of liveness templates proven public (never witnesses); a merely superseded one stays eligible. */
   private readonly demotedLiveness = new Set<string>()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
@@ -356,7 +356,7 @@ export class PersonaAuthCustody {
     const isGet = x.method.toUpperCase() === 'GET'
     const knownOk = this.okGets.get(livenessKey(pk, x))
     if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
-      promoteLiveness({ liveness: this.liveness, demotedLiveness: this.demotedLiveness }, x, host)
+      promoteLiveness(this.liveness, x, host)
     const liveness = await this.gatedLiveness(x, host)
     if (!liveness)
       return ownVerdict === 'dead'
@@ -590,8 +590,16 @@ export class PersonaAuthCustody {
 
   /** Whether another known-good GET confirms the dead liveness verdict (`persona-death-corroboration.ts`). */
   private corroborateDeath(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost) {
-    const { okGets, demotedLiveness, lastAliveProbeAt, gate, attribution } = this
-    const stores = { okGets, demotedLiveness, lastAliveProbeAt, gate, attribution }
+    const {
+      liveness: templates,
+      okGets,
+      demotedLiveness,
+      lastAliveProbeAt,
+      gate,
+      attribution,
+    } = this
+    const witnesses = { okGets, demotedLiveness, lastAliveProbeAt, gate, attribution }
+    const stores = { liveness: templates, ...witnesses }
     return corroborateDeath(stores, x, liveness, host)
   }
 
@@ -606,20 +614,15 @@ export class PersonaAuthCustody {
     return settleUnattributedRedirect(this, x, signal, host)
   }
 
-  /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */
+  /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's budget (shared fairly between routes) with telemetry. */
   private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
-    const key = livenessKey(x.personaKey, x)
-    if (this.okGets.has(key)) return
-    if (this.okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) {
-      this.okGetsOmitted += 1
-      host.event(
-        'broker.persona_liveness_candidates_truncated',
-        'Persona liveness-template candidate budget reached.',
-        { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.okGetsOmitted },
-      )
-      return
-    }
-    this.okGets.set(key, { ...livenessOf(x), carrier: carrierOf(x) })
+    if (admitOkGet(this.okGets, x)) return
+    this.okGetsOmitted += 1
+    host.event(
+      'broker.persona_liveness_candidates_truncated',
+      'Persona liveness-template candidate budget reached.',
+      { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.okGetsOmitted },
+    )
   }
 
   private async remint(

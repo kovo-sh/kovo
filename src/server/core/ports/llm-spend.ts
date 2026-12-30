@@ -39,9 +39,9 @@ export interface LlmCallRates {
 
 /** What the run knows of the prices OpenRouter lists, shared by all its calls. */
 export interface LlmPriceList {
-  /** The dearest rates of the last look-up that worked, per model. */
+  /** The dearest rates of the last look-up that worked, per model and the `only`/`ignore` routing it was asked for. */
   readonly known: Map<string, LlmCallRates>
-  /** The look-up under way, per model. One that failed is not kept: a later call asks again. */
+  /** The look-up under way, under the same key. One that failed is not kept: a later call asks again. */
   readonly asking: Map<string, Promise<LlmCallRates | null>>
   /** Leaves a trace on the run. `why` is an HTTP status or an error class, never a message. */
   lookupFailed(model: string, why: string): void

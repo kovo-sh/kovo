@@ -208,10 +208,10 @@ export async function startStack(ctx, flags) {
 
 /**
  * Start the restore of the labs `kovo down` stopped, each in its background job.
- * @returns {Promise<string[]>} their app folders
+ * @returns {Promise<{ starting: string[], off: { repo: string, reason: string }[] }>} their app folders, and those of labs that stay off
  */
 async function bringLabsBack(ctx, home, overrides) {
-  if (labsToBringBack(home).length === 0) return []
+  if (labsToBringBack(home).length === 0) return { starting: [], off: [] }
   // Loaded here only: the setup jobs are built on this module.
   const { jobDeps, startStoppedLabs } = await import('./setup-jobs.mjs')
   return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
@@ -257,7 +257,8 @@ export async function cmdUp(ctx, flags, overrides = {}) {
       if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
     }
   }
-  const labs = await bringLabsBack(ctx, summary.dir, overrides.setup)
+  const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
+  summary.warnings.push(...off.map(({ reason }) => ({ code: 'lab_led_elsewhere', message: reason })))
   const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
   if (flags.json) return emitAgentEnvelope(upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
   emitUp(ctx, result)
@@ -292,6 +293,7 @@ function emitUp(ctx, summary) {
     ctx.out('  Sign in    : run `kovo login` once the stack is healthy')
   }
   for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
+  for (const { code, message } of summary.warnings) if (code === 'lab_led_elsewhere') ctx.out(`  Lab        : ${message}`)
   ctx.out(`  Stack dir  : ${summary.dir}`)
   ctx.out('')
 }

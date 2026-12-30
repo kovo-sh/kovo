@@ -381,6 +381,27 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     await dropOpaqueS0(io, r.runId, s0.held)
   })
 
+  test("a running container sharing the sibling's volumes blocks the freeze only when it can write", async t => {
+    const r = await rig(t)
+    const sibling = await r.sibling()
+    /** A sleeper shaped as the SQLite helper is, over `sibling`'s volumes in `mode`. */
+    const sharing = async (mode: '' | ':ro') => {
+      const run = ['run', '--detach', '--rm', ...HARDENED, '--network', 'none', '--read-only']
+      const from = ['--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
+      const id = await raw([...run, ...from, IMAGE, 'sleep', '300'])
+      return { [Symbol.asyncDispose]: async () => void (await raw(['rm', '--force', id.trim()])) }
+    }
+    {
+      await using _writer = await sharing('')
+      const outcome = await freezeOpaqueSiblings(r.io(), r.input([sibling.id]))
+      await assertRefused(r, outcome, 'sibling_volume_writer_unquiesced', sibling.id)
+    }
+    await using _reader = await sharing(':ro')
+    const io = r.io()
+    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([sibling.id])))
+    await dropOpaqueS0(io, r.runId, s0.held)
+  })
+
   test('a read-only host file and directory are frozen, and mounted read-only on the clones', async t => {
     const r = await rig(t)
     const [entry, canary] = [join(r.stateDir, 'entry.sh'), join(r.stateDir, 'canary')]

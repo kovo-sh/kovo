@@ -6,12 +6,22 @@
  *       and a sibling fork of the same `S_0` signs in before its first hop; the live store is asked for nothing;
  *   (2) a deny list held in RAM: a token revoked on the live target works again on a fresh fork. That is the fork's
  *       missing RAM and no flaw: a proof revokes and replays on one fork, so the clean twin stays `confirmed: false`,
- *       while the twin that ignores its deny list confirms the same way.
+ *       while the twin that ignores its deny list confirms the same way;
+ *   (3) sessions a clone lacks while its app answers everybody `200`: one comparison with the signed-out answer finds the
+ *       loss. A login persona signs in on the fork; a static one's answers are tagged as no evidence, and the agents are
+ *       told. A clone that holds the session is asked for no login.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  ForkLoginLatches,
+  type ForkCarryKey,
+} from '../src/server/boundary/auth/fork-session-contracts.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/persona-auth-notes.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { ForkNeed, ForkServing } from '../src/server/core/ports/fork-entropy.ts'
 import {
   sealForkIsolationAttestation,
@@ -27,7 +37,7 @@ import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { mintedLogin } from './helpers/isolated-mint.ts'
+import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -159,6 +169,271 @@ describe('sessions held only in the RAM of a sibling', () => {
     assert.deepEqual(sibling.linesOf(), ['POST /login 200', 'GET /api/me 200'])
     assert.deepEqual(live.seen, [], 'the live target was sent nothing')
     assert.deepEqual([...live.kv], [ALICE], 'the live session is as it was')
+  })
+})
+
+describe('a clone that lost the session and answers signed-out pages', () => {
+  const RUN = 'run-fork-carry'
+  const PAGE = 'GET /home 200'
+
+  /** `app-a`: `/home` greets the account or offers a sign-in, both `200`; `/api/items` needs a session. */
+  async function startSoft(t: TestContext, sessions: readonly string[]) {
+    const held = new Set(sessions)
+    const seen: string[] = []
+    const state = { loginDown: false }
+    const { origin } = await listenDisposable(t, (req, res) => {
+      req.resume()
+      req.on('end', () => {
+        const signedIn = held.has(req.headers.authorization?.replace('Bearer ', '') ?? '')
+        const line = `${req.method} ${req.url}`
+        const answer = (): [number, unknown] => {
+          if (line === 'POST /login') {
+            if (state.loginDown) return [503, { error: 'unavailable' }]
+            const token = `signed.alice.login${held.size + 1}`
+            held.add(token)
+            return [200, { token }]
+          }
+          if (line === 'POST /logout') {
+            held.clear()
+            return [200, { ok: true }]
+          }
+          if (req.url === '/home') return [200, signedIn ? PROFILE : { welcome: 'visitor' }]
+          if (req.url === '/about') return [200, { about: 'app-a' }]
+          if (!signedIn) return [401, { error: 'unauthorized' }]
+          return req.url === '/admin' ? [401, { error: 'unauthorized' }] : [200, { items: [] }]
+        }
+        const [status, body] = answer()
+        seen.push(`${line} ${status}`)
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      })
+    })
+    return { origin, seen, state }
+  }
+
+  async function openRun(
+    t: TestContext,
+    persona: {
+      readonly login: 'replayable' | 'static'
+      readonly verifyPath?: string
+      readonly secret?: string
+    },
+  ) {
+    const secret = persona.secret ?? ALICE
+    const live = await startSoft(t, [secret])
+    const alice = {
+      ...{ id: 'persona-alice', handle: 'alice', roleLabel: 'member:tenant-a' },
+      ...{ originAllowlist: [live.origin], authKind: 'login', headerName: 'Authorization' },
+      ...{ secret, canaryMarkers: [] },
+      session: { headerType: 'bearer', value: secret, adapterUsed: 'static' },
+      ...(persona.verifyPath ? { loginConfig: { verifyPath: persona.verifyPath } } : {}),
+    } as unknown as ResolvedPersona
+    const grant: Grant = {
+      ...{ origin: live.origin, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1_000 },
+      personas: new Map([['alice', alice]]),
+      canRead: origin => origin === live.origin,
+      audit: () => undefined,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    }
+    const events: { kind: string; detail: unknown }[] = []
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      storage: {
+        insertSecondOrderCanary: () => assert.fail('no canary'),
+        event: (_run, kind, _message, detail) => void events.push({ kind, detail }),
+      },
+      mintIsolatedSession: async ({ universe }) => {
+        if (persona.login === 'static') return STATIC_CREDENTIAL
+        assert.equal(universe.kind, 'fork')
+        if (universe.kind !== 'fork') return STATIC_CREDENTIAL
+        const res = await fetch(`${universe.dial.loopbackOrigin}/login`, { method: 'POST' })
+        if (!res.ok) throw new Error(`login answered ${res.status}`)
+        return mintedLogin({ headers: { Authorization: `Bearer ${(await res.json()).token}` } })
+      },
+    })
+    const alerts: string[] = []
+    const board = new SwarmBoard(() => {})
+    const post = board.postSystemAlert.bind(board)
+    board.postSystemAlert = (author, text) => {
+      alerts.push(text)
+      return post(author, text)
+    }
+    const notes = bindPersonaAuthNotes({ runId: RUN } as MinimalSwarmRuntime, board, () => {})
+    t.after(async () => {
+      notes.unbind()
+      broker.disposeRun(RUN)
+      await broker.closeTransport()
+    })
+    const send = (
+      forkId: string,
+      { origin }: { readonly origin: string },
+      pathAndQuery = '/home',
+      extras: Partial<Omit<BrokerHttpRequest, 'egress'>> = {},
+    ) =>
+      broker.executeHttp(
+        {
+          ...{ origin: live.origin, method: 'GET', pathAndQuery, persona: 'alice' },
+          ...{ runId: RUN, assignmentId: 'a1', session: 'jar-r1' },
+          ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+          forkDial: {
+            ...{ forkId, templateId: null, loopbackOrigin: origin },
+            ...{ canonicalOrigin: live.origin, s0Epoch: 's0-a' },
+          },
+          ...extras,
+        },
+        grant,
+        AbortSignal.timeout(4_000),
+      )
+    const carries = () =>
+      events
+        .filter(e => e.kind === 'broker.fork_session.carry_settled')
+        .map(({ detail }) => {
+          const { status, reason } = detail as { status: string; reason: string | null }
+          return reason === null ? status : `${status}:${reason}`
+        })
+    return { live, send, carries, alerts }
+  }
+
+  it('lost, replayable login: signs in on the fork alone, and a sibling signs in first', async t => {
+    const { live, send, carries, alerts } = await openRun(t, {
+      ...{ login: 'replayable', verifyPath: '/home' },
+    })
+    const [fork, sibling] = [await startSoft(t, []), await startSoft(t, [])]
+    for (let hop = 0; hop < 2; hop += 1) {
+      const read = await send('fork-1', fork)
+      assert.deepEqual(JSON.parse(read.body), PROFILE)
+      assert.equal(read.forkSession?.kind, 'fork_local_login')
+      assert.equal(read.evidenceInvalid, undefined)
+    }
+    // The hop, its page signed out, one login, then the hop again and the next one.
+    assert.deepEqual(fork.seen, [PAGE, PAGE, 'POST /login 200', PAGE, PAGE])
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, ['POST /login 200', PAGE])
+    assert.deepEqual(carries(), ['lost:signed_out_differential'])
+    assert.deepEqual(alerts, [], 'a session the host replaced is no news')
+    assert.deepEqual(live.seen, [], 'the live target was sent nothing')
+  })
+
+  it('lost, static persona: every fork answer is tagged and the agents are told once', async t => {
+    const { live, send, carries, alerts } = await openRun(t, {
+      ...{ login: 'static', verifyPath: '/home' },
+    })
+    const fork = await startSoft(t, [])
+    const paths = ['/home', '/about', '/api/items'] as const
+    for (const path of paths)
+      assert.equal((await send('fork-1', fork, path)).evidenceInvalid, 'stale_generation', path)
+    const written = await send('fork-1', fork, '/home', { method: 'POST', body: 'x=1' })
+    assert.equal(written.evidenceInvalid, 'stale_generation')
+    assert.deepEqual(carries(), [
+      'lost:signed_out_differential',
+      'lost:unisolatable_static_persona',
+    ])
+    assert.equal(alerts.length, 1, alerts.join('\n'))
+    assert.match(alerts[0]!, /persona=alice status=lost reason=unisolatable_static_persona/)
+    assert.deepEqual(live.seen, [])
+  })
+
+  it('lost, no sign-in page known: a refusal nobody else is spared voids a static persona', async t => {
+    const { send, carries, alerts } = await openRun(t, { login: 'static' })
+    const denied = await send('fork-1', await startSoft(t, []), '/api/items')
+    assert.deepEqual([denied.status, denied.evidenceInvalid], [401, 'stale_generation'])
+    assert.deepEqual(carries(), ['lost:unisolatable_static_persona'])
+    assert.equal(alerts.length, 1)
+  })
+
+  it('lost, login down: tagged as a failed fork login', async t => {
+    const { send, carries, alerts } = await openRun(t, {
+      ...{ login: 'replayable', verifyPath: '/home' },
+    })
+    const fork = await startSoft(t, [])
+    fork.state.loginDown = true
+    assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+    assert.deepEqual(carries(), ['lost:signed_out_differential', 'lost:fork_login_failed'])
+    assert.match(alerts.join(), /reason=fork_login_failed/)
+  })
+
+  it('TP twin: a session its own fork ended is no lost one, and the next fork still decides', async t => {
+    const { send, carries, alerts } = await openRun(t, { login: 'static', verifyPath: '/home' })
+    const fork = await startSoft(t, [ALICE])
+    await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+    const revoked = await send('fork-1', fork, '/api/items')
+    assert.deepEqual([revoked.status, revoked.evidenceInvalid], [401, undefined])
+    assert.deepEqual([carries(), alerts], [['undecided'], []])
+    await send('fork-2', await startSoft(t, [ALICE]))
+    assert.deepEqual(carries(), ['undecided', 'carried'])
+  })
+
+  for (const login of ['replayable', 'static'] as const)
+    it(`carried (${login}): compared once, no login, and every answer stays evidence`, async t => {
+      const { live, send, carries, alerts } = await openRun(t, { login, verifyPath: '/home' })
+      const fork = await startSoft(t, [ALICE])
+      for (const path of ['/home', '/api/items', '/about']) {
+        const read = await send('fork-1', fork, path)
+        assert.deepEqual([read.status, read.evidenceInvalid], [200, undefined], path)
+        assert.equal(read.forkSession?.kind, 's0_immutable_vault')
+      }
+      assert.deepEqual(carries(), ['carried'])
+      assert.ok(!fork.seen.includes('POST /login 200'))
+      assert.deepEqual([live.seen, alerts], [[], []])
+    })
+
+  it('TP twin: a refusal of a static persona whose session the fork holds stays evidence', async t => {
+    const { send, carries } = await openRun(t, { login: 'static' })
+    const fork = await startSoft(t, [ALICE])
+    await send('fork-1', fork, '/home')
+    const denied = await send('fork-1', fork, '/admin')
+    assert.deepEqual([denied.status, denied.evidenceInvalid], [401, undefined])
+    assert.deepEqual(carries(), ['undecided', 'carried'], 'the page visited before proves it')
+  })
+
+  it('TP twin: a page that proves the session overturns a loss read off one refusal', async t => {
+    const { send, carries, alerts } = await openRun(t, { login: 'static' })
+    const fork = await startSoft(t, [ALICE])
+    assert.equal((await send('fork-1', fork, '/admin')).evidenceInvalid, 'stale_generation')
+    assert.equal((await send('fork-1', fork, '/home')).evidenceInvalid, undefined)
+    assert.equal((await send('fork-1', fork, '/admin')).evidenceInvalid, undefined)
+    assert.deepEqual(carries(), ['lost:unisolatable_static_persona', 'carried'])
+    assert.match(alerts.at(-1)!, /status=carried/)
+  })
+
+  for (const [name, probe] of [
+    ['mutated', { authMutation: { kind: 'alg_none' } }],
+    ['caller-set', { headers: { 'x-api-key': 'caller-set-key-0001' } }],
+  ] as const satisfies readonly (readonly [string, Partial<BrokerHttpRequest>])[])
+    it(`TP twin: a ${name} credential is judged by its own answer, not by the lost session`, async t => {
+      const secret = [{ alg: 'HS256' }, { sub: 'alice' }]
+        .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+        .concat('c2lnbmF0dXJl')
+        .join('.')
+      const { send } = await openRun(t, { login: 'static', verifyPath: '/home', secret })
+      const fork = await startSoft(t, [])
+      assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+      assert.equal((await send('fork-1', fork, '/home', probe)).evidenceInvalid, undefined)
+    })
+
+  it('reads back exactly the status it recorded, per `S_0`, persona and run', async () => {
+    const latches = new ForkLoginLatches()
+    const key: ForkCarryKey = {
+      ...{ runId: RUN, s0Epoch: 's0-a', personaHandle: 'alice', forkId: 'fork-1' },
+    }
+    const lost = { kind: 'lost', reason: 'unisolatable_static_persona' } as const
+    assert.deepEqual(latches.carryOf(key), { kind: 'undecided' })
+    assert.deepEqual(latches.settleCarry(key, lost), { prior: null, status: lost })
+    assert.deepEqual(latches.carryOf({ ...key, forkId: 'fork-2' }), lost)
+    assert.equal(latches.settleCarry(key, { kind: 'undecided' }), null)
+    assert.deepEqual(latches.carryOf({ ...key, personaHandle: 'bob' }), { kind: 'undecided' })
+    const unattested = { ...key, s0Epoch: null }
+    latches.settleCarry(unattested, lost)
+    assert.deepEqual(latches.carryOf({ ...unattested, forkId: 'fork-2' }), { kind: 'undecided' })
+    // Concurrent hops wait for the one comparison instead of asking twice.
+    let asked = 0
+    const ask = async () => {
+      asked += 1
+      return { kind: 'carried' } as const
+    }
+    await Promise.all([latches.checkOnce(key, 'p', ask), latches.checkOnce(key, 'p', ask)])
+    assert.deepEqual([asked, latches.carryOf(key)], [1, { kind: 'carried' }])
+    latches.disposeRun(RUN)
+    assert.deepEqual(latches.carryOf(key), { kind: 'undecided' })
   })
 })
 

@@ -4,7 +4,7 @@
 // a command gets is turned into that one here, before anything is looked up by it.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
-import { rememberedLabFolders } from './lab-folders.mjs'
+import { ledElsewhere, rememberedLabFolders } from './lab-folders.mjs'
 import { labRoots, recordPath } from './lab-record.mjs'
 import { pathWithin } from './path-containment.mjs'
 
@@ -46,16 +46,23 @@ export function labFolders(home) {
  * The path Kovo knows the folder at `path` by; `path` itself when that is one of them, or when Kovo does not know the folder.
  * An older Kovo could make two apps of one folder: each keeps its own path, and so its lab.
  * @param {string} home @param {string[]} apps {@link appFolders}, or none where only a booted lab counts
- * @param {string} path absolute @returns {string}
+ * @param {string} path absolute @param {(known: string) => boolean} [counts] which of the paths Kovo knows @returns {string}
  */
-export function knownFolder(home, apps, path) {
+export function knownFolder(home, apps, path, counts = () => true) {
   if (apps.includes(path) || existsSync(recordPath(home, labProjectName(path)))) return path
   const known = [...apps, ...labFolders(home)]
   if (known.includes(path)) return path
   const folder = folderAt(path)
   if (folder === null) return path
-  return known.find(other => {
+  return known.filter(counts).find(other => {
     const at = folderAt(other)
     return at !== null && isSameFolder(folder, at)
   }) ?? path
 }
+
+/**
+ * {@link knownFolder} for a folder that somebody names. A path that led to another folder when its lab was last started is not the path
+ * of this one: the folder has a lab of its own. @param {string} home @param {string[]} apps @param {string} path absolute
+ */
+export const namedFolder = (home, apps, path) =>
+  knownFolder(home, apps, path, known => ledElsewhere(home, labProjectName(known), known) === null)
