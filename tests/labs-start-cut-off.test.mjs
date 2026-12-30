@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { labsScript } from '../packages/cli/src/runtime/linux-lab-shutdown.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const onLinux = { skip: process.platform === 'linux' ? false : 'the script runs on Linux only' }
 const LAB = 'kovo-lab-shop-1a2b'
@@ -34,7 +34,10 @@ if [ "$1" = start ]; then
   shift
   for id in "$@"; do
     [ "$id" != gone ] && [ ! -e "${dir}/broken-$id" ] || { echo "cannot start $id" >&2; exit 1; }
-    while [ -e "${dir}/hang-$id" ]; do : >'${dir}/hangs'; sleep 0.02; done
+    while [ -e "${dir}/hang-$id" ]; do
+      ${THE_TEST_RUNS} || exit 1
+      : >'${dir}/hangs'; sleep 0.02
+    done
     '${dir}/docker.cjs' start "$id"
   done
   exit

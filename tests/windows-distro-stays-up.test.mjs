@@ -21,7 +21,7 @@ import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { startStack } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const BOOT_COMMAND = 'command = /usr/local/bin/kovo-dockerd-up'
 const OLD_WSL_CONF = `[boot]\n${BOOT_COMMAND}\n[interop]\nappendWindowsPath = false\n`
@@ -49,7 +49,7 @@ stop() {
   exit 0
 }
 trap stop TERM
-while :; do command -p sleep 0.05; done`,
+while ${THE_TEST_RUNS}; do command -p sleep 0.05; done`,
   docker: `
 { ${ENGINE_RUNS}; } || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }
 case "$1" in

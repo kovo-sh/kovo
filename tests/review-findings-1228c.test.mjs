@@ -24,7 +24,7 @@ import { cleanup, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
-import { startForTest } from './helpers/spawn-async.ts'
+import { startForTest, tetheredArgs, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const onLinux = { skip: process.platform === 'linux' ? false : 'Kovo starts this engine on Linux' }
@@ -64,9 +64,9 @@ while [ "$1" != --data-root ]; do shift; done
 echo "$2" >>"$XDG_RUNTIME_DIR/starts"
 [ -e "$2/damaged" ] && exit 1
 trap 'rm -f "$XDG_RUNTIME_DIR/docker.sock"; exit 0' TERM
-while [ -e "$XDG_RUNTIME_DIR/hold" ]; do sleep 0.02; done
+while [ -e "$XDG_RUNTIME_DIR/hold" ] && ${THE_TEST_RUNS}; do sleep 0.02; done
 printf %s "$2" >"$XDG_RUNTIME_DIR/docker.sock"
-while [ -d "$XDG_RUNTIME_DIR" ]; do sleep 0.02; done
+while [ -d "$XDG_RUNTIME_DIR" ] && ${THE_TEST_RUNS}; do sleep 0.02; done
 `
 
 /** Kovo's docker client: a "socket" is a file with the data folder of the engine that answers there. */
@@ -148,10 +148,11 @@ function stoppedDocker(t) {
     ...{ homedir, env, platform: 'linux', stderr: () => {} },
     sleep: ms => sleep(Math.min(ms, 20)),
   })
-  /** A `kovo` command as a process of its own. @param {'ensureRunning' | 'install'} verb */
+  /** A `kovo` command as a process of its own, which ends with the test. @param {'ensureRunning' | 'install'} verb */
   const command = verb => {
     const args = ['--input-type=module', '-e', COMMAND, homedir, verb]
-    const { child, output } = startForTest(t, process.execPath, args, { cwd: homedir, env })
+    const own = { cwd: homedir, env, stdin: 'pipe' }
+    const { child, output } = startForTest(t, '/bin/sh', tetheredArgs(process.execPath, args), own)
     const ended = new Promise(done => child.once('close', done))
     const result = async () => {
       await ended

@@ -20,7 +20,7 @@ import { guestLabsCommand } from '../../packages/cli/src/runtime/linux-vm-shutdo
 import { vmPaths } from '../../packages/cli/src/runtime/linux-vm.mjs'
 import { createContext, defaultRunner } from '../../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './fake-lab-docker.mjs'
-import { startForTest } from './spawn-async.ts'
+import { startForTest, THE_TEST_RUNS, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
 
 export const onLinux = {
   skip: process.platform === 'linux' ? false : 'the script runs on Linux only',
@@ -45,6 +45,7 @@ export function engine(t, { lab = LAB, others = {}, installed = labsScript } = {
   })
   for (const folder of [p.bin, p.run]) mkdirSync(folder, { recursive: true })
   writeFileSync(join(dir, 'docker.cjs'), FAKE_DOCKER, { mode: 0o755 })
+  // A start in the background outlives a killed test, whose `t.after` never runs: the wait for a slow container then ends by itself.
   const docker = `#!/bin/sh
 case "$1 $2 $4" in 'ps -aq id='*) echo "\${'$'}{4#id=}"; exit;; esac
 if [ "$1" = stop ]; then exit; fi
@@ -53,7 +54,10 @@ if [ "$1" = start ]; then
   code=0
   for id in "$@"; do
     [ ! -e "${dir}/broken-$id" ] || { echo "port is already allocated" >&2; code=1; continue; }
-    while [ -e "${dir}/slow-$id" ]; do : >'${dir}/waits'; sleep 0.02; done
+    while [ -e "${dir}/slow-$id" ]; do
+      ${THE_TEST_RUNS} || { rm -rf '${dir}'; exit 1; }
+      : >'${dir}/waits'; sleep 0.02
+    done
     '${dir}/docker.cjs' start "$id"
   done
   exit $code
@@ -130,12 +134,10 @@ export function vmEngine(t, clock = {}) {
       .replaceAll('/etc/init.d/', `${guest}/init-`)
   const vm = vmPaths(pc.dir)
   mkdirSync(vm.vm, { recursive: true })
-  const { child } = startForTest(
-    t,
-    process.execPath,
-    ['-e', 'setInterval(() => {}, 1000)', vm.disk],
-    { cwd: pc.dir },
-  )
+  const { child } = startForTest(t, process.execPath, ['-e', UNTIL_THE_TEST_ENDS, vm.disk], {
+    cwd: pc.dir,
+    stdin: 'pipe',
+  })
   writeFileSync(vm.pidfile, `${child.pid}\n`)
   writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
   /** `drops`: the connection of a take-off breaks once it is made. */
