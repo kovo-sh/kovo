@@ -11,7 +11,7 @@ import {
 
 export const spec: RouteRow = {
   personas: 'any',
-  route: ['forced_session_invalidation', 'protocol_state', 'auth_bypass'],
+  route: ['forced_session_invalidation', 'protocol_state', 'forced_session_invalidation'],
   summary:
     "A non-elevated actor's request ends another principal's live session; a bystander session survives.",
   defaultMode: 'isolated_generation_target',
