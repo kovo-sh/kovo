@@ -148,6 +148,11 @@ describe('isolated_subset', () => {
     assert.equal(reads(pair, subset('x-sid')), UNABLATED)
   })
 
+  test('confirms when the custody names the one credential the subset left out', () => {
+    const stamped = round.map(h => (h.id.endsWith('-a') ? { ...h, withheld: 'csrftoken' } : h))
+    assert.equal(reads(stamped, subset()), 'confirmed')
+  })
+
   test('never stands for a write', () => {
     assert.equal(
       writes(
@@ -183,7 +188,6 @@ describe('isolated_subset', () => {
     'a credential outside the session': round.map(h =>
       h.id.endsWith('-a') ? { ...h, sends: ['token'] } : h,
     ),
-    'a custody that says a credential was withheld': swap('replay-a', { withheld: 'csrftoken' }),
     'the baseline after the logout': readRound(JAR, [...pre, ...post]),
     'the replay before its refusal': readRound(JAR, [...post].reverse(), pre),
   }

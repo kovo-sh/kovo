@@ -523,12 +523,8 @@ function isolatedSubsetGate(
   const subset = atomSetOf(before)
   if (subset === null || subset.size === 0 || subset.size >= g0.size) return unablated()
   const arms = [before, denied, replay]
-  const isolated = arms.every(
-    a =>
-      a.fact.wireAuthCustody?.livenessAblatedAtomHmac === null &&
-      sameAtoms(atomSetOf(a), subset) &&
-      decodedRead(p, a),
-  )
+  // The credentials sent decide the subset: the custody names a withheld one whenever exactly one was left out.
+  const isolated = arms.every(a => sameAtoms(atomSetOf(a), subset) && decodedRead(p, a))
   if (!isolated || ![...subset.keys()].every(k => g0.has(k))) return unablated()
   if (anonControlGate(p, anon, arms) !== null) return unablated()
   const scope = e.revocationScope
