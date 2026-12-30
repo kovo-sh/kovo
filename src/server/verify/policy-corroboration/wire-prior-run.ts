@@ -2,6 +2,7 @@
  * Who owns each host mint, and the run-wide exchanges that touch the probed object or its actor. Pure over recorded
  * host facts; importers read it through `wire-facts.ts`.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { mayTargetAction } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
@@ -12,7 +13,7 @@ import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
-import { foldedName, referentOf } from './referent-names.ts'
+import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { decodedRequestOf } from './wire-request.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
 
@@ -107,8 +108,7 @@ function mayNameAction(f: KisFact, words: readonly string[]): boolean {
 
 const pathNamesOf = perFact((f): PathNames => {
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
-  const segments = f.path.split('/')
-  const withoutQuery = f.path.split('?', 1)[0]!.split('/')
+  const segments = pathSegmentsOf(f.path)
   const lastAt = segments.findLastIndex(seg => seg !== '')
   const collections: string[] = []
   const ids: NamedValue[] = []
@@ -133,7 +133,7 @@ const pathNamesOf = perFact((f): PathNames => {
       sinceId = []
     } else if (i > 0 && seg !== '') {
       if (sinceId.length === 0) addressing = []
-      addressing.push(withoutQuery[i] ?? '')
+      addressing.push(seg)
       collections.push(foldedName(seg))
       sinceId.push(foldedName(seg))
     }
@@ -141,20 +141,24 @@ const pathNamesOf = perFact((f): PathNames => {
 })
 
 /**
- * What the leaf at `path` names. A bare `id` is of the object holding it, else of what the request addresses (`bareId`);
+ * What the leaf at `path` names. A bare id (`id`, `ids`) is of the object holding it, else of what the request addresses (`bareId`);
  * on a multiplexed endpoint neither names a kind of record (a root field is an operation), so nothing says.
  */
 function namedAt(f: KisFact, path: string, value: string, bareId: Referent): NamedValue {
-  const last = (path.split('.').at(-1) ?? '').split('#', 1)[0]!
-  const referent = referentOf(path)
-  if (foldedName(last) === 'id') {
-    if (decodedRequestOf(f).transport !== 'rest')
-      return { value, referent: null, under: [], reading: 'id_key' }
-    if (referent !== null) return { value, referent, under: [], reading: 'id_key' }
-    return { value, ...bareId }
+  const key = leafKeyOf(path)
+  switch (key.kind) {
+    case 'bare_id':
+      if (decodedRequestOf(f).transport !== 'rest')
+        return { value, referent: null, under: [], reading: 'id_key' }
+      if (key.enclosing === null) return { value, ...bareId }
+      return { value, referent: key.enclosing, under: [], reading: 'id_key' }
+    case 'suffixed_id':
+      return { value, referent: key.referent, under: [], reading: 'id_key' }
+    case 'plain':
+      return { value, referent: key.name, under: [], reading: 'stated' }
+    default:
+      return assertNever(key, 'LeafKeyKind')
   }
-  const reading = referent === null ? 'stated' : 'id_key'
-  return { value, referent: referent ?? (foldedName(last) || null), under: [], reading }
 }
 
 /** Every value the decoded arguments of `f` name (a query, a body, a call), its path ids left out. */
