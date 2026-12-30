@@ -633,7 +633,12 @@ test('attach fork (SQLite nested in a named volume, code-configured): whole volu
   assert.ok(digest && checked)
   const frozen = `type=volume,source=${s0Volume},volume-subpath=kovo-clone`
   assert.deepEqual(mountsOf(digest), [`${frozen},target=/kovo-s0,readonly`])
-  assert.deepEqual(checked.slice(-2), ['/kovo-s0/sub/app.db', '/kovo-check/kovo-sqlite/0.db'])
+  // The file is copied out at its live path: the frozen volume is where the live one is, so a symlink leads the same way.
+  assert.equal(
+    mountsOf(checked)[0],
+    `type=volume,source=${s0Volume},target=/var/lib/app,volume-subpath=kovo-clone,readonly`,
+  )
+  assert.deepEqual(checked.slice(-2), ['/var/lib/app/sub/app.db', '/kovo-check/kovo-sqlite/0.db'])
   assert.deepEqual(copies, [forkCopy])
   const launch = helpersOf(engine.calls, cloneName).filter(argv => argv !== forkCopy)
   assert.deepEqual(launch, [forkRunOf(engine.calls)], 'one helper fills the clone')

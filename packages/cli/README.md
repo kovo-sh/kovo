@@ -4,6 +4,9 @@ Launch [Kovo](https://github.com/kovo-sh/kovo) on your machine and run headless 
 terminal or CI. The CLI starts the hardened Docker Compose stack (the `kovo` server plus a
 `docker-socket-proxy` sidecar with `EXEC=0`) and drives scans through the server's Web-RPC.
 
+This works from Kovo 0.0.7 on. Until npm has that version, use
+[the installer](https://github.com/kovo-sh/kovo/blob/main/docs/llms-install.md):
+
 ```sh
 npx @kovo-sh/cli setup     # install Kovo, its sandbox and your app's lab, step by step
 ```

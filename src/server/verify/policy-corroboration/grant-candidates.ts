@@ -12,7 +12,7 @@ import {
   isEffectiveGrant,
 } from '../../kernel/support/share-grant-visibility.ts'
 import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
-import { inertSuccess } from '../../kernel/support/tenancy-third-party-reach.ts'
+import { inertSuccess, isGrantRouteWord } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
 import {
   isMethodOverridden,
@@ -154,6 +154,8 @@ export type GrantEvidenceTie =
   | 'inert_safe_read'
   /** The actor's own earlier try of the probed write on another object: it may have changed the actor's own role. */
   | 'earlier_try'
+  /** Its words alone make it a grant, and all it shares with the probe is a scope both ran under (`untiedWordsReaderOf`). */
+  | 'shared_scope'
   /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
   | 'unpresented_hidden_value'
 
@@ -165,6 +167,7 @@ export function evidenceOfTie(tie: GrantEvidenceTie): 'tied' | 'window_only' {
     case 'window_position':
     case 'inert_safe_read':
     case 'earlier_try':
+    case 'shared_scope':
     case 'unpresented_hidden_value':
       return 'window_only'
     default:
@@ -235,6 +238,7 @@ function isInertAnswer(read: KisFact, sealed: FactExchange, probe: KisFact): boo
  * unless somebody else's grant may have come before that try. An earlier try on another object may have changed the
  * actor's own role, so the reviewer weighs it (`earlier_try`), unless it handed the probe a value or a session, or the
  * probed request was refused before it: then it is tied.
+ * A write that names the probed object by nothing but a scope both ran under (`shared_scope`) is weighed by the reviewer too.
  * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
  */
 export function grantCandidatesOf(
@@ -254,6 +258,7 @@ export function grantCandidatesOf(
   const reach = probeReachOf(snapshot, probe)
   const round = readRoundOf(snapshot, probe, routes)
   const { inRound, isBefore } = round
+  const restsOnUntiedWords = untiedWordsReaderOf(snapshot, routes)
   const candidateOf = (f: KisFact): GrantCandidate | null => {
     if (arms.has(f.exchangeId)) return null
     if (isBefore(probe, f)) return null
@@ -273,7 +278,10 @@ export function grantCandidatesOf(
     const tie = isInert && !isUnlocking ? 'inert_safe_read' : 'tied'
     if (reach.actor(f)) return { grant: f, tie, basis }
     if (controls.has(f.exchangeId)) return null
-    if (reach.object(f)) return { grant: f, tie, basis }
+    if (reach.object(f)) {
+      const isScopeOnly = tie === 'tied' && restsOnUntiedWords([f])
+      return { grant: f, tie: isScopeOnly ? 'shared_scope' : tie, basis }
+    }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
     const isUntied =
       f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes, NO_OWN_STATE)
@@ -343,21 +351,25 @@ function namesProbedSegment(f: KisFact, probe: KisFact): boolean {
   return words.some(word => named.has(word))
 }
 
+/** Whether each of `named` is a grant by its words alone, and no recorded fact ties one, or a grant beside them, to the probe. */
+export type UntiedWordsReader = (named: readonly KisFact[]) => boolean
+
 /**
- * The kernel's run-wide scan stopped at `named`, writes that read as grants by their words alone (`{"discoveryType":"local"}`), and
- * no recorded fact ties one to the probe. Tied: the host flagged it; the actor's account sent it, or nobody recorded did; it
- * names an attested identity of that account, or the probed object; it handed any request of the actor a value (an invite
- * the actor redeemed), or cannot be read whole; or the actor was refused the probed request before it. The scan cites one
- * write alone, so a tied grant somebody else sent beside it, which the verdict does not name, counts as well.
+ * Writes that read as grants by their words alone (`{"discoveryType":"local"}`), whether the kernel's run-wide scan stopped at
+ * them or the capsule's own scan found them, and no recorded fact ties one to the probe. Tied: the host flagged it; the
+ * actor's account sent it, or nobody recorded did; it names an attested identity of that account, or the probed object; it
+ * handed any request of the actor a value (an invite the actor redeemed), or cannot be read whole; or the actor was refused
+ * the probed request before it. The id of a scope both ran under (`ProbeReach.onlyScope`) names no object, unless the route
+ * of the write is itself a grant (`POST /shares`), which may open the whole scope. A verdict cites one write alone, so a
+ * tied grant somebody else sent beside it counts as well.
  */
-export function restsOnUntiedWords(
+export function untiedWordsReaderOf(
   snapshot: KernelInputSnapshotV1,
-  named: readonly KisFact[],
   routes: DeclaredRouteReader,
-): boolean {
+): UntiedWordsReader {
   const { claims, facts } = snapshot
   const probe = facts.find(f => f.exchangeId === claims.probe)
-  if (probe === undefined || isActorlessKisFact(probe)) return false
+  if (probe === undefined || isActorlessKisFact(probe)) return () => false
   const { account } = principalOf(snapshot, probe)
   const mayBeActor = ({ actorPersona }: KisFact): boolean =>
     actorPersona === null || account.has(actorPersona)
@@ -368,11 +380,15 @@ export function restsOnUntiedWords(
   const reach = probeReachOf({ ...snapshot, claims: { ...claims, probeIdentifiers } }, probe)
   const round = readRoundOf(snapshot, probe, routes)
   const ofActor = facts.filter(mayBeActor)
+  const isGrantRoute = (f: KisFact): boolean => {
+    const sealed = sealedFactOf(f)
+    return sealed === undefined || isGrantRouteWord(sealed, f.path.split('?', 1)[0] ?? '')
+  }
   const isTied = (f: KisFact): boolean =>
     writesOnProbedPath(f, probe) ||
     namesProbedSegment(f, probe) ||
     reach.actor(f) ||
-    reach.object(f) ||
+    (reach.object(f) && (isGrantRoute(f) || !reach.onlyScope(f))) ||
     mayHaveUnlocked(f, round) ||
     !ofActor.every(r => handedNothingTo(f, r, routes, NO_OWN_STATE))
   const isLexicalWrite = (f: KisFact): boolean =>
@@ -381,18 +397,23 @@ export function restsOnUntiedWords(
     !isHostFlagged(f) &&
     sealedFactOf(f) !== undefined &&
     isGrantOnWire(f)
-  if (!named.every(f => isLexicalWrite(f) && !mayBeActor(f) && !isTied(f))) return false
   // The round's own arms are about the probed object by design, and `windowGrantsOf` scopes a write on another fork.
-  const arms = claimReferencedIds({ ...snapshot, claims: { ...claims, transcript: null } })
-  const beside = facts.filter(
-    f =>
-      !arms.has(f.exchangeId) &&
-      !named.includes(f) &&
-      !mayBeActor(f) &&
-      (!isSafeMethod(f.method) || isHostFlagged(f)) &&
-      isGrantOnWire(f) &&
-      !ranOnForeignFork(f, [probe]) &&
-      !round.isBefore(probe, f),
-  )
-  return !beside.some(isTied)
+  const isTiedBeside = (): boolean => {
+    const arms = claimReferencedIds({ ...snapshot, claims: { ...claims, transcript: null } })
+    return facts.some(
+      f =>
+        !arms.has(f.exchangeId) &&
+        !mayBeActor(f) &&
+        (!isSafeMethod(f.method) || isHostFlagged(f)) &&
+        isGrantOnWire(f) &&
+        !ranOnForeignFork(f, [probe]) &&
+        !round.isBefore(probe, f) &&
+        isTied(f),
+    )
+  }
+  // The same for every write asked about: none of `named` is tied by the time it is read.
+  let tiedBeside: boolean | null = null
+  return named =>
+    named.every(f => isLexicalWrite(f) && !mayBeActor(f) && !isTied(f)) &&
+    !(tiedBeside ??= isTiedBeside())
 }

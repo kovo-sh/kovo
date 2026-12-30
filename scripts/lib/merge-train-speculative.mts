@@ -43,7 +43,7 @@
  * strike, timing or pass-rate sample comes from it. It is dropped by
  *   - every `SPECULATIVE_DISCARD` (head not landed, base mismatch, red main, dry run, red head at a top-up, head error,
  *     and `head_refused`: a landing check failed on the head's tip, so the candidate stacked on it goes at once);
- *   - a pass that ended without matching its own candidate's verdict (`dropUnused`);
+ *   - a pass whose first gate is not its own candidate's base and tree, or that ended without one (`dropUnused`);
  *   - the critical lane, once its first gate is not on the stacked base, and at the end of its pass.
  * A candidate whose own landing lane fails has its gate cancelled too (`gateEnd`), but keeps its claims and that failure:
  * it is discarded unblamed if its head does not land, and settled on the failure when it is the head.
@@ -122,7 +122,7 @@ import { type BatchPassRate, passRateLane, type PassRateLane } from './merge-tra
 import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
-import type { StartedChecks } from './merge-batch-spec-checks.mts'
+import { handOver, type StartedChecks } from './merge-batch-spec-checks.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { timingOnlyGateLog } from './merge-train-head-refusal.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -306,8 +306,11 @@ export interface GateRequest {
    * regate its `select_base` / `full`, a purely additive parity-pin closer batch its routed parity suites (`residual`).
    */
   readonly shardRequest: ShardRequest
-  /** The gate child runs (merge-batch-default-gate.mts): a candidate's tip checks start beside it. */
-  readonly onStarted?: () => void
+  /**
+   * The gate child runs (merge-batch-default-gate.mts): the tip's checks start beside it, unless `begun` hands over those
+   * of its earlier gate (merge-batch-spec-checks.mts `handOver`).
+   */
+  readonly onStarted?: (begun?: StartedChecks) => void
   /**
    * Aborted once nothing can use the verdict, and the gate ends: the train dropped this candidate (its tip checks end
    * too), or a landing lane failed on the tip (merge-batch-spec-checks.mts `gateEnd`).
@@ -317,6 +320,8 @@ export interface GateRequest {
 export interface GateResult {
   readonly ok?: boolean
   readonly unavailable?: boolean
+  /** The gate's exit; INFRA_FAULT_EXIT: no machine took it, or its machine was lost. */
+  readonly rc?: number
   readonly host?: string
   readonly logPath?: string
   readonly note?: string
@@ -641,8 +646,8 @@ export async function runSpeculativeBatches(
   /**
    * The one verdict-reuse rule (head after a speculation, critical pass after its stacked gate): a gate on exactly
    * `spec.onSha` with `spec`'s tree runs as `spec`'s verdict, at most once (`holder.spec` is cleared on a match); an
-   * unavailable stacked gate falls back to `inner`, one refused by its own checks does not. Null: no match, the caller
-   * gates fresh.
+   * unavailable stacked gate falls back to `inner`, with the checks begun beside it when they are still good
+   * (`SPEC_CHECKS_REUSE`); one refused by its own checks does not. Null: no match, the caller gates fresh.
    */
   const reuseRun = (
     holder: { spec: Speculation | null },
@@ -654,8 +659,12 @@ export async function runSpeculativeBatches(
     if (!spec?.result || req.baseSha !== spec.onSha || io.treeOf(o.repo, req.tipSha) !== spec.tree)
       return null
     holder.spec = null
-    const run = spec.result.then(r => {
-      if (r.unavailable && !r.refused) return inner(req)
+    const run = spec.result.then(async r => {
+      if (r.unavailable && !r.refused) {
+        if (r.checks && (await handOver(r.checks, req)))
+          log(`SPEC_CHECKS_REUSE tip=${spec.tip} on=${spec.onSha}`)
+        return inner(req)
+      }
       reused(spec, r)
       return { ...r, gatedTip: spec.tip }
     })
@@ -924,6 +933,7 @@ export async function runSpeculativeBatches(
           )
           headGateBase = req.baseSha
           headOn = on
+          if (!hit) dropUnused() // later gates of the pass only hold fewer or other members, or another base
           if (!keptSpec) next = startSpeculation(k + 1, on, headSettled, head)
           lane = runCriticalLane(head, headSettled, seen, laneIo(on)) // the head holds the merge lock from here on
         }

@@ -138,6 +138,7 @@ async function proveAndPersist(t: TestContext, origin: string) {
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },

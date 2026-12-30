@@ -409,6 +409,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
+- S5-23 [core] The rule for the smallest sensible budget; tell the user the warning, the scan still starts. «it must pay for the first calls and for judging what they» «`budget_too_small`»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»

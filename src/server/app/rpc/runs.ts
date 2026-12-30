@@ -8,6 +8,7 @@ import type { RunDiscoverySubdomainsResult } from '../../discovery/surface/subdo
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
+import { leastScanBudget } from '../../orchestration/judging-money.ts'
 import { requireOwnAddresses } from '../../orchestration/run-own-addresses.ts'
 import { recordRunStartedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import { isZdrModeEnabled } from '../../redact.ts'
@@ -16,6 +17,7 @@ import type { ActionContext } from '../action-context.ts'
 import { listRunFiles, readRunFileSlice, resolveRunFsDir } from './run-fs-jail.ts'
 import type { RunFsRoot } from './run-fs-jail.ts'
 import { assertScanWorkerLimits } from './scan-worker.ts'
+import { budgetWarning } from '../../../shared/scan-budget.ts'
 
 export const SUBDOMAIN_DISCOVERY_TIMEOUT_MS = 30_000
 
@@ -180,7 +182,9 @@ async function createRun({ store, execution }: ActionContext, data: z.output<typ
     supervise: (runId, task) => execution().runSupervisedBackgroundTask(runId, 'subdomain-discovery', task),
   })
   recordRunStartedTelemetry(db)
-  return created
+  // Nothing is spent yet. The run is there whatever this says: `kovo scan` passes it on.
+  const { budgetUsd, projectId } = db.run(created.id)
+  return { ...created, budgetWarning: budgetWarning(budgetUsd, leastScanBudget(db, projectId)) }
 }
 
 function removeRun({ store, execution }: ActionContext, data: { runId: string; stopActive?: boolean }) {

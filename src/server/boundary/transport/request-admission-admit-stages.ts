@@ -553,7 +553,11 @@ export function admitStateChange(
   } = ctx
   const { contractApproved } = contract
   let { approvedReasonCode, approvedRule } = contract
-  if (!contractApproved && (!classification.isReadOnly || classification.hasMultipart)) {
+  if (
+    !contractApproved &&
+    ((!classification.isReadOnly && !classification.isVerifiedGraphqlRead) ||
+      classification.hasMultipart)
+  ) {
     const sandboxPostAllowed =
       !classification.hasMultipart &&
       !classification.hasCompressedBody &&

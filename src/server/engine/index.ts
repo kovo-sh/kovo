@@ -8,6 +8,7 @@ import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-sea
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -102,6 +103,34 @@ export type FrontierStoreBinding =
   | { readonly kind: 'bound'; readonly options: AssetFrontierStoreOptions }
   | { readonly kind: 'unbound'; readonly reason: string }
 
+/** What the target answered one host introspection query with. A cut body is never handed on as a whole one. */
+export type HostIntrospectHttpResult =
+  | { readonly kind: 'complete'; readonly status: number; readonly text: string }
+  | { readonly kind: 'truncated'; readonly status: number }
+  | { readonly kind: 'denied'; readonly reason: string }
+  | { readonly kind: 'transport_error'; readonly reason: string }
+
+/** Who a host introspection query is sent as. `frozen_persona`: on a copy of the persona's cookies no answer changes. */
+export type HostPassiveIntrospectAuth =
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'frozen_persona'; readonly persona: string }
+
+/**
+ * The host's own read-only GraphQL introspection send. It is discovery, never evidence: no exchange row, no fact and no
+ * route hop is recorded for it.
+ */
+export type HostPassiveIntrospectBinding =
+  | { readonly kind: 'unavailable' }
+  | {
+      readonly kind: 'bound'
+      readonly sendIntrospection: (req: {
+        readonly origin: CanonicalOrigin
+        readonly concretePath: string
+        readonly auth: HostPassiveIntrospectAuth
+        readonly query: string
+      }) => Promise<HostIntrospectHttpResult>
+    }
+
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
   /** The run's ONE clock + timer source (`RunGraph.runtime`). */
@@ -120,6 +149,8 @@ export interface V9Option7ExecutionSeam {
   readonly v9CrossOriginRead: PersonaCrossOriginReader | null
   /** The same run browser's Mode 2 virtual cross-site origin opener (`bindLiveSeamCrossSiteOrigin`). */
   readonly v9CrossSiteOrigin: CrossSiteOriginOpener | null
+  /** The host's introspection send to a path that answered as GraphQL. */
+  readonly hostPassiveIntrospect: HostPassiveIntrospectBinding
   readonly wireCatalog?: WireTemplateCatalog | null
   /** The run's durable `frontier_items` store, or why this seam has none (its ledger then lives in memory only). */
   readonly frontierStore: FrontierStoreBinding

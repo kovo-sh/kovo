@@ -54,6 +54,7 @@ import {
   unprovenHeadersMessage,
 } from './session-header-settlement.ts'
 import {
+  askingField,
   firstReached,
   isEmptied,
   isRenderedInput,
@@ -236,7 +237,6 @@ export async function browserLoginStrategy(
   ) =>
     prepareSubmit(p, filled, {
       ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead },
-      activity: opened().activity,
       ...{ persona: persona.handle, timeoutMs: deps.timeoutMs },
     })
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
@@ -447,6 +447,26 @@ export async function browserLoginStrategy(
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
       )
     }
+    /** Types the password into the field that `secret` selects on the page as it is now, and submits it; null without one. */
+    const enterPassword = async (secret: string, pageChanged: boolean): Promise<SoFar | null> => {
+      const asked = await passwordFormOn(page, emailSelector, secret)
+      const { password: passwordInput, passwordWithin: within } = asked
+      if (!(await isRenderedInput(passwordInput))) return null
+      step = 'password'
+      const typeAgain = async (): Promise<void> => {
+        if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
+        await fill(passwordInput, password)
+      }
+      activity.typesPassword({ typed: password, account: email })
+      await (pageChanged ? typeAgain() : fill(passwordInput, password))
+      // The password page goes away (signed in, or on to a code step) or the code step renders on it.
+      const gone = { selector: passwordSelector, state: 'hidden' } as const
+      const intent = { kind: 'secret', typed: password, account: email } as const
+      const submit = await submitOf(page, passwordInput, typeAgain, { within })
+      if (submit.kind === 'went_on') return { kind: 'none', because: 'password_not_sent' }
+      await submitStep(signInBrowser, intent, submit.press, [renders(OTP_INPUT), gone])
+      return { kind: viaProvider ? 'provider_page' : 'password' }
+    }
     let soFar: SoFar
     const labRequest = atLabIdp(page)
     if (labRequest !== null) {
@@ -536,42 +556,35 @@ export async function browserLoginStrategy(
           const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
           if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
           else formChanged = true
-          // The field may still move in, or do so again: the time of this step is its time too.
-          if ((await page.locator(secret).count()) > 0)
-            await firstReached(page, next, Math.max(1, untilMs - Date.now()))
+          // Either may still come, or come back: the time of this step is its time too, whatever the page shows meanwhile.
+          await firstReached(page, next, Math.max(1, untilMs - Date.now()))
         }
       }
 
       await assertDeclaredFieldRendered(passwordField, 'passwordField')
       // Asked again: the page may have gone on since the address was typed.
-      const asked = await passwordFormOn(page, emailSelector, passwordSelector)
-      const { password: passwordInput, passwordWithin: within } = asked
-      if (await isRenderedInput(passwordInput)) {
-        step = 'password'
-        const typeAgain = async (): Promise<void> => {
-          if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
-          await fill(passwordInput, password)
-        }
-        await (formChanged ? typeAgain() : fill(passwordInput, password))
-        // The password page goes away (signed in, or on to a code step) or the code step renders on it.
-        const intent = { kind: 'secret', typed: password, account: email } as const
-        const submit = await submitOf(page, passwordInput, typeAgain, { within })
-        if (submit.kind === 'press') {
-          await submitStep(signInBrowser, intent, submit.press, [
-            renders(OTP_INPUT),
-            { selector: passwordSelector, state: 'hidden' },
-          ])
-          soFar = { kind: viaProvider ? 'provider_page' : 'password' }
-        } else soFar = { kind: 'none', because: 'password_not_sent' }
-      }
+      soFar = (await enterPassword(passwordSelector, formChanged)) ?? soFar
     }
 
-    await page
-      .waitForLoadState?.('networkidle', { timeout: 5_000 })
-      .catch(reportCustodyFailure('page_settle'))
-    // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
-    if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
-      await firstReached(page, [renders(OTP_INPUT)], 500)
+    const settle = async (): Promise<void> => {
+      await page
+        .waitForLoadState?.('networkidle', { timeout: 5_000 })
+        .catch(reportCustodyFailure('page_settle'))
+      // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
+      if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
+        await firstReached(page, [renders(OTP_INPUT)], 500)
+    }
+    await settle()
+    // The page asks for the password and never sent the one Kovo typed, as when that went into a field only password managers
+    // see: the step is still to be done. No loop: whatever the page does with it, it is typed once more at most.
+    const asking = (await otpVisible(page))
+      ? null
+      : // A page that is just going elsewhere cannot be read, and asks for nothing.
+        await askingField(page, passwordSelector).catch(reportCustodyFailure('page_settle'))
+    if (asking && (await activity.keptPassword(containment.signal, deps.timeoutMs))) {
+      soFar = (await enterPassword(asking, true)) ?? soFar
+      await settle()
+    }
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {

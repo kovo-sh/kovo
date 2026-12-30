@@ -3,6 +3,7 @@
  * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
  * the coding prove host's custody ports, and native `Store` persistence + `FindingSink` + terminal run closure.
  */
+import { randomBytes } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
@@ -43,6 +44,13 @@ import {
   deriveVaultProberIdentities,
   mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  brokerFailureDetailOf,
+  classifyBrokerFailure,
+} from '../boundary/transport/broker-denial.ts'
+import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
+import { sessionScopeKey } from '../core/auth/principal-binding.ts'
+import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { projectLabDataStores } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
@@ -56,7 +64,7 @@ import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
-import type { V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
+import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
   computeV9DeadlineMs,
@@ -107,6 +115,9 @@ import {
   type SwarmRunFailureSettlement,
 } from './coding-swarm/run-failure-settlement.ts'
 import type { RunHardStop } from './provider-stall-credit.ts'
+import { openingMoneyOf } from './llm-spend-ledger.ts'
+import { leastBudgetOf } from './scan-least-budget.ts'
+import { budgetTooSmall } from '../../shared/scan-budget.ts'
 
 export {
   bootstrapV9Routes,
@@ -181,6 +192,29 @@ export type LiveSeamLlmBinding = Extract<
 
 /** The live binding: the strict default every agentic seam root builds with (it asserts a tactical profile). */
 const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
+
+/** Says that the budget of a run which found nothing to judge was too small from the start. `null`: it was not. */
+function tooSmallForRun(
+  runId: string,
+  budgetUsd: number,
+  profiles: readonly ResolvedModelProfile[],
+): string | null {
+  const [profile] = resolveProfilePoolForRole('tactical', profiles)
+  if (profile === undefined) return null
+  const { hasCases, ...money } = openingMoneyOf(runId, profile.model)
+  return hasCases ? null : budgetTooSmall(budgetUsd, leastBudgetOf({ profile, ...money }))
+}
+
+function mainPartStoppedMessage(
+  { spentUsd, budgetUsd }: Pick<Run, 'spentUsd' | 'budgetUsd'>,
+  tooSmall: string | null,
+): string {
+  const spent = `($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent)`
+  const stopped = `The main part of the scan stopped at the budget ${spent}`
+  return tooSmall === null
+    ? `${stopped}. The rest is kept to judge what it found.`
+    : `${stopped} before anything was judged or reported. ${tooSmall}`
+}
 
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
@@ -344,12 +378,17 @@ export function buildV9LiveSeam(
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
-    const { status, budgetUsd, spentUsd, reservedUsd } = host.storage.run(run.id)
+    const { status, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(run.id)
     const isPaused = status === 'budget_paused'
     if (markComplete && reason === 'budget_exhausted' && !isPaused)
       onEvent(
         MAIN_PART_STOPPED_AT_BUDGET_EVENT,
-        `The main part of the scan stopped at the budget ($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent). The rest is kept to judge what it found.`,
+        mainPartStoppedMessage(
+          { spentUsd, budgetUsd },
+          metrics.confirmedPersisted > 0 || judgingUsd > 0
+            ? null
+            : tooSmallForRun(run.id, budgetUsd, host.profiles),
+        ),
         { spentUsd, reservedUsd, budgetUsd },
       )
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
@@ -388,6 +427,48 @@ export function buildV9LiveSeam(
     })
   }
 
+  const hostPassiveIntrospect: HostPassiveIntrospectBinding = {
+    kind: 'bound',
+    sendIntrospection: async ({ origin, concretePath, auth, query }) => {
+      const limit = checkRunLimit(host, run.id, metrics, egress.deadlineMs)
+      if (limit !== null) return { kind: 'denied', reason: limit }
+      const session = sessionScopeKey({
+        kind: 'frozen_jar',
+        jarId: randomBytes(12).toString('hex'),
+      })
+      const as = auth.kind === 'anonymous' ? {} : { persona: auth.persona, session }
+      try {
+        const res = await host.broker.executeHttp(
+          {
+            ...{ origin, method: 'POST', pathAndQuery: concretePath },
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ query }),
+            ...as,
+            hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
+            ...{ followRedirects: false, disableAutoReauth: true },
+            ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
+            secrets,
+          },
+          // For this send alone: the path answered as GraphQL, so its read-only document is admitted as a read.
+          { ...grant, confirmedGraphqlEndpoints: [`${origin}${concretePath}`] },
+          host.signal,
+        )
+        const { status } = res
+        const body = readCompleteBrokerBody(res)
+        return body.kind === 'truncated' || carriesBrokerCutMark(res.respHeaders)
+          ? { kind: 'truncated', status }
+          : { kind: 'complete', status, text: body.text }
+      } catch (err) {
+        const { kind } = classifyBrokerFailure(err)
+        const reason = redact(brokerFailureDetailOf(err), secrets)
+        return { kind: kind === 'denied' ? 'denied' : 'transport_error', reason }
+      } finally {
+        if (auth.kind === 'frozen_persona') host.broker.releaseRoundSessionJar(run.id, session)
+      }
+    },
+  }
+
   const phase0Specs = phase0ServedSpecsOf(host.storage, run.id, [...approvedOrigins])
   return {
     storage: host.storage,
@@ -414,6 +495,7 @@ export function buildV9LiveSeam(
       [...approvedOrigins],
       session.labExtResolverMap.virtualUpstreams(),
     ),
+    hostPassiveIntrospect,
     v9RepoDir,
     routes,
     allowedOrigins: [...approvedOrigins],

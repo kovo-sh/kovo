@@ -284,9 +284,14 @@ class Client extends Engine {
     this.says = says
   }
 
-  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
+  override async run(
+    _container: string,
+    { cmd }: { readonly cmd: readonly string[] },
+    take: (piece: Buffer) => void,
+  ) {
     const { exitCode, text } = this.says(cmd.at(-1) ?? '')
-    return { exitCode, stdout: exitCode === 0 ? text : '', stderr: exitCode === 0 ? '' : text }
+    if (exitCode === 0) take(Buffer.from(text))
+    return { exitCode, stderr: exitCode === 0 ? '' : text }
   }
 }
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const

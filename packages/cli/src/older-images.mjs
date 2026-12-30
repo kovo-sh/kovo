@@ -8,6 +8,7 @@ import { pulledImageIds, writePulledImageIds } from './pulled-image-ids.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { engineHome, resolveStackConfig, runStackDocker } from './stack-engine.mjs'
 import { isStackContainer, kovoBeside, readEngine } from './stack-owner.mjs'
+import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./pulled-image-ids.mjs').PulledImage} PulledImage
@@ -80,8 +81,8 @@ async function remove(ctx, home) {
 }
 
 /**
- * Remove Kovo's older images. Call it only when the new server is healthy and the scan worker check has passed. Never throws: an
- * image that stays harms nothing, and `setup.log` says why it did.
+ * Remove Kovo's older images. Call it only when the new server is healthy and the scan worker check has passed. Throws only a question
+ * for the user: an image that stays harms nothing, and `setup.log` says why it did.
  * @param {object} ctx @param {string} home @returns {Promise<OlderImages>}
  */
 export async function removeOlderImages(ctx, home) {
@@ -91,6 +92,7 @@ export async function removeOlderImages(ctx, home) {
   try {
     result = await remove(ctx, home)
   } catch (error) {
+    if (isQuestion(error)) throw error
     result = unproven(redactText(error?.message ?? error))
   }
   appendSetupLog(home, `older_images=${JSON.stringify(result)}`)

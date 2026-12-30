@@ -12,6 +12,7 @@ import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { slowTestsField } from './pre-enqueue-slow-tests.mts'
 import { suiteCasesField } from './tests-only-failures.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
+import { RESULT_MARKER } from './tests-only-trust.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
@@ -20,7 +21,7 @@ const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-ga
   ): { ok: boolean; missing: string[]; duplicated: string[]; extraneous: string[] }
 }
 
-export const RESULT_MARKER = 'PRE_ENQUEUE_RESULT '
+export { RESULT_MARKER }
 /** `pre-enqueue-check.mts tree`'s exit contract (runPreEnqueueTreeCli): 0 pass, 1 fail; 2 (usage) / 75 name none. */
 export const TREE_CLI_EXITS = verdictExits({ 0: 0, 1: 1 })
 

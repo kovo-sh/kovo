@@ -11,16 +11,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { LabCopyDatabase } from '../../../domain/lab-copies.ts'
 import { DRIVERS } from '../lab/db-engine/driver.ts'
 import type { ResolvedClient } from '../lab/db-engine/driver.ts'
-import { decodeStreamQuery, textOf } from '../lab/db-engine/stream.ts'
+import { DbPlantProtocolError, decodeStreamQuery, textOf } from '../lab/db-engine/stream.ts'
 import type { StreamQuery } from '../lab/db-engine/stream.ts'
 import { readSelectMany, tableScanSpec } from '../lab/db-plant-reads.ts'
-import type { CellMode, QueryRows } from '../lab/db-plant-reads.ts'
+import type { CellMode, QueryRows, SelectSpec } from '../lab/db-plant-reads.ts'
 import { buildSchemaGraph } from '../lab/db-plant-schema-graph.ts'
-import type { DbConnection, DbPlantExecutor } from '../lab/db-plant.ts'
+import type { DbConnection, DbEngine, DbPlantExecutor, DbSchemaGraph } from '../lab/db-plant.ts'
 import { EngineError, isMissing } from './engine.ts'
-import type { Engine } from './engine.ts'
+import type { Command, Engine } from './engine.ts'
 import type { Original } from './original.ts'
 import { Refused } from './refusal.ts'
+import { RowSums, linesOf } from './row-sums.ts'
 import { tarFiles } from './tar-files.ts'
 import { ASK_AGAIN_MS } from './workshop.ts'
 
@@ -192,15 +193,20 @@ export async function serverLoginsOf(
   )
 }
 
-/** Runs the readers' `exec` commands through the API, in the one container they are for. */
+/** What a reader's `exec` command runs in the one container it is for. */
+function commandIn(container: string, argv: readonly string[]): Command {
+  let at = 1
+  const env: string[] = []
+  for (; argv[at] === '--env'; at += 2) env.push(argv[at + 1] ?? '')
+  if (argv[0] !== 'exec' || argv[at] !== container)
+    throw new Error('lab copy gate: a reader asked for more than a command in its container')
+  return { cmd: argv.slice(at + 1), env }
+}
+
+/** Runs the readers' `exec` commands through the API. */
 const executorIn = (engine: Engine, container: string): Pick<DbPlantExecutor, 'run'> => ({
   run: async (argv, signal) => {
-    let at = 1
-    const env: string[] = []
-    for (; argv[at] === '--env'; at += 2) env.push(argv[at + 1] ?? '')
-    if (argv[0] !== 'exec' || argv[at] !== container)
-      throw new Error('lab copy gate: a reader asked for more than a command in its container')
-    const done = await engine.exec(container, { cmd: argv.slice(at + 1), env }, signal)
+    const done = await engine.exec(container, commandIn(container, argv), signal)
     if (done.exitCode === 0) return done.stdout
     throw new ClientEnded(done.exitCode)
   },
@@ -214,7 +220,7 @@ const connectionIn = (container: string, login: ServerLogin): DbConnection => ({
       : { kind: 'password_env', password: login.password },
 })
 
-/** One open database: a statement's plain output, and its rows by name. */
+/** One open database: a statement's plain output, its rows by name, and its lines one by one. */
 async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
   const exec = executorIn(engine, conn.container)
   const { wire } = DRIVERS[conn.engine]
@@ -224,19 +230,24 @@ async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
     exec.run(wire.argv(conn, client, { kind: 'one_shot', access, sql }), signal)
   const query: QueryRows = async <K extends string>(q: StreamQuery<K>, what: string) =>
     decodeStreamQuery(q, await run(q.sql), what)
-  return { run, query }
+  /** Hands on each line as it comes, so an answer of any size is never held. */
+  const lines = async (sql: string, take: (line: Buffer) => void): Promise<void> => {
+    const { add, whole } = linesOf(take)
+    const command = commandIn(conn.container, wire.argv(conn, client, { kind: 'row_by_row', sql }))
+    const { exitCode } = await engine.run(conn.container, command, add, signal)
+    if (exitCode !== 0) throw new ClientEnded(exitCode)
+    if (!whole()) throw new DbPlantProtocolError('the last row is cut')
+  }
+  return { run, query, lines }
 }
 
-/** Every row of every table of one database. */
-async function databaseRows(
-  engine: Engine,
-  conn: DbConnection,
-  name: string,
-  cells: CellMode,
+/** What the catalog of an open database says. */
+async function catalogOf(
+  engine: DbEngine,
+  { query }: Pick<Awaited<ReturnType<typeof opened>>, 'query'>,
   signal: AbortSignal,
-): Promise<LabCopyDatabase> {
-  const { sql, catalog } = DRIVERS[conn.engine]
-  const { query } = await opened(engine, conn, signal)
+) {
+  const { catalog } = DRIVERS[engine]
   const ask = <K extends string>(q: StreamQuery<K>, what: string) => query(q, what, signal)
   let reads
   if (catalog.reads.kind === 'any_release') reads = catalog.reads.reads
@@ -252,15 +263,33 @@ async function databaseRows(
     ask(reads.uniqueKeys, 'uniqueKeys'),
   ])
   const answers = { columns, primaryKeys, foreignKeys, uniqueKeys }
-  const graph = buildSchemaGraph(conn.engine, answers)
-  const tables = [...graph.tables].flatMap(([table, { columns }]) => {
-    const [first, ...rest] = columns.keys()
-    if (first === undefined) return []
-    const spec = tableScanSpec(graph, { table, columns: [first, ...rest] })
-    if ('kind' in spec) throw new Error(`a table of the catalog is refused: ${spec.reason}`)
-    return [spec]
-  })
-  const rows = await readSelectMany(sql, graph, tables, query, signal, cells)
+  return { answers, graph: buildSchemaGraph(engine, answers) }
+}
+
+/** The read of every row of a table: `columns` of it, or none when there is no column to read. */
+function scanOf(graph: DbSchemaGraph, table: string, columns: readonly string[]): SelectSpec[] {
+  const [first, ...rest] = columns
+  if (first === undefined) return []
+  const spec = tableScanSpec(graph, { table, columns: [first, ...rest] })
+  if ('kind' in spec) throw new Error(`a table of the catalog is refused: ${spec.reason}`)
+  return [spec]
+}
+
+/** Every row of every table of one database. */
+async function databaseRows(
+  engine: Engine,
+  conn: DbConnection,
+  name: string,
+  cells: CellMode,
+  signal: AbortSignal,
+): Promise<LabCopyDatabase> {
+  const { sql } = DRIVERS[conn.engine]
+  const database = await opened(engine, conn, signal)
+  const { answers, graph } = await catalogOf(conn.engine, database, signal)
+  const tables = [...graph.tables].flatMap(([table, { columns }]) =>
+    scanOf(graph, table, [...columns.keys()]),
+  )
+  const rows = await readSelectMany(sql, graph, tables, database.query, signal, cells)
   return {
     ...{ engine: conn.engine, name, catalog: answers },
     tables: tables.map(({ table, columns }, at) => ({
@@ -272,6 +301,20 @@ async function databaseRows(
   }
 }
 
+/** The login's own database and every other one the login sees on a server. */
+async function databaseNames(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const { databases } = DRIVERS[login.engine].catalog
+  if (databases.kind === 'file_scoped') throw new Error('a server database lives in one file')
+  const { query } = await opened(engine, connectionIn(container, login), signal)
+  const others = await query(databases.others, 'databases', signal)
+  return [login.database, ...others.map(row => plainName(textOf(row, 'n', 'databases')))]
+}
+
 /** Every row of every database the login sees on a server. */
 export async function serverRows(
   engine: Engine,
@@ -280,13 +323,8 @@ export async function serverRows(
   cells: CellMode,
   signal: AbortSignal,
 ): Promise<LabCopyDatabase[]> {
-  const { databases } = DRIVERS[login.engine].catalog
-  if (databases.kind === 'file_scoped') throw new Error('a server database lives in one file')
-  const { query } = await opened(engine, connectionIn(container, login), signal)
-  const others = await query(databases.others, 'databases', signal)
-  const names = [login.database, ...others.map(row => plainName(textOf(row, 'n', 'databases')))]
   const out: LabCopyDatabase[] = []
-  for (const database of names) {
+  for (const database of await databaseNames(engine, container, login, signal)) {
     const conn = connectionIn(container, { ...login, database })
     out.push(await databaseRows(engine, conn, database, cells, signal))
   }
@@ -331,8 +369,8 @@ export async function unlessLocked<T>(
 }
 
 /**
- * One hash over every row of a server, whatever order it lists databases, tables, columns and rows in. Refuses when there
- * is a table the login may not read: it could change unseen.
+ * One hash over every row of a server, whatever order it lists databases, tables, columns and rows in. The rows are counted
+ * as they come (`row-sums.ts`) and never kept. Refuses when there is a table the login may not read: it could change unseen.
  */
 export async function serverDigest(
   engine: Engine,
@@ -340,25 +378,33 @@ export async function serverDigest(
   login: ServerLogin,
   signal: AbortSignal,
 ): Promise<string> {
-  const hash = createHash('sha256')
-  const databases = await serverRows(engine, container, login, 'digest', signal)
-  const byName = <T extends { readonly name: string }>(list: readonly T[]): T[] =>
-    [...list].sort((a, b) => (a.name < b.name ? -1 : 1))
-  for (const { name, tables, unreadable } of byName(databases)) {
-    if (unreadable.length > 0)
+  const digest = createHash('sha256')
+  for (const name of (await databaseNames(engine, container, login, signal)).sort()) {
+    const conn = connectionIn(container, { ...login, database: name })
+    const database = await opened(engine, conn, signal)
+    const { graph } = await catalogOf(conn.engine, database, signal)
+    if (graph.unreadableTables.size > 0)
       throw new Refused(
         'data_not_all_visible',
         'The database does not let the login of the lab read every table, so Kovo cannot check a copy of it.',
       )
-    hash.update(JSON.stringify([name]))
-    for (const table of byName(tables)) {
-      // MySQL lists the columns of a table in another order after a restart.
-      const columns = byName(table.columns.map((column, at) => ({ name: column, at })))
-      const rows = table.rows.map(row => JSON.stringify(columns.map(({ at }) => row[at]))).sort()
-      hash.update(JSON.stringify([table.name, columns.map(column => column.name), rows]))
+    digest.update(JSON.stringify([name]))
+    // MySQL lists the columns of a table in another order after a restart.
+    const tables = [...graph.tables.keys()]
+      .sort()
+      .flatMap(table =>
+        scanOf(graph, table, [...(graph.tables.get(table)?.columns.keys() ?? [])].sort()),
+      )
+    /** Answers no row: each is counted already. The statement names its tables and columns, in the order of its rows' tags. */
+    const counted: QueryRows = async ({ sql }) => {
+      const sums = new RowSums()
+      await database.lines(sql, line => sums.add(line))
+      digest.update(JSON.stringify([sql, sums.result()]))
+      return []
     }
+    await readSelectMany(DRIVERS[conn.engine].sql, graph, tables, counted, signal, 'digest')
   }
-  return hash.digest('hex')
+  return digest.digest('hex')
 }
 
 /** Has a server write down what it holds in memory, where its kind has a command for it. */

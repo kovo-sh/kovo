@@ -174,6 +174,18 @@ export function startForTest(
   return { child, output: () => text }
 }
 
+/**
+ * The program of a node child (`startForTest` with `stdin: 'pipe'`) that must not outlive this process, SIGKILL included: it
+ * lives, whatever else it does, until the pipe this process holds ends.
+ */
+export const UNTIL_THE_TEST_ENDS = `process.stdin.resume().once('close', () => process.exit())`
+
+/**
+ * The same for a shell script that waits: a condition, true while this process is there. It looks at the test and never at the
+ * script's own parent, so a program can still outlive the one that started it. `kill` is part of the shell: no process starts.
+ */
+export const THE_TEST_RUNS = `kill -0 ${process.pid} 2>/dev/null`
+
 /** `execFileSync` semantics: resolves with stdout and rejects (with stderr) unless the child exits 0. */
 export async function execFileAsync(
   t: Pick<TestContext, 'after'>,

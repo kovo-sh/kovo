@@ -68,10 +68,11 @@
  * the operator drop path (`CONFLICT_SUPERSEDED`), naming the landed sha. Otherwise it is repaired as before.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
+import { refusedHeadVerdict } from './pre-enqueue-deferral.mts'
 import { openP0Of } from './merge-train-priority.mts'
 import {
   deriveBranchLease,
@@ -514,6 +515,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), {
           env,
           repo,
+          queueDir: dirname(file),
           say,
           processes,
         })
@@ -726,6 +728,7 @@ function prepareJob(
   io: {
     readonly env: Env
     readonly repo: string
+    readonly queueDir: string
     readonly say: (line: string) => void
     readonly processes: () => readonly ProcessRow[]
   },
@@ -752,7 +755,8 @@ function prepareJob(
     brief = verdict.brief
   } else {
     const tail = orphanRepairLogTail(entry.logPath)
-    brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] })
+    const preEnqueue = refusedHeadVerdict(io.queueDir, entry)
+    brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [], preEnqueue })
   }
   const { repo, say, processes } = io // a cutover-shaped stream's brief must carry a Deliverable Check (brief lint)
   const check = repairDeliverableCheck({

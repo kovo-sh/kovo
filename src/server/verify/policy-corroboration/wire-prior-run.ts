@@ -5,6 +5,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { mayTargetAction } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
@@ -336,6 +337,45 @@ export interface ProbeReach {
   readonly object: (f: KisFact) => boolean
   /** The wire itself says so (`ObjectTie`): for crediting an effect. */
   readonly statedObject: (f: KisFact) => boolean
+  /** All that `f` shares with the probe is the id of a scope both were sent under (`sharesOnlyScopeOf`). */
+  readonly onlyScope: (f: KisFact) => boolean
+}
+
+/**
+ * Whether every value in `shared`, which the write `f` and the probe both name, is the id of a scope the two ran under (the
+ * workspace of `POST /filters {"workspaceId":w}` and `GET /reports?workspaceId=w`), never of the record the probe read. The
+ * wire shows a scope when each request sent the id as an argument under one id key, and:
+ *   - no path word of either request is the kind that key names (`/docs?docId=7` reads the record itself);
+ *   - the two paths have no collection in common: neither opens with the other, and no word on both holds records;
+ *   - the probe's answer, read whole, never gives the value as the id of anything else.
+ * A multiplexed endpoint has one path for every collection, so there the wire does not say. On any doubt `false`.
+ */
+function sharesOnlyScopeOf(
+  f: KisFact,
+  probe: KisFact,
+  shared: readonly NamedValue[],
+  words: PathWords,
+): boolean {
+  if ([f, probe].some(x => decodedRequestOf(x).transport !== 'rest')) return false
+  if (carriesBrokerCutMark(probe.responseHeaders)) return false
+  if (responseLeavesOf(probe).kind === 'truncated') return false
+  const [written, probed] = [f, probe].map(x => pathNamesOf(x).collections.map(singularOf))
+  const opensWith = (path: readonly string[], head: readonly string[]): boolean =>
+    head.every((word, i) => word === path[i])
+  if (opensWith(written!, probed!) || opensWith(probed!, written!)) return false
+  if (written!.some(word => probed!.includes(word) && words.holding.has(word))) return false
+  const isScope = (value: string): boolean => {
+    const holding = (names: readonly NamedValue[]) => names.filter(n => n.value === value)
+    const sent = [f, probe].map(x => holding(requestNamesOf(x)))
+    const kind = sent[1]![0]?.referent ?? null
+    if (kind === null || sent.some(names => names.length === 0)) return false
+    return (
+      sent.flat().every(n => n.reading === 'id_key' && n.referent === kind) &&
+      [f, probe].flatMap(x => holding(answerNamesOf(x))).every(n => n.referent === kind) &&
+      !namesAgree([singularOf(kind)], [...written!, ...probed!])
+    )
+  }
+  return shared.length > 0 && shared.every(({ value }) => isScope(value))
 }
 
 /**
@@ -355,9 +395,10 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
   )
   const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
   const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
+  const sharedBy = (f: KisFact) => namedBy(f).filter(({ value }) => probed.has(value))
   const tieOf = (f: KisFact): ObjectTie => {
     if (targets(f, v => probed.has(v))) return 'stated'
-    const shared = namedBy(f).filter(({ value }) => probed.has(value))
+    const shared = sharedBy(f)
     if (shared.length === 0) return 'none'
     const words = pathWordsOf([...snapshot.facts, f])
     const ties = shared.flatMap(a => (probed.get(a.value) ?? []).map(b => objectTieOf(a, b, words)))
@@ -368,6 +409,9 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
       targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
     object: f => tieOf(f) !== 'none',
     statedObject: f => tieOf(f) === 'stated',
+    onlyScope: f =>
+      !targets(f, v => probed.has(v)) &&
+      sharesOnlyScopeOf(f, probe, sharedBy(f), pathWordsOf([...snapshot.facts, f])),
   }
 }
 

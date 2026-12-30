@@ -6,10 +6,16 @@ import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.
 import { comparableAddress } from './account-address.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import {
+  carriesTypedSecret,
+  readSignInRequest,
+  type TypedAccount,
+} from './sign-in-write-surface.ts'
 
 /** The Playwright `Request` surface this follows. */
 export interface RoutedSignInRequest {
@@ -17,6 +23,7 @@ export interface RoutedSignInRequest {
   method?(): string
   resourceType?(): string
   isNavigationRequest?(): boolean
+  headers?(): Record<string, string>
   postDataBuffer?(): Buffer | null
   /** Throws while a navigating popup has no frame yet. */
   frame?(): { parentFrame(): unknown; page?(): unknown }
@@ -107,6 +114,30 @@ type TypedInStep =
   | { readonly kind: 'account'; readonly value: string }
   | { readonly kind: 'exact'; readonly value: string }
 
+/** Whether `request` hands over the password of `account`, or a body that the browser does not show and that may hold it. */
+async function mayCarryPassword(
+  request: RoutedSignInRequest,
+  account: TypedAccount,
+): Promise<boolean> {
+  const url = URL.parse(request.url())
+  if (url === null) return false
+  const headers = request.headers?.() ?? {}
+  const bytes = request.postDataBuffer?.() ?? null
+  if (bytes === null && headerCI(headers, 'content-type') !== '') return true
+  const asked = await readSignInRequest({
+    ...{
+      id: url.href,
+      method: request.method?.() ?? '',
+      url,
+      headers: asRawCallerHeaders(headers),
+    },
+    ...{ destination: 'exact', target: 'subresource' },
+    body: bytes === null ? { kind: 'none' } : { kind: 'bytes', bytes },
+    declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+  })
+  return carriesTypedSecret(asked, account)
+}
+
 export class SignInPageActivity {
   readonly #timers: SignInTimers
   readonly #inFlight = new Set<RoutedSignInRequest>()
@@ -128,6 +159,8 @@ export class SignInPageActivity {
   #submitted = false
   #sent = false
   #wrote = false
+  /** The password typed last, and of each request since then whether it may have carried it; null before that. */
+  #password: { readonly of: TypedAccount; readonly carried: Promise<boolean>[] } | null = null
   /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
   readonly #waiting = new Set<() => void>()
 
@@ -221,6 +254,25 @@ export class SignInPageActivity {
     return this.#session === null || this.#wrote || this.#submitted
   }
 
+  /** Kovo is about to type a password: from now on every request, in whichever step, may carry it. */
+  typesPassword(of: TypedAccount): void {
+    this.#password = { of, carried: [] }
+  }
+
+  /**
+   * Kovo typed the password, and the page, silent by now, made no request with it since: whatever the page did, the app has not
+   * judged that password. Without the page's own session nothing shows that, as in {@link sentStep}.
+   */
+  async keptPassword(over: AbortSignal, timeoutMs: number): Promise<boolean> {
+    const typed = this.#password
+    if (this.#session === null || typed === null) return false
+    const left = async (): Promise<boolean> => (await Promise.all(typed.carried)).includes(true)
+    if (await left()) return false
+    // A busy machine tells late what the page sent.
+    await this.quiet(over, timeoutMs)
+    return !(await left())
+  }
+
   /** The page sent anything at all since the step started. */
   sentAnything(): boolean {
     return this.#sent
@@ -242,6 +294,14 @@ export class SignInPageActivity {
 
   #started(request: RoutedSignInRequest): void {
     this.#sent = true
+    if (this.#password !== null)
+      this.#password.carried.push(
+        mayCarryPassword(request, this.#password.of).catch((error: unknown) => {
+          reportCustodyFailure('request_body')(error)
+          // What could not be read may be it.
+          return true
+        }),
+      )
     const key = keyOf(request)
     const announced = [...this.#announced].find(([, told]) => told.key === key)
     if (announced !== undefined) this.#announced.delete(announced[0])

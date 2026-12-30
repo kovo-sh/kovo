@@ -525,12 +525,13 @@ async function scan(ctx, flags, emit) {
   await assertModelCredit(ctx, home, conn)
   // A known balance below this scan's cap: said once (envelope warning or one stderr line); the scan still starts.
   const capCredit = scanCreditBelowCap(ctx, home, conn, budgetUsd)
-  if (capCredit.kind === 'below_cap') {
+  const warnOnce = warning => {
     if (emit) {
       const plain = emit
-      emit = (status, message, data, fixes, warnings = []) => plain(status, message, data, fixes, [...warnings, capCredit.warning])
-    } else ctx.err(`[kovo] ${capCredit.warning.message}`)
+      emit = (status, message, data, fixes, warnings = []) => plain(status, message, data, fixes, [...warnings, warning])
+    } else ctx.err(`[kovo] ${warning.message}`)
   }
+  if (capCredit.kind === 'below_cap') warnOnce(capCredit.warning)
 
   // 1. Project: reuse --project or the lab's project (adding any new origin as a first-party asset), or create one.
   if (projectId) {
@@ -563,6 +564,8 @@ async function scan(ctx, flags, emit) {
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
   if (!runId) throw new CliError('createRun returned no run id.')
+  // The server's own estimate, before the scan has spent anything; the scan starts all the same.
+  if (created.budgetWarning) warnOnce({ code: 'budget_too_small', message: created.budgetWarning })
   log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
   // 3. Approve scope once discovery lands in review (bounded wait).

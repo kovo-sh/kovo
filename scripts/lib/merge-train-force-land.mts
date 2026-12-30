@@ -11,7 +11,7 @@
  *      (`src/server/kernel/**`, the kernel manifest or a manifest-listed file) (`diff_unreadable`, `empty_diff`,
  *      `kernel_path`, `outside_scripts_tests`);
  *   3. the head has a passing pre-enqueue receipt: its standing verdict row (pre-enqueue-deferral.mts
- *      `preEnqueueStanding`) is `passed` (`no_passing_receipt`);
+ *      `preEnqueueStanding`) is `passed`, and by ordinary nodes alone (`no_passing_receipt`);
  *   4. every failure of its last gate log is attributable (`no_gate_log`, `unattributable_phase`,
  *      `unattributable_failure`, `unattributable_test`, `no_failing_test`): no failure line names no test file
  *      (merge-batch-flake-attribution `unnamedGateFailures`) and each failing test either
@@ -278,6 +278,12 @@ export function checkForceLand(env: ForceLandEnv, branch: string): ForceLandChec
     return refused(
       'no_passing_receipt',
       `pre-enqueue fact=${standing.fact.kind} for ${t.sha.slice(0, 12)} (needs a passed verdict)`,
+    )
+  // A tests-only machine's word is no proof: nothing else would test the head before it lands (tests-only-trust.mts).
+  if (standing.fact.testsOnly)
+    return refused(
+      'no_passing_receipt',
+      `the pre-enqueue pass of ${t.sha.slice(0, 12)} rests on a tests-only machine for some files`,
     )
   return attributeGate(env, t, baseSha.out)
 }

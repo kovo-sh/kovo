@@ -27,7 +27,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import { loopbackPool } from './helpers/loopback-pool.ts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { spawnAsync, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const SYNC = join(REPO_ROOT, 'scripts/lib/pool-cassette-sync.mts')
@@ -242,7 +242,8 @@ test('a publish waits for the host lock before it swaps anything', async t => {
   }
   const held = join(root, 'held')
   const release = join(root, 'release')
-  const hold = `exec 9>.kovo-cassette-sync.lock; flock 9; : > '${held}'; while [ ! -e '${release}' ]; do sleep 0.02; done`
+  const wait = `while [ ! -e '${release}' ] && ${THE_TEST_RUNS}; do sleep 0.02; done`
+  const hold = `exec 9>.kovo-cassette-sync.lock; flock 9; : > '${held}'; ${wait}`
   const holder = spawnAsync(t, 'sh', ['-c', hold], { cwd: dir, signal: t.signal })
   await until(() => existsSync(held))
   const syncing = c.sync()

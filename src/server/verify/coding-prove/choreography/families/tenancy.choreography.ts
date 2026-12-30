@@ -63,6 +63,7 @@ import { armPlannedNegControls } from '../neg-controls.ts'
 import { isSeedVictimMint } from '../../prove-mint-formats.ts'
 import { redirectSetupShownIn } from '../../prove-redirect-create.ts'
 import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
+import { tenancyReadbackAdvice } from '../../prove-rbac-next-witness.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { isProtocolReadOverWriteMethod } from '../../prove-request-targets.ts'
@@ -196,17 +197,8 @@ export const choreography: JudgedChoreography = {
     const pass = openJudgeBuffer(core)
     const standing = await settleTenancy(pass, core, state, input)
     const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    const noRecipe = () => null
-    return settleOnAuthzCore(
-      buffer,
-      core,
-      state,
-      'authz_effect',
-      pass,
-      standing,
-      priorRun,
-      noRecipe,
-    )
+    const recipe = () => tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges)
+    return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun, recipe)
   },
 }
 

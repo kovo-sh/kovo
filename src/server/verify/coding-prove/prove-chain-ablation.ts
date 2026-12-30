@@ -4,7 +4,8 @@
  * for a fresh host decoy (same length, same charset, unequal at every alphanumeric position), sent and answered
  * strictly before the real request is handed to the transport. The decoy is minted under its own opaque handle and
  * the raw request is rewritten handle-for-handle, then resolved by the one {@link resolveProveWire} the real hop
- * uses, so every other header / query / body leaf is byte-identical by construction.
+ * uses, so every other header / query / body leaf is byte-identical by construction. It keeps the hop's sign-in too: its
+ * session, its `kovo.jar({ bearer })` token and its substituted `user.secret` values.
  *
  * The decoy claims no custody: its fact is stamped `replayAttempt: 'ablation_control'` (the kernel's control arm),
  * never a boolean / expression custody stamp, capability handle or injected request digest. Its recorded

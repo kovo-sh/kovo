@@ -35,7 +35,7 @@ import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
 import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, onlyOtherKovo, readEngine, stackThings } from './stack-owner.mjs'
 import { lastEngine } from './stack-started.mjs'
 import { printedCommand } from './user-command.mjs'
-import { commandOnPath } from './util.mjs'
+import { commandOnPath, isQuestion } from './util.mjs'
 
 /** @param {StepResult} result */
 export const isFailure = result => result.kind === 'failed' || result.kind === 'left_behind'
@@ -231,10 +231,15 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         return DOCKER_GONE
       }
       // An engine that started says itself whose it is.
-      if (!(started ? own : await ranInOwnSandbox())) return unreachable(error, left)
+      if (!(started ? own : await ranInOwnSandbox())) {
+        if (isQuestion(error)) throw error
+        return unreachable(error, left)
+      }
       own = ownIsBroken = true
       await addSystemDocker(false)
       const why = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })
+      // The question before a start of it has no use: all in it goes, and nothing has to run for that.
+      if (isQuestion(error)) return { kind: 'skipped', reason: "Kovo's own sandbox is deleted without starting it." }
       return { kind: 'skipped', reason: `Kovo's own sandbox does not work, so it is deleted without stopping Kovo in it first. (${why})` }
     }
     if (own) await addSystemDocker(false)

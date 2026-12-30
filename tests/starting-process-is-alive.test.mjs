@@ -30,7 +30,7 @@ import { stopNativeDaemon } from '../packages/cli/src/setup-runtime.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/cli-one-command-line-reader.mts'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 /** Looks at a real process that starts itself again and again. What a place does in the moment is not left to these. */
 const REAL_LOOKS = 20
@@ -121,8 +121,8 @@ const seeingOnly = (pid, look) =>
 const named = (pidfile, pid) => put(pidfile, `${pid}\n`)
 
 /** The scripts of the processes: one starts itself again and again, by the command `self`; the other one only runs. */
-const startsAgain = self => `#!/bin/sh\nexec ${self}\n`
-const onlyRuns = () => '#!/bin/sh\nwhile :; do sleep 60; done\n'
+const startsAgain = self => `#!/bin/sh\n${THE_TEST_RUNS} || exit\nexec ${self}\n`
+const onlyRuns = () => `#!/bin/sh\nwhile ${THE_TEST_RUNS}; do sleep 1; done\n`
 
 /**
  * Each place: `program` writes a program of Kovo's with this script, and says how to run it. `look` tells whether the place takes

@@ -57,9 +57,27 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
+/** What a tapped hop's `Location` showed beside its template. */
+export function redirectFactsOf(
+  hop: RouteHop | undefined,
+): Pick<SurfaceAnswer, 'locationCarriesValue' | 'redirectTarget'> {
+  const to = hop?.redirectTarget ?? null
+  if (to === null || to.kind === 'unparsable') return {}
+  return {
+    ...(to.carriesValue ? { locationCarriesValue: true } : {}),
+    ...(to.kind === 'route'
+      ? { redirectTarget: { relation: to.relation, bounce: to.bounce } }
+      : {}),
+  }
+}
+
 /** The concrete path a tapped hop proves live (`null`: not a `2xx`, a lab fork's, or a host value was scrubbed out of it). */
-export function liveExemplarOf(hop: RouteHop): string | null {
-  if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
+export const liveExemplarOf = (hop: RouteHop): string | null =>
+  hop.fork.kind === 'canonical' ? servedPathOf(hop) : null
+
+/** The concrete path a hop got a `2xx` on, on the target or a lab fork of it (`null`: none, or a host value was scrubbed out). */
+export function servedPathOf(hop: RouteHop): string | null {
+  if (hop.status < 200 || hop.status >= 300) return null
   return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
 }
 

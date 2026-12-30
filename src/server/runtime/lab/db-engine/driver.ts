@@ -173,6 +173,8 @@ export type DbClientMode =
   /** A long-lived read client fed frames over stdin. */
   | { readonly kind: 'session' }
   | { readonly kind: 'one_shot'; readonly access: SqliteAccess; readonly sql: string }
+  /** A read whose answer may be larger than memory: the client prints each row as it comes and keeps none. */
+  | { readonly kind: 'row_by_row'; readonly sql: string }
   /** The server's OWN settings: a client-set time zone / encoding would hide the configured one in `pg_settings`. */
   | { readonly kind: 'server_settings'; readonly sql: string }
   /** The server's statement log is being read: this session's own statements never enter it. */

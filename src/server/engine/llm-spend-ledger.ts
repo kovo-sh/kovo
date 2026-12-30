@@ -66,6 +66,8 @@ interface RunHolds {
   /** The kinds of call the run already has a trace of a lowered output ceiling for. */
   readonly tracedCeilings: Set<string>
   readonly judging: JudgingMoney
+  /** What the first call of an agent of the main part was set aside at, or refused at; `0`: none asked yet. */
+  firstCallUsd: number
 }
 
 const NOTHING: SpendWrite = { usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 }
@@ -90,6 +92,7 @@ class RunHoldsRegistry {
       longestReply: new Map(),
       tracedCeilings: new Set(),
       judging: new JudgingMoney(listed),
+      firstCallUsd: 0,
     }
     this.byRun.set(runId, holds)
     return holds
@@ -180,6 +183,15 @@ export function mainPartMoney(runId: string, row: RunMoneyRow): MainPartMoney {
   if (!(budgetUsd > 0) || !Number.isFinite(budgetUsd)) return { kind: 'unlimited' }
   const keptUsd = runHolds.of(runId).judging.keptUsd()
   return { kind: 'limited', leftUsd: Math.max(0, unclaimedUsd(row) - keptUsd), budgetUsd }
+}
+
+/** What this run's own meter says of the least budget it needed (`scan-least-budget.ts`). */
+export function openingMoneyOf(runId: string, model: string) {
+  const { judging, known, firstCallUsd } = runHolds.of(runId)
+  return {
+    ...{ keptUsd: judging.leastUsd(), listed: known.get(model) ?? null, firstCallUsd },
+    hasCases: judging.hasCases,
+  }
 }
 
 /** The money kept back for judging one run, as the review coordinator and the close use it. */
@@ -392,6 +404,8 @@ export function runSpendMeter(
     counted: holds.counted,
     async reserve(ask, signal) {
       const maxUsd = costOf(ask, ask.outputTokens)
+      if (isMain && ask.purpose === 'worker' && holds.firstCallUsd === 0)
+        holds.firstCallUsd = maxUsd
       for (;;) {
         signal?.throwIfAborted()
         const keep = keepUsd()

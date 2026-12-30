@@ -353,6 +353,7 @@ function placedClients(t) {
     },
     interruptedScans: async () => assert.fail('nothing is stopped'),
     serverReachesDocker: async () => assert.fail('nothing is stopped'),
+    beforeRestart: async () => assert.fail('nothing is stopped'),
   }
   return { ...pc, fetched, run: () => makeInstall({ arm64: assets, x86_64: [] })(host) }
 }

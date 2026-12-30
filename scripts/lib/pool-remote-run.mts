@@ -24,7 +24,7 @@ export { shellQuote } from './shell-quote.mts'
 /** Extra wall time past the ssh connect timeout before a cleanup / signal ssh is killed. */
 export const SSH_KILL_GRACE_MS = 2000
 /** Output ceiling of a captured helper command (git / scp / ssh probes); the dirty patch passes its own. */
-const EXEC_MAX_BUFFER_BYTES = 32 * 1024 * 1024
+export const EXEC_MAX_BUFFER_BYTES = 32 * 1024 * 1024
 
 /** `-o ConnectTimeout=<s> -o BatchMode=yes` for every non-interactive pool ssh / scp. */
 export function sshConnectArgs(sshTimeoutMs: number): string[] {

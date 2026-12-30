@@ -332,6 +332,8 @@ function argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): s
     case 'one_shot':
     case 'server_settings':
       return exec([], [`--execute=${mode.sql}`])
+    case 'row_by_row':
+      return exec([], ['--quick', `--execute=${mode.sql}`])
     case 'unlogged':
       return exec([], [`--execute=SET SESSION sql_log_off = 1; ${mode.sql}`])
     default:

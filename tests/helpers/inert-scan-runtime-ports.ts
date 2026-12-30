@@ -43,6 +43,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'labDataStores'
   | 'exploreCustody'
   | 'sinkLandings'
+  | 'hostPassiveIntrospect'
   | 'timeline'
   | 'loopTimeline'
 > {
@@ -59,6 +60,7 @@ export function inertScanRuntimePorts(): Pick<
     labDataStores: [],
     exploreCustody: 'shared_recon_readonly',
     sinkLandings: () => [],
+    hostPassiveIntrospect: { kind: 'unavailable' },
     timeline: UNRECORDED_TURN0,
     loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },
