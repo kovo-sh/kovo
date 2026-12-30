@@ -39,8 +39,9 @@ const lockPath = home => join(runDir(home), 'setup.lock')
 
 /**
  * @typedef {{bootId:string, startTime:string}} OwnerIdentity
- * @typedef {{pid:number, step:string|null, startedAt:string, identity?:OwnerIdentity|null}} LockRecord
- * @typedef {{kind:'acquired', setStep:(step:string) => void, release:() => void}
+ * @typedef {{pid:number, step:string|null, stepStartedAt?:string, startedAt:string, identity?:OwnerIdentity|null}} LockRecord
+ *   `stepStartedAt`: when setup came to `step`
+ * @typedef {{kind:'acquired', setStep:(step:string, nowMs?:number) => void, release:() => void}
  *   | {kind:'busy', owner:LockRecord}} LockResult
  * @typedef {{kind:'absent'} | {kind:'present', ino:string, text:string, mtimeMs:number}} FileSnapshot
  * @typedef {'stale' | 'held'} OwnLock what a lock naming the caller's own pid means: `stale` (a leftover the caller
@@ -295,8 +296,8 @@ export function acquireSetupLock(home, nowMs, pid = process.pid) {
   }
   return {
     kind: 'acquired',
-    setStep: step => {
-      current = { ...current, step }
+    setStep: (step, stepMs = Date.now()) => {
+      if (step !== current.step) current = { ...current, step, stepStartedAt: new Date(stepMs).toISOString() }
       if (!released) attempt(`step=${step}`, () => writePrivateFile(path, `${JSON.stringify(current)}\n`))
     },
     release,
