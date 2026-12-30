@@ -18,7 +18,10 @@ import { settleWitnessEffect } from '../src/server/verify/policy-corroboration/t
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { LIVE_OWNER } from './helpers/auth-bypass-owner-evidence.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
-import { createSeamScanRuntimeOnHost, createSeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -181,6 +184,7 @@ describe('clean twins', () => {
     const app: App = { admits: only('x-access-code', 'sunrise-77'), serves: 'owner_note' }
     const r = await proveAndClose(t, app, readScript(CODE))
     assert.equal(r.out.confirmed, false)
+    assert.equal(r.out.reasonCode, VALUE_GATED, JSON.stringify(r.out))
     assert.equal(r.out.receiptId, undefined)
     assert.deepEqual(leadsOf(r), [['auth_bypass', 'control_gap', VALUE_GATED]])
   })
@@ -189,6 +193,7 @@ describe('clean twins', () => {
     const app: App = { admits: only('x-tenant-id', 'tenant-a'), serves: 'public_page' }
     const r = await proveAndClose(t, app, readScript({ 'X-Tenant-Id': 'tenant-a' }))
     assert.equal(r.out.confirmed, false)
+    assert.equal(r.out.reasonCode, VALUE_GATED, JSON.stringify(r.out))
     assert.deepEqual(effectsOf(r), ['none'])
     assert.deepEqual([r.unregistered, r.drops], [[], { reject_class_not_admissible: 1 }])
     assert.deepEqual(r.leads, [])
