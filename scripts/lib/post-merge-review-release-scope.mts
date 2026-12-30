@@ -16,6 +16,19 @@
  * (`restored_by_revert`), and an X that is no commit in the repo blocks as `unknown_ancestry`. Each X counts on its own.
  * Git cannot tell which part of a revert a finding is about, so this can block a release without the defect.
  *
+ * A landing brings several branches at once, so its range can name a revert that has nothing to do with the finding. Such
+ * a revert is ignored for the finding when all of these hold, and counts as above when one does not:
+ *   1. `blame` is `blame`: the commit that git blame names for the finding's line came with the finding's branch. `hunk`
+ *      and `file` are guesses from the diffs, `none` is no branch, and `single` only says that the landing had one branch:
+ *      git was not asked, and there is no other branch a revert could have come with.
+ *   2. The revert came with another branch of the landing (`landed`), and is in no history of the finding's branch. A
+ *      branch brought the commits its merge added to the first-parent line of the range. A branch with no merge there, or
+ *      with two in the range, brought nothing git can prove.
+ *   3. The revert commit touches no file that `file`, `edge` or `proof` could name. They are free text, so the file name
+ *      up to its first dot is enough, as a word of its own in any case: folder and extension do not clear a file.
+ *   4. The revert commit touches no file that the finding's branch changed in the landing, by a commit or by its merge.
+ * A renamed file counts under both names.
+ *
  * A closed P0 blocks too when its code is in the release but its fix is not (`fix_not_in_release`, or
  * `restored_by_revert` as above). The release holds the fix when it holds the closing commit, a commit with a
  * `Fixes-post-merge: <id>` line for it, or a commit with the closing commit's exact patch (a rebase leaves the ledger
@@ -43,6 +56,7 @@ import {
   gateGitRead,
   GateGitReadError,
 } from './gate-git.mts'
+import { isLandingSubject } from './kovo-dispatch-wait-merged.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
 import type { FindingRecord, FoldedFinding } from './post-merge-review-ledger.mts'
 import { namedReverts } from './stale-revert-guard.mts'
@@ -63,7 +77,10 @@ export type ReleaseScopeVerdict =
       readonly detail: string
     }
 
-type ReviewedCode = Pick<FindingRecord, 'id' | 'base' | 'head' | 'landed'>
+type ReviewedCode = Pick<
+  FindingRecord,
+  'id' | 'base' | 'head' | 'landed' | 'file' | 'edge' | 'proof' | 'branch' | 'blame'
+>
 type ClosedFinding = ReviewedCode & Pick<FoldedFinding, 'closedBy'>
 
 /** One revert a commit message names. `to` (or `from`, for a range) is '' when it is no commit in the repo. */
@@ -370,6 +387,160 @@ function placeOf(root: string, release: Release, f: ReviewedCode): Place {
   return { kind: 'absent', reverts: named.flatMap(by => release.reverts.get(by) ?? []) }
 }
 
+/** A finding whose verdict depends on the reverts its range names. */
+interface Placed {
+  readonly f: ReviewedCode
+  readonly place: Place
+}
+
+/** One commit of a reviewed range. */
+interface Landed {
+  readonly parents: readonly string[]
+  readonly subject: string
+}
+
+/** What the branches of one landing brought, for a finding git blame gave to `own`. */
+interface Brought {
+  readonly f: ReviewedCode
+  /** The merges of the finding's branches. */
+  readonly merges: readonly string[]
+  /** Every commit of the range in the history of the finding's branches. */
+  readonly own: ReadonlySet<string>
+  /** The commits naming a revert that came with another branch. */
+  readonly foreign: readonly string[]
+}
+
+/** What the branches of the range `range`, which ends at `head`, brought; null when git cannot prove it for `f`. */
+function broughtBy(
+  { f, place }: Placed,
+  head: string,
+  range: readonly string[],
+  commits: ReadonlyMap<string, Landed>,
+): Brought | null {
+  if (place.kind !== 'absent') return null
+  const inRange = new Set(range)
+  const parentsOf = (c: string) => commits.get(c)?.parents ?? []
+  const mainline = new Set<string>()
+  for (let c = head; inRange.has(c) && !mainline.has(c); c = parentsOf(c)[0] ?? '') mainline.add(c)
+  const mergeOf = (branch: string): string | null => {
+    const named = range.filter(c => isLandingSubject(commits.get(c)?.subject ?? '', branch))
+    const [merge] = named
+    return named.length === 1 && mainline.has(merge!) && parentsOf(merge!).length === 2
+      ? merge!
+      : null
+  }
+  const historyOf = (tip: string): Set<string> => {
+    const seen = new Set<string>()
+    const next = [tip]
+    for (let c = next.pop(); c !== undefined; c = next.pop()) {
+      if (!inRange.has(c) || seen.has(c)) continue
+      seen.add(c)
+      next.push(...parentsOf(c))
+    }
+    return seen
+  }
+  const names = (f.branch ?? '').split(',').map(n => n.trim())
+  const merges = names.flatMap(n => mergeOf(n) ?? [])
+  if (merges.length !== names.length) return null
+  const own = new Set(merges.flatMap(m => [m, ...historyOf(parentsOf(m)[1]!)]))
+  const others = f.landed.filter(n => !names.includes(n)).flatMap(n => mergeOf(n) ?? [])
+  const foreign = new Set(
+    others.flatMap(m => {
+      const before = historyOf(parentsOf(m)[0]!)
+      return [...historyOf(m)].filter(c => !before.has(c))
+    }),
+  )
+  const reverting = new Set(place.reverts.map(r => r.by))
+  return { f, merges, own, foreign: [...reverting].filter(c => foreign.has(c) && !own.has(c)) }
+}
+
+/**
+ * The files each of `asked` changed, both names of a renamed one. A line of `asked` is a commit, or `<commit> <parent>`
+ * for what it changed on that parent; a merge alone changed the files that differ from all its parents. The files of
+ * all lines of one commit are joined.
+ */
+function filesChanged(root: string, asked: readonly string[]): Map<string, Set<string>> {
+  // git remembers the parents a line gave a commit, so the lines without any go first.
+  const alone = asked.filter(a => !a.includes(' '))
+  const input = [...new Set([...alone, ...asked])].map(a => `${a}\n`).join('')
+  const args = ['diff-tree', '--stdin', '-r', '-c', '--root', '--no-renames', '--name-only', '-z']
+  const files = new Map(asked.map(a => [a.split(' ')[0]!, new Set<string>()]))
+  let current: Set<string> | undefined
+  for (const entry of gateGitRead(root, args, input).split('\0').filter(Boolean)) {
+    const next = files.get(entry)
+    if (next) current = next
+    else if (current) current.add(entry)
+    else throw new GateGitReadError(args, `a file of no commit: ${entry}`)
+  }
+  return files
+}
+
+const ENDS_IN_WORD = /[\p{L}\p{N}][-_$]*$/u
+const STARTS_IN_WORD = /^[-_$]*[\p{L}\p{N}]/u
+
+/** Whether `text` could name the file `path`: its name up to the first dot is in there, as a word of its own. */
+function couldName(text: string, path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  const dot = name.indexOf('.', 1)
+  const stem = dot < 0 ? name : name.slice(0, dot)
+  const parts = text.toLowerCase().split(stem)
+  return parts.some(
+    (before, i) =>
+      i + 1 < parts.length && !ENDS_IN_WORD.test(before) && !STARTS_IN_WORD.test(parts[i + 1]!),
+  )
+}
+
+/** The places of `placed` by finding id, each without the reverts that have nothing to do with the finding. */
+function relatedPlaces(
+  root: string,
+  release: Release,
+  placed: readonly Placed[],
+): ReadonlyMap<string, Place> {
+  const places = new Map(placed.map(({ f, place }) => [f.id, place]))
+  const asked = placed.flatMap(p => {
+    if (p.place.kind !== 'absent' || p.place.reverts.length === 0 || p.f.blame !== 'blame')
+      return []
+    const head = release.commitOf(p.f.head)
+    return [{ p, head, range: release.range(release.commitOf(p.f.base), head) ?? [] }]
+  })
+  if (asked.length === 0) return places
+  const log = ['log', '--no-walk=unsorted', '--stdin', '-z', '--format=%H %P%n%s']
+  const listed = [...new Set(asked.flatMap(a => a.range))].map(c => `${c}\n`).join('')
+  const commits = new Map(
+    gateGitRead(root, log, listed)
+      .split('\0')
+      .filter(Boolean)
+      .map((entry): [string, Landed] => {
+        const [shas, subject = ''] = entry.split('\n')
+        const [c, ...parents] = shas!.trim().split(' ')
+        return [c!, { parents, subject }]
+      }),
+  )
+  const brought = asked.flatMap(({ p, head, range }) => broughtBy(p, head, range, commits) ?? [])
+  const candidates = brought.filter(b => b.foreign.length > 0)
+  if (candidates.length === 0) return places
+  const parentsOf = (c: string) => commits.get(c)!.parents
+  const files = filesChanged(
+    root,
+    candidates.flatMap(({ merges, own, foreign }) => [
+      ...[...own].filter(c => !merges.includes(c)),
+      ...merges.map(m => `${m} ${parentsOf(m)[0]}`),
+      ...foreign.flatMap(c => (parentsOf(c).length < 2 ? [c] : parentsOf(c).map(p => `${c} ${p}`))),
+    ]),
+  )
+  for (const { f, own, foreign } of candidates) {
+    const changed = new Set([...own].flatMap(c => [...files.get(c)!]))
+    const texts = [f.file, f.edge, f.proof].map(t => String(t ?? ''))
+    const unrelated = foreign.filter(c =>
+      [...files.get(c)!].every(path => !changed.has(path) && !texts.some(t => couldName(t, path))),
+    )
+    const place = places.get(f.id)!
+    if (place.kind === 'absent')
+      places.set(f.id, { ...place, reverts: place.reverts.filter(r => !unrelated.includes(r.by)) })
+  }
+  return places
+}
+
 function scopeOf(
   root: string,
   { ancestors, picks }: Release,
@@ -518,8 +689,11 @@ export function judgeRelease(
   if (!hasFullHistory(root)) return blind(`${root} has no full git history`)
   try {
     const release = readRelease(root, commit, [...open, ...closed])
-    const placed = open.map(f => ({ f, place: placeOf(root, release, f) }))
-    const unfixed = unfixedOf(root, release, closed)
+    const located = open.map(f => ({ f, place: placeOf(root, release, f) }))
+    const undecided = unfixedOf(root, release, closed)
+    const places = relatedPlaces(root, release, [...located, ...undecided])
+    const placed = located.map(p => ({ ...p, place: places.get(p.f.id)! }))
+    const unfixed = undecided.map(u => ({ ...u, place: places.get(u.f.id)! }))
     const asked = [...placed, ...unfixed].flatMap(({ place }) =>
       place.kind === 'absent' ? place.reverts : [],
     )
