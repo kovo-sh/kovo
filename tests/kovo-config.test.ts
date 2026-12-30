@@ -86,7 +86,11 @@ describe('KovoConfig schema', () => {
     const config = loadKovoConfig({})
     assert.equal(config.safety.allowLocalLab, false)
     assert.equal(config.safety.allowLoopbackSlackWebhook, false)
-    for (const [raw, allowed] of [['1', true], ['true', false], ['yes', false]] as const) {
+    for (const [raw, allowed] of [
+      ['1', true],
+      ['true', false],
+      ['yes', false],
+    ] as const) {
       const { safety } = loadKovoConfig({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: raw })
       assert.equal(safety.allowLoopbackSlackWebhook, allowed)
     }
