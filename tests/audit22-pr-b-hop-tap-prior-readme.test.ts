@@ -132,6 +132,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
+      graphqlEnvelope: { kind: 'none' },
     })
   })
 
