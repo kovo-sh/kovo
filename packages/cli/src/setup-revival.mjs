@@ -107,7 +107,7 @@ export const labRecorded = state => (isPassed(state.steps.lab_boot) ? appRepo(st
 const labJobRunning = (home, repo, now) => peekJob(home, labJobName(repo), now)?.kind === 'running'
 
 /** Its path leads to another folder than at its last start, and no job is starting it. @param {string} home @param {string} repo @param {number} now */
-const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && placeOf(home, repo) === 'elsewhere'
+const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && ['elsewhere', 'back'].includes(placeOf(home, repo))
 
 /** @param {string} home @param {string} repo */
 const placeOf = (home, repo) => folderNow(home, labProjectName(repo), repo).kind
