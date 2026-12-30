@@ -27,6 +27,7 @@ import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import yaml from 'js-yaml'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -463,6 +464,7 @@ async function wholeLab(
   const run = [
     'run',
     '-d',
+    ...strangerOwned,
     '--init',
     '--name',
     server,

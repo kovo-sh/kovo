@@ -186,6 +186,6 @@ test('an account still throttled after the wait it was given is reported, and th
   assert.equal(r.code, 11)
   assert.match(
     r.stderr,
-    /1 of 2 personas sign in; not ada\.\nPersona ada was not checked \(rate_limited\)/,
+    /1 of 2 personas sign in; Kovo did not check 1 \(ada\)\.\nPersona ada was not checked \(rate_limited\)/,
   )
 })

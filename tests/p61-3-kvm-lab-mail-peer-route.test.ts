@@ -70,6 +70,7 @@ import {
   published,
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
 const HOST = { kind: 'cloning_host', vm: VM_HOST, agentKey: Buffer.alloc(32, 7) } as const
@@ -548,11 +549,12 @@ it('a relay dials a container on a real internal rootless Podman network, from i
     await podman('rm', '--force', '--ignore', '--time', '0', peer, barePeer)
     await podman('network', 'rm', '--force', net, bare)
   })
-  await podman('network', 'create', '--internal', net)
-  await podman('network', 'create', '--internal', '--disable-dns', bare)
+  await podman('network', 'create', '--internal', ...strangerOwned, net)
+  await podman('network', 'create', '--internal', '--disable-dns', ...strangerOwned, bare)
   const start = (name: string, network: string) =>
     podman(
-      ...['run', '--detach', '--pull', 'never', '--name', name, '--network', network],
+      ...['run', '--detach', ...strangerOwned, '--pull', 'never', '--name', name],
+      ...['--network', network],
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--memory', '256m', IMAGE, 'python3', '-c', IDP],
     )
@@ -649,7 +651,8 @@ for (const oobState of ['idle', 'active'] as const)
       `docker.io/library/${LAB_PROXY_IMAGE_DEFAULT}`,
     )
     await podman('build', '--quiet', '--network=none', '--tag', image, context)
-    await podman('network', 'create', net)
+    await podman('network', 'create', ...strangerOwned, net)
+    await podman('volume', 'create', ...strangerOwned, data)
     const broker =
       oobState === 'active'
         ? await boundBroker(teardown, join(oobDir, FARM_OOB_RELAY_SOCKET))
@@ -664,7 +667,10 @@ for (const oobState of ['idle', 'active'] as const)
       ...['--memory', '256m', '--network', net],
     ]
     const sidecar = (name: string, alias: string, ...rest: string[]) =>
-      podman('run', '--detach', '--name', name, '--network-alias', alias, ...hardened, ...rest)
+      podman(
+        ...['run', '--detach', ...strangerOwned, '--name', name, '--network-alias', alias],
+        ...[...hardened, ...rest],
+      )
     // Its log is read below: in a file of its own, no other output on the host can crowd it out.
     const ownLog = ['--log-driver', 'k8s-file']
     const peers = await Promise.all([
@@ -673,7 +679,8 @@ for (const oobState of ['idle', 'active'] as const)
       sidecar(oob, 'sidecar-oob', '--volume', `${oobDir}:/run/oob`, ...oobRuns),
     ])
     await podman(
-      ...['run', '--detach', '--name', runId, ...hardened, '--volume', `${data}:/data`],
+      ...['run', '--detach', ...strangerOwned, '--name', runId, ...hardened],
+      ...['--volume', `${data}:/data`],
       ...['--label', `com.docker.compose.project=${runId}`],
       ...['--label', 'com.docker.compose.service=web'],
       ...['--label', 'com.docker.compose.oneoff=False'],

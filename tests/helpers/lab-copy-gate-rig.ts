@@ -34,6 +34,7 @@ import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
+import { strangerOwned, strangerOwner } from './owner-labels.ts'
 
 /**
  * A `PATH` with a `wsl` that runs its command on this computer, for the tests that put this computer's Docker in place of the
@@ -207,7 +208,7 @@ export class Rig {
       egressFile: '/egress.mjs',
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
-    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, {})))
+    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, strangerOwner)))
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
       this.container('gate', [
@@ -287,7 +288,8 @@ export class Rig {
 
   /** Starts a container of this run and answers its full id. */
   container(name: string, args: readonly string[]): Promise<string> {
-    return docker('run', '--detach', '--name', `${this.tag}-${name}`, '--pull=never', ...args)
+    const own = [...strangerOwned, '--name', `${this.tag}-${name}`]
+    return docker('run', '--detach', ...own, '--pull=never', ...args)
   }
 
   /** A container that does nothing, for what needs no app. */
@@ -340,7 +342,7 @@ export class Rig {
     names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
   ): Promise<Lab> {
     const network = `${this.tag}-${name}`
-    await makeClosedNetwork(engine, network, {})
+    await makeClosedNetwork(engine, network, strangerOwner)
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([

@@ -60,6 +60,7 @@ import {
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -218,10 +219,13 @@ async function rig(t: TestContext): Promise<Rig> {
       const data = volume ?? `opaque-data-${tag}-${siblings.length}`
       volumes.add(data)
       siblings.push(name)
+      await raw(['volume', 'create', ...strangerOwned, data])
       const mount = ['--mount', `type=volume,source=${data},target=/home/node`]
       const where = ['--network', network, '--network-alias', 'app-a-kv', '--expose', '7777']
-      const run = ['run', '--detach', '--name', name, ...HARDENED, '--user', user, ...where]
-      const id = (await raw([...run, ...mount, ...flags, IMAGE, 'node', '-e', WRITER_JS])).trim()
+      const run = ['run', '--detach', ...strangerOwned, '--name', name, ...HARDENED, '--user', user]
+      const id = (
+        await raw([...run, ...where, ...mount, ...flags, IMAGE, 'node', '-e', WRITER_JS])
+      ).trim()
       while (!(await raw(['logs', '--tail', '1', id])).includes('up'))
         assert.match(await raw(['inspect', '-f', '{{.State.Status}}', id]), /running/)
       return { id, volume: data }
@@ -535,6 +539,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       const volume = copyAt(s0, id, target)
       const guest = `opaque-guest-${randomBytes(4).toString('hex')}`
       cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', guest])))
+      await raw(['volume', 'create', ...kovoOwned, guest])
       const reader = volumeReaderArgv(
         { volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
         {
@@ -817,6 +822,7 @@ await freezeStackS0(
     const key = join(r.stateDir, 'secret-key')
     writeFileSync(key, 'secret', { mode: 0o600 })
     const data = `${r.network}-data`
+    await raw(['volume', 'create', ...strangerOwned, data])
     const asRoot = ['run', '--rm', ...HARDENED, '--cap-add', 'CHOWN', '--user', '0:0']
     const mount = ['--network', 'none', '--mount', `type=volume,source=${data},target=/v`]
     const chown = 'touch /v/kept && chown 1654:1654 /v/kept /v'

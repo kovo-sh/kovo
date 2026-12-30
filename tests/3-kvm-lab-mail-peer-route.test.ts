@@ -44,6 +44,7 @@ import {
   published,
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
 
@@ -248,13 +249,17 @@ it(
     const from = `FROM alpine:3.24.0\nRUN apk add --no-cache python3 sqlite && ${own}\nCOPY --chmod=644 *.py /\n`
     writeFileSync(join(context, 'Dockerfile'), from)
     await docker('build', '--quiet', '--tag', image, context)
-    await docker('network', 'create', net)
+    await docker('network', 'create', ...strangerOwned, net)
+    await docker('volume', 'create', ...strangerOwned, data)
     const hardened = [
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--memory', '256m', '--network', net],
     ]
     const sidecar = (name: string, alias: string, ...rest: string[]) =>
-      docker('run', '--detach', '--name', name, '--network-alias', alias, ...hardened, ...rest)
+      docker(
+        ...['run', '--detach', ...strangerOwned, '--name', name, '--network-alias', alias],
+        ...[...hardened, ...rest],
+      )
     const peers = await Promise.all([
       sidecar(mail, 'lab-mail', '--expose', '1025', image, 'python3', '/mail.py'),
       sidecar(oob, 'oob-relay', '--volume', `${oobDir}:/run/oob`, image, 'sleep', 'infinity'),
@@ -269,7 +274,8 @@ it(
       ),
     ])
     await docker(
-      ...['run', '--detach', '--name', runId, ...hardened, '--volume', `${data}:/data`],
+      ...['run', '--detach', ...strangerOwned, '--name', runId, ...hardened],
+      ...['--volume', `${data}:/data`],
       ...['--label', `com.docker.compose.project=${runId}`],
       ...[
         '--label',

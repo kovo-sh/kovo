@@ -35,6 +35,7 @@ import {
   provisionedCloningHost,
   published,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 /** What rootless Podman 6.2 `inspect` reports for `--tmpfs /tmp:size=64m,mode=1777`. */
 const PODMAN_TMPFS = 'size=64m,mode=1777,rprivate,nosuid,nodev,tmpcopyup'
@@ -122,7 +123,7 @@ test(
     const from = `FROM python:3.12-alpine\n${own}\nCOPY --chmod=644 app.py /\n`
     writeFileSync(join(context, 'Dockerfile'), from)
     await docker('build', '--quiet', '--network=none', '--tag', image, context)
-    const label = ['--label', `dev.kovo.test=${runId}`]
+    const label = [...strangerOwned, '--label', `dev.kovo.test=${runId}`]
     await docker('network', 'create', ...label, net)
     const hardened = [
       ...['--pull=never', '--user', '1000:1000', '--cap-drop', 'ALL'],

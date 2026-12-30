@@ -11,11 +11,13 @@ import type {
   ProofScriptErrorClass,
   ProofScriptInput,
   ProofScriptOutcomeAdt,
+  BrowserCspTelemetry,
   RuntimeBrowserAttestedCallback,
   RuntimeBrowserBindingAttachment,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserHydration,
+  RuntimeBrowserNonceDom,
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
   ProofNavigatedTarget,
@@ -192,6 +194,10 @@ export interface BrowserAttestationRecord {
   readonly renderedMarkupCarriesNonce: boolean
   /** The host read only part of the rendered markup: a nonce it did not find there may sit in the unread rest. */
   readonly renderedMarkupTruncated: boolean
+  /** Where the visit's whole rendered DOM held the armed nonce; absent = no isolated visit read it. Hint text only. */
+  readonly nonceDom?: RuntimeBrowserNonceDom
+  /** The visit's CSP violations, relayed; absent = never watched. Hint text only. */
+  readonly csp?: BrowserCspTelemetry
   /** Host-resolved: a `fill` / `selectOption` step value of the navigation carried the armed nonce plaintext. */
   readonly stepsCarryNonce: boolean
   readonly persona: string

@@ -50,6 +50,7 @@ import {
   provisionedCloningHost,
   published,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
 const USER = '10001:10001'
@@ -196,7 +197,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   await podman('pull', '--quiet', '--policy', 'missing', relay)
   await podman('build', '--quiet', '--network=none', '--tag', base, context)
   // A builder makes the directory of a `WORKDIR`; a config set on a container's commit names it and no more.
-  await podman('create', '--name', layer, base)
+  await podman('create', ...strangerOwned, '--name', layer, base)
   await podman(
     ...['commit', '--quiet', '--change', 'WORKDIR /data', '--change', `USER ${USER}`],
     ...[layer, image],
@@ -204,17 +205,18 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
   const bare = ['run', '--rm', '--network=none', ...hardened, '--workdir', '/', '--user', USER]
   assert.equal(await podman(...bare, image, 'sh', '-c', '[ -e /data ] || echo missing'), 'missing')
-  await podman('volume', 'create', secrets)
+  await podman('volume', 'create', ...strangerOwned, secrets)
+  await podman('volume', 'create', ...strangerOwned, data)
   await podman(
     ...['run', '--rm', '--network=none', ...hardened, '--user', '0:0', '--workdir', '/'],
     ...['--volume', `${secrets}:/secrets`, base, 'sh', '-c'],
     'umask 077; echo benign > /secrets/key; chmod 0711 /secrets; chmod 0400 /secrets/key',
   )
-  await podman('network', 'create', net)
+  await podman('network', 'create', ...strangerOwned, net)
   const joined = [...hardened, '--user', USER, '--memory', '256m', '--network', net]
   const sidecar = (name: string, alias: string, port: string, ...rest: string[]) =>
     podman(
-      ...['run', '--detach', '--name', name, '--network-alias', alias, ...joined],
+      ...['run', '--detach', ...strangerOwned, '--name', name, '--network-alias', alias, ...joined],
       ...['--expose', port, ...rest, base, 'python3', '/sidecar.py', alias, port],
     )
   await bindCanary(teardown, oobDir)
@@ -224,7 +226,8 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
     sidecar(oob, 'sidecar-oob', '8080', '--volume', `${oobDir}:/run/oob`),
   ])
   await podman(
-    ...['run', '--detach', '--name', runId, ...joined, '--volume', `${data}:/data`],
+    ...['run', '--detach', ...strangerOwned, '--name', runId, ...joined],
+    ...['--volume', `${data}:/data`],
     ...['--volume', `${secrets}:/secrets:ro`],
     ...['--label', `com.docker.compose.project=${runId}`],
     ...['--label', 'com.docker.compose.service=web'],

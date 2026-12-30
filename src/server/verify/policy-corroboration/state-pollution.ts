@@ -39,9 +39,20 @@ import {
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
-import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-candidates.ts'
+import {
+  evidenceOfTie,
+  grantCandidatesOf,
+  surelyBefore,
+  type GrantCandidate,
+} from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import { claimReferencedIds, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
+import {
+  claimReferencedIds,
+  EFFECT_MINT,
+  mintedValuesOf,
+  rankingReadsOf,
+  wirePeerDenialsOf,
+} from './wire-facts.ts'
 
 export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
@@ -176,6 +187,21 @@ function restsOnMoved(
   )
 }
 
+/**
+ * The principals who set the round up: whoever holds a planted mint, and the senders of its anchor, its first read and its
+ * privileged control. Never the prober.
+ */
+function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe: KisFact) {
+  const arms = [claims.anchor, claims.before, claims.privilegedControl]
+  const owners = new Set([
+    ...canaries.filter(c => c.purpose !== EFFECT_MINT).map(c => c.ownerPersona),
+    ...facts.filter(f => arms.includes(f.exchangeId)).map(f => f.actorPersona),
+  ])
+  owners.delete(probe.actorPersona)
+  owners.delete(null)
+  return owners
+}
+
 /** A grant candidate that counts, and the clause that kept it. */
 interface WindowGrant extends GrantCandidate {
   readonly clause: ForkScopeClause
@@ -187,7 +213,7 @@ interface WindowGrant extends GrantCandidate {
  * does not hold without what the grants moved. A safe read that only its route word calls a grant changed nothing on a
  * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads. One that
  * counts for a hidden value alone (`hidden_value_shown`), which no exchange of the probe's state or of the round's evidence
- * presented, is tied by nothing.
+ * presented, is tied by nothing. An owner's own setup there (an upload, a password it set) redeems nothing for the prober.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
@@ -213,7 +239,10 @@ function windowGrantsOf(
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const isBefore = (a: KisFact, b: KisFact): boolean =>
     surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
-  const besideProbe = snapshot.facts.filter(f => !ranOnForeignFork(f, [probe]))
+  const owners = roundOwnersOf(snapshot, probe)
+  const besideProbe = snapshot.facts.filter(
+    f => !owners.has(f.actorPersona) && !ranOnForeignFork(f, [probe]),
+  )
   const isUnpresented = (g: KisFact, clause: ForkScopeClause): boolean =>
     clause === 'hidden_value_shown' &&
     hidValueNonePresented(
@@ -221,6 +250,7 @@ function windowGrantsOf(
       [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
       routes,
       isBefore,
+      mintedValuesOf(snapshot),
     ) &&
     (stateMovedBy(g).length === 0 ||
       !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
@@ -234,7 +264,7 @@ function windowGrantsOf(
   return candidates.flatMap(candidate => {
     const clause = clauseOf(candidate.grant)
     if (clause === null) return []
-    const tie = isUnpresented(candidate.grant, clause) ? 'window_only' : candidate.tie
+    const tie = isUnpresented(candidate.grant, clause) ? 'unpresented_hidden_value' : candidate.tie
     return [{ ...candidate, tie, clause }]
   })
 }
@@ -289,7 +319,7 @@ const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
- * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
+ * all `window_only` (`evidenceOfTie`) go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
  * pollutes any claim.
  */
@@ -329,7 +359,7 @@ function capsulePollutionOf(
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
     causes: causesFrom(shown.map(f => f.exchangeId)),
   }
-  if (code !== undefined || kept.some(({ tie }) => tie === 'tied')) return pollution
+  if (code !== undefined || kept.some(({ tie }) => evidenceOfTie(tie) === 'tied')) return pollution
   switch (run.windowGrants.kind) {
     case 'pollute':
       return pollution

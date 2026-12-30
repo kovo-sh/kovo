@@ -33,6 +33,7 @@ import { dropOpaqueS0, freezeStackS0 } from '../src/server/runtime/lab/lab-fork-
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -87,7 +88,7 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const [name, data] = [`opaque-broker-${tag}`, `opaque-data-${tag}`]
   const app = `opaque-app-${tag}`
   for (const bridge of [network, forkNetwork]) {
-    await raw(['network', 'create', '--internal', bridge])
+    await raw(['network', 'create', '--internal', ...strangerOwned, bridge])
     t.after(() => raw(['network', 'rm', bridge]))
   }
   // Disposed on return, last in first out, so before the after-hooks above remove the bridges.

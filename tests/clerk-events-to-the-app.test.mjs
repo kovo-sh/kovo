@@ -19,6 +19,8 @@ import {
   LAB_COMPOSE_FILE,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
+import { forgottenClerkUsers, forgottenUsersNote } from '../packages/cli/src/lab-clerk-events.mjs'
+import { acceptFolder } from '../packages/cli/src/lab-folders.mjs'
 import { settleLabVendors } from '../packages/cli/src/lab-vendors.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -265,6 +267,56 @@ async function lab(t, { clerk = WEBHOOKS } = {}) {
     config,
     origin,
   }
+}
+
+/** What a real boot of the lab says of users the app lacks. `onNewData`: no volume and no container of it is there before. */
+async function bootNote({ repo, home, project, personas, origin }, onNewData) {
+  // The record of this test's lab says nothing of the folder.
+  acceptFolder(home, project, repo)
+  const network = `${project}_default`
+  const model = {
+    ...{ name: project, networks: { default: { name: network } } },
+    services: { web: { image: 'web:1', expose: ['3000'], networks: { default: null } } },
+  }
+  const engine = withEgressFakes({
+    kovoProject: 'kovo',
+    compose: async args => {
+      if (args.includes('config')) return ok(JSON.stringify(model))
+      const row = { Service: 'web', State: 'running', Health: '' }
+      return ok(args.includes('ps') ? JSON.stringify(row) : '')
+    },
+    docker: async args => {
+      const cmd = args.join(' ')
+      if (!onNewData && cmd.startsWith('volume ls')) return ok('left-over\n')
+      if (cmd.startsWith('ps -q --filter'))
+        return ok(cmd.includes(`compose.project=${project}`) ? 'ctr-web\n' : 'kovo0000f00d\n')
+      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd.includes('.NetworkSettings.Networks'))
+        return ok(cmd.includes('ctr-web') ? `{"${network}":{"IPAddress":"10.9.0.2"}}` : '{}')
+      if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
+      return ok(args[0] === 'exec' && args[2] === 'id' ? '10001\n' : '')
+    },
+  })
+  const seeds = { seeds: [origin], defaultScope: [origin] }
+  const answers = {
+    projectData: { project: seeds, assets: [{ origin, thirdParty: false }], personas },
+    workspaceData: {
+      ...{ openRuns: [], projects: [{ id: PROJECT, environment: 'local-lab', seeds: [origin] }] },
+    },
+    registerLabVendorRoutes: { hosts: [] },
+    registerLabSignInProvider: { id: PROJECT, origin: `https://${HOST}` },
+  }
+  const ctx = { cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux', runner: noGit }
+  const result = await labBoot(ctx, {
+    ...{ repo, home, engine, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
+    ...{ knownProjectId: PROJECT, learnBuildHosts: false, onProgress: () => {} },
+    fetch: async () => assert.fail("the user's own keys need no call to Clerk"),
+    labSource: async () => ({ kind: 'host', path: repo }),
+    rpc: async name => answers[name] ?? assert.fail(name),
+    enableLocalLab: async () => assert.fail('already enabled'),
+  })
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  return forgottenUsersNote(result)
 }
 const types = app => app.events.map(event => event.type)
 const again = envelope =>
@@ -597,4 +649,63 @@ test('a boot refuses an address that is no service of the lab file, and shows no
     else assert.match(result.hint, reason)
     assert.ok(!JSON.stringify(result).includes(secretNow()))
   }
+})
+
+const BOB = [
+  ...['add', '--handle', 'bob', '--kind', 'login', '--email', 'bob@example.com'],
+  '--create-in-clerk',
+]
+
+test('boots name the users the app has forgotten until the app took `user.created` for each, or its data is new again', async t => {
+  const made = await lab(t)
+  const { app, secret, persona, home, project } = made
+  await persona(ADD)
+  await persona(BOB)
+  const record = () => JSON.parse(readFileSync(join(home, 'labs', `${project}.json`), 'utf8'))
+
+  assert.match(
+    await bootNote(made, true),
+    /^ The lab's data is new, .*no user for ada, bob, although/,
+  )
+  assert.deepEqual(record().untoldUsers, { kind: 'personas', ids: ['id-ada', 'id-bob'] })
+  const LATER =
+    /^ The lab's data was made anew at an earlier boot, so unless its seed adds them, the app has no user for ada, bob, although/
+  assert.match(await bootNote(made, false), LATER)
+  assert.match(await bootNote(made, false), LATER)
+
+  // An event the app refuses tells it of nobody.
+  app.secret = `whsec_${Buffer.alloc(24, 7).toString('base64')}`
+  assert.equal((await persona(ADD)).status, 'error')
+  assert.match(await bootNote(made, false), LATER)
+
+  app.secret = secret
+  assert.equal((await persona(ADD)).status, 'ok')
+  assert.match(await bootNote(made, false), /no user for bob, although Kovo still has this account/)
+  assert.equal((await persona(BOB)).status, 'ok')
+  assert.equal(await bootNote(made, false), '')
+  assert.deepEqual(record().untoldUsers, { kind: 'none' })
+
+  assert.match(await bootNote(made, true), /no user for ada, bob, although/)
+  // An account that is gone from Kovo is nobody the app has to know.
+  await persona(['remove', 'ada'])
+  assert.match(await bootNote(made, false), /no user for bob, although/)
+})
+
+test('accounts that Kovo could not read at the boot on new data are named by the next one, without those told meanwhile', async t => {
+  const made = await lab(t)
+  await made.persona(ADD)
+  await made.persona(BOB)
+  const none = { kind: 'known', names: [], rows: [] }
+  const boot = { repo: made.repo, projectId: PROJECT, volumes: none, before: none }
+  const noAnswer = async () => Promise.reject(new Error('no answer'))
+  const unread = await forgottenClerkUsers({ platform: 'linux' }, noAnswer, {
+    ...boot,
+    recorded: { kind: 'none' },
+  })
+  assert.match(unread.warnings[0].message, /is new, and Kovo could not read which accounts/)
+  const file = join(made.home, 'labs', `${made.project}.json`)
+  const record = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...record, untoldUsers: unread.untold }))
+  assert.equal((await made.persona(ADD)).status, 'ok')
+  assert.match(await bootNote(made, false), /no user for bob, although/)
 })

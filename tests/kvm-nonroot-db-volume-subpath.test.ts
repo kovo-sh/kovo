@@ -37,6 +37,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
 const USER = '70:70'
@@ -210,6 +211,7 @@ test('on a real engine, the server owns and writes a data mount its image never 
 
   const s0 = `kovo-dbsub-${process.pid}-${Date.now().toString(36)}`
   t.after(() => exec('docker', ['volume', 'rm', '--force', s0]))
+  await exec('docker', ['volume', 'create', ...kovoOwned, s0])
   // As the guest's writer leaves it.
   const unpacked =
     'umask 077; mkdir -p /tmp/kovo-clone/pgdata && echo frozen > /tmp/kovo-clone/pgdata/rows'

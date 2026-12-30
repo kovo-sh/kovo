@@ -113,7 +113,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
- * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, check: SignInCheck,
+ * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, signsIn: import('./persona-test-output.mjs').SignsIn, check: SignInCheck,
  *   appSays?: import('./persona-app-says.mjs').AppFact[] | null, sessionRefusedAt?: string,
  *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
  *   `appSays`: what the check page of an `ok` one says of the account; `sessionRefusedAt`: the page that refused the session of an
@@ -141,7 +141,7 @@ const unopenedCheck = outcome => ({
  */
 export function knownRepeat(personas, persona) {
   if (!repeatsSignInName(personas, persona)) return null
-  return { status: 'error', check: unopenedCheck('duplicate'), say: handles => {
+  return { status: 'error', signsIn: 'not_checked', check: unopenedCheck('duplicate'), say: handles => {
     const facts = `Kovo did not sign ${handles.join(', ')} in, because the project already has `
       + (handles.length === 1 ? 'this account.' : 'these accounts.')
     return { message: facts, fixes: [], facts }
@@ -214,14 +214,14 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     if (!(error instanceof RpcServerError)) throw error
     // Kovo's own limit on sessions: the server's words say what helps, and nothing is wrong with the account.
     if (error.code === 'SESSION_LIMIT') {
-      return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
+      return { status: 'error', signsIn: 'not_checked', check: unopenedCheck('failed'), say: handles => ({
         message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked: ${error.message}`,
         fixes: [{ text: 'Test again once the other checks and scans are done', command: retry(handles) }],
         facts: null,
       }) }
     }
     // The server's words are said once, in the message.
-    return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
+    return { status: 'error', signsIn: 'no', check: unopenedCheck('failed'), say: handles => ({
       message: `${subject(handles)} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`,
       fixes: signInRemediation('failed', persona, handles, project.projectId, retry(handles), nameOther(handles, signedInPage)),
       facts: `${subject(handles)} did not sign in.`,
@@ -241,7 +241,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
   const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
-    return { status: 'ok', check, appSays: parseAppSays(result?.appSays), say: handles => ({
+    return { status: 'ok', signsIn: 'yes', check, appSays: parseAppSays(result?.appSays), say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
       fixes: [], facts: null,
     }) }
@@ -249,7 +249,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   // The request that ended the check, because the app did not answer it in time.
   const unanswered = typeof result?.unanswered === 'string' ? result.unanswered : null
   if (check.outcome === 'inconclusive' && unanswered !== null) {
-    return { status: 'inconclusive', check, say: handles => ({
+    return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
       message: `${subject(handles)} reached ${where}, but then the app did not answer in time, so Kovo cannot tell whether the sign-in `
         + `worked. It got no answer to ${unanswered}.`,
       fixes: [{ text: 'See in the app\'s log why it takes that long, then test again', command: retry(handles) }], facts: null,
@@ -257,7 +257,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   if (check.outcome === 'inconclusive') {
     const unproven = wordsForMadeUp(result?.madeUp, persona, where, nameOther)
-    if (unproven !== null) return { status: 'inconclusive', check, say: unproven }
+    if (unproven !== null) return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: unproven }
     // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
     const token = persona.authKind === 'login' && target.kind === 'saved'
     const it = check.method === 'POST' ? 'it' : 'the page'
@@ -266,7 +266,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       : `${it} ${check.method === 'POST' ? 'answers' : 'looks'} the same`
     // The server reuses a session for an undecided check only when its last sign-in for the same check ended there too.
     const again = check.session === 'reused'
-    return { status: 'inconclusive', check, say: handles => ({
+    return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
       message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo ${again ? 'still ' : ''}cannot tell whether the sign-in worked. `
         + (again ? 'Nothing changed since its last sign-in for this check, so it did not sign in again (--fresh does). ' : '')
         + 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.'
@@ -280,7 +280,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   if (check.outcome === 'refused') {
     // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
-    return { status: 'error', check, say: handles => ({
+    return { status: 'error', signsIn: 'not_checked', check, say: handles => ({
       message: `Kovo refused to send the credentials of ${handles.join(', ')} to ${check.origin ?? 'the origin'}; `
         + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd(),
       fixes: [{ text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
@@ -291,7 +291,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
   if (check.outcome === 'rate_limited') {
     const wait = check.retryAfterSec === null ? 'Wait until the app accepts sign-ins again' : `Wait ${check.retryAfterSec} seconds`
-    return { status: 'rate_limited', check, say: handles => ({
+    return { status: 'rate_limited', signsIn: 'not_checked', check, say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked (rate_limited).${observed} `
         + signInNextStep(check.outcome, persona),
       fixes: [{ text: `${wait}, then test again`, command: retry(handles) }], facts: null,
@@ -304,7 +304,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   /** @type {import('./install-update.mjs').InstallUpdate | null} */
   const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx, { kind: 'passing' }) : null
   if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update, ctx) !== null) {
-    return { status: 'error', check, say: handles => ({
+    return { status: 'error', signsIn: 'no', check, say: handles => ({
       message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,
       fixes: signInObservationFix(signIn, handles, project.projectId, update, ctx) ?? [], facts: null,
     }) }
@@ -314,7 +314,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     const signedIn = persona.authKind === 'login' && persona.adapter !== 'imported'
     // A 405 says the path exists for another method, so the POST to try is known.
     const postPath = check.httpStatus === 405 && check.method === 'GET' && check.path !== null ? check.path : undefined
-    return { status: 'error', check: { ...check, outcome: 'page_missing' }, say: handles => ({
+    return { status: 'error', signsIn: signedIn ? 'page_refused' : 'not_checked', check: { ...check, outcome: 'page_missing' }, say: handles => ({
       message: `${subject(handles)} ${signedIn ? 'signed in;' : `${handles.length === 1 ? 'was' : 'were'} not checked:`} the check page `
         + `does not exist: ${where}. ${signedIn ? 'The sign-in and the secret are not the problem.' : 'That says nothing about the credential.'}`,
       fixes: nameOther(handles, signedInPage, postPath),
@@ -324,7 +324,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const refused = refusedAfterSignIn(check, persona)
   if (refused === 'account') {
     // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
-    return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
+    return { status: 'error', signsIn: 'page_refused', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
         + '(likely the role), so the sign-in page and the secret are not the problem.'
         + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`)
@@ -334,8 +334,9 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     }) }
   }
   if (refused === 'session') {
-    return { status: 'error', check, sessionRefusedAt: where, say: handles => ({
-      message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
+    // The outcome (`expired`, say) is the server's name for it and stays in `data.check`: nothing expired after a sign-in that just worked.
+    return { status: 'error', signsIn: 'page_refused', check, sessionRefusedAt: where, say: handles => ({
+      message: `${subject(handles)} signed in, but ${where} refused the session.${observed}${saw} `
         + 'The sign-in itself worked, so the sign-in page and the secret are not the problem.',
       fixes: [
         { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
@@ -346,7 +347,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   // A check page that was never opened is not where the sign-in failed.
   const at = check.httpStatus === null ? '' : ` at ${where}`
-  return { status: 'error', check, say: handles => {
+  return { status: 'error', signsIn: 'no', check, say: handles => {
     const facts = `${subject(handles)} did not sign in (${check.outcome})${at}.${observed}${saw}`
     return {
       message: `${facts} ${signInNextStep(check.outcome, persona)}`,
@@ -381,7 +382,7 @@ export function markDuplicates(before, after, done, projectId) {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
     return {
-      persona, status: verdict.status, check: verdict.check, appSays: verdict.appSays ?? null, say: wordsBesideDuplicate(verdict, duplicate),
+      persona, status: verdict.status, signsIn: verdict.signsIn, check: verdict.check, appSays: verdict.appSays ?? null, say: wordsBesideDuplicate(verdict, duplicate),
       note: { message: duplicateSentence(persona.handle, duplicate), fixes: duplicateFix(persona.handle, duplicate, projectId) },
       rateLimit, duplicateOf: duplicateHandles(duplicate),
     }

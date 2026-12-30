@@ -39,6 +39,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -261,7 +262,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     '--stop-timeout',
     '1',
   ]
-  await ask('run', '-d', '--name', neighbour, ...alone, ...idle)
+  await ask('run', '-d', ...strangerOwned, '--name', neighbour, ...alone, ...idle)
   const startedAt = () => ask('inspect', '-f', '{{.State.Running}} {{.State.StartedAt}}', neighbour)
   /** The engine starts what it starts by itself: it is through once the neighbour runs again, and a moment later. */
   const engineRestarts = async (restartEngine: () => Promise<void>) => {

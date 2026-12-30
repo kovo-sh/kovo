@@ -15,6 +15,7 @@ import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { sqliteCandidateFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const skip =
   process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1' ? false : 'KOVO_REQUIRE_DOCKER_TESTS unset'
@@ -44,6 +45,7 @@ function start(t: TestContext, image: string, path: string): string {
   docker(
     'run',
     '-d',
+    ...strangerOwned,
     '--name',
     name,
     ...hardened,

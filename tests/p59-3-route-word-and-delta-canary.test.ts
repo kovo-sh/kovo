@@ -1,6 +1,6 @@
 /**
  * Two honest rounds the host used to throw away (rung 1, `<10s`, `$0`, 127.0.0.1 only):
- *   A. another fork's page shows the menu word `workspaces`, and the round reads `/api/workspaces/config`. The word is
+ *   A. another fork's page shows the menu word `crmwrkspcs` (letters nobody can speak, so it may be a token), and the round reads `/api/crmwrkspcs/config`. The word is
  *      spelled out by the declared route, so the page leaked no token. Only a `declared` route says so;
  *   B. the owner writes one value, then the prober writes a host-minted one, and the owner reads the minted one back.
  *      Nobody else sent it, so the owner's earlier write does not explain it.
@@ -61,7 +61,7 @@ const answering = (body: unknown): Partial<KisFact> => ({
   responseJson: body,
 })
 
-const CONFIG = '/api/workspaces/config'
+const CONFIG = '/api/crmwrkspcs/config'
 const route = (
   pathTemplate: string,
   provenance: HeldRoute['provenance'] = 'declared',
@@ -77,7 +77,7 @@ describe('A. a word the declared route spells out is no token', () => {
   const crosses = (
     routes: readonly HeldRoute[],
     path: string,
-    shown = 'workspaces',
+    shown = 'crmwrkspcs',
     read: Partial<KisFact> = {},
   ): boolean =>
     mayHaveReached(
@@ -91,34 +91,39 @@ describe('A. a word the declared route spells out is no token', () => {
 
   test('TP: the menu word on a literal segment of the one declared route', () => {
     assert.equal(crosses([route(CONFIG)], CONFIG), false)
-    assert.equal(crosses([route('/api/workspaces/{id}')], '/api/workspaces/7'), false)
-    assert.equal(crosses([route('/api/workspaces')], '/api/workspaces?page=2'), false)
+    assert.equal(crosses([route('/api/crmwrkspcs/{id}')], '/api/crmwrkspcs/7'), false)
+    assert.equal(crosses([route('/api/crmwrkspcs')], '/api/crmwrkspcs?page=2'), false)
     // The most literal route wins, as in any router.
     assert.equal(
-      crosses([route('/api/{kind}'), route('/api/workspaces')], '/api/workspaces'),
+      crosses([route('/api/{kind}'), route('/api/crmwrkspcs')], '/api/crmwrkspcs'),
       false,
     )
   })
 
+  test('TP: a long spoken word is no token, whether or not a route declares it', () => {
+    for (const path of ['/api/workspaces/config', '/join/workspaces', '/api/x?invite=workspaces'])
+      assert.equal(crosses([], path, 'workspaces'), false, path)
+  })
+
   test('CLEAN: the same word in a parameter, the query, the body or a header', () => {
-    const routes = [route('/api/workspaces/{id}'), route('/join/{token}')]
-    const at = '/api/workspaces/7'
+    const routes = [route('/api/crmwrkspcs/{id}'), route('/join/{token}')]
+    const at = '/api/crmwrkspcs/7'
     assert.equal(crosses(routes, at), false, 'the twin that presents it nowhere else')
-    assert.equal(crosses(routes, '/join/workspaces'), true, 'a parameter')
-    assert.equal(crosses(routes, '/api/workspaces/workspaces'), true, 'a literal and a parameter')
-    assert.equal(crosses(routes, `${at}?invite=workspaces`), true, 'the query of the path')
+    assert.equal(crosses(routes, '/join/crmwrkspcs'), true, 'a parameter')
+    assert.equal(crosses(routes, '/api/crmwrkspcs/crmwrkspcs'), true, 'a literal and a parameter')
+    assert.equal(crosses(routes, `${at}?invite=crmwrkspcs`), true, 'the query of the path')
     for (const [name, read] of [
-      ['query', { query: { invite: 'workspaces' } }],
-      ['header', { requestHeaders: { 'x-invite': 'workspaces' } }],
+      ['query', { query: { invite: 'crmwrkspcs' } }],
+      ['header', { requestHeaders: { 'x-invite': 'crmwrkspcs' } }],
       [
         'body',
         {
           requestHeaders: { 'content-type': 'application/json' },
-          requestBody: '{"invite":"workspaces"}',
+          requestBody: '{"invite":"crmwrkspcs"}',
         },
       ],
     ] as const)
-      assert.equal(crosses(routes, at, 'workspaces', read), true, name)
+      assert.equal(crosses(routes, at, 'crmwrkspcs', read), true, name)
   })
 
   test('CLEAN: a route that is not declared, does not match, or ties with another', () => {
@@ -126,10 +131,10 @@ describe('A. a word the declared route spells out is no token', () => {
       ['none', []],
       ['captured', [route(CONFIG, 'captured')]],
       ['placeholder', [route(CONFIG, 'placeholder')]],
-      ['another path', [route('/api/workspaces')]],
+      ['another path', [route('/api/crmwrkspcs')]],
       ['another method', [route(CONFIG, 'declared', { method: 'PUT' })]],
       ['another origin', [route(CONFIG, 'declared', { origin: 'https://app-b.test' })]],
-      ['a tie', [route('/api/workspaces/{tab}'), route('/api/{kind}/config')]],
+      ['a tie', [route('/api/crmwrkspcs/{tab}'), route('/api/{kind}/config')]],
     ] as const)
       assert.equal(crosses(routes, CONFIG), true, name)
   })
@@ -139,19 +144,19 @@ describe('A. a word the declared route spells out is no token', () => {
     for (const token of ['xkqvbmzt', 'ZQ81', '9f1c2d3e4b5a69788796a5b4c3d2e1f0'])
       assert.equal(crosses(routes, `/join/${token}`, token), true, token)
     // A dot segment never shifts a parameter under a literal.
-    assert.equal(crosses([route('/api/{x}/workspaces')], '/api/../workspaces'), true)
+    assert.equal(crosses([route('/api/{x}/crmwrkspcs')], '/api/../crmwrkspcs'), true)
   })
 
   test('statePollutionOf reads the routes off the run authority', () => {
     const at = { stateUniverse: B }
-    const doc = '/api/workspaces/7'
+    const doc = '/api/crmwrkspcs/7'
     const snapshot = {
       ...exportSnapshotOf(
         [
           fact('p', 'member', 'GET', doc, 200, { ...at, ...answering({ id: 7 }) }),
           fact('g', 'owner', 'POST', '/api/shares', 201, {
             ...{ stateUniverse: A, requestBody: { doc: 7, to: 'member' } },
-            ...answering({ ok: true, nav: ['workspaces'] }),
+            ...answering({ ok: true, nav: ['crmwrkspcs'] }),
           }),
         ],
         'p',
@@ -162,8 +167,8 @@ describe('A. a word the declared route spells out is no token', () => {
         ...NO_RUN_AUTHORITY,
         declaredRoute: declaredRouteReaderOf(routes),
       })?.code ?? null
-    assert.equal(codeUnder([route('/api/workspaces/{id}')]), null)
-    assert.equal(codeUnder([route('/api/workspaces/{id}', 'captured')]), SEALED_GRANT_BEFORE_PROBE)
+    assert.equal(codeUnder([route('/api/crmwrkspcs/{id}')]), null)
+    assert.equal(codeUnder([route('/api/crmwrkspcs/{id}', 'captured')]), SEALED_GRANT_BEFORE_PROBE)
     assert.equal(codeUnder([]), SEALED_GRANT_BEFORE_PROBE)
   })
 
@@ -204,7 +209,7 @@ describe('A. a word the declared route spells out is no token', () => {
         {
           ...{ who: 'admin', method: 'PATCH', path: '/api/members/9', forkId: 'fork-a' },
           ...{ request: '{"user":"member_a"}', status: 200 },
-          response: '{"ok":true,"nav":["workspaces"]}',
+          response: '{"ok":true,"nav":["crmwrkspcs"]}',
         },
         ...[
           { who: null, status: 401, response: '{}' },

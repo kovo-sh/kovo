@@ -97,7 +97,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const file: AttachMount = { kind: 'bind', source: conf, target: '/etc/app.conf', readOnly: false }
   const liveVolume = `kovo-lab-livevol-${runId}`
   const seedLive = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, liveVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, liveVolume], signal)
     await node(
       `type=volume,source=${liveVolume},target=/home/node`,
       "const s=require('net').createServer().listen('/home/node/v.sock',()=>process.exit(0))",
@@ -113,7 +113,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
   const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
   const seedRoot = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, rootVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, rootVolume], signal)
     assert.equal(
       await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
       '0',
@@ -127,7 +127,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   // Root's own `0700` home, seeded into a volume: an unprivileged `cp -a` of it is EACCES.
   const secretVolume = `kovo-lab-secretvol-${runId}`
   const seedSecret = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, secretVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, secretVolume], signal)
     await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
   }
   const secret: AttachMount = {

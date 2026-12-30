@@ -163,7 +163,10 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     'none',
   ]
   await docker(
-    ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
+    [
+      ...['run', '-d', ...kovoOwned, '--name', app, '--network', iso.network],
+      ...[...appHardening, '--', 'app-a'],
+    ],
     signal,
   )
   const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})

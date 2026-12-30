@@ -439,6 +439,54 @@ export const handedNothingTo = (f: KisFact, read: KisFact, routes: DeclaredRoute
 const isIncomparable = (v: string): boolean =>
   v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
 
+/** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
+type PresentedTokenOrigin =
+  /** The host minted it: no answer can have issued it. */
+  | 'host_canary'
+  /** The host's vault put it on the request: the sender's own session, which never crosses forks (`forkSessionKey`). */
+  | 'vault_session'
+  /** The state the request ran on had already shown it (`knownTo`). */
+  | 'own_universe_shown'
+  /** Nothing recorded says where it came from: the hidden value may be it. */
+  | 'unattributed_capability'
+
+/** Every whole value the headers the vault attests put on `read`, folded like the values it presents. */
+const vaultValuesOf = perFact((read): ReadonlySet<string> => {
+  const attested = new Set((read.attestedAuthHeaders ?? []).map(name => name.toLowerCase()))
+  return new Set(
+    Object.entries(read.requestHeaders ?? {}).flatMap(([name, value]) =>
+      attested.has(name.toLowerCase()) ? headerValuesOf(String(value)).flatMap(wholeValuesOf) : [],
+    ),
+  )
+})
+
+/** `mints`: the host's own, folded. A placeholder equals nothing, so no record attributes one. */
+function presentedTokenOriginOf(
+  v: string,
+  read: KisFact,
+  mints: ReadonlySet<string>,
+  known: ReadonlySet<string>,
+): PresentedTokenOrigin {
+  if (isIncomparable(v)) return 'unattributed_capability'
+  if (mints.has(v)) return 'host_canary'
+  if (vaultValuesOf(read).has(v)) return 'vault_session'
+  return known.has(v) ? 'own_universe_shown' : 'unattributed_capability'
+}
+
+/** A value of this origin may be one another fork's answer hid. */
+function mayBeHidden(origin: PresentedTokenOrigin): boolean {
+  switch (origin) {
+    case 'host_canary':
+    case 'vault_session':
+    case 'own_universe_shown':
+      return false
+    case 'unattributed_capability':
+      return true
+    default:
+      return assertNever(origin, 'PresentedTokenOrigin')
+  }
+}
+
 /**
  * The values the state of `read` had itself issued before `read` was sent: an earlier exchange of one attested state (its own
  * fork, or the live target it was copied from) showed each, and had not sent it.
@@ -463,13 +511,14 @@ function knownTo(
  * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
  * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
  * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
- * uploads a file. An id the read's own state had already shown (`knownTo`) has a source.
+ * uploads a file. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
  */
 export function hidValueNonePresented(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
   isBefore: (a: KisFact, b: KisFact) => boolean,
+  hostMints: readonly string[],
 ): boolean {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on' || !shown.hidesValue || !ranOnForeignFork(f, reads)) return false
@@ -478,16 +527,18 @@ export function hidValueNonePresented(
   if (presentedClauseOf(f, reads, presentedBy, mayRedeem) !== null) return false
   const hidesIncomparable = values.some(isIncomparable)
   const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
+  const mints = new Set(hostMints.map(mint => mint.trim().toLowerCase()))
   return reads.every(read => {
     const presented = presentedBy(read)
     if (presented === null || presented.files.length > 0) return false
-    const known = hidesIncomparable ? knownTo(read, reads, isBefore) : new Set<string>()
-    return ![...presented.values].some(
+    const redeemable = [...presented.values].filter(mayRedeem)
+    if (redeemable.some(v => sealed.some(s => v.includes(s)))) return false
+    if (!hidesIncomparable) return true
+    const known = knownTo(read, reads, isBefore)
+    return !redeemable.some(
       v =>
-        mayRedeem(v) &&
-        (isIncomparable(v) ||
-          sealed.some(s => v.includes(s)) ||
-          (hidesIncomparable && readsAsIssued(v) && !known.has(v))),
+        (isIncomparable(v) || readsAsIssued(v)) &&
+        mayBeHidden(presentedTokenOriginOf(v, read, mints, known)),
     )
   })
 }

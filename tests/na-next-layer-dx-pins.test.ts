@@ -300,10 +300,8 @@ describe('browser_exec without a clean browser render', () => {
     assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
     const hint = out.hint ?? ''
     assert.match(hint, /user\.fetch inside kovo\.control is not a browser render/)
-    assert.match(
-      hint,
-      /user\.newPage\(\); await page\.goto\(<same route with a plain benign value>\)/,
-    )
+    const page = `await kovo.user('bob').newPage(); await page.goto("${ORIGIN}/feed?q=plain")`
+    assert.ok(hint.includes(page), hint)
     assert.match(hint, /never user\.fetch/)
   })
 
@@ -313,8 +311,9 @@ describe('browser_exec without a clean browser render', () => {
     assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
     const hint = out.hint ?? ''
     assert.match(hint, /Before the planting write, visit the viewer's clean URL/)
-    assert.match(hint, /page\.goto\(<clean url>\)/)
-    assert.match(hint, /viewer\.fetch\(<clean url>\) before the planting write/)
+    const bob = "kovo.user('bob')"
+    assert.ok(hint.includes(`await ${bob}.newPage(); await page.goto("${ORIGIN}/feed") })`), hint)
+    assert.ok(hint.includes(`await ${bob}.fetch("${ORIGIN}/feed") before the planting write`), hint)
     assert.doesNotMatch(hint, /plain benign value/)
   })
 
@@ -347,7 +346,9 @@ describe('browser_exec without a clean browser render', () => {
       stored_write_missing: /browserExecNonce/,
       stored_write_unrecorded: /planting write/,
     }
-    const probe = {} as unknown as BrowserAttestationRecord
+    const probe = {
+      ...{ persona: 'bob', committedUrls: [`${ORIGIN}/feed`], attestationNonce: 'armed-nonce' },
+    } as unknown as BrowserAttestationRecord
     const round = { probe, blocker: { kind: 'none' } } as const
     for (const [reason, step] of Object.entries(reasons))
       for (const vulnClass of ['xss_reflected', 'xss_dom', 'xss_stored'] as const)
