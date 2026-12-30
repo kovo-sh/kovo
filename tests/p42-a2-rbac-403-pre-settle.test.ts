@@ -92,7 +92,11 @@ describe(
         assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', dump)
         assert.equal(classifyProveOutcome(out), 'enforced_control', dump)
         assert.match(out.hint ?? '', new RegExp(`status=${memberStatus} `), dump)
-        assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise|rbac_probe_not_served/, dump)
+        assert.doesNotMatch(
+          out.hint ?? '',
+          /missing_role_restriction_premise|rbac_probe_not_served/,
+          dump,
+        )
         assert.ok((counters.get(PRE_SETTLED) ?? 0) > 0, dump)
       })
 
