@@ -294,7 +294,7 @@ const LIVE_SERVER: ClonedServerS0 = {
     dataMount: '/data',
     socketDirs: [],
     mounts: [],
-    aliases: [],
+    networks: [],
   },
 }
 

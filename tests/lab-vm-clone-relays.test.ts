@@ -131,7 +131,7 @@ async function openPair(t: TestContext) {
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
       peers: [],
-      peerTransport: { kind: 'host_bridge' },
+      peerTransports: new Map(),
       env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
       emit: (kind, _message, detail) => seen.push({ kind, detail }),
     })
@@ -302,7 +302,7 @@ test('a clone gets the streams its run has and no other', async t => {
         sinkholeIp,
         ext: services,
         peers: [],
-        peerTransport: { kind: 'host_bridge' },
+        peerTransports: new Map(),
         emit: kind => void seen.push(kind),
       },
     })
@@ -333,7 +333,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
       peers: [],
-      peerTransport: { kind: 'host_bridge' },
+      peerTransports: new Map(),
       env: {},
       emit: () => {},
     })
@@ -344,6 +344,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
 
 /** The bridge of a scripted rootless namespace, on a loopback address of its own so that dialing from it is real. */
 const BRIDGE_IP = '127.0.0.2'
+const NETWORK = 'app-a_default'
 const HELD = { interfaces: { podman7: [ipv4(BRIDGE_IP, 8)] }, routes: '' }
 
 /** Relays of one clone through a scripted rootless Podman to `ports` of 127.0.0.1. */
@@ -358,9 +359,12 @@ async function podmanRelays(t: TestContext, ports: readonly number[]) {
     }
     const relays = await openCloneRelays({
       ...{ runId: RUN_ID, forkId: 'f1', socketBaseDir, overlayDir },
-      ...{ sinkholeIp: null, ext: null, peerTransport, emit: () => {} },
+      ...{ sinkholeIp: null, ext: null, emit: () => {} },
+      ...{ peerTransports: new Map([[NETWORK, peerTransport]]) },
       env: { PATH: process.env.PATH, DOCKER_HOST: 'unix:///run/live.sock' },
-      peers: ports.map(port => ({ name: 'sidecar-mail', ip: '127.0.0.1', port })),
+      peers: ports.map(port => ({
+        ...{ networkName: NETWORK, name: 'sidecar-mail', ip: '127.0.0.1', port },
+      })),
     })
     scope.defer(() => relays.close())
     return relays

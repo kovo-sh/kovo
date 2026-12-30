@@ -1,6 +1,6 @@
 /**
- * The peer streams of one clone where the live bridge is in rootless Podman's own network namespace (`layer: runtime`).
- * This process cannot dial that bridge, and the same private subnet may be another network here, so one unprivileged child
+ * The peer streams of one clone where the live bridges are in rootless Podman's own network namespace (`layer: runtime`).
+ * This process cannot dial those bridges, and the same private subnet may be another network here, so one unprivileged child
  * per clone dials from inside: `podman unshare --rootless-netns`, where uid 0 is this uid, so QEMU's `guestfwd` relays can
  * dial its `0600` sockets. Nothing is added to the live network and no port is published.
  *
@@ -26,6 +26,12 @@ export interface PodmanNetnsBridge {
   readonly bridgeIf: string
   readonly bridgeMac: string
   readonly gatewayIp: string
+}
+
+/** The peers of one live network, dialed from its own bridge and no other. */
+export interface PodmanPeerSegment {
+  readonly bridge: PodmanNetnsBridge
+  readonly peers: readonly PeerSocket[]
 }
 
 /** One socket of the clone, and the peer endpoint behind it. */
@@ -61,17 +67,17 @@ export const rootlessNetnsArgs = (script: string, ...args: readonly string[]): s
 
 /**
  * Listens on every socket of its spec, says `READY`, and splices each connection as `splicePeer` does. A connection is
- * dialed only while the bridge is still the attested one, and from the bridge's own address.
+ * dialed only while the bridge of its peer's network is still the attested one, and from that bridge's own address.
  */
 const PODMAN_NETNS_PEER_RELAY_SCRIPT = `
 const fs = require('node:fs'), net = require('node:net'), os = require('node:os')
-const { bridgeIf, bridgeMac, gatewayIp, peers } = JSON.parse(process.argv[1])
-const bridgeHeld = () => (os.networkInterfaces()[bridgeIf] ?? []).some(
+const segments = JSON.parse(process.argv[1])
+const bridgeHeld = ({ bridgeIf, bridgeMac, gatewayIp }) => (os.networkInterfaces()[bridgeIf] ?? []).some(
   at => at.family === 'IPv4' && at.mac === bridgeMac && at.address === gatewayIp)
-const splice = (client, host, port) => {
+const splice = (client, bridge, host, port) => {
   client.on('error', () => client.destroy())
-  if (!bridgeHeld()) return void client.destroy()
-  const peer = net.connect({ host, port, localAddress: gatewayIp, allowHalfOpen: true })
+  if (!bridgeHeld(bridge)) return void client.destroy()
+  const peer = net.connect({ host, port, localAddress: bridge.gatewayIp, allowHalfOpen: true })
   peer.on('error', () => client.destroy())
   client.once('close', () => peer.destroy())
   peer.once('close', () => { if (!peer.readableEnded) client.destroy() })
@@ -79,15 +85,16 @@ const splice = (client, host, port) => {
   peer.pipe(client)
 }
 process.stdin.on('close', () => process.exit(0)).resume()
-let opening = peers.length
-for (const { socketPath, ip, port } of peers)
-  net.createServer({ allowHalfOpen: true }, client => splice(client, ip, port)).listen(socketPath, () => {
+const rows = segments.flatMap(({ bridge, peers }) => peers.map(peer => ({ ...peer, bridge })))
+let opening = rows.length
+for (const { bridge, socketPath, ip, port } of rows)
+  net.createServer({ allowHalfOpen: true }, client => splice(client, bridge, ip, port)).listen(socketPath, () => {
     fs.chmodSync(socketPath, 0o600)
     if (--opening === 0) process.stdout.write('READY\\n')
   })
 `
 
-function assertRelaySpec(bridge: PodmanNetnsBridge, peers: readonly PeerSocket[]): void {
+function assertSegment({ bridge, peers }: PodmanPeerSegment): void {
   assertVmHostPath(bridge.podmanBinary, 'podman')
   if (!isInterfaceName(bridge.bridgeIf)) throw new Error(`Bad bridge name "${bridge.bridgeIf}"`)
   if (!isBridgeMac(bridge.bridgeMac)) throw new Error(`Bad bridge MAC "${bridge.bridgeMac}"`)
@@ -100,22 +107,27 @@ function assertRelaySpec(bridge: PodmanNetnsBridge, peers: readonly PeerSocket[]
   }
 }
 
-/** Serve `peers` from the bridge's namespace until `scope` ends, or the answered function ends it (idempotent). */
+/** The one engine CLI that enters the namespace of all `segments`, which are on a bridge each. */
+function podmanBinaryOf(segments: readonly PodmanPeerSegment[]): string {
+  segments.forEach(assertSegment)
+  if (new Set(segments.map(({ bridge }) => bridge.bridgeIf)).size !== segments.length)
+    throw new Error('two live networks name one bridge')
+  const [binary, ...others] = new Set(segments.map(({ bridge }) => bridge.podmanBinary))
+  if (binary === undefined || others.length > 0)
+    throw new Error(`the peer relay needs one podman, not ${others.length + (binary ? 1 : 0)}`)
+  return binary
+}
+
+/** Serve `segments` from the bridges' namespace until `scope` ends, or the answered function ends it (idempotent). */
 export async function openPodmanPeerRelay(
   scope: RunScope,
   input: {
-    readonly bridge: PodmanNetnsBridge
-    readonly peers: readonly PeerSocket[]
+    readonly segments: readonly PodmanPeerSegment[]
     readonly env: ConfigEnv
   },
 ): Promise<() => Promise<void>> {
-  const { peers } = input
-  assertRelaySpec(input.bridge, peers)
-  const { podmanBinary, ...bridge } = input.bridge
-  const args = rootlessNetnsArgs(
-    PODMAN_NETNS_PEER_RELAY_SCRIPT,
-    JSON.stringify({ ...bridge, peers }),
-  )
+  const podmanBinary = podmanBinaryOf(input.segments)
+  const args = rootlessNetnsArgs(PODMAN_NETNS_PEER_RELAY_SCRIPT, JSON.stringify(input.segments))
   const { child, killGroup } = spawnDisposable(scope, podmanBinary, args, {
     env: rootlessPodmanEnv(input.env),
     stdio: ['pipe', 'pipe', 'pipe'],

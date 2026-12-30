@@ -103,7 +103,7 @@ async function cloneAndInit(
     auth: { kind: 'password_env', password: 'pw' },
   })
   const signal = AbortSignal.timeout(5_000)
-  const inspected = { live, networkName: NETWORK, fronts: () => [], signal }
+  const inspected = { live, networkNames: [NETWORK], fronts: () => [], signal }
   const spec = await inspectClonedServerSpec(adapter, exec, inspected)
   const io = hostForkIo({ docker, exec, supervisor })
   await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal })

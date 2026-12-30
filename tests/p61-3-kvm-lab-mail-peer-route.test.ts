@@ -42,18 +42,12 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import {
-  eligibleOn,
-  hostForkSnapshots,
-  peerRouteOf,
-} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import type {
-  GuestPeerRoute,
-  RunRelayLookup,
-} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { podmanNetnsRouteOf } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
+import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { openPodmanPeerRelay } from '../src/server/runtime/lab/vm/vm-podman-peer-relay.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
@@ -69,8 +63,10 @@ import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
   VM_CACHE,
+  peerRouteOf,
   provisionedCloningHost,
   published,
+  routedBy,
 } from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
@@ -261,12 +257,14 @@ describe('the route to a rootless Podman bridge', () => {
     const candidate = await candidateOf(t)
     const ports = { '1025/tcp': {}, '53/udp': {}, '0/tcp': {}, '65536/tcp': {}, 'x/tcp': {} }
     const at = (ip: string, exposed: object = ports) =>
-      withPeer(candidate, docOf(candidate, ip, exposed), { peerRoute: ROUTE })
+      withPeer(candidate, docOf(candidate, ip, exposed), routedBy(candidate, ROUTE))
     const out = await at('10.89.6.7')
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
-    const { peers, peerTransport } = out.plan.relayed
-    assert.deepEqual(peers, [{ name: 'sidecar-mail', ip: '10.89.6.7', port: 1025 }])
-    assert.deepEqual(peerTransport, {
+    const { networkName } = candidate.target
+    const { peers, peerTransports } = out.plan.relayed
+    assert.deepEqual(peers, [{ networkName, name: 'sidecar-mail', ip: '10.89.6.7', port: 1025 }])
+    assert.deepEqual([...peerTransports.keys()], [networkName])
+    assert.deepEqual(peerTransports.get(networkName), {
       ...{ kind: 'podman_rootless_netns', podmanBinary: '/usr/bin/podman', bridgeIf: 'podman7' },
       ...{ bridgeMac: BRIDGE_MAC, gatewayIp: '10.89.6.1' },
     })
@@ -308,7 +306,7 @@ describe('the route to a rootless Podman bridge', () => {
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
           peers,
         },
-        { ...NO_RUN_RELAYS, peerRoute },
+        { ...NO_RUN_RELAYS, ...routedBy(candidate, peerRoute) },
       )
     }
     const cold = (...why: string[]) => ({
@@ -363,11 +361,11 @@ describe('the route to a rootless Podman bridge', () => {
       servesSocketsIn: (_runId, dir) => dir === served,
       bindClone: () => assert.fail('nothing is cloned'),
     })
-    const relays = { peerRoute: NONE, extServices: extServices(front) }
+    const relays = { ...routedBy(candidate, NONE), extServices: extServices(front) }
     const out = await withPeer(candidate, doc, relays)
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
     assert.deepEqual(out.plan.relayed.peers, [])
-    const foreign = { peerRoute: NONE, extServices: extServices('/srv/other') }
+    const foreign = { ...routedBy(candidate, NONE), extServices: extServices('/srv/other') }
     assert.equal((await withPeer(candidate, doc, foreign)).kind, 'cold_docker_only')
   })
 })
@@ -572,8 +570,8 @@ it('a relay dials a container on a real internal rootless Podman network, from i
   const socketPath = join(scratch(t, '/var/tmp'), 'peer.sock')
   const { subnet: _subnet, ...bridge } = route
   const end = await openPodmanPeerRelay(teardown, {
-    ...{ bridge, env },
-    peers: [{ socketPath, ip: networks[net].IPAddress, port: 9000 }],
+    env,
+    segments: [{ bridge, peers: [{ socketPath, ip: networks[net].IPAddress, port: 9000 }] }],
   })
   let answer = ''
   while ((answer = await askSocket(socketPath)) === '') await delay(100, undefined, { signal })

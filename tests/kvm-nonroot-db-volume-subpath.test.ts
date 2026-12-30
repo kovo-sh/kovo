@@ -74,7 +74,8 @@ const frozen = (volume: string, image: string): ClonedServerS0 => ({
       auth: { kind: 'password_env', password: 'pw' },
     },
     ...{ liveId: 'a'.repeat(64), image, port: 5432, user: USER },
-    ...{ dataDirectory: PGDATA, dataMount: MOUNT, socketDirs: [], mounts: [], aliases: ['db'] },
+    ...{ dataDirectory: PGDATA, dataMount: MOUNT, socketDirs: [], mounts: [] },
+    networks: [{ networkName: 'app-a_default', aliases: ['db'] }],
   },
 })
 

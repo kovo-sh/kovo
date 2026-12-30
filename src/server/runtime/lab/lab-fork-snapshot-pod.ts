@@ -34,6 +34,8 @@ import type { DbConnection } from './db-plant.ts'
 import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
 import type { ForkOwnMount, StagedForkMount } from './lab-attach-fork-launch.ts'
 import { frozenMountOf, ownMountIn } from './lab-fork-app-mounts.ts'
+import { bridgeMirroring, mirroredBridges } from './lab-fork-cloned-server-contracts.ts'
+import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import { startForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0, ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { forkDbOf } from './lab-fork-coordinator.ts'
@@ -300,7 +302,8 @@ async function startPod(
     signal,
   )
   // The app may dial a peer as it starts.
-  const standIns = { network: isolation.network, image: guestImageOf(images, candidate.relayImage) }
+  const bridges = mirroredBridges([{ networkName: target.networkName, bridge: isolation.network }])
+  const standIns = { bridges, image: guestImageOf(images, candidate.relayImage) }
   for (const peer of peers) await startPeer(engine, peer, standIns, signal)
   const build = { runId, containerName, clones: [] }
   const bound =
@@ -336,15 +339,19 @@ async function startPod(
   }
 }
 
-/** Stand in for `peer` on the pod's `network`: its names answer there, and each of its ports leads to a clone's relay. */
+/**
+ * Stand in for `peer` on the pod's bridge that mirrors its network: its names answer there, and each of its ports leads to a
+ * clone's relay.
+ */
 async function startPeer(
   engine: VmGuestEngine,
-  { name, aliases, ports }: GuestPeer,
-  { network, image }: { readonly network: string; readonly image: string },
+  { networkName, name, aliases, ports }: GuestPeer,
+  { bridges, image }: { readonly bridges: MirroredBridges; readonly image: string },
   signal: AbortSignal,
 ): Promise<void> {
   const argv = [
-    ...['run', '-d', '--pull=never', '--name', name, '--network', network],
+    ...['run', '-d', '--pull=never', '--name', name],
+    ...['--network', bridgeMirroring(bridges, networkName)],
     ...aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--user', DEFAULT_UNPRIVILEGED_LAB_USER, '--cap-drop', 'ALL'],
     ...['--security-opt', 'no-new-privileges:true', '--read-only', ...UNLOGGED],

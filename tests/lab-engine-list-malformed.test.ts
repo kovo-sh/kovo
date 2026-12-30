@@ -140,12 +140,12 @@ test('a live server whose .Mounts or names are no list is never cloned', async (
           database: 'app',
           auth: { kind: 'password_env', password: 'pw' },
         },
-        networkName: NET,
+        networkNames: [NET],
         fronts: () => [],
         signal,
       },
     )
-  assert.ok((await spec(() => undefined)).aliases.includes('db'))
+  assert.ok((await spec(() => undefined)).networks[0]?.aliases.includes('db'))
   await assert.rejects(
     spec(doc => (doc.Mounts = {})),
     /\.Mounts is not an array/,

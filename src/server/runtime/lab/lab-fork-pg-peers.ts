@@ -212,7 +212,9 @@ export async function attestPgForkPeers(
   },
 ): Promise<PgForkPeerAttestation> {
   const { networkName, primary, signal } = input
-  const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
+  const cloned = new Set(
+    input.servers.flatMap(s0 => s0.spec.networks.flatMap(({ aliases }) => aliases)),
+  )
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
   const liveIds = new Set(input.servers.map(s0 => s0.spec.liveId))
   // The primary itself, or a frozen server or sibling (each replaced by its clone on the fork bridge).
