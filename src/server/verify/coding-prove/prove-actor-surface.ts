@@ -62,7 +62,11 @@ import { normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.t
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
-import { bindsAsUsersKey, registerUsersSlotMap, USERS_MEMBERS } from './prove-users-slot-guard.ts'
+import {
+  bindsAsUsersKey,
+  registerUsersSlotMap,
+  type UsersMember,
+} from './prove-users-slot-guard.ts'
 import { isPageRequestReplayInput } from './prove-page-request-replay.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
@@ -283,7 +287,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
   // A lazy getter: only a script that reads it claims a pool slot (`prove-disposable-pool.ts`).
   let disposableUser: { readonly user: SandboxUser | undefined } | null = null
-  const members: KovoUsers = {
+  const members: Pick<KovoUsers, UsersMember> = {
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
@@ -306,11 +310,16 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   )
 }
 
-/** The closed slot names `kovo.user(slot)` resolves. */
+/** The closed slot names `kovo.user(slot)` resolves (`disposableUser` is no slot: reading it claims a pool user). */
+const USER_SLOTS = {
+  owner: true,
+  outsider: true,
+  peer: true,
+  admin: true,
+  anon: true,
+} as const satisfies Record<UserSlot, true>
 const isUserSlot = (id: unknown): id is UserSlot =>
-  typeof id === 'string' &&
-  Object.hasOwn(USERS_MEMBERS, id) &&
-  USERS_MEMBERS[id as keyof KovoUsers] === 'slot'
+  typeof id === 'string' && Object.hasOwn(USER_SLOTS, id)
 
 const USER_USAGE =
   "const user = kovo.user(kovo.personas[i].id) | kovo.user('owner' | 'outsider' | 'peer' | 'admin' | 'anon')"
@@ -338,7 +347,7 @@ export function kovoUserApi(
       ? USER_USAGE
       : `const user = kovo.user(${JSON.stringify(exampleId)}); ${USER_USAGE}`
   const filledSlots = (): string =>
-    Object.keys(USERS_MEMBERS)
+    Object.keys(USER_SLOTS)
       .filter(isUserSlot)
       .flatMap(slot => {
         const filler = users[slot]

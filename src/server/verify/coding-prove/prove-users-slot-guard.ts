@@ -7,22 +7,28 @@
  * reads through; any other string key throws a `TypeError` naming the exact fix instead of a silent `undefined` that
  * explodes one step later as `Cannot read properties of undefined (reading 'fetch')`.
  */
-import type { KovoUsers, UserSlot } from './prove-actor-surface.ts'
+/** Every own member of the map (`kovoUsersApi` builds exactly these: `tsc` checks both directions there). */
+export type UsersMember =
+  | 'owner'
+  | 'outsider'
+  | 'peer'
+  | 'admin'
+  | 'anon'
+  | 'all'
+  | 'disposable'
+  | 'disposableUser'
 
-/**
- * Every own member of the map: a `slot` names one user (`kovo.user('owner')` takes it too), any other `member` does not
- * (reading `disposableUser` claims a pool user). A persona id spelled like either never replaces it.
- */
-export const USERS_MEMBERS = {
-  owner: 'slot',
-  outsider: 'slot',
-  peer: 'slot',
-  admin: 'slot',
-  anon: 'slot',
-  all: 'member',
-  disposable: 'member',
-  disposableUser: 'member',
-} as const satisfies Readonly<Record<UserSlot, 'slot'> & Record<Exclude<keyof KovoUsers, UserSlot>, 'member'>>
+/** A persona id spelled like a member never replaces it. */
+const USERS_MEMBERS: Readonly<Record<UsersMember, true>> = {
+  owner: true,
+  outsider: true,
+  peer: true,
+  admin: true,
+  anon: true,
+  all: true,
+  disposable: true,
+  disposableUser: true,
+}
 
 /**
  * Whether `kovo.users.<id>` reads the persona `id`: not when the name is a map member, one an object or array has (its
