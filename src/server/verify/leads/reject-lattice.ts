@@ -156,10 +156,8 @@ const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
  * A stored script refused only for who wrote it: a privileged writer (`refuted`) or one of no declared privilege
  * (`flash_suppliable`), unless the host sealed it running in the browser of another principal the writer does not outrank.
  */
-const STORED_WRITER_VETOES: readonly string[] = [
-  'xss_stored_privileged_writer',
-  'xss_stored_writer_undeclared',
-]
+const refusesStoredWriter = (c: string): boolean =>
+  c === 'xss_stored_privileged_writer' || c === 'xss_stored_writer_undeclared'
 
 /** What a reject code is read beside: nothing (`code_only`), or the wire facts of the capsule that sealed it. */
 export type RejectCodeWitness =
@@ -289,7 +287,7 @@ function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectCla
     return anonDenied ? 'unseedable_custody' : 'refuted'
   }
   if (
-    STORED_WRITER_VETOES.includes(c) &&
+    refusesStoredWriter(c) &&
     witness.kind === 'sealed_capsule' &&
     witness.crossPrincipalStoredExecution
   )
