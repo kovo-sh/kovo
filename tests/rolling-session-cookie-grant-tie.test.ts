@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { grantCandidatesOf } from '../src/server/verify/policy-corroboration/grant-candidates.ts'
+import { NO_OWN_STATE } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
@@ -44,7 +45,7 @@ function tieOf(
     ...snapshot,
     claims: { ...snapshot.claims, transcript: ['g', 'p'], priorRunGrants: [] },
   }
-  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false)
+  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE)
   return found.find(c => c.grant.exchangeId === 'g')?.tie ?? 'none'
 }
 const rolled = { 'set-cookie': `${SESSION}; Path=/; HttpOnly` }

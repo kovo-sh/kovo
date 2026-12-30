@@ -413,7 +413,7 @@ const issuedValuesOf = perFact((f): IssuedValues => {
 })
 
 /** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
-const isIncomparable = (v: string): boolean =>
+export const isIncomparable = (v: string): boolean =>
   v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
 
 /** Whether the state `read` ran on had itself issued the folded value `v` before `read` was sent. */
@@ -600,6 +600,26 @@ function bareWordOf(v: string): string {
   return v.slice(from, to)
 }
 
+/** Tells of a value `read` presents, whole or inside a file, whether `f` showed it and it may have come from there. */
+function shownReaderOf(
+  f: KisFact,
+  read: KisFact,
+  mayRedeem: (v: string) => boolean,
+  isKnown: OwnStateReader,
+): { readonly isShown: (v: string) => boolean; readonly isInFiles: (p: Presented) => boolean } {
+  const { whole, texts } = issuedValuesOf(f)
+  const isForeign = ranOnForeignFork(f, [read])
+  const mayCross = (v: string): boolean => !isForeign || (readsAsIssued(v) && !isKnown(read, v))
+  const isShown = (v: string): boolean =>
+    (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) && mayCross(v)
+  const isInFiles = ({ files }: Presented): boolean => {
+    const inFile = (v: string): boolean =>
+      mayRedeem(v) && files.some(file => file.includes(v)) && mayCross(v)
+    return files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v)))
+  }
+  return { isShown, isInFiles }
+}
+
 /** Whether one of `reads` presents a value `f` showed, or cannot be read whole while `f` showed one that could redeem. */
 function presentedClauseOf(
   f: KisFact,
@@ -608,20 +628,12 @@ function presentedClauseOf(
   mayRedeem: (v: string) => boolean,
   isKnown: OwnStateReader,
 ): 'unreadable_read' | 'shown_value_presented' | null {
-  const { whole, texts } = issuedValuesOf(f)
-  if (whole.size === 0) return null
+  if (issuedValuesOf(f).whole.size === 0) return null
   for (const read of reads) {
     const presented = presentedBy(read)
     if (presented === null) return 'unreadable_read'
-    const isForeign = ranOnForeignFork(f, [read])
-    const mayCross = (v: string): boolean => !isForeign || (readsAsIssued(v) && !isKnown(read, v))
-    const isShown = (v: string): boolean =>
-      (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) && mayCross(v)
-    if ([...presented.values].some(isShown)) return 'shown_value_presented'
-    const inFile = (v: string): boolean =>
-      mayRedeem(v) && presented.files.some(file => file.includes(v)) && mayCross(v)
-    if (presented.files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v))))
-      return 'shown_value_presented'
+    const { isShown, isInFiles } = shownReaderOf(f, read, mayRedeem, isKnown)
+    if ([...presented.values].some(isShown) || isInFiles(presented)) return 'shown_value_presented'
   }
   return null
 }
@@ -637,6 +649,24 @@ export const handedNothingTo = (
   isKnown: OwnStateReader,
 ): boolean =>
   presentedValuesOf(f)?.files.length === 0 && handoverClauseOf(f, [read], routes, isKnown) === null
+
+/**
+ * The values `read` presents that `page` showed, when `page` is a form page its sender merely opened on the very state
+ * `read` ran on. `null`: it is no such page, or one of the two cannot be read whole, a file upload included.
+ */
+export function formPageValuesOf(
+  page: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
+): readonly string[] | null {
+  if (!isInertFormPage(page) || !comparableReadWith(read, page)) return null
+  const shown = shownAnswerOf(page)
+  const presented = presentedByOf(routes)(read)
+  if (shown.kind === 'hands_on' || presented === null || presented.files.length > 0) return null
+  if (presentedValuesOf(page)?.files.length !== 0) return null
+  return [...presented.values].filter(shownReaderOf(page, read, shown.mayRedeem, isKnown).isShown)
+}
 
 /** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
 type PresentedTokenOrigin =
