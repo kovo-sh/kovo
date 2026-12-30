@@ -32,7 +32,9 @@
  * 18 phantom cores at load1 2.3 on 32 cores): the synthetic reserve only bridges the load1 lag window, so
  * HEAVY_RAMP_MS equals the lease launch decay (pool-headroom LAUNCH_CPU_DECAY_MS, 45s). After it load1 + CPU PSI
  * govern steady state; `settled` keeps a full floor only for kinds whose bursts are genuinely CPU-bound and phasic
- * (tsc, gates, docker builds), while I/O-bound kinds (`claude` API waits, `node --test` suites) settle near zero.
+ * (tsc, gates, docker builds), while I/O-bound kinds (`claude` API waits, `node --test` suites) settle near zero. A docker
+ * CLI that only waits for a container (`dockerClient`) settles at zero: the container's own CPU is in the measured load
+ * (28 idle `docker container start --attach` once read as 28 busy cores and closed an idle 32-core worker).
  */
 
 /** `ps -eo` column list both heavy probes use (pid/ppid carry the tree ancestry). */
@@ -48,6 +50,7 @@ export const HEAVY_KINDS = Object.freeze([
   'claude',
   'tooling',
   'gate',
+  'dockerClient',
 ])
 
 const PROGRAM_KIND = Object.freeze({
@@ -67,6 +70,8 @@ const PROGRAM_KIND = Object.freeze({
 })
 const IDLE_DAEMON_RE =
   /^(?:dockerd|docker-proxy|containerd|containerd-shim.*|tailscaled|sshd.*|buildkitd)$/
+/** A docker CLI that builds; every other one (`start --attach`, `run`, `logs`) only waits for a container. */
+const DOCKER_BUILD_RE = /^(?:build|buildx|compose)$/
 const LAUNCHER_RE = /^(?:node|nodejs|npx|env|bash|sh|dash|zsh)$/
 const SHELL_RE = /^(?:bash|sh|dash|zsh)$/
 const SHELL_INLINE_RE = /^-[A-Za-z]*c[A-Za-z]*$/
@@ -86,6 +91,7 @@ export const HEAVY_KIND_CORES = Object.freeze({
   claude: Object.freeze({ settled: 0.1, fresh: 2 }),
   tooling: Object.freeze({ settled: 1, fresh: 2 }),
   gate: Object.freeze({ settled: 2, fresh: 8 }),
+  dockerClient: Object.freeze({ settled: 0, fresh: 2 }),
 })
 /** Launch-burst window: the load1 lag bridge (pool-headroom re-exports it as LAUNCH_CPU_DECAY_MS). */
 export const HEAVY_RAMP_MS = 45_000
@@ -114,6 +120,7 @@ export function classifyHeavyArgs(tokens) {
     if (!LAUNCHER_RE.test(name)) {
       const kind = PROGRAM_KIND[name] ?? null
       if (kind === 'chromium' && tokens.some(t => t.startsWith('--type='))) return null
+      if (name === 'docker' && !tokens.some(t => DOCKER_BUILD_RE.test(t))) return 'dockerClient'
       if (name === 'esbuild' && tokens.some(t => t === '--service' || t.startsWith('--service=')))
         return null
       return kind
@@ -212,6 +219,7 @@ export const REMOTE_HEAVY_PROC_AWK = [
   'if(b~/^(dockerd|docker-proxy|containerd|containerd-shim.*|tailscaled|sshd.*|buildkitd)$/)return ""',
   'if(b!~/^(node|nodejs|npx|env|bash|sh|dash|zsh)$/){',
   'if(M[b]=="chromium")return has("^--type=")?"":"chromium"',
+  `if(b=="docker"&&!has("${DOCKER_BUILD_RE.source.replace('?:', '')}"))return "dockerClient"`,
   'if(b=="esbuild")return has("^--service(=|$)")?"":"tooling"',
   'return M[b]}',
   'sh=(b~/^(bash|sh|dash|zsh)$/);nd=(b~/^node/)',

@@ -11,6 +11,7 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -191,6 +192,50 @@ describe('POOL-HEADROOM-PESSIMISM: settled I/O-bound groups leave steady state t
     assert.ok(pool.computeHeadroom(idle({ load1: 19 })).freeCpuRatio < pool.MIN_HEADROOM)
     assert.ok(pool.computeHeadroom(idle({ pressure: pressure(90) })).freeCpuRatio <= 0.1)
     assert.notEqual(pool.selectNode([idle({ load1: 19 })], 'code-audit').node, 'local')
+  })
+})
+
+describe('docker clients that only wait for a container', () => {
+  // `pid ppid pgid stat age args`, as both probes list them: 24 attached sandboxes and 4 `docker start` wrappers.
+  const attached = Array.from(
+    { length: 24 },
+    (_, i) =>
+      `${600 + i} 1 ${600 + i} Ssl 1362 docker container start --attach --interactive kovo-${i}`,
+  )
+  const wrapped = Array.from(
+    { length: 4 },
+    (_, i) =>
+      `${700 + i} 1 ${700 + i} S 58821 /bin/sh /tmp/x${i}/.kovo/runtime/docker/bin/docker start b`,
+  )
+  const censusOf = (lines: readonly string[]) => {
+    const text = lines.join('\n')
+    const inJs = pool.countHeavyProcesses(text)
+    const awk = spawnSync('awk', ['-v', 'by=1', pool.REMOTE_HEAVY_PROC_AWK], {
+      input: text,
+      encoding: 'utf8',
+    })
+    assert.deepEqual(pool.parseHeavyField(awk.stdout.trim()), inJs, awk.stderr)
+    return inJs
+  }
+
+  it('28 idle ones leave an idle worker open', () => {
+    const heavyProcs = censusOf([...attached, ...wrapped])
+    assert.equal(heavyProcs.dockerClient, 28)
+    const idle = node('kovo-worker-1', { nproc: 32, load1: 2, heavyProcs })
+    assert.equal(pool.computeHeadroom(idle).heavyBurstCores, 0)
+    assert.equal(pool.selectNode([idle], 'pre-enqueue-check').node, 'kovo-worker-1')
+  })
+
+  it('a build keeps its lasting reserve, and a client just started its launch burst', () => {
+    const builds = [
+      'docker build .',
+      'docker buildx bake',
+      'docker compose -f a.yml up --build',
+      'docker-compose up',
+    ]
+    const census = censusOf(builds.map((args, i) => `${800 + i} 1 ${800 + i} Sl 600 ${args}`))
+    assert.deepEqual([census.docker, census.kindCores.docker], [4, 4])
+    assert.equal(censusOf(['900 1 900 Sl 0 docker run --rm x']).kindCores.dockerClient, 2)
   })
 })
 
