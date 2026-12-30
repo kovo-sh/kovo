@@ -14,6 +14,7 @@ import { rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { signalGroupOrThrow } from '../../scripts/lib/process-group-reaper.mts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -193,20 +194,12 @@ interface ChildResult {
 /** Live museum children: each leads its own process group so teardown also reaps its verifier grandchildren. */
 const liveChildren = new Map<ChildProcess, Promise<void>>()
 
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-child.pid!, signal)
-  } catch (error) {
-    assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH')
-  }
-}
-
 /** Teardown: SIGTERM each child's process group, then SIGKILL after a 2s grace; resolves once every child exited. */
 after(async () => {
   await Promise.all(
     [...liveChildren].map(async ([child, exited]) => {
-      signalGroup(child, 'SIGTERM')
-      const fallback = setTimeout(() => signalGroup(child, 'SIGKILL'), 2_000)
+      signalGroupOrThrow(child.pid, 'SIGTERM')
+      const fallback = setTimeout(() => signalGroupOrThrow(child.pid, 'SIGKILL'), 2_000)
       await exited
       clearTimeout(fallback)
     }),

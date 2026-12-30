@@ -24,6 +24,7 @@ import {
   renderSharedPlaneReadme,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { ROUTE_LEDGER_FILE } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -66,6 +67,7 @@ async function seed(
     bump: () => {},
   })
   await surface.seedSharedPlane(plane, new AbortController().signal)
+  await codeGraphSettled(plane)
   await surface.drainCodeGraph()
   return plane
 }

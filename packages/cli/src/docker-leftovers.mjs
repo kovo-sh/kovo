@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
-import { FIRESTORE_EMULATOR_VOLUME } from './lab-firebase-names.mjs'
+import { SHARED_LABEL } from './lab-firebase-names.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { inScope, isLab, labProjectOf } from './lab-scope.mjs'
 import { BUNDLED_COMPOSE } from './stack-files.mjs'
@@ -63,13 +63,18 @@ export async function readImages(docker) {
   }))
 }
 
-/** @param {Volume} volume @param {EngineState} state @param {KovoNames} names @returns {Owner} */
+/** A volume that the labs of every Kovo on the engine share. @param {Volume} volume */
+export const isSharedVolume = volume => SHARED_LABEL in volume.labels
+
+/**
+ * A shared volume holds only what the next lab boot downloads again. The only Kovo here takes it along; beside another Kovo it
+ * stays, for that one's labs and its purge.
+ * @param {Volume} volume @param {EngineState} state @param {KovoNames} names @returns {Owner}
+ */
 export function volumeOwner(volume, state, names) {
   const lab = labProjectOf(volume)
   if (lab !== undefined) return labOwner(lab, names.labs)
-  // Every Kovo on this engine shares the emulator's file and loads it again when it is gone, so it only matters whether one uses it now.
-  if (volume.name === FIRESTORE_EMULATOR_VOLUME && isKovoLabelled(volume.labels))
-    return state.containers.some(c => c.volumes.includes(volume.name)) ? 'unsure' : 'ours'
+  if (isSharedVolume(volume)) return names.labs.kind === 'all' ? 'ours' : 'foreign'
   const owner = stackVolumeOwner(volume, state, names)
   return owner === 'foreign' && isKovoLabelled(volume.labels) ? 'unsure' : owner
 }

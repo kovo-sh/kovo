@@ -5,8 +5,8 @@
  *
  *   - `board_lead`  -> each model-authored lead the worker appends to the run's one board, inside the append itself
  *                      (`SwarmBoard.observeOwnLeads`). A `kovo-board attach` names the unrouted lead whose stored row takes the route.
- *   - `refused_write` -> the host's note of that worker's refused shared-explore write, on the same append: durable before
- *                      anyone can acquit it or its worker can exit, and never read as the worker's own claim.
+ *   - `refused_write` -> a host-authored note of a refused shared-explore write, never read as the worker's own claim.
+ *                      Refusals live in `RefusedWriteFrontier` alone now, so no production path posts one.
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
  *
@@ -109,9 +109,7 @@ export function readLedgerRows(
 
 function redactedAcquittal(a: LeadAcquittal): LeadAcquittal {
   const { basis } = a
-  return basis.kind === 'source'
-    ? { ...a, basis: { ...basis, steelman: redact(basis.steelman) } }
-    : { ...a, basis: { ...basis, summary: redact(basis.summary) } }
+  return { ...a, basis: { ...basis, summary: redact(basis.summary) } }
 }
 
 export interface SourceLeadEmitterOptions {
@@ -122,7 +120,7 @@ export interface SourceLeadEmitterOptions {
   readonly workerId: string
   readonly area: string
   readonly role: SwarmSessionRole
-  /** The run ledger's source-route sink (`kovo-board route`, `lead --at`, `fact --prelude`). */
+  /** The run ledger's source-route sink (`kovo-board route`, `lead --at`). */
   readonly ledger: { readonly sourceRoutes: SourceRouteSink }
 }
 
@@ -136,31 +134,31 @@ export class SourceLeadEmitter {
   private readonly o: SourceLeadEmitterOptions
   private lastReply = ''
   private readonly leadHost: BoardLeadHost
+  /** The host-written route ledger past a cursor: the lead verbs' wire, and the turn boundary's. */
+  readonly readWire: BoardLeadHost['readWire']
 
   constructor(o: SourceLeadEmitterOptions) {
     this.o = o
     const { board, workerId } = o
     board.observeOwnLeads(workerId, (lead, attachedFrom) => {
       const { seq: boardSeq, targetArea, origin, route, routePath, oracle, authorship } = lead
-      const text = board.uncutTextOf(lead)
-      const facts = { targetArea, origin, route, routePath, oracle, text }
+      const facts = { targetArea, origin, route, routePath, oracle, text: lead.text }
       switch (authorship.kind) {
         case 'model_authored':
           return this.emit({ ...facts, source: 'board_lead', boardSeq, attachedFrom })
         case 'host_refused_write':
           return this.emit({ ...facts, source: 'refused_write' })
-        case 'host_wire_anomaly':
-          return this.emit({ ...facts, source: 'wire_fact' })
         default:
           return assertNever(authorship, 'LeadAuthorship')
       }
     })
+    this.readWire = cursor =>
+      readLedgerRows(o.plane.hostDir, cursor, () =>
+        o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
+      )
     this.leadHost = {
       repoRoot: () => o.rt.repo?.rootDir ?? null,
-      readWire: cursor =>
-        readLedgerRows(o.plane.hostDir, cursor, () =>
-          o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
-        ),
+      readWire: this.readWire,
       recordAcquittal: a =>
         o.rt.telemetry.recordEvent(
           LEAD_ACQUITTED_EVENT,

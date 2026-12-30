@@ -25,13 +25,13 @@ const { createContext } = await load('util.mjs')
 const { pulledImages, resolveStackConfig, runStackDocker } = await load('stack.mjs')
 const { linuxPaths } = await load('runtime/linux.mjs')
 const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
+const { emulatorService, getFirestoreEmulator } = await load('lab-firestore-emulator.mjs')
+const { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME } =
+  await load('lab-firebase-names.mjs')
 
 const PROJECT = 'com.docker.compose.project'
 const DATA = 'kovo_kovo_data'
 const LAB = 'kovo-lab-shop-0123abcd'
-/** The file of the Firestore emulator, which all labs of an engine share. */
-const SHARED = 'kovo-firestore-emulator'
-const SHARED_LABELS = { 'dev.kovo.shared': 'firestore-emulator' }
 const PURGE = 'kovo uninstall --purge --json'
 const BEFORE_KOVO = '2026-01-01T00:00:00Z'
 const KOVO_START = '2026-06-01T00:00:00Z'
@@ -347,12 +347,7 @@ const assertOnlyTheUsers = (engine, extra = {}) => {
 
 test('a lab that uses the data volume does not keep it: labs, stack, volumes and networks are gone, the rest is untouched', async t => {
   const kovo = installed(t)
-  // The emulator's file goes with the last lab that used it.
-  const emulator = { labels: { [PROJECT]: LAB }, volumes: [SHARED] }
-  const engine = reusedDocker(kovo.home, {
-    containers: [container(`${LAB}-emulator-1`, 'eclipse-temurin:25', emulator)],
-    volumes: [volume(SHARED, SHARED_LABELS)],
-  })
+  const engine = reusedDocker(kovo.home)
   const answer = await kovo.kovo(engine)
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
   assert.match(answer.data.message, /^Kovo was uninstalled\./)
@@ -439,25 +434,17 @@ test("the user's own container on Kovo's volume is not removed: the answer names
 test("what carries Kovo's label but may be another Kovo's is named and left alone", async t => {
   const kovo = installed(t)
   const labels = { 'dev.kovo.run': 'other' }
-  const lab = { labels: { [PROJECT]: 'their-lab' }, volumes: [SHARED] }
   const engine = reusedDocker(kovo.home, {
-    containers: [
-      container('kovo-dev-db', 'postgres:17', { labels }),
-      container('their-lab-emulator-1', 'eclipse-temurin:25', lab),
-    ],
-    volumes: [volume('dev-db', labels), volume(SHARED, SHARED_LABELS)],
+    containers: [container('kovo-dev-db', 'postgres:17', { labels })],
+    volumes: [volume('dev-db', labels)],
   })
   const answer = await kovo.kovo(engine)
   assert.equal(answer.status, 'error')
   assert.deepEqual(
     answer.remediation.map(r => r.command),
-    ['docker rm -f -v kovo-dev-db', 'docker volume rm dev-db', `docker volume rm ${SHARED}`, PURGE],
+    ['docker rm -f -v kovo-dev-db', 'docker volume rm dev-db', PURGE],
   )
-  assert.match(answer.data.message, /kovo-firestore-emulator \(it carries Kovo's label, but may/)
-  assertOnlyTheUsers(engine, {
-    containers: ['kovo-dev-db', 'their-lab-emulator-1'],
-    volumes: ['dev-db', SHARED],
-  })
+  assertOnlyTheUsers(engine, { containers: ['kovo-dev-db'], volumes: ['dev-db'] })
 })
 
 test('Docker does not answer: nothing is deleted, no success is claimed, and the answer says how to finish', async t => {
@@ -777,4 +764,63 @@ test('the only Kovo purges a lab with a record and one without', async t => {
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
   assert.deepEqual(namesWith(engine, 'kovo-lab-'), [])
   assertOnlyTheUsers(engine)
+})
+
+/** The volume as a lab boot with `firebase.firestore` really makes it: from the arguments of its `docker volume create`. */
+async function bootFirestoreLab(engine) {
+  const docker = async args => {
+    if (args[0] === 'volume' && args[1] === 'create') {
+      const [key, value] = args[args.indexOf('--label') + 1].split('=')
+      engine.state.volumes.push(volume(args.at(-1), { [key]: value }))
+    }
+    return { code: 0, stdout: args[0] === 'run' ? '{"kind":"downloaded"}' : 'id', stderr: '' }
+  }
+  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}) }
+  const got = await getFirestoreEmulator({ docker }, JSON.stringify({ services }), () => {})
+  assert.deepEqual(got, { kind: 'ready' })
+  assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))
+}
+
+test('the volume with the Firestore emulator, which all labs share, goes with the only Kovo', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker(kovo.home)
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assertOnlyTheUsers(engine)
+  assert.ok(!existsSync(kovo.home))
+})
+
+test('a container that Kovo did not make keeps the shared volume, and the answer names both', async t => {
+  const kovo = installed(t)
+  const user = container('my-java', 'eclipse-temurin:25', { volumes: [FIRESTORE_EMULATOR_VOLUME] })
+  const engine = reusedDocker(kovo.home, { containers: [user] })
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'error')
+  assert.match(
+    answer.data.message,
+    /kovo-firestore-emulator \(the container my-java, which Kovo did/,
+  )
+  assertOnlyTheUsers(engine, {
+    containers: ['my-java'],
+    volumes: [FIRESTORE_EMULATOR_VOLUME],
+  })
+})
+
+test('beside another Kovo the shared volume stays, is named, and does not fail the purge', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker(kovo.home, {
+    containers: [otherServer('kovo-2-kovo-1', 'kovo-2', 'kovo')],
+  })
+  twoLabs(kovo.home, engine)
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))
+  assert.match(
+    answer.data.message,
+    /The volume kovo-firestore-emulator stays in Docker: the labs of/,
+  )
+  assert.ok(!existsSync(kovo.home))
 })

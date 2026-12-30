@@ -621,7 +621,7 @@ describe(
     it('PRG write, clean twins: a 403 probe and a no-op 303 probe both reject (0 FP)', async t => {
       const denied = await proveRbac(t, 'denied', PRG_WRITE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'missing_role_restriction_premise', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'rbac_probe_not_served', brief(denied.out))
       assertRbacOrder(denied.order, 1)
       const noop = await proveRbac(t, 'noop', PRG_WRITE)
       assert.equal(noop.out.confirmed, false, brief(noop.out))
@@ -632,7 +632,7 @@ describe(
     it('PRG delete, clean twins: a 403, a no-op 303 and a public delete never confirm (0 FP)', async t => {
       const denied = await proveRbac(t, 'denied', PRG_DELETE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'missing_role_restriction_premise', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'rbac_probe_not_served', brief(denied.out))
       assert.equal(denied.out.receiptId, undefined)
       assertPreProbeOrder(denied.order, 1)
       // The probe answers `303` but disposes nothing: the twin's disposal readback alone never credits it.
@@ -642,7 +642,7 @@ describe(
       // Anyone may delete: the host's pre-probe anonymous control lands, so the member finds nothing left to delete.
       const pub = await proveRbac(t, 'public', PRG_DELETE)
       assert.equal(pub.out.confirmed, false, brief(pub.out))
-      assert.equal(pub.out.reasonCode, 'missing_role_restriction_premise', brief(pub.out))
+      assert.equal(pub.out.reasonCode, 'rbac_probe_not_served', brief(pub.out))
       assert.equal(pub.out.receiptId, undefined)
       assertPreProbeOrder(pub.order, 1)
     })

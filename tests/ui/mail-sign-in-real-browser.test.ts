@@ -3,8 +3,9 @@
  * egress proxy on a loopback app. What the driver refuses, and the gate alone: `tests/persona-mail-link.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { before, test } from 'node:test'
+import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
+import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { signInAt } from '../helpers/form-login-driver.ts'
 import { mailSignInApp } from '../helpers/mail-sign-in-app.ts'
 
@@ -38,4 +39,88 @@ test('a mailed link that leaves the lab is never opened', async t => {
   assert.ok(result instanceof Error)
   assert.match(result.message, /no lab origin/)
   assert.deepEqual(app.used, [])
+})
+
+const CONFIRM = (token: string, { more = '', to = '/confirm', method = 'post' } = {}) =>
+  `<form method="${method}" action="${to}"><input type="hidden" name="token" value="${token}">${more}
+    <button>Weiter</button></form>`
+const BY_SCRIPT = `<button id="go">Weiter</button><script>
+  document.getElementById('go').onclick = async () => {
+    await fetch('/confirm', { method: 'POST', body: new URLSearchParams(location.search) })
+    location.href = '/home'
+  }</script>`
+
+/** One sign-in with a page behind the link; whatever comes of it, the link is opened once and its token never shown. */
+async function behindLink(t: TestContext, page: (token: string) => string) {
+  const app = await mailSignInApp(t, 'link', undefined, undefined, page)
+  const ended = await signInAt(app.origin, { mail: app.mail() })
+  assert.deepEqual(app.opened, app.issued, 'the link is opened once')
+  return { app, ended }
+}
+
+describe('the page behind a mailed link', { concurrency: 3 }, () => {
+  for (const [how, page, write] of [
+    ['a form', (token: string) => CONFIRM(token), ['POST /confirm']],
+    ['a form that only reads', (token: string) => CONFIRM(token, { method: 'get' }), []],
+    ['a script', () => BY_SCRIPT, ['POST /confirm']],
+    [
+      'a form, and gives every visitor a cookie',
+      (token: string) => `<script>document.cookie = 'visitor=1'</script>${CONFIRM(token)}`,
+      ['POST /confirm'],
+    ],
+  ] as const)
+    test(`signs in by the one press of its one button: ${how}`, async t => {
+      const { app, ended } = await behindLink(t, page)
+      assert.ok(!(ended instanceof Error), String(ended))
+      assert.match(ended.value, /sid=mail_session_/)
+      assert.deepEqual(app.used, app.issued)
+      assert.deepEqual(app.writes, ['POST /request', ...write])
+      assert.deepEqual(app.landed, ['landing=refused'], 'the signed-in page writes nothing')
+    })
+
+  test('is not pressed when it signed in by itself', async t => {
+    const { app, ended } = await behindLink(
+      t,
+      () => `<script>document.cookie = 'sid=mail_session_by_itself'</script>
+        <form method="post" action="/logout"><button>Weiter</button></form>`,
+    )
+    assert.ok(!(ended instanceof Error), String(ended))
+    assert.match(ended.value, /sid=mail_session_by_itself/)
+    assert.deepEqual(app.writes, ['POST /request'])
+  })
+
+  const away = 'http://127.0.0.1:9'
+  for (const [what, page, says] of [
+    [
+      'a field',
+      (token: string) => CONFIRM(token, { more: '<input name="nick">' }),
+      /\/verify shows a form with the field "nick" and the button "Weiter"/,
+    ],
+    [
+      'two forms',
+      (token: string) => CONFIRM(token) + CONFIRM(token).replace('Weiter', 'Abmelden'),
+      /shows a form with the button "Weiter".*; a form with the button "Abmelden"/,
+    ],
+    [
+      'a button that leads to another origin',
+      (token: string) => CONFIRM(token, { to: `${away}/confirm` }),
+      /shows a form with the button "Weiter" \(sent to http:\/\/127\.0\.0\.1:9\)/,
+    ],
+  ] as const)
+    test(`is left alone and told when it shows ${what}`, async t => {
+      const { app, ended } = await behindLink(t, page)
+      assert.ok(ended instanceof PersonaAuthError, String(ended))
+      assert.match(ended.message, says)
+      assert.match(ended.message, /so it pressed nothing/)
+      assert.ok(!ended.message.includes(app.issued[0]!), ended.message)
+      assert.deepEqual(app.writes, ['POST /request'])
+      assert.deepEqual(app.used, [])
+    })
+
+  test('is pressed once, and a button that does nothing is no sign-in', async t => {
+    const { app, ended } = await behindLink(t, () => '<button>Weiter</button>')
+    assert.ok(ended instanceof PersonaAuthError, String(ended))
+    assert.match(ended.message, /pressed the one button of its page, "Weiter", but the app did not/)
+    assert.deepEqual(app.writes, ['POST /request'])
+  })
 })

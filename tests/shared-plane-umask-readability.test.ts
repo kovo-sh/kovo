@@ -39,6 +39,7 @@ import {
   publishRepoTree,
 } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 function walk(root: string): { dirs: string[]; files: string[] } {
   const dirs: string[] = []
@@ -82,6 +83,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       rolePairs: () => [],
       bump: () => {},
     }).seedSharedPlane(shared, new AbortController().signal)
+    await codeGraphSettled(shared)
     writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // a topology reseed overwrites in place
     // The captured and role-denial ObservedSurfaceLine arms (wire template, projected template, role denial) in one publish.
     const observedAt = publishObservedSurface(plane, [

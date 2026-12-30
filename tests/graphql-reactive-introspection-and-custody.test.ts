@@ -10,8 +10,10 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createGraphqlIntrospectionProbe } from '../src/server/engine/coding-swarm/graphql-introspection-probe.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
@@ -101,6 +103,8 @@ async function run(
       return reply(introspection(req.headers))
     }
     others.push(req.headers)
+    // A bare read of the path is refused as the schema is: what a question about its credentials would be answered.
+    if (req.method === 'GET' && search === '') return reply(introspection(req.headers))
     if (pathname === '/page') return reply({ body: '<p>app</p>' })
     if (pathname === '/rest') return reply({ body: { ok: true, data: { viewer: 1 } } })
     if (text.includes('emptyProjectTrash')) {
@@ -190,6 +194,8 @@ async function run(
       rt,
       adapter,
       adapterOf,
+      rounds,
+      counts,
       introspected,
       others,
       ask,
@@ -395,6 +401,53 @@ describe('CE-3: a refusal is followed by one send as the persona, on a session o
     assert.match(r.others.at(-1)!.cookie ?? '', /theme=dark/, 'and its answer changed nothing')
   })
 
+  it('CE-3b: a login with cookies and its own token is refused once, asked nothing, and keeps its jar', async t => {
+    let rotations = 0
+    const r = await run(t, () => ({
+      ...{ status: 401, body: {} },
+      headers: { 'set-cookie': `theme=rotated-${(rotations += 1)}; Path=/` },
+    }))
+    // The cell declares static credentials only: its run holds alice as a sign-in that yielded both of these.
+    const alice = r.rt.cell.seam.swarmRuntime!.personas!.get('alice') as ResolvedPersona
+    const token = 'Bearer tok-alice-session-51c9'
+    Object.assign(alice, {
+      authKind: 'login',
+      session: {
+        ...{ headerType: 'cookie', value: `sid=${ALICE}`, adapterUsed: 'json' },
+        bundle: {
+          headers: { Authorization: token },
+          cookies: [{ name: 'sid', value: ALICE, domain: '127.0.0.1', path: '/' }],
+        },
+      },
+    } satisfies Partial<ResolvedPersona>)
+    const { broker } = r.rt.cell.seam.v9ProveRoundBroker!
+    const jars = () => brokerRunStateCounts(broker as RequestBroker, r.rt.runId).sessionJars
+    const visit = (path: string) =>
+      r.rt.broker.send('alice', {
+        ...{ method: 'GET', url: `${r.origin}${path}?query=%7Bviewer%7D`, caller: rootCaller() },
+        round: { kind: 'no_round', reason: 'test' },
+      })
+    await visit('/themed')
+    const before = jars()
+    assert.ok(before > 0, 'the account holds a jar')
+    await r.rounds.settleIntrospection()
+    assert.deepEqual(r.outcomes(), ['auth_refused=1'])
+    const own = { cookie: `sid=${ALICE}; theme=dark`, authorization: token }
+    const sentOf = ({ cookie, authorization }: IncomingHttpHeaders) => ({
+      cookie: cookie?.split('; ').sort().join('; '),
+      authorization,
+    })
+    assert.deepEqual(
+      r.introspected.map(sentOf),
+      [{ cookie: undefined, authorization: undefined }, own],
+      'one signed-out send, one as the persona, no retry',
+    )
+    assert.equal(r.others.length, 1, 'no read asked which credentials the path takes')
+    assert.equal(jars(), before, 'the copy is given back')
+    await visit('/graphql')
+    assert.deepEqual(sentOf(r.others.at(-1)!), own, 'the shared jar took none of the rotations')
+  })
+
   it('a persona with a bearer token and no cookie jar', async t => {
     const personas = {
       alice: { headers: { authorization: 'Bearer tok-alice-51c9' }, tenant: 't1', role: 'owner' },
@@ -409,6 +462,33 @@ describe('CE-3: a refusal is followed by one send as the persona, on a session o
     const r = await run(t, signedInOnly({ status: 401, body: {} }))
     await r.explore(r.ask('/graphql', '{ viewer { id } }', "kovo.user('anonymous')"))
     assert.deepEqual([r.outcomes(), r.introspected.length], [['auth_refused=1'], 1])
+  })
+})
+
+describe("the run's end asks what no later round did", () => {
+  it('a path noted after the last round is asked', async t => {
+    const r = await run(t, () => ({ body: SCHEMA }))
+    r.adapter.introspection.observe(requireCanonicalOrigin(r.origin), '/graphql', 'alice')
+    await r.rounds.settleIntrospection()
+    assert.deepEqual([r.introspected.length, r.outcomes()], [1, ['folded=1']])
+    assert.ok(r.ops().includes(TRASH))
+  })
+
+  it('a failed send is counted and never thrown', async t => {
+    const r = await run(t, () => ({ body: SCHEMA }))
+    r.adapter.bindIntrospection(
+      createGraphqlIntrospectionProbe({
+        binding: r.rt.hostPassiveIntrospect,
+        fold: () => {
+          throw new Error('ENOSPC')
+        },
+        counter: () => {},
+      }),
+    )
+    r.adapter.introspection.observe(requireCanonicalOrigin(r.origin), '/graphql', 'alice')
+    await r.rounds.settleIntrospection()
+    assert.equal(r.introspected.length, 1)
+    assert.equal(r.counts.get('prove.projection_failed.graphql_introspection'), 1)
   })
 })
 

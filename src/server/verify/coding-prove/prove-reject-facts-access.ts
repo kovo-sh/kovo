@@ -17,8 +17,8 @@ export interface RolePremisePeerPivot {
 }
 
 /**
- * Typed host facts of an open role policy (`effect_policy_open`, or `missing_role_restriction_premise` when the target did
- * not serve the probe), the same values its hint prints: the probe method, the host-ledger denial witness count, the
+ * Typed host facts of an open role policy (`effect_policy_open`, or `rbac_probe_not_served` when the target did not
+ * serve the probe), the same values its hint prints: the probe method, the host-ledger denial witness count, the
  * write-side denial witnesses (count + deduplicated `METHOD <path template>` routes), the peer pivot, and the probe's own
  * path template + persona.
  */

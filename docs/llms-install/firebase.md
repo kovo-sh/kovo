@@ -90,7 +90,7 @@ stays untested.
 - The app stays as it is and calls `firestore.googleapis.com`. **Never set `FIRESTORE_EMULATOR_HOST`** with this block: with it Google's
   library sends the word `owner` in place of a token. Kovo refuses to boot such a lab.
 - The first boot downloads the emulator from Google (140 MB) and a Java image (110 MB), once for all labs. `kovo uninstall --purge` removes
-  that file again, unless a lab still uses it.
+  that file again, unless another Kovo or a container there uses it.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
 - `kovo lab logs kovo-firestore --json` shows every call and its answer, without tokens or documents.

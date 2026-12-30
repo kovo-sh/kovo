@@ -6,7 +6,8 @@
  *   - explore (`kovo-run`, script on a heredoc / `stdin`): one zero-custody round (`rt.kernel.runExploreScript`) that
  *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
  *     length, host-scrubbed preview, and — when the host archived it — the container path, content type, size and
- *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
+ *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), what an
+ *     armed host sensor saw before `afterEach` (`kovo-run-explore-sensors.ts`: an observation, never a verdict), buffered
  *     `console.*` lines, host notes (the host's run-wide route-ledger differentials and round facts ride
  *     here: `kovo-run-diff.ts`), and the return value;
  *   - prove (a `kovo.probe(...)` script, or `kovo-run --oracle <o> [--mode m] [--from r<N>]`): two fresh isolated

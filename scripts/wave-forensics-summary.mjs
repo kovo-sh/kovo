@@ -12,14 +12,19 @@
  * keys, computed inside SQLite — raw HTTP bodies, header columns, `body_preview`, event `message`, finding JSON
  * blobs, kernel `snapshot_json`, and transcript message content are never loaded into this process. Every emitted
  * string is additionally code-shape filtered (`codeOrNull`) so target data cannot leak through a summary key.
- * All databases are opened `readOnly: true`; no external dependencies.
+ * All databases are opened `readOnly: true` (never `immutable`, which would skip the `-wal`) and read in one
+ * transaction, so a live run's summary is one consistent snapshot; no external dependencies.
  */
 import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { proveAttritionOf, renderAttrition } from './lib/prove-attrition-census.mts'
 
-/** Columns that must never appear in any query this script issues (asserted by the unit test). */
+/**
+ * Columns that must never appear in any query this script issues (asserted by the unit test). The one exception is
+ * `SNAPSHOT_PROBE_SQL` of the attrition census: SQLite groups by a snapshot's probe id and returns only counts.
+ */
 export const FORBIDDEN_COLUMNS = Object.freeze([
   'body_preview',
   'req_headers',
@@ -115,6 +120,7 @@ function stringList(rawJson) {
 /** Read-only SQLite handle that records every SQL statement (privacy audit hook for tests / `--trace-sql`). */
 function openReadOnly(path, onSql) {
   const db = new DatabaseSync(path, { readOnly: true })
+  db.exec('BEGIN') // every read below sees the same WAL snapshot; closing the handle ends it
   const tables = new Set(
     db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -505,6 +511,7 @@ function summarizeRun(db, runId, app, dataDir, rejectedLimit) {
     kernelSnapshots,
     hostPremisesAttested,
     topRejectedAttempts,
+    attrition: proveAttritionOf(db, runId),
     runAborted: drops.stopped,
     unitsDropped: drops.dropped,
     schemaGaps,
@@ -668,6 +675,7 @@ export function renderMarkdown(summaries) {
           `| ${[t.oracle, t.vulnClass, t.failedStage, t.reasonCode, t.count].map(cell).join(' | ')} |`,
         )
     }
+    lines.push(...renderAttrition(s.attrition))
   }
   return lines.join('\n') + '\n'
 }

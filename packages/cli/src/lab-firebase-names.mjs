@@ -11,3 +11,5 @@ export const FIRESTORE_SERVICE = 'kovo-firestore'
 export const FIRESTORE_EMULATOR_SERVICE = 'kovo-firestore-emulator'
 /** The volume with the emulator's file, one for all labs. */
 export const FIRESTORE_EMULATOR_VOLUME = 'kovo-firestore-emulator'
+/** On a volume that all labs of an engine share: it names no lab, and only this label tells an uninstall what it is. */
+export const SHARED_LABEL = 'dev.kovo.shared'

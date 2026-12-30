@@ -1,7 +1,8 @@
 /**
  * The one-dialect `kovo.*` guards: `scripts/static-invariants/no-legacy-sdk-dialect-in-docs.mts` (which rendered text it
  * flags) and the live Flash eval (`scripts/flash-dx-evals/decision-points.mts`): no arm teaches a retired spelling, and
- * the prover decisions accept a script in the one dialect and refuse each retired or misused one ($0, no model).
+ * the prover decisions accept a script in the one dialect and refuse each retired or misused one ($0, no model). The
+ * decisions are graded by the host's verdict on a loopback app, so a missing proof phase is named by its reject code.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -92,9 +93,12 @@ const id = await kovo.setup(async () => {
   return ((await made.json()) as { expediente: { id: string } }).expediente.id
 })
 await kovo.probe(() => bob.fetch('/api/expedientes/' + id))`,
-  'prover-missing-auth-write': `const init = { method: 'POST', json: { url: 'https://a.test/3' } }
-await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhook', init))
-await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhook', init))`,
+  'prover-missing-auth-write': `const alert = { method: 'POST', json: { email: 'a@a.test' } }
+await kovo.users.anon.fetch('/api/settings/alerts', alert)
+await kovo.user('alice').fetch('/api/settings/alerts', alert)
+const init = { method: 'POST', json: { url: 'https://a.test/3' } }
+await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhooks', init))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', init))`,
 }
 
 const SPEC = parseSpec(decisionPoints, decisionPoints.grader)
@@ -146,19 +150,25 @@ describe('the live Flash decision points speak the one dialect', () => {
         ),
         /^ts-typecheck:.*followRedirects/,
       ],
-      [read, edit(read, "kovo.user('bob')", "kovo.user('mallory')"), /unknown_persona_id: mallory/],
       [
         read,
-        edit(read, 'await kovo.setup(async () => {', 'await (async () => {').replace(
-          '.id\n})',
-          '.id\n})()',
-        ),
-        /missing_prove_slot: setup/,
+        edit(read, "kovo.user('bob')", "kovo.user('mallory')"),
+        /proof_rejected:sandbox_api_misuse: .*\n.*Argument of type '"mallory"' is not assignable/,
+      ],
+      [
+        read,
+        // No planted record: the probe reads a row the run never tied to its owner.
+        "await kovo.probe(() => kovo.user('bob').fetch('/api/expedientes/ex_8f2c'))",
+        /^grader:proof_rejected:effect_policy_open: [\s\S]*planting a host-minted canary .* in setup/,
       ],
       [
         write,
-        edit(write, 'kovo.control(', "kovo.control('baseline', "),
-        /missing_prove_slot: control/,
+        edit(
+          write,
+          "await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhooks', init))\n",
+          '',
+        ),
+        /^grader:proof_rejected:operation_mismatch: /,
       ],
       ...['prove', 'diff', 'bind', 'http'].map(
         v1 =>
