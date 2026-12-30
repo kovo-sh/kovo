@@ -6,8 +6,9 @@
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-principal_a exchange inside the B..R window and no principal_b / third-party
  * consent anywhere targeting principal_a or T's operation.
- * A state-changing R confirms only as a clean 2xx after an explicit `403` B, with every request header repeated across B / R and
- * N / T (a write is refused for its anti-forgery header alone). A redirected R never confirms: a rejected form answers the same.
+ * A state-changing R confirms only as a clean 2xx (JSON or empty) after an explicit `403` B, with every request header repeated
+ * across B / R and N / T and no masked request value (a write is refused for its anti-forgery token alone). A redirect or a
+ * page never confirms: a rejected form answers the same.
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
@@ -483,6 +484,16 @@ function fieldValues(sr: SealedReq, raw: FactExchange): { vals: Set<string>; tru
   }
   return { vals, truncated: wire.truncated || body === null }
 }
+/** A path segment, query value or body field of `sr` is masked, or its body cannot be read whole (fail closed). */
+function hidesValue(sr: SealedReq): boolean {
+  const { ex, body } = sr
+  const { vals, truncated } = fieldValues(sr, ex)
+  if (body === null || truncated) return true
+  // A body no decoder reads has no fields: its whole text is the one value.
+  const wire = { body: body.text || null, json: body.json, headers: ex.requestHeaders }
+  const whole = extractWireLeafSet(wire).kind === 'opaque' ? [body.text] : []
+  return [...pathOnly(ex).split('/'), ...vals, ...whole].some(isMaskedWireValue)
+}
 /** `c` occurs in `s` as a whole token (no adjacent word / `-` character). */
 function bounded(s: string, c: string): boolean {
   const sep = /[^\w-]/g
@@ -669,13 +680,16 @@ export function evaluateAuthStateMachineOracle(
   )
     return reject(
       'readback_persistence_unwitnessed',
-      'a redirected write is answered like a rejected form: use a readback that is a read, or a write answered 2xx',
+      'a redirect or a page also answers a rejected form: use a readback that is a read, or a write answered 2xx JSON',
       ctx,
     )
   if (readback.kind === 'gap') return reject(readback.code, readback.reason, ctx)
   const isWriteReadback = readback.kind !== 'read'
   if (isWriteReadback && !nonCredHeadersMatch(b, r))
     return reject('readback_shape_mismatch', 'a write readback must repeat every header', ctx)
+  // A stale and a fresh anti-forgery token redact to the same text: a hidden path, query or body value equals nothing.
+  if (isWriteReadback && [bq, nq, tq, rq].some(hidesValue))
+    return reject('readback_shape_mismatch', 'a write round hides a request value', ctx)
 
   // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
   // paired control (same op, without it) failed.

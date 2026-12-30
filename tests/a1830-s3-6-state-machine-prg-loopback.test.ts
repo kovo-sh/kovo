@@ -163,18 +163,23 @@ interface PinnedCase {
   readonly id: string
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy?: string }
   readonly claim: AuthStateMachineClaim
-  readonly mintedCanaries: readonly MintedCanaryInput[]
+  readonly mintedCanaries?: readonly MintedCanaryInput[]
   readonly exchanges: readonly RawFactExchangeInput[]
 }
-const pinned = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/r305-a1830-k2-state-machine-prg.json', import.meta.url),
-    'utf8',
-  ),
-) as { readonly authStateMachine: { readonly cases: readonly PinnedCase[] } }
-for (const c of pinned.authStateMachine.cases)
-  test(`corpus pin: ${c.id}`, () => {
-    const { exchanges, mintedCanaries, claim } = c
+const casesOf = (id: string): readonly PinnedCase[] =>
+  (
+    JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+      readonly authStateMachine: { readonly cases: readonly PinnedCase[] }
+    }
+  ).authStateMachine.cases
+const PINNED = [
+  'r305-a1830-k2-state-machine-prg',
+  'r305-a1830-k2-write-readback-hidden-token-fp',
+  'r305-a1830-k2-write-readback-hidden-token-tp',
+].flatMap(id => casesOf(id).map(c => ({ ...c, name: `${id}/${c.id}` })))
+for (const c of PINNED)
+  test(`corpus pin: ${c.name}`, () => {
+    const { exchanges, mintedCanaries = [], claim } = c
     const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries })
     const verdict = evaluateAuthStateMachineOracle({ graph, claim })
     assert.equal(

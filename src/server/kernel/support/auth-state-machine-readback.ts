@@ -1,7 +1,8 @@
 /**
  * What the readback R of `auth_state_machine` proves (pure, fail closed). A read that is now a clean `2xx` proves access by
  * itself. A state-changing R needs a baseline refused with an explicit `403` (a `400` / `422` is workflow state, a `401` a
- * missing session), then either a clean, completed `2xx`, or a Post-Redirect-Get `302` / `303` plus a persistence witness
+ * missing session), then either a clean, completed `2xx` with a JSON or empty body (a page may be the rejected form shown
+ * again), or a Post-Redirect-Get `302` / `303` plus a persistence witness
  * `verify`: a rejected form is redirected back exactly like an accepted one. The witness follows a host-minted canary only
  * B and R sent, in one of two shapes:
  *   - `stored_canary`: a `200` read by the same principal shows the canary its own request never carries. The same read
@@ -106,7 +107,13 @@ export function readbackCapabilityOf(
       'readback_not_read',
       'readback is not a read, and its baseline was not refused with 403',
     )
-  if (isCleanOk(r) && writeAccepted(r).kind === 'acknowledged') return { kind: 'mutating_2xx', r }
+  if (isCleanOk(r) && writeAccepted(r).kind === 'acknowledged')
+    return r.responseJson !== undefined || v.responseText(r) === ''
+      ? { kind: 'mutating_2xx', r }
+      : gap(
+          'readback_persistence_unwitnessed',
+          'a page or text answered 2xx may be the rejected form shown again',
+        )
   if (!exchangeIsPostRedirectGet(r) || r.hasTypedDenialError || r.isMasked || r.isJobStub)
     return gap('readback_not_ok', 'readback neither a clean 2xx nor a same-origin 302 / 303')
   if (verify === undefined || !isPersisted(v, graph, { ...arms, verify }, compare))
