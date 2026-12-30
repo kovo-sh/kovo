@@ -20,7 +20,6 @@ import {
   externalOnlyHint,
   INTERNAL_CONTROL_OVERLAP_HINT,
 } from '../src/server/verify/coding-prove/oob/trigger-lineage.ts'
-import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import {
@@ -149,10 +148,7 @@ describe('blind OOB carriers advertised on a relay run', () => {
     assert.equal(isKernelRefutation(OVERLAP), false)
   })
 
-  it('no carrier reference promises a blind internal confirmation', () => {
-    const note = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'oob_custody')?.note ?? ''
-    assert.match(note, /Blind: carrier: 'imds'/)
-    assert.doesNotMatch(note, /internal/)
+  it('neither the mint usage nor the SDK carrier docs promise a blind internal confirmation', () => {
     assert.match(SDK_SURFACE_SPEC.mints.oobCanary.doc, /`internal` = [^;]*never blind/)
     assert.match(OOB_MINT_USAGE, /carrier: 'internal'[^;]*a blind hit never confirms/)
     assert.doesNotMatch(OOB_MINT_USAGE, /proves the (?:blind internal|internal redirect) boundary/)

@@ -18,9 +18,9 @@ export const spec: RouteRow = {
   note:
     "Required: a bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN `control` exchange " +
     "on the probe's route + slot. Create -> trigger flows: the SAME create -> id -> trigger (`afterRead`) " +
-    "per arm, control first; never resend a canary. Blind: carrier: 'imds'. " +
-    'blind_oob = any other server-side lookup (command, template, naming). A bare ' +
-    'webhook fetch is by design: bind a readback or the imds carrier, or prove egress_exfil.',
+    "per arm, control first; never resend a canary. Blind: carrier: 'imds' | " +
+    "'internal'. blind_oob = any other server-side lookup (command, template, naming). A bare " +
+    'webhook fetch is by design: bind a readback or internal carrier, or prove egress_exfil.',
   modes: [
     {
       spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',
