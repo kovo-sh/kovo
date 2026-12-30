@@ -78,7 +78,13 @@ export async function labComputer(t, make) {
       ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://always:3000' },
       ...{ hostPorts: [], database: { kind: 'none' } },
       restore: {
-        ...{ args: ['-p', project], override: '{}', service: 'always', network: 'n', alias: 'a' },
+        ...{
+          args: ['-p', project],
+          override: '{"services":{}}',
+          service: 'always',
+          network: 'n',
+          alias: 'a',
+        },
         ...{ root: repo, composeFile: LAB_COMPOSE_FILE },
       },
     })
