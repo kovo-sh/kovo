@@ -19,7 +19,7 @@ export type UsersMember =
   | 'disposableUser'
 
 /** A persona id spelled like a member never replaces it. */
-const USERS_MEMBERS: Readonly<Record<UsersMember, true>> = {
+const USERS_MEMBERS = {
   owner: true,
   outsider: true,
   peer: true,
@@ -28,7 +28,7 @@ const USERS_MEMBERS: Readonly<Record<UsersMember, true>> = {
   all: true,
   disposable: true,
   disposableUser: true,
-}
+} as const satisfies Record<UsersMember, true>
 
 /**
  * Whether `kovo.users.<id>` reads the persona `id`: not when the name is a map member, one an object or array has (its
