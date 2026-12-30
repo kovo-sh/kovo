@@ -42,7 +42,12 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
-import { leadRouteFor, withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
+import {
+  confirmedRouteOf,
+  leadRouteFor,
+  withoutPageFilters,
+  type DeclaredVariants,
+} from './lead-page-filter.ts'
 import { wireRefutationOf, type LeadWireRow } from './lead-wire-answer.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
@@ -275,6 +280,11 @@ export class BoardLeadLifecycle {
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
   private operationNamedBy(at: LeadRoute): LeadRoute {
     return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, this.declared) }
+  }
+
+  /** The operation a confirmed proof is boarded under (`confirmedRouteOf`). */
+  confirmedRoute(operation: CanonicalOperationKey): CanonicalOperationKey {
+    return confirmedRouteOf(operation, this.declared)
   }
 
   /** Whether a confirmation settles `lead`; one of another handler of its page script never does (`leadRouteFor`). */

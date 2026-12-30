@@ -52,6 +52,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -112,6 +113,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(cfg.budgetUsd, 0),
     elapsedSec: () => 0,
     counter: () => undefined,
   }
@@ -291,6 +293,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

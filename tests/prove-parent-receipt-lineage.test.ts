@@ -79,7 +79,13 @@ function escalationPort() {
     bump: name => counters.set(name, (counters.get(name) ?? 0) + 1),
     roleDenials: () => [],
     operations: () => [],
-    runway: () => ({ spendUsd: 0, budgetUsd: null, elapsedSec: 0, remainingSec: null }),
+    runway: () => ({
+      spendUsd: 0,
+      budgetUsd: null,
+      leftUsd: null,
+      elapsedSec: 0,
+      remainingSec: null,
+    }),
     responseBodyOf: () => null,
   })
   const kernel = port.observeKernel({

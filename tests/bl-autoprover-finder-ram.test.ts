@@ -30,6 +30,7 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
 const NOW = 1_000_000
@@ -103,6 +104,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(50, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }

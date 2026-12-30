@@ -37,7 +37,7 @@ import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-
 import {
   isTransientOriginOpen,
   sendThroughOriginRecovery,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 import type { OriginRecoveryOutcome } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import {
   OriginQuiesceBarrierRegistry,

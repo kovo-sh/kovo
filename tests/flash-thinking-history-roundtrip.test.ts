@@ -109,6 +109,7 @@ function workerRuntime(): MinimalSwarmRuntime {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 0,
     },
   }

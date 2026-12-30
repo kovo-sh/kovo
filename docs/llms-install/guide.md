@@ -214,6 +214,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    `model_credit_below_cap`, the user's OpenRouter balance is below that cap: the scan still starts and stops when
    credit runs out. Tell the user its text in your reply (it names the credits link and the exact lower-cap command),
    and let them choose: add credit, or run the scan with the lower cap.
+   How small a budget may be depends on the model's prices: it must pay for the first calls and for judging what they
+   find. `budget_too_small` in `warnings[]` says about how much that is. The scan starts all the same; tell the user.
 3. Set up the test accounts: **read** `kovo guide test-accounts`
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,

@@ -14,6 +14,7 @@ import type {
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
+import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -187,7 +188,7 @@ export interface ForbiddenShare {
 
 /** Raw facts of one `[host progress]` footer (read live by the Root orchestrator every turn). */
 export interface RootFooterFacts {
-  readonly budgetUsd: number
+  readonly money: MainPartMoney
   readonly spendUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
@@ -224,12 +225,12 @@ export interface RootFooterFacts {
   readonly routeCoverageFile: string | null
 }
 
-/** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
+/** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline); the percentage is of the whole budget. */
 function renderRunway(f: RootFooterFacts): string {
   const time = f.secondsLeft === null ? 'none' : `${f.secondsLeft}s`
-  if (!(f.budgetUsd > 0) || !Number.isFinite(f.budgetUsd)) return `left=unbounded / ${time}`
-  const left = Math.max(0, f.budgetUsd - f.spendUsd)
-  return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
+  if (f.money.kind === 'unlimited') return `left=unbounded / ${time}`
+  const { leftUsd, budgetUsd } = f.money
+  return `left=$${leftUsd.toFixed(2)} (${Math.round((leftUsd / budgetUsd) * 100)}%) / ${time}`
 }
 
 /** `route_ledger=<discovered>d/<wire_sent>s`, never elided: `0d/0s` (nothing known yet) is not a covered surface. */

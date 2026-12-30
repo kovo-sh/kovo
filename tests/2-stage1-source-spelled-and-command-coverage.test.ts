@@ -147,13 +147,17 @@ describe('unsent_mutating_ops order', () => {
 describe('REST action queries', () => {
   const [APPROVE, REJECT] = ['approve', 'reject'].map(c => `POST /orders/:id?command=${c}`)
 
-  it('declarableQueryOf reads literal command / action values of a write, nothing else', () => {
+  it('declarableQueryOf reads every literal pair of a query, whatever its name or method', () => {
     const read = (method: string, path: string) => declarableQueryOf(method, new URL(path, A))
-    assert.equal(read('POST', '/orders/7?page=2&command=approve&sort=asc'), '?command=approve')
+    assert.equal(
+      read('POST', '/orders/7?page=2&command=approve&sort=asc'),
+      '?command=approve&sort=asc',
+    )
     assert.equal(read('patch', '/orders/7?action=archive'), '?action=archive')
+    assert.equal(read('GET', '/orders/7?action=archive'), '?action=archive')
+    assert.equal(read('POST', '/orders/7?page=2&tab=all&mode=upload'), '?mode=upload&tab=all')
     for (const [method, path] of [
-      ['POST', '/orders/7?page=2&sort=asc&filter=open&tab=all'],
-      ['GET', '/orders/7?action=archive'],
+      ['POST', '/orders/7?page=2&limit=50'],
       ['POST', '/orders/7?command=550e8400-e29b-41d4-a716-446655440000'],
       ['POST', '/orders/7?command=42'],
       ['POST', '/orders/7?command={cmd}'],
@@ -185,12 +189,22 @@ describe('REST action queries', () => {
 
   it('pagination, sort and undeclared actions collapse onto the bare operation', t => {
     const h = harness(t)
-    h.register('POST /orders/:id?page=2&sort=asc', 'POST /orders/:id?sort=desc')
+    h.register('POST /orders/:id?page=2')
     for (const q of ['', '?page=2&sort=asc', '?page=3', '?command=made-up', '?action=zz'])
       h.send(`POST /orders/7${q}`)
     assert.deepEqual(h.ops(), ['POST /orders/:id sent'])
     h.judge('POST /orders/7?command=made-up')
     assert.deepEqual(h.openSource(), [])
+  })
+
+  it('a pair source declares is its own operation, whatever its name', t => {
+    const h = harness(t)
+    h.register('POST /orders/:id?page=2&sort=asc', 'POST /orders/:id?sort=desc')
+    h.send('POST /orders/7?page=3&sort=asc')
+    assert.deepEqual(h.ops(), [
+      'POST /orders/:id?sort=asc sent',
+      'POST /orders/:id?sort=desc unsent',
+    ])
   })
 
   it('a declared command keeps its row under the mount the app serves it at', t => {

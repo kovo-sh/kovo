@@ -248,7 +248,7 @@ const BOARD_VISIBILITY_LINE =
   'the Root only.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
-const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
+export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
     'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
       'read source, explore the live target with kovo-run and prove each differential with a kovo.probe script.',

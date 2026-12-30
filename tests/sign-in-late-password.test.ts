@@ -1,7 +1,6 @@
 /**
- * Real Chromium: a password step that comes a moment after the address. While the page may still show it, Kovo waits for it
- * within the time of the step: the field is there and slides in, or the address form left and nothing took its place yet. A
- * page that went on to something else never asks, and that is said as soon as it is known.
+ * Real Chromium: a password step that comes a moment after the address. Kovo waits for it within the time of the step, whatever
+ * the page shows meanwhile: one that is only loading cannot be told from one that went on without a password.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -98,6 +97,16 @@ describe('a password step that comes late', { concurrency: 4 }, () => {
       })
   }
 
+  test('is drawn by a timer while the page says that it is loading', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const loading = `leave(); app.append('Loading'); after(2_000, ask)`
+    for (const body of [
+      page('off', `after(${LEAVES_MS}, () => { ${loading} })`),
+      page('on', `onPress(() => { ${loading} })`),
+    ])
+      assertSignedIn(await signIn(t, body))
+  })
+
   test('is loaded while the page says that it is loading', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const run = `after(${LEAVES_MS}, () => { leave(); app.append('One moment'); fetch('/step').then(ask) })`
@@ -168,16 +177,19 @@ describe('a password step that comes late', { concurrency: 4 }, () => {
     const welcome = `after(${LEAVES_MS}, () => { leave(); app.append('Welcome') })`
     const went = await signIn(t, page('off', welcome))
     assertNeverAsked(went)
-    assert.ok(
-      went.tookMs < LIMIT_MS,
-      `it is known before the step's time is over: ${went.tookMs} ms`,
-    )
+    assert.ok(went.tookMs < 2 * LIMIT_MS, `the step's time passes once: ${went.tookMs} ms`)
     const elsewhere = `after(${LEAVES_MS}, () => { location.href = '/welcome' })`
     const left = await signIn(t, page('off', elsewhere), {
       'GET /welcome': { headers: VISITOR, body: '<h1>Welcome</h1>' },
     })
     assertNeverAsked(left)
-    assert.ok(left.tookMs < LIMIT_MS, `${left.tookMs} ms`)
+    assert.ok(left.tookMs < 2 * LIMIT_MS, `the step's time passes once: ${left.tookMs} ms`)
+  })
+
+  test('never comes in the time of the step: the page is still loading then', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const run = `after(${LEAVES_MS}, () => { leave(); app.append('Loading'); after(${2 * LIMIT_MS}, ask) })`
+    assertNeverAsked(await signIn(t, page('off', run)))
   })
 
   test('never comes: a hidden password field alone is no question for it', async t => {

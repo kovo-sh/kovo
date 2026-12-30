@@ -365,6 +365,7 @@ describe('3. a polluted lead is never argued', () => {
               code: SEALED_GRANT_BEFORE_PROBE,
               events: [`POST ${DOC}/shares -> 201`],
               forkScope: ['unattested_universe'],
+              scope: 'principal_authority',
               causes: { kind: 'exchanges', ids: ['g'] },
             },
           ],

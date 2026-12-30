@@ -12,6 +12,7 @@ import {
 import type { RefusedWriteRow } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost, EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const APPROVE: RefusedWriteRow = { method: 'POST', pathTemplate: '/orders/{id}/approve' }
@@ -44,6 +45,7 @@ function harness(open: {
     refusedWrites: () => open.refused ?? [],
     surfaceTally: () => ({ ...EMPTY_TALLY, unsent: open.unsent ?? 0 }),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 540,
     counter: name => void counters.push(name),
   }

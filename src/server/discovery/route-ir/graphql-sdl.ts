@@ -3,9 +3,10 @@
  * `type Subscription { ... }` -> one logical operation per root field, in document order. Grammar-level only (GraphQL
  * SDL lexical syntax: block strings, strings, `#` comments, balanced braces/parens), zero parser / AST imports and no
  * document size cap. Phase-0 static routes (`providers/phase0/static-routes.ts`), the session static surface and the
- * run plane's `graphql-operations.jsonl` all read through this function.
+ * run plane's `graphql-operations.jsonl` all read through it, by way of the schema each document belongs to
+ * (`graphql-sdl-groups.ts`).
  *
- * Root types follow the GraphQL spec, per document: a `schema { mutation: RootMutation }` definition names them (and
+ * Root types follow the GraphQL spec, per schema: a `schema { mutation: RootMutation }` definition names them (and
  * then only the types it names are roots); without one the default names apply, and `extend schema { ... }` adds to them.
  */
 import { extname } from 'node:path'
@@ -13,7 +14,7 @@ import { extname } from 'node:path'
 export interface GraphqlSdlOperation {
   readonly type: 'Query' | 'Mutation' | 'Subscription'
   readonly field: string
-  /** Declared arguments, the fields of an `input` type the document declares as dotted paths (`input.ownerId`). */
+  /** Declared arguments, the fields of an `input` type the schema declares as dotted paths (`input.ownerId`). */
   readonly args: readonly string[]
   readonly file: string
   readonly line: number
@@ -91,6 +92,15 @@ export interface GraphqlInputField {
   readonly type: string
 }
 
+/** The fields of an `input` type by its name. */
+export type SdlInputLookup = Pick<ReadonlyMap<string, readonly GraphqlInputField[]>, 'get'>
+
+/** What the fields of a document's root types are read in: its own definitions, or those of its whole schema. */
+interface SdlSchema {
+  readonly roots: ReadonlyMap<string, GraphqlSdlOperation['type']>
+  readonly inputs: SdlInputLookup
+}
+
 /** One body field or argument. */
 interface SdlField extends GraphqlInputField {
   readonly line: number
@@ -98,16 +108,27 @@ interface SdlField extends GraphqlInputField {
   args: readonly SdlField[]
 }
 
-/** One `type Name { ... }` / `input Name { ... }` / `schema { ... }` definition (or extension) that has a body, in document order. */
-interface SdlDefinition {
+/** Keywords followed by the name of the type they define. */
+// @syntactic-regex: lexer GraphQL spec §3.4 Types — TypeDefinition keywords, not a semantic wordlist
+const NAMED_KEYWORDS: ReadonlySet<string> = new Set([
+  'type',
+  'interface',
+  'input',
+  'enum',
+  'union',
+  'scalar',
+])
+
+/** One `type Name { ... }` / `schema { ... }` definition (or extension), in document order; a bodiless one has no fields. */
+export interface SdlDefinition {
   readonly keyword: string
   readonly extension: boolean
-  /** The declared `type` / `input` name (`''` for every other keyword). */
+  /** The defined type's name (`''`: a `schema` or `directive`). */
   readonly name: string
   readonly fields: readonly SdlField[]
 }
 
-/** Every definition with a `{ ... }` body. Header directives (`@auth(rules: [{ allow: owner }])`) are skipped balanced. */
+/** Every type definition, and every other one with a `{ ... }` body. Header directives (`@auth(rules: [{ allow: owner }])`) are skipped balanced. */
 function readDefinitions(code: string): SdlDefinition[] {
   const out: SdlDefinition[] = []
   let line = 1
@@ -182,14 +203,18 @@ function readDefinitions(code: string): SdlDefinition[] {
   let extension = false
   let name = ''
   let prev = ''
+  const endBodiless = (): void => {
+    if (name !== '') out.push({ keyword, extension, name, fields: [] })
+  }
   while (i < code.length) {
     const ch = code[i]!
     if (isNameStart(ch)) {
       const word = readName()
       if (prev === '@') {
         // A directive name (`@extend`) is never a keyword or the definition's own name.
-      } else if ((keyword === 'type' || keyword === 'input') && name === '') name = word
+      } else if (NAMED_KEYWORDS.has(keyword) && name === '') name = word
       else if (Object.hasOwn(DEFINITION_KEYWORDS, word)) {
+        endBodiless()
         extension = prev === 'extend'
         keyword = word
         name = ''
@@ -207,11 +232,15 @@ function readDefinitions(code: string): SdlDefinition[] {
       step()
     }
   }
+  endBodiless()
   return out
 }
 
-/** The document's root type name -> operation kind (see the module doc for the `schema` rules). */
-function rootTypesOf(
+export const readSdlDefinitions = (text: string): SdlDefinition[] =>
+  readDefinitions(blankNonCode(text))
+
+/** The root type name -> operation kind (see the module doc for the `schema` rules). */
+export function rootTypesOf(
   definitions: readonly SdlDefinition[],
 ): Map<string, GraphqlSdlOperation['type']> {
   const schemas = definitions.filter(d => d.keyword === 'schema')
@@ -234,8 +263,10 @@ function rootTypesOf(
   return roots
 }
 
-/** The fields of every `input` type the document declares, its extensions included. */
-function inputTypesOf(definitions: readonly SdlDefinition[]): ReadonlyMap<string, SdlField[]> {
+/** The fields of every `input` type the definitions declare, its extensions included. */
+export function inputTypesOf(
+  definitions: readonly SdlDefinition[],
+): ReadonlyMap<string, SdlField[]> {
   const inputs = new Map<string, SdlField[]>()
   for (const { keyword, name, fields } of definitions) {
     if (keyword === 'input') inputs.set(name, [...(inputs.get(name) ?? []), ...fields])
@@ -248,10 +279,7 @@ function inputTypesOf(definitions: readonly SdlDefinition[]): ReadonlyMap<string
  * expanded once per operation and only listed where it recurs, so a filter type that refers to itself or is shared by
  * many relations (`and` / `or` / `not`) stays bounded by the declared types, never by the paths through them.
  */
-export function argPathsOf(
-  args: readonly GraphqlInputField[],
-  inputs: ReadonlyMap<string, readonly GraphqlInputField[]>,
-): string[] {
+export function argPathsOf(args: readonly GraphqlInputField[], inputs: SdlInputLookup): string[] {
   const paths = new Set<string>()
   const expanded = new Set<string>()
   const levels = [{ prefix: '', fields: args }]
@@ -269,11 +297,22 @@ export function argPathsOf(
   return [...paths]
 }
 
-/** `type Query { users: [User] }` / `extend type Mutation { ... }` -> one logical operation per root field. */
-export function parseGraphqlSdlOperations(text: string, file: string): GraphqlSdlOperation[] {
-  const definitions = readDefinitions(blankNonCode(text))
-  const roots = rootTypesOf(definitions)
-  const inputs = inputTypesOf(definitions)
+const schemaOf = (definitions: readonly SdlDefinition[]): SdlSchema => ({
+  roots: rootTypesOf(definitions),
+  inputs: inputTypesOf(definitions),
+})
+
+/**
+ * `type Query { users: [User] }` / `extend type Mutation { ... }` -> one logical operation per root field of the document,
+ * read in `schema` (left out: the document is a whole schema).
+ */
+export function parseGraphqlSdlOperations(
+  text: string,
+  file: string,
+  schema?: SdlSchema,
+): GraphqlSdlOperation[] {
+  const definitions = readSdlDefinitions(text)
+  const { roots, inputs } = schema ?? schemaOf(definitions)
   return definitions.flatMap(d => {
     const type = d.keyword === 'type' ? roots.get(d.name) : undefined
     if (type === undefined) return []

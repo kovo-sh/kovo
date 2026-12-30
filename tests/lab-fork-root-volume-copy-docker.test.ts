@@ -4,6 +4,8 @@
  * changes.
  *
  * Gate and containment: `helpers/lab-fork-real-docker.ts`.
+ *
+ * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

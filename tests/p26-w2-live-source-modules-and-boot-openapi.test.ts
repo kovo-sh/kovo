@@ -93,6 +93,7 @@ async function runToTurn0(order: string[]): Promise<unknown> {
       recordEvent: () => undefined,
       recordCounter: () => undefined,
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
   } as unknown as MinimalSwarmRuntime

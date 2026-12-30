@@ -6,7 +6,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -45,6 +53,8 @@ export interface NodeScript {
   readonly holdFor?: string
   /** Its first test run kills this process. */
   readonly kill?: number
+  /** Printed as it is before its receipt, on stdout and on stderr. */
+  readonly prints?: { readonly stdout?: string; readonly stderr?: string }
 }
 export interface RigRun {
   readonly kind: 'checks' | 'stream' | 'retry'
@@ -66,7 +76,7 @@ console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: '
 `
 
 const TREE_STUB = (runs: string, script: string) => `
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeSync } from 'node:fs'
 const argv = process.argv.slice(2)
 const flag = name => argv[argv.indexOf(name) + 1]
 const node = process.env.KOVO_POOL_NODE
@@ -113,6 +123,10 @@ const verdict = ok
   ? { ok, tsc: 'skipped:shard', ran: files, ...stats }
   : { ok, reason: 'fast-test', detail: 'boom on ' + node, failedFiles, firstError: 'boom on ' + node, ...stats }
 row('end')
+if (me.prints) {
+  writeSync(1, me.prints.stdout ?? '')
+  writeSync(2, me.prints.stderr ?? '')
+}
 console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify(verdict))
 process.exitCode = ok ? 0 : 1
 `
@@ -127,6 +141,8 @@ export function fanoutRig(
   o: {
     readonly probes?: Readonly<Record<string, string | null>>
     readonly loseChecks?: boolean
+    /** Body of the tests-only machine's `ci-busy` (default: no CI job runs); null: it has no such command. */
+    readonly ciBusy?: string | null
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
@@ -172,6 +188,15 @@ export function fanoutRig(
     chmodSync(join(dir, name), 0o755)
     return join(dir, name)
   }
+  if (o.ciBusy !== null) {
+    mkdirSync(join(dir, 'bin'))
+    shim('bin/ci-busy', o.ciBusy ?? 'exit 1')
+  }
+  /** Every ssh / scp call: its arguments, then the names and values of its environment. */
+  const wire = join(dir, 'wire')
+  mkdirSync(wire)
+  const logged = (tool: string) =>
+    `f=$(mktemp '${wire}/${tool}-XXXXXX'); { printf '%s\\n' "$@"; echo '--env--'; env; } > "$f"`
   const past = 'while [ "$1" != -- ]; do shift; done'
   const {
     NODE_TEST_CONTEXT: _c,
@@ -182,6 +207,7 @@ export function fanoutRig(
   const env: NodeJS.ProcessEnv = {
     ...base,
     HOME: dir,
+    PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
     KOVO_STATE_DIR: join(dir, 'state'),
     KOVO_GATE_STATE_DIR: join(dir, 'gate'),
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -195,8 +221,8 @@ export function fanoutRig(
       [MAC]: MAC_PROBE,
       ...o.probes,
     }),
-    KOVO_SSH_BIN: shim('ssh', `${past}; shift 2\nexec sh -c "$*"`),
-    KOVO_SCP_BIN: shim('scp', `${past}; shift\nexec cp "\${1#*:}" "\${2#*:}"`),
+    KOVO_SSH_BIN: shim('ssh', `${logged('ssh')}; ${past}; shift 2\nexec sh -c "$*"`),
+    KOVO_SCP_BIN: shim('scp', `${logged('scp')}; ${past}; shift\nexec cp "\${1#*:}" "\${2#*:}"`),
   }
   const fanout = async (script: Readonly<Record<string, NodeScript>>) => {
     writeFileSync(scriptPath, JSON.stringify(script))
@@ -231,7 +257,16 @@ export function fanoutRig(
       return []
     }
   }
+  const calls = (tool: 'ssh' | 'scp') =>
+    readdirSync(wire)
+      .filter(f => f.startsWith(`${tool}-`))
+      .map(f => {
+        const [args = '', environment = ''] = readFileSync(join(wire, f), 'utf8').split('--env--\n')
+        return { args, environment }
+      })
   return {
+    dir,
+    calls,
     env,
     local,
     fanout,

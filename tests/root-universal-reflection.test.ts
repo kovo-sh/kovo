@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue|stop now|wrap up/
@@ -46,6 +47,7 @@ function orchestrator(f: Facts) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 1.44,
+    mainPartMoney: () => moneyLeft(f.budgetUsd ?? 6, f.spendUsd ?? 1.44),
     elapsedSec: () => 310,
     counter: name => void counters.push(name),
   }

@@ -54,6 +54,7 @@ import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
+import { sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
@@ -580,7 +581,7 @@ export function sealAuthJarTransition(
       )
     }
     if (ceremonyDone < span.sent) continue
-    const priorWire = factLog?.getExchange(ex.exchangeId)?.wireAuthCustody
+    const priorWire = factLog && sealedRoundFactOf(ex, factLog)?.wireAuthCustody
     if (!priorWire) {
       return unattested(
         'wire_auth_custody_unprojected',

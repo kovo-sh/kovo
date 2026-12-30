@@ -5,10 +5,10 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { mayTargetAction } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
-import { publicServeBearingOf, routesOfLabel } from '../coding-prove/prove-oracle-routing.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -23,62 +23,36 @@ import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { settledQuestionOf } from './verdict-facts-shared.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
-import { dominatesOnWire } from './wire-peer-rank.ts'
+import { dominatesOnWire, isRestrictedOnWire } from './wire-peer-rank.ts'
 import { decodedRequestOf, principalOf } from './wire-request.ts'
 
 /** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
 export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 
 /**
- * The capsule makes the default claim of its route (its row's `defaultMode`, never a finer mode the round declared), and
- * that claim rests on whose object it is: a value no caller may read (`publicServe: immaterial`) has no owner to share it.
- */
-function makesDefaultOwnerClaim(snapshot: KernelInputSnapshotV1): boolean {
-  const oracle = kisOracleIdentityOf(snapshot)
-  const { mode } = snapshot.claims
-  return (
-    typeof mode === 'string' &&
-    publicServeBearingOf(oracle) === 'refutes' &&
-    routesOfLabel(oracle).some(route => route.defaultMode === mode)
-  )
-}
-
-/**
  * The capsule claims that its probe was served the data of another owner: the core of a foreign round, or an oracle whose
- * routes pair a caller with an owner of another tenant, or the default claim of a same-tenant route
- * (`makesDefaultOwnerClaim`) whose anchor another handle of the actor's `account` sent. Any other role, scope or field claim is none.
+ * routes pair a caller with an owner of another tenant. A role, scope or field claim is none.
  */
-function claimsForeignRead(snapshot: KernelInputSnapshotV1, account: ReadonlySet<string>): boolean {
+function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || !decodedRequestOf(probe).isReadOperation) return false
-  const core = authzCoreOf(snapshot)
-  if (core?.family === 'authz_effect') return true
+  if (authzCoreOf(snapshot)?.family === 'authz_effect') return true
   const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
-  if (question.kind !== 'access_control') return false
-  if (question.actor === 'cross_tenant') return true
-  const { anchor } = snapshot.claims
-  const owner = snapshot.facts.find(f => f.exchangeId === anchor)?.actorPersona
-  return (
-    core === undefined &&
-    question.actor === 'same_tenant' &&
-    makesDefaultOwnerClaim(snapshot) &&
-    typeof owner === 'string' &&
-    owner !== probe.actorPersona &&
-    account.has(owner)
-  )
+  return question.kind === 'access_control' && question.actor === 'cross_tenant'
 }
 
 /**
  * The handles whose data is the own data of `f`'s sender: its own, and under a claim of a foreign read every other handle
  * of its account. A second handle may be a token of narrower scope, and what it was served past that scope is a finding on
- * its own account too. So no other claim merges the two, nor does a wire that ranks another handle of the account above the
- * sender. A refusal of the sender alone proves no narrower scope: the whole account may be refused there (an admin route).
+ * its own account too. So no other claim merges the two, nor does a wire that restricts the sender or ranks a handle above it.
  */
 export function ownDataHandlesOf(snapshot: KernelInputSnapshotV1, f: KisFact): ReadonlySet<string> {
   const { handle, account } = principalOf(snapshot, f)
   const own = new Set(handle === null ? [] : [handle])
-  if (account.size < 2 || !claimsForeignRead(snapshot, account)) return own
-  return [...account].some(h => dominatesOnWire(snapshot, h, f)) ? own : account
+  if (account.size < 2 || !claimsForeignRead(snapshot)) return own
+  const isNarrower =
+    isRestrictedOnWire(snapshot, f) || [...account].some(h => dominatesOnWire(snapshot, h, f))
+  return isNarrower ? own : account
 }
 
 /** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
@@ -363,6 +337,45 @@ export interface ProbeReach {
   readonly object: (f: KisFact) => boolean
   /** The wire itself says so (`ObjectTie`): for crediting an effect. */
   readonly statedObject: (f: KisFact) => boolean
+  /** All that `f` shares with the probe is the id of a scope both were sent under (`sharesOnlyScopeOf`). */
+  readonly onlyScope: (f: KisFact) => boolean
+}
+
+/**
+ * Whether every value in `shared`, which the write `f` and the probe both name, is the id of a scope the two ran under (the
+ * workspace of `POST /filters {"workspaceId":w}` and `GET /reports?workspaceId=w`), never of the record the probe read. The
+ * wire shows a scope when each request sent the id as an argument under one id key, and:
+ *   - no path word of either request is the kind that key names (`/docs?docId=7` reads the record itself);
+ *   - the two paths have no collection in common: neither opens with the other, and no word on both holds records;
+ *   - the probe's answer, read whole, never gives the value as the id of anything else.
+ * A multiplexed endpoint has one path for every collection, so there the wire does not say. On any doubt `false`.
+ */
+function sharesOnlyScopeOf(
+  f: KisFact,
+  probe: KisFact,
+  shared: readonly NamedValue[],
+  words: PathWords,
+): boolean {
+  if ([f, probe].some(x => decodedRequestOf(x).transport !== 'rest')) return false
+  if (carriesBrokerCutMark(probe.responseHeaders)) return false
+  if (responseLeavesOf(probe).kind === 'truncated') return false
+  const [written, probed] = [f, probe].map(x => pathNamesOf(x).collections.map(singularOf))
+  const opensWith = (path: readonly string[], head: readonly string[]): boolean =>
+    head.every((word, i) => word === path[i])
+  if (opensWith(written!, probed!) || opensWith(probed!, written!)) return false
+  if (written!.some(word => probed!.includes(word) && words.holding.has(word))) return false
+  const isScope = (value: string): boolean => {
+    const holding = (names: readonly NamedValue[]) => names.filter(n => n.value === value)
+    const sent = [f, probe].map(x => holding(requestNamesOf(x)))
+    const kind = sent[1]![0]?.referent ?? null
+    if (kind === null || sent.some(names => names.length === 0)) return false
+    return (
+      sent.flat().every(n => n.reading === 'id_key' && n.referent === kind) &&
+      [f, probe].flatMap(x => holding(answerNamesOf(x))).every(n => n.referent === kind) &&
+      !namesAgree([singularOf(kind)], [...written!, ...probed!])
+    )
+  }
+  return shared.length > 0 && shared.every(({ value }) => isScope(value))
 }
 
 /**
@@ -382,9 +395,10 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
   )
   const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
   const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
+  const sharedBy = (f: KisFact) => namedBy(f).filter(({ value }) => probed.has(value))
   const tieOf = (f: KisFact): ObjectTie => {
     if (targets(f, v => probed.has(v))) return 'stated'
-    const shared = namedBy(f).filter(({ value }) => probed.has(value))
+    const shared = sharedBy(f)
     if (shared.length === 0) return 'none'
     const words = pathWordsOf([...snapshot.facts, f])
     const ties = shared.flatMap(a => (probed.get(a.value) ?? []).map(b => objectTieOf(a, b, words)))
@@ -395,6 +409,9 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
       targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
     object: f => tieOf(f) !== 'none',
     statedObject: f => tieOf(f) === 'stated',
+    onlyScope: f =>
+      !targets(f, v => probed.has(v)) &&
+      sharesOnlyScopeOf(f, probe, sharedBy(f), pathWordsOf([...snapshot.facts, f])),
   }
 }
 

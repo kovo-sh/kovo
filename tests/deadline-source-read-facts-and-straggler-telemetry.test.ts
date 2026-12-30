@@ -31,6 +31,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -112,6 +113,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
         recordEvent: () => undefined,
         recordCounter: () => {},
         spendUsd: () => 0.1,
+        mainPartMoney: () => moneyLeft(0.35, 0.1),
         elapsedSec: () => 20,
       },
     }
@@ -166,6 +168,7 @@ function rootHarness(activeChildren: () => number) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.5,
+    mainPartMoney: () => moneyLeft(5, 0.5),
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
   }

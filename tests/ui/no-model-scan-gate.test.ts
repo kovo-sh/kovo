@@ -517,6 +517,20 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
       (db.prepare('SELECT COUNT(*) AS n FROM model_profiles WHERE enabled = 1').get() as { n: number }).n)
     assert.equal(profileCount, 1)
 
+    // A dear model: the form names a budget that is too small for it, and starts the run all the same.
+    withSqlite(kovo.dataDir, db =>
+      db.prepare('UPDATE model_profiles SET input_cost_per_mtok = 15, cached_input_cost_per_mtok = 1.5, output_cost_per_mtok = 75').run())
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitInteractive(page, page.getByRole('button', { name: 'New run', exact: true }))
+    await page.getByRole('button', { name: 'New run', exact: true }).click()
+    const tooSmall = runDialog.getByText(/^This budget of \$1\.00 is too small for .+: a scan needs about \$\d+\.\d\d /)
+    await runDialog.locator('[name="budgetUsd"]').fill('50')
+    assert.equal(await tooSmall.count(), 0)
+    await runDialog.locator('[name="budgetUsd"]').fill('1')
+    await tooSmall.waitFor({ state: 'visible', timeout: 5_000 })
+    await assertNoOverflow(tooSmall, 'The line about a budget that is too small')
+    if (captureDir) await page.screenshot({ path: join(captureDir, 'kovo-budget-too-small-1280-light.png'), animations: 'disabled' })
+
     // Start the run (local-lab loopback seed, auto-discovery skipped) and land in scope review.
     await start.click()
     await page.waitForURL(/\/runs\/[a-f0-9-]+/, { timeout: 15_000 })

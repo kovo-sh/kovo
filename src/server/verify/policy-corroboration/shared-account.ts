@@ -1,12 +1,14 @@
 /**
  * Which persona handles are one account of the application: an owner's session beside an API token it issued. Pure over the
- * identities the host attests per persona (`runGrantCustody.personaIdentities`: vault login, JWT `sub`, Basic user-id,
- * declared principal), never over what a response states: a workspace record names its owner to every member. Each value
- * names a principal, so a bare number (`sub: 2`) is one too. Any doubt is "not one account":
+ * identities the host attests per persona (`runGrantCustody.personaIdentities`: vault login, JWT `sub`), never over what a
+ * response states: a workspace record names its owner to every member. Any doubt is "not one account":
  *   - a persona the host attested no identity for shares none;
  *   - one persona's identities must all be the other's too: a login of its own beside a shared value names somebody else;
+ *   - a purely numeric value alone names nobody for certain: two issuers or subject tables both count from 1, and the vault
+ *     keeps a JWT `sub` without its issuer;
  *   - two personas of different known tenants are two principals, whatever login they share.
  */
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 
@@ -28,7 +30,7 @@ export function sharesAccount(snapshot: KernelInputSnapshotV1, a: string, b: str
   const [fewer, more] = [identitiesOf(snapshot, a), identitiesOf(snapshot, b)].toSorted(
     (x, y) => x.size - y.size,
   ) as [ReadonlySet<string>, ReadonlySet<string>]
-  if (fewer.size === 0 || ![...fewer].every(v => more.has(v))) return false
+  if (![...fewer].every(v => more.has(v)) || [...fewer].every(isNumericSegment)) return false
   return new Set([...tenantsOf(snapshot, a), ...tenantsOf(snapshot, b)]).size <= 1
 }
 

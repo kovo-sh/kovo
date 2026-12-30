@@ -69,6 +69,18 @@ export async function isEmptied(field: AuthBrowserLocator): Promise<boolean> {
 }
 
 /**
+ * The selector of the password field with which the page asks for one after Kovo typed it: the first that it shows empty. Null
+ * without one, for a form that still holds what was typed only stands there as it was.
+ */
+export async function askingField(page: AuthBrowserPage, password: string): Promise<string | null> {
+  const look = seeing((fields, isShown) =>
+    fields.findIndex(field => isShown(field) && (field as HTMLInputElement).value === ''),
+  )
+  const at = await page.locator(password).evaluateAll(look)
+  return at === -1 ? null : `${password} >> nth=${at}`
+}
+
+/**
  * Whether the page shows its sign-in form. A signed-in page may keep a hidden password input (a change-password dialog); a
  * sign-in form that hid its password input again still renders its identifier.
  */

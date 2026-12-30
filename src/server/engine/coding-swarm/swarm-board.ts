@@ -661,7 +661,8 @@ export class SwarmBoard {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
-    const operationKey = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
+    const spelled = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
+    const operationKey = spelled === null ? null : this.leads.confirmedRoute(spelled)
     const settles = provedOracleRefsOf(c)
     const mutation = provedMutationOf(c)
     const op =

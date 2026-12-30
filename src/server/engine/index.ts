@@ -51,6 +51,7 @@ export interface V9Option7StorageSeam {
     goalRevision?: number
     budgetUsd?: number
     spentUsd?: number
+    reservedUsd?: number
     budgetRequests?: number
     spentRequests?: number
   }

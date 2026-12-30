@@ -30,7 +30,7 @@
     <div class="rfd-body-cols">
       <article class="asciidoc-body">
         <nav class="section-nav" aria-label="Setup"><ol><li><a href="./setup.html" aria-current="page">Install Kovo</a></li><li><a href="./setup-your-computer.html">What Kovo puts on your computer</a></li><li><a href="./setup-your-app.html">Connect your app</a></li><li><a href="./setup-everyday.html">Everyday use</a></li><li><a href="./setup-help.html">When something goes wrong</a></li></ol></nav>
-<div class="admonition warn">These pages are for Kovo 0.0.7 and later. That version is not released yet: with 0.0.6, the steps are different.</div>
+<div class="admonition warn">These pages are for Kovo 0.0.7, which is not out yet. Until then, the install commands here bring its newest test version from GitHub. With Kovo 0.0.6, the steps are different.</div>
 
 <p>Kovo looks for security problems in a web app that you own. It runs on your computer and tests a private copy of the app. Your coding agent does most of the setup, and you answer a few questions.</p>
 
@@ -84,21 +84,19 @@
 
 <p>macOS or Linux:</p>
 
-<pre><code class="language-sh">curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup</code></pre>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup</code></pre>
 
 <p>Windows (PowerShell):</p>
 
-<pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; irm https://kovo.sh/install.ps1 | iex</code></pre>
+<pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; $env:KOVO_INSTALL_REF=&#39;main&#39;; irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex</code></pre>
 
 <p>Then open a new terminal in the folder of your app and start the setup:</p>
 
 <pre><code class="language-sh">kovo setup</code></pre>
 
-<p>If you already have Node.js 20.11.0 or newer, one line does both. Run it in the folder of your app:</p>
+<p>If you already have Node.js 20.11.0 or newer, one line does both. In PowerShell, type <code>npx.cmd</code> instead of <code>npx</code>. Run it in the folder of your app. This way works from Kovo 0.0.7 on, which is not out yet.</p>
 
 <pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre>
-
-<p>In PowerShell, type <code>npx.cmd</code> instead of <code>npx</code>.</p>
 
 <p>Setup asks its questions in the terminal. If it stops, run <code>kovo setup</code> again: it goes on where it was.</p>
 

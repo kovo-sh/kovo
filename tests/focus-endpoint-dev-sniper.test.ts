@@ -38,6 +38,7 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:9'
@@ -216,6 +217,7 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

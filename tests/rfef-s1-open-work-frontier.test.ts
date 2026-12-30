@@ -36,6 +36,7 @@ import { ROOT_RUNWAY_FRAMING } from '../src/server/engine/coding-swarm/swarm-pro
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
@@ -132,6 +133,7 @@ async function rootOver(t: TestContext, files = FILES) {
     ...emptySurfaceHost(),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(10, 1),
     elapsedSec: () => 60,
     counter: () => {},
   }

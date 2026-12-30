@@ -14,8 +14,10 @@
  * (`RunAuthority`). The capsule is read, never marked.
  *
  * One pollution is only suspected: a grant no recorded fact ties to the probe (`SuspectedGrantFact`). It landed in the
- * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented. The review intake
- * shows its raw exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
+ * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented, or the kernel's
+ * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe
+ * (`untiedWordsReaderOf` decides both). The review intake shows its raw exchange to the reviewer
+ * (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -39,11 +41,14 @@ import {
   ownStateReaderOf,
   ranOnForeignFork,
   type ForkScopeClause,
+  type OwnStateReader,
 } from './fork-universe-scope.ts'
 import {
   evidenceOfTie,
   grantCandidatesOf,
+  isGrantOnWire,
   surelyBefore,
+  untiedWordsReaderOf,
   type GrantCandidate,
 } from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -59,10 +64,12 @@ export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
 
 /**
- * `principal_authority`: a grant, share, membership or role changed what a principal may do; `round_state`: some write or
- * session exchange landed in this round's own window.
+ * How far a pollution reaches. `principal_authority`: a grant, share, membership or role changed what a principal may do;
+ * `grant_window`: an exchange of the round's grant window may have handed somebody access (a relayed token, a redeemed
+ * link, a set cookie). Either outlives its round, so it may reach the lead's other attempts. `round_readback_window`: some
+ * other exchange landed between the round's own reads, so it spoils what that one round measured and no other attempt.
  */
-type PollutionScope = 'principal_authority' | 'round_state'
+export type PollutionScope = 'principal_authority' | 'grant_window' | 'round_readback_window'
 
 /** The host's own code: a persona's 403 / 2xx answer to one request flipped across a served write of the run. */
 export const PERSONA_AUTHORITY_CHANGED = 'persona_authority_changed'
@@ -77,6 +84,13 @@ export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 const GRANT_FRONTIER_MOVED = 'db_row_diff_grant_frontier_moved'
 
 /**
+ * The kernel's code for a write its words make a share or a grant, wherever in the run it stands. The other grant codes
+ * rest on more than words: `prior_run_grant_veto` cites the epoch the host opened when the wire served the round's own
+ * principal a grant, and a `grant_window_*` code cites an exchange of the round's own window.
+ */
+const LEXICAL_GRANT_CITED = 'intervening_share_or_grant'
+
+/**
  * What a code speaks of. `cites`: whether the exchange its verdict cites is `the_change` itself, or only `a_witness` of one
  * (the request that presented somebody's token, a frontier that moved).
  */
@@ -86,11 +100,13 @@ interface PollutionCode {
 }
 const AUTHORITY_CHANGE: PollutionCode = { scope: 'principal_authority', cites: 'the_change' }
 const AUTHORITY_DOUBT: PollutionCode = { scope: 'principal_authority', cites: 'a_witness' }
-const ROUND_CHANGE: PollutionCode = { scope: 'round_state', cites: 'the_change' }
-const ROUND_DOUBT: PollutionCode = { scope: 'round_state', cites: 'a_witness' }
+const GRANT_WINDOW_CHANGE: PollutionCode = { scope: 'grant_window', cites: 'the_change' }
+const GRANT_WINDOW_DOUBT: PollutionCode = { scope: 'grant_window', cites: 'a_witness' }
+const READBACK_CHANGE: PollutionCode = { scope: 'round_readback_window', cites: 'the_change' }
+const READBACK_DOUBT: PollutionCode = { scope: 'round_readback_window', cites: 'a_witness' }
 
 const POLLUTION_CODES: Readonly<Record<string, PollutionCode>> = {
-  intervening_share_or_grant: AUTHORITY_CHANGE,
+  [LEXICAL_GRANT_CITED]: AUTHORITY_CHANGE,
   intervening_share_grant: AUTHORITY_CHANGE,
   intervening_grant: AUTHORITY_CHANGE,
   intervening_role_mutation: AUTHORITY_CHANGE,
@@ -102,23 +118,23 @@ const POLLUTION_CODES: Readonly<Record<string, PollutionCode>> = {
   [PERSONA_AUTHORITY_CHANGED]: AUTHORITY_DOUBT,
   [RUN_CAPSULE_UNREADABLE]: AUTHORITY_DOUBT,
   [SEALED_GRANT_BEFORE_PROBE]: AUTHORITY_DOUBT,
-  intervening_mutation: ROUND_CHANGE,
-  intervening_mutations_not_excluded: ROUND_CHANGE,
-  intervening_victim_mutation: ROUND_CHANGE,
-  denied_commit_intervening_mutation: ROUND_CHANGE,
+  intervening_mutation: READBACK_CHANGE,
+  intervening_mutations_not_excluded: READBACK_CHANGE,
+  intervening_victim_mutation: READBACK_CHANGE,
+  denied_commit_intervening_mutation: READBACK_CHANGE,
   // The closed-round codes of the AuthZ kernel (`in_fork_intervening_mutation`, `in_fork_intervening_safe_read`,
   // `canonical_unlisted_hop`, `wire_rbac_intervening_hop`) are left out: each says only that some hop the round did not name
   // ran in its window. `windowGrantsOf` and `authorityFlipsOf` scan such a round for a hop that is a grant, and
   // `readbackDeltaOf` credits no change another write may have caused.
-  intervening_jar_exchange: ROUND_DOUBT,
-  anon_window_tainted: ROUND_DOUBT,
-  grant_window_write: ROUND_CHANGE,
-  grant_window_set_cookie: ROUND_DOUBT,
-  grant_window_redirect_read: ROUND_DOUBT,
-  grant_window_token_relay: ROUND_DOUBT,
-  grant_window_single_use_redemption: ROUND_DOUBT,
-  grant_window_unattested_link: ROUND_DOUBT,
-  grant_window_action_read: ROUND_DOUBT,
+  intervening_jar_exchange: READBACK_DOUBT,
+  anon_window_tainted: READBACK_DOUBT,
+  grant_window_write: GRANT_WINDOW_CHANGE,
+  grant_window_set_cookie: GRANT_WINDOW_DOUBT,
+  grant_window_redirect_read: GRANT_WINDOW_DOUBT,
+  grant_window_token_relay: GRANT_WINDOW_DOUBT,
+  grant_window_single_use_redemption: GRANT_WINDOW_DOUBT,
+  grant_window_unattested_link: GRANT_WINDOW_DOUBT,
+  grant_window_action_read: GRANT_WINDOW_DOUBT,
 }
 
 /** The verdict fields a pollution code can ride. */
@@ -203,6 +219,26 @@ function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe
   return owners
 }
 
+/**
+ * What the capsule, the run around it and its provisioned principals show of each read's own state. The run's exchanges
+ * are read back only once a value is asked about: most capsules never ask.
+ */
+function knownToRunOf(
+  { facts, runGrantCustody }: KernelInputSnapshotV1,
+  isBefore: (a: KisFact, b: KisFact) => boolean,
+  { stateHistoryOf, recordedBefore }: RunAuthority,
+): OwnStateReader {
+  let reader: OwnStateReader | null = null
+  return (read, v) => {
+    reader ??= ownStateReaderOf(facts, isBefore, {
+      facts: stateHistoryOf(facts),
+      recordedBefore,
+      personaIdentities: runGrantCustody?.personaIdentities ?? [],
+    })
+    return reader(read, v)
+  }
+}
+
 /** A grant candidate that counts, and the clause that kept it. */
 interface WindowGrant extends GrantCandidate {
   readonly clause: ForkScopeClause
@@ -219,16 +255,17 @@ interface WindowGrant extends GrantCandidate {
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
   scanned: readonly GrantCandidate[],
-  routes: DeclaredRouteReader,
+  run: RunAuthority,
 ): readonly WindowGrant[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (scanned.length === 0 || probe === undefined) return []
+  const routes = run.declaredRoute
   const { own, foreign } = restingReadsOf(snapshot, probe)
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const isBefore = (a: KisFact, b: KisFact): boolean =>
     surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
-  const isKnown = ownStateReaderOf(snapshot.facts, isBefore)
+  const isKnown = knownToRunOf(snapshot, isBefore, run)
   const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
     basis === 'route_word' &&
     ranOnForeignFork(grant, [probe]) &&
@@ -289,6 +326,8 @@ const causesFrom = ([first, ...rest]: readonly string[]): PollutionCauses =>
  */
 export interface PollutionFact {
   readonly code: string
+  /** The widest reach of anything recorded behind it, which `code` alone may understate (`scopeOf`). */
+  readonly scope: PollutionScope
   readonly events: readonly string[]
   readonly forkScope: readonly ForkScopeClause[]
   readonly causes: PollutionCauses
@@ -319,11 +358,33 @@ const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} 
 const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
   factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
 
+/** Whether a pollution of one attempt may reach the lead's other attempts on a universe they share. */
+export function outlivesItsRound({ scope }: Pick<PollutionFact, 'scope'>): boolean {
+  switch (scope) {
+    case 'principal_authority':
+    case 'grant_window':
+      return true
+    case 'round_readback_window':
+      return false
+    default:
+      return assertNever(scope, 'PollutionScope')
+  }
+}
+
+/** The widest scope `codes` speak of; no code at all: the grant scan alone found the pollution. */
+function scopeOf(codes: readonly string[]): PollutionScope {
+  const scopes = new Set(codes.flatMap(c => POLLUTION_CODES[c]?.scope ?? []))
+  if (scopes.size === 0 || scopes.has('principal_authority')) return 'principal_authority'
+  return scopes.has('grant_window') ? 'grant_window' : 'round_readback_window'
+}
+
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` (`evidenceOfTie`) go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
+ * A code that cites nothing but untied writes, each a grant by its words alone (`untiedWordsReaderOf`), explains nothing: the
+ * kernel stops at the first such write, so the scan still looks for a tied one, and with none they are weighed the same way.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
- * pollutes any claim.
+ * pollutes any claim. A readback-window code never hides a grant of the same round: the grant widens the scope and is a cause.
  */
 function capsulePollutionOf(
   snapshot: KernelInputSnapshotV1,
@@ -340,14 +401,22 @@ function capsulePollutionOf(
     return !(isOwnChange && spoken?.cites === 'the_change')
   })
   const probeOwnDrift = codes.includes(GRANT_FRONTIER_MOVED) && isProbeOwnFrontierDrift(snapshot)
-  const [code] = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
+  const standing = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
+  const [code] = standing
   const named = code === undefined ? [] : cited
+  const spoken = scopeOf(standing)
+  const isNamedByWordsAlone =
+    named.length > 0 &&
+    standing.every(c => c === LEXICAL_GRANT_CITED) &&
+    untiedWordsReaderOf(snapshot, run.declaredRoute)(named)
+  const isExplained = (named.length > 0 && !isNamedByWordsAlone) || !restsOnAuthority
   const candidates =
-    named.length > 0 || !restsOnAuthority
+    isExplained && spoken !== 'round_readback_window'
       ? []
       : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore)
-  const kept = windowGrantsOf(snapshot, candidates, run.declaredRoute)
-  const behind = named.length > 0 ? named : kept.map(({ grant }) => grant)
+  const grants = windowGrantsOf(snapshot, candidates, run)
+  const kept = isExplained ? [] : grants
+  const behind = [...new Set([...named, ...kept.map(({ grant }) => grant)])]
   if (code === undefined && behind.length === 0) {
     if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
@@ -355,20 +424,23 @@ function capsulePollutionOf(
   const events = behind.map(rawEventOf)
   // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
   const shown = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
+  const causes = new Set([...shown, ...grants.map(({ grant }) => grant)].map(f => f.exchangeId))
   const pollution: PollutionFact = {
     code: code ?? SEALED_GRANT_BEFORE_PROBE,
+    scope: grants.length > 0 || named.some(isGrantOnWire) ? 'principal_authority' : spoken,
     events,
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
-    causes: causesFrom(shown.map(f => f.exchangeId)),
+    causes: causesFrom([...causes]),
   }
-  if (code !== undefined || kept.some(({ tie }) => evidenceOfTie(tie) === 'tied')) return pollution
+  const isAttested = code !== undefined && !isNamedByWordsAlone
+  if (isAttested || kept.some(({ tie }) => evidenceOfTie(tie) === 'tied')) return pollution
   switch (run.windowGrants.kind) {
     case 'pollute':
       return pollution
     case 'shown_to_reviewer':
       run.windowGrants.onSuspected({
         ...pollution,
-        exchangeIds: kept.map(({ grant }) => grant.exchangeId),
+        exchangeIds: behind.map(f => f.exchangeId),
       })
       return null
     default:
@@ -402,6 +474,11 @@ export interface RunAuthority {
    * ticks), so this order alone tells which of two rounds came first. `false`: the run did not record both.
    */
   readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
+  /**
+   * Every exchange the run recorded on the live target and on the forks `reads` ran on, each naming its universe
+   * (`RunStateHistory.facts`). `[]`: no run is recorded, or one that may have touched them cannot be read or placed.
+   */
+  readonly stateHistoryOf: (reads: readonly KisFact[]) => readonly KisFact[]
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -414,6 +491,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
   recordedBefore: () => false,
+  stateHistoryOf: () => [],
   windowGrants: { kind: 'pollute' },
   pollution: 'weighed',
 }
@@ -424,6 +502,7 @@ export const flipPollution = (
   causedBy: readonly string[],
 ): PollutionFact => ({
   code: PERSONA_AUTHORITY_CHANGED,
+  scope: 'principal_authority',
   events: [event],
   forkScope: [],
   causes: causesFrom(causedBy),
@@ -439,9 +518,17 @@ function flipPollutionOf(
   return reach.kind === 'flipped' ? flipPollution(reach.flip, reach.causedBy) : null
 }
 
+/** `own`, which stays with its round, beside a run flip that does not: the flip's scope, and the causes of both. */
+function widenedByFlip(own: PollutionFact, flip: PollutionFact | null): PollutionFact {
+  if (flip === null) return own
+  const ids = [own, flip].flatMap(({ causes }) => (causes.kind === 'exchanges' ? causes.ids : []))
+  const isPlaced = flip.causes.kind === 'exchanges'
+  return { ...own, scope: flip.scope, causes: causesFrom(isPlaced ? ids : []) }
+}
+
 /**
  * THE pollution of one witness, or `null`. It answers for itself first, then, if its claim rests on authority, to the run
- * flip that reaches its probe or a credited peer denial.
+ * flip that reaches its probe or a credited peer denial. A pollution of its own that stays with the round hides no flip.
  */
 export function statePollutionOf(
   snapshot: KernelInputSnapshotV1,
@@ -449,11 +536,13 @@ export function statePollutionOf(
 ): PollutionFact | null {
   if (run.pollution === 'set_aside') return null
   const own = capsulePollutionOf(snapshot, run)
-  if (own !== null || !restsOnAuthorityOf(snapshot)) return own
+  if ((own !== null && outlivesItsRound(own)) || !restsOnAuthorityOf(snapshot)) return own
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  return probe === undefined
-    ? null
-    : flipPollutionOf(run, [probe, ...wirePeerDenialsOf(snapshot, probe)])
+  if (probe === undefined) return own
+  const reads = [probe, ...wirePeerDenialsOf(snapshot, probe)]
+  if (own === null) return flipPollutionOf(run, reads)
+  // An already polluted probe keeps no settlement of its own, so it is not told as fork-scoped.
+  return widenedByFlip(own, flipPollutionOf({ ...run, onForkScoped: () => undefined }, reads))
 }
 
 /** The sealed exchanges the kernel verdict cites, by raw id or by fact-graph id (`<id>#<seq>`). */

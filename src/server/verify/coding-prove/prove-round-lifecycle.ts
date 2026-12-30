@@ -12,7 +12,6 @@
  * round queues behind a foreign origin quiesce hold.
  */
 import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
-import { isActionParam } from '../../core/http/request-dispatch-identity.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
@@ -368,6 +367,12 @@ function multiplexedCallOf(e: ProbeOrderedExchange): string | null {
 }
 
 /**
+ * The two parameters whose differing values this guard takes as two handlers. It has no declaration to ask, and any other
+ * pair may be an option of one handler (`?format=json`): widening this lets a restoring write through, a false positive.
+ */
+const namesHandler = (name: string): boolean => name === 'action' || name === 'command'
+
+/**
  * Whether two requests to one route provably reach different handlers: they name different server-owned calls of a
  * multiplexed endpoint ({@link multiplexedCallOf}), or every action parameter both queries send names another action
  * (`POST /index.php?action=save` / `?action=notify`, `variantIdentityOf`: an id-shaped value is never an action). Any
@@ -379,7 +384,7 @@ function dispatchesApart(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): 
   if (call !== null && probed !== null && call !== probed) return true
   const actions = new URLSearchParams(variantIdentityOf(probe).dispatch)
   const shared = [...new URLSearchParams(variantIdentityOf(e).dispatch)].filter(
-    ([name]) => isActionParam(name) && actions.has(name),
+    ([name]) => namesHandler(name) && actions.has(name),
   )
   return (
     shared.length > 0 && shared.every(([name, action]) => !actions.getAll(name).includes(action))

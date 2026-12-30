@@ -477,6 +477,18 @@ describe('client wire', () => {
     assert.equal(admitted(mysql, server('mysql'), mariadb, oneShot).at(-1), '--execute=SELECT 1')
   })
 
+  test('a client that reads row by row keeps no answer, and one that would is refused', () => {
+    const mode: DbClientMode = { kind: 'row_by_row', sql: 'SELECT 1' }
+    assert.equal(
+      admitted(postgres, server('postgres'), psql, mode).at(-1),
+      "--command=COPY (SELECT 1) TO STDOUT WITH (FORMAT csv, QUOTE E'\\x01', DELIMITER E'\\x02')",
+    )
+    assert.deepEqual(admitted(mysql, server('mysql'), mariadb, mode).slice(-2), [
+      ...['--quick', '--execute=SELECT 1'],
+    ])
+    assert.throws(() => sqlite.wire.argv(file, cli, mode), /keeps the whole answer/)
+  })
+
   test('SQLite reads are read-only on every rung, and a file has no server to configure', () => {
     assert.ok(admitted(sqlite, file, cli, { kind: 'session' }).includes('-readonly'))
     assert.ok(admitted(sqlite, file, cli, oneShot).includes('-readonly'))

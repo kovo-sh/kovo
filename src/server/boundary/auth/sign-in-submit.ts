@@ -63,8 +63,6 @@ type PreparedSubmit =
     }
   | { readonly kind: 'went_on' }
 
-type Quiet = Pick<SignInPageActivity, 'quiet'>
-
 type NotSent =
   | { readonly kind: 'button_off' }
   | { readonly kind: 'form_not_sent'; readonly times: PressedForm['times'] }
@@ -103,32 +101,30 @@ export class FormNotSentError extends PersonaAuthError {
 }
 
 /**
- * The form left before Kovo pressed anything, and the page does not show yet what comes next. Wait for that, or for the form to
- * come back, while the page may still show it: it holds the field `instead` out of sight, it is still asking for something, or
- * nothing took the form's place. A page that shows something else instead and is silent went on without it.
+ * The form left before Kovo pressed anything, and the page does not show yet what comes next: wait for that, or for the form to
+ * come back, until `untilMs`. What the page shows meanwhile says nothing, for it may only be loading.
  */
 async function formOrNextStep(
   page: AuthBrowserPage,
+  filled: AuthBrowserLocator,
   look: () => Promise<FilledForm>,
-  { instead, activity }: { readonly instead: string; readonly activity: Quiet },
-  texts: readonly string[],
+  instead: string,
   untilMs: number,
 ): Promise<FilledForm> {
   const left = (): number => Math.max(1, untilMs - Date.now())
-  const over = new AbortController()
   const next = [instead, OTP_INPUT].map(selector => ({ selector, state: 'visible' as const }))
-  void firstReached(page, next, left()).then(() => over.abort())
+  const wentOn = firstReached(page, next, left()).then(() => 'went_on' as const)
   for (;;) {
-    await activity.quiet(over.signal, left())
+    const back = filled.waitFor({ state: 'visible', timeout: left() }).then(
+      () => 'back' as const,
+      // It stayed away for the time that was left.
+      () => 'went_on' as const,
+    )
+    const came = await Promise.race([wentOn, back])
     // A page that is just going elsewhere cannot be read.
     const form = await look().catch(reportCustodyFailure('page_settle'))
     if (form?.kind === 'shown') return form
-    const waits =
-      form === undefined ||
-      !form.texts.some(text => !texts.includes(text)) ||
-      (await page.locator(instead).count()) > 0
-    if (over.signal.aborted || !waits || Date.now() >= untilMs)
-      return form ?? { kind: 'gone', texts }
+    if (came === 'went_on' || Date.now() >= untilMs) return { kind: 'gone' }
   }
 }
 
@@ -151,14 +147,13 @@ export async function prepareSubmit(
     readonly typeAgain: (() => Promise<void>) | null
     /** Kovo opened the form with a press: Escape would close it again. */
     readonly formPressedOpen: boolean
-    readonly activity: Quiet
     readonly covering: SubmitCovering
     /** A text of the page as Kovo may show it. */
     readonly shown: (text: string) => string
   },
 ): Promise<PreparedSubmit> {
   const { within, step, persona, timeoutMs, instead, typeAgain } = submit
-  const { formPressedOpen, activity, covering, shown } = submit
+  const { formPressedOpen, covering, shown } = submit
   const startedMs = Date.now()
   const look = () => filled.evaluateAll(describeFilledForm)
   let form = await look()
@@ -166,7 +161,7 @@ export async function prepareSubmit(
   /** The form as it is now, with what was typed: one that left may come back, and one drawn anew is empty. */
   const settle = async (): Promise<void> => {
     if (form.kind === 'gone' && instead !== null)
-      form = await formOrNextStep(p, look, { instead, activity }, texts, startedMs + timeoutMs)
+      form = await formOrNextStep(p, filled, look, instead, startedMs + timeoutMs)
     if (form.kind === 'shown' && !form.kept && typeAgain !== null) {
       await typeAgain()
       form = await look()

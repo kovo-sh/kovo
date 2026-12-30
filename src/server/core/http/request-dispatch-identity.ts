@@ -1,8 +1,8 @@
 /**
  * What a request line names beyond `METHOD /path`: the front-controller action its query dispatches on, and the verb a
- * method-override carrier turns a `POST` into. A script entry's pairs are read structurally. A REST path's query names an
- * action in two parameters only (`command`, `action`), and only for the surface ledger, which keeps such an action apart
- * once source or a spec declared it (`OperationTemplateIndex`), as it does a page script's `GET` pairs. A handler may also branch on which parameter is present
+ * method-override carrier turns a `POST` into. A script entry's pairs are read structurally. Any other literal pair names an
+ * action only for the surface ledger, and only once source or a spec declared it (`OperationTemplateIndex`), whether the
+ * request sends it in its query or in a form body. A handler may also branch on which parameter is present
  * (`/items/new?source_id` against `?template_id`): source declares such a branch by the bare name, and only then does the
  * surface ledger keep it apart. Persisted lead and board keys never carry either.
  */
@@ -12,28 +12,59 @@ import { normalizeRouteTemplate } from '../url/route-template.ts'
 import { redact } from '../../redact.ts'
 
 /**
+ * Who says a pair names an action. `sent`: the request alone, so a number behind a word (`item_42`) is an id. `declared`: it
+ * counts only where source or a spec spelled the same pair, so `step_2` stands as written.
+ */
+type PairReading = 'sent' | 'declared'
+
+/** Whether `word` is letters-first text ending in its own number (`step_2`), which the route normalizer reads as an id. */
+function isNumberedStep(word: string): boolean {
+  const cut = Math.max(word.lastIndexOf('_'), word.lastIndexOf('-'))
+  const [head, number] = [word.slice(0, cut), word.slice(cut + 1)]
+  return cut > 0 && number !== '' && [...number].every(c => c >= '0' && c <= '9') && isLiteral(head)
+}
+
+/** Whether the route normalizer folds no id or opaque token out of `word`; `login-2fa` is a word. */
+const isLiteral = (word: string): boolean =>
+  normalizeRouteTemplate(`/${word}`, { literalDigitBearingWords: true }) === `/${word}`
+
+/**
  * The `name=value` spelling of a query pair that names a fixed action, else `null`: URL-literal text the route normalizer
  * folds no id or opaque token out of. A value may be a rooted path (one leading `/`), and the segments of a path may hold
  * single spaces between words, spelled `%20` so the operation key stays one token. Text without a `/` holds no space.
  */
-function dispatchPairOf(name: string, value: string): string | null {
+function dispatchPairOf(name: string, value: string, reading: PairReading): string | null {
   const segments = (value.startsWith('/') ? value.slice(1) : value).split('/')
   const words = value.includes('/') ? segments.flatMap(s => s.split(' ')) : segments
   if (!words.every(s => s !== '' && encodeURIComponent(s) === s)) return null
   if (name === '' || (encodeURIComponent(name) !== name && !isBranchName(name))) return null
   // Read word by word: an id beside a word (`Plan 42/edit`) is still an id.
-  const path = `/${words.join('/')}`
+  const isWord = (w: string) => isLiteral(w) || (reading === 'declared' && isNumberedStep(w))
   const pair = `${name}=${value}`
-  if (normalizeRouteTemplate(path) !== path || redact(pair) !== pair) return null
+  if (!words.every(isWord) || redact(pair) !== pair) return null
   return pair.replaceAll(' ', '%20')
 }
 
 /** The distinct dispatch pairs of `entries`, sorted. */
-const pairsIn = (entries: Iterable<readonly [string, string]>): string[] =>
-  [...new Set([...entries].flatMap(([name, value]) => dispatchPairOf(name, value) ?? []))].sort()
+const pairsIn = (
+  entries: Iterable<readonly [string, string]>,
+  reading: PairReading = 'sent',
+): string[] =>
+  [
+    ...new Set([...entries].flatMap(([name, value]) => dispatchPairOf(name, value, reading) ?? [])),
+  ].sort()
 
 const queryOf = (pairs: readonly string[]): string =>
   pairs.length === 0 ? '' : `?${pairs.join('&')}`
+
+/** `query` (`?a=x&b=y` or `''`) with only the pairs `keep` takes. */
+export const queryPairsWhere = (query: string, keep: (pair: string) => boolean): string =>
+  queryOf(
+    query
+      .slice(1)
+      .split('&')
+      .filter(pair => pair !== '' && keep(pair)),
+  )
 
 /** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
 export function isScriptEntry(pathname: string): boolean {
@@ -89,23 +120,17 @@ export function dispatchQueryOf(method: string, url: URL): string {
 }
 
 /**
- * Whether a query parameter names the action itself, wherever it is sent. Any other literal pair may be a plain option
- * (`?format=json`, `?lang=en`) of the same handler.
+ * The `?name=token[&...]` (sorted) that names an operation only once source or a spec declared it: every literal pair of
+ * the query, whatever its method or parameter names (`GET /page.php?view=a/b`, `POST /orders/7?command=approve`). An
+ * undeclared one (`?sort=asc`) is an option of the bare path. `''`: none, or the query already dispatches undeclared
+ * (`dispatchQueryOf`). Ids, opaque tokens and credentials are left out.
  */
-export const isActionParam = (name: string): boolean => name === 'action' || name === 'command'
+export const declarableQueryOf = (method: string, url: URL): string =>
+  dispatchQueryOf(method, url) === '' ? queryOf(pairsIn(url.searchParams, 'declared')) : ''
 
-/**
- * The `?name=token[&...]` (sorted) that names an operation only once source or a spec declared it: every dispatch pair of
- * a page script (`GET /page.php?view=a/b`), or the `?command=` / `?action=` of a state-changing request to a REST path.
- * `''`: none, or the query already dispatches undeclared (`dispatchQueryOf`). Id-shaped, opaque and credential-shaped
- * values are left out.
- */
-export function declarableQueryOf(method: string, url: URL): string {
-  if (mayDispatch(method, url.pathname)) return ''
-  if (isScriptEntry(url.pathname)) return queryOf(dispatchPairsOf(url))
-  if (!isStateChangingMethod(canonicalMethod(method))) return ''
-  return queryOf(pairsIn([...url.searchParams].filter(([name]) => isActionParam(name))))
-}
+/** The pairs of a decoded form body that name an operation once declared, spelled as a query's are; never persisted. */
+export const declarableFormPairsOf = (fields: Iterable<readonly [string, string]>): string[] =>
+  pairsIn(fields, 'declared')
 
 /** URL-literal text the route normalizer reads no id or opaque token in. */
 const isLiteralWord = (word: string): boolean =>

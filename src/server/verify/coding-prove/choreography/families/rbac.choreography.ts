@@ -27,11 +27,7 @@
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
-import {
-  declaredPersonaRole,
-  isDenialWitness,
-  rankRole,
-} from '../../../../core/auth/persona-rank.ts'
+import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
 import type {
   ProofScriptInput,
   RbacPremiseQuery,
@@ -67,7 +63,7 @@ import {
   writeDenialFactsNote,
   writeDenialFactsOf,
 } from '../../prove-rbac-hints.ts'
-import { observedServedNote, superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
+import { observedServedNote, rbacReadbackAdvice } from '../../prove-rbac-next-witness.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from '../../prove-rbac-intent-sink.ts'
 import {
   ledgerWitnessesOf,
@@ -123,7 +119,7 @@ export const choreography: JudgedChoreography = {
     const pass = openJudgeBuffer(core)
     const standing = await settleTenantWideRbac(pass, core, state, input)
     const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    const recipe = () => readbackRecipeOf(rbacRunScopedDeps(core, state.fork), state.exchanges)
+    const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
     return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
   },
 }
@@ -289,29 +285,6 @@ async function smallDomainK6Verdict(
       receipt: { oracle: 'intra_tenant_rbac', causalFamily: result.family, exchangeIds },
     }
   }
-}
-
-/**
- * {@link superiorReadbackRecipe} of the round's one tagged probe. The reader only words a hint, so a declared role above
- * the prober's names one too: a write nobody was refused leaves no denial for the settlement's own order to read.
- */
-function readbackRecipeOf(
-  deps: RbacPremiseQueryDeps,
-  exchanges: readonly RecordedProveExchange[],
-): string | null {
-  const slot = probeSlotOf(exchanges)
-  if (slot.kind !== 'one' || slot.probe.actorTenant === null) return null
-  const { probe } = slot
-  const order = settlementPersonaOrder(deps)
-  const rankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
-  const own = rankOf(deps.personaInfoOf(probe.actorPersona))
-  const superiors = deps.personas.filter(
-    p =>
-      p.tenant === probe.actorTenant &&
-      ((own >= 0 && rankOf(p) > own) ||
-        order.outranks(p.id, probe.actorPersona, probe.actorTenant)),
-  )
-  return superiorReadbackRecipe(probe, exchanges, superiors)
 }
 
 /**

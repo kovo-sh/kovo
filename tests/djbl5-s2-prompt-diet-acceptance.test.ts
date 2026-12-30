@@ -45,6 +45,7 @@ import {
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import decisionPoints from '../scripts/flash-dx-evals/decision-points.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
@@ -131,7 +132,7 @@ const origin = toCanonicalOrigin('http://app-a.test')!
 
 /** Every footer segment present (none elided). */
 const fullFacts: RootFooterFacts = {
-  budgetUsd: 10,
+  money: moneyLeft(10, 2.5),
   spendUsd: 2.5,
   secondsLeft: 300,
   activeChildren: 2,
@@ -312,7 +313,7 @@ describe('typed Root footer legend + delta footer', () => {
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=3 ' +
       'unproved_3xx_ops=1 unread_siblings=3 in 2 dirs unread_dirs=1 open_leads=1) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
-    const spentFacts = { ...fullFacts, spendUsd: 4 }
+    const spentFacts = { ...fullFacts, spendUsd: 4, money: moneyLeft(10, 4) }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,

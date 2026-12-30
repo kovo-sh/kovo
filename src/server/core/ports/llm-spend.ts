@@ -91,6 +91,17 @@ export type JudgingConversation =
 /** Who spends: the scan itself, or the judging of what it found, which money is kept back for. */
 export type LlmSpendPart = 'main' | 'judging' | JudgingConversation
 
+/** What the main part of a run may still spend right now: the budget less spent, set aside, and kept back for judging. */
+export type MainPartMoney =
+  | { readonly kind: 'unlimited' }
+  | {
+      readonly kind: 'limited'
+      /** Never below 0. */
+      readonly leftUsd: number
+      /** The whole budget of the run. */
+      readonly budgetUsd: number
+    }
+
 export interface LlmSpendMeter {
   /**
    * Set the most the call can cost aside. While calls under way may still give enough back, it waits for them (`signal`

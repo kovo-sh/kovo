@@ -263,6 +263,22 @@ export function resolveBillingPricing(profile?: ProfilePricingInput): ProfilePri
   }
 }
 
+/**
+ * Whether anyone gave this model a price. A profile saved without one is stored at `CONSERVATIVE_FALLBACK_PRICING`: high
+ * enough to hold a budget, but no price to tell a user.
+ */
+export function hasKnownPrice(profile: ProfilePricingInput): boolean {
+  const { source, ...rates } = resolveProfilePricing(profile)
+  if (source === 'conservative_fallback') return false
+  const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } =
+    CONSERVATIVE_FALLBACK_PRICING
+  return !(
+    rates.inputCostPerMtok === inputCostPerMtok &&
+    rates.cachedInputCostPerMtok === cachedInputCostPerMtok &&
+    rates.outputCostPerMtok === outputCostPerMtok
+  )
+}
+
 function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { AuthBrowserPage } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { coverOf } from '../../src/server/boundary/auth/sign-in-cover.ts'
 import { seeing } from '../../src/server/boundary/auth/sign-in-fields.ts'
 import { ACCOUNT, signInAt } from '../helpers/form-login-driver.ts'
@@ -96,6 +97,141 @@ describe('a password field kept in an address form', { concurrency: 3 }, () => {
     })
     signedInAs(await signInAt(app.origin, { timeoutMs: 6_000 }))
   })
+})
+
+/**
+ * The address form keeps a password field in a box of no height that cuts it off. That field is visible to Playwright, so Kovo
+ * types the password there, and only what the page then sends tells whether the app got it.
+ */
+describe('a password field in a box that cuts it off', { concurrency: 4 }, () => {
+  const BOX = `<div id="box" style="height:0;overflow:hidden">${kept('')}</div>`
+  const ENTER = `<form method="post" action="/enter"><input name="password" type="password"><button>Sign in</button></form>`
+  /** `onAddress` runs in the page once Kovo pressed; `sends` is what that sends of the form. */
+  async function signInAtBox(
+    t: TestContext,
+    onAddress: string,
+    { knows = ACCOUNT.password, timeoutMs }: { knows?: string; timeoutMs: number },
+  ) {
+    /** Each write that reached the app, and the passwords in it. */
+    const sent: [string, number][] = []
+    const got = (path: string, body: string) =>
+      void sent.push([path, body.split(ACCOUNT.password).length - 1])
+    const enter = (_req: unknown, body: string) => {
+      got('/enter', body)
+      return new URLSearchParams(body).get('password') === knows
+        ? { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+        : { status: 303, headers: { location: '/password' } }
+    }
+    const app = await signInFlowApp(t, {
+      'GET /login': {
+        body: `<main><form id="in" method="post" action="/start">${EMAIL}${BOX}<button>Go on</button></form></main><script>
+          const form = document.getElementById('in')
+          const start = body => fetch('/start', { method: 'POST', body })
+          form.addEventListener('submit', async event => { ${onAddress} })</script>`,
+      },
+      'POST /start': (_req, body) => {
+        got('/start', body)
+        return { status: 303, headers: { location: '/password' } }
+      },
+      'GET /password': { body: ENTER },
+      'POST /enter': enter,
+    })
+    const startedMs = Date.now()
+    const ended = await signInAt(app.origin, { timeoutMs })
+    t.diagnostic(
+      `${ended instanceof Error ? ended.message : 'signed in'} | ${JSON.stringify(sent)} | ${Date.now() - startedMs} ms`,
+    )
+    return { ended, sent }
+  }
+  const refused = (ended: unknown): void => {
+    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    assert.equal(ended.observation?.cause.kind, 'credentials_refused', ended.message)
+  }
+  const ALONE = `event.preventDefault(); await start('email=' + form.email.value);`
+  const NEXT_PAGE = `${ALONE} location.href = '/password'`
+
+  const WAYS = {
+    'another page': NEXT_PAGE,
+    'another page, after the form itself went without that field': `form.kept.removeAttribute('name')`,
+    'the same page, in place of the form': `${ALONE} document.querySelector('main').innerHTML = ${JSON.stringify(ENTER)}`,
+    'the same page, below the form that stays': `${ALONE} form.insertAdjacentHTML('afterend', ${JSON.stringify(ENTER)})`,
+  }
+  for (const [where, onAddress] of Object.entries(WAYS))
+    test(`the page took the address alone, and asks for the password on ${where}`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const { ended, sent } = await signInAtBox(t, onAddress, { timeoutMs: 3_000 })
+      signedInAs(ended)
+      assert.deepEqual(sent, [
+        ['/start', 0],
+        ['/enter', 1],
+      ])
+    })
+
+  test('a wrong password reaches the app once, and is refused', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const { ended, sent } = await signInAtBox(t, NEXT_PAGE, { knows: 'another', timeoutMs: 3_000 })
+    refused(ended)
+    assert.deepEqual(sent, [
+      ['/start', 0],
+      ['/enter', 1],
+    ])
+  })
+
+  test('a password that left with the address is not typed again when the page asks for it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    // As a form, as JSON, in an address, and in a body that no browser shows.
+    const ways = [
+      '',
+      `event.preventDefault(); await start(JSON.stringify({ user: { secret: form.kept.value } })); location.href = '/password'`,
+      `event.preventDefault(); await fetch('/seen?with=' + form.kept.value); location.href = '/password'`,
+      `event.preventDefault()
+       await start(new Blob([form.kept.value], { type: 'application/octet-stream' })); location.href = '/password'`,
+    ]
+    for (const onAddress of ways) {
+      const { ended, sent } = await signInAtBox(t, onAddress, { timeoutMs: 3_000 })
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+      assert.ok(!sent.some(([path]) => path === '/enter'), JSON.stringify(sent))
+    }
+  })
+
+  test('a page that never sends the password as it is gets it typed once more, and no third time', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const hashed = `event.preventDefault(); await start('hash=' + btoa(form.kept.value)); location.href = '/login'`
+    const { ended, sent } = await signInAtBox(t, hashed, { timeoutMs: 3_000 })
+    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.equal(ended.observation?.cause.kind, 'secret_not_judged', ended.message)
+    assert.equal(sent.length, 2)
+  })
+})
+
+describe('a form that shows both of its fields', { concurrency: 2 }, () => {
+  for (const [what, known] of [
+    ['signs in', true],
+    ['is refused', false],
+  ] as const)
+    test(`${what} with one request, and no second typing`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const sent: string[] = []
+      const app = await signInFlowApp(t, {
+        'GET /login': {
+          body: `<form method="post" action="/enter">${EMAIL}<input name="password" type="password"><button>Sign in</button></form>
+            <script>document.querySelector('[type=password]').addEventListener('change', () => fetch('/seen?typed'))</script>`,
+        },
+        'POST /enter': (_req, body) => {
+          sent.push(body)
+          return known
+            ? { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+            : { status: 303, headers: { location: '/login' } }
+        },
+      })
+      const ended = await signInAt(app.origin, { timeoutMs: 6_000 })
+      if (known) signedInAs(ended)
+      else assert.equal(ended instanceof PersonaAuthError && ended.code, 'INVALID_CREDENTIALS')
+      assert.equal(sent.length, 1)
+      assert.deepEqual(app.seen, ['typed'])
+    })
 })
 
 describe('what a look into the page calls shown', () => {

@@ -30,6 +30,7 @@ import { bash, ORIGIN, progressOf, runRootOverCorpus } from './helpers/code-grap
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const LIVE: SightingUniverse = { kind: 'canonical' }
 const fork = (forkId: string): SightingUniverse => ({ kind: 'fork', forkId })
@@ -94,11 +95,11 @@ function harness(dirs: readonly string[] = []) {
           () => ledger.snapshot().operations,
         ),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(10, 0),
       elapsedSec: () => 0,
       counter: () => {},
     },
     board,
-    budgetUsd: 10,
     maxChildren: 4,
     secondsLeft: null,
     routeCoverageFile: null,
