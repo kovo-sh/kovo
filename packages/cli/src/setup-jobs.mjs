@@ -320,7 +320,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @returns {Promise<ReturnType<typeof labsComingBack>>}
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const { starting, off } = labsComingBack(home)
+  const { starting, off } = labsComingBack(ctx, home)
   const repos = starting.filter(repo => repo !== skip)
   for (const repo of repos) {
     // From before the lab was stopped.

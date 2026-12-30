@@ -8,6 +8,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -63,8 +65,15 @@ function computer(t, home, top) {
       ...{ Status: 'running', ExitCode: 0, Error: '', StartedAt: tick() },
     })
   const isRunning = project => containers.get(project)?.State.Status === 'running'
-  /** `docker start`: Docker first looks for each network of the container. */
-  const start = container => {
+  /**
+   * `docker start`, as Docker 28 and later do it: they look at the limits, make a folder for each volume that lies inside the app's
+   * folder, and only then look for each network of the container.
+   */
+  const start = (container, mount = () => {}) => {
+    const { Memory, MemorySwap } = container.HostConfig
+    if (MemorySwap > 0 && (Memory === 0 || MemorySwap < Memory))
+      return { code: 1, stdout: '', stderr: 'Error response from daemon: see Memoryswap limit' }
+    mount()
     const missing = Object.keys(container.NetworkSettings.Networks).find(
       name => name === NOT_THERE && !networks.has(name),
     )
@@ -92,6 +101,7 @@ function computer(t, home, top) {
           HostConfig: {
             RestartPolicy: { Name: 'no', MaximumRetryCount: 0 },
             NetworkMode: `${project}_default`,
+            ...{ Memory: 0, MemorySwap: 0 },
           },
           NetworkSettings: { Networks: { [`${project}_default`]: { NetworkID: 'n1' } } },
           State: { Status: 'created', ExitCode: 0, StartedAt: NEVER, FinishedAt: NEVER, Error: '' },
@@ -141,7 +151,10 @@ function computer(t, home, top) {
         if (args[1] === 'disconnect') delete Networks[NOT_THERE]
         else Networks[NOT_THERE] = { NetworkID: networks.has(NOT_THERE) ? 'n2' : '' }
       }
-      if (args[0] === 'update') {
+      // Docker takes 0 as no change.
+      if (args[0] === 'update' && args[1] === '--memory-swap' && args[2] !== '0')
+        for (const { HostConfig } of asked) HostConfig.MemorySwap = Number(args[2])
+      if (args[0] === 'update' && args[1] === '--restart') {
         const [Name, retries = '0'] = args[2].split(':')
         const RestartPolicy = { Name, MaximumRetryCount: Number(retries) }
         for (const container of asked) Object.assign(container.HostConfig, { RestartPolicy })
@@ -179,7 +192,7 @@ function computer(t, home, top) {
       ...{ repo, project },
       container: () => containers.get(project),
       isRunning: () => isRunning(project),
-      boot: () =>
+      boot: (more = {}) =>
         labBoot(
           { cwd: repo, ...clock, runner: async () => ok() },
           {
@@ -187,6 +200,7 @@ function computer(t, home, top) {
             ...{ knownProjectId: null, learnBuildHosts: false, force: false },
             rpc: async method => answers[method] ?? assert.fail(method),
             enableLocalLab: async () => assert.fail('consent already given'),
+            ...more,
           },
         ),
       restore: () => labRestore(clock, { ...both, labSource, rpc: noProjects }),
@@ -197,7 +211,14 @@ function computer(t, home, top) {
       stops: () => end(containers.get(project)),
       runs: () => run(containers.get(project)),
       /** `docker start`, or the start button of Docker Desktop. */
-      startByHand: () => start(containers.get(project)),
+      startByHand: () =>
+        start(containers.get(project), () => {
+          for (const target of ['node_modules', 'a/b'])
+            mkdirSync(join(repo, target), { recursive: true })
+        }),
+      limits: (Memory, MemorySwap) =>
+        Object.assign(containers.get(project).HostConfig, { Memory, MemorySwap }),
+      files: () => readdirSync(repo, { recursive: true }).sort(),
       /** It was stopped by something that leaves it as it was: an older Kovo, or the user. */
       isOpen: () => delete containers.get(project).NetworkSettings.Networks[NOT_THERE],
       /** An older Kovo started it: it wrote down no folder. */
@@ -388,6 +409,124 @@ test('a lab whose app folder is another one now is stopped, and a boot starts it
   assert.match(saidOf(await lab.boot()).join(), /not the one the lab was started with/)
 })
 
+const saysOtherFolder = result =>
+  result.warnings.filter(({ code }) => code === 'other_folder').map(({ message }) => message)
+
+for (const git of [true, false]) {
+  const where = git ? 'in a git repository' : 'outside of git'
+
+  test(`${where}: a boot says once that another folder is at the path of the lab`, async t => {
+    const pc = apps(t)
+    const [lab] = await both(pc, 'code/shop')
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    exchange(pc, lab)
+    const [said, ...more] = saysOtherFolder(await lab.boot())
+    assert.ok(said.includes(`The folder at ${lab.repo} is another one than at the last start`))
+    assert.match(said, /goes on with the data that is in its volumes/)
+    const [down, start] = ['down', 'boot'].map(
+      verb => `\`kovo lab ${verb} --repo ${lab.repo} --json\``,
+    )
+    assert.ok(said.includes(`run ${down}, which deletes the lab's data, and then ${start}`), said)
+    assert.deepEqual(more, [])
+    assert.deepEqual(saysOtherFolder(await lab.boot()), [])
+
+    // One that does not get ready says it too.
+    rmSync(`${lab.repo}-before`, { recursive: true })
+    exchange(pc, lab)
+    rmSync(join(lab.repo, LAB_COMPOSE_FILE))
+    const missing = await lab.boot()
+    assert.equal(missing.kind, 'lab_file_missing')
+    assert.match(missing.said, /is another one than at the last start/)
+  })
+
+  test(`${where}: a lab whose path leads elsewhere while it starts does not go on running`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('code/shop'), pc.app('else/other')]
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const { compose } = pc.engine
+    pc.engine.compose = async (args, ...rest) => {
+      const result = await compose(args, ...rest)
+      if (args.includes('up') && !existsSync(`${lab.repo}-before`)) {
+        renameSync(lab.repo, `${lab.repo}-before`)
+        symlinkSync(other.repo, lab.repo)
+      }
+      return result
+    }
+    const result = await lab.boot()
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    assert.match(result.hint, /Nothing of the lab runs now\./)
+    assert.deepEqual([lab.isRunning(), pc.calls.length > 0], [false, true])
+  })
+
+  test(`${where}: it does not go on running either when the start fails for another reason`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('code/shop'), pc.app('else/other')]
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const rpc = async method => {
+      if (method === 'workspaceData') return { projects: [] }
+      if (!existsSync(`${lab.repo}-before`)) {
+        renameSync(lab.repo, `${lab.repo}-before`)
+        symlinkSync(other.repo, lab.repo)
+      }
+      throw new Error('the server does not answer')
+    }
+    const result = await lab.boot({ rpc })
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.match(result.hint, /the server does not answer/)
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    assert.match(result.hint, /Kovo stopped the lab, .* Nothing of the lab runs now\./)
+    assert.equal(lab.isRunning(), false)
+  })
+}
+
+for (const policy of ['always', 'unless-stopped', 'on-failure'])
+  test(`a lab with restart: ${policy} that stops because its path was swapped starts only through Kovo`, async t => {
+    const pc = apps(t)
+    const [lab, other] = [pc.app('shop'), pc.app('other')]
+    const rpc = async method => {
+      if (method === 'workspaceData') return { projects: [] }
+      lab.policy(policy)
+      renameSync(lab.repo, `${lab.repo}-before`)
+      symlinkSync(other.repo, lab.repo)
+      throw new Error('the server does not answer')
+    }
+    const result = await lab.boot({ rpc })
+    assert.ok(result.hint.includes(`that path leads to ${other.repo} now`), result.hint)
+    const files = lab.files()
+    assert.deepEqual([lab.isRunning(), policyOf(lab)], [false, 'no'])
+    assert.match(lab.startByHand().stderr, /Memoryswap limit/)
+    assert.deepEqual([lab.isRunning(), lab.files()], [false, files])
+
+    // With the folder back, a boot starts it as its lab file says.
+    rmSync(lab.repo)
+    renameSync(`${lab.repo}-before`, lab.repo)
+    isReady(await lab.boot())
+    assert.deepEqual([lab.isRunning(), policyOf(lab)], [true, policy])
+  })
+
+test('a boot that fails after its containers have started says what goes on running', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  const rpc = async method => {
+    if (method === 'workspaceData') return { projects: [] }
+    throw new Error('the server does not answer')
+  }
+  const result = await lab.boot({ rpc })
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  const stop = `\`kovo lab stop --app-folder ${lab.repo} --json\` stops it`
+  assert.match(result.hint, /What runs of the lab goes on running \(web\), for `kovo lab logs/)
+  assert.ok(result.hint.includes(stop), result.hint)
+  assert.equal(lab.isRunning(), true)
+
+  // Refused before anything started: there is nothing to say about what runs.
+  rmSync(join(lab.repo, '.kovo/lab.json'))
+  writeFileSync(join(lab.repo, '.kovo/lab.json'), '{')
+  const early = await lab.boot({ rpc })
+  assert.equal(early.kind, 'failed')
+  assert.doesNotMatch(early.hint, /of the lab (goes on running|runs now)/)
+})
+
 test('the start of any lab stops one whose folder has gone elsewhere, but not a lab of an older Kovo', async t => {
   const pc = apps(t)
   const [moved, older] = await both(pc, 'shop', 'desk')
@@ -513,21 +652,25 @@ test('status only says that two nested labs run, and the next setup stops the in
 })
 
 const policyOf = lab => lab.container().HostConfig.RestartPolicy.Name
-/** Nobody but Kovo can start it, and Docker does not try to by itself. */
+/** Nobody but Kovo can start it, Docker does not try to by itself, and a refused start leaves nothing in the folder that is there. */
 const isHeld = lab => {
   assert.equal(policyOf(lab), 'no')
+  assert.deepEqual(lab.container().NetworkSettings.Networks[NOT_THERE], { NetworkID: '' })
+  const before = lab.files()
   const byHand = lab.startByHand()
   assert.deepEqual([byHand.code, lab.isRunning()], [1, false])
-  assert.match(byHand.stderr, /start-this-lab-with-kovo-lab-boot not found/)
+  assert.match(byHand.stderr, /Memoryswap limit/)
+  assert.deepEqual(lab.files(), before)
 }
 
 const down = pc => () => stopRunningLabs(clock, pc.engine, pc.home, true)
-for (const [how, { policy, rest }] of Object.entries({
+for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
   'kovo lab stop': {
     policy: 'always',
+    limits: [6e8, 7e8],
     rest: pc => inner => pc.lab('lab', 'stop', '--app-folder', inner.repo),
   },
-  'kovo down, with restart: always': { policy: 'always', rest: down },
+  'kovo down, with restart: always': { policy: 'always', limits: [6e8, -1], rest: down },
   'kovo down, with restart: unless-stopped': { policy: 'unless-stopped', rest: down },
   'the user, with a lab of an older Kovo': {
     policy: 'unless-stopped',
@@ -541,7 +684,10 @@ for (const [how, { policy, rest }] of Object.entries({
     const pc = withCli(t)
     const [outer, inner] = await both(pc, 'shop', 'shop/api')
     inner.policy(policy)
+    inner.limits(...limits)
     const before = structuredClone(inner.container())
+    // Docker takes 0 as no change; -1 is no limit too.
+    before.HostConfig.MemorySwap ||= -1
     inner.runs()
     await rest(pc)(inner)
     for (const start of ['boot', 'restore']) {
@@ -682,4 +828,27 @@ test('a lab that an older Kovo held with its restart policy has none once a lab 
   outer.stops()
   isReady(await inner.boot())
   assert.equal(policyOf(inner), 'always')
+})
+
+test('without a note of its swap limit, a container with a memory limit gets the one that Docker chooses', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  isReady(await lab.boot())
+  lab.limits(6e8, 6e8)
+  await stopRunningLabs(clock, pc.engine, pc.home, true)
+  rmSync(join(pc.home, 'labs', `${lab.project}.swaps`))
+  isReady(await lab.boot())
+  assert.equal(lab.container().HostConfig.MemorySwap, 12e8)
+})
+
+test('with a noted swap limit of 0, a container with a memory limit gets the one that Docker chooses', async t => {
+  const pc = apps(t)
+  const lab = pc.app('shop')
+  isReady(await lab.boot())
+  lab.limits(6e8, 0)
+  await stopRunningLabs(clock, pc.engine, pc.home, true)
+  const noted = JSON.parse(readFileSync(join(pc.home, 'labs', `${lab.project}.swaps`), 'utf8'))
+  assert.deepEqual(noted, { [lab.container().Id]: 0 })
+  isReady(await lab.boot())
+  assert.equal(lab.container().HostConfig.MemorySwap, 12e8)
 })

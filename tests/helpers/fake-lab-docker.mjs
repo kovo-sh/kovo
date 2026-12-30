@@ -19,11 +19,12 @@ if (args[0] === 'ps') {
   const state = c => ({ Status: c.running ? 'running' : 'exited', ExitCode: 0, Error: '', StartedAt: '2026-01-01T00:00:00Z' })
   for (const c of all.filter(c => args.includes(c.id)))
     console.log(JSON.stringify({
-      id: c.id, policy: { Name: c.restart, MaximumRetryCount: 0 }, state: state(c),
+      id: c.id, policy: { Name: c.restart, MaximumRetryCount: 0 }, state: state(c), memory: 0, swap: c.swap ?? 0,
       mode: 'bridge', networks: { bridge: { NetworkID: 'n1' }, ...(c.missing ? { [c.missing]: { NetworkID: '' } } : {}) },
     }))
-} else if (args[0] === 'update' && args[1] === '--restart') {
-  for (const c of all) if (args.includes(c.id)) c.restart = args[2]
+} else if (args[0] === 'update' && ['--restart', '--memory-swap'].includes(args[1])) {
+  const change = args[1] === '--restart' ? { restart: args[2] } : { swap: Number(args[2]) }
+  for (const c of all) if (args.includes(c.id)) Object.assign(c, change)
   save(all)
 } else if (args[0] === 'inspect' && args[2] === '{{json .Config.StopTimeout}}') {
   for (const c of all.filter(c => args.includes(c.id))) console.log(JSON.stringify(c.stopTimeout ?? null))
@@ -46,8 +47,9 @@ if (args[0] === 'ps') {
   save(now)
 } else if (args[0] === 'start') {
   const asked = all.filter(c => args.includes(c.id))
-  for (const c of asked.filter(c => !c.missing)) Object.assign(c, { running: true, byHand: false })
+  const refused = c => (c.swap > 0 ? 'You should always set the Memory limit when using Memoryswap limit, see usage' : c.missing && 'network ' + c.missing + ' not found')
+  for (const c of asked.filter(c => !refused(c))) Object.assign(c, { running: true, byHand: false })
   save(all)
-  for (const c of asked.filter(c => c.missing)) { console.error('network ' + c.missing + ' not found'); process.exitCode = 1 }
+  for (const c of asked.filter(refused)) { console.error(refused(c)); process.exitCode = 1 }
 } else throw new Error('unexpected docker ' + args.join(' '))
 `

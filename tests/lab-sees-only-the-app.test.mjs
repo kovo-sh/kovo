@@ -34,7 +34,9 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ebeb'
 const LAB_ID = 'lab00000ebeb'
 const VOLUME = 'kovo-app-folder'
-const clock = { now: () => 0, sleep: async () => {} }
+/** Each wait takes a minute, so that a file that never stays the same uses up a start's time in a few looks. */
+let minutes = 0
+const clock = { now: () => minutes * 60_000, sleep: async () => void (minutes += 1) }
 
 /** An app folder in a new folder, and `write` for files relative to the app. */
 function folders(t) {
@@ -418,7 +420,7 @@ test('a boot and a restore read only files of the app, and start nothing otherwi
   let n = 0
   app.state.meanwhile = () =>
     app.write('.kovo/lab.compose.yml', `services: {} # ${++n}${'.'.repeat(n)}\n`)
-  await refused(/changed while Kovo read it/, 'kovo')
+  await refused(/^\.kovo\/lab\.compose\.yml kept changing while Kovo read it/, 'this_computer')
 })
 
 test('a lab that Kovo refuses is stopped, and does not come back by itself', async t => {

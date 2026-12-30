@@ -1,7 +1,7 @@
 /**
  * A lab file may name an env file, an `include` or an `extends` by its absolute path in the app. Another file that comes or goes in a
  * folder on the way, as an editor or a dev server makes them, does not stop the lab: Compose then reads copies of what Kovo judged, in
- * which the copies name each other. Where a copy cannot stand in for such a path, Kovo refuses the lab as before.
+ * which the copies name each other. Where a copy cannot stand in for such a path, Kovo looks again until the folder is calm.
  * Compose is a small one here, which follows the three settings. `lab-sees-only-the-app-docker.test.ts` has the real one.
  */
 import assert from 'node:assert/strict'
@@ -85,7 +85,18 @@ function lab(t, files, home = 'home') {
   }
   const args = ['-p', PROJECT, '-f', join(repo, SHOWN), '--env-file', join(repo, '.env')]
   const bound = { repo, project: PROJECT, args, env: {} }
-  const lab = { home: join(top, home), bound, root: repo, composeFile: SHOWN, onDownload: () => {} }
+  // Each wait takes a minute: a folder that is never calm uses up a start's time in a few looks.
+  let minutes = 0
+  const clock = { now: () => minutes * 60_000, sleep: async () => void (minutes += 1) }
+  const lab = {
+    home: join(top, home),
+    bound,
+    root: repo,
+    composeFile: SHOWN,
+    onDownload: () => {},
+    clock,
+  }
+  lab.onWait = () => {}
   return { top, repo, state, read: () => readLabFile(engine, lab) }
 }
 
@@ -146,28 +157,31 @@ test('the app folder is put back wherever it stands in a value', async t => {
   )
 })
 
-/** The lab is refused, as one that changed. */
-async function isRefused(app) {
+/** Kovo reads the lab as soon as the folder is calm, and does not refuse it when it never is. */
+async function waitsForCalm(app) {
   assert.equal((await app.read()).kind, 'read', 'nothing is wrong with it in a calm folder')
   app.state.whileComposeReads = churns(app, 'conf')
   const read = await app.read()
-  assert.deepEqual([read.kind, read.fixBy], ['refused', 'kovo'])
-  assert.match(read.hint, /lab\.compose\.yml changed while Kovo read it/)
+  assert.equal(read.kind, 'still_changing')
+  assert.match(read.hint, /^\.kovo\/lab\.compose\.yml kept changing while Kovo read it/)
+  let reads = 0
+  app.state.whileComposeReads = () => ++reads < 4 && churns(app, 'conf')()
+  assert.equal((await app.read()).kind, 'read')
 }
 
-test('a path that Kovo cannot find in the text has no copy: the lab is refused', async t => {
+test('a path that Kovo cannot find in the text has no copy: Kovo waits for a calm folder', async t => {
   const app = lab(t, {})
   // The same path for YAML, in other characters.
   const escaped = `"\\x2F${join(app.repo, 'conf/app.env').slice(1)}"`
   put(join(app.repo, SHOWN), `services: { web: { env_file: ${escaped} } }\n`)
-  await isRefused(app)
+  await waitsForCalm(app)
 })
 
-test('a Kovo home whose path could mean something else in YAML has no copy: the lab is refused', async t => {
-  await isRefused(lab(t, { [SHOWN]: PART }, 'my #1 home'))
+test('a Kovo home whose path could mean something else in YAML has no copy: Kovo waits for a calm folder', async t => {
+  await waitsForCalm(lab(t, { [SHOWN]: PART }, 'my #1 home'))
 })
 
-test('the named file itself changes meanwhile: the lab is refused', async t => {
+test('the named file itself never stays the same: the start ends, and that is no refusal', async t => {
   const app = lab(t, { [SHOWN]: PART })
   let round = 0
   app.state.whileComposeReads = () => {
@@ -176,6 +190,6 @@ test('the named file itself changes meanwhile: the lab is refused', async t => {
     renameSync(`${file}.new`, file)
   }
   const read = await app.read()
-  assert.equal(read.kind, 'refused')
-  assert.match(read.hint, /conf\/app\.env changed while Kovo read it/)
+  assert.equal(read.kind, 'still_changing')
+  assert.match(read.hint, /^conf\/app\.env kept changing while Kovo read it/)
 })

@@ -5,7 +5,7 @@ import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { isRestorable, isStoppedByUser, keptLabBootedAt, ledElsewhere } from './lab-folders.mjs'
+import { folderNow, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
@@ -47,7 +47,7 @@ import { assertNever } from './util.mjs'
  */
 
 /** @typedef {{ kind: 'stopped', repo: string }} StoppedLab Kovo does not start it by itself (`setup-lab-stopped.mjs` says why): the user stopped
- *   it, or its path leads to another folder now */
+ *   it, or its path leads to another folder now, or may do so */
 /** @typedef {(step: 'start' | 'lab_boot') => void} Announce called once a revival starts or joins a step's job */
 
 /**
@@ -106,7 +106,10 @@ export const labRecorded = state => (isPassed(state.steps.lab_boot) ? appRepo(st
 const labJobRunning = (home, repo, now) => peekJob(home, labJobName(repo), now)?.kind === 'running'
 
 /** Its path leads to another folder than at its last start, and no job is starting it. @param {string} home @param {string} repo @param {number} now */
-const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && ledElsewhere(home, labProjectName(repo), repo) !== null
+const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && placeOf(home, repo) === 'elsewhere'
+
+/** @param {string} home @param {string} repo */
+const placeOf = (home, repo) => folderNow(home, labProjectName(repo), repo).kind
 
 /**
  * Is the lab setup booted running? The one answer `kovo status` and `kovo setup` share (no booted lab: nothing is down).
@@ -122,7 +125,8 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   if (leadsAway(home, repo, ctx.now())) return { kind: 'stopped', repo }
   const live = await probeLab(ctx, home, repo, deps, deadline)
   const isDown = live.kind === 'down' || live.kind === 'unrecorded'
-  return isDown && isStoppedByUser(home, labProjectName(repo)) ? { kind: 'stopped', repo } : live
+  // What runs of a lab whose folder is unclear goes on; only a new start has to be asked for.
+  return isDown && (isStoppedByUser(home, labProjectName(repo)) || placeOf(home, repo) === 'unclear') ? { kind: 'stopped', repo } : live
 }
 
 /**
@@ -220,7 +224,7 @@ function labWay(home, state, repo, now) {
   if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
   if (labJobRunning(home, repo, now)) return { kind: 'restore' }
   const project = labProjectName(repo)
-  if (isStoppedByUser(home, project)) return { kind: 'stopped', repo }
+  if (isStoppedByUser(home, project) || placeOf(home, repo) === 'unclear') return { kind: 'stopped', repo }
   const bootedAt = labBootedAt(state, repo) ?? keptLabBootedAt(home, project)
   const consent = labBootConsent(bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt }), repo)
   if (consent.kind === 'ask') return consent
